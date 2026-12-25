@@ -117,8 +117,6 @@ final class InvestmentStore {
     private(set) var worth: [String: InvestmentWorth] = [:]
     private(set) var worthProblem = ""
     @ObservationIgnored private var savedWorth: [String: InvestmentWorth]?
-    /// Holdings that were deleted while their valuations could not be.
-    @ObservationIgnored private var abandoned: Set<String> = []
     var positions: [String: String] = [:]
     var creating = false
     /// The sheet that makes several projects from a list.
@@ -183,7 +181,7 @@ final class InvestmentStore {
         texts = [:]
         // Reading the same library again keeps the holdings on the page until they are read again too.
         if before == nil || before != self.library {
-            (worth, savedWorth, worthProblem, abandoned) = ([:], nil, "", [])
+            (worth, savedWorth, worthProblem) = ([:], nil, "")
             (portfolio, savedPortfolio, portfolioProblem, portfolioLoaded) = (InvestmentPortfolio(), nil, "", false)
         }
         libraryTurn += 1
@@ -726,16 +724,12 @@ final class InvestmentStore {
     /// Valuations and returned cash of one holding. They stay on this Mac as well.
     func save(_ next: InvestmentWorth, of holding: String, in opened: Library?) async throws {
         let files = try writable(worthProblem, opened)
+        let here = library, before = savedWorth, now = Self.now
         var all = worth
         all[holding] = next.isEmpty ? nil : next
-        try await write(all, files)
-    }
-
-    private func write(_ next: [String: InvestmentWorth], _ files: InvestmentFiles) async throws {
-        let here = library, before = savedWorth, now = Self.now, next = next.filter { !abandoned.contains($0.key) }
-        try await Task.detached { try files.save(next, expected: before, at: now) }.value
+        try await Task.detached { [all] in try files.save(all, expected: before, at: now) }.value
         guard library == here else { return }
-        (savedWorth, worth, abandoned) = (next, next, [])
+        (savedWorth, worth) = (all, all)
     }
 
     private func writable(_ problem: String, _ opened: Library?) throws -> InvestmentFiles {
@@ -744,18 +738,31 @@ final class InvestmentStore {
         return files
     }
 
-    /// The holding goes first: when the second file can't be written, nothing is lost that still belongs to a holding.
+    /// Both files or neither. It finishes in the library it began in, even when another one is opened meanwhile.
     func remove(_ holding: InvestmentHolding, in opened: Library?) async throws {
         guard worthProblem.isEmpty else { throw LibraryWriter.Failure("这项资产没有删除，因为它的估价记录现在读不出来。" + worthProblem) }
-        var next = portfolio
+        let files = try writable(portfolioProblem, opened), here = library, before = savedPortfolio, records = savedWorth, now = Self.now
+        var next = portfolio, kept = worth
         next.holdings.removeAll { $0.id == holding.id }
-        let here = library
-        try await save(next, in: opened)
-        guard library == here, let files, worth[holding.id] != nil else { return }
-        abandoned.insert(holding.id)
-        do { try await write(worth, files) } catch {
-            throw LibraryWriter.Failure("资产已经删除，它的估价记录还留在文件里：" + error.localizedDescription + "下次保存估价记录时会再删除。")
+        let forgets = kept.removeValue(forKey: holding.id) != nil
+        do {
+            try await Task.detached { [next, kept] in
+                try files.save(next, expected: before, at: now)
+                guard forgets else { return }
+                do { try files.save(kept, expected: records, at: now) } catch {
+                    guard let before, (try? files.save(before, expected: next, at: now)) != nil else {
+                        throw LibraryWriter.Failure("资产已经删除，但它的估价记录还留在文件里：" + error.localizedDescription)
+                    }
+                    throw LibraryWriter.Failure("这项资产没有删除，因为它的估价记录删不掉：" + error.localizedDescription)
+                }
+            }.value
+        } catch {
+            if library == here { await loadPortfolio() }
+            throw error
         }
+        guard library == here else { return }
+        (savedPortfolio, portfolio) = (next, next)
+        if forgets { (savedWorth, worth) = (kept, kept) }
     }
 
     struct Lesson: Identifiable, Sendable {
@@ -842,6 +849,9 @@ final class InvestmentStore {
     }
 
     /// Asked for, since archived projects are not read before someone opens them.
+    /// A service that can't be reached has no entries, but what it holds is missing from the totals.
+    var hasFunding: Bool { entries.contains { $0.funding && $0.project.info.enterprise } || links.contains { $0.info.investment?.funding == true } }
+
     func remoteFunding() async -> InvestmentFundingSummary {
         var result = InvestmentFundingSummary()
         for link in links where link.info.investment?.funding == true {

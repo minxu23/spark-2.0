@@ -165,6 +165,11 @@ struct InvestmentFundingTests {
         let store = InvestmentStore()
         store.connect([try Self.link(false)])
         #expect(await store.remoteFunding() == InvestmentFundingSummary())
+        #expect(!store.hasFunding)
+        // One that knows of plans but can't be reached is named, although it has no projects to show.
+        store.connect([try Self.link(true)])
+        #expect(store.hasFunding && store.entries.isEmpty)
+        #expect(await store.remoteFunding().missing.count == 1)
     }
 
     // MARK: Totals

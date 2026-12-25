@@ -16,6 +16,9 @@ enum InvestmentLabel {
     static let unseen = "存在你无权查看的材料"
     static func type(_ value: String) -> String { types[value] ?? value }
 
+    /// An amount as typed or pasted, without separators and spaces.
+    static func digits(_ text: String) -> String { text.filter { !$0.isWhitespace && !",，".contains($0) } }
+
     /// Keyed by field, then by stored value.
     private static let values: [String: [String: String]] = [
         "status": ["pending": "待验证", "partial": "部分支持", "supported": "获得支持", "challenged": "受到挑战", "refuted": "已证伪",

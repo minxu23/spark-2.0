@@ -49,6 +49,11 @@ struct InvestmentWorthSheet: View {
         case valuation(InvestmentValuation), proceeds(InvestmentProceeds)
     }
 
+    private struct Removal {
+        let name: String
+        let remove: (inout InvestmentWorth) -> Void
+    }
+
     let store: InvestmentStore
     let holding: InvestmentHolding
     @State private var library: InvestmentStore.Library?
@@ -57,6 +62,7 @@ struct InvestmentWorthSheet: View {
     @State private var opened: Draft?
     @State private var error = ""
     @State private var saving = false
+    @State private var removing: Removal?
     @Environment(\.dismiss) private var dismiss
     @Environment(ReaderPreferences.self) private var prefs
     private var today: String { InvestmentClock.day(InvestmentStore.today, in: .current) }
@@ -86,6 +92,10 @@ struct InvestmentWorthSheet: View {
         .interactiveDismissDisabled(draft != nil)
         .keepsUnsaved("没有保存的估价记录", when: draft != opened)
         .onChange(of: draft) { error = "" }
+        .confirmationDialog("删除这条记录？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
+            Button("删除", role: .destructive) { change(item.remove) }
+            Button("取消", role: .cancel) {}
+        } message: { item in Text("将删除「\(item.name)」，删除后不能恢复。") }
     }
 
     private func title(_ worth: InvestmentWorth) -> String {
@@ -128,7 +138,7 @@ struct InvestmentWorthSheet: View {
                 Spacer(minLength: 0)
                 Menu("更多", systemImage: "ellipsis") {
                     Button("修改…") { open(edit) }
-                    Button("删除", role: .destructive) { change(remove) }
+                    Button("删除…", role: .destructive) { removing = .init(name: date + "　" + amount, remove: remove) }
                 }.labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(nil).disabled(saving)
                     .accessibilityLabel("更多：" + date + " " + amount)
             }.monospacedDigit()
@@ -180,19 +190,18 @@ struct InvestmentWorthSheet: View {
             day(item.date) { day in edit(\InvestmentProceeds.date, day) }
             field("金额（\(item.currency)）", item.amount, "只填数字") { text in edit(\InvestmentProceeds.amount, text) }
         }
-        field("说明", item.note, "可不填，例如：分红") { text in edit(\InvestmentProceeds.note, text) }
+        field("说明", item.note, "可不填，例如：收回部分投入") { text in edit(\InvestmentProceeds.note, text) }
     }
 
     /// What is saved, or the name of the field that can't be.
     static func cleaned(_ draft: Draft, on today: String) -> (draft: Draft, problem: String?) {
         func trim(_ text: String) -> String { SparkText.trimECMAScriptWhitespace(text) }
-        func number(_ text: String) -> String { text.filter { !$0.isWhitespace && !",，".contains($0) } }
         switch draft {
         case .valuation(var item):
-            (item.value, item.source, item.note) = (number(item.value), trim(item.source), trim(item.note))
+            (item.value, item.source, item.note) = (InvestmentLabel.digits(item.value), trim(item.source), trim(item.note))
             return (.valuation(item), InvestmentWorth.problem(item, on: today))
         case .proceeds(var item):
-            (item.amount, item.note) = (number(item.amount), trim(item.note))
+            (item.amount, item.note) = (InvestmentLabel.digits(item.amount), trim(item.note))
             return (.proceeds(item), InvestmentWorth.problem(item, on: today))
         }
     }

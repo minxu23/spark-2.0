@@ -175,7 +175,7 @@ struct InvestmentFundingSection: View {
     private var store: InvestmentStore { workspace.research }
 
     var body: some View {
-        if store.entries.contains(where: { $0.funding && $0.project.info.enterprise }) {
+        if store.hasFunding {
             InvestmentHeading("投入汇总")
             InvestmentFundingList(summary: .init(items: store.localFunding + (remote?.items ?? []), missing: remote?.missing ?? []), waiting: remote == nil) { workspace.open(project: $0) }
                 .task(id: store.fundingTurn) {

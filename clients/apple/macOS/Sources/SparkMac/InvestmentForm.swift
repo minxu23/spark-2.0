@@ -529,7 +529,7 @@ struct InvestmentForm: View {
         for field in InvestmentField.all(request.type, editing: true) where !shown.contains(field.key) { value = value.setting(field.key, nil) }
         if request.type == "condition", value.text("kind") == "manual" { value = value.setting("rule", nil) }
         if request.type == "tranche" {
-            value = value.setting("amount", .text(value.text("amount").filter { !$0.isWhitespace && !",，".contains($0) })).setting("currency", .text(value.text("currency").uppercased()))
+            value = value.setting("amount", .text(InvestmentLabel.digits(value.text("amount")))).setting("currency", .text(value.text("currency").uppercased()))
         }
         // A figure changed by hand no longer comes from the SEC.
         if request.type == "observation", let old = request.record?.data, ["metric", "period", "value", "missing"].contains(where: { value.tidied[$0] != old[$0] }) {

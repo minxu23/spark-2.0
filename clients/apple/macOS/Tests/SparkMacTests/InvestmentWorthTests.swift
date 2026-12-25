@@ -139,16 +139,27 @@ struct InvestmentWorthTests {
         #expect(store.portfolio.holdings.map(\.id) == ["h2"] && store.worth.keys.sorted() == ["h2"])
         #expect(try await Self.store(root).worth.keys.sorted() == ["h2"])
 
-        // The second file can't be written. That is said, and the next save makes up for it.
-        try await store.save(Self.portfolio("甲", "乙", "丙"))
+        // The second file can't be written. Then the holding stays as well.
         try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: url.path)
-        do { try await store.remove(store.portfolio.holdings[1], in: store.library); Issue.record("应当报告") } catch {
-            #expect(error.localizedDescription.contains("资产已经删除"))
+        do { try await store.remove(store.portfolio.holdings[0], in: store.library); Issue.record("应当报告") } catch {
+            #expect(error.localizedDescription.contains("没有删除"))
         }
-        #expect(store.portfolio.holdings.map(\.id) == ["h1", "h3"])
+        let reopened = try await Self.store(root)
+        #expect(store.portfolio.holdings.map(\.id) == ["h2"] && store.worth == ["h2": items])
+        #expect(reopened.portfolio.holdings.map(\.id) == ["h2"] && reopened.worth == ["h2": items])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        try await store.save(items, of: "h3", in: store.library)
-        #expect(try await Self.store(root).worth.keys.sorted() == ["h3"])
+
+        // Another library is opened while it is being deleted.
+        let elsewhere = try InvestmentFilesTests.library(), library = store.library, holding = store.portfolio.holdings[0]
+        defer { try? FileManager.default.removeItem(at: elsewhere.folder) }
+        let other = try await LocalLibrary.load(LocalLibrary.scan(elsewhere))
+        let deleting = Task { try await store.remove(holding, in: library) }
+        await Task.yield()
+        store.attach(other)
+        try await deleting.value
+        let files = InvestmentFiles(root, prefix: "Spark/")
+        #expect(try files.portfolio()?.holdings.isEmpty == true && files.worth()?.isEmpty == true)
+        #expect(try InvestmentFiles(elsewhere, prefix: "Spark/").portfolio() == nil && store.portfolio.holdings.isEmpty)
     }
 
     /// The same ids in both, as in a library that was restored from a backup.

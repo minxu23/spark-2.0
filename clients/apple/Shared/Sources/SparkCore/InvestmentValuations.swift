@@ -71,12 +71,8 @@ public struct InvestmentWorth: Codable, Equatable, Sendable {
 
     /// More than 90 days before today. Exactly 90 is not old yet.
     public static func isOld(_ item: InvestmentValuation, on today: String) -> Bool {
-        func moment(_ day: String) -> Date? {
-            let parts = day.split(separator: "-").compactMap { Int($0) }
-            return parts.count == 3 ? InvestmentClock.utc.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) : nil
-        }
-        guard let from = moment(item.date), let to = moment(today) else { return false }
-        return (InvestmentClock.utc.dateComponents([.day], from: from, to: to).day ?? 0) > 90
+        guard let from = InvestmentFilings.days(item.date), let to = InvestmentFilings.days(today) else { return false }
+        return to - from > 90
     }
 
     /// Why it can't be saved, as the name of the field.
