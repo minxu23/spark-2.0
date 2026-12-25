@@ -449,6 +449,8 @@ import SparkCore
     }
 
     func failed(_ error: Error, _ connection: Connection) async {
+        // The next connection of the same account has the notes by now.
+        guard !connection.ended else { return }
         if (error as? ReadingProblem)?.hidesContent == true {
             hide()
             // Thirty days are over, but the access to the article is not.

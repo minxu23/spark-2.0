@@ -37,6 +37,18 @@ import SparkCore
             let all = twins.map { id, twin in [ShelfItem.Key(kind: .doc, id: id)] + twin.rows.map(\.key) } + guests.values.map { [$0.row.key] + $0.others.map(\.key) }
             groups = all.reduce(into: [:]) { result, group in if group.count > 1 { for key in group { result[key] = group } } }
         }
+
+        func without(_ key: ShelfItem.Key) -> Meld {
+            func rest(_ rows: [ShelfItem]) -> [ShelfItem] { rows.filter { $0.key != key } }
+            let twins = twins.compactMapValues { twin -> Twin? in
+                let rows = rest(twin.rows)
+                return rows.isEmpty ? nil : Twin(rows: rows, differing: rest(twin.differing), later: twin.later?.key == key ? nil : twin.later)
+            }
+            return Meld(twins: twins, guests: guests.values.reduce(into: [:]) { result, one in
+                let rows = rest([one.row] + one.others)
+                if let first = rows.first { result[first.key.name] = Alone(row: first, others: Array(rows.dropFirst())) }
+            })
+        }
     }
 
     /// What the person did on this phone with an article of the service. It stands before what the service says.
@@ -85,6 +97,8 @@ import SparkCore
     private static let searched = 5
     /// The end of the year 9999.
     private static let lastMoment = 253_402_300_799
+    /// From this length on a beginning may have been shortened.
+    private nonisolated static let cut = 158
 
     init(_ service: Connection, local: Connection, library: LocalLibrary) { (self.service, self.local, self.library) = (service, local, library) }
 
@@ -109,14 +123,15 @@ import SparkCore
 
     private func load() async {
         loading = true
-        withdrawn = []
+        // A search that began before may still bring them.
+        let earlier = withdrawn
         let asked = Date()
         var found = [ShelfItem.Key: ShelfItem](), cursors = Set<String>(), after = ""
         func read() async throws -> String? {
             let page = try await service.client.shelf(after: after)
             guard !isGone else { throw CancellationError() }
             service.remember(page.items, asked: asked)
-            for item in page.items.compactMap(shown) where !withdrawn.contains(item.key) { found[item.key] = item }
+            for item in page.items.compactMap(shown) where !withdrawn.contains(item.key) || earlier.contains(item.key) { found[item.key] = item }
             return page.next
         }
         do {
@@ -136,7 +151,8 @@ import SparkCore
                 after = ""
                 _ = try await read()
             }
-            rows = found.filter { !withdrawn.contains($0.key) }
+            rows = found.filter { !withdrawn.contains($0.key) || earlier.contains($0.key) }
+            withdrawn.subtract(earlier)
             await join()
             guard !isGone else { return }
             (loading, problem, last) = (false, nil, Date())
@@ -186,6 +202,8 @@ import SparkCore
         let away = key.away
         withdrawn.insert(away)
         guard rows.removeValue(forKey: away) != nil else { return }
+        // Until the lists are read again.
+        meld = meld.without(away)
         local?.withdraw(away)
         Task { await local?.refreshLists() }
     }
@@ -202,7 +220,7 @@ import SparkCore
             after = page.next == place ? nil : page.next
         }
         service.remember(items, asked: asked)
-        let found = items.compactMap(shown), new = found.filter { rows[$0.key] == nil && !withdrawn.contains($0.key) }
+        let found = items.compactMap(shown).filter { !withdrawn.contains($0.key) }, new = found.filter { rows[$0.key] == nil }
         if !new.isEmpty {
             for item in new { rows[item.key] = item }
             await join()
@@ -220,8 +238,9 @@ import SparkCore
 
     /// Whether two beginnings may be of the same text. This phone and the service shorten them in their own ways.
     nonisolated static func agree(_ one: String, _ other: String) -> Bool {
-        let bare = [one, other].map { $0.replacing(/原网页：\S*|[\s…]+/, with: "") }.sorted { $0.count < $1.count }
-        return bare[0].isEmpty == bare[1].isEmpty && bare[1].hasPrefix(bare[0])
+        let all = [one, other].map { (whole: $0, bare: $0.replacing(/原网页：\S*|[\s…]+/, with: "")) }.sorted { $0.bare.count < $1.bare.count }, short = all[0], long = all[1]
+        // A short text that merely begins alike is another one, such as the teaser of an article.
+        return short.bare == long.bare || (short.whole.hasSuffix("…") || short.whole.count >= cut) && !short.bare.isEmpty && long.bare.hasPrefix(short.bare)
     }
 }
 
@@ -354,7 +373,8 @@ extension LocalLibrary {
 
     /// The same page, and for an episode also the same title, because a show may have one page for all of them.
     private func address(_ link: String?, _ category: String?, _ title: String) -> String? {
-        guard let link, !link.isEmpty else { return nil }
+        // What the person or a model wrote only mentions pages.
+        guard let link, !link.isEmpty, !["随手记", "报告", "简报"].contains(category) else { return nil }
         let isSite = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)).map {
             ["", "/"].contains($0.percentEncodedPath) && ($0.percentEncodedQuery ?? "").isEmpty && ($0.percentEncodedFragment ?? "").isEmpty
         } == true
@@ -417,7 +437,7 @@ extension LocalLibrary {
                 let isSame = row.title == entry.title && Guests.agree(row.summary ?? "", entry.summary)
                 guard let link, row.id == link.remote, isMine(row) else { return !isSame }
                 // An older service does not say which revision brought the text.
-                return !link.settles && (entry.rev > link.own || row.rev > link.rev && (!isSame || row.textRev ?? 0 > link.rev))
+                return !link.settles && (entry.rev > link.own || row.rev > link.rev && (row.title != entry.title || row.textRev.map { $0 > link.rev } ?? !isSame))
             }
             // What somebody else shares never takes the place of the person's own.
             result[item.key] = Guests.Twin(rows: latest, differing: differing, later: differing.first { isMine($0) && $0.updated > entry.updated })

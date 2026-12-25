@@ -174,6 +174,7 @@ private struct SceneView: View {
         if today?.isAway == true { today = nil }
         if shelf?.isAway == true { shelf = nil }
         if case .report(let key) = review, key.isAway { review = nil }
+        if base?.list == .shared || base?.owned == .others { base = nil }
         (finding, undo) = (nil, nil)
     }
 

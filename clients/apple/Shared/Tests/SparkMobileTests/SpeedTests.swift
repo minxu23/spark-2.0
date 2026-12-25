@@ -63,4 +63,54 @@ import Testing
         await measure("open an article during a search") { await page.open() }
         await search
     }
+
+    /// Half of what the service has is on this phone too.
+    @Test(.enabled(if: SpeedTests.count > 0)) func listsWithAService() async throws {
+        let library = LocalLibrary(root.appending(path: "Joined")), service = ArticleService(), now = Int(Date.now.timeIntervalSince1970)
+        for number in 0..<Self.count {
+            var item = InboxItem(title: "合成文章 \(number)", text: "正文 \(number)")
+            item.address = "https://example.org/\(number)"
+            _ = try await library.collect(item, files: [])
+        }
+        await service.set {
+            for number in 0..<Self.count {
+                let same = number + Self.count / 2
+                $0.articles["there-\(number)"] = .init(title: "合成文章 \(same)", body: "正文 \(same)", category: "剪藏", source: "来源 \(number % 40)", owner: number % 10 == 0 ? "friend" : nil,
+                                                      link: "https://example.org/\(same)", updated: now - number * 60, summary: "正文 \(same)")
+            }
+        }
+        await service.base.set {
+            $0.state = "allowed"
+            $0.abilities = ["library": ["version": 1, "labels": true, "filters": true, "lists": true, "brief": false] as [String: Any], "continuity": ["version": 1, "personal": true] as [String: Any]]
+        }
+        let session = MobileSession(store: MemoryStore(), notes: root.appending(path: "Reading"), library: LocalLibrary(root.appending(path: "Joined")),
+                                    readPage: { _ in throw URLError(.notConnectedToInternet) }, send: service.send)
+        session.showLibrary()
+        let local = try #require(session.local), list = local.shelf
+        await list.reload()
+        // How long the main thread cannot answer, which is what the person would feel.
+        let watch = Task { @MainActor in
+            var worst = Duration.zero
+            while !Task.isCancelled {
+                let start = ContinuousClock.now
+                try? await Task.sleep(for: .milliseconds(5))
+                worst = max(worst, ContinuousClock.now - start)
+            }
+            return worst
+        }
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: false)
+        await measure("until both stand together") { while local.guests?.last == nil { try? await Task.sleep(for: .milliseconds(5)) } }
+        watch.cancel()
+        print("SPEED   longest standstill", await watch.value.formatted(.units(allowed: [.milliseconds])))
+        await measure("list again") { await list.reload() }
+        await measure("all pages") { while list.hasMore { await list.loadMore() } }
+        #expect(list.items.count == Self.count + Self.count / 2)
+        await measure("a star") { local.set(.starred, true, of: list.items[3]) }
+        await measure("list after the star") { await list.reload() }
+        await measure("counts") { await local.facets.load() }
+        await measure("today") { await local.refreshToday() }
+        await measure("rows as shown") { #expect(!local.folded.fold(list.items.map(local.merged)).isEmpty) }
+        await measure("search") { await local.search(ShelfFilter(), on: "search").reload(query: "没有这些字") }
+    }
 }

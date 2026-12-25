@@ -412,6 +412,80 @@ await service.set { $0.articles = ["given": .init(title: "别人的", body: "正
         #expect(there["a"]?.archived == true && there["b"]?.archived == true && there["c"]?.archived == false)
     }
 
+    /// The trash takes both, and 「撤销」 brings both back.
+    @Test func whatWasTrashedByMistakeComesBackOnBothSides() async throws {
+        await service.set { [now] in $0.articles["a"] = .init(title: "两份", body: "服务上的", link: "https://example.com/x", updated: now + 100, summary: "服务上的") }
+        let session = session(), id = try await collect(session, "两份", "手机上的", "https://example.com/x")
+        let local = try await connect(session), row = try await one(local, "两份"), discarded = local.discarding([row])
+        #expect(await local.archive([row]) == nil)
+        #expect(await titles(local) == [])
+        #expect(await local.putBack(discarded) == nil)
+        #expect(try await session.library?.entry(id)?.archived == false)
+        #expect(await service.articles["a"]?.archived == false)
+        #expect(await titles(local) == ["两份"])
+    }
+
+    @Test func undoingAfterTheEndOfTheConnectionSaysSo() async throws {
+        await service.set { $0.articles["a"] = .init(title: "只在服务上", body: "正文") }
+        let session = session(), local = try await connect(session), row = try await one(local, "只在服务上"), discarded = local.discarding([row])
+        #expect(await local.archive([row]) == nil)
+        await session.disconnect()
+        #expect(await local.putBack(discarded) == "连接已经断开。")
+        #expect(await titles(local) == [])
+    }
+
+    /// From the reader too, or the text of this phone would take the free place on the list.
+    @Test func theReaderTrashesBothTexts() async throws {
+        await service.set { [now] in $0.articles["a"] = .init(title: "两份", body: "服务上的", link: "https://example.com/x", updated: now + 100, summary: "服务上的") }
+        let session = session(), id = try await collect(session, "两份", "手机上的", "https://example.com/x")
+        let local = try await connect(session), row = try await one(local, "两份"), page = try #require(local.page(row.key))
+        await page.open()
+        #expect(local.name(of: page) == row.key)
+        #expect(await page.archive() == nil)
+        #expect(try await session.library?.entry(id)?.archived == true)
+        #expect(await service.articles["a"]?.archived == true)
+        #expect(await titles(local) == [])
+    }
+
+    @Test func aTeaserIsNotTheWholeText() async throws {
+        let whole = "第一段。" + String(repeating: "后面还有很多。", count: 60)
+        await service.set { $0.articles["a"] = .init(title: "同一个网页", body: whole, link: "https://example.com/x", updated: 5, summary: whole.prefix(159) + "…") }
+        let session = session(), id = try await collect(session, "同一个网页", "第一段。", "https://example.com/x")
+        #expect(try await connect(session).versions(of: .init(kind: .doc, id: id)).count == 2)
+    }
+
+    @Test func aNoteThatNamesAPageIsNotThatPage() async throws {
+        await service.set { [now] in $0.articles["a"] = .init(title: "想法", body: "想法", category: "随手记", link: "https://example.com/x", updated: now + 100, summary: "想法") }
+        let session = session()
+        try await collect(session, "网页", "摘录", "https://example.com/x")
+        #expect(await titles(try await connect(session)) == ["想法", "网页"].sorted())
+    }
+
+    @Test func aHitStandsAtTheRowOfTheLaterText() async throws {
+        await service.set { [now] in $0.articles["a"] = .init(title: "同一个网页", body: "说到望远镜", link: "https://example.com/x", updated: now + 100, summary: "说到望远镜") }
+        let session = session()
+        try await collect(session, "同一个网页", "手机上的望远镜", "https://example.com/x")
+        let local = try await connect(session), list = local.search(ShelfFilter(), on: "shelf")
+        await list.reload(query: "望远镜")
+        let row = try #require(list.items.first)
+        #expect(list.items.count == 1 && row.away == .version && list.hits[row.key]?.excerpt.contains("望远镜") == true)
+    }
+
+    /// The friend takes it back, and an answer that comes later does not bring it here again.
+    @Test func whatWasTakenBackLeavesAtOnce() async throws {
+        await service.set {
+            $0.articles["given"] = .init(title: "朋友的标题", body: "望远镜", shared: true, owner: "friend", link: "https://example.com/x")
+            $0.articles["mine"] = .init(title: "自己的标题", body: "望远镜", link: "https://example.com/x")
+        }
+        let session = session(), local = try await connect(session), guests = try #require(local.guests)
+        #expect(await titles(local) == ["自己的标题"])
+        guests.forget(.init(kind: .doc, id: "given"))
+        #expect(!guests.meld.groups.keys.contains { $0.id == "given" })
+        _ = try await guests.search("望远镜")
+        #expect(guests.row(.init(kind: .doc, id: "given").away) == nil)
+        #expect(await titles(local, ShelfFilter(list: .shared)) == [])
+    }
+
     @Test func workOnSeveralNamesOnlyArticlesOfThisPhone() async throws {
         await service.set { [now] in
             $0.articles["a"] = .init(title: "两份", body: "服务上的", link: "https://example.com/x", updated: now + 100, summary: "服务上的")

@@ -135,6 +135,12 @@ struct LibrarySearch: Sendable {
     struct Found: Sendable {
         let candidate: Candidate
         let hit: ShelfHit?
+
+        /// By the name of its row, which may be the one of the service.
+        var listed: ShelfHit? {
+            guard let hit, let key = candidate.row?.key else { return hit }
+            return ShelfHit(id: key.name, place: hit.place, excerpt: hit.excerpt, mark: hit.mark, part: hit.part)
+        }
     }
 
     /// Nobody reads on after that many, and looking on would take long for a common word.
@@ -212,7 +218,7 @@ struct LibrarySearch: Sendable {
     /// As a list of the library.
     func answer() async throws -> Data {
         let (found, isCut) = try await run()
-        let hits = try JSONSerialization.jsonObject(with: JSONEncoder().encode(found.compactMap(\.hit)))
+        let hits = try JSONSerialization.jsonObject(with: JSONEncoder().encode(found.compactMap(\.listed)))
         return try JSONSerialization.data(withJSONObject: ["items": found.map { LocalLibrary.row($0.candidate.entry, $0.candidate.state, as: $0.candidate.row) }, "hits": hits, "isCut": isCut],
                                           options: .withoutEscapingSlashes)
     }
