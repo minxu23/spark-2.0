@@ -7,6 +7,7 @@ import SparkMobile
 /// With `--repair`, articles that nobody changed on the phone are written again, such as after pictures were missing. Notes stay.
 /// With `--large`, files up to 150 MB come along instead of 60 MB. That is for an iPad or a Duo, not for a phone.
 /// Pictures that lie only on the web are loaded, because the phone shows none from there.
+/// Beside the folder, `places.json` says where talks and episodes belong. Alone in the folder of a phone that has the articles, it adds just that.
 /// Beside the folder, `phone-ledger.json` says what was written for which article.
 /// A cable then brings the folder onto the phone. The library is only read, and only counts are printed.
 /// A folder that already holds a phone library keeps what it has, so the same command can run again.
@@ -87,7 +88,10 @@ enum PhoneExport {
         let place = target.standardizedFileURL.deletingLastPathComponent().appendingPathComponent(ledger)
         var rows = [Row]()
         do { rows = try JSONDecoder().decode([Row].self, from: Data(contentsOf: place)) } catch CocoaError.fileReadNoSuchFile {}
-        var listed = Set(rows.map(\.id))
+        var listed = Set(rows.map(\.id)), places = [String: PhoneCopy.Place]()
+        for article in all {
+            places[PhoneCopy.name(keys[article.id] ?? article.id)] = Self.place(of: article)
+        }
         let chosen = some.map { choose($0, of: all, in: library) }
         func keep() throws {
             try FileManager.default.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -134,9 +138,33 @@ enum PhoneExport {
         }
         try phone.finish()
         try keep()
+        // For a phone that has the articles already.
+        try JSONEncoder().encode(places).write(to: place.deletingLastPathComponent().appendingPathComponent(PhoneCopy.Place.file), options: .atomic)
         if let subscriptions { try phone.add(subscriptions: subscriptions) }
         try phone.finish()
         return (report, phone.tally)
+    }
+
+    private static func place(of article: Article) -> PhoneCopy.Place? {
+        article.documents.first.flatMap { place($0.path, isOverview: $0.markdown.contains(/^#+ 大会总结[ \t]*$/.anchorsMatchLineEndings())) }
+    }
+
+    /// The place of an article in its meeting or its show, by the folders of Spark 1.0: `会议/<meeting>/<track>/speech/012_Title.md`.
+    static func place(_ path: String, isOverview: Bool) -> PhoneCopy.Place? {
+        var parts = path.components(separatedBy: "/")
+        if parts.first == "Spark" { parts.removeFirst() }
+        guard parts.count > 2, ["会议", "播客"].contains(parts[0]), let file = parts.last else { return nil }
+        let name = (file as NSString).deletingPathExtension, isOld = parts[2] == "旧版产物"
+        let folders = parts[2..<(parts.count - 1)].filter { $0 != "旧版产物" && $0 != "根目录遗留" }, texts = ["speech", "notes", "transcripts"]
+        let isTalk = folders.contains(where: texts.contains)
+        var place = PhoneCopy.Place(source: parts[1], number: isTalk ? name.prefixMatch(of: /(\d{1,4})_/).flatMap { Int($0.1) } : nil)
+        if parts[0] == "会议", let track = folders.first, track != "topics", !texts.contains(track) { place.track = track }
+        if !isTalk {
+            // A meeting has one summary. Others beside it speak of a part of it, or are from an earlier run.
+            let role: MeetingRole = folders.contains("topics") ? .theme : place.track != nil || isOld ? .index : name != parts[1] ? .theme : isOverview ? .overview : .index
+            place.role = role.rawValue
+        }
+        return place
     }
 
     /// The path as the location of a library has it, also for a folder that is not there yet. Foundation leaves out `/private`.
@@ -258,6 +286,9 @@ enum PhoneExport {
                 } else if let place = text.firstRange(of: heading) { text.removeSubrange(place) }
                 parts.append(text)
             }
+        }
+        if let place = place(of: article) {
+            (copy.source, copy.track, copy.number, copy.role) = (place.source, place.track, place.number, place.role.flatMap(MeetingRole.init))
         }
         var head = [String]()
         let facts = ArticleFacts(author: copy.author, published: copy.published.map { Int($0.timeIntervalSince1970) }, seconds: copy.seconds > 0 ? copy.seconds : nil)
