@@ -69,11 +69,14 @@ function noteList() {
 }
 
 // A mark in the text points at its note. When the column is closed, it is opened first.
-function noteOpener(wide,journal) {
+// A narrow window shows the note over the text, so that the reader stays at the mark.
+function noteOpener(wide,journal,overlay) {
   let waiting=null
   return {
     open(id) {
-      if(wide.matches && columnHidden()) { waiting=id; bridge({type:'column',open:true}) }
+      document.querySelector('#subtitle-viewer[open]')?.close()
+      if(!wide.matches) overlay.open(id)
+      else if(columnHidden()) { waiting=id; bridge({type:'column',open:true}) }
       else journal.show(id)
     },
     placed() {
@@ -83,12 +86,27 @@ function noteOpener(wide,journal) {
 }
 
 // In a narrow window the contents open over the text. The notes are then below the article.
-function railOverlay(rail) {
-  const close=()=>rail.classList.remove('open')
+function railOverlay(rail,journal) {
+  const shown=()=>rail.classList.contains('open')
+  function close() {
+    if(!shown()) return
+    rail.classList.remove('open')
+    if(journal.root.parentElement===rail) journal.place(null)
+  }
+  function open(note) {
+    rail.classList.add('open')
+    if(note) { journal.place(rail); journal.show(note) }
+  }
   document.addEventListener('pointerdown',e=>{ if(!rail.contains(e.target)) close() },true)
-  document.addEventListener('keydown',e=>{ if(e.key==='Escape') close() })
-  rail.addEventListener('click',e=>{ if(e.target.closest('.toc-link,.chapter-link')) close() })
-  return {close,toggle:()=>rail.classList.toggle('open')}
+  document.addEventListener('keydown',e=>{
+    if(e.key!=='Escape' || !shown()) return
+    // The window would take an unused Escape as a step back.
+    e.preventDefault()
+    e.stopPropagation()
+    close()
+  },true)
+  rail.addEventListener('click',e=>{ if(e.target.closest('.toc-link,.chapter-link,.reader-note button')) close() })
+  return {close,open,toggle:()=>shown() ? close() : open()}
 }
 
 function relatedLink() {
@@ -109,7 +127,7 @@ function readerColumn(model) {
   document.body.append(rail)
   root.classList.add('has-column')
   const wide=matchMedia('(min-width: 900px)')
-  const opener=noteOpener(wide,journal), overlay=railOverlay(rail)
+  const overlay=railOverlay(rail,journal), opener=noteOpener(wide,journal,overlay)
   let entries=[], lock=null
 
   function headings() {
@@ -184,9 +202,9 @@ function readerColumn(model) {
   return {
     place,refresh,refreshNotes:journal.refresh,showNote:opener.open,
     related() { place(); refresh() },
-    toggle() {
-      if(wide.matches) bridge({type:'column'})
-      else overlay.toggle()
+    toggle(open=false) {
+      if(!wide.matches) open ? overlay.open() : overlay.toggle()
+      else if(!open) bridge({type:'column'})
     }
   }
 }

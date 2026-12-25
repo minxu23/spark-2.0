@@ -245,7 +245,8 @@ private struct ReadingRange: View {
 
     private func apply(_ number: Double) {
         guard number.isFinite else { return }
-        let clipped = min(bounds.upperBound, max(bounds.lowerBound, number))
+        // A narrower text chosen in an older version stays until it is really changed.
+        let clipped = min(bounds.upperBound, max(min(bounds.lowerBound, value), number))
         value = ((clipped / step).rounded() * step * 100).rounded() / 100
     }
 

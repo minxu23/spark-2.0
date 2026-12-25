@@ -378,8 +378,9 @@ struct WorkspaceView: View {
                 .help("打开\(displayName)（⌘J）")
                 if workspace.isLocal {
                     toolbarButton("目录和笔记", symbol: "sidebar.right") {
-                        if workspace.focus || workspace.route.inspector != nil { workspace.showColumn(true, prefs) }
-                        else { workspace.columnRequest = UUID() }
+                        let covered = workspace.focus || workspace.route.inspector != nil
+                        if covered { workspace.showColumn(true, prefs) }
+                        workspace.columnRequest = .init(open: covered)
                     }
                     .publicSceneIdentifier("reader.column", label: "目录和笔记")
                 } else {

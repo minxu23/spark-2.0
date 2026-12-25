@@ -27,7 +27,7 @@ function episodeRail(row, meta, topics) {
     rail.append(section)
   }
   document.body.append(rail)
-  const opener=noteOpener(wide,journal), overlay=railOverlay(rail)
+  const overlay=railOverlay(rail,journal), opener=noteOpener(wide,journal,overlay)
   function place() {
     const side=wide.matches && !columnHidden()
     document.documentElement.classList.toggle('episode-wide',side)
@@ -67,9 +67,9 @@ function episodeRail(row, meta, topics) {
   return {
     place,update,active,refreshNotes:journal.refresh,showNote:opener.open,
     related() { related.hidden=!relatedArticles(); place() },
-    toggle() {
-      if(wide.matches) bridge({type:'column'})
-      else overlay.toggle()
+    toggle(open=false) {
+      if(!wide.matches) open ? overlay.open() : overlay.toggle()
+      else if(!open) bridge({type:'column'})
     }
   }
 }

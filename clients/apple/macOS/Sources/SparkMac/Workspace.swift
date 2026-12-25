@@ -194,7 +194,9 @@ final class Workspace {
     var recentlyRead: [String] = []
     var episodeLanguageID: String?
     var episodeInfoRequest: UUID?
-    var columnRequest: UUID?
+    /// Asks the open article for its right column. A narrow window shows the contents over the text instead.
+    struct ColumnRequest: Equatable { let id = UUID(); var open = false }
+    var columnRequest: ColumnRequest?
     var bilingualArticleID: String?
     private var languageDefaults: UserDefaults?
     var readingLanguage = "zh" {

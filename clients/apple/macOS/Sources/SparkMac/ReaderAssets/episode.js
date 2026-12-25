@@ -208,7 +208,7 @@ function makeEpisode(model, oldNav) {
   }
   function select(key, resume=true) {
     if (!sections.has(key) || current===key) return
-    const from={text:current && chapterAt(),index:lastHeading,count:headings.length,key:current}
+    const from={text:current && chapterAt(),index:lastHeading,count:headings.length,key:current,chapters:headings.every(isChapter) && !sectionDirectory}
     if (current && ready) saved.set(current,{anchor:spot(),y:scrollY,layout:layoutKey()})
     if(legacy) {
       if(current && current!=='transcript') previousDraft=current
@@ -228,7 +228,7 @@ function makeEpisode(model, oldNav) {
     if (resume) {
       // Stay in the section that is being read. The English manuscript has the same chapters under other names.
       const chapters=sections.get(key).filter(visibleChapter)
-      const translated=[from.key,key].every(k=>k?.startsWith('speech')) && chapters.length===from.count
+      const translated=from.chapters && [from.key,key].every(k=>k?.startsWith('speech')) && chapters.length===from.count
       const section=ready && scrollY>40 && from.index>=0 &&
         (chapters.find(el=>el.textContent.trim()===from.text) || translated && chapters[from.index])
       scrollTo(0,0)

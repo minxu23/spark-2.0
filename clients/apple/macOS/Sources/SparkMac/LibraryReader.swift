@@ -233,7 +233,7 @@ struct RichArticle: NSViewRepresentable {
     @Binding var failed: Bool
     var media: Binding<LibraryMedia?> = .constant(nil)
     var episodeInfoRequest: UUID?
-    var columnRequest: UUID?
+    var columnRequest: Workspace.ColumnRequest?
     var measureTextWidth: (CGFloat) -> Void = { _ in }
     var trialFonts: [String: ReaderPreferences.TrialFont] = [:]
     var footer: [RelatedLink] = []
@@ -461,7 +461,7 @@ struct RichArticle: NSViewRepresentable {
         private var appliedLanguage = ""
         private var appliedFooter: [RelatedLink] = []
         private var handledEpisodeInfoRequest: UUID?
-        private var handledColumnRequest: UUID?
+        private var handledColumnRequest: Workspace.ColumnRequest?
         init(_ parent: RichArticle) {
             self.parent = parent
             handledEpisodeInfoRequest = parent.episodeInfoRequest
@@ -498,7 +498,7 @@ struct RichArticle: NSViewRepresentable {
             }
             if let request = parent.columnRequest, request != handledColumnRequest {
                 handledColumnRequest = request
-                view.evaluateJavaScript("column?.toggle()", completionHandler: nil)
+                view.evaluateJavaScript("column?.toggle(\(request.open))", completionHandler: nil)
             }
         }
 
