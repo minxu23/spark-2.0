@@ -220,7 +220,7 @@ public actor LocalLibrary {
         do { return try String(contentsOf: folder(entry.id).appending(path: Self.body(entry.rev)), encoding: .utf8) } catch CocoaError.fileReadNoSuchFile { throw Problem.missing } catch { throw Problem.closed }
     }
 
-    private func save(_ entry: Entry) throws {
+    func save(_ entry: Entry) throws {
         do { try JSONEncoder().encode(entry).write(to: folder(entry.id).appending(path: "entry.json"), options: Self.options) } catch { throw Problem.disk }
         entries[entry.id] = entry
         changed?()
@@ -411,7 +411,7 @@ public actor LocalLibrary {
     }
 
     /// Lies beside the others before the entry names it.
-    private func add(_ files: [(name: String, data: Data)], to id: String) throws -> [Entry.File] {
+    func add(_ files: [(name: String, data: Data)], to id: String) throws -> [Entry.File] {
         let place = folder(id).appending(path: "files")
         do {
             if !files.isEmpty { try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true) }

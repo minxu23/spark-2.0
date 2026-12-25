@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 import SparkMobile
@@ -11,6 +12,14 @@ import SparkMobile
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try text.write(to: url, atomically: true, encoding: .utf8)
     }
+
+    private nonisolated static func picture() -> Data {
+        let map = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 60, pixelsHigh: 60, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        return map.representation(using: .png, properties: [:])!
+    }
+    private nonisolated static let web: Subscriptions.Load = { .init(picture(), $0.url!) }
+    private nonisolated static let offline: Subscriptions.Load = { _ in throw URLError(.notConnectedToInternet) }
 
     @Test func aLibraryOfSparkOneComesToThePhoneWholeAndOnce() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
@@ -47,6 +56,8 @@ import SparkMobile
 
         ![图](attachments/0123456789abcdef.png) ![](attachments/fedcba9876543210.png) [另一篇](乙.md) ![](attachments/none.png)
 
+        [![连着](attachments/0123456789abcdef.png)](https://example.com/large)
+
         [阅读原文](http://example.com/a)
 
         ## 读后感
@@ -72,7 +83,7 @@ import SparkMobile
         let log = Data(#"{"path":"Spark/剪藏/甲.md","at":1790000000}"#.utf8 + [10])
         let list = Data(#"{"subscriptions":[{"name":"源","url":"https://example.com/feed","kind":"track","category":"组"}]}"#.utf8)
         let library = root.appendingPathComponent("Spark")
-        let (report, tally) = try await PhoneExport.copy(library, to: target, log: log, subscriptions: list)
+        let (report, tally) = try await PhoneExport.copy(library, to: target, log: log, subscriptions: list, load: Self.offline)
         #expect((tally.added, tally.known, tally.marks, tally.unplaced, tally.feeds) == (3, 0, 4, 0, 1))
         #expect(report.files == 2 && report.webPictures == 1 && report.missingPictures == 1 && report.tooLarge == 1 && report.read == 1)
 
@@ -90,22 +101,34 @@ import SparkMobile
         let clip = try #require(texts.first { $0.contains("第一段") }), episode = try #require(texts.first { $0.contains("整理后") })
         #expect(!texts.contains { $0.contains("不能出去") })
         #expect(clip.contains("第一段有重要的话，`a ==b== c` 不算。") && clip.contains("原网页：http://example.com/a") && clip.contains("## 原文"))
-        #expect(clip.contains("![图](attachments/0123456789abcdef.png) ![](https://example.com/p.png) 另一篇"))
+        // The phone draws only pictures that stand alone, also those that were links.
+        let lines = clip.components(separatedBy: "\n")
+        #expect(["![图](attachments/0123456789abcdef.png)", "![连着](attachments/0123456789abcdef.png)", "![](attachments/none.png)"].allSatisfy(lines.contains))
+        #expect(clip.contains("另一篇") && clip.contains("https://example.com/p.png"))
         #expect(!clip.contains("读后感") && !clip.contains("note-1") && !clip.contains("我的备注"))
         #expect(episode.contains("## 小结") && episode.contains("## 整理稿") && !episode.contains("原始的话") && !episode.contains("../"))
         let state = try String(contentsOf: #require(FileManager.default.contentsOfDirectory(at: target.appendingPathComponent("Reading"), includingPropertiesForKeys: nil).first), encoding: .utf8)
         #expect(["我的批注", "很好。", "我的备注", "标签一"].allSatisfy(state.contains))
         #expect(FileManager.default.fileExists(atPath: target.appendingPathComponent("Feeds/manual").path))
 
-        let again = try await PhoneExport.copy(library, to: target, log: log, subscriptions: list).1
+        let again = try await PhoneExport.copy(library, to: target, log: log, subscriptions: list, load: Self.offline).1
         #expect((again.added, again.known, again.feeds) == (0, 3, 0))
         #expect(try JSONDecoder().decode([PhoneExport.Row].self, from: Data(contentsOf: ledger)) == rows)
 
+        // With the network the picture comes along. An article that lies there already gets it only when that is asked for.
+        #expect(try await PhoneExport.copy(library, to: target, load: Self.web).1.repaired == 0)
+        let (mended, repaired) = try await PhoneExport.copy(library, to: target, repairs: true, load: Self.web)
+        #expect((repaired.repaired, repaired.added, mended.loaded, mended.webPictures) == (1, 0, 1, 0))
+        let whole = try folders.map { try String(contentsOf: $0.appendingPathComponent("body-1.md"), encoding: .utf8) }.first { $0.contains("第一段") }
+        #expect(whole?.contains("https://example.com/p.png") == false && whole?.contains("](<网页-1-图片-1.png>)") == true)
+        let kept = try String(contentsOf: #require(FileManager.default.contentsOfDirectory(at: target.appendingPathComponent("Reading"), includingPropertiesForKeys: nil).first), encoding: .utf8)
+        #expect(["我的批注", "很好。", "我的备注", "标签一"].allSatisfy(kept.contains))
+
         // A small batch has the same ids, so the whole export later adds only the rest.
         let small = root.appendingPathComponent("small/Local")
-        let first = try await PhoneExport.copy(library, to: small, some: 0).1
+        let first = try await PhoneExport.copy(library, to: small, some: 0, load: Self.offline).1
         #expect((first.added, first.known) == (1, 0))
-        let rest = try await PhoneExport.copy(library, to: small).1
+        let rest = try await PhoneExport.copy(library, to: small, load: Self.offline).1
         #expect((rest.added, rest.known) == (2, 1))
         await #expect(throws: LibraryIssue.self) { try await PhoneExport.copy(library, to: library.appendingPathComponent("x/y")) }
     }
