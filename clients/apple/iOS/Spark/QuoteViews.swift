@@ -52,8 +52,18 @@ struct QuoteRecord: View {
         return words
     }
 
+    /// The same for bold words of a quote as in the article: a face without a bold of its own hands them to the system's.
+    private func strong(_ words: AttributedString, all: Bool) -> AttributedString {
+        guard !FontShelf.shared.hasBold(appearance.style.body) else { return words }
+        var words = words
+        for run in words.runs where all || run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
+            words[run.range].font = .system(size: size, weight: .semibold)
+        }
+        return words
+    }
+
     @ViewBuilder private func line(_ block: QuoteMarkup.Block, _ marked: Bool) -> some View {
-        let words = Text(chinese(marked ? QuoteMarkup.inline(block.text) : AttributedString(block.text)))
+        let words = Text(strong(chinese(marked ? QuoteMarkup.inline(block.text) : AttributedString(block.text)), all: block.kind == .heading))
         if case .item(let marker) = block.kind {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(marker).frame(minWidth: 12, alignment: .trailing)

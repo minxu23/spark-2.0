@@ -60,6 +60,9 @@ import SwiftUI
         return result.familyName == font.familyName ? result : font
     }
 
+    /// Whether the font has a bold of its own. The system's type does, and so does one that is missing, which the system's stands in for.
+    func hasBold(_ id: String) -> Bool { font(id, size: 12, weight: .bold) != font(id, size: 12, weight: .regular) }
+
     /// Apple keeps these fonts on its own servers. One that was fetched before only has to be switched on.
     func prepare(_ id: String) {
         guard Self.downloads.contains(where: { $0.id == id }), !has(id), loading.insert(id).inserted else { return }

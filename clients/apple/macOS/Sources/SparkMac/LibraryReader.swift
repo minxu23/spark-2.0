@@ -82,6 +82,7 @@ struct LibraryReader: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("排版未能加载，正在显示原文。").foregroundStyle(.secondary)
                     Text(article.title).font(article.kind == "简报" ? prefs.briefFont(34 * style.scale, .bold) : .title)
+                        .chineseSigns(article.kind == "简报" ? prefs.briefHeading : "system")
                     ForEach(article.documents.indices, id: \.self) { i in
                         Text(verbatim: article.documents[i].markdown).textSelection(.enabled)
                     }
@@ -269,6 +270,7 @@ struct RichArticle: NSViewRepresentable {
             green ? "#06784E" : "#155BD7"
         }
         return ["episodeFocus":focus ? "1" : "0", "signal":signal, "paper":ReaderSurface.paper(style.sheet, night: night, palette: palette), "heading": heading, "body": face(style.body), "size":"\(style.size)px",
+                "bold": ReaderPreferences.hasNoBold(style.body, imported: trialFonts[style.body] != nil) ? "-apple-system,\"PingFang SC\"" : "var(--body)",
                 "width":"\(style.width)px", "line":"\(style.line)", "scale":"\(style.scale)",
                 "gap":"\(style.gap)em", "align":style.justified ? "justify" : "start",
                 "accent":accent, "headingInk":style.tinted ? accent : ink, "ink":ink,
