@@ -129,6 +129,7 @@ enum InvestmentMemoText {
             item.text("question") + (item.data?["blocking"]?.flag == true ? "（阻断决议）" : "") + (item.data?["due"]?.string.map { "　期限 " + $0 } ?? "")
         }, empty: "没有")
         add("执行计划", field("plan"), empty: "尚未填写")
+        add("投入计划", parts.tranches.map { project.trancheLine($0, then: then) })
         func written(_ items: [InvestmentRecord]) -> [String] { items.map { hidden.contains($0.id) ? heading($0, entry) + "\n依据的材料不允许导出" : opinion($0, parts.replies, entry) } }
         add("反对意见和无法回答的问题", written(parts.dissent.filter { !$0.challenges }), empty: "没有收到反对意见")
         let asked = written(parts.dissent.filter(\.challenges))

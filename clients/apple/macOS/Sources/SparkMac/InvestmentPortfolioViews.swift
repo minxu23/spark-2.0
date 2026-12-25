@@ -9,6 +9,9 @@ struct InvestmentPortfolioPage: View {
     @State private var editing: InvestmentHolding?
     @State private var settings = false
     @State private var removing: InvestmentHolding?
+    @State private var valuing: InvestmentHolding?
+    /// Where the holding that is about to be deleted was shown.
+    @State private var library: InvestmentStore.Library?
     @State private var lessons: [InvestmentStore.Lesson]?
     @State private var passed: [InvestmentStore.Passed] = []
     @State private var missing: [String] = []
@@ -27,6 +30,7 @@ struct InvestmentPortfolioPage: View {
                 }.padding(.bottom, 14)
                 if !error.isEmpty { InvestmentNotice(text: error, warning: true) }
                 events(portfolio)
+                InvestmentFundingSection(workspace: workspace)
                 review
                 holdings(portfolio, exposure)
                 if !portfolio.holdings.isEmpty {
@@ -47,8 +51,9 @@ struct InvestmentPortfolioPage: View {
         .confirmationDialog("删除这项资产记录？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
             Button("删除「" + item.name + "」", role: .destructive) { remove(item) }
             Button("取消", role: .cancel) {}
-        } message: { _ in Text("删除后不能在 Spark 里恢复。") }
+        } message: { item in Text((store.worth[item.id] == nil ? "" : "它的估价记录和收回的现金记录会一起删除。") + "删除后不能在 Spark 里恢复。") }
         .sheet(item: $editing) { item in InvestmentHoldingForm(store: store, holding: item) }
+        .sheet(item: $valuing) { item in InvestmentWorthSheet(store: store, holding: item) }
         .sheet(isPresented: $settings) { InvestmentPortfolioForm(store: store) }
     }
 
@@ -79,9 +84,10 @@ struct InvestmentPortfolioPage: View {
             if !exposure.excluded.isEmpty {
                 Text(exposure.excluded.map(\.holding.name).joined(separator: "、") + "没有折算汇率，没有计入合计。请在「币种与参照」里填写。").font(.callout).foregroundStyle(Theme.gold)
             }
+            if !store.worthProblem.isEmpty { InvestmentNotice(text: store.worthProblem, warning: true) }
             ForEach(exposure.rows) { row in line(row, portfolio) }
             let rates = [portfolio.ratesSource, portfolio.ratesDate].filter { !$0.isEmpty }.joined(separator: "，")
-            Text("价格和汇率由你填写，不会自动更新。" + (portfolio.rates.isEmpty ? "" : rates.isEmpty ? "汇率没有注明来源和日期。" : "汇率：" + rates + "。")).font(.caption).foregroundStyle(Theme.muted).padding(.top, 8)
+            Text("价格和汇率由你填写，不会自动更新。" + (portfolio.rates.isEmpty ? "" : rates.isEmpty ? "汇率没有注明来源和日期。" : "汇率：" + rates + "。") + "每项资产的「更多」里可以记录整体估价和收回的现金，它们不计入合计、占比和增减。").font(.caption).foregroundStyle(Theme.muted).padding(.top, 8)
         }
     }
 
@@ -101,18 +107,18 @@ struct InvestmentPortfolioPage: View {
                 Text(row.share.map { percent($0) } ?? "—").frame(width: 58, alignment: .trailing)
                 Menu("更多", systemImage: "ellipsis") {
                     Button("修改…") { editing = item }
-                    Button("删除…", role: .destructive) { removing = item }
+                    if store.worthProblem.isEmpty { Button("估价与收回的现金…") { valuing = item } }
+                    Button("删除…", role: .destructive) { (removing, library) = (item, store.library) }
                 }.labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(nil).accessibilityLabel("更多：" + item.name)
             }.monospacedDigit().padding(.vertical, 9)
+            if let worth = store.worth[item.id] { InvestmentWorthLines(worth: worth).padding(.bottom, 9) }
             Theme.rule.frame(height: 1)
         }
     }
 
     private func remove(_ item: InvestmentHolding) {
-        var next = store.portfolio
-        next.holdings.removeAll { $0.id == item.id }
         error = ""
-        Task { do { try await store.save(next) } catch { self.error = error.localizedDescription } }
+        Task { [library] in do { try await store.remove(item, in: library) } catch { self.error = error.localizedDescription } }
     }
 
     @ViewBuilder private func concentration(_ exposure: InvestmentPortfolio.Exposure) -> some View {
@@ -194,6 +200,7 @@ struct InvestmentPortfolioPage: View {
                 if held.contains(item.entry.id) { InvestmentChip(text: "有资产记录") }
                 Text(InvestmentLabel.type(item.due.record.type)).foregroundStyle(Theme.muted)
                 Text(item.entry.project.label(item.due.record)).lineLimit(1)
+                if item.late, item.entry.project.isReady(item.due) { InvestmentChip(text: "条件已满足") }
                 Spacer(minLength: 0)
             }.padding(.vertical, 6)
         }
@@ -231,7 +238,7 @@ struct InvestmentPortfolioPage: View {
     // MARK: Numbers
 
     /// Written the same way on every Mac, as the other figures of a project are.
-    private static let plain = Decimal.FormatStyle(locale: Locale(identifier: "en_US_POSIX")).grouping(.automatic)
+    private static let plain = Decimal.FormatStyle(locale: Locale(identifier: "en_US")).grouping(.automatic)
     private func money(_ value: Decimal) -> String { value.formatted(Self.plain.precision(.fractionLength(0...2))) }
     private func signed(_ value: Decimal) -> String { value.formatted(Self.plain.precision(.fractionLength(0...2)).sign(strategy: .always(includingZero: false))) }
     private func percent(_ value: Decimal) -> String { value.formatted(Self.plain.precision(.fractionLength(1))) + "%" }
@@ -240,6 +247,7 @@ struct InvestmentPortfolioPage: View {
 struct InvestmentHoldingForm: View {
     let store: InvestmentStore
     @State var holding: InvestmentHolding
+    @State private var library: InvestmentStore.Library?
     @State private var error = ""
     @State private var saving = false
     @Environment(\.dismiss) private var dismiss
@@ -266,7 +274,7 @@ struct InvestmentHoldingForm: View {
             }
         } actions: {
             Button("保存", action: save).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(prefs.control).disabled(saving)
-        }.interactiveDismissDisabled()
+        }.interactiveDismissDisabled().onAppear { if library == nil { library = store.library } }
     }
 
     private func field(_ label: String, _ text: Binding<String>, _ prompt: String) -> some View {
@@ -287,7 +295,7 @@ struct InvestmentHoldingForm: View {
         saving = true
         Task {
             defer { saving = false }
-            do { try await store.save(next); dismiss() } catch { self.error = error.localizedDescription }
+            do { try await store.save(next, in: library); dismiss() } catch { self.error = error.localizedDescription }
         }
     }
 }
@@ -295,6 +303,7 @@ struct InvestmentHoldingForm: View {
 struct InvestmentPortfolioForm: View {
     let store: InvestmentStore
     @State private var base: String
+    @State private var library: InvestmentStore.Library?
     @State private var rates: [String: String]
     @State private var source: String
     @State private var date: String
@@ -306,6 +315,7 @@ struct InvestmentPortfolioForm: View {
 
     init(store: InvestmentStore) {
         self.store = store
+        _library = State(initialValue: store.library)
         let now = store.portfolio
         _base = State(initialValue: now.base)
         _rates = State(initialValue: now.rates)
@@ -347,7 +357,7 @@ struct InvestmentPortfolioForm: View {
                 saving = true
                 Task {
                     defer { saving = false }
-                    do { try await store.save(next); dismiss() } catch { self.error = error.localizedDescription }
+                    do { try await store.save(next, in: library); dismiss() } catch { self.error = error.localizedDescription }
                 }
             }.keyboardShortcut(.defaultAction).disabled(saving)
         }.onChange(of: base) { rates = [:] }

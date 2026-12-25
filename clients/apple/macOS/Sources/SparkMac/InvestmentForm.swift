@@ -69,6 +69,13 @@ struct InvestmentField {
             .init("upside", "做成了会怎样", .text, "能有多大，凭什么这样估计"), .init("premises", "要同时成立的判断", .many("thesis")),
             .init("downside", "最坏会怎样", .text, "会损失多少，能不能承受"), .init("calculation", "依据的测算", .one("calculation")), .init("note", "备注", .text)
         ]
+        case "tranche": [
+            .init("name", "名称", .line, "例如：第一期，设备采购"), .init("amount", "金额", .decimal, "只填数字，写全额，例如 30000000"), .init("currency", "币种", .line, "例如 CNY"),
+            .init("status", "状态", .choice), .init("conditions", "要先满足的条件", .many("condition")), .init("due", "预计投出日", .date, "到这一天会提醒"),
+            .init("paidOn", "实际投出日", .date, shown: { $0.text("status") == "paid" }),
+            .init("override", "条件没有满足仍投出的理由", .text, shown: { $0.text("status") == "paid" }),
+            .init("correction", "更正原因", .text, "改动已投出的金额、币种、日期或状态时必须填写", shown: { _ in editing }), .init("note", "备注", .text)
+        ]
         case "option": [
             .init("name", "方案", .line), .init("baseline", "这是「维持现状或暂缓」方案", .flag),
             .init("investment", "投入", .text), .init("funding", "资金来源", .text), .init("timing", "时间", .text),
@@ -129,6 +136,7 @@ struct InvestmentField {
         case "evidence": ["nature": "disclosed"]
         case "task": ["question": "", "owner": .text(me), "blocking": false, "state": "open"]
         case "event": ["title": "", "status": "expected", "date": .text(InvestmentClock.day(InvestmentStore.today, in: info.zone))]
+        case "tranche": ["name": "", "amount": "", "status": "planned", "currency": "CNY"]
         case "promise": ["topic": "", "statement": "", "status": "open"]
         case "variance": ["cause": "information", "reason": "", "owner": .text(me)]
         case "decision": ["kind": "diary", "action": .text(info.actions[0]), "reason": "", "date": .text(InvestmentClock.day(InvestmentStore.today, in: info.zone))]
@@ -159,6 +167,8 @@ struct InvestmentFields: View {
     let fields: [InvestmentField]
     @Binding var draft: InvestmentValue
     let entry: InvestmentStore.Entry
+    /// The version that saving would replace.
+    var saved: InvestmentValue?
 
     var body: some View {
         ForEach(fields.filter { $0.shown(draft) && !hidden($0) }, id: \.key) { field in
@@ -183,6 +193,14 @@ struct InvestmentFields: View {
         return named.filter { !known.contains($0) }
     }
 
+    /// A tranche waits for prerequisites only. The others speak against the plan once they are met. One it already waits for stays in sight.
+    func offered(_ key: String, _ kind: String) -> [InvestmentRecord] {
+        let items = entry.project.current(kind)
+        guard type == "tranche" else { return items }
+        let known = Set(draft.strings(key) + (saved?.strings(key) ?? []))
+        return items.filter { $0.text("purpose") == "prerequisite" || known.contains($0.id) }
+    }
+
     private func chosen(_ id: String, _ key: String) -> Binding<Bool> {
         Binding(get: { draft.strings(key).contains(id) }, set: { on in
             let kept = draft.strings(key).filter { $0 != id } + (on ? [id] : [])
@@ -202,6 +220,8 @@ struct InvestmentFields: View {
         if field.key == "informant" { return !entry.outlook }
         if type == "outlook", field.key == "premises" { return entry.project.current("thesis").isEmpty && draft[field.key] == nil }
         if type == "outlook", field.key == "option" { return !entry.project.info.enterprise }
+        if type == "tranche", field.key == "override" { return draft["override"] == nil && entry.project.waiting(draft).isEmpty }
+        if type == "tranche", field.key == "correction" { return saved?.text("status") != "paid" }
         // An older service refuses what it doesn't know.
         if type == "decision", ["memo", "cause", "lesson"].contains(field.key) { return !entry.reviews || field.key == "memo" && entry.project.current("memo").isEmpty }
         return false
@@ -255,8 +275,10 @@ struct InvestmentFields: View {
                 if !chosen.isEmpty, !subjects.contains(where: { $0.id == chosen }) { Text(entry.project.subjectName(chosen)).tag(chosen) }
             }.secondaryPicker().labelsHidden().accessibilityLabel(field.label)
         case .many(let kind):
-            let items = entry.project.current(kind), gone = missing(field.key, kind)
-            if items.isEmpty, gone.isEmpty { Text("项目里还没有\(InvestmentLabel.type(kind))。").foregroundStyle(Theme.muted) }
+            let items = offered(field.key, kind), gone = missing(field.key, kind)
+            if items.isEmpty, gone.isEmpty {
+                Text(type == "tranche" ? "还没有可选的。先新增一项条件，用途选「前提条件」。" : "项目里还没有\(InvestmentLabel.type(kind))。").foregroundStyle(Theme.muted)
+            }
             ForEach(items) { Toggle(entry.project.label($0), isOn: chosen($0.id, field.key)) }
             if !gone.isEmpty {
                 ForEach(gone, id: \.self) { Toggle("已删除的记录", isOn: chosen($0, field.key)) }
@@ -432,7 +454,7 @@ struct InvestmentForm: View {
                         if let other { comparison(other, entry) }
                         if request.type == "decision" { earlier(entry) }
                         InvestmentFields(type: request.type, fields: InvestmentField.all(request.type, editing: request.record != nil),
-                                         draft: $draft, entry: entry)
+                                         draft: $draft, entry: entry, saved: (other ?? request.record)?.data)
                         if request.type == "decision" {
                             Text("保存时会记下项目里每条记录和材料的当前版本。决策保存后不能修改，写错时追加更正。")
                                 .font(.caption).foregroundStyle(Theme.muted)
@@ -473,7 +495,8 @@ struct InvestmentForm: View {
         var value = request.record?.data ?? InvestmentField.starting(request.type, me: entry.me, info: entry.project.info)
         // These belong to one version, not to the next.
         for key in ["reason", "signal"] where request.record != nil && request.type == "thesis" { value = value.setting(key, nil) }
-        if request.type == "observation" { value = value.setting("correction", nil) }
+        if ["observation", "tranche"].contains(request.type) { value = value.setting("correction", nil) }
+        if request.type == "tranche", request.record == nil, let last = entry.project.current("tranche").last { value = value.setting("currency", .text(last.text("currency"))) }
         // A figure that is no longer shown must not come back through the form.
         if let record = request.record, record.type == "observation", entry.project.isLocked(record) { value = value.setting("value", nil) }
         for (key, field) in request.preset { value = value.setting(key, field) }
@@ -505,6 +528,9 @@ struct InvestmentForm: View {
         let shown = Set(InvestmentField.all(request.type, editing: true).filter { $0.shown(value) }.map(\.key))
         for field in InvestmentField.all(request.type, editing: true) where !shown.contains(field.key) { value = value.setting(field.key, nil) }
         if request.type == "condition", value.text("kind") == "manual" { value = value.setting("rule", nil) }
+        if request.type == "tranche" {
+            value = value.setting("amount", .text(InvestmentLabel.digits(value.text("amount")))).setting("currency", .text(value.text("currency").uppercased()))
+        }
         // A figure changed by hand no longer comes from the SEC.
         if request.type == "observation", let old = request.record?.data, ["metric", "period", "value", "missing"].contains(where: { value.tidied[$0] != old[$0] }) {
             value = value.setting("feed", nil)
@@ -522,7 +548,7 @@ struct InvestmentForm: View {
                 try await store.write(project, [.init(request.type, id, base: base, Self.cleaned(draft, request))] + request.also(id))
                 dismiss()
             } catch let problem as InvestmentProblem {
-                error = InvestmentMessage.text(problem, store.entry(project)?.project)
+                error = InvestmentMessage.text(problem, store.entry(project)?.project, type: request.type)
                 if problem.reason == "revision_conflict" {
                     await store.load(open: project)
                     if let current = store.entry(project)?.project.versions(request.type, id).last, current.rev != base {
@@ -537,7 +563,10 @@ struct InvestmentForm: View {
 
 enum InvestmentMessage {
     /// Adds the names of the records behind a refusal.
-    static func text(_ problem: InvestmentProblem, _ project: InvestmentProject?) -> String {
+    static func text(_ problem: InvestmentProblem, _ project: InvestmentProject?) -> String { text(problem, project, type: "") }
+
+    /// Without a default for the type: the version for any error would then call itself.
+    static func text(_ problem: InvestmentProblem, _ project: InvestmentProject?, type: String) -> String {
         var text = problem.localizedDescription
         if problem.reason == "invalid_request" {
             let names = ["value": "数值", "rule": "条件规则", "threshold": "阈值", "metric": "指标", "period": "期间", "statement": "判断", "name": "名称", "title": "标题",
@@ -546,7 +575,8 @@ enum InvestmentMessage {
                          "limits": "上限", "cost": "费用上限", "steps": "步骤", "materials": "步骤的材料", "query": "步骤的数据", "question": "问题", "secrets": "保密词",
                          "reviewers": "评审人", "due": "截止日期", "points": "意见", "text": "内容", "stance": "结论", "request": "决策请求", "subject": "对象", "subjects": "研究对象"]
             let key = problem.field.split(separator: ".").last.map(String.init) ?? ""
-            let label = names[key] ?? InvestmentSchema.recordTypes.lazy.flatMap { InvestmentField.all($0, editing: true) }.first { $0.key == key }?.label
+            // The form names its own fields. The same key can mean something else in another record.
+            let label = InvestmentField.all(type, editing: true).first { $0.key == key }?.label ?? names[key] ?? InvestmentSchema.recordTypes.lazy.flatMap { InvestmentField.all($0, editing: true) }.first { $0.key == key }?.label
             if key == "observation" { return "选中的数值已不能使用，请重新选择。" }
             if let label { text = "「\(label)」没有填写或格式不正确，请检查后再保存。" }
         }

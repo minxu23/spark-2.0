@@ -473,6 +473,7 @@ public struct InvestmentProject: Sendable {
                 throw InvestmentProblem(409, "still_referenced", records: users.map(\.key))
             }
             if record.type == "option", before?.data?["baseline"]?.flag == true { try requireBaseline() }
+            if record.type == "tranche", before?.text("status") == "paid" { throw InvestmentProblem(409, "tranche_paid", records: [record.key]) }
             return
         }
         let lead = author == info.lead
@@ -532,6 +533,7 @@ public struct InvestmentProject: Sendable {
             if before?.data?["baseline"]?.flag == true, data["baseline"]?.flag != true { try requireBaseline() }
         case "memo":
             guard info.enterprise else { throw InvestmentSchema.bad("type") }
+        case "tranche": try verifyTranche(record, old: before?.data, data)
         case "decision":
             let kind = data.text("kind")
             guard kind != "resolution" || info.enterprise, kind != "diary" || !info.enterprise else {

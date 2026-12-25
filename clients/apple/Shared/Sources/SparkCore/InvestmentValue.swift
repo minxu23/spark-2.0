@@ -87,6 +87,8 @@ public struct InvestmentProblem: Error, Equatable, LocalizedError, Sendable {
         case "revision_conflict": "这条记录已被修改。请对照两个版本后再保存。"
         case "reason_required": "请写明这次修改的理由。"
         case "correction_required": "已确认的数值不能直接改写，请写明更正原因。"
+        case "conditions_open": "还有条件没有确认满足。仍要标为已投出时，请写明理由。"
+        case "tranche_paid": "已投出的一期不能删除。记错时请改为已取消，并写明更正原因。"
         case "duplicate_observation": "这一期已有相同口径的数值，请更正原来的那条。"
         case "duplicate_link": "这条证据已经和它关联。"
         case "metric_in_use": "这个指标已有数值，不能再改单位和口径。请另建一个指标。"

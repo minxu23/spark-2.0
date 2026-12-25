@@ -451,7 +451,7 @@ struct InvestmentToday: View {
             parts.append(InvestmentLabel.value("result", first.text("result")) + "：" + project.label(first))
             if review.signals.count > 1 { parts.append("另有 \(review.signals.count - 1) 条提醒") }
         }
-        if !review.due.isEmpty { parts.append(review.due.count == 1 ? "到期：" + project.label(review.due[0].record) : "\(review.due.count) 项到期") }
+        if !review.due.isEmpty { parts.append(review.due.count == 1 ? (project.isReady(review.due[0]) ? "条件已满足：" : "到期：") + project.label(review.due[0].record) : "\(review.due.count) 项到期") }
         if let gap = gaps.first { parts.append(gap.name + gap.gapText) }
         if !review.updates.isEmpty { parts.append("来源有 \(review.updates.count) 条新内容") }
         return parts.joined(separator: "　·　")

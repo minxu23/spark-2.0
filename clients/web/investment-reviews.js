@@ -268,6 +268,7 @@ globalThis.createInvestmentReviews = page => {
     add("前提条件和阻断项", kept("prerequisites").map(({ data }) => `${data.text}（${data.kind !== "manual" ? "按数值或证据判断" : data.met ? "已确认满足" : "尚未确认满足"}${data.blocking ? "，未满足时阻断决议" : ""}）`), "没有前提条件");
     add("未关闭的问题", kept("gaps").map(({ data }) => data.question + (data.blocking ? "（阻断决议）" : "") + (data.due ? `　期限 ${data.due}` : "")), "没有");
     add("执行计划", [data.plan], "尚未填写");
+    add("投入计划", kept("tranches").map(item => page.trancheLine(item, frozen)));
     // Word for word. A summary can't stand in for it.
     const written = item => `${word("role", item.data.role)}　${item.data.model ? "模型 " + item.data.model : person(item.author)}${challenges(item) ? "" : "：" + word("stance", item.data.stance)}\n`
       + (muted(item) ? gone() : hidden.has(item.id) ? "依据的材料不允许导出" : item.data.points.map((point, index) => [`${word("point", point.kind)}：${point.text}${basis(point, item)}`, ...replies.filter(reply => reply.data.to === item.id && reply.data.point === index)
