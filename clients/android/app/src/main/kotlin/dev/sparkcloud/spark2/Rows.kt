@@ -289,7 +289,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
     var menu by remember { mutableStateOf(false) }
     val picked = work?.picked
     val isPicked = picked?.contains(item.key) == true
-    val press = if (picked == null && connection.isLocal && item.kind == ResourceKind.DOC) ({ menu = true }) else null
+    val press = if (picked == null && (if (connection.isLocal) item.kind == ResourceKind.DOC else connection.canChoose)) ({ menu = true }) else null
     var finger by remember { mutableStateOf(DpOffset.Zero) }
     Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().finger { finger = it }) {
         Column(Modifier.combinedClickable(role = if (picked == null) Role.Button else Role.Checkbox, onLongClickLabel = press?.let { "更多操作" }, onLongClick = press,
@@ -365,7 +365,7 @@ private fun FoldedRow(connection: Connection, item: ShelfItem, open: () -> Unit)
     }
 }
 
-/** What can be done with an article of this phone without opening it. */
+/** What can be done with an article without opening it. */
 @Composable
 fun ItemActions(connection: Connection, item: ShelfItem, work: RowWork? = null, archived: () -> Unit = {}, close: () -> Unit) {
     val context = LocalContext.current
@@ -376,6 +376,7 @@ fun ItemActions(connection: Connection, item: ShelfItem, work: RowWork? = null, 
     flag(ReadingFlag.STARRED, item.starred == true, "加星标", "取消星标")
     flag(ReadingFlag.LATER, item.later == true, "稍后再读", "移出稍后再读")
     flag(ReadingFlag.READ, item.read == true, "标为已读", "标为未读")
+    if (!connection.isLocal) return
     if (work != null) {
         val scope = rememberCoroutineScope()
         // Only while the list is there, or a sheet of the system would open over something else.
@@ -394,7 +395,7 @@ fun ItemActions(connection: Connection, item: ShelfItem, work: RowWork? = null, 
         session.work {
             val problem = connection.setArchived(item.id, true)
             if (problem == null) archived()
-            tell(context, problem ?: "已移到废纸篓，可以在「书架」底部恢复")
+            tell(context, problem ?: if (session.librarySync.value?.state?.value?.isOn == true) "已移到废纸篓，同步过的在服务上也会移到废纸篓" else "已移到废纸篓，可以在「书架」底部恢复")
         }
     })
 }

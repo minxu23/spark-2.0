@@ -378,6 +378,9 @@ class MobileSession(
         work { episodes?.resume() }
     }
 
+    /** Whether this phone belongs to a service, also before that has answered. */
+    val isPaired get() = _connection.value != null || store.load() != null
+
     /** Something was stored from another app. Whoever has no service finds it when Spark opens. */
     fun stored() {
         if (_connection.value == null && store.load() == null) library?.wasOpen = true

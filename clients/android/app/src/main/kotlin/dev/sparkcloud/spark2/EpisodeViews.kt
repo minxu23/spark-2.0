@@ -55,7 +55,7 @@ import dev.sparkcloud.spark2.core.ResourceKind
 import dev.sparkcloud.spark2.core.ShelfItem
 import dev.sparkcloud.spark2.core.Transcript
 
-private val session @Composable get() = (LocalContext.current.applicationContext as SparkApp).session
+internal val session @Composable get() = (LocalContext.current.applicationContext as SparkApp).session
 
 /** Runs [start] at once, or after the person has chosen a model. */
 fun Episodes.withModel(place: Place, start: () -> Unit) {

@@ -199,7 +199,7 @@ class ReadingStore internal constructor(folder: File?, internal val identity: Id
     fun record(key: ShelfItem.Key): ReadingRecord = records[key] ?: EMPTY
     internal val all: Map<ShelfItem.Key, ReadingRecord> get() = records
 
-    internal val noted get() = records.values.count { it.hasNotes }
+    val noted get() = records.values.count { it.hasNotes }
 
     /** False when nothing was changed because the earlier state could not be read. [tells] is false for what the service said itself. */
     internal fun change(key: ShelfItem.Key, shows: Boolean = true, tells: Boolean = true, edit: (ReadingRecord) -> ReadingRecord): Boolean {

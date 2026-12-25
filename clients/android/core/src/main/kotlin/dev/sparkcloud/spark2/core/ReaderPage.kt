@@ -128,6 +128,8 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     internal var isReporting = false
     /** Whether it is on the screen. */
     var isOpen = false
+    /** How many screens show words of this article that somebody may be writing. */
+    var writing = 0
     /** New places that the person confirmed and the service does not know yet. */
     internal val confirming = mutableSetOf<String>()
     /** Why the last reading did not work. */

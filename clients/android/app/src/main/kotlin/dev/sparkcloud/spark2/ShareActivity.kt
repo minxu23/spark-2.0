@@ -128,5 +128,5 @@ private fun Form(library: Connection, incoming: Incoming, close: () -> Unit, don
     if (incoming.missed > 0) Note("有 ${incoming.missed} 项没有读到，不会收录。")
     Field(remark, { remark = it }, "备注", hint = "备注（可选）", lines = 4)
     Toggle("稍后再读", "", later) { later = it }
-    Meta("只存在这台手机上，不上传。", Modifier.clearAndSetSemantics {})
+    Meta(if (session.isPaired) "先存在这台手机上。打开了资料库同步时，也会存到你的服务，只有你能看到。" else "只存在这台手机上，不上传。", Modifier.clearAndSetSemantics {})
 }

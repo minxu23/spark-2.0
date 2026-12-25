@@ -48,7 +48,7 @@ open class SparkApp : Application() {
 
     private val network = object : ConnectivityManager.NetworkCallback() {
         // The system also tells of the network that was there all along, just after Spark has begun its work.
-        override fun onAvailable(network: Network) { if (SystemClock.elapsedRealtime() - began > 5_000) session.work { session.episodes?.resume() } }
+        override fun onAvailable(network: Network) { if (SystemClock.elapsedRealtime() - began > 5_000) { session.work { session.episodes?.resume() }; session.reconnect() } }
     }
     val look by lazy { ListLook(getSharedPreferences("look", MODE_PRIVATE)) }
     val note by lazy { NoteDraft(root) }
@@ -84,6 +84,8 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         app.shown(false)
         session.flush()
+        // What the reader did last goes to the service while the system still lets Spark run.
+        session.work { session.leave() }
     }
 
     override fun onNewIntent(intent: Intent) {

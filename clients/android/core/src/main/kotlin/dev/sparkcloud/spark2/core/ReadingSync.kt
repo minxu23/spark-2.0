@@ -157,7 +157,7 @@ class ReadingSync internal constructor(private val connection: Connection) {
     internal suspend fun glance(page: ReaderPage) {
         val key = page.item.key
         val document = page.state.value.document ?: return
-        fun isBusy() = !isOn || key in skipped || key in fresh || key in running
+        fun isBusy() = page.writing > 0 || !isOn || key in skipped || key in fresh || key in running
         // Words on the way go through [settle], which reads the other side as well.
         if (isBusy()) return
         val known = store.record(key)
