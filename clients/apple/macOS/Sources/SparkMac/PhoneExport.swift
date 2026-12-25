@@ -14,6 +14,8 @@ import SparkMobile
 enum PhoneExport {
     static let argument = "--copy-for-phone"
     static let largest: Int64 = 60 * 1024 * 1024
+    /// The phone opens large papers as well.
+    static let largestPDF: Int64 = 150 * 1024 * 1024
 
     struct Report: Equatable {
         var articles = 0, files = 0, missingPictures = 0, webPictures = 0, loaded = 0, tooLarge = 0, read = 0, readUnknown = 0, skipped = 0
@@ -320,7 +322,7 @@ enum PhoneExport {
             do {
                 let (file, size) = try asset.openVerified(limit: .max)
                 defer { try? file.close() }
-                if size > PhoneExport.largest {
+                if size > (asset.mime == "application/pdf" ? PhoneExport.largestPDF : PhoneExport.largest) {
                     tooLarge += 1
                     sizes[path] = Int64(size)
                 } else { data = try file.readToEnd() }
