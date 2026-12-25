@@ -84,7 +84,8 @@ enum YouTubeCaptions {
                       || (item["format_note"] as? String)?.lowercased().contains("original") == true else { continue }
             if spoken[family(code)] == nil { spoken[family(code)] = code }
         }
-        let reported = (spoken.count == 1 ? spoken.first?.value : nil) ?? (info["language"] as? String).map(normalize)
+        let marked = spoken.count == 1 ? spoken.first?.value : nil
+        let reported = marked ?? (info["language"] as? String).map(normalize)
         let originalFamilies = Set(candidates.compactMap { track -> String? in
             let code = normalize(track.code)
             guard !track.manual, code.hasSuffix("-orig") else { return nil }
@@ -106,13 +107,17 @@ enum YouTubeCaptions {
             let group = family(language)
             guard let priority = preferredFamilies.firstIndex(of: group) else { return nil }
             let variant = language == preferences[priority] ? 0 : 1
-            if track.manual { return (track, (0, priority, variant, track.code)) }
+            // A translation that the uploader wrote comes after every track of what was said.
+            // Only when the source is certain: without a mark, the language of the listing can be that of a dub.
+            let translated = sourceFamily != nil && (marked != nil || originalFamilies == Set([sourceFamily].compactMap { $0 }))
+                && group != sourceFamily
+            if track.manual { return (track, (translated ? 3 : 0, priority, variant, track.code)) }
             if isOriginal {
                 // Other -orig tracks can be recognition of dubbed audio.
                 guard sourceFamily == group else { return nil }
                 return (track, (1, priority, variant, track.code))
             }
-            return (track, (2, priority, variant, track.code))
+            return (track, (translated ? 4 : 2, priority, variant, track.code))
         }
         if let best = ranked.min(by: { $0.1 < $1.1 }) { return best.0 }
         if manual.keys.allSatisfy({$0=="live_chat"}) && automatic.isEmpty,
