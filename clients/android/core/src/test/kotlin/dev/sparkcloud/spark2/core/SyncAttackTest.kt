@@ -64,6 +64,22 @@ class SyncAttackTest {
         assertFalse("a deletion that nobody asked for reached the service", there("a").archived)
     }
 
+    @Test fun wordsOfAnotherDeviceWaitUntilTheWritingIsDone() = runTest {
+        service.put("a", Article("甲", "一", remark = "从前"))
+        val phone = connected().also { start(it) }
+        val page = phone.local.page(item("a").key)!!
+        page.open()
+        page.writing += 1
+        there("a").remark = "电脑上写的"
+        page.setReflection("手机上写的")
+        phone.sync.run(true)
+        assertEquals("手机上写的", phone.record("a").reflection)
+        page.writing -= 1
+        advanceTimeBy(30_000); runCurrent()
+        assertTrue(phone.record("a").reflection.let { "手机上写的" in it && "电脑上写的" in it })
+        assertEquals(phone.record("a").reflection, there("a").remark)
+    }
+
     @Test fun unstarringReachesTheServiceAfterARestart() = runTest {
         service.put("a", Article("甲", "一", starred = true))
         val phone = connected().also { start(it) }

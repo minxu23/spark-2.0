@@ -484,12 +484,32 @@ private fun Writing(page: ReaderPage) = DisposableEffect(page) {
     onDispose { page.writing -= 1 }
 }
 
-/** Words that are being written, and that another device may have changed under them. */
+/** Words that are being written, and that another device may change under them. */
+internal class Words(kept: String) {
+    var text by mutableStateOf(kept)
+        private set
+    /** What was typed and has not come back from the store. It arrives late, and must not take away the letters after it. */
+    private val typed = ArrayDeque(listOf(kept))
+
+    fun type(new: String) {
+        text = new
+        typed += new
+    }
+
+    /** Everything typed is kept at once, so what was not typed here came from elsewhere, and may hold these words already. */
+    fun arrive(kept: String) {
+        val place = typed.indexOf(kept)
+        if (place >= 0) repeat(place) { typed.removeFirst() } else {
+            typed.clear()
+            type(kept)
+        }
+    }
+}
+
 @Composable
-private fun rememberWords(key: Any?, kept: String): MutableState<String> {
-    val words = remember(key) { mutableStateOf(kept) }
-    // Everything typed is kept at once, so what differs came from elsewhere, and may hold these words already.
-    LaunchedEffect(kept) { if (words.value != kept) words.value = kept }
+private fun rememberWords(key: Any?, kept: String): Words {
+    val words = remember(key) { Words(kept) }
+    LaunchedEffect(words, kept) { words.arrive(kept) }
     return words
 }
 
@@ -505,12 +525,12 @@ fun MarkScreen(page: ReaderPage, id: String, made: List<String>, close: () -> Un
     // What was marked in one go belongs together, also after a first word of the note.
     val ids = remember(id) { joined?.ids ?: listOf(id) }
     val quote = remember(id) { joined?.quote ?: highlight?.quote }
-    var words by rememberWords(id, present?.note ?: highlight?.note.orEmpty())
+    val words = rememberWords(id, present?.note ?: highlight?.note.orEmpty())
     Writing(page)
     var deleting by remember(id) { mutableStateOf(false) }
     val leave = {
         // These were made only for the note that was not written.
-        if (words.isBlank()) page.removeHighlights(made)
+        if (words.text.isBlank()) page.removeHighlights(made)
         close()
     }
     BackHandler(onBack = leave)
@@ -520,9 +540,9 @@ fun MarkScreen(page: ReaderPage, id: String, made: List<String>, close: () -> Un
         Trouble(page)
         if (id in state.moved) Moved(page, id)
         else trouble(state, present)?.let { Text(it, color = Spark.colors.warm) }
-        LimitedField(words, { words = it; page.setNote(id, it) }, "笔记", "写下想法", Highlight.NOTE_LIMIT)
+        LimitedField(words.text, { words.type(it); page.setNote(id, it) }, "笔记", "写下想法", Highlight.NOTE_LIMIT)
         quote?.let { PlainButton("复制文字") { context.copy(it) } }
-        PlainButton("删除划线", Spark.colors.warm) { if (words.isBlank()) { page.removeHighlights(ids); close() } else deleting = true }
+        PlainButton("删除划线", Spark.colors.warm) { if (words.text.isBlank()) { page.removeHighlights(ids); close() } else deleting = true }
         if (deleting) AlertDialog({ deleting = false }, { PlainButton("删除", Spark.colors.warm) { deleting = false; page.removeHighlights(ids); close() } }, containerColor = Spark.colors.paper,
                                   dismissButton = { PlainButton("取消") { deleting = false } }, title = { Text("删除这处划线？") }, text = { Text("写在这里的笔记会一起删除，不能恢复。") })
     }
@@ -547,7 +567,7 @@ private fun Moved(page: ReaderPage, id: String) {
 fun NotesScreen(page: ReaderPage, isBeside: Boolean = false, close: () -> Unit) {
     val state by page.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var reflection by rememberWords(page, state.record.reflection)
+    val reflection = rememberWords(page, state.record.reflection)
     var isFocused by remember(page) { mutableStateOf(false) }
     // Beside the article it stands there for as long as somebody reads, and what others write has to arrive.
     if (!isBeside || isFocused) Writing(page)
@@ -556,7 +576,7 @@ fun NotesScreen(page: ReaderPage, isBeside: Boolean = false, close: () -> Unit) 
     BackHandler(onBack = close)
     Sheet("笔记", "关闭", close) {
         Trouble(page)
-        Box(Modifier.onFocusChanged { isFocused = it.hasFocus }) { LimitedField(reflection, { reflection = it; page.setReflection(it) }, "读后想法", "读后想法", ReadingRecord.REFLECTION_LIMIT) }
+        Box(Modifier.onFocusChanged { isFocused = it.hasFocus }) { LimitedField(reflection.text, { reflection.type(it); page.setReflection(it) }, "读后想法", "读后想法", ReadingRecord.REFLECTION_LIMIT) }
         if (state.highlights.isEmpty()) Meta("还没有划线。长按正文里的文字，选「划线」或「写笔记」。")
         state.joined.forEach { joined ->
             val highlight = joined.last

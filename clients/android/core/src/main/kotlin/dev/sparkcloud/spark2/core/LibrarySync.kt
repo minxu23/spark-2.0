@@ -96,7 +96,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
                      /** Unix seconds of the last whole comparison. */ val last: Long? = null)
 
     /** Milliseconds from a change to its sending, and the wait for a service that does not answer. Seconds between two whole comparisons. */
-    internal class Pauses(val change: Long = 5_000, val retry: Long = 60_000, val whole: Long = 600)
+    internal class Pauses(val change: Long = 5_000, val retry: Long = 60_000, val whole: Long = 60)
 
     /** The connection ended, or the person switched it off. */
     private class Stopped : Exception()
@@ -856,6 +856,8 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
             if (pair.archived || pair.gone || entry.archived || !isOurs(entry) || entry.rev != pair.own) continue
             val own = ShelfItem.Key(ResourceKind.DOC, id)
             val far = ShelfItem.Key(ResourceKind.DOC, pair.remote)
+            // The words of another device would take the place of those that somebody is writing. They come when that is done.
+            if ((local.pages[own]?.writing ?: 0) > 0 || (connection.pages[far]?.writing ?: 0) > 0) continue
             val row = rows[pair.remote]
             val base = pair.state ?: Personal()
             val listed = row?.let { Listed(ReadingFlag.entries.filter { flag -> it[flag] == true }.toSet(), it.notes ?: 0) }
