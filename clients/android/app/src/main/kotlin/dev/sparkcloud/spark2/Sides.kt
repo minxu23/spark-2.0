@@ -78,6 +78,13 @@ sealed interface Side {
     /** What a Cloud offers to all its members, on the shelf. */
     enum class Public(val title: String) : Side { LATEST("最新"), SOURCES("来源"), POSTS("广场"), OWN("我发布的") }
 
+    data object Projects : Side
+    /** One page of a research project. */
+    data class Project(val id: String, val part: Part = Part.OVERVIEW) : Side { enum class Part(val title: String) { OVERVIEW("概览"), JUDGEMENTS("判断"), FIGURES("指标"), CALENDAR("日历"), REPORTS("报告") } }
+    data class Judgement(val project: String, val id: String) : Side
+    /** It shows what only the connected service has. */
+    val isRemote get() = this is Public || this == Projects || this is Project || this is Judgement
+
     val saved: String
         get() = when (this) {
             Notes -> "notes"
@@ -88,7 +95,7 @@ sealed interface Side {
             is Kind -> (if (isSingle) "single " else "kind ") + kind.name
             is Topic -> "topic $name"
             // It needs the connection, which is not there at once after a new start.
-            is Public -> ""
+            is Public, Projects, is Project, is Judgement -> ""
         }
 
     companion object {
@@ -207,6 +214,9 @@ fun SidePage(connection: Connection, place: Place, look: Side, covered: Boolean)
             is Side.Topic -> OneTopic(connection, place, look.name, covered, back)
             Side.Marks -> Marks(connection, place) { SubTop(it, back) }
             is Side.Public -> PublicPage(connection, place, look, back)
+            Side.Projects -> ProjectsPage(place, back)
+            is Side.Project -> ProjectPage(place, look, back)
+            is Side.Judgement -> JudgementPage(place, look, back)
         }
     }
 }

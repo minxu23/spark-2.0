@@ -964,6 +964,78 @@ let x = 1
         shot("a8-own")
     }
 
+    @Test fun researchIsReviewedAndFedFromAnArticle() {
+        val service = (app as TrialApp).service
+        service.hasResearch = true
+        service.put("far", "服务上的文章", "第一段，说说同步。\n\n第二段写到**新供应商**已经通过认证。")
+        start()
+        assertEquals(0, screen.onAllNodesWithText("研究项目").fetchSemanticsNodes().size)
+        pair()
+        click("今天")
+        waitFor("研究复核")
+        shot("b0-today")
+        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("主要客户会在一年内引入第三家供应商"))
+        click("主要客户会在一年内引入第三家供应商")
+        waitFor("主要客户把两家供应商增加到三家，新供应商的份额约一成。")
+        shot("b1-judgement")
+        click("主要客户把两家供应商增加到三家，新供应商的份额约一成。")
+        waitFor("行业周报：供应商名单")
+        shot("b2-text")
+        screen.onNodeWithContentDescription("返回").performClick()
+        click("复核")
+        waitFor("状态，目前为部分支持")
+        click("获得支持")
+        screen.onNodeWithText("保存").performScrollTo().performClick()
+        waitFor("请写下理由。")
+        screen.onNode(hasSetTextAction() and androidx.compose.ui.test.hasContentDescription("理由")).performTextInput("第三家已通过认证")
+        shot("b3-review")
+        screen.onNodeWithText("保存").performScrollTo().performClick()
+        waitFor("，第三家已通过认证")
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("研究复核", gone = true)
+        click("书架")
+        waitFor("研究项目")
+        shot("b4-shelf")
+        click("研究项目")
+        waitFor("供应链重组")
+        shot("b5-projects")
+        click("供应链重组")
+        waitFor("待核实问题")
+        shot("b6-overview")
+        for ((index, part) in listOf("判断", "指标", "日历", "报告").withIndex()) {
+            click(part)
+            waitFor(listOf("现有供应商的份额会降到五成以下", "10.2%", "客户公布年度供应商名单", "第三季度复核")[index])
+            shot("b7-$index")
+        }
+        screen.onNodeWithContentDescription("新增").performClick()
+        click("录入数值")
+        waitFor("已核对原文")
+        shot("b8-figure")
+        click("取消")
+        screen.onNodeWithContentDescription("返回").performClick()
+        // From an article, by selecting words.
+        click("今天")
+        waitFor("服务上的文章")
+        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("服务上的文章"))
+        screen.onAllNodesWithText("服务上的文章")[0].performClick()
+        wait { texts().any { "新供应商" in it.text } }
+        val words = texts().first { "新供应商" in it.text }
+        val at = words.text.indexOf("新供应商")
+        select(words, at, at + 4, 2)
+        waitFor("加入后，项目的其他参与人可以阅读这篇文章的全文。")
+        shot("b9-gather")
+        click("反驳")
+        screen.onNodeWithText("加入").performScrollTo().performClick()
+        waitFor("加入研究", gone = true)
+        wait { texts().any { "新供应商" in it.text } }
+        val file = app.session.connection.value!!.research!!.file("p1")
+        assertEquals(listOf("opposes", "opposes", "supports"), file.state.value.proofs("thesis", "t1").map { it.relation })
+        // Nothing stays when the service goes.
+        screen.runOnUiThread { app.session.disconnect() }
+        wait { app.session.connection.value == null }
+        assertEquals(null, file.state.value.project)
+    }
+
     @Test fun whatLiesOnTheServiceGoesToTheTrashAfterAQuestion() {
         val service = (app as TrialApp).service
         service.put("far", "服务上的文章", "第一段。", isShared = true)

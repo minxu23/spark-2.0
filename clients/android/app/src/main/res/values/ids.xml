@@ -2,4 +2,5 @@
 <resources>
     <item name="mark_words" type="id" />
     <item name="write_note" type="id" />
+    <item name="gather_words" type="id" />
 </resources>

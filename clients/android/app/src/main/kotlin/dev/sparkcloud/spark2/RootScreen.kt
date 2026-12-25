@@ -113,6 +113,15 @@ class Place {
         data object Suggest : Over
         data object Vault : Over
         data object Cleanup : Over
+        /** About research projects, which only the connected service has. */
+        sealed interface OfResearch : Over
+        /** [then] goes on with its name. */
+        class NewProject(val back: Over? = null) : OfResearch
+        class Review(val project: String, val id: String) : OfResearch
+        class CloseTask(val project: String, val id: String) : OfResearch
+        class AddRecord(val project: String, val kind: Kind, val back: Over? = null) : OfResearch { enum class Kind(val title: String) { JUDGEMENT("新增判断"), TASK("新增待办"), FIGURE("录入数值"), DIARY("写研究日记") } }
+        class ProjectText(val project: String, val material: String, val position: dev.sparkcloud.spark2.core.ResearchPlace?) : OfResearch
+        class Gather(val page: ReaderPage, val section: dev.sparkcloud.spark2.core.ReadingSection, val passage: ReaderPage.Selected) : OfResearch
     }
 
     var tab by mutableStateOf(Tab.TODAY)
@@ -221,7 +230,7 @@ class Place {
             Over.Licenses -> box.putString("over", "licenses")
             is Over.Ask -> { box.putString("over", "ask"); box.putString("id", now.id) }
             is Over.Edit -> { box.putString("over", "edit"); box.putString("id", now.id) }
-            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, null -> Unit
+            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, is Over.OfResearch, null -> Unit
         }
     }
 
@@ -308,8 +317,8 @@ class Place {
             is Over.File -> over.page
             else -> null
         }?.let { if (it.hasEnded) this.over = null }
-        if (over is Over.Publish || over is Over.PublicMarks || over == Over.Suggest) over = null
-        for (tab in Tab.entries) looks[tab]?.let { all -> looks[tab] = all.filter { it !is Side.Public } }
+        if (over is Over.Publish || over is Over.PublicMarks || over == Over.Suggest || over is Over.OfResearch) over = null
+        for (tab in Tab.entries) looks[tab]?.let { all -> looks[tab] = all.filter { !it.isRemote } }
         followed.values.removeAll { way -> way.any { it.first.isAway || it.second.isAway } }
         if (part?.list == ShelfFilter.Collected.SHARED) part = null
         finds.entries.removeAll { it.value.scope.list == ShelfFilter.Collected.SHARED }
@@ -456,6 +465,12 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
             Place.Over.Licenses -> LicensesScreen { place.over = null }
             is Place.Over.Publish -> PublishScreen({ place.over = null; place.tab = Place.Tab.SHELF; place.open = null; place.look(Side.Public.OWN) }) { place.over = over.back }
             is Place.Over.PublicMarks -> PublicMarksScreen(over.page, over.there) { place.over = null }
+            is Place.Over.NewProject -> NewProjectScreen({ id -> if (over.back == null) { place.over = null; place.look(Side.Project(id)) } else place.over = over.back }) { place.over = over.back }
+            is Place.Over.Review -> ReviewResearchScreen(over) { place.over = null }
+            is Place.Over.CloseTask -> CloseTaskScreen(over) { place.over = null }
+            is Place.Over.AddRecord -> AddRecordScreen(over) { place.over = over.back }
+            is Place.Over.ProjectText -> ProjectTextScreen(over) { place.over = null }
+            is Place.Over.Gather -> GatherScreen(over, { project -> place.over = if (project.isEmpty()) Place.Over.NewProject(over) else Place.Over.AddRecord(project, Place.Over.AddRecord.Kind.JUDGEMENT, over) }) { place.over = null }
             Place.Over.Suggest -> SuggestScreen { place.over = null }
             Place.Over.Vault -> VaultScreen(connection) { place.over = null }
             Place.Over.Cleanup -> CleanupScreen(connection) { place.over = null }
