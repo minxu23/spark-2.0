@@ -434,13 +434,19 @@ private struct SubscriptionActions:View {
             } else {
                 Button("导入 Spark 1.0 订阅清单…",action:importAction)
                 Toggle("退出后每小时检查到期来源",isOn:Binding(get:{background},set:{ enabled in
-                    do {
-                        try BackgroundRefresh.configure(enabled,library:library.location)
-                        background=enabled
-                    } catch {self.error=error.localizedDescription}
-                })).onAppear{background=BackgroundRefresh.target(.standard)==library.location}
+                    background=enabled
+                    changing=true
+                    Task {
+                        defer {changing=false}
+                        do {try await BackgroundRefresh.configure(enabled,library:library.location)}
+                        catch {
+                            background=BackgroundRefresh.target(.standard)==library.location
+                            self.error=error.localizedDescription
+                        }
+                    }
+                })).disabled(changing).onAppear{background=BackgroundRefresh.target(.standard)==library.location}
                 Text("默认仅发现并保留待选。未获后台权限时仅在应用运行期间检查。启用后将替换原先的后台资料库。").font(.callout).foregroundStyle(Theme.muted)
-                if background && BackgroundRefresh.service.status != .enabled {
+                if background && !changing && BackgroundRefresh.job.status != .enabled {
                     Button("在系统设置中允许后台项目"){SMAppService.openSystemSettingsLoginItems()}
                 }
                 Divider()

@@ -32,8 +32,8 @@ import Testing
         jobs.subscriptions = [feed]
     }
 
-    func configure(_ enabled:Bool,location:LibraryLocation?=nil) throws {
-        try BackgroundRefresh.configure(enabled,library:location ?? self.location,defaults:defaults) { requested in
+    func configure(_ enabled:Bool,location:LibraryLocation?=nil) async throws {
+        try await BackgroundRefresh.configure(enabled,library:location ?? self.location,defaults:defaults) { requested in
             #expect(requested == enabled)
             if !enabled {#expect(BackgroundRefresh.target(defaults) == nil)}
         }
@@ -88,7 +88,7 @@ import Testing
         #expect(fixture.state() == before)
         #expect(try await LocalLibrary.scan(fixture.location).files.isEmpty)
 
-        try fixture.configure(true)
+        try await fixture.configure(true)
         await BackgroundRefresh.run(fixture.defaults,read:read)
         let first = try await LocalLibrary.load(LocalLibrary.scan(fixture.location))
         #expect(first.articles.isEmpty)
@@ -98,8 +98,8 @@ import Testing
         #expect(next.articles.map(\.id) == first.articles.map(\.id))
 
         let enabled = fixture.state()
-        #expect(throws:URLError.self) {
-            try BackgroundRefresh.configure(false,library:fixture.location,defaults:fixture.defaults) { requested in
+        await #expect(throws: URLError.self) {
+            try await BackgroundRefresh.configure(false,library:fixture.location,defaults:fixture.defaults) { requested in
                 #expect(!requested)
                 #expect(BackgroundRefresh.target(fixture.defaults) == nil)
                 throw URLError(.unknown)
@@ -114,7 +114,7 @@ import Testing
     @Test(arguments:[false,true])
     func revocationWhileReadingSkipsFailureAndRetry(transient:Bool) async throws {
         let fixture = try ScheduleFixture()
-        try fixture.configure(true)
+        try await fixture.configure(true)
         await BackgroundRefresh.run(fixture.defaults,read:{ feed,_ in
             _ = await fixture.read(feed)
             try await fixture.configure(false)
@@ -132,7 +132,7 @@ import Testing
 
     @Test func revocationDuringMediaFailurePreservesThePublishedNote() async throws {
         let fixture = try ScheduleFixture()
-        try fixture.configure(true)
+        try await fixture.configure(true)
         let grant = try #require(BackgroundRefresh.authorization(fixture.defaults))
         let library = try await LocalLibrary.load(LocalLibrary.scan(fixture.location))
         let feed = Subscription(title:"隔离播客",kind:"播客",url:fixture.feed.url,download:true)
@@ -158,7 +158,7 @@ import Testing
     @Test(arguments:[false,true])
     func interruptedNoteBatchCheckpointsOnlyWithCurrentGrant(revoke:Bool) async throws {
         let fixture=try ScheduleFixture()
-        try fixture.configure(true)
+        try await fixture.configure(true)
         let grant=try #require(BackgroundRefresh.authorization(fixture.defaults))
         let lib=try await LocalLibrary.load(LocalLibrary.scan(fixture.location))
         let feed=fixture.feed
@@ -201,7 +201,7 @@ import Testing
 
     @Test func retryIncludesPreviouslyPublishedRowsWithTheNewRows() async throws {
         let fixture=try ScheduleFixture()
-        try fixture.configure(true)
+        try await fixture.configure(true)
         let feed=fixture.feed
         let first=FeedParser.Entry(title:"A",body:"首篇正文",key:"a")
         let second=FeedParser.Entry(title:"B",body:"第二篇正文",key:"b")
@@ -221,7 +221,7 @@ import Testing
     @Test func returningToAInvalidatesInFlightAndReplayedGrants() async throws {
         let fixture = try ScheduleFixture()
         let b = try LibraryLocation(WorkflowTests().root())
-        try fixture.configure(true)
+        try await fixture.configure(true)
         let original = try #require(BackgroundRefresh.authorization(fixture.defaults))
         await BackgroundRefresh.run(fixture.defaults,read:{ feed,_ in
             try await fixture.configure(true,location:b)
@@ -253,7 +253,7 @@ import Testing
     @Test(arguments:[false,true])
     func manualAndTimerShareTheLibraryLock(timerFirst:Bool) async throws {
         let fixture = try ScheduleFixture()
-        try fixture.configure(true)
+        try await fixture.configure(true)
         let read: @Sendable (Subscription,LocalLibrary) async throws -> [FeedParser.Entry] = { feed,_ in
             await fixture.collide(withTimer:!timerFirst)
             return await fixture.read(feed)
@@ -295,7 +295,7 @@ import Testing
         fixture.jobs.subscriptions = []
         fixture.jobs.daily = true
         fixture.jobs.weekly = true
-        try fixture.configure(true)
+        try await fixture.configure(true)
         let calendar = Calendar.current
         let reference = try #require(calendar.date(from:DateComponents(year:2025,month:12,day:31)))
         let start = try #require(calendar.dateInterval(of:.weekOfYear,for:reference)?.start)
@@ -326,7 +326,7 @@ import Testing
         let fixture = try ScheduleFixture()
         fixture.jobs.subscriptions = []
         fixture.jobs.weekly = true
-        try fixture.configure(true)
+        try await fixture.configure(true)
         let calendar = Calendar.current
         let reference = try #require(calendar.date(from:DateComponents(year:2025,month:12,day:31)))
         let week = try #require(calendar.dateInterval(of:.weekOfYear,for:reference))
@@ -342,8 +342,8 @@ import Testing
         #expect(afterCollision.articles.allSatisfy{$0.kind != "报告"})
 
         if replaceGrant {
-            try fixture.configure(false)
-            try fixture.configure(true)
+            try await fixture.configure(false)
+            try await fixture.configure(true)
         }
         try seed(fixture.location,day:7,date:week.end)
         let nextWake = week.end.addingTimeInterval(2*3600)
@@ -375,7 +375,7 @@ import Testing
         let fixture=try ScheduleFixture()
         fixture.jobs.subscriptions=[]
         fixture.jobs.weekly=true
-        try fixture.configure(true)
+        try await fixture.configure(true)
         let calendar=Calendar.current
         let reference=try #require(calendar.date(from:DateComponents(year:2025,month:12,day:31)))
         let week=try #require(calendar.dateInterval(of:.weekOfYear,for:reference))
@@ -419,7 +419,7 @@ import Testing
 
     @Test func anotherProcessCanRevokeBeforePeriodPublication() async throws {
         let fixture = try ScheduleFixture(systemSuite:true)
-        try fixture.configure(true)
+        try await fixture.configure(true)
         let grant = try #require(BackgroundRefresh.authorization(fixture.defaults))
         let now = Date()
         let day = Calendar.current.startOfDay(for:now)

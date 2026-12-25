@@ -154,7 +154,7 @@ struct CaptionRelayPanel: View {
     private func look() {
         settings = store.settings
         status = settings == nil ? nil : store.status
-        approval = settings != nil && CaptionRelayAgent.needsApproval
+        approval = settings != nil && CaptionRelayAgent.job.status == .requiresApproval
         former = FormerCaptionRelay.isInstalled
     }
 

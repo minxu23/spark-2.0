@@ -330,7 +330,7 @@ struct CaptionRelayTests {
     }
 
     @Test @MainActor func jobNamesAPathAndEachCopyHasItsOwn() throws {
-        let values = CaptionRelayAgent.configuration(label: "a.caption-relay", executable: "/x/Spark 2.0.app/Contents/MacOS/SparkMac", bundle: "a")
+        let values = CaptionRelayAgent.job.configuration(executable: "/x/Spark 2.0.app/Contents/MacOS/SparkMac", bundle: "a")
         #expect(PropertyListSerialization.propertyList(values, isValidFor: .xml))
         #expect(values["Program"] as? String == "/x/Spark 2.0.app/Contents/MacOS/SparkMac")
         // tools/package-baseline.sh takes a command line that starts with the path for an open window.

@@ -3,7 +3,9 @@ import Darwin
 import ServiceManagement
 
 @MainActor enum BackgroundRefresh {
-    static let service = SMAppService.agent(plistName: "local.spark2.refresh.plist")
+    static let job = BackgroundJob(name: "refresh", argument: "--refresh-subscriptions", schedule: ["StartCalendarInterval": ["Minute": 0]])
+    /// How builds up to 55 registered it. Its file stays in the app, because macOS needs it to remove such a registration.
+    private static let former = SMAppService.agent(plistName: "local.spark2.refresh.plist")
     static let key = "spark2.background.library"
 
     struct Authorization: Codable, Equatable, Sendable {
@@ -32,18 +34,31 @@ import ServiceManagement
         defaults.synchronize() && authorization(defaults) == grant
     }
 
-    static func configure(_ enabled: Bool, library: LibraryLocation) throws {
-        try configure(enabled,library:library,defaults:.standard) { register in
-            if register {
-                if service.status != .enabled && service.status != .requiresApproval { try service.register() }
-            } else if service.status != .notRegistered && service.status != .notFound {
-                try service.unregister()
-            }
+    static func configure(_ enabled: Bool, library: LibraryLocation) async throws {
+        try await configure(enabled,library:library,defaults:.standard) { register in
+            try await removeFormer()
+            if register { try await job.register() } else { try await job.unregister() }
+        }
+    }
+
+    private static func removeFormer() async throws {
+        if [.enabled, .requiresApproval].contains(former.status) { try await former.unregister() }
+    }
+
+    /// After an update or a move of Spark. Whoever never switched it on, or forbade it in the system settings, gets nothing.
+    static func renew() {
+        Task {
+            let forbidden = former.status == .requiresApproval
+            // Two registrations would work side by side.
+            do { try await removeFormer() } catch { return }
+            if forbidden { UserDefaults.standard.removeObject(forKey:key) }
+            guard target(.standard) != nil else { return }
+            try? await job.renew()
         }
     }
 
     static func configure(_ enabled: Bool, library: LibraryLocation, defaults: UserDefaults,
-                          changeRegistration: (Bool) throws -> Void) throws {
+                          changeRegistration: (Bool) async throws -> Void) async throws {
         if enabled {
             let data = try JSONEncoder().encode(Authorization(location:library,generation:UUID()))
             let previous = defaults.data(forKey:key)
@@ -51,7 +66,7 @@ import ServiceManagement
             do {
                 // RunAtLoad can start the worker as soon as registration succeeds.
                 guard defaults.synchronize() else { throw CocoaError(.fileWriteUnknown) }
-                try changeRegistration(true)
+                try await changeRegistration(true)
             } catch {
                 defaults.set(previous, forKey:key)
                 _ = defaults.synchronize()
@@ -60,7 +75,7 @@ import ServiceManagement
         } else {
             defaults.removeObject(forKey:key)
             let saved = defaults.synchronize()
-            try changeRegistration(false)
+            try await changeRegistration(false)
             guard saved else { throw CocoaError(.fileWriteUnknown) }
         }
     }
