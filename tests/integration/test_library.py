@@ -444,7 +444,7 @@ class LibraryCases:
         self.reject(400, "invalid_request", self.device, "shelf_facets", x=1)
 
     def test_capabilities_and_revoked_device(self):
-        everything = dict(version=1, labels=True, filters=True, lists=True, brief=True, related=True, series=True, pins=True, markRead=True, sources=True, home=True, lookBack=True)
+        everything = dict(version=1, labels=True, filters=True, lists=True, brief=True, related=True, series=True, folding=True, pins=True, markRead=True, sources=True, home=True, lookBack=True)
         for session in (self.owner, self.member, self.device):
             self.assertEqual(session("capabilities")["library"], everything)
         self.assertEqual(self.join("guest")("capabilities")["library"], dict(everything, labels=False, lists=False, pins=False, markRead=False, sources=False, home=False, lookBack=False))
