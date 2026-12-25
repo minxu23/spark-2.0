@@ -14,6 +14,11 @@ OPERATIONS = tuple("investment_" + name for name in (
     "list", "create", "get", "history", "write", "project_save", "members", "material_add", "material_read",
     "material_save", "material_withdraw", "context", "track", "today", "mark", "export", "memo_export", "lessons", "funding", "orphans"))
 
+# What the pages of a paired phone need. Everything else about a project is done where the person signed in.
+PHONE = frozenset("investment_" + name for name in ("list", "create", "get", "write", "material_read", "today"))
+# It adds to these or changes them, and never deletes one.
+PHONE_TYPES = frozenset({"thesis", "evidence", "link", "task", "metric", "observation", "decision"})
+
 # `seq` in investment_projects belongs to the project's own details, `rev` counts every write in it.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS investment_projects(
@@ -84,7 +89,8 @@ def initialize(c):
             c.execute(f"ALTER TABLE investment_materials ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
 
 
-def capabilities(available, mode):
+def capabilities(available, mode, phone=False):
+    """`phone` tells a paired device that it may use the operations in PHONE. The other words stay false there."""
     # `analysis` covers what stage 19B added: valuations, expectations, plans, promises and investigations.
     # `review` covers stage 19C: rounds, opinions, memos, who may see a material, and lessons across projects.
     # `categories` says that a material can carry what kind of document it is.
@@ -92,7 +98,24 @@ def capabilities(available, mode):
     # `outlook` covers what could go right and wrong, who was interviewed, and subjects side by side.
     # `renewal` covers who answers for a resolution, who argues against it, looking back on a no, and deciding afresh.
     # `funding` covers the money of a proposal in stages.
-    return dict(version=1, projects=available, outlook=available, renewal=available, funding=available, analysis=available, review=available, excerpts=available, categories=available, competition=available, participants=available and mode == "team", tracking=available)
+    return dict(version=1, projects=available, outlook=available, renewal=available, funding=available, analysis=available, review=available, excerpts=available, categories=available, competition=available, participants=available and mode == "team", tracking=available, phone=phone)
+
+
+def phone_only(op, data):
+    """A phone has at most the rights of its person, and only for what its pages do."""
+    require(op in PHONE, 403, "primary_only")
+    if op != "investment_write" or type(data) is not dict:
+        return
+    changes, material = data.get("changes", []), data.get("material")
+    for change in changes if type(changes) is list else ():
+        if type(change) is dict:
+            value = change.get("data")
+            kind = change.get("type")
+            require(isinstance(kind, str) and kind in PHONE_TYPES and value is not None, 403, "primary_only")
+            # A resolution binds others, so it is entered where the person signed in.
+            require(kind != "decision" or type(value) is dict and value.get("kind") == "diary", 403, "primary_only")
+    # Who may see a material, and whether a model or an export gets it, is not decided on a phone.
+    require(type(material) is not dict or set(material) <= {"id", "source"}, 403, "primary_only")
 
 
 def limit(ok):
@@ -1230,7 +1253,9 @@ def exportable(target, key):
     return all(target.materials[item]["export"] for item in target.origins(key))
 
 
-def call(c, op, user, data, now, mode):
+def call(c, op, user, data, now, mode, paired=False):
+    if paired:
+        phone_only(op, data)
     me = user["id"]
     name = op.removeprefix("investment_")
     if name == "list":

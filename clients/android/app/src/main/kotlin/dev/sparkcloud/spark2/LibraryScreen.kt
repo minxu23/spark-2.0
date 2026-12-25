@@ -68,7 +68,10 @@ import kotlinx.coroutines.launch
 
 /** Where reading stopped, a few articles to begin with, and all others by day. */
 @Composable
-fun TodayScreen(connection: Connection, place: Place, covered: Boolean) = Listing(connection, place, covered) { Today(connection, place, covered) }
+fun TodayScreen(connection: Connection, place: Place, covered: Boolean) = Listing(connection, place, covered) {
+    val look = place.look
+    if (look != null) SidePage(connection, place, look, covered) else Today(connection, place, covered)
+}
 
 /** A main page with its articles. A search stands in its place until the person ends it. */
 @Composable
@@ -104,6 +107,9 @@ private fun Today(connection: Connection, place: Place, covered: Boolean) {
     val isDone = chosen.isEmpty() && unread == 0 && (facets.value?.total ?: 0) > 0
     LaunchedEffect(isDone, stamp) { if (isDone) connection.list(LATER).let { if (!it.state.value.loaded || it.isStale) it.reload() } }
     val isEmpty = shown.loaded && shown.items.isEmpty()
+    val research = research
+    RefreshResearch(research)
+    val reviews = research?.state?.collectAsStateWithLifecycle()?.value?.reviews.orEmpty()
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         MainTop("今天") {
             PictureButton(R.drawable.search, "搜索") { place.search() }
@@ -114,6 +120,7 @@ private fun Today(connection: Connection, place: Place, covered: Boolean) {
             session.work { session.subscriptions?.check() }
             list.reload()
             connection.refreshGuests()
+            research?.load()
         }, empty = { if (!isEmpty) Note("还没有资料。", "重新读取") { scope.launch { list.reload() } } }, show = { place.today = it.key }) {
             item("status") { Status(connection, place, if (isEmpty) "暂无资料" else unread?.let { if (it > 0) "$it 篇未读" else "全部已读" }) }
             if (asksLibrary) item("sync") { Inset { LibrarySyncQuestion(session) } }
@@ -130,6 +137,10 @@ private fun Today(connection: Connection, place: Place, covered: Boolean) {
             if (chosen.isNotEmpty()) {
                 item("picks") { SectionTitle("推荐") { if ((unread ?: 0) > 3) PlainLink("换一批") { scope.launch { connection.pick(others = true) } } } }
                 items(chosen, { "pick ${it.item.key}" }) { pick -> ItemRow(connection, pick.item, Listed(reason = pick.reason), work, place) { place.today = pick.item.key } }
+            }
+            if (reviews.isNotEmpty()) {
+                item("reviews") { SectionTitle("研究复核") }
+                items(reviews, { "review ${it.first.id}" }) { (project, due) -> ReviewRow(project.name, due, project.reviews.size) { place.look(Side.Judgement(project.id, due.id)) } }
             }
             if (isDone && later.items.isNotEmpty()) {
                 item("later title") { SectionTitle("稍后再读") { PlainLink("全部") { place.open(LATER) } } }
@@ -215,6 +226,9 @@ private fun Overview(connection: Connection, place: Place) {
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
     LaunchedEffect(connection, stamp) { connection.facets.load() }
     val square = publicSquare
+    val research = research
+    RefreshResearch(research)
+    val projects = research?.state?.collectAsStateWithLifecycle()?.value
     var pulled by remember { mutableStateOf(false) }
     val facets = state.value
     var topics by remember { mutableStateOf(0) }
@@ -223,7 +237,7 @@ private fun Overview(connection: Connection, place: Place) {
         MainTop("书架") { PictureButton(R.drawable.add, "收录") { place.over = Place.Over.Add } }
         PullToRefreshBox(pulled, {
             pulled = true
-            scope.launch { try { connection.facets.load(); connection.refreshGuests() } finally { pulled = false } }
+            scope.launch { try { connection.facets.load(); connection.refreshGuests(); research?.load() } finally { pulled = false } }
         }, Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
                 item("search") { SearchButton { place.search() } }
@@ -234,6 +248,7 @@ private fun Overview(connection: Connection, place: Place) {
                             fun tile(icon: Int, list: ShelfFilter.Collected, count: Int) = Tile(icon, ShelfFilter(list = list).title, count) { place.open(ShelfFilter(list = list)) }
                             Tiles(listOfNotNull(tile(R.drawable.star, ShelfFilter.Collected.STARRED, lists.starred), tile(R.drawable.later, ShelfFilter.Collected.LATER, lists.later),
                                                 Tile(R.drawable.notes, "读书笔记", lists.notes) { place.look(Side.Notes) }, tile(R.drawable.people, ShelfFilter.Collected.SHARED, lists.shared).takeIf { it.count > 0 },
+                                                projects?.let { Tile(R.drawable.review_claims, "研究项目", it.projects?.size ?: 0, isDue = it.reviews.isNotEmpty()) { place.look(Side.Projects) } },
                                                 Tile(R.drawable.review_topic, "主题", topics) { place.look(Side.Topics) }))
                         }
                     }
@@ -267,7 +282,7 @@ fun SearchButton(title: String = "搜索", icon: Int = R.drawable.search, open: 
     Text(title, color = Spark.colors.muted)
 }
 
-private class Tile(val icon: Int, val title: String, val count: Int, val open: () -> Unit)
+private class Tile(val icon: Int, val title: String, val count: Int, /** Something in it waits for the person. */ val isDue: Boolean = false, val open: () -> Unit)
 
 @Composable
 private fun Tiles(all: List<Tile>) = Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 14.dp), Arrangement.spacedBy(10.dp)) {
@@ -280,6 +295,7 @@ private fun Tiles(all: List<Tile>) = Column(Modifier.widthIn(max = 708.dp).fillM
                     Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                     Icon(painterResource(tile.icon), null, Modifier.size(21.dp), Spark.colors.accent)
                     Text(tile.title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                    if (tile.isDue) Box(Modifier.size(7.dp).background(Spark.colors.accent, CircleShape).semantics { contentDescription = "有到期的复核" })
                     Text("${tile.count}", color = Spark.colors.muted, style = Spark.status)
                 }
             }

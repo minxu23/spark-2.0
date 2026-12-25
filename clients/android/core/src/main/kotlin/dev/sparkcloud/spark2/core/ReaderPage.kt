@@ -575,6 +575,23 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         return ids
     }
 
+    /** Words that the person selected, with the sources of the paragraphs from the first to the last of them. */
+    class Selected(val paragraphs: List<String>, val words: String, /** They lie in one paragraph and follow each other. */ val isOne: Boolean)
+
+    fun selected(ranges: List<Range>, section: ReadingSection = state.value.section): Selected? {
+        val now = state.value.copy(section = section)
+        val passages = Passage.all(now.current).associateBy { it.path }
+        val found = ranges.mapNotNull { (path, start, end) ->
+            val passage = passages[path] ?: return@mapNotNull null
+            val text = ArticleText.plain(passage.source).points()
+            if (start < 0 || start >= end || end > text.size) null else passage.paragraph to text.text(start, end)
+        }
+        if (found.none { SparkText.hasVisibleText(it.second) }) return null
+        val all = now.paragraphs[section] ?: return null
+        val span = found.minOf { it.first }..found.maxOf { it.first }
+        return if (span.last !in all.indices) null else Selected(all.slice(span), found.joinToString("\n") { it.second }, found.size == 1)
+    }
+
     /** The words of other people never reach the disk. A report of this person may quote them. */
     internal val keepsWords get() = connection.isLocal || state.value.document?.owner == connection.info.member && (item.kind != ResourceKind.DOC || connection.info.reports.version != 1 || isReport == false || isReport == null && item.key in connection.sync.own)
 

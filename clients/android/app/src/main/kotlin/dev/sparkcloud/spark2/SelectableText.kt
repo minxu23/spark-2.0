@@ -67,7 +67,8 @@ data class TextPiece(
 )
 
 /** What a touch inside the text can ask for. */
-class TextTouch(val highlight: (ranges: List<ReaderPage.Range>, writes: Boolean) -> Unit, val openMark: (String) -> Unit, val openLink: (String) -> Unit, val openNote: (String) -> Unit, /** One that is too wide for its line and stands there smaller. */ val openFormula: (String) -> Unit = {})
+class TextTouch(val highlight: (ranges: List<ReaderPage.Range>, writes: Boolean) -> Unit, val openMark: (String) -> Unit, val openLink: (String) -> Unit, val openNote: (String) -> Unit, /** One that is too wide for its line and stands there smaller. */ val openFormula: (String) -> Unit = {},
+                /** Puts the words into a research project, where there are any. */ val gather: ((List<ReaderPage.Range>) -> Unit)? = null)
 
 /** The first line of each text of a view, from its top. Empty until the lines are broken. */
 fun interface Tops { fun find(): List<Int> }
@@ -292,6 +293,7 @@ private class MarkableView(context: Context, private val touch: () -> TextTouch)
                 if (canMark) {
                     menu.add(Menu.NONE, R.id.mark_words, 0, "划线")
                     menu.add(Menu.NONE, R.id.write_note, 1, "写笔记")
+                    if (touch().gather != null) menu.add(Menu.NONE, R.id.gather_words, 2, "加入研究")
                 }
                 return true
             }
@@ -299,12 +301,12 @@ private class MarkableView(context: Context, private val touch: () -> TextTouch)
             override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
 
             override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-                if (item.itemId != R.id.mark_words && item.itemId != R.id.write_note) return false
+                if (item.itemId != R.id.mark_words && item.itemId != R.id.write_note && item.itemId != R.id.gather_words) return false
                 val start = minOf(selectionStart, selectionEnd)
                 val end = maxOf(selectionStart, selectionEnd)
                 mode.finish()
                 (text as? Spannable)?.let(Selection::removeSelection)
-                if (start in 0 until end) written?.ranges(start, end)?.takeIf { it.isNotEmpty() }?.let { touch().highlight(it, item.itemId == R.id.write_note) }
+                if (start in 0 until end) written?.ranges(start, end)?.takeIf { it.isNotEmpty() }?.let { if (item.itemId == R.id.gather_words) touch().gather?.invoke(it) else touch().highlight(it, item.itemId == R.id.write_note) }
                 return true
             }
 
@@ -371,6 +373,7 @@ private class MarkableView(context: Context, private val touch: () -> TextTouch)
         if (canMark) for ((name, writes) in listOf("给整段划线" to false, "给整段写笔记" to true)) {
             found += ViewCompat.addAccessibilityAction(this, name) { _, _ -> touch().highlight(new.ranges(0, shown.length), writes); true }
         }
+        if (canMark && touch().gather != null) found += ViewCompat.addAccessibilityAction(this, "把整段加入研究") { _, _ -> touch().gather?.invoke(new.ranges(0, shown.length)); true }
         actions = found
     }
 

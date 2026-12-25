@@ -87,13 +87,74 @@ def quarter(n, value, **more):
 
 
 class TeamProjects(Base, unittest.TestCase):
+    def phone(self, session):
+        device = Session(self.space, self.space.call("redeem", session("pair")["pairing"], {"label": "手机"})["token"])
+        return device, next(item["id"] for item in session("devices")["items"])
+
+    def test_a_phone_has_the_rights_of_its_person_and_only_what_its_pages_need(self):
+        project = self.create(kind="security")
+        mine, key = self.phone(self.lead)
+        other, _ = self.phone(self.peer)
+        boss, _ = self.phone(self.owner)
+        for session in (other, boss):
+            for op, data in (("get", {}), ("write", dict(request="x", changes=[])), ("material_read", dict(material="m"))):
+                self.reject("not_found", session, op, id=project, **data)
+            self.assertEqual(session("investment_today")["items"], [])
+        self.put(self.lead, "a")
+        self.put(self.peer, "b")
+        got = self.write(mine, project, ("thesis", "t1", 0, thesis(self.lead_id)),
+                         ("evidence", "e1", 0, dict(material="m1", position=dict(section="body", paragraph=1), nature="third")),
+                         ("link", "l1", 0, dict(evidence="e1", target=dict(type="thesis", id="t1"), relation="supports")),
+                         material=dict(id="m1", source=dict(kind="doc", id="a", rev=1)))
+        self.assertEqual(got["material"], "m1")
+        self.assertIn("38%", mine("investment_material_read", id=project, material="m1")["body"])
+        # A review on both sides at once does not overwrite the other one.
+        self.write(self.lead, project, ("thesis", "t1", 1, thesis(self.lead_id, status="partial", reason="电脑上改的")))
+        self.reject("revision_conflict", mine, "write", id=project, request="late", changes=[
+            dict(type="thesis", id="t1", base=1, data=thesis(self.lead_id, status="supported", reason="手机上改的"))])
+        # The article of somebody else stays out, as it does for the person.
+        self.reject("not_found", mine, "write", id=project, request="b", material=dict(id="m2", source=dict(kind="doc", id="b", rev=1)))
+        for name, change in (("deleting", dict(type="link", id="l1", base=1, data=None)),
+                             ("other type", dict(type="condition", id="c1", base=0, data={})),
+                             ("no type", dict(type=["thesis"], id="c1", base=0, data={})),
+                             ("resolution", dict(type="decision", id="d1", base=0, data=dict(kind="resolution", conclusion="approved", reason="理由")))):
+            with self.subTest(name):
+                self.reject("primary_only", mine, "write", id=project, request=name, changes=[change])
+        for option in (dict(model="external"), dict(export=True), dict(viewers=[]), dict(category="news"), dict(text="正文", kind="manual", title="t")):
+            self.reject("primary_only", mine, "write", id=project, request="m", material=dict(id="m3", source=dict(kind="doc", id="a", rev=1), **option))
+        for op in investment.OPERATIONS:
+            if op not in investment.PHONE:
+                self.reject("primary_only", mine, op.removeprefix("investment_"), id=project)
+        # Nothing is left once the pairing has ended.
+        self.lead("unpair", id=key)
+        for op in investment.PHONE:
+            self.assertEqual(self.reject_any(mine, op, id=project), 403)
+
+    def reject_any(self, session, op, **data):
+        with self.assertRaises(Problem) as error:
+            session(op, **data)
+        return error.exception.code
+
+    def test_a_phone_that_only_reads_a_project_cannot_write(self):
+        project = self.create()
+        self.team(project, (self.peer_id, "read", []))
+        phone, _ = self.phone(self.peer)
+        self.assertEqual(phone("investment_get", id=project)["project"]["access"], "read")
+        self.reject("read_only", phone, "write", id=project, request="x", changes=[dict(type="task", id="k", base=0, data=dict(
+            question="问题", owner=self.peer_id, blocking=False, state="open"))])
+        self.team(project)
+        self.reject("not_found", phone, "get", id=project)
+
     def test_only_participants_know_a_project_exists(self):
         project = self.create()
         guest, _ = self.join("guest")
         device = Session(self.space, self.space.call("redeem", self.lead("pair")["pairing"], {"label": "平板"})["token"])
-        for session, reason in ((guest, "access_denied"), (device, "primary_only")):
-            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, outlook=False, renewal=False, funding=False, analysis=False, review=False, excerpts=False, categories=False, competition=False, participants=False, tracking=False))
-            self.reject(reason, session, "list")
+        for session, reason in ((guest, "access_denied"), (device, None)):
+            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, outlook=False, renewal=False, funding=False, analysis=False, review=False, excerpts=False, categories=False, competition=False, participants=False, tracking=False, phone=reason is None))
+            if reason:
+                self.reject(reason, session, "list")
+        # A paired phone sees what its person sees, and nothing more.
+        self.assertEqual(device("investment_list"), self.lead("investment_list"))
         self.assertTrue(self.peer("capabilities")["investment"]["participants"])
         for session in (self.owner, self.peer):
             self.assertEqual(session("investment_list"), dict(items=[], next=None))
