@@ -107,6 +107,8 @@ private struct SceneView: View {
     var tab = Tab.today
     var today: ShelfItem.Key?
     var shelf: ShelfItem.Key?
+    /// Opened from beside the overview of the shelf. Back leads there, not to a list.
+    var visit: ShelfItem.Key?
     /// The open part of the shelf. Nothing is open when a phone shows the overview.
     var base: ShelfFilter?
     var review: ReviewChoice?
@@ -118,7 +120,7 @@ private struct SceneView: View {
     var undo: Undo?
     /// All articles of one source, on the shelf.
     func open(source: String) { open(ShelfFilter(source: source)) }
-    func open(_ part: ShelfFilter) { (tab, shelf, base, finding) = (.shelf, nil, part, nil) }
+    func open(_ part: ShelfFilter) { (tab, shelf, visit, base, finding) = (.shelf, nil, nil, part, nil) }
 
     /// Room for three columns: the overview, the list and an article, or the list, an article and its notes.
     var wide = false
@@ -128,6 +130,18 @@ private struct SceneView: View {
     var narrow = false
     /// Where the window is folded in the middle, when it stands half open.
     var fold: Fold?
+    /// The window is wide and lower than wide: a second column stands on the right, beside a list or an article.
+    var column = false
+    /// The person has put it away.
+    var columnHidden = false
+    /// The floating sidebar of an iPad.
+    var sidebar = false
+    /// The width the window last came to rest at.
+    var settledWidth = 0.0
+    /// How often an iPad came to rest at another width.
+    var relaid = 0
+    /// A half folded screen has its right page whatever was chosen, so that nothing runs across the fold.
+    var showsColumn: Bool { column && (!columnHidden || fold != nil) }
     /// The article on each tab whose notes stand beside it. They take the room of the overview, or of the list as well.
     var notesOwners = [Tab: UUID]()
 
@@ -137,6 +151,8 @@ private struct SceneView: View {
     nonisolated static let singleColumn = 740.0
     /// The narrowest window that leaves about 600 points for the text beside the notes.
     nonisolated static let notesColumn = 940.0
+    /// The narrowest window with a column on the right.
+    nonisolated static let columnWindow = 900.0
 
     /// Whether the article, or the article and its notes, leave no room for the list on this tab.
     func leavesList(on tab: Tab) -> Bool { notesOwners[tab] != nil && !wide || narrow && reads(on: tab) }
@@ -147,7 +163,7 @@ private struct SceneView: View {
     var pickers = Set<ObjectIdentifier>()
     var isPicking: Bool { !pickers.isEmpty }
     /// Whether a phone shows something that needs the whole screen.
-    var isFull: Bool { isPicking || (tab == .mine ? readers > 0 : tab == .review ? review?.isReading == true || readers > 0 : reads(on: tab)) }
+    var isFull: Bool { isPicking || (tab == .shelf && visit != nil) || (tab == .mine ? readers > 0 : tab == .review ? review?.isReading == true || readers > 0 : reads(on: tab)) }
 
     private func reads(on tab: Tab) -> Bool {
         switch tab {
@@ -168,14 +184,15 @@ private struct SceneView: View {
     }
 
     func reset() {
-        (tab, today, shelf, search, searching) = (.today, nil, nil, "", false)
-        (base, review, finding, undo) = (nil, nil, nil, nil)
+        (tab, today, shelf, visit, search, searching) = (.today, nil, nil, nil, "", false)
+        (base, review, finding, undo, sidebar) = (nil, nil, nil, nil, false)
     }
 
     /// The service was left. What came from it closes, and so does a step that only it could take back.
     func leaveService() {
         if today?.isAway == true { today = nil }
         if shelf?.isAway == true { shelf = nil }
+        if visit?.isAway == true { visit = nil }
         if case .report(let key) = review, key.isAway { review = nil }
         if case .session = review { review = nil }
         if base?.list == .shared || base?.owned == .others || base?.source.isEmpty == false { base = nil }
@@ -187,6 +204,7 @@ private struct SceneView: View {
         guard finding == nil else { return false }
         switch tab {
         case .today where today == key: today = other
+        case .shelf where visit == key: visit = other
         case .shelf where shelf == key: shelf = other
         default: return false
         }

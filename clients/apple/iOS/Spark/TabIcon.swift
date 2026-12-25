@@ -38,10 +38,19 @@ extension View {
 
 private struct TabPage: ViewModifier {
     @Environment(\.isPhone) private var isPhone
+    @Environment(Place.self) private var place
 
     func body(content: Content) -> some View {
-        content.background { SolidTabBar(fill: .tone(.bar), names: .tone(.muted)) }
-            .toolbar(isPhone ? .hidden : .automatic, for: .tabBar)
+        // One page at a time at every width, as on a phone. So folding or turning the screen keeps the page and the place in it.
+        content
+            // The system leaves an article at its old width when the window turns under such a page, so it is laid out anew.
+            // The article, what is open and the place in the text are kept above and are found again.
+            // Only an iPad does this. A folding phone follows by itself and keeps all of the page.
+            .id(UIDevice.current.userInterfaceIdiom == .pad ? place.relaid : 0)
+            .environment(\.horizontalSizeClass, .compact)
+            .background { SolidTabBar(fill: .tone(.bar), names: .tone(.muted)) }
+            // Nothing but the text while somebody reads.
+            .toolbar(isPhone || place.isFull ? .hidden : .automatic, for: .tabBar)
     }
 }
 

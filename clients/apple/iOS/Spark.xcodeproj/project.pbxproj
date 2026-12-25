@@ -9,9 +9,15 @@
 		5A20A0000000000000000021 /* math.js in Resources */ = {isa = PBXBuildFile; fileRef = 5A20A0000000000000000020 /* math.js */; };
 		5A20A0000000000000000023 /* math.css in Resources */ = {isa = PBXBuildFile; fileRef = 5A20A0000000000000000022 /* math.css */; };
 		5A20A0000000000000000025 /* LICENSES.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5A20A0000000000000000024 /* LICENSES.txt */; };
+		5A20A0000000000000000061 /* LXGWWenKai-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 5A20A0000000000000000060 /* LXGWWenKai-Regular.ttf */; };
+		5A20A0000000000000000063 /* SourceHanSansCN-Medium.otf in Resources */ = {isa = PBXBuildFile; fileRef = 5A20A0000000000000000062 /* SourceHanSansCN-Medium.otf */; };
+		5A20A0000000000000000065 /* OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5A20A0000000000000000064 /* OFL.txt */; };
 		5A20A0000000000000000020 /* math.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = math.js; path = ../macOS/Sources/SparkMac/ReaderAssets/math.js; sourceTree = SOURCE_ROOT; };
 		5A20A0000000000000000022 /* math.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; name = math.css; path = ../macOS/Sources/SparkMac/ReaderAssets/math.css; sourceTree = SOURCE_ROOT; };
 		5A20A0000000000000000024 /* LICENSES.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = LICENSES.txt; path = ../macOS/Sources/SparkMac/ReaderAssets/LICENSES.txt; sourceTree = SOURCE_ROOT; };
+		5A20A0000000000000000060 /* LXGWWenKai-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = "LXGWWenKai-Regular.ttf"; path = "../macOS/Sources/SparkMac/Fonts/LXGWWenKai-Regular.ttf"; sourceTree = SOURCE_ROOT; };
+		5A20A0000000000000000062 /* SourceHanSansCN-Medium.otf */ = {isa = PBXFileReference; lastKnownFileType = file; name = "SourceHanSansCN-Medium.otf"; path = "../macOS/Sources/SparkMac/Fonts/SourceHanSansCN-Medium.otf"; sourceTree = SOURCE_ROOT; };
+		5A20A0000000000000000064 /* OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "OFL.txt"; path = "../macOS/Sources/SparkMac/Fonts/OFL.txt"; sourceTree = SOURCE_ROOT; };
 		5A20A0000000000000000030 /* SparkShare.appex in Embed */ = {isa = PBXBuildFile; fileRef = 5A20A0000000000000000031 /* SparkShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		5A20A0000000000000000032 /* SparkMobile in Frameworks */ = {isa = PBXBuildFile; productRef = 5A20A0000000000000000033 /* SparkMobile */; };
 		5A20A0000000000000000031 /* SparkShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SparkShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -46,6 +52,9 @@
 				5A20A0000000000000000020 /* math.js */,
 				5A20A0000000000000000022 /* math.css */,
 				5A20A0000000000000000024 /* LICENSES.txt */,
+				5A20A0000000000000000060 /* LXGWWenKai-Regular.ttf */,
+				5A20A0000000000000000062 /* SourceHanSansCN-Medium.otf */,
+				5A20A0000000000000000064 /* OFL.txt */,
 			);
 			name = "Shared with the Mac";
 			sourceTree = "<group>";
@@ -188,6 +197,9 @@
 				5A20A0000000000000000021 /* math.js in Resources */,
 				5A20A0000000000000000023 /* math.css in Resources */,
 				5A20A0000000000000000025 /* LICENSES.txt in Resources */,
+				5A20A0000000000000000061 /* LXGWWenKai-Regular.ttf in Resources */,
+				5A20A0000000000000000063 /* SourceHanSansCN-Medium.otf in Resources */,
+				5A20A0000000000000000065 /* OFL.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -12,6 +12,8 @@ struct NotesPanel: View {
     @State private var copied = false
     @State private var editing: Editing?
     @State private var discarding: EarlierNotes.Item?
+    /// The note that was tapped last. Beside the text it offers to be written on.
+    @State private var followed: UUID?
 
     private struct Editing: Identifiable {
         let mark: ReadingMark
@@ -55,7 +57,7 @@ struct NotesPanel: View {
                     let highlight = marked.last, spot = page.spots[marked.id]
                     row(quote: marked.quote, note: highlight.note,
                         remark: marked.parts.lazy.compactMap { remark($0, page.spots[$0.id]) }.first) {
-                        if let spot { page.go(to: highlight.section, block: spot.path[0]); follow() } else { marking.note = .init(id: highlight.id) }
+                        if let spot { page.go(to: highlight.section, block: spot.path[0]); followed = highlight.id; follow() } else { marking.note = .init(id: highlight.id) }
                     }
                     .swipeActions {
                         Button("删除", role: .destructive) { marking.remove(marked.ids, from: page) }.tint(.red)
@@ -65,6 +67,9 @@ struct NotesPanel: View {
                         if page.moved.contains(highlight.id) { Button("确认新位置") { page.confirmPlace(highlight.id) } }
                         Button("编辑批注") { marking.note = .init(id: highlight.id) }
                         Button("删除", role: .destructive) { marking.remove(marked.ids, from: page) }
+                    }
+                    if followed == highlight.id {
+                        Button(highlight.note.isEmpty ? "写批注" : "改批注") { marking.note = .init(id: highlight.id) }.buttonStyle(RoomyButton()).font(.callout).plainRow()
                     }
                     if page.moved.contains(highlight.id) {
                         Button("位置对，就放在这里") { page.confirmPlace(highlight.id) }.buttonStyle(RoomyButton()).font(.callout).plainRow()
@@ -113,12 +118,10 @@ struct NotesPanel: View {
     /// A note whose paragraph was edited. Nothing moves by itself: the person puts it back or lets it go.
     private func former(_ note: EarlierNotes.Item) -> some View {
         VStack(alignment: .leading, spacing: 6) {
+            if !note.note.isEmpty { Text(simplified: note.note).font(.noteText).foregroundStyle(Color.tone(.ink)).textSelection(.enabled) }
             if let quote = note.quote {
-                Text(simplified: ArticleText.plain(quote)).lineLimit(4).foregroundStyle(Color.tone(.muted))
-                    .padding(.leading, 10)
-                    .overlay(alignment: .leading) { Color.tone(.rule).frame(width: 3) }
+                Text(simplified: ArticleText.plain(quote)).lineLimit(4).modifier(Quoted())
             }
-            if !note.note.isEmpty { Text(simplified: note.note).foregroundStyle(Color.tone(.ink)).textSelection(.enabled) }
             HStack(spacing: 24) {
                 if note.places.count == 1, let place = note.places.first {
                     Button("放回原段") { Task { _ = await page.putBack(note, at: place, in: note.section) } }.fontWeight(.medium)
@@ -154,12 +157,9 @@ struct NotesPanel: View {
     private func row(quote: String?, note: String, remark: String?, open: @escaping () -> Void) -> some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 6) {
-                if let quote {
-                    Text(simplified: quote).lineLimit(4).foregroundStyle(Color.tone(.muted))
-                        .padding(.leading, 10)
-                        .overlay(alignment: .leading) { Color.tone(.mark).frame(width: 3) }
-                }
-                if !note.isEmpty { Text(simplified: note).foregroundStyle(Color.tone(.ink)) }
+                // The person's own words first. The passage under them says what they are about.
+                if !note.isEmpty { Text(simplified: note).font(.noteText).foregroundStyle(Color.tone(.ink)) }
+                if let quote { Text(simplified: quote).lineLimit(4).modifier(Quoted()) }
                 if let remark { Text(remark).font(.meta).foregroundStyle(Color.tone(.warm)) }
             }
             .multilineTextAlignment(.leading)
@@ -168,6 +168,17 @@ struct NotesPanel: View {
         .buttonStyle(.plain)
         .plainRow()
     }
+}
+
+private extension Font {
+    /// 16 at the usual size, like the body of a list.
+    static let noteText = Font.system(.callout)
+}
+
+/// The passage under a note: 14 at the usual size.
+private struct Quoted: ViewModifier {
+    @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = 14
+    func body(content: Content) -> some View { content.font(.system(size: size)).foregroundStyle(Color.tone(.muted)) }
 }
 
 /// One note. Every change is kept at once, so closing the sheet loses nothing.

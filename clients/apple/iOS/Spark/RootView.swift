@@ -4,6 +4,7 @@ import SwiftUI
 struct RootView: View {
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.horizontalSizeClass) private var width
+    @State private var windowWidth = 0.0
     @State private var hasHomeLine = true
     @Environment(MobileSession.self) private var session
     @Environment(Place.self) private var place
@@ -49,7 +50,9 @@ struct RootView: View {
                             .frame(maxHeight: .infinity, alignment: .bottom).ignoresSafeArea(.keyboard, edges: .bottom)
                     }
                 }
+                .overlay { if place.sidebar, !isPhone { Sidebar(connection: connection).transition(.move(edge: .leading).combined(with: .opacity)) } }
                 .animation(.easeOut(duration: 0.18), value: place.isFull)
+                .animation(.easeOut(duration: 0.18), value: place.sidebar)
             } else {
                 WelcomeView()
             }
@@ -69,6 +72,20 @@ struct RootView: View {
         .onGeometryChange(for: Bool.self) { [height] view in
             view.size.width + (height == .regular ? view.safeAreaInsets.leading + view.safeAreaInsets.trailing : 0) >= Place.notesColumn
         } action: { place.roomy = $0 }
+        // With the insets, so that the keyboard does not make a tall window a wide one.
+        .onGeometryChange(for: Bool.self) { [height] view in
+            let width = view.size.width + view.safeAreaInsets.leading + view.safeAreaInsets.trailing
+            // A phone on its side is wide enough and too low.
+            return height == .regular && width >= Place.columnWindow && width > view.size.height + view.safeAreaInsets.top + view.safeAreaInsets.bottom
+        } action: { place.column = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width + $0.safeAreaInsets.leading + $0.safeAreaInsets.trailing } action: { windowWidth = $0 }
+        .task(id: windowWidth) {
+            // A window that is being dragged has many widths. The pages are laid out again for the one it comes to rest at.
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, windowWidth != place.settledWidth else { return }
+            if place.settledWidth > 0 { place.relaid += 1 }
+            place.settledWidth = windowWidth
+        }
         .onFold { place.fold = $0 }
         .onChange(of: phase) {
             // Access may have ended while the app was away.

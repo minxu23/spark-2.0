@@ -30,6 +30,7 @@ struct MineView: View {
             }
             .labeledContentStyle(QuietContent())
             .formPage(appearance.palette)
+            .centred()
             .mainPage("我的") { ToolbarItemGroup { } }
             .task(id: connection.facets.value?.total) { if connection.isLocal { size = await session.librarySize() } }
         }
@@ -293,6 +294,7 @@ private struct ServicePage: View {
         }
         .labeledContentStyle(QuietContent())
         .formPage(appearance.palette)
+        .centred()
         .smallTitle(session.connection?.service.title ?? "服务")
         .onChange(of: session.connection == nil) { if session.connection == nil { dismiss() } }
     }
@@ -323,6 +325,8 @@ private struct LicensesView: View {
             .task {
                 let all = Bundle.main.url(forResource: "LICENSES", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
                 text = all.range(of: "\nKaTeX").map { String(all[$0.lowerBound...].dropFirst()) } ?? all
+                let fonts = Bundle.main.url(forResource: "OFL", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+                if !fonts.isEmpty { text += "\n\n" + fonts }
             }
     }
 }

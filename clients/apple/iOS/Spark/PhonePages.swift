@@ -14,12 +14,21 @@ private struct MainPage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
     @ViewBuilder let buttons: Buttons
     @ToolbarContentBuilder let tools: Tools
     @Environment(\.isPhone) private var isPhone
+    @Environment(Place.self) private var place
     @State private var isScrolled = false
 
     func body(content: Content) -> some View {
         content
             .navigationTitle(title)
-            .toolbar { if !isPhone { tools } }
+            .toolbar {
+                if !isPhone {
+                    tools
+                    // A Duo is a phone, whose own rail of four entries is enough.
+                    if UIDevice.current.userInterfaceIdiom == .pad {
+                        ToolbarItem(placement: .topBarLeading) { Button("侧栏", systemImage: "sidebar.left") { place.sidebar = true } }
+                    }
+                }
+            }
             .toolbar(isPhone ? .hidden : .automatic, for: .navigationBar)
             .onScrolled { isScrolled = $0 }
             .safeAreaInset(edge: .top, spacing: 0) { if isPhone { top } }
@@ -133,6 +142,12 @@ extension View {
             .scrollContentBackground(.hidden).contentMargins(.top, 0, for: .scrollContent)
             // The keyboard has round corners, so the page colour reaches behind it.
             .background(Color.tone(.paper).ignoresSafeArea())
+    }
+
+    /// A page with no column beside it keeps to the middle of a wide window.
+    func centred() -> some View {
+        // Not the list's own margins, which a plain list does not take at the sides.
+        frame(maxWidth: 660).frame(maxWidth: .infinity).background(Color.tone(.paper).ignoresSafeArea())
     }
 
     /// Room for the bar that floats over the end of the page.
