@@ -63,8 +63,8 @@ struct ReviewWish: Identifiable {
 struct ReviewSheet: View {
     let wish: ReviewWish
     let episodes: Episodes
-    /// Nil for a sheet.
-    var history: [ShelfItem]?
+    /// All reports, of which the page lists those of its kind. Nil for a sheet.
+    var history: ShelfList?
     var reader: (ShelfItem) -> ReaderPage? = { _ in nil }
     var begun: () -> Void = {}
     @State private var days = 7
@@ -105,7 +105,7 @@ struct ReviewSheet: View {
         begun()
     }
 
-    private func form(_ history: [ShelfItem]?) -> some View {
+    private func form(_ history: ShelfList?) -> some View {
         Form {
                 Section {
                     switch wish.kind {
@@ -137,9 +137,14 @@ struct ReviewSheet: View {
                         .buttonStyle(.borderedProminent).tint(Color.tone(.accent)).disabled(!canStart)
                         .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 }
-                if !history.isEmpty {
+                let mine = history.items.filter { wish.kind.wrote($0) }
+                if !mine.isEmpty || history.hasMore {
                     Section("历史报告") {
-                        ForEach(history, id: \.key) { item in Button { opened = reader(item) } label: { PlainRow(item.title, Date(timeIntervalSince1970: Double(item.updated)).dayWords) }.buttonStyle(.plain) }
+                        ForEach(mine, id: \.key) { item in Button { opened = reader(item) } label: { PlainRow(item.title, Date(timeIntervalSince1970: Double(item.updated)).dayWords) }.buttonStyle(.plain) }
+                        // The list of all reports comes a part at a time.
+                        if history.problem != nil { Button("没有读全，重试") { Task { await history.reload() } } } else if history.hasMore {
+                            ProgressView().frame(maxWidth: .infinity).id(history.items.count).onAppear { Task { await history.loadMore() } }
+                        }
                     }
                     .listRowBackground(Color.tone(.soft))
                 }
@@ -154,7 +159,8 @@ struct ReviewSheet: View {
         }
         .onAppear {
             if wish.kind == .clips, days == 7 { days = 30 }
-            focused = wish.kind == .topic
+            // A page that is come back to keeps the keyboard down.
+            focused = history == nil && wish.kind == .topic
         }
         .sheet(isPresented: $choosing) { ModelSheet(assistant: episodes.assistant) {} }
     }

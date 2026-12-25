@@ -22,7 +22,9 @@ private struct BesidePages: ViewModifier {
     func body(content: Content) -> some View {
         let all = besides(session)
         // The reports left and the notes right, like the two cards of 「复盘」 that lead here.
-        let pages = current == .notes || current == .reports ? [ReviewChoice.reports, .notes].compactMap { value in all.first { $0.value == value } } : all
+        let two = [ReviewChoice.reports, .notes]
+        // Each row leads only to pages that show the same row, so nothing disappears under a tap.
+        let pages = two.contains(current) ? two.compactMap { value in all.first { $0.value == value } } : all.filter { !two.contains($0.value) }
         content
             .navigationTitle(pages.first { $0.value == current }?.title ?? "")
             .navigationBarTitleDisplayMode(.inline)
@@ -344,7 +346,7 @@ struct ReportsPage: View {
             if let service { SessionView(connection: service, id: id, review: service.review(id)).countsAsReading() }
         }
         .navigationDestination(item: $kind) { kind in
-            ReviewSheet(wish: ReviewWish(kind: kind), episodes: episodes, history: reports.items.filter { kind.wrote($0) }, reader: { connection.page($0) })
+            ReviewSheet(wish: ReviewWish(kind: kind), episodes: episodes, history: reports, reader: { connection.page($0) })
         }
         .onChange(of: service?.id) { talk = nil }
         .task(id: service?.id) {
