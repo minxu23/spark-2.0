@@ -96,6 +96,6 @@ struct CommentBox: View {
         }
         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(Theme.soft, in: RoundedRectangle(cornerRadius: 8))
+        .background(Theme.comment, in: RoundedRectangle(cornerRadius: 8))
     }
 }

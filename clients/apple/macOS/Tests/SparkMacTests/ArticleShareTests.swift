@@ -166,6 +166,20 @@ struct ArticleShareTests {
         #expect(pieces.joined().filter { !$0.isWhitespace } == text.filter { !$0.isWhitespace })
     }
 
+    /// Dots in the colour of a highlight, over all pages.
+    private static func yellow(_ file: URL) throws -> Int {
+        let document = try #require(PDFDocument(url: file))
+        return try (0..<document.pageCount).reduce(0) { sum, index in
+            let image = try #require(document.page(at: index)).thumbnail(of: NSSize(width: 1190, height: 1684), for: .mediaBox)
+            let rep = try #require(image.tiffRepresentation.flatMap(NSBitmapImageRep.init))
+            var found = 0
+            for y in stride(from: 0, to: rep.pixelsHigh, by: 3) { for x in stride(from: 0, to: rep.pixelsWide, by: 3) {
+                if let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.redComponent - c.blueComponent > 0.12 { found += 1 }
+            } }
+            return sum + found
+        }
+    }
+
     /// The PDF carries the pictures and the text, and nothing private.
     @Test func articleBecomesAPDFWithoutPrivateNotes() async throws {
         let workspace = try await illustrated(
@@ -181,6 +195,7 @@ struct ArticleShareTests {
         let other = try #require(marked.articles.first { $0.title == "想分享的文章" })
         let clean = try await ArticlePDF.make(other, library: try #require(marked.local))
         let cleanText = Self.plain(try #require(PDFDocument(url: clean)))
+        #expect(try Self.yellow(clean) == 0)
         #expect(cleanText.contains("私人划线") && !cleanText.contains("私人批注"))
         if let folder = ProcessInfo.processInfo.environment["SPARK_SHARE_SNAPSHOTS"] {
             try Data(contentsOf: file).write(to: URL(fileURLWithPath: folder).appendingPathComponent("带图文章.pdf"))
