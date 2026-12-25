@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 /** What a list keeps to. The names are those of `contracts/api/书架列表与简报.md`. */
 data class ShelfFilter(val category: String = "", val source: String = "", val list: Collected = Collected.ALL, /** Only the articles that belong to the person. */ val isMine: Boolean = false) {
-    enum class Collected(val key: String) { ALL(""), STARRED("starred"), LATER("later"), UNREAD("unread"), NOTES("notes") }
+    enum class Collected(val key: String) { ALL(""), STARRED("starred"), LATER("later"), UNREAD("unread"), NOTES("notes"), /** What others shared. Only the lists of this phone know it. */ SHARED("shared") }
 
     /** Only what is chosen, because an older service would ignore a filter and send everything. */
     internal val payload: Map<String, String>
@@ -16,6 +16,7 @@ data class ShelfFilter(val category: String = "", val source: String = "", val l
             Collected.LATER -> "稍后再读"
             Collected.UNREAD -> "未读"
             Collected.NOTES -> "读书笔记"
+            Collected.SHARED -> "与我共享"
             Collected.ALL -> source.ifEmpty { if (category == UNCATEGORIZED) "未分类" else category.ifEmpty { "全部资料" } }
         }
 
@@ -34,7 +35,7 @@ data class ShelfFacets(val total: Int, val mine: Int = total, val categories: Li
     data class Count(val name: String, val count: Int, /** Only the library of this phone knows it. */ val unread: Int? = null)
 
     @Serializable
-    data class Lists(val starred: Int, val later: Int, val unread: Int, val notes: Int)
+    data class Lists(val starred: Int, val later: Int, val unread: Int, val notes: Int, /** What others shared. */ val shared: Int = 0)
 }
 
 @Serializable

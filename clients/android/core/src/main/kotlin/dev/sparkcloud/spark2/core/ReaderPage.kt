@@ -11,6 +11,11 @@ import kotlinx.coroutines.withContext
 
 /** One open article or episode draft. */
 class ReaderPage internal constructor(val item: ShelfItem, internal val connection: Connection) {
+    /** Where the text lies: the library of this phone or the service. */
+    val host: Connection get() = connection
+    /** The name of the article in the lists of this phone. */
+    val key get() = item.key.copy(isAway = !connection.isLocal && connection.session.library != null)
+
     enum class Pictures { NONE, LOADING, FAILED, READY }
 
     data class Heading(val block: Int, val level: Int, val title: String)
@@ -333,6 +338,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         } catch (_: ReadingProblem) { null }
         // Some of its words may belong to others, who can take them back.
         if (isReport == true) store.dropQuotes(item.key)
+        connection.session.opened(this, document, isReport == true)
         connection.sync.settle(item.key, this)
     }
 

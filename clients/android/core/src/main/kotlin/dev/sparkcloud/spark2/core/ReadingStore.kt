@@ -285,6 +285,9 @@ class ReadingStore internal constructor(folder: File?, internal val identity: Id
         return records.states().also { stated = now to it }
     }
 
+    /** The other side of a merged list changed, so whoever shows this one looks again. */
+    internal fun touch() { _stamp.value += 1 }
+
     /** Also with what was only opened since, which no list shows. */
     internal fun freshStates() = records.states()
 

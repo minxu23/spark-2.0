@@ -83,6 +83,9 @@ class ShelfList internal constructor(
         load(now.query, now.next, round, now.order)
     }
 
+    /** Nothing of a service may stay on the screen when its connection ended. */
+    internal fun removeAway() = _state.update { old -> old.copy(items = old.items.filter { it.away == null }) }
+
     internal fun remove(key: ShelfItem.Key) = _state.update { old -> old.copy(items = old.items.filter { it.key != key }) }
 
     private suspend fun load(query: String, after: String, round: Int, order: ShelfOrder) {
@@ -113,8 +116,9 @@ class ShelfList internal constructor(
                 val items = (if (after.isEmpty()) emptyList() else old.items) + rows
                 // A repeated cursor would go round for ever.
                 State(items.distinctBy { it.key }, loaded = true, query = query, filter = old.filter, next = next?.takeIf(cursors::add), order = order,
-                      hits = page.hits.associateBy { ShelfItem.Key(ResourceKind.DOC, it.id) }, isCut = page.isCut, change = if (after.isEmpty()) change else old.change)
+                      hits = page.hits.associateBy { Guests.key(it.id) }, isCut = page.isCut, change = if (after.isEmpty()) change else old.change)
             }
+            if (after.isEmpty() && query.isNotEmpty()) searchThere(query, before.filter, order, round)
         } catch (stopped: CancellationException) {
             if (round == this.round) {
                 wanted = state.value.query
@@ -127,6 +131,23 @@ class ShelfList internal constructor(
             val words = MobileSession.message(problem)
             _state.update { if (problem.hidesContent) State(problem = words, query = it.query, filter = it.filter, order = it.order) else it.copy(loading = false, problem = words) }
             connection.session.check(problem, connection)
+        }
+    }
+
+    /** The words may stand in texts that only the service has. What this phone found is on the screen meanwhile. */
+    private suspend fun searchThere(query: String, filter: ShelfFilter, order: ShelfOrder, round: Int) {
+        val guests = connection.guests ?: return
+        _state.update { it.copy(loading = true) }
+        val found = try { guests.search(query) } catch (problem: ReadingProblem) {
+            if (round == this.round) _state.update { it.copy(loading = false, problem = "没有搜索 ${guests.name} 上的正文。" + MobileSession.message(problem)) }
+            return
+        }
+        if (round != this.round) return
+        val page = if (found.isEmpty() || connection.guests !== guests) null else connection.client.shelf(query, 0, "", filter, order, found)
+        if (round != this.round) return
+        _state.update { old ->
+            if (page == null || connection.guests !== guests) old.copy(loading = false)
+            else old.copy(loading = false, items = page.items.distinctBy { it.key }, hits = page.hits.associateBy { Guests.key(it.id) }, isCut = page.isCut)
         }
     }
 

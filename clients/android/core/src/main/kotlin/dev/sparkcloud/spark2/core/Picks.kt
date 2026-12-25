@@ -5,7 +5,8 @@ data class Pick(val item: ShelfItem, val reason: String)
 
 /** Chooses three articles from what the person did before: marks, stars and what was read to its end. */
 internal class Picks(private val all: List<Article>) {
-    class Article(val id: String, val category: String, val source: String, val updated: Long, /** Has a text, and is no note of the person. */ val isReady: Boolean, val state: LocalLibrary.State)
+    class Article(val id: String, val category: String, val source: String, val updated: Long, /** Has a text, and is no note of the person. */ val isReady: Boolean, val state: LocalLibrary.State,
+                  /** Somebody shared it a few days ago. */ val isGift: Boolean = false)
 
     /** What the person did with the articles of one source or category. */
     private class Taste(articles: List<Article>) {
@@ -22,10 +23,11 @@ internal class Picks(private val all: List<Article>) {
     private val sources = all.groupBy { it.group }.mapValues { Taste(it.value) }
     private val categories = all.groupBy { it.category }.mapValues { Taste(it.value) }
 
-    private fun worth(one: Article) = sources.getValue(one.group).worth + categories.getValue(one.category).worth / 2
+    private fun worth(one: Article) = (if (one.isGift) 1.0 else 0.0) + sources.getValue(one.group).worth + categories.getValue(one.category).worth / 2
 
     private fun reason(one: Article) = sources.getValue(one.group).let { taste ->
         when {
+            one.isGift -> "最近分享给你"
             taste.marks > 0 -> "在这个来源划过线"
             taste.stars > 0 -> "给这个来源加过星标"
             taste.read > 0 -> "常读这个来源"

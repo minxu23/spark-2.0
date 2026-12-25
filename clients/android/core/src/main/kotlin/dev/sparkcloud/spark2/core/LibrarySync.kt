@@ -147,6 +147,23 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
     /** Asked once for each account. */
     val asks get() = isPossible && loaded && !state.value.isAnswered
 
+    /** How an article of this phone and one of the service belong together. */
+    internal class Link(val remote: String, /** The revisions that both had when they last agreed. */ val rev: Int, val own: Int, /** Changes find their way by themselves. */ val settles: Boolean)
+
+    internal fun links(): Map<String, Link> {
+        val held = state.value.held.mapTo(HashSet()) { it.id }
+        return pairs.mapValues { (id, pair) -> Link(pair.remote, pair.rev, pair.own, state.value.isOn && id !in held) }
+    }
+
+    /** Older articles that the person opened. They come to this phone too, although they are not among the latest. */
+    private val wished = mutableMapOf<String, ShelfItem>()
+
+    internal fun want(row: ShelfItem) {
+        if (!state.value.isOn || stopped || row.id in contents.reports || row.id in wished || pairs.values.any { it.remote == row.id }) return
+        wished[row.id] = row
+        scope.launch { run(whole = true) }
+    }
+
     // What is remembered
 
     /** Never writes over a file it could not read: a newer Spark may have written it. */
@@ -234,6 +251,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
             unread = emptyList(); unsent = emptyList(); unjoined = emptyList()
             showHeld()
         }
+        scope.launch { local.refreshLists() }
     }
 
     /** Back in front, or newly connected. */
@@ -398,7 +416,8 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
             after = shelf.next?.takeIf(cursors::add) ?: break
         }
         connection.remember(found, asked)
-        rows = found.associateBy { it.id }
+        val wishes = wished.toMap()
+        rows = wishes + found.associateBy { it.id }
         // A share can run out without a new revision.
         for ((id, pair) in pairs.toMap()) rows[pair.remote]?.let { row -> if (row.rev == pair.rev && row.shared != null && row.shared != pair.shared) note(id) { it.copy(shared = row.shared) } }
 
@@ -409,7 +428,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         val locals = pairs.values.map { it.remote }.toSet()
         // The latest come first, because the first round may take a while.
         val wanted = (pairs.values.filter { pair -> versions[pair.remote]?.let { pair.unsure || it != pair.rev || pair.archived && !pair.gone } == true }.map { it.remote } +
-            found.map { it.id }.filter { it !in locals && it !in contents.reports }).distinct()
+            (wishes.keys + found.map { it.id }).filter { it !in locals && it !in contents.reports }).distinct()
         var changed = false
         failed = 0
         for ((place, remote) in wanted.withIndex()) {
@@ -432,6 +451,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
             save()
             if (place % 50 == 49 && changed) local.refreshLists()
         }
+        wished -= wishes.keys
         _state.update { it.copy(done = 0, all = 0) }
         if (changed) local.refreshLists()
     }
