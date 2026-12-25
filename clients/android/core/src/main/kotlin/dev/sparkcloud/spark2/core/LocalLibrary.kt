@@ -755,7 +755,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     /** Which rows of the service are articles that this phone has too. [links] are those that were synced. */
     internal suspend fun meld(rows: Collection<ShelfItem>, links: Map<String, LibrarySync.Link>, member: String): Guests.Meld = work {
         // The same page, and for an episode also the same title, because a show may have one page for all of them.
-        fun address(link: String?, category: String?, title: String): String? = link?.takeIf { it.isNotEmpty() }?.let { own ->
+        // What the person wrote only mentions pages.
+        fun address(link: String?, category: String?, title: String): String? = link?.takeIf { it.isNotEmpty() && category !in SUMMARIES && category != "随手记" }?.let { own ->
             val identity = WebAddress.identity(own)
             // Some feeds name only their site, whatever the article.
             if (WebAddress.video(own) == null && (category in listOf("播客", "会议") || WebAddress.isSite(own))) identity + "\n" + title else identity
@@ -803,9 +804,11 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                 val isSame = row.title == entry.title && Guests.agree(row.summary.orEmpty(), entry.summary)
                 if (link == null || row.id != link.remote || row.owner != member) !isSame
                 // An older service does not say which revision brought the text.
-                else !link.settles && (entry.rev > link.own || row.rev > link.rev && (!isSame || (row.textRev ?: 0) > link.rev))
+                else !link.settles && (entry.rev > link.own || row.rev > link.rev && (row.title != entry.title || row.textRev?.let { it > link.rev } ?: !isSame))
             }
-            Guests.Twin(latest, differing, differing.firstOrNull { it.updated > entry.updated })
+            Guests.Twin(latest, differing, 
+                        // What another person shares under this address must not take the place of the own article.
+                        differing.firstOrNull { it.updated > entry.updated && it.owner == member })
         }, guests.mapValues { (_, one) -> Guests.Alone(one.first, one.second) })
     }
 
@@ -1042,7 +1045,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                 block.chunked(64).map { part -> async(context) { part.mapNotNull { entry -> active(); look(entry, body(entry))?.let { entry to it } } } }.awaitAll().flatten()
             }
         }
-        return ShelfPage(found.take(MOST_FOUND).map { (entry, _) -> lists.row(entry, states[entry.id]) }, null, found.mapNotNull { it.second?.takeIf { hit -> hit.excerpt.isNotEmpty() } }, named.size > MOST_FOUND || found.size > MOST_FOUND)
+        return ShelfPage(found.take(MOST_FOUND).map { (entry, _) -> lists.row(entry, states[entry.id]) }, null, found.mapNotNull { (entry, hit) -> hit?.takeIf { it.excerpt.isNotEmpty() }?.let { lists.rows[entry.id]?.let { row -> it.copy(id = Guests.name(row.key)) } ?: it } }, named.size > MOST_FOUND || found.size > MOST_FOUND)
     }
 
     private fun said(entry: Entry, words: SearchWords): ShelfHit? {

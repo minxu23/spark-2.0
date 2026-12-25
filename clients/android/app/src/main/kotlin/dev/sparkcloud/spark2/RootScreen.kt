@@ -258,6 +258,8 @@ class Place {
             else -> null
         }?.let { if (it.hasEnded) this.over = null }
         followed.values.removeAll { way -> way.toList().any { it.isAway } }
+        if (part?.list == ShelfFilter.Collected.SHARED) part = null
+        finds.entries.removeAll { it.value.scope.list == ShelfFilter.Collected.SHARED }
         undo = null
         swiped = null
     }
@@ -316,8 +318,9 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
         val guests = remember(connection, changes) { connection.guests }
         val had = remember(place) { arrayOf(guests) }
         if (had[0] !== guests) {
+            val isOver = had[0] != null
             had[0] = guests
-            Snapshot.withoutReadObservation { place.forgetService() }
+            if (isOver) Snapshot.withoutReadObservation { place.forgetService() }
         }
         LaunchedEffect(connection, changes) {
             place.today?.let { if (connection.isGone(it) && place.today == it) place.today = null }

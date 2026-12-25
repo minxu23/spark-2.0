@@ -505,6 +505,6 @@ private fun PickedBar(connection: Connection, items: List<ShelfItem>, work: RowW
                 }
             }
         }, dismissButton = { PlainButton("取消") { leaving = null } },
-            title = { Text("把 ${going.size} 篇移到废纸篓？") }, text = { Text("可以在书架底部的废纸篓里恢复。" + if (near.size < chosen.size) "另外 ${chosen.size - near.size} 篇不在这台手机上，不会移动。" else "") })
+            title = { Text("把 ${going.size} 篇移到废纸篓？") }, text = { Text("可以在书架底部的废纸篓里恢复。" + if (near.size < chosen.size) "另外 ${chosen.size - near.size} 篇是服务上的版本，不会移动。" else "") })
     }
 }

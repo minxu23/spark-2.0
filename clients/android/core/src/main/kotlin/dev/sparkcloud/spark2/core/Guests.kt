@@ -24,6 +24,12 @@ class Guests internal constructor(internal val service: Connection, private val 
 
     /** Which articles are the same. [twins] go by the names of this phone, [guests] by [name]. */
     internal class Meld(val twins: Map<String, Twin> = emptyMap(), val guests: Map<String, Alone> = emptyMap()) {
+        fun without(key: ShelfItem.Key): Meld {
+            fun List<ShelfItem>.rest() = filter { it.key != key }
+            return Meld(twins.mapValues { (_, twin) -> Twin(twin.rows.rest(), twin.differing.rest(), twin.later?.takeIf { it.key != key }) }.filterValues { it.rows.isNotEmpty() },
+                        guests.values.mapNotNull { one -> (listOf(one.row) + one.others).rest().let { if (it.isEmpty()) null else name(it[0].key) to Alone(it[0], it.drop(1)) } }.toMap())
+        }
+
         /** Every name that belongs to an article, for each of them. */
         val groups: Map<ShelfItem.Key, List<ShelfItem.Key>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
             (twins.map { (id, twin) -> listOf(ShelfItem.Key(ResourceKind.DOC, id)) + twin.rows.map { it.key } } + guests.values.map { listOf(it.row.key) + it.others.map(ShelfItem::key) })
@@ -73,7 +79,7 @@ class Guests internal constructor(internal val service: Connection, private val 
 
     private suspend fun load() {
         _state.update { it.copy(loading = true) }
-        withdrawn.clear()
+        val earlier = withdrawn.toSet()
         val asked = session.now()
         val found = LinkedHashMap<ShelfItem.Key, ShelfItem>()
         val cursors = mutableSetOf<String>()
@@ -82,7 +88,7 @@ class Guests internal constructor(internal val service: Connection, private val 
             val part = service.client.shelf(after = after)
             if (isGone) return null
             service.remember(part.items, asked)
-            for (item in part.items) shown(item)?.takeIf { it.key !in withdrawn }?.let { found[it.key] = it }
+            for (item in part.items) shown(item)?.takeIf { it.key !in withdrawn || it.key in earlier }?.let { found[it.key] = it }
             return part.next
         }
         try {
@@ -100,7 +106,8 @@ class Guests internal constructor(internal val service: Connection, private val 
                 read()
                 if (isGone) return
             }
-            rows = found - withdrawn
+            rows = found - (withdrawn - earlier)
+            withdrawn -= earlier
             _state.value = State(last = session.now())
             local.refreshLists()
         } catch (problem: ReadingProblem) {
@@ -136,6 +143,8 @@ class Guests internal constructor(internal val service: Connection, private val 
         withdrawn += away
         if (away !in rows) return
         rows = rows - away
+        // Until the lists are read again.
+        meld = meld.without(away)
         local.withdraw(away)
         local.refreshSoon()
     }
@@ -155,7 +164,7 @@ class Guests internal constructor(internal val service: Connection, private val 
             after = part.next?.takeIf { it != after }
         }
         service.remember(items, asked)
-        val found = items.mapNotNull(::shown)
+        val found = items.mapNotNull(::shown).filter { it.key !in withdrawn }
         val new = found.filter { it.key !in rows }
         if (new.isNotEmpty()) {
             rows = rows + new.associateBy { it.key }
@@ -173,8 +182,10 @@ class Guests internal constructor(internal val service: Connection, private val 
     }
 
     private fun state(row: ShelfItem): LocalLibrary.State {
+        val key = row.key.there
+        // Most of thousands of articles have nothing of their own here.
+        val record = service.store.all[key] ?: return service.listed(row.copy(away = null)).let { LocalLibrary.State(it.read == true, it.starred == true, it.later == true, more = it.notes ?: 0) }
         val item = service.merged(row.copy(away = null))
-        val record = service.store.record(item.key)
         val marks = record.highlights.map { LocalLibrary.State.Mark(it.id, it.quote.orEmpty(), it.note) }
         return LocalLibrary.State(item.read == true, item.starred == true, item.later == true, marks, record.reflection, listOfNotNull(record.stayed, record.moved).maxOrNull(),
                                   more = maxOf(0, (item.notes ?: 0) - marks.size))
@@ -193,12 +204,15 @@ class Guests internal constructor(internal val service: Connection, private val 
         private const val LAST = 253_402_300_799
         private const val PREFIX = "away/"
 
+        /** From this length on a beginning may have been shortened. */
+        private const val CUT = 158
         private val ORIGIN = Regex("""原网页：\S*|[\s…]+""")
 
         /** Whether two beginnings may be of the same text. This phone and the service shorten them in their own ways. */
         fun agree(one: String, other: String): Boolean {
-            val (short, long) = listOf(one, other).map { it.replace(ORIGIN, "") }.sortedBy { it.length }
-            return short.isEmpty() == long.isEmpty() && long.startsWith(short)
+            val (short, long) = listOf(one, other).map { it to it.replace(ORIGIN, "") }.sortedBy { it.second.length }
+            // A short text that merely begins alike is another one, such as the teaser of an article.
+            return short.second == long.second || (short.first.endsWith("…") || short.first.length >= CUT) && short.second.isNotEmpty() && long.second.startsWith(short.second)
         }
 
         /** No article of this phone has a stroke in its name. */

@@ -451,6 +451,8 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     }
 
     internal suspend fun failed(problem: ReadingProblem) {
+        // The next connection of the same account has the notes by now.
+        if (connection.ended) return
         val words = MobileSession.message(problem)
         if (problem.hidesContent) {
             // Nothing of it may stay readable.

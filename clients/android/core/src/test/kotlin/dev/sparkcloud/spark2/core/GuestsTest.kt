@@ -198,6 +198,45 @@ class GuestsTest {
         assertEquals(listOf("别人分享的版本", "别人分享的版本 2"), local.versions(rows.one("别的网页").key).map { it.title })
     }
 
+    @Test fun whatOthersShareNeverTakesThePlaceOfTheOwnArticle() = runTest {
+        service.put("given", Article("换掉的标题", "别人的正文", link = "https://example.com/x", updated = NOW + 100, summary = "别人的正文", owner = "friend", shared = true))
+        val session = session()
+        val local = session.current.value!!
+        val id = local.collect(Clip("自己的标题", "https://example.com/x", text = "自己的正文"))
+        val own = ShelfItem.Key(ResourceKind.DOC, id)
+        connect(session)
+        val row = local.rows().single()
+        assertEquals(listOf("自己的标题", null), listOf(row.title, row.away))
+        val page = local.page(own)!!
+        page.open()
+        page.setReflection("只给自己看")
+        assertEquals(listOf("手机上的版本", "别人分享的版本"), local.versions(own).map { it.title })
+        until { session.now() > NOW + 5 }
+        assertTrue(service.articles.getValue("given").remark.isEmpty())
+        // The friend takes it back.
+        local.guests!!.service.forget(ShelfItem.Key(ResourceKind.DOC, "given"))
+        assertEquals("自己的标题", local.rows().single().title)
+        assertTrue(local.versions(own).isEmpty())
+        assertEquals("只给自己看", local.store.record(own).reflection)
+    }
+
+    @Test fun aTeaserIsNotTheWholeText() = runTest {
+        val whole = "第一段。" + "后面还有很多。".repeat(60)
+        service.put("a", Article("同一个网页", whole, link = "https://example.com/x", updated = 5, summary = whole.take(159) + "…"))
+        val session = session()
+        val local = session.current.value!!
+        val id = local.collect(Clip("同一个网页", "https://example.com/x", text = "第一段。"))
+        connect(session)
+        assertEquals(2, local.versions(ShelfItem.Key(ResourceKind.DOC, id)).size)
+    }
+
+    @Test fun aNoteThatNamesAPageIsNotThatPage() = runTest {
+        service.put("a", Article("想法", "想法", category = "随手记", link = "https://example.com/x", updated = NOW + 100, summary = "想法"))
+        val session = session()
+        session.current.value!!.collect(Clip("网页", "https://example.com/x", text = "摘录"))
+        assertEquals(listOf("想法", "网页"), connect(session).titles())
+    }
+
     @Test fun nothingComesBackAfterTheEnd() = runTest {
         service.put("given", Article("别人的", "说到望远镜", owner = "friend", shared = true))
         val session = session()

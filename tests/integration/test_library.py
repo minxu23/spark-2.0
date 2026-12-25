@@ -68,19 +68,32 @@ class LibraryCases:
         self.put("web", body="# 标题\n\n> 引言\n\n原网页：https://example.invalid/page?a=1\n\n正文")
         self.put("late", body="行\n\n" * 20 + "链接：https://example.invalid/late")
         self.put("odd", body="原网页：https://example.invalid/" + "x" * 3000)
+        self.put("digest", body="1. 甲\n- 原文链接：https://a.invalid/1\n2. 乙\n- 原文链接：https://a.invalid/2")
+        self.put("paid", body="链接：https://a.invalid/episode?id=1&access_token=synthetic")
+        self.put("named", body="链接：https://user:synthetic@a.invalid/episode")
         self.job("episode", self.me)
         self.job("broken", self.me, video="not a video")
         rows = {row["id"]: row for row in self.device("shelf")["items"]}
         self.assertEqual({key: row["link"] for key, row in rows.items()}, dict(
-            web="https://example.invalid/page?a=1", late="", odd="", episode="https://www.youtube.com/watch?v=abcdefghijk", broken=""))
+            web="https://example.invalid/page?a=1", late="", odd="", digest="", paid="", named="", episode="https://www.youtube.com/watch?v=abcdefghijk", broken=""))
         self.assertNotIn("textRev", rows["episode"])
         # Sharing gives a new revision, and the text stays the one that it was.
         self.member("share", id="web", rev=1, scope="member", members=[self.owner("capabilities")["member"]])
         row = next(row for row in self.device("shelf")["items"] if row["id"] == "web")
         self.assertEqual((row["rev"], row["textRev"]), (2, 1))
+        # Another account sees the address of what it may read, which the text itself names, and none of the others.
+        theirs = {row["id"]: row["link"] for row in self.owner("shelf")["items"]}
+        self.assertEqual(theirs, dict(web="https://example.invalid/page?a=1"))
+        self.assertIn(theirs["web"], self.owner("reader", kind="doc", id="web")["body"])
         self.put("web", body="改过", base=2)
         row = next(row for row in self.device("shelf")["items"] if row["id"] == "web")
         self.assertEqual((row["rev"], row["textRev"], row["link"]), (3, 3, ""))
+
+    def test_hostile_texts_do_not_hold_up_the_list(self):
+        for text in ("[" * 6000, "[[" * 3000, "![" * 3000, "[](" * 2000, "![](" * 1500):
+            start = time.process_time()
+            library._excerpt(text)
+            self.assertLess(time.process_time() - start, 0.15, text[:4])
 
     def test_rows_carry_labels_excerpt_and_personal_state(self):
         self.put("a", category="论文", source="arXiv")
