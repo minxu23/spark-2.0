@@ -406,7 +406,9 @@ private struct MarkableText: UIViewRepresentable {
         var texts = [RunText]()
         var map = RunMap()
         /// Marks that came from another device while the person was selecting words.
-        var held: (() -> Void)?
+        var isHeld = false
+        /// Draws what the page last gave.
+        var show = {}
         var mark: ([RunMap.Part], Bool) -> Bool = { _, _ in false }
         var open: (Drawing.Target) -> Void = { _ in }
         var actions: (UUID) -> [UIAction] = { _ in [] }
@@ -424,10 +426,11 @@ private struct MarkableText: UIViewRepresentable {
         }
 
         func textViewDidChangeSelection(_ view: UITextView) {
-            guard view.selectedRange.length == 0, let show = held else { return }
-            held = nil
+            guard view.selectedRange.length == 0, isHeld else { return }
             // The system is in the middle of its own change.
-            DispatchQueue.main.async(execute: show)
+            DispatchQueue.main.async {
+                if self.isHeld { self.show() }
+            }
         }
 
         func textView(_ view: UITextView, primaryActionFor item: UITextItem, defaultAction: UIAction) -> UIAction? {
@@ -472,17 +475,17 @@ private struct MarkableText: UIViewRepresentable {
         let coordinator = context.coordinator
         (coordinator.mark, coordinator.open, coordinator.actions) = (mark, open, actions)
         view.tops = tops
-        guard coordinator.texts != texts else { return coordinator.held = nil }
+        coordinator.show = { [weak view] in if let view { show(in: view, coordinator) } }
+        guard coordinator.texts != texts else { return coordinator.isHeld = false }
         // New text would take the selection away. Other marks can wait for its end.
         if view.selectedRange.length > 0, texts.map(\.unmarked) == coordinator.texts.map(\.unmarked) {
-            coordinator.held = { [weak view] in if let view { show(in: view, coordinator) } }
-            return
+            return coordinator.isHeld = true
         }
-        coordinator.held = nil
         show(in: view, coordinator)
     }
 
     private func show(in view: RunTextView, _ coordinator: Coordinator) {
+        coordinator.isHeld = false
         guard let drawing = texts.first?.drawing else { return }
         coordinator.texts = texts
         let (text, map, starts) = texts.draw()

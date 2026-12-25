@@ -90,8 +90,6 @@ public actor LocalLibrary {
         var isGuest: Bool?
         /// The text is that of a paper, although a subscription brought it and its category stays.
         var holdsPaper: Bool?
-        /// How often its page was begun and never ended. A file that ends the app would otherwise end it at every start.
-        var tried: Int?
 
         var isPaper: Bool { category == Paper.category || holdsPaper == true }
 
@@ -422,21 +420,27 @@ public actor LocalLibrary {
         do { return try Data(contentsOf: folder(id).appending(path: "files").appending(path: file.digest)) } catch CocoaError.fileReadNoSuchFile { return nil } catch { throw Problem.closed }
     }
 
+    /// How often the page of an article was begun and never ended. A file that ends the app would otherwise end it at every start.
+    /// It lies by itself, where it can be written while the phone is locked.
+    private var begun: URL { root.appending(path: "reading.json") }
+    private func counts() -> [String: Int] { (try? JSONDecoder().decode([String: Int].self, from: Data(contentsOf: begun))) ?? [:] }
+    private func keep(_ counts: [String: Int]) {
+        try? JSONEncoder().encode(counts).write(to: begun, options: Self.workOptions)
+    }
+
     /// Before its page is read. False when Spark was ended twice in the middle of that.
-    func begin(_ id: String) throws -> Bool {
-        try load()
-        guard var entry = entries[id] else { return true }
-        guard entry.tried ?? 0 < 2 else { return false }
-        entry.tried = (entry.tried ?? 0) + 1
-        try save(entry)
+    func begin(_ id: String) -> Bool {
+        var counts = counts()
+        guard counts[id, default: 0] < 2 else { return false }
+        counts[id, default: 0] += 1
+        keep(counts)
         return true
     }
 
-    /// The reading ended in some way.
+    /// The reading ended in some way, or nobody looks at Spark any more, and the system may end it for no fault of the page.
     func settle(_ id: String) {
-        guard var entry = entries[id], entry.tried != nil else { return }
-        entry.tried = nil
-        try? save(entry)
+        var counts = counts()
+        if counts.removeValue(forKey: id) != nil { keep(counts) }
     }
 
     func tryAgain(_ id: String) throws {

@@ -46,6 +46,9 @@ import WebKit
     public private(set) var fetching = Set<String>()
     public private(set) var notes = [String: String]()
     @ObservationIgnored private let pictures: PagePictures
+    /// What is being read now.
+    @ObservationIgnored private var current: String?
+    @ObservationIgnored private var isAway = false
     /// The articles that the person opened or asked for. The last one goes before the others.
     @ObservationIgnored private var wanted = [String]()
 
@@ -112,6 +115,18 @@ import WebKit
         } catch { return (error as? SitePages.Failure)?.localizedDescription ?? "没有读到正文，等网页显示完再试。" }
     }
 
+    /// Spark is no longer on the screen. The system ends such an app whenever it likes.
+    public func leave() async {
+        isAway = true
+        if let current { await library.settle(current) }
+    }
+
+    public func comeBack() async {
+        guard isAway else { return }
+        isAway = false
+        if let current { _ = await library.begin(current) }
+    }
+
     private func want(_ id: String) { wanted = wanted.filter { $0 != id } + [id] }
 
     public func retry(_ id: String) async {
@@ -132,7 +147,10 @@ import WebKit
             while !rest.isEmpty {
                 guard !Task.isCancelled else { return }
                 let (id, address) = rest.remove(at: wanted.reversed().lazy.compactMap { id in rest.firstIndex { $0.0 == id } }.first ?? 0)
-                guard (try? await library.begin(id)) != false else {
+                let mayRead = isAway ? true : await library.begin(id)
+                current = id
+                defer { current = nil }
+                guard mayRead else {
                     await library.settle(id)
                     await fail(id, "读取这一篇时 Spark 两次意外关闭，先不再试。")
                     continue
@@ -210,7 +228,13 @@ import WebKit
                 states[id] = .waiting
                 return true
             }
-            let reason = (error as? CaptureFailure)?.localizedDescription ?? (error as? SitePages.Failure)?.localizedDescription ?? "网页没有打开，请检查网络和地址后重试。"
+            // The same for a site that has too much to do.
+            if (error as? Paper.Refused)?.isPassing == true, tries[id, default: 0] < 2 {
+                tries[id, default: 0] += 1
+                states[id] = .waiting
+                return true
+            }
+            let reason = (error as? Paper.Refused)?.localizedDescription ?? (error as? CaptureFailure)?.localizedDescription ?? (error as? SitePages.Failure)?.localizedDescription ?? "网页没有打开，请检查网络和地址后重试。"
             await fail(id, reason)
         }
         return true

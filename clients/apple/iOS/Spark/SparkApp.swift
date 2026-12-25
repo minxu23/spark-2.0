@@ -47,6 +47,7 @@ import SwiftUI
                         }
                         // Pages that waited for a network.
                         Task {
+                            await session.local?.clipper?.comeBack()
                             await session.local?.clipper?.run()
                             await session.subscriptions?.checkIfDue()
                             session.episodes?.resume()

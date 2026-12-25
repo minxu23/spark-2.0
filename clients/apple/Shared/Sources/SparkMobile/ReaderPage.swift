@@ -563,10 +563,18 @@ import SparkCore
             }
             if place >= 0 { groups[place].append(highlight) } else { groups.append([highlight]) }
         }
-        return groups.map { parts in
-            let words = parts.compactMap { spots[$0.id]?.words ?? $0.quote }
-            return Marked(parts: parts, quote: words.isEmpty ? nil : words.joined(separator: "\n"))
-        }
+        return groups.map(read)
+    }
+
+    private func read(_ parts: [Highlight]) -> Marked {
+        let words = parts.compactMap { spots[$0.id]?.words ?? $0.quote }
+        return Marked(parts: parts, quote: words.isEmpty ? nil : words.joined(separator: "\n"))
+    }
+
+    /// The one that ends here. While its note is not written yet, one that was marked behind it earlier looks like a part of it.
+    public func marked(endingWith id: UUID) -> Marked? {
+        guard let marked = marked(with: id), let end = marked.parts.firstIndex(where: { $0.id == id }) else { return nil }
+        return read(Array(marked.parts[...end]))
     }
 
     public func marked(with id: UUID) -> Marked? { marked.first { $0.ids.contains(id) } }

@@ -206,34 +206,56 @@ enum Paper {
 
     struct Words: Sendable { let title, text: String; let stamp: String? }
 
+    /// Whoever comes first gives the result: the work, the clock, or the person who no longer wants it.
+    private final class Race: Sendable {
+        private let state = OSAllocatedUnfairLock(initialState: (waiting: CheckedContinuation<Words, any Error>?.none, result: Result<Words, any Error>?.none))
+        var isOver: Bool { state.withLock { $0.result != nil } }
+        func give(_ result: Result<Words, any Error>) {
+            state.withLock { state in
+                guard state.result == nil else { return nil as CheckedContinuation<Words, any Error>? }
+                state.result = result
+                defer { state.waiting = nil }
+                return state.waiting
+            }?.resume(with: result)
+        }
+        func wait(_ waiting: CheckedContinuation<Words, any Error>) {
+            let result = state.withLock { state in
+                if state.result == nil { state.waiting = waiting }
+                return state.result
+            }
+            if let result { waiting.resume(with: result) }
+        }
+    }
+    /// Threads that read a file, also those that nobody waits for any more.
+    private static let threads = OSAllocatedUnfairLock(initialState: 0)
+
     /// Away from the screen, because a long one takes a while. What takes too long goes on alone, and the others need not wait for it.
     static func words(of data: Data, within time: Duration = longest) async throws -> Words {
-        let work = Task.detached { try read(data) }
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (waiting: CheckedContinuation<Words, any Error>) in
-                let first = OSAllocatedUnfairLock(initialState: true)
-                func give(_ result: Result<Words, any Error>) { if first.withLock({ let was = $0; $0 = false; return was }) { waiting.resume(with: result) } }
-                let clock = Task.detached {
-                    try await Task.sleep(for: time)
-                    work.cancel()
-                    give(.failure(SitePages.Failure(tooSlow)))
-                }
-                Task.detached {
-                    let result = await work.result
-                    clock.cancel()
-                    give(result)
-                }
-            }
-        } onCancel: { work.cancel() }
+        guard threads.withLock({ if $0 < 3 { $0 += 1; return true } else { return false } }) else { throw SitePages.Failure("有几份 PDF 太复杂，还没有停下。请重新打开 Spark 再试。") }
+        let race = Race()
+        // Not one of the few threads that all other work shares, because the system may never come back from a page.
+        let thread = Thread {
+            race.give(Result { try read(data, race) })
+            threads.withLock { $0 -= 1 }
+        }
+        thread.stackSize = 8 << 20
+        thread.start()
+        let clock = Task.detached {
+            // In small steps, because the time goes on while the system holds Spark still.
+            for _ in 0..<120 { try await Task.sleep(for: time / 120) }
+            race.give(.failure(SitePages.Failure(tooSlow)))
+        }
+        defer { clock.cancel() }
+        return try await withTaskCancellationHandler { try await withCheckedThrowingContinuation(race.wait) } onCancel: { race.give(.failure(CancellationError())) }
     }
 
-    private static func read(_ data: Data) throws -> Words {
+    private static func read(_ data: Data, _ race: Race) throws -> Words {
         guard data.count <= maxBytes else { throw SitePages.Failure(tooLarge) }
         guard isPDF(data), let document = PDFDocument(data: data), !document.isLocked, document.pageCount > 0 else { throw SitePages.Failure(locked) }
         guard document.pageCount <= maxPages else { throw SitePages.Failure(tooLong) }
         var pages = [String](), size = 0
         for number in 0..<document.pageCount {
-            try Task.checkCancellation()
+            if race.isOver { throw CancellationError() }
             let text = autoreleasepool { (document.page(at: number)?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
             size += text.utf8.count
             guard size <= 6_000_000 else { throw SitePages.Failure("这份 PDF 的文字太多，没有收下。") }
@@ -272,24 +294,32 @@ enum Paper {
         // The number of a page may stand at either end of such a line. It moves on with the pages, as the numbers of a table do not.
         func key(_ line: String, _ page: Int) -> String {
             let line = squash(line).lowercased()
+            // 「Question 3」 on the third page is a heading.
+            let words = line.split(separator: " ").filter { Int($0) == nil }
+            guard words.count > 1 || words.contains(where: { $0.count >= 4 && !$0.utf8.contains { $0 < 0x80 } }) else { return line }
             if let match = line.wholeMatch(of: /([0-9]{1,4})(\D.*)/), let number = Int(match.1) { return "\(number - page)<" + match.2 }
             if let match = line.wholeMatch(of: /(.*\D)([0-9]{1,4})/), let number = Int(match.2) { return match.1 + ">\(number - page)" }
             return line
         }
-        var counts = [String: Int]()
+        // Left and right pages often have different ones, and the first page has none.
+        var counts = [[String: Int]](repeating: [:], count: 3)
         if pages.count >= 3 {
             for (page, (lines, edge)) in zip(split, edges).enumerated() {
-                // The left and the right pages of a book may differ, and some lines stay the same with their number.
+                // Some lines stay the same with their number.
                 let here = edge.map { lines[$0] }.filter { $0.count <= 120 }
-                for key in Set(here.flatMap { [key($0, page), squash($0).lowercased()] }) { counts[key, default: 0] += 1 }
+                for key in Set(here.flatMap { [key($0, page), squash($0).lowercased()] }) { for side in [page % 2, 2] { counts[side][key, default: 0] += 1 } }
             }
         }
-        let enough = max(3, (pages.count + 1) / 2)
+        let sides = [(pages.count + 1) / 2, pages.count / 2, pages.count]
+        func isRunning(_ line: String, _ page: Int) -> Bool {
+            let keys = [key(line, page), squash(line).lowercased()]
+            return [page % 2, 2].contains { side in keys.contains { counts[side][$0, default: 0] >= max(3, (sides[side] + 1) / 2) } }
+        }
         return zip(split, edges).enumerated().map { page, both in
             let (lines, edge) = both
             return lines.enumerated().flatMap { index, line -> [String] in
                 guard !line.isEmpty, line.count <= 120 else { return [line] }
-                if edge.contains(index), max(counts[key(line, page), default: 0], counts[squash(line).lowercased(), default: 0]) >= enough || matches(line.lowercased(), number) { return [] }
+                if edge.contains(index), isRunning(line, page) || matches(line.lowercased(), number) { return [] }
                 return matches(line.lowercased(), "^" + references + "$") ? ["", "## " + line, ""] : [line]
             }.joined(separator: "\n")
         }

@@ -141,7 +141,7 @@ enum WeChatPage {
         var text = FeedText.markdown(found[1], base: address)
         // A post of pictures holds its words and its pictures elsewhere on the page.
         if text.replacing(/!\[[^\[\]]*\]\(<[^<>]*>\)/, with: "").count(where: { !$0.isWhitespace }) < 50 {
-            let words = SitePages.words(String(found[5].prefix(20_000))).replacing("\\x0a", with: "\n").replacing(/\\x26lt;[\s\S]{0,500}?\\x26gt;/, with: "").split(whereSeparator: \.isNewline).joined(separator: "\n\n")
+            let words = SitePages.words(found[5].prefix(20_000).replacing("\\x0a", with: "\n").replacing(/\\x26lt;[\s\S]{0,500}?\\x26gt;/, with: "").split(whereSeparator: \.isNewline).joined(separator: "\n\n"))
             let more = found[7...].compactMap { SitePages.picture($0.replacing("\\x26amp;", with: "&").replacing("&amp;", with: "&")) }
             if !more.isEmpty { text = ([words, text].filter { !$0.isEmpty } + more.filter { !text.contains($0) }).joined(separator: "\n\n") }
         }

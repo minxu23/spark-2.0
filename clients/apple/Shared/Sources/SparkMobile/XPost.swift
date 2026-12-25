@@ -27,7 +27,7 @@ enum XPost {
         let text = (post["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var parts = lines(text)
         if let quoted = post["quote"] as? [String: Any], let words = quoted["text"] as? String, !words.isEmpty {
-            let name = ArticleFacts.name((quoted["author"] as? [String: Any])?["name"] as? String ?? "").map { [$0 + "："] } ?? []
+            let name = ArticleFacts.name((quoted["author"] as? [String: Any])?["name"] as? String ?? "").map { [SitePages.words($0) + "："] } ?? []
             parts.append((name + lines(words)).map { "> " + $0 }.joined(separator: "\n>\n"))
         }
         let media = post["media"] as? [String: Any], all = media?["all"] as? [[String: Any]] ?? []

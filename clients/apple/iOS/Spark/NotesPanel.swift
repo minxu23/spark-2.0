@@ -188,7 +188,7 @@ struct NoteEditor: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 // Very large letters need the room for the note.
-                if !size.isAccessibilitySize, let quote = (marked ?? page.marked(with: id))?.quote ?? highlight?.quote {
+                if !size.isAccessibilitySize, let quote = (marked ?? page.marked(endingWith: id))?.quote ?? highlight?.quote {
                     ScrollView { Text(simplified: quote).foregroundStyle(Color.tone(.muted)).frame(maxWidth: .infinity, alignment: .leading) }
                         .frame(maxHeight: 110).fixedSize(horizontal: false, vertical: true)
                 }
@@ -220,7 +220,7 @@ struct NoteEditor: View {
         .presentationDetents([.medium, .large])
         .onAppear {
             page.beginNote(id)
-            marked = page.marked(with: id)
+            marked = page.marked(endingWith: id)
             text = highlight?.note ?? ""
             writing = text.isEmpty
         }

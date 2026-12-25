@@ -104,6 +104,19 @@ import Testing
         #expect(Set(page.marked.map(\.ids)) == Set([ids, [old]] + others.map { [$0] }))
     }
 
+    /// The sheet of a new one opens before its note is written.
+    @Test func aNewOneDoesNotTakeInWhatWasMarkedBehindIt() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "第一段文字\n\n第二段文字") }
+        let page = try await connection(service).page(.sample("a"))
+        await page.open()
+        let paths = Passage.all(in: page.current).map(\.path), old = try #require(page.highlight(0..<3, at: paths[1]))
+        page.setNote(old, "先前的")
+        let new = try #require(page.highlight(3..<5, at: paths[0]))
+        #expect(page.marked.map(\.ids) == [[new, old]] && page.marked(endingWith: new)?.ids == [new] && page.marked(endingWith: new)?.quote == "文字")
+        #expect(page.marked(endingWith: old)?.ids == [new, old])
+    }
+
     @Test func translationsAloneReadAsOne() async throws {
         let service = FakeService()
         await service.set { $0.documents["a"] = Self.document("a", body: "First words here\n\n> 第一段译文\n\nSecond words here\n\n> 第二段译文\n\nThird words here\n\n> 第三段译文") }

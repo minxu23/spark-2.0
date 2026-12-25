@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreText
 import Foundation
+import os
 import SparkCapture
 import SparkCore
 import Testing
@@ -139,18 +140,31 @@ import WebKit
         let pages = (0..<4).map { page in ["\(page + 11) A Study of Tests", "Region \(page) 120", "Region \(page) 340", "Total \(page * page * 17 + 3)"].joined(separator: "\n") }
         let clean = Paper.clean(pages).joined(separator: "\n")
         #expect(!clean.contains("Study") && clean.contains("Region 3 120") && clean.contains("Total 156"))
+        // Left and right pages, and a first one without either.
+        let book = (0..<9).map { page in (page == 0 ? "" : page % 2 == 1 ? "\(page + 1) SOMEBODY AND OTHERS\n" : "TITLE OF THE STUDY \(page + 1)\n") + "words \(page * 7)\nmore\nand more\nof it \(page * page)" }
+        #expect(!Paper.clean(book).joined().contains("SOMEBODY") && !Paper.clean(book).joined().contains("TITLE"))
+        #expect(Paper.clean((1...5).map { "Question \($0)\nwords \($0 * 7)\nmore\nand more\nof it \($0 * $0)" }).joined().components(separatedBy: "Question").count == 6)
         #expect(!Paper.clean((1...4).map { "words \($0 * 7)\nmore\nand more\nof it\nJournal - Page \($0)" }).joined().contains("Journal"))
     }
 
     @Test func aPDFThatTakesTooLongDoesNotHoldUpTheOthers() async throws {
         let data = Self.pdf((0..<400).map { page in (0..<40).map { "Line \($0) of page \(page). " + Self.long } })
         do { _ = try await Paper.words(of: data, within: .milliseconds(1)); Issue.record("read") } catch { #expect(error.localizedDescription == Paper.tooSlow) }
+        // Nobody waits any more, so it ends at once.
+        let work = Task { try await Paper.words(of: data) }
+        work.cancel()
+        await #expect(throws: CancellationError.self) { try await work.value }
     }
 
     /// Spark would fetch a picture that the text names.
     @Test func wordsNameNoPictures() async throws {
         let trap = "Look ![](https://tracker.example/open.png) <!-- here"
         #expect(try await Paper.words(of: Self.pdf([[trap, Self.long]])).text.contains("! [](https://tracker.example/open.png) < !-- here"))
+        #expect(ArticleFacts(author: "<!-- me").line == "作者：< !-- me")
+        let quoted = try await XPost.read("20", load: answer(["tweet": ["text": "a", "quote": ["text": "b", "author": ["name": "<!-- she"]]]]))
+        #expect(!quoted.text.contains("<!--"))
+        let script = #"!\x26lt;b\x26gt;[a](https://evil.example/x.png)"#, weChat = try WeChatPage.page(["", "<p></p>", "题", "", "", script, "", "https://mmbiz.qpic.cn/a"], at: URL(string: "https://mp.weixin.qq.com/s/a")!)
+        #expect(!weChat.text.contains("![a]"))
         let post = try await XPost.read("20", load: answer(["tweet": ["text": trap]]))
         #expect(post.text == "Look ! [](https://tracker.example/open.png) < !-- here")
         let page = try RedNote.page(["", "题", trap, ""], at: note)
@@ -250,6 +264,18 @@ import WebKit
         let whole = try #require(try await library.whole(name)), entry = try #require(try await library.entry(name))
         #expect(whole.body.contains("the end of the page.") && whole.body.contains("![[my_paper.pdf]]") && !whole.body.contains(LocalLibrary.unread))
         #expect(entry.title == "my paper" && entry.files.count == 1 && entry.page == nil && asked.isEmpty)
+    }
+
+    @Test func aBusySiteIsAskedAgainAndTheReasonIsShown() async throws {
+        let library = LocalLibrary(folder.appending(path: "busy")), tries = OSAllocatedUnfairLock(initialState: 0)
+        try await library.collect(InboxItem(title: "a", address: "https://example.org/a.pdf"), files: [])
+        let id = try #require(try await library.waiting().first?.id)
+        let clipper = Clipper(library: library, read: { _ in tries.withLock { $0 += 1 }; throw Paper.Refused(status: 503) }, load: { _ in throw URLError(.badURL) })
+        await clipper.run()
+        await clipper.run()
+        #expect(clipper.states[id] == .waiting)
+        await clipper.run()
+        #expect(clipper.states[id] == .failed("网站暂时没有给出 PDF（503），过一会儿再试。") && tries.withLock { $0 } == 3)
     }
 
     @Test func aPDFBesideWordsStaysANote() async throws {
