@@ -52,6 +52,13 @@ class Meetings(unittest.TestCase):
         self.member("subscription_unsubscribe", id=source["id"], revision=source["revision"])
         self.assertEqual(self.rows()[first]["track"], "高温")
 
+    def test_a_talk_of_two_meetings_keeps_the_track_of_its_own(self):
+        source = self.meeting(talks=[talk(FIRST, "电网", 1)])
+        job, = self.collect(self.check(source), FIRST)
+        self.member("subscription_unsubscribe", id=source["id"], revision=source["revision"])
+        self.check(self.meeting("另一场", [talk(FIRST, "别的分会", 9)]))
+        self.assertEqual((self.rows()[job]["source"], self.rows()[job]["track"]), ("合成峰会", "电网"))
+
     def test_only_what_the_agenda_adds_later_is_collected_by_itself(self):
         source = self.meeting(talks=[talk(FIRST, "电网", 1)])
         self.member("subscription_schedule", ids=[source["id"]], revisions=[0], interval=60, autoCollect=True)

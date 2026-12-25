@@ -280,7 +280,7 @@ def _finish(db, args, rows, marks=None):
                                         FROM jobs WHERE id=?""", (item["id"],)).fetchone()
             item["link"] = f"https://www.youtube.com/watch?v={video}" if re.fullmatch(r"[A-Za-z0-9_-]{11}", str(video or "")) else ""
             place = db.execute("""SELECT t.track,t.number FROM meeting_talks t JOIN subscription_sources s ON s.id=t.source
-                                  WHERE t.video=? AND s.owner=? ORDER BY s.active DESC,s.name<>?,s.rowid DESC LIMIT 1""",
+                                  WHERE t.video=? AND s.owner=? ORDER BY s.name<>?,s.active DESC,s.rowid DESC LIMIT 1""",
                                (video or "", item["owner"], item["source"])).fetchone() if item["category"] == "会议" and item["owner"] == args["me"] else None
             if place:
                 item.update(track=place["track"], number=place["number"])
