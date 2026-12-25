@@ -133,6 +133,8 @@ import SparkCore
     @ObservationIgnored private var retry: Task<Void, Never>?
     /// The list of the service has to be read again, whatever is sent before.
     @ObservationIgnored private var owesWhole = false
+    /// The person was writing in one of these, so their notes were not joined.
+    @ObservationIgnored private var written = Set<String>()
     /// Articles of this round that were only read to find out whether they have notes.
     @ObservationIgnored private var questions = 0
     private static let mostQuestions = 50
@@ -147,7 +149,7 @@ import SparkCore
     /// The service that is connected now, and whether this phone was connected with it before this version of Spark.
     @ObservationIgnored private let present: (place: String, isKnown: Bool)
     /// Seconds from a change to its sending, the least time between two full comparisons, and the wait for a service that does not answer.
-    @ObservationIgnored var pauses = (change: 5.0, whole: 600.0, retry: 60.0)
+    @ObservationIgnored var pauses = (change: 5.0, whole: 60.0, retry: 60.0)
 
     init(library: LocalLibrary, connection: Connection) {
         (self.library, self.connection) = (library, connection)
@@ -265,6 +267,11 @@ import SparkCore
         }
     }
 
+    /// The person has finished writing in this article.
+    func wrote(_ item: ShelfItem) {
+        if written.remove(item.id) != nil { soon() }
+    }
+
     func stop() {
         stopped = true
         stopWaiting()
@@ -330,7 +337,7 @@ import SparkCore
                     // A round that only sends says nothing about what did not arrive here, and does not end the wait for that.
                     if slow > 0 {
                         waitForService(times: min(60, 1 << min(slow, 6)), isNew: isFetched)
-                    } else {
+                    } else if !owesWhole {
                         retry?.cancel()
                         retry = nil
                         if questions >= Self.mostQuestions { waitForService(times: 1, isNew: true) }
@@ -1038,6 +1045,11 @@ import SparkCore
             guard let still = try await library.entry(id), !still.archived, still.rev == entry.rev else { again = true; continue }
             try check()
             guard let now = contents.pairs[id], now.local == entry.rev, !now.archived else { continue }
+            // Words of another device would take the place of those under the cursor.
+            if let key = [own, far].first(where: { local.pages[$0]?.isWriting == true && $0 == own || connection.pages[$0]?.isWriting == true && $0 == far }) {
+                written.insert(key.id)
+                continue
+            }
             guard let state = Self.join(here, own, there, far, row, now.state, account) else {
                 unjoined.append(Held(id: id, title: entry.title, reason: .notes, rev: entry.rev))
                 note(id) { $0.asked = true }
