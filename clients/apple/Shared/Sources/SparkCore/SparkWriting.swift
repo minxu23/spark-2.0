@@ -8,6 +8,8 @@ public actor WritingClient {
         case personal = "personal_patch"
         case reading = "reading_save"
         case handoff = "handoff_issue"
+        case project = "investment_create"
+        case research = "investment_write"
     }
 
     public struct Attachment: Sendable {
@@ -197,6 +199,23 @@ public actor WritingClient {
         let receipt: HandoffReceipt = try await call(.handoff, payload)
         guard let handoff = SparkHandoffPayload(workspace: receipt.workspace, ref: receipt.ref) else { throw ReadingProblem.unreadable }
         return handoff
+    }
+
+    private struct Made: Decodable { let id: String }
+
+    /// Starts a research project and returns its name on the service. The same request makes it once.
+    public func createResearch(request: String, kind: String, name: String, zone: String) async throws -> String {
+        let made: Made = try await call(.project, ["request": request, "kind": kind, "data": ["name": name, "timezone": zone]])
+        return made.id
+    }
+
+    /// Stores all of the changes or none of them. The same request is stored once, however often it is sent.
+    public func writeResearch(_ project: String, request: String, changes: [ResearchChange], material: InvestmentValue? = nil) async throws {
+        var payload: [String: Any] = ["id": project, "request": request,
+                                      "changes": changes.map { ["type": $0.type, "id": $0.id, "base": $0.base, "data": $0.data.json] as [String: Any] }]
+        if let material { payload["material"] = material.json }
+        let made: Made = try await call(.research, payload)
+        guard made.id == project else { throw ReadingProblem.unreadable }
     }
 
     /// Starts nothing. It only asks what would happen.

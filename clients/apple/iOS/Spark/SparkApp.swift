@@ -111,7 +111,12 @@ private struct SceneView: View {
     var visit: ShelfItem.Key?
     /// The open part of the shelf. Nothing is open when a phone shows the overview.
     var base: ShelfFilter?
-    var review: ReviewChoice?
+    /// What is open on top of the research projects under 「复盘」. Kept here, so that turning an iPad keeps it.
+    /// It is only in memory, like what those pages show.
+    var studies = [ResearchSpot]()
+    /// The page of each project that was looked at last.
+    var parts = [String: ResearchPart]()
+    var review: ReviewChoice? { didSet { if review != .research { studies = [] } } }
     /// The topics are open on the shelf.
     var topics = false
     /// The part of the shelf that keeps the meeting or programme chosen for it.
@@ -124,6 +129,11 @@ private struct SceneView: View {
     var undo: Undo?
     /// All articles of one source, on the shelf.
     func open(source: String) { open(ShelfFilter(source: source)) }
+    /// Opens the research projects, and one of them or a judgement on top.
+    func study(_ spot: ResearchSpot? = nil) {
+        review = .research
+        studies = spot.map { [$0] } ?? []
+    }
     func open(_ part: ShelfFilter) { (tab, shelf, visit, base, finding) = (.shelf, nil, nil, part, nil); topics = false }
 
     /// One meeting or one programme, on the shelf.
@@ -199,7 +209,7 @@ private struct SceneView: View {
 
     func reset() {
         (tab, today, shelf, visit, search, searching) = (.today, nil, nil, nil, "", false)
-        (base, review, finding, undo, sidebar, steps) = (nil, nil, nil, nil, false, GatheredSteps())
+        (base, review, finding, undo, sidebar, steps, parts) = (nil, nil, nil, nil, false, GatheredSteps(), [:])
         topics = false
     }
 
@@ -211,8 +221,9 @@ private struct SceneView: View {
         if steps.article?.isAway == true { steps.article = nil }
         if case .report(let key) = review, key.isAway { review = nil }
         if case .session = review { review = nil }
+        if review == .research { review = nil }
         if base?.list == .shared || base?.list == .cloud || base?.owned == .others || base?.source.isEmpty == false { base = nil }
-        (finding, undo) = (nil, nil)
+        (finding, undo, parts) = (nil, nil, [:])
     }
 
     /// Another text of the same article. False when the open tab shows it on top of something else.

@@ -2,27 +2,31 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
-/// The pages that stand beside each other under 「复盘」.
-private let besides: [(title: String, value: ReviewChoice)] = [("读书笔记", .notes), ("复盘报告", .reports), ("主题", .topics)]
+/// The pages that stand beside each other under 「复盘」. The first needs a service, the others the library of this phone.
+@MainActor private func besides(_ session: MobileSession) -> [(title: String, value: ReviewChoice)] {
+    (session.connection?.research == nil ? [] : [("研究项目", .research)]) + (session.episodes == nil || session.current?.isLocal != true ? [] : [("读书笔记", .notes), ("复盘报告", .reports), ("主题", .topics)])
+}
 
 extension View {
-    /// The top of such a page: the three side by side, and the search of this one.
-    func besidePages(_ current: ReviewChoice, search: String, action: @escaping () -> Void) -> some View { modifier(BesidePages(current: current, search: search, action: action)) }
+    /// The top of such a page: all of them side by side, and the search of this one, unless the page has its own.
+    func besidePages(_ current: ReviewChoice, search: String = "", action: (() -> Void)? = nil) -> some View { modifier(BesidePages(current: current, search: search, action: action)) }
 }
 
 private struct BesidePages: ViewModifier {
     let current: ReviewChoice
     let search: String
-    let action: () -> Void
+    let action: (() -> Void)?
     @Environment(Place.self) private var place
+    @Environment(MobileSession.self) private var session
 
     func body(content: Content) -> some View {
+        let pages = besides(session)
         content
-            .navigationTitle(besides.first { $0.value == current }?.title ?? "")
+            .navigationTitle(pages.first { $0.value == current }?.title ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) { Siblings(pages: besides, current: current) { place.review = $0 } }
-                ToolbarItem(placement: .topBarTrailing) { Button(search, image: .search, action: action).tint(Color.tone(.ink)) }
+                ToolbarItem(placement: .principal) { Siblings(pages: pages, current: current) { place.review = $0 } }
+                if let action { ToolbarItem(placement: .topBarTrailing) { Button(search, image: .search, action: action).tint(Color.tone(.ink)) } }
             }
             .subPage()
     }
@@ -82,7 +86,9 @@ struct ReviewOverview: View {
                 if let top = back.top { topic(top) }
                 if !back.quotes.isEmpty { quote(back.quotes) }
             }
-            if session.episodes != nil { ask.plainRow() }
+            if session.connection?.research != nil || session.episodes != nil {
+                ResearchCard(research: session.connection?.research, asks: session.episodes != nil, articles: connection.count(of: ShelfFilter()))
+            }
             entry("读书笔记", Image(.notes), connection.count(of: ShelfFilter(list: .notes)).map { "\($0.words) 篇" }, .notes)
             entry("复盘报告", Image(systemName: "doc.text"), connection.count(of: ShelfFilter(category: "报告")).map { "\($0.words) 篇" }, .reports)
             entry("主题", Image(systemName: "line.3.horizontal.decrease"), topics.map { "\($0.words) 个" }, .topics, isLast: true)
@@ -128,19 +134,6 @@ struct ReviewOverview: View {
             .buttonStyle(PillButton())
         }
         .plainRow()
-    }
-
-    private var ask: some View {
-        Button { place.review = .discussion } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "bubble.left").accessibilityHidden(true)
-                Text("提问")
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).frame(minHeight: 46)
-            .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23)).contentShape(.rect)
-        }
-        .buttonStyle(.plain).accessibilityHint("向整个资料库提问，回答注明出处")
     }
 
     private func entry(_ title: String, _ icon: Image, _ detail: String?, _ choice: ReviewChoice, isLast: Bool = false) -> some View {

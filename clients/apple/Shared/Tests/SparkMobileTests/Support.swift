@@ -30,6 +30,9 @@ actor FakeService {
     var pages = [String: [String: [String: Any]]]()
     /// Operations that arrive while their reply does not, and operations that the service refuses.
     var lost = Set<String>(), slow = Set<String>(), refusals = [String: (Int, String)]()
+    /// Answers that a test makes up from what is asked. Nil leaves it to the rest.
+    var answering: (@Sendable (_ operation: String, _ input: [String: Any]) -> Reply?)?
+    enum Reply { case value([String: Any]), refusal(Int, String), lost }
     private(set) var calls = [Call]()
     var operations: [String] { calls.map(\.operation) }
 
@@ -65,6 +68,12 @@ actor FakeService {
         if slow.contains(operation) { try await Task.sleep(for: .milliseconds(50)) }
         if lost.contains(operation) { throw ReadingProblem.lost }
         if let refusal = refusals[operation] { return try reply(refusal.0, ["error": refusal.1]) }
+        switch answering?(operation, input) {
+        case .value(let value): return try reply(200, value)
+        case .refusal(let status, let reason): return try reply(status, ["error": reason])
+        case .lost: throw ReadingProblem.lost
+        case nil: break
+        }
         let state = bearer == waitingOnly ? "waiting" : state
         switch operation {
         case "pair_status":

@@ -58,6 +58,7 @@ private struct TabPage: ViewModifier {
 struct TabStrip: View {
     let tabs: [Place.Tab]
     @Environment(Place.self) private var place
+    @Environment(MobileSession.self) private var session
 
     static let height = 62.0
     /// From the end of a page to the safe edge of the screen.
@@ -75,7 +76,9 @@ struct TabStrip: View {
                 let isChosen = tab == place.tab
                 Button { if isChosen { goBack() } else { place.tab = tab } } label: {
                     VStack(spacing: 2) {
-                        if let image = tab.image(isChosen: isChosen, size: 19) { Image(uiImage: image).renderingMode(.template).frame(height: 24).accessibilityHidden(true) }
+                        if let image = tab.image(isChosen: isChosen, size: 19) { Image(uiImage: image).renderingMode(.template).frame(height: 24).accessibilityHidden(true)
+                            .overlay(alignment: .topTrailing) { if waits(tab) { Circle().fill(.red).frame(width: 7, height: 7).offset(x: 5, y: 1) } }
+                        }
                         Text(tab.name).font(.system(size: 10.5, weight: isChosen ? .semibold : .medium)).lineLimit(1)
                     }
                     .foregroundStyle(Color.tone(isChosen ? .accent : .ink))
@@ -85,6 +88,7 @@ struct TabStrip: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
+                .accessibilityValue(waits(tab) ? "有待复核" : "")
                 .accessibilityShowsLargeContentViewer { Label(tab.name, systemImage: tab.symbol) }
             }
         }
@@ -99,6 +103,9 @@ struct TabStrip: View {
         .background { Anchor(view: anchor).allowsHitTesting(false).accessibilityHidden(true) }
         .accessibilityElement(children: .contain).accessibilityAddTraits(.isTabBar)
     }
+
+    /// Whether something there is due.
+    private func waits(_ tab: Place.Tab) -> Bool { tab == .review && (session.connection?.research?.dueCount ?? 0) > 0 }
 
     private struct Anchor: UIViewRepresentable {
         let view: UIView

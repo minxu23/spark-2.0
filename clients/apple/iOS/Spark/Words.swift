@@ -61,6 +61,9 @@ extension EnvironmentValues {
     var note: Note? { didSet { if isStyling, note != nil { note = nil } } }
     var footnote: Footnote? { didSet { if isStyling, footnote != nil { footnote = nil } } }
     var file: File? { didSet { if isStyling, file != nil { file = nil } } }
+    /// Whether a connected service has research projects that words can go into.
+    var offersResearch = false
+    var gathering: ResearchExcerpt? { didSet { if isStyling, gathering != nil { gathering = nil } } }
 }
 
 /// One text of an article that can be selected, marked and tapped.
@@ -116,7 +119,8 @@ private struct MarkedWords: View {
     @Environment(Marking.self) private var marking
 
     var body: some View {
-        MarkableText(texts: texts, canMark: !page.isGlance, mark: mark, open: open, actions: actions, tops: tops).frame(maxWidth: .infinity, alignment: .leading)
+        let research: (([RunMap.Part]) -> Bool)? = marking.offersResearch ? { gather($0) } : nil
+        return MarkableText(texts: texts, canMark: !page.isGlance, mark: mark, gather: research, open: open, actions: actions, tops: tops).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func mark(_ parts: [RunMap.Part], _ note: Bool) -> Bool {
@@ -128,6 +132,12 @@ private struct MarkedWords: View {
         let new = ids.filter { !known.contains($0) }
         if note { marking.note = .init(id: last, made: new.contains(last) ? new : []) } else if !new.isEmpty { marking.undo = .init(highlights: new) }
         return true
+    }
+
+    private func gather(_ parts: [RunMap.Part]) -> Bool {
+        marking.gathering = page.excerpt(parts, in: section)
+        if marking.gathering == nil, !marking.isStyling { marking.failure = "这里没有可以加入研究的文字，请选中几个字再试。" }
+        return marking.gathering != nil
     }
 
     private func open(_ target: Drawing.Target) {
@@ -416,6 +426,8 @@ private struct MarkableText: UIViewRepresentable {
     /// What was only fetched to look at keeps no marks.
     let canMark: Bool
     let mark: ([RunMap.Part], _ note: Bool) -> Bool
+    /// Nil where there are no research projects.
+    let gather: (([RunMap.Part]) -> Bool)?
     let open: (Drawing.Target) -> Void
     let actions: (UUID) -> [UIAction]
     let tops: (([CGFloat]) -> Void)?
@@ -430,6 +442,7 @@ private struct MarkableText: UIViewRepresentable {
         /// Draws what the page last gave.
         var show = {}
         var mark: ([RunMap.Part], Bool) -> Bool = { _, _ in false }
+        var gather: (([RunMap.Part]) -> Bool)?
         var open: (Drawing.Target) -> Void = { _ in }
         var actions: (UUID) -> [UIAction] = { _ in [] }
 
@@ -442,7 +455,11 @@ private struct MarkableText: UIViewRepresentable {
                     _ = self?.mark(words, note)
                 }
             }
-            return UIMenu(children: [action("划线", note: false), action("写批注", note: true)] + suggestedActions)
+            let research = gather == nil ? [] : [UIAction(title: "加入研究") { [weak self, weak view] _ in
+                view?.selectedTextRange = nil
+                _ = self?.gather?(words)
+            }]
+            return UIMenu(children: [action("划线", note: false), action("写批注", note: true)] + research + suggestedActions)
         }
 
         func textViewDidChangeSelection(_ view: UITextView) {
@@ -493,10 +510,14 @@ private struct MarkableText: UIViewRepresentable {
 
     func updateUIView(_ view: RunTextView, context: Context) {
         let coordinator = context.coordinator
-        (coordinator.canMark, coordinator.mark, coordinator.open, coordinator.actions) = (canMark, mark, open, actions)
+        let gathered = (coordinator.gather == nil) != (gather == nil)
+        (coordinator.canMark, coordinator.mark, coordinator.gather, coordinator.open, coordinator.actions) = (canMark, mark, gather, open, actions)
         view.tops = tops
         coordinator.show = { [weak view] in if let view { show(in: view, coordinator) } }
-        guard coordinator.texts != texts else { return coordinator.isHeld = false }
+        guard coordinator.texts != texts else {
+            if gathered { offer(in: view, coordinator) }
+            return coordinator.isHeld = false
+        }
         // New text would take the selection away. Other marks can wait for its end.
         if view.selectedRange.length > 0, texts.map(\.unmarked) == coordinator.texts.map(\.unmarked) {
             return coordinator.isHeld = true
@@ -514,16 +535,21 @@ private struct MarkableText: UIViewRepresentable {
         view.attributedText = text
         view.tintColor = drawing.look.color(.accent)
         if case .heading = drawing.role { view.accessibilityTraits.insert(.header) }
-        // Selecting words is hard without seeing them, so VoiceOver can mark all of this text at once. Several paragraphs are no single one.
-        let whole = canMark && texts.count == 1 ? map.all : []
-        view.accessibilityCustomActions = whole.isEmpty ? nil : [("划线整段", false), ("给整段写批注", true)].map { title, note in
-            UIAccessibilityCustomAction(name: title) { [weak coordinator] _ in
-                coordinator?.mark(whole, note) ?? false
-            }
-        }
+        offer(in: view, coordinator)
         let marks = texts.flatMap(\.drawing.marks)
         view.accessibilityHint = marks.isEmpty ? nil : marks.contains(where: \.noted) ? "有笔记" : "有划线"
         view.invalidateIntrinsicContentSize()
+    }
+
+    /// Selecting words is hard without seeing them, so VoiceOver can mark all of this text at once. Several paragraphs are no single one.
+    private func offer(in view: RunTextView, _ coordinator: Coordinator) {
+        let whole = canMark && texts.count == 1 ? coordinator.map.all : []
+        guard !whole.isEmpty else { return view.accessibilityCustomActions = nil }
+        view.accessibilityCustomActions = [("划线整段", false), ("给整段写批注", true)].map { title, note in
+            UIAccessibilityCustomAction(name: title) { [weak coordinator] _ in
+                coordinator?.mark(whole, note) ?? false
+            }
+        } + (gather == nil ? [] : [UIAccessibilityCustomAction(name: "整段加入研究") { [weak coordinator] _ in coordinator?.gather?(whole) ?? false }])
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: RunTextView, context: Context) -> CGSize? {
