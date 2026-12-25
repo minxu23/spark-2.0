@@ -151,6 +151,23 @@ public actor LocalLibrary {
         }
     }
 
+    // MARK: Topics
+
+    private nonisolated var topicsFile: URL { root.appending(path: "topics.json") }
+
+    func topicChoices() -> TopicChoices {
+        (try? Data(contentsOf: topicsFile)).flatMap { try? JSONDecoder().decode(TopicChoices.self, from: $0) } ?? TopicChoices()
+    }
+
+    func decide(_ change: @Sendable (inout TopicChoices) -> Void) {
+        // What cannot be read, such as what a newer build wrote, is not written over.
+        if let data = try? Data(contentsOf: topicsFile), (try? JSONDecoder().decode(TopicChoices.self, from: data)) == nil { return }
+        var choices = topicChoices()
+        change(&choices)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(choices).write(to: topicsFile, options: Self.options)
+    }
+
     // MARK: Files
 
     static var options: Data.WritingOptions {
