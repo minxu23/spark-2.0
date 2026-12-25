@@ -35,7 +35,7 @@ private actor ArticleService {
     /// The service answers with an error to everything about these, or to these operations.
     var failing = Set<String>(), broken = [String: Int]()
     /// The list says how often the reading state of an article changed. Older services only count highlights and notes of passages.
-    var tellsNumbers = true
+    var tellsNumbers = false
     /// Runs before a text is stored.
     var gate: (@Sendable () async -> Void)?
     /// The list never ends.
@@ -105,7 +105,8 @@ private actor ArticleService {
             articles[id] = new
             return try reply(200, ["id": id, "rev": new.rev])
         case "archive", "restore":
-            guard var new = article, input["rev"] as? Int == new.rev, new.archived == (operation == "restore") else { return try conflict() }
+            guard var new = article else { return try reply(404, ["error": "not_found"]) }
+            guard input["rev"] as? Int == new.rev, new.archived == (operation == "restore") else { return try conflict() }
             (new.archived, new.rev, new.shared) = (!new.archived, new.rev + 1, false)
             articles[id] = new
             return try reply(200, ["id": id, "rev": new.rev, "archived": new.archived])
@@ -119,6 +120,7 @@ private actor ArticleService {
             if let read = fields["read"] as? Bool { new.read = read }
             if let starred = fields["starred"] as? Bool { new.starred = starred }
             if let remark = fields["remark"] as? String { new.remark = remark }
+            if (input["remove"] as? [String])?.contains("remark") == true { new.remark = "" }
             new.version += 1
             articles[id] = new
             return try reply(200, ["version": new.version, "confirmedAt": 9])
