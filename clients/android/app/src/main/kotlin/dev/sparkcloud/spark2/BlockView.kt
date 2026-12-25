@@ -171,7 +171,7 @@ fun PartView(part: ReaderPage.Part, path: List<Int>, page: ReaderPage, state: Re
 
 /** A formula on lines of its own. One that is wider than the page moves sideways. */
 @Composable
-private fun FormulaView(source: String, modifier: Modifier) {
+fun FormulaView(source: String, modifier: Modifier) {
     val formulas = (LocalContext.current.applicationContext as SparkApp).formulas
     val size = LocalReadingLook.current.size
     val density = LocalDensity.current

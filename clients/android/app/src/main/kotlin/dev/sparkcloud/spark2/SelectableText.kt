@@ -67,7 +67,7 @@ data class TextPiece(
 )
 
 /** What a touch inside the text can ask for. */
-class TextTouch(val highlight: (ranges: List<ReaderPage.Range>, writes: Boolean) -> Unit, val openMark: (String) -> Unit, val openLink: (String) -> Unit, val openNote: (String) -> Unit)
+class TextTouch(val highlight: (ranges: List<ReaderPage.Range>, writes: Boolean) -> Unit, val openMark: (String) -> Unit, val openLink: (String) -> Unit, val openNote: (String) -> Unit, /** One that is too wide for its line and stands there smaller. */ val openFormula: (String) -> Unit = {})
 
 /** The first line of each text of a view, from its top. Empty until the lines are broken. */
 fun interface Tops { fun find(): List<Int> }
@@ -183,7 +183,7 @@ private class Setting(val start: Int, val end: Int, val isLast: Boolean, val siz
 
 /** A formula in the place of its TeX. */
 private class FormulaSpan(private val drawn: Formulas.Drawn, room: Int) : ReplacementSpan() {
-    private val scale = minOf(1f, room / drawn.image.width.toFloat())
+    val scale = minOf(1f, room / drawn.image.width.toFloat())
     private val width = drawn.image.width * scale
     private val height = drawn.image.height * scale
     private val depth = drawn.depth * scale
@@ -199,7 +199,12 @@ private class FormulaSpan(private val drawn: Formulas.Drawn, room: Int) : Replac
     }
 
     override fun draw(canvas: Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int, baseline: Int, bottom: Int, paint: Paint) =
-        canvas.drawBitmap(drawn.image, null, RectF(x, baseline + depth - height, x + width, baseline + depth), paint)
+        canvas.drawBitmap(drawn.image, null, RectF(x, baseline + depth - height, x + width, baseline + depth), INK)
+
+    private companion object {
+        /** The picture has its colour already. That of the view would make it paler. */
+        val INK = Paint(Paint.FILTER_BITMAP_FLAG)
+    }
 }
 
 /** A colour behind the words. The span of the system would also fill the room between two lines. */
@@ -224,7 +229,10 @@ private fun styled(piece: TextPiece, colors: SparkColors, density: Density, app:
     fun name(span: ArticleText.Span) = found.text.substring(span.start, span.end).firstPoints(20)
     add(0, text.length, ForegroundColorSpan(color))
     if (isLatin(found.text)) add(0, text.length, LocaleSpan(Locale.ENGLISH))
-    for ((span, drawn) in formulas) add(span.start, span.end, FormulaSpan(drawn, room))
+    for ((span, drawn) in formulas) FormulaSpan(drawn, room).let { formula ->
+        add(span.start, span.end, formula)
+        if (formula.scale < 0.8f) add(span.start, span.end, Tap("放大公式") { it.openFormula(found.text.substring(span.start, span.end)) })
+    }
     for (span in found.spans) {
         val address = span.address
         when (span.style) {

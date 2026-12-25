@@ -32,6 +32,12 @@ class Appearance(private val kept: SharedPreferences, val fonts: FontShelf) {
     var palette: Palette
         get() = colors
         set(new) { colors = new; kept.edit().putString("palette", new.name).apply() }
+    /** A text that was set in it goes back to the font of the system. */
+    fun remove(face: FontShelf.Face) {
+        fonts.remove(face)
+        style = style.copy(body = style.body.takeIf { it != face.id } ?: ReadingStyle.SYSTEM, heading = style.heading.takeIf { it != face.id } ?: ReadingStyle.SYSTEM)
+    }
+
     /** The same for every article that has translations. */
     var language: Bilingual.Language
         get() = words

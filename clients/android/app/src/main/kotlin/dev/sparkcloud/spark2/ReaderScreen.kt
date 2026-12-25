@@ -352,6 +352,7 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
     }
     LaunchedEffect(state.document?.rev) { page.loadPictures() }
     var footnote by remember { mutableStateOf<String?>(null) }
+    var formula by remember { mutableStateOf<String?>(null) }
     var undo by remember { mutableStateOf<List<String>?>(null) }
     LaunchedEffect(undo) { if (undo != null) { delay(if (spoken) 15_000 else 5_000); undo = null } }
     val touch = remember(page) {
@@ -361,7 +362,7 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
             val ids = page.highlight(ranges)
             val new = ids.filter { it !in before }
             if (ids.isEmpty()) tell(context, "没有存下这处划线，请重新选择。") else if (writes) mark(ids.last(), new) else if (new.isNotEmpty()) undo = new
-        }, { mark(page.state.value.joined(it)?.last?.id ?: it, emptyList()) }, links, { footnote = it }), links) { place.over = Place.Over.File(page, it) }
+        }, { mark(page.state.value.joined(it)?.last?.id ?: it, emptyList()) }, links, { footnote = it }) { formula = it }, links) { place.over = Place.Over.File(page, it) }
     }
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val column = Modifier.widthIn(max = look.style.width.dp).fillMaxWidth()
@@ -419,6 +420,9 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
                 Text("撤销", color = Spark.colors.onControl, fontWeight = FontWeight.SemiBold)
             }
         }
+    }
+    formula?.let { tex ->
+        AlertDialog({ formula = null }, { PlainButton("关闭") { formula = null } }, containerColor = Spark.colors.paper, title = { Text("公式") }, text = { FormulaView(tex, Modifier) })
     }
     footnote?.let { label ->
         AlertDialog({ footnote = null }, { PlainButton("关闭") { footnote = null } }, containerColor = Spark.colors.paper, title = { Text("注释 $label") },
