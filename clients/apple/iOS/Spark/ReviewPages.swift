@@ -36,11 +36,24 @@ private struct BesidePages: ViewModifier {
     }
 }
 
+extension View {
+    /// A pushed page with its own field or end at the bottom: the bar of the tabs stays away from it.
+    func countsAsReading() -> some View { modifier(CountedReading()) }
+}
+
+private struct CountedReading: ViewModifier {
+    @Environment(Place.self) private var place
+
+    func body(content: Content) -> some View {
+        content.onAppear { place.readers += 1 }.onDisappear { place.readers -= 1 }
+    }
+}
+
 /// An earlier highlight, or one of the topic of the week, with the way to where it stands.
 private extension Connection {
-    func page(of quote: LookBack.Quote) -> ReaderPage {
+    func page(of quote: LookBack.Quote, seeking: Bool = true) -> ReaderPage {
         let page = page(quote.article) ?? page(kind: quote.article.kind, id: quote.article.id, title: quote.title, updated: 0)
-        page.seek(quote.words, ShelfHit(id: quote.article.id, place: .quote, excerpt: quote.words, mark: quote.mark))
+        if seeking { page.seek(quote.words, ShelfHit(id: quote.article.id, place: .quote, excerpt: quote.words, mark: quote.mark)) }
         return page
     }
 }
@@ -120,7 +133,7 @@ struct ReviewOverview: View {
             Text(verbatim: "\(one.title)，\(one.created.dayWords)").lettered(.meta).foregroundStyle(Color.tone(.muted))
             if !one.note.isEmpty { Text(simplified: "批注：" + one.note).lettered(.summary).foregroundStyle(Color.tone(.ink)) }
             HStack(spacing: 10) {
-                Button(one.note.isEmpty ? "写批注" : "改批注") { noting = Noting(page: connection.page(of: one), id: one.mark) }
+                Button(one.note.isEmpty ? "写批注" : "改批注") { noting = Noting(page: connection.page(of: one, seeking: false), id: one.mark) }
                 if all.count > 1 { Button("换一条") { shown = all[(at + 1) % all.count].mark } }
             }
             .buttonStyle(PillButton())
@@ -302,10 +315,11 @@ struct ReportsPage: View {
         .besidePages(.reports, search: "搜索复盘报告") { place.search(ShelfFilter(category: "报告"), isPhone: width == .compact) }
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
         .navigationDestination(item: $talk) { id in
-            if let service { SessionView(connection: service, id: id, review: service.review(id)) }
+            if let service { SessionView(connection: service, id: id, review: service.review(id)).countsAsReading() }
         }
         .sheet(item: $wish) { ReviewSheet(wish: $0, episodes: episodes) }
-        .task {
+        .onChange(of: service?.id) { talk = nil }
+        .task(id: service?.id) {
             await connection.facets.load()
             if !reports.loaded { await reports.reload() }
             if let service, service.sessions.value == nil { await service.sessions.load() }

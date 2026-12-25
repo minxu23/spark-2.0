@@ -160,6 +160,8 @@ public actor LocalLibrary {
     }
 
     func decide(_ change: @Sendable (inout TopicChoices) -> Void) {
+        // What cannot be read, such as what a newer build wrote, is not written over.
+        if let data = try? Data(contentsOf: topicsFile), (try? JSONDecoder().decode(TopicChoices.self, from: data)) == nil { return }
         var choices = topicChoices()
         change(&choices)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

@@ -7,10 +7,7 @@ struct MineView: View {
     @Environment(MobileSession.self) private var session
     @Environment(Inbox.self) private var inbox
     @State private var adding = false
-    @State private var erasing = false
     @State private var size: (count: Int, bytes: Int)?
-    /// Made on request, because it asks the service for the titles.
-    @State private var export: String?
     @State private var editor: DocumentEditor?
 
     var body: some View {
@@ -34,14 +31,6 @@ struct MineView: View {
             .labeledContentStyle(QuietContent())
             .formPage(appearance.palette)
             .mainPage("我的") { ToolbarItemGroup { } }
-            .confirmationDialog("删除这台设备上的笔记和进度？", isPresented: $erasing, titleVisibility: .visible) {
-                Button(connection.store.problem == nil ? "删除 \(connection.store.noted) 篇的笔记和全部进度" : "删除全部笔记和进度", role: .destructive) { connection.store.erase(); export = nil }
-            } message: {
-                Text(connection.store.problem == nil ? connection.sync.isOn || connection.isLocal && session.librarySync?.isOn == true && session.connection?.sync.isOn == true
-                     ? "只删除这台设备上的。已经同步的仍在服务上，打开文章时会再次显示。还没有同步的不能恢复。" : "删除后不能恢复。需要的话，先导出笔记。服务上的资料不受影响。"
-                     : "读不出来的笔记也会删掉，不能恢复。服务上的资料不受影响。")
-            }
-            .onChange(of: connection.store.stamp) { export = nil }
             .task(id: connection.facets.value?.total) { if connection.isLocal { size = await session.librarySize() } }
         }
         .sheet(isPresented: $adding) { AddServiceView().environment(session) }
@@ -75,7 +64,7 @@ struct MineView: View {
         .listRowBackground(Color.tone(.soft))
         drafts
         if let sync = session.librarySync, sync.isPossible, let title = service?.service.title { LibrarySyncSection(sync: sync, service: title) }
-        notes
+        NotesSection(connection: connection)
         Section {
             if let service {
                 NavigationLink { ServicePage().subPage() } label: {
@@ -130,7 +119,7 @@ struct MineView: View {
         drafts
         if connection.hasTasks { Section { tasks(connection) }.listRowBackground(Color.tone(.soft)) }
         Section { NavigationLink("阅读与外观") { StyleView(sample: true).subPage() } }.listRowBackground(Color.tone(.soft))
-        notes
+        NotesSection(connection: connection)
         ServiceSettings(connection: connection)
         if session.hasLibrary {
             Section { Button("回到本机资料库", action: session.showLibrary) }.listRowBackground(Color.tone(.soft))
@@ -162,7 +151,33 @@ struct MineView: View {
         }
     }
 
-    private var notes: some View {
+    private var about: some View {
+        Section {
+            if let expiry = Installation.expiry {
+                LabeledContent("版本有效期至", value: expiry.formatted(date: .long, time: .shortened))
+            }
+            LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+            NavigationLink("开源许可") { LicensesView().subPage() }
+        } header: {
+            FormWords("关于")
+        } footer: {
+            FormWords((Installation.expiry == nil ? "" : "到期前接上 Mac 重新安装，直接覆盖，不要先删除 App。")
+                      + (connection.isLocal ? session.librarySync?.isOn == true ? "资料库存在这台设备上，也会随设备备份。没有同步到服务的资料，删除 App 会一起删掉。"
+                         : "资料库存在这台设备上，会随设备备份。删除 App 会一起删掉。以前同步到服务的，仍在服务上。" : ""))
+        }
+        .listRowBackground(Color.tone(.soft))
+    }
+}
+
+/// The highlights, notes and places of one connection on this device.
+private struct NotesSection: View {
+    let connection: Connection
+    @Environment(MobileSession.self) private var session
+    @State private var erasing = false
+    /// Made on request, because it asks the service for the titles.
+    @State private var export: String?
+
+    var body: some View {
         Section {
             if let problem = connection.store.problem ?? connection.sync.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
             if connection.sync.isPossible {
@@ -179,6 +194,13 @@ struct MineView: View {
             }
             Button("删除这台设备上的笔记和进度", role: .destructive) { erasing = true }
                 .disabled(connection.store.isEmpty && connection.store.problem == nil)
+                .confirmationDialog("删除这台设备上的笔记和进度？", isPresented: $erasing, titleVisibility: .visible) {
+                    Button(connection.store.problem == nil ? "删除 \(connection.store.noted) 篇的笔记和全部进度" : "删除全部笔记和进度", role: .destructive) { connection.store.erase(); export = nil }
+                } message: {
+                    Text(connection.store.problem == nil ? connection.sync.isOn || connection.isLocal && session.librarySync?.isOn == true && session.connection?.sync.isOn == true
+                         ? "只删除这台设备上的。已经同步的仍在服务上，打开文章时会再次显示。还没有同步的不能恢复。" : "删除后不能恢复。需要的话，先导出笔记。服务上的资料不受影响。"
+                         : "读不出来的笔记也会删掉，不能恢复。服务上的资料不受影响。")
+                }
         } header: {
             FormWords("笔记与进度")
         } footer: {
@@ -188,23 +210,7 @@ struct MineView: View {
                 : "新的划线、笔记、星标、已读和读到的位置只存在这台设备上，以前同步过的仍在服务上。断开连接后仍会保留，重新连接同一个账号就能看到。")
         }
         .listRowBackground(Color.tone(.soft))
-    }
-
-    private var about: some View {
-        Section {
-            if let expiry = Installation.expiry {
-                LabeledContent("版本有效期至", value: expiry.formatted(date: .long, time: .shortened))
-            }
-            LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
-            NavigationLink("开源许可") { LicensesView().subPage() }
-        } header: {
-            FormWords("关于")
-        } footer: {
-            FormWords((Installation.expiry == nil ? "" : "到期前接上 Mac 重新安装，直接覆盖，不要先删除 App。")
-                      + (connection.isLocal ? session.librarySync?.isOn == true ? "资料库存在这台设备上，也会随设备备份。没有同步到服务的资料，删除 App 会一起删掉。"
-                         : "资料库存在这台设备上，会随设备备份。删除 App 会一起删掉。以前同步到服务的，仍在服务上。" : ""))
-        }
-        .listRowBackground(Color.tone(.soft))
+        .onChange(of: connection.store.stamp) { export = nil }
     }
 }
 
@@ -281,6 +287,7 @@ private struct ServicePage: View {
         Form {
             if let service = session.connection {
                 ServiceFacts(connection: service)
+                NotesSection(connection: service)
                 ServiceSettings(connection: service)
             }
         }

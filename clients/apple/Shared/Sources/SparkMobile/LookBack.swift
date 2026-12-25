@@ -25,6 +25,8 @@ public struct LookBack: Sendable, Equatable {
         let opened: Date?
         let marks: [Highlight]
         let tags: [String]
+        /// Where a highlight stands under another name of the article than `key`.
+        var holders: [UUID: ShelfItem.Key] = [:]
     }
 
     static let days = 7
@@ -45,7 +47,7 @@ public struct LookBack: Sendable, Equatable {
         let since = now.addingTimeInterval(-Self.week)
         func quote(_ one: Read, _ mark: Highlight) -> Quote? {
             guard let words = mark.quote, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            return Quote(article: one.key, title: one.title, mark: mark.id, words: words, note: mark.note, created: mark.created)
+            return Quote(article: one.holders[mark.id] ?? one.key, title: one.title, mark: mark.id, words: words, note: mark.note, created: mark.created)
         }
         let late = all.map { one in (one: one, marks: one.marks.filter { $0.created >= since && $0.created <= now }) }.filter { !$0.marks.isEmpty }
         read = all.count { $0.opened.map { $0 >= since && $0 <= now } == true }
@@ -104,11 +106,14 @@ extension Connection {
         let own = entries.map { (ShelfItem.Key(kind: .doc, id: $0.id), $0.title) }
         let away = guests.map { $0.meld.guests.values.map { ($0.row.key, $0.row.title) } } ?? []
         let all = (own + away).compactMap { key, title -> LookBack.Read? in
-            let records = records(key)
+            let held = names(key).compactMap { name in (host(name)?.store.record(name.there)).map { (name, $0) } }
+            let records = held.map(\.1)
             guard records.contains(where: { $0 != ReadingRecord() }) else { return nil }
-            var seen = Set<String>()
+            var seen = Set<String>(), holders = [UUID: ShelfItem.Key]()
+            let marks = held.flatMap { name, record in record.highlights.map { (name, $0) } }.filter { seen.insert($0.1.key).inserted }
+            for (name, mark) in marks where name != key { holders[mark.id] = name }
             return LookBack.Read(key: key, title: title, opened: records.compactMap { [$0.stayed, $0.moved].compactMap { $0 }.max() }.max(),
-                                 marks: records.flatMap(\.highlights).filter { seen.insert($0.key).inserted }, tags: Array(Set(records.flatMap(\.tags))))
+                                 marks: marks.map(\.1), tags: Array(Set(records.flatMap(\.tags))), holders: holders)
         }
         return await Task.detached { LookBack(all, wrong: wrong, now: now) }.value
     }

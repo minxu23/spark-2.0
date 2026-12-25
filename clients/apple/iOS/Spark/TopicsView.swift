@@ -258,7 +258,7 @@ struct TopicView: View {
             }
         }
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
-        .navigationDestination(isPresented: $discussing) { DiscussionView(discussion: episodes.discussion(.tag(name))) }
+        .navigationDestination(isPresented: $discussing) { DiscussionView(discussion: episodes.discussion(.tag(name))).countsAsReading() }
         .sheet(item: $wish) { ReviewSheet(wish: $0, episodes: episodes) }
         .task(id: TopicsKey(connection, session)) { if let new = await episodes.topics() { (articles, kind) = (new.articles(on: name), new.kind(name)) } }
     }
