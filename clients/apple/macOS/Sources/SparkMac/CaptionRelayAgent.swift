@@ -4,8 +4,6 @@ import ServiceManagement
 /// The background process that keeps fetching while the window is closed, and its switch.
 @MainActor enum CaptionRelayAgent {
     nonisolated static let argument = "--relay-captions"
-    static let service = SMAppService.agent(plistName: "local.spark2.relay.plist")
-    static let buildKey = "spark2.captionRelay.build"
     struct Added: Decodable, Sendable { let id, key: String }
     private struct Remaining: Decodable, Sendable {}
 
@@ -36,23 +34,54 @@ import ServiceManagement
 
     // MARK: The switch
 
+    /// A job of the user, not SMAppService: that one ties the job to the signature of the build that registered it, and launchd
+    /// then refuses every later build of Spark. This one names only a path, so launchd starts whatever build lies there.
+    /// Each copy of the app has a job of its own.
+    private static let job = LaunchJob(label: (Bundle.main.bundleIdentifier ?? "local.spark2") + ".caption-relay")
+
+    static func configuration(label: String, executable: String, bundle: String?) -> [String: Any] {
+        // The first argument is no path, because packaging looks for the path to see whether the window is open.
+        var values: [String: Any] = ["Label": label, "Program": executable, "ProgramArguments": ["SparkMac", argument], "RunAtLoad": true,
+                                     "KeepAlive": ["SuccessfulExit": false], "ThrottleInterval": 60, "ExitTimeOut": 30, "ProcessType": "Background"]
+        // The system settings then show it under the name of Spark.
+        if let bundle { values["AssociatedBundleIdentifiers"] = bundle }
+        return values
+    }
+
+    private static func configuration() throws -> Data {
+        guard let executable = Bundle.main.executablePath else { throw CocoaError(.fileNoSuchFile) }
+        return try PropertyListSerialization.data(fromPropertyList: configuration(label: job.label, executable: executable, bundle: Bundle.main.bundleIdentifier),
+                                                  format: .xml, options: 0)
+    }
+
+    static var needsApproval: Bool { job.isInstalled && SMAppService.statusForLegacyPlist(at: job.file) == .requiresApproval }
+
     static func register() async throws {
-        if service.status == .enabled { try await service.unregister() }
-        do { try service.register() } catch {
+        try await job.stop()
+        try FileManager.default.createDirectory(at: job.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try configuration().write(to: job.file, options: .atomic)
+        do { try await job.start() } catch {
             // Switched off in the system settings. The panel says how to allow it.
-            guard service.status == .requiresApproval else { throw error }
+            guard needsApproval else {
+                try? FileManager.default.removeItem(at: job.file)
+                throw error
+            }
         }
-        UserDefaults.standard.set(currentBuild(), forKey: buildKey)
     }
 
     static func unregister() async throws {
-        if service.status != .notRegistered && service.status != .notFound { try await service.unregister() }
+        try await job.stop()
+        if job.isInstalled { try FileManager.default.removeItem(at: job.file) }
     }
 
-    /// macOS ties the background process to the signature of the build that registered it, so a newer Spark registers again.
+    /// When Spark was moved, or somebody removed the job.
     static func renew() {
-        guard CaptionRelayStore.own.settings != nil, UserDefaults.standard.string(forKey: buildKey) != currentBuild() else { return }
-        Task { try? await register() }
+        guard CaptionRelayStore.own.settings != nil else { return }
+        Task {
+            if let wanted = try? configuration(), (try? Data(contentsOf: job.file)) == wanted, await job.isLoaded { return }
+            guard !needsApproval else { return }
+            try? await register()
+        }
     }
 
     static func enable(_ link: ServiceLink, label: String, store: CaptionRelayStore = .own,
@@ -92,24 +121,50 @@ import ServiceManagement
     }
 }
 
-/// The separate program that did this before, tools/caption-relay.
-enum FormerCaptionRelay {
-    private static let label = "dev.spark.caption-relay"
-    private static let plist = URL.libraryDirectory.appendingPathComponent("LaunchAgents/\(label).plist")
-    private static let folder = URL.applicationSupportDirectory.appendingPathComponent("Spark Caption Relay", isDirectory: true)
+/// A background job in the LaunchAgents folder of the user.
+struct LaunchJob: Sendable {
+    let label: String
+    var file: URL { URL.libraryDirectory.appendingPathComponent("LaunchAgents/\(label).plist") }
+    private var domain: String { "gui/\(getuid())" }
 
-    static var isInstalled: Bool { FileManager.default.fileExists(atPath: plist.path) }
+    var isInstalled: Bool { FileManager.default.fileExists(atPath: file.path) }
+    var isLoaded: Bool {
+        get async { (try? await Transcription.command("/bin/launchctl", ["print", domain + "/" + label], timeout: 10)) != nil }
+    }
 
-    static func remove() async throws {
-        let job = "gui/\(getuid())/" + label
-        _ = try? await Transcription.command("/bin/launchctl", ["bootout", job], timeout: 60)
-        // It needs a moment to end its download. Its files must not go before that.
-        for attempt in 0..<20 {
-            guard (try? await Transcription.command("/bin/launchctl", ["print", job], timeout: 10)) != nil else { break }
-            guard attempt < 19 else { throw LibraryWriter.Failure("旧的代取程序没有停下，请稍后再试。") }
+    /// Return when its process has really ended, which can take a moment during a download.
+    func stop() async throws {
+        guard await isLoaded else { return }
+        _ = try? await Transcription.command("/bin/launchctl", ["bootout", domain + "/" + label], timeout: 60)
+        for _ in 0..<40 {
+            guard await isLoaded else { return }
             try await Task.sleep(for: .seconds(1))
         }
-        for file in [plist, folder] where FileManager.default.fileExists(atPath: file.path) {
+        throw LibraryWriter.Failure("后台的代取程序没有停下，请稍后再试。")
+    }
+
+    func start() async throws {
+        // Right after a stop launchd can refuse for a short time.
+        for _ in 0..<5 {
+            if (try? await Transcription.command("/bin/launchctl", ["bootstrap", domain, file.path], timeout: 30)) != nil { return }
+            if await isLoaded { return }
+            try await Task.sleep(for: .seconds(2))
+        }
+        throw LibraryWriter.Failure("macOS 没有启动后台的代取程序，请稍后再试。")
+    }
+}
+
+/// The separate program that did this before, tools/caption-relay.
+enum FormerCaptionRelay {
+    private static let job = LaunchJob(label: "dev.spark.caption-relay")
+    private static let folder = URL.applicationSupportDirectory.appendingPathComponent("Spark Caption Relay", isDirectory: true)
+
+    static var isInstalled: Bool { job.isInstalled }
+
+    static func remove() async throws {
+        // Its files must not go before its process.
+        try await job.stop()
+        for file in [job.file, folder] where FileManager.default.fileExists(atPath: file.path) {
             try FileManager.default.trashItem(at: file, resultingItemURL: nil)
         }
     }

@@ -149,12 +149,12 @@ struct CaptionRelayPanel: View {
         }
     }
 
-    private static func when(_ date: Date) -> String { date.formatted(.relative(presentation: .named)) }
+    private static func when(_ date: Date) -> String { date.formatted(.relative(presentation: .named).locale(Locale(identifier: "zh_CN"))) }
 
     private func look() {
         settings = store.settings
         status = settings == nil ? nil : store.status
-        approval = settings != nil && CaptionRelayAgent.service.status == .requiresApproval
+        approval = settings != nil && CaptionRelayAgent.needsApproval
         former = FormerCaptionRelay.isInstalled
     }
 

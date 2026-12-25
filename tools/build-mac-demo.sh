@@ -48,8 +48,8 @@ fi
 plutil -lint "$app/Contents/Info.plist"
 agents="$app/Contents/Library/LaunchAgents"
 mkdir -p "$agents"
-cp "$package"/LaunchAgents/*.plist "$agents/"
-plutil -lint "$agents"/*.plist
+cp "$package/LaunchAgents/local.spark2.refresh.plist" "$agents/"
+plutil -lint "$agents/local.spark2.refresh.plist"
 plugin="$app/Contents/PlugIns/SparkDockTile.docktileplugin"
 mkdir -p "$plugin/Contents/MacOS"
 cp "$package/DockTile/Info.plist" "$plugin/Contents/"

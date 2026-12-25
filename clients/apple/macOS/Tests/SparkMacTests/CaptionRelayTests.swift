@@ -329,12 +329,12 @@ struct CaptionRelayTests {
         #expect(CaptionRelay.title(Data(#"{"title":null}"#.utf8)) == "")
     }
 
-    @Test func loginItemConfiguration() throws {
-        let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let data = try Data(contentsOf: package.appendingPathComponent("LaunchAgents/local.spark2.relay.plist"))
-        let config = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
-        #expect(config["Label"] as? String == "local.spark2.relay")
-        #expect(config["ProgramArguments"] as? [String] == ["SparkMac", CaptionRelayAgent.argument])
-        #expect(config["KeepAlive"] as? [String: Bool] == ["SuccessfulExit": false])
+    @Test @MainActor func jobNamesAPathAndEachCopyHasItsOwn() throws {
+        let values = CaptionRelayAgent.configuration(label: "a.caption-relay", executable: "/x/Spark 2.0.app/Contents/MacOS/SparkMac", bundle: "a")
+        #expect(PropertyListSerialization.propertyList(values, isValidFor: .xml))
+        #expect(values["Program"] as? String == "/x/Spark 2.0.app/Contents/MacOS/SparkMac")
+        // tools/package-baseline.sh takes a command line that starts with the path for an open window.
+        #expect(values["ProgramArguments"] as? [String] == ["SparkMac", CaptionRelayAgent.argument])
+        #expect(values["KeepAlive"] as? [String: Bool] == ["SuccessfulExit": false])
     }
 }

@@ -47,8 +47,9 @@ struct CaptionRelayStore: Sendable {
     /// Only a display, so a full disk must not stop the work.
     func save(_ status: Status) { try? write(status, statusFile) }
 
+    /// The key goes first. The downloaded programs take about 200 MB, so they go as well.
     func clear() throws {
-        for file in [settingsFile, statusFile] {
+        for file in [settingsFile, folder] {
             do { try FileManager.default.removeItem(at: file) } catch let error as CocoaError where error.code == .fileNoSuchFile {}
         }
     }
