@@ -312,6 +312,20 @@ struct InvestmentStoreTests {
         #expect(f.workspace.route == Destination(space: .today))
     }
 
+    @Test func aReviewIsSavedInTheProject() async throws {
+        let f = try await fixture()
+        defer { f.close() }
+        let id = try await f.store.create(kind: "security", data: ["name": "示例研究", "timezone": "Asia/Shanghai"])
+        try await f.store.write(id, [.init("thesis", "t1", ["statement": "毛利率会回升", "status": "pending", "owner": "local"])])
+        var review = f.store.review(of: try #require(f.store.entry(id)?.project.record("thesis", "t1")), in: id)
+        (review.status, review.reason) = ("partial", "第三季度略有回升")
+        f.store.keep(review, in: id)
+        try await f.store.save(review, in: id)
+        let saved = try #require(f.store.entry(id)?.project.record("thesis", "t1"))
+        #expect(saved.text("status") == "partial" && saved.text("reason") == "第三季度略有回升")
+        #expect(f.store.reviews.isEmpty)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"] != nil))
     func capturesThePages() async throws {
         _ = NSApplication.shared
@@ -341,6 +355,12 @@ struct InvestmentStoreTests {
                 f.workspace.open(project: id, fresh: true)
                 try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 1260, height: 1000), folder, "\(choice.title)-\(tab.rawValue)")
             }
+            f.workspace.open(project: id, thesis: "t1", fresh: true)
+            try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 1440, height: 900), folder, "\(choice.title)-判断页")
+            f.workspace.open(project: ProjectsPage.route, fresh: true)
+            try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 1440, height: 900), folder, "\(choice.title)-研究项目")
+            f.workspace.open(project: SourcesPage.route, fresh: true)
+            try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 1440, height: 900), folder, "\(choice.title)-来源")
             f.workspace.go(.today)
             try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 1260, height: 820), folder, "\(choice.title)-今天")
         }

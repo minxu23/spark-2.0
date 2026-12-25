@@ -92,6 +92,7 @@ import Vision
 
     private func checkLocalPrivacy(_ workspace: Workspace, in window: NSWindow, folder: URL) async throws {
         try shortcut("4", code: 21, in: window)
+        workspace.profileTab = .preferences
         try await scrollProfileToEnd(in: window)
         try await press("查看隐私与数据…", identifiedBy: "privacy.open", in: window)
         let privacy = try await attachedSheet(in: window)

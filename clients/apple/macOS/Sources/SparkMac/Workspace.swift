@@ -25,6 +25,8 @@ struct Destination: Equatable {
     var inspector: Inspector?
     /// Research project shown in the library.
     var project: String?
+    /// One judgement of that project.
+    var thesis: String?
     /// Part of the review pages.
     var review: ReviewPlace?
 }
@@ -157,6 +159,9 @@ final class Workspace {
         isLocal && libraryScope.hasPrefix("folder:") ? String(libraryScope.dropFirst(7)) : nil
     }
     var search = ""
+    /// Narrows the list of sources.
+    var sourceQuery = ""
+    var profileTab = ProfileTab.library
     var shelfQuery = ""
     var shelfServiceLocation: ShelfServiceLocation = .local
     var shelfSearchRequest = 0
@@ -475,14 +480,27 @@ final class Workspace {
     }
 
     /// From the sidebar a project starts a new trail. From anywhere else it can be left with Back.
-    func open(project id: String, fresh: Bool = false) {
-        if fresh { history = [] } else if route.project != id {
+    func open(project id: String, thesis: String? = nil, fresh: Bool = false) {
+        if fresh { history = [] } else if route.project != id || route.thesis != thesis {
             var previous = route
             previous.paragraph = location
             history.append(previous)
         }
-        route = Destination(space: .library, project: id)
+        route = Destination(space: .library, project: id, thesis: thesis)
         if research.notice?.project == id, research.notice?.text.hasPrefix("已加入") == true { research.notice = nil }
+        location = nil
+        focus = false
+        search = ""
+    }
+
+    /// The articles of one source. Back leads to the page it was opened from.
+    func open(source name: String) {
+        var previous = route
+        previous.paragraph = location
+        history.append(previous)
+        resetFilters()
+        libraryScope = "folder:" + name
+        route = Destination(space: .library)
         location = nil
         focus = false
         search = ""

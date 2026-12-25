@@ -84,6 +84,10 @@ struct ShelfView: View {
 
     @ViewBuilder private var tools: some View {
         location
+        if let source = workspace.scopedFolder, let feed = workspace.subscription(of: source), let jobs = workspace.jobs {
+            PageLink(feed.automatic ? "暂停更新" : "每日更新") { jobs.setAutomatic(feed, !feed.automatic) }
+                .disabled(!jobs.canEditSources).accessibilityIdentifier("source.automatic")
+        }
         if scope != "最近阅读" {
             PageLink(filtered ? "已筛选" : "筛选") { filtering = true }.accessibilityIdentifier("library.filter")
         }

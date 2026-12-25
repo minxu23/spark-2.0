@@ -11,7 +11,7 @@ struct VaultPanel: View {
     @State private var session: VaultSession
     @State private var password = ""
     @State private var isShown = false
-    @State private var selection: String?
+    @State private var position: String?
     @State private var showsPDF = false
     /// The one a link in the text means. Without it, the first.
     @State private var pdfPath: String?
@@ -20,29 +20,16 @@ struct VaultPanel: View {
     @State private var host = HostWindow()
     @State private var picker: NSOpenPanel?
     @State private var focus: VaultPasswordField.Focus? = .end
-    @AppStorage("spark2.vault.list.width") private var listWidth = 270.0
-    /// The width while the line is dragged, kept when it is let go.
-    @State private var dragged: Double?
     @Environment(ReaderPreferences.self) private var prefs
 
     init(library: URL?, session: VaultSession) {
         self.library = library
         _session = State(initialValue: session)
-        _selection = State(initialValue: session.item?.id)
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text("保险箱").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                if session.unlocked { Text("\(session.items.count) 篇 · 只读").foregroundStyle(Theme.muted) }
-                Spacer()
-                if session.unlocked {
-                    Button("锁定", systemImage: "lock") { session.lock() }.accessibilityIdentifier("vault.lock")
-                }
-            }.padding(18)
-            Divider()
-            if session.unlocked { reading } else { door }
+        Group {
+            if !session.unlocked { door } else if let item = session.item { article(item) } else { list }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.paper).foregroundStyle(Theme.ink).tint(prefs.control)
@@ -81,15 +68,13 @@ struct VaultPanel: View {
             if session.unlocked { password = ""; isShown = false }
             // A folder panel left open must not outlive the lock.
             picker?.cancel(nil)
-            selection = nil
             exported = nil
             showsPDF = false
         }
-        .onChange(of: selection) { _, id in
+        .onChange(of: session.item?.id) {
             exported = nil
             showsPDF = false
             pdfPath = nil
-            if let id { Task { await session.open(id) } }
         }
     }
 
@@ -97,7 +82,8 @@ struct VaultPanel: View {
         VStack(spacing: 14) {
             Image(systemName: "lock").font(.system(size: 34)).foregroundStyle(prefs.signal).accessibilityHidden(true)
             if let box = session.box {
-                Text("输入在 Spark 1.0 设置的保险箱密码").font(.headline)
+                Text("保险箱已锁定").font(.system(size: 24, weight: .bold)).accessibilityAddTraits(.isHeader)
+                Text("输入在 Spark 1.0 设置的保险箱密码").foregroundStyle(Theme.muted)
                 Text(verbatim: box.folder.path).font(.caption).foregroundStyle(Theme.muted).textSelection(.enabled)
                     .lineLimit(2).truncationMode(.middle)
                 HStack(spacing: 8) {
@@ -119,7 +105,7 @@ struct VaultPanel: View {
                 }
                 HStack {
                     Button("换一个资料库…", action: choose).disabled(session.busy)
-                    Button("解锁", action: unlock).buttonStyle(.borderedProminent)
+                    PageButton("解锁", action: unlock)
                         .disabled(password.isEmpty || session.busy).accessibilityIdentifier("vault.unlock")
                 }
                 if session.busy { ProgressView().controlSize(.small) }
@@ -127,7 +113,7 @@ struct VaultPanel: View {
                 Text("当前资料库里没有保险箱").font(.headline)
                 Text("迁移资料库时不会复制保险箱。请选择 1.0 正在使用的资料库文件夹，Spark 2.0 只读取，不会改动。")
                     .foregroundStyle(Theme.muted).multilineTextAlignment(.center)
-                Button("选择 1.0 的资料库…", action: choose).buttonStyle(.borderedProminent)
+                PageButton("选择 1.0 的资料库…", action: choose)
                     .accessibilityIdentifier("vault.choose")
             }
             if !session.message.isEmpty { Text(session.message).foregroundStyle(Theme.gold) }
@@ -138,57 +124,39 @@ struct VaultPanel: View {
         .onAppear { focus = .end }
     }
 
-    private var reading: some View {
-        GeometryReader { space in
-            let widest = max(180, min(480, space.size.width - 300))
-            let width = min(max(dragged ?? listWidth, 180), widest)
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    List(session.items, selection: $selection) { item in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(verbatim: item.title).lineLimit(2)
-                            Text(verbatim: [item.kind, item.source, item.date].filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
-                        }.padding(.vertical, 3).tag(item.id)
+    private var list: some View {
+        PageFrame(column: false, position: $position) { _ in
+            PageTitle("保险箱")
+            PageStatus(text: "\(session.items.count) 篇，只读，10 分钟无操作后自动锁定") {
+                if session.busy { ProgressView().controlSize(.small).accessibilityLabel("正在读取标题") }
+                PageLink("锁定") { session.lock() }.accessibilityIdentifier("vault.lock")
+            }.padding(.bottom, 8)
+            if !session.message.isEmpty { Text(session.message).foregroundStyle(Theme.gold).padding(.vertical, 6) }
+            if session.damaged > 0 { Text("\(session.damaged) 篇打不开，文件可能已损坏或来自更新版本。").foregroundStyle(Theme.muted).padding(.vertical, 4) }
+            if session.waiting > 0 { Text("\(session.waiting) 篇还没从 iCloud 下载到这台 Mac。").foregroundStyle(Theme.muted).padding(.vertical, 4) }
+            ForEach(session.items) { item in
+                Button { Task { await session.open(item.id) } } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(verbatim: item.title).font(.system(size: 17, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                        Text(verbatim: [item.kind, item.source, item.date].filter { !$0.isEmpty }.joined(separator: "，"))
+                            .font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
                     }
-                    .scrollContentBackground(.hidden)
-                    VStack(alignment: .leading, spacing: 4) {
-                        if session.busy { Label("正在读取标题…", systemImage: "ellipsis") }
-                        if session.damaged > 0 { Text("\(session.damaged) 篇打不开，文件可能已损坏或来自更新版本。") }
-                        if session.waiting > 0 { Text("\(session.waiting) 篇还没从 iCloud 下载到这台 Mac。") }
-                    }.font(.caption).foregroundStyle(Theme.muted).padding(10)
+                    .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 14).contentShape(Rectangle())
                 }
-                .frame(width: width).background(Theme.sidebar)
-                Divider()
-                    .overlay {
-                        Color.clear.frame(width: 9).contentShape(Rectangle())
-                            .onHover { ($0 ? NSCursor.resizeLeftRight : .arrow).set() }
-                            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("vault.reading"))
-                                .onChanged { dragged = min(max($0.location.x, 180), widest) }
-                                .onEnded { _ in
-                                    if let dragged { listWidth = dragged }
-                                    dragged = nil
-                                })
-                            .accessibilityElement()
-                            .accessibilityLabel("列表宽度")
-                            .accessibilityValue("\(Int(width))")
-                            .accessibilityAdjustableAction { listWidth = min(max(width + ($0 == .increment ? 20 : -20), 180), widest) }
-                    }
-                    .zIndex(1)
-                if let item = session.item, item.id == selection { article(item) } else {
-                    Text(session.message.isEmpty ? (session.items.isEmpty && !session.busy ? "保险箱是空的" : "选择一篇阅读") : session.message)
-                        .foregroundStyle(Theme.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+                .buttonStyle(.plain).overlay(alignment: .bottom) { Theme.rule.frame(height: 1) }
+                .id(item.id)
             }
-            .coordinateSpace(.named("vault.reading"))
-        }
+            if session.items.isEmpty && !session.busy { Text("保险箱是空的").foregroundStyle(Theme.muted).padding(.vertical, 18) }
+        } side: { EmptyView() }
     }
 
     private func article(_ item: VaultItem) -> some View {
         let pdfs = item.files.dropFirst().filter { $0.path.lowercased().hasSuffix(".pdf") }
         let pdf = pdfs.first { $0.path == pdfPath } ?? pdfs.first
         return VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 14) {
+                Button { session.close() } label: { Label("保险箱", systemImage: "chevron.left") }
+                    .buttonStyle(.plain).foregroundStyle(prefs.accent).accessibilityLabel("返回保险箱").accessibilityIdentifier("vault.back")
                 if pdf != nil {
                     Picker("显示", selection: $showsPDF) {
                         Text("正文").tag(false)
@@ -201,6 +169,7 @@ struct VaultPanel: View {
                     Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([exported]) }.buttonStyle(.link)
                 }
                 Button("导出原件…") { export(item) }.accessibilityIdentifier("vault.export")
+                Button("锁定", systemImage: "lock") { session.lock() }.accessibilityIdentifier("vault.lock")
             }.padding(.horizontal, 18).padding(.vertical, 10)
             if !session.message.isEmpty { Text(session.message).foregroundStyle(Theme.gold).padding(.bottom, 6) }
             Divider()

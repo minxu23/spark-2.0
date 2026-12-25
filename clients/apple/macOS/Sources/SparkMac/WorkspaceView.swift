@@ -18,8 +18,6 @@ struct WorkspaceView: View {
     }
 
     @AppStorage("demo.assistantName") private var assistantName = "Spark"
-    @State private var showSources = false
-    @State private var sourceQuery = ""
     @State private var showSidebar = true
     @State private var showSearch = false
     @State private var sheetWords = ""
@@ -284,7 +282,7 @@ struct WorkspaceView: View {
             if !sidebarVisible {
                 Color.clear.frame(width: 68, height: 1).accessibilityHidden(true)
             }
-            let canReturn = configurationReturn != nil || workspace.canGoBack || workspace.focus || !managementPath.isEmpty || !profilePath.isEmpty
+            let canReturn = configurationReturn != nil || workspace.canGoBack || workspace.focus || !managementPath.isEmpty || !profilePath.isEmpty || openVaultItem != nil
             if !canReturn || workspace.selected == nil {
                 if width >= 960 {
                     toolbarButton(sidebarVisible ? "隐藏侧栏" : "显示侧栏", symbol: "sidebar.left") { showSidebar.toggle() }
@@ -293,6 +291,8 @@ struct WorkspaceView: View {
                         ForEach(Space.allCases, id: \.self) { space in
                             Button(space.rawValue, systemImage: space.symbol) { workspace.go(space) }
                         }
+                        if workspace.research.available { Button("研究项目", systemImage: "folder") { workspace.open(project: ProjectsPage.route, fresh: true) } }
+                        if workspace.isLocal { Button("浏览来源", systemImage: "square.stack") { workspace.open(project: SourcesPage.route, fresh: true) } }
                         if let vault = workspace.vault, vault.box != nil {
                             Button("保险箱", systemImage: vault.unlocked ? "lock.open" : "lock") { workspace.open(project: VaultPanel.route, fresh: true) }
                         }
@@ -447,15 +447,20 @@ struct WorkspaceView: View {
     /// The vault has a search of its own, and its words must not reach the library.
     private var hasPageSearch: Bool { workspace.selected == nil && workspace.route.project != VaultPanel.route }
 
+    private var searchesSources: Bool { workspace.route.project == SourcesPage.route && managementPath.isEmpty }
+
     private var hasPageColumn: Bool {
         guard workspace.search.isEmpty || searchesShelf else { return false }
+        if workspace.route.space == .library, managementPath.isEmpty, let project = workspace.route.project {
+            return ![VaultPanel.route, InvestmentPortfolioPage.route].contains(project)
+        }
         return workspace.route.space == .today || workspace.route.space == .review ||
             searchesShelf && !workspace.showsGroups && workspace.shelfServiceLocation == .local && !(workspace.isLocal && workspace.libraryScope == "与我共享")
     }
 
     private var searchField: some View {
-        let words = searchesShelf ? $workspace.shelfQuery : $workspace.search
-        let prompt = searchesShelf ? ShelfPage.prompt(workspace.libraryScope) : "搜索资料"
+        let words = searchesShelf ? $workspace.shelfQuery : searchesSources ? $workspace.sourceQuery : $workspace.search
+        let prompt = searchesShelf ? ShelfPage.prompt(workspace.libraryScope) : searchesSources ? "搜索来源" : "搜索资料"
         return HStack(spacing: 7) {
             ToolbarIcon(symbol: "magnifyingglass").foregroundStyle(Theme.muted)
             TextField(prompt, text: words, prompt: Text(prompt).foregroundColor(Theme.muted))
@@ -606,49 +611,24 @@ struct WorkspaceView: View {
                         }
                     }
 
-                    InvestmentSidebar(workspace: workspace, heading: {
+                    if workspace.research.available || !workspace.research.entries.isEmpty || !workspace.research.unreadable.isEmpty {
                         sidebarHeading("研究")
-                        navigation("组合与复盘", systemImage: "chart.pie", selected: workspace.route.project == InvestmentPortfolioPage.route) {
-                            workspace.open(project: InvestmentPortfolioPage.route, fresh: true)
+                        let alerts = workspace.research.active.reduce(0) { $0 + $1.project.openSignals.count }
+                        let project = workspace.route.project
+                        navigation("研究项目", systemImage: "研究项目", selected: project == ProjectsPage.route || project != nil && !Self.pages.contains(project),
+                                   status: alerts == 0 ? nil : "\(alerts) 条提醒") {
+                            workspace.open(project: ProjectsPage.route, fresh: true)
                         }
-                    }) { entry in
-                        navigation(entry.project.info.name, systemImage: "研究项目", selected: workspace.route.project == entry.id,
-                                   status: entry.project.openSignals.isEmpty ? nil : "\(entry.project.openSignals.count) 条提醒") {
-                            workspace.open(project: entry.id, fresh: true)
+                        navigation("组合与复盘", systemImage: "chart.pie", selected: project == InvestmentPortfolioPage.route) {
+                            workspace.open(project: InvestmentPortfolioPage.route, fresh: true)
                         }
                     }
 
                     if workspace.isLocal {
                         sidebarHeading("来源")
-                        navigation(workspace.scopedFolder ?? "浏览来源", systemImage: "来源", selected: workspace.scopedFolder != nil && workspace.route.space == .library && workspace.route.project == nil) {
-                            sourceQuery = ""
-                            showSources = true
-                        }
-                        .popover(isPresented: $showSources, arrowEdge: .trailing) {
-                            let folders = Set(workspace.articles.map(\.source)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-                            let matches = folders.filter { sourceQuery.isEmpty || $0.localizedCaseInsensitiveContains(sourceQuery) }
-                            VStack(alignment: .leading, spacing: 10) {
-                                TextField("搜索 \(folders.count) 个来源", text: $sourceQuery)
-                                if matches.isEmpty { Text("没有匹配的来源").foregroundStyle(.secondary) }
-                                ScrollView {
-                                    LazyVStack(alignment: .leading, spacing: 2) {
-                                        ForEach(matches, id: \.self) { name in
-                                            Button {
-                                                showSources = false
-                                                workspace.resetFilters()
-                                                workspace.libraryScope = "folder:" + name
-                                                workspace.go(.library)
-                                            } label: {
-                                                HStack {
-                                                    Text(name).lineLimit(1).truncationMode(.middle)
-                                                    Spacer()
-                                                    if workspace.scopedFolder == name { Image(systemName: "checkmark") }
-                                                }.padding(6).contentShape(Rectangle())
-                                            }.buttonStyle(.plain).help(name)
-                                        }
-                                    }
-                                }
-                            }.padding(14).frame(width: 310, height: 365)
+                        navigation("浏览来源", systemImage: "来源", selected: workspace.route.project == SourcesPage.route ||
+                                   workspace.scopedFolder != nil && workspace.route.space == .library && workspace.route.project == nil) {
+                            workspace.open(project: SourcesPage.route, fresh: true)
                         }
                     } else { sidebarHeading("固定来源") }
                     ForEach(workspace.isLocal ? [] : [Article.samples[2], workspace.evidence, Article.podcast]) { article in
@@ -680,6 +660,9 @@ struct WorkspaceView: View {
         .frame(maxHeight: .infinity)
         .background(Theme.sidebar)
     }
+
+    /// Pages of the library that are opened like a project.
+    private static let pages: Set<String?> = [ProjectsPage.route, InvestmentPortfolioPage.route, SourcesPage.route, VaultPanel.route]
 
     private func sidebarHeading(_ title: String) -> some View {
         Text(title).font(.system(size: 12)).foregroundStyle(Theme.muted)
@@ -744,6 +727,10 @@ struct WorkspaceView: View {
             } else if workspace.route.project == VaultPanel.route, let vault = workspace.vault {
                 VaultPanel(library: workspace.local?.location.folder, session: vault)
                     .id(ObjectIdentifier(workspace))
+            } else if workspace.route.project == ProjectsPage.route {
+                ProjectsPage(workspace: workspace)
+            } else if workspace.route.project == SourcesPage.route {
+                SourcesPage(workspace: workspace)
             } else if let project = workspace.route.project {
                 InvestmentPage(workspace: workspace, id: project).id(project)
             } else {
@@ -758,7 +745,7 @@ struct WorkspaceView: View {
                 management(route).id(route.isPublic ? .subscriptions : route)
             } else {
                 ProfilePage(workspace: workspace, session: session, assistantName: displayName,
-                            path: $profilePath, navigate: navigateManagement) { profilePanel = $0 }
+                            path: $profilePath, tab: $workspace.profileTab, navigate: navigateManagement) { profilePanel = $0 }
             }
         }
     }
@@ -823,7 +810,17 @@ struct WorkspaceView: View {
         }
     }
 
+    /// The vault, while one of its articles is open.
+    private var openVaultItem: VaultSession? {
+        guard workspace.route.project == VaultPanel.route, let vault = workspace.vault, vault.item != nil else { return nil }
+        return vault
+    }
+
     private func goBack() {
+        if let openVaultItem {
+            openVaultItem.close()
+            return
+        }
         if workspace.selected == nil, !managementPath.isEmpty {
             managementPath.removeLast()
         } else if workspace.route.space == .profile, workspace.selected == nil, !profilePath.isEmpty {

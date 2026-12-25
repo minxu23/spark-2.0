@@ -348,8 +348,7 @@ private struct InvestmentReviewSheet: View {
                 if (error as? InvestmentProblem)?.reason == "revision_conflict" {
                     await workspace.research.load(open: project)
                     if let current = workspace.research.entry(project)?.project.record("thesis", target) {
-                        self.error = "这条判断刚在别处改过，现在是「" + InvestmentLabel.value("status", current.text("status")) + "」"
-                            + (current.text("reason").isEmpty ? "" : "，理由：" + current.text("reason")) + "。再次保存会在它之后写入你的版本，两版都留在历史里。"
+                        self.error = SupersededThesis(current: current).localizedDescription
                         bases[target] = current
                     }
                 }
@@ -628,7 +627,7 @@ struct InvestmentInfoForm: View {
                     let id = try await store.create(kind: kind, data: value, in: place, request: request)
                     // The project exists by now, so a failure here must not look as if it did not.
                     do { try await store.ask(id, template, asked) } catch {
-                        store.notice = .init(project: id, text: "项目已建好，但问题没有加入。可以在「判断与证据」的待办里从模板加入。")
+                        store.notice = .init(project: id, text: "项目已建好，但问题没有加入。可以在「判断」的待办里从模板加入。")
                     }
                     done(id)
                 }

@@ -75,24 +75,11 @@ struct ArticleLine: View {
 
 /// An article in the right column.
 struct ColumnArticle: View {
-    @Environment(ReaderPreferences.self) private var prefs
     let workspace: Workspace
     let article: Article
-    @State private var hovered = false
 
     var body: some View {
-        Button { workspace.select(article) } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(article.title).font(.system(size: 14.5, weight: .semibold)).lineSpacing(4).lineLimit(3)
-                    .foregroundStyle(hovered ? prefs.accent : Theme.ink)
-                Text(ArticleLine.facts(article, date: false)).font(.system(size: 12.5)).foregroundStyle(Theme.muted)
-                    .lineLimit(1).truncationMode(.middle)
-            }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 8).padding(.bottom, 10).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).onHover { hovered = $0 }.help(article.title)
+        ColumnItem(title: article.title, detail: ArticleLine.facts(article, date: false)) { workspace.select(article) }
         .contextMenu { ShelfFlags(ws: workspace, x: article) }
     }
 }

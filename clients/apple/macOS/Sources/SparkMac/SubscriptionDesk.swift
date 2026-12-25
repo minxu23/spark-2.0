@@ -233,12 +233,7 @@ private struct SubscriptionLine:View {
     @State private var editingHost=false
     @State private var hostDraft=""
     private func schedule(_ minutes:Int,captions:Bool) {
-        guard jobs.canEditSources,jobs.service.permits(jobs.service.location),let i=jobs.subscriptions.firstIndex(of:feed) else {return}
-        var next=feed
-        next.automatic=minutes>0
-        next.interval=minutes
-        next.captionsSince=captions && minutes>0 && feed.supportsCaptions ? (feed.captionsSince ?? Date()) : nil
-        jobs.subscriptions[i]=next
+        jobs.schedule(feed,minutes:minutes,captions:captions)
     }
     @State private var hover=false
     @Environment(ReaderPreferences.self) private var prefs

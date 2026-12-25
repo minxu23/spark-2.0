@@ -457,26 +457,3 @@ struct InvestmentToday: View {
         return parts.joined(separator: "　·　")
     }
 }
-
-/// Hidden while there are no projects, so a library without research looks as it did before.
-struct InvestmentSidebar<Heading: View, Row: View>: View {
-    let workspace: Workspace
-    @ViewBuilder let heading: () -> Heading
-    @ViewBuilder let row: (InvestmentStore.Entry) -> Row
-
-    var body: some View {
-        let store = workspace.research
-        if store.available || !store.entries.isEmpty || !store.unreadable.isEmpty {
-            heading()
-            ForEach(store.active) { row($0) }
-            if !store.archived.isEmpty {
-                DisclosureGroup("已归档 \(store.archived.count)") { ForEach(store.archived) { row($0) } }
-                    .font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.horizontal, 10).padding(.vertical, 6)
-            }
-            ForEach(store.unreadable.sorted { $0.key < $1.key }, id: \.key) { name, reason in
-                Text(name + " 无法读取").font(.system(size: 12)).foregroundStyle(Theme.gold).lineLimit(1)
-                    .padding(.horizontal, 10).padding(.vertical, 6).help(reason)
-            }
-        }
-    }
-}

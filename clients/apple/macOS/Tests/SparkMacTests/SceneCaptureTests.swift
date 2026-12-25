@@ -396,6 +396,7 @@ import WebKit
         defer { session.cancel() }
         let ws = session.workspace
         ws.go(.profile)
+        ws.profileTab = id == "mine" ? .library : .preferences
         let prefs = makePreferences()
         let window = hosted(WorkspaceView(workspace: ws, session: session), defaults: defaults, prefs: prefs)
         defer { window.close() }
@@ -529,7 +530,7 @@ import WebKit
             try await press("关闭", in: panel, identifier: "profile.panel.close")
             try await eventually("关闭后应返回我的") { window.attachedSheet == nil ? true : nil }
         default:
-            try await run.capture(id, window, "我的", "资料与设备、工作台、偏好以及账号与服务。")
+            try await run.capture(id, window, "我的", "资料与同步、订阅、任务、偏好和账号五页，先显示资料与同步。")
             try await pressSceneControl(["profile.export", "备份与导出"], in: window)
             try await run.capture(id, window, "备份、恢复与导出", "从我的进入本机资料的备份、恢复与导出。", variant: "backup")
         }
