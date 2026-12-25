@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -196,7 +197,7 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
 
     fun LazyListScope.lines(shown: List<ShelfItem>, isUnderDay: Boolean) = items(shown, { "${it.kind} ${it.id}" }) { item ->
         if (folds && folded?.holds(item) == true) FoldedRow(connection, item) { place.open(ShelfFilter(source = item.source.orEmpty())) }
-        else ItemRow(connection, item, Listed(isUnderDay, state.order, words, state.hits[item.key]), work) {
+        else ItemRow(connection, item, Listed(isUnderDay, state.order, words, state.hits[item.key]), work, if (today) place.today else place.shelf) {
             if (words != null) session.work { connection.page(item).seek(state.query, state.hits[item.key]) }
             show(item)
         }
@@ -292,7 +293,7 @@ private fun marked(text: String, words: SearchWords?, before: String = ""): Anno
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), work: RowWork? = null, show: () -> Unit) {
+fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), work: RowWork? = null, /** The article that stands beside the list. */ open: ShelfItem.Key? = null, show: () -> Unit) {
     // The choices of this phone may be newer than the list.
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
     val item = remember(listed, stamp) { connection.merged(listed) }
@@ -301,7 +302,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
     val isPicked = picked?.contains(item.key) == true
     val press = if (picked == null && (if (connection.isLocal) item.kind == ResourceKind.DOC else connection.canChoose)) ({ menu = true }) else null
     var finger by remember { mutableStateOf(DpOffset.Zero) }
-    Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().finger { finger = it }) {
+    Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().background(if (open == item.key) Spark.colors.side else Color.Transparent).finger { finger = it }) {
         Column(Modifier.combinedClickable(role = if (picked == null) Role.Button else Role.Checkbox, onLongClickLabel = press?.let { "更多操作" }, onLongClick = press,
                                           onClick = { if (picked == null) show() else work.toggle(item.key) })
                    .semantics { if (picked != null) selected = isPicked }.padding(horizontal = 21.dp)) {
@@ -360,7 +361,7 @@ private fun FoldedRow(connection: Connection, item: ShelfItem, open: () -> Unit)
     val tally = subscriptions?.state?.collectAsStateWithLifecycle()?.value?.tallies?.get(source)
     var menu by remember { mutableStateOf(false) }
     var finger by remember { mutableStateOf(DpOffset.Zero) }
-    Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().finger { finger = it }) {
+    Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().background(if (open == item.key) Spark.colors.side else Color.Transparent).finger { finger = it }) {
         Column(Modifier.combinedClickable(role = Role.Button, onClickLabel = "打开这个来源的全部文章", onLongClickLabel = "更多操作", onLongClick = { menu = true }, onClick = open).padding(horizontal = 21.dp)) {
             Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 12.dp), Arrangement.spacedBy(5.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

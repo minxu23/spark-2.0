@@ -32,6 +32,11 @@ fun MineScreen(session: MobileSession, connection: Connection, place: Place, add
             Meta("收录网页、写随手记、更新订阅、整理节目，不联网也能读。")
             PlainButton("打开本机资料库", run = session::showLibrary)
         }
+        Panel {
+            Text("阅读与外观", fontWeight = FontWeight.SemiBold)
+            Meta("字体、字号、行距和颜色。")
+            PlainButton("打开") { place.over = Place.Over.Style }
+        }
         LibrarySyncPanel(session)
         val now = service
         when {
@@ -73,7 +78,7 @@ private fun LibraryPanel(connection: Connection, place: Place) {
     }
 }
 
-private fun bytesText(bytes: Long) = if (bytes < 1_048_576) "${(bytes + 1023) / 1024} KB" else "%.1f MB".format(java.util.Locale.CHINA, bytes / 1_048_576.0)
+fun bytesText(bytes: Long) = if (bytes < 1_048_576) "${(bytes + 1023) / 1024} KB" else "%.1f MB".format(java.util.Locale.CHINA, bytes / 1_048_576.0)
 
 @Composable
 private fun ServicePanel(session: MobileSession, service: Connection, isShown: Boolean, add: () -> Unit) {

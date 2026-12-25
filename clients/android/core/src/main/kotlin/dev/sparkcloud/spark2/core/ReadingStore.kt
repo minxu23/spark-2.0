@@ -68,6 +68,8 @@ data class ReadingRecord internal constructor(
     internal val filed: Map<ReadingSection, Int> = emptyMap(),
     /** The account whose words the thoughts have, in the library of this phone. */
     internal val reflectionOrigin: String? = null,
+    /** The page of each PDF where the person was, by the digest of the file. */
+    internal val pages: Map<String, Int> = emptyMap(),
 ) {
     val hasNotes get() = highlights.isNotEmpty() || reflection.isNotEmpty()
 

@@ -61,6 +61,20 @@ android {
     sourceSets["androidTest"].assets.srcDir("../../../contracts/formats")
 }
 
+// Formulas are drawn by the same KaTeX as on the Mac and the iPhone.
+abstract class CopyMath : DefaultTask() {
+    @get:InputFiles abstract val files: ConfigurableFileCollection
+    @get:OutputDirectory abstract val folder: DirectoryProperty
+
+    @TaskAction fun copy() = files.forEach { it.copyTo(folder.file(it.name).get().asFile, overwrite = true) }
+}
+
+val copyMath by tasks.registering(CopyMath::class) {
+    files.from(listOf("math.css", "math.js", "LICENSES.txt").map { "../../apple/macOS/Sources/SparkMac/ReaderAssets/$it" })
+    folder.set(layout.buildDirectory.dir("math"))
+}
+androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(copyMath, CopyMath::folder) }
+
 kotlin { compilerOptions { jvmTarget = JvmTarget.JVM_17 } }
 
 dependencies {

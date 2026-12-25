@@ -7,24 +7,32 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -50,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.NoteDraft
 import dev.sparkcloud.spark2.core.ReaderPage
@@ -77,6 +87,10 @@ class Place {
         data class Edit(val id: String) : Over
         class Mark(val page: ReaderPage, val id: String, val isNew: Boolean = false) : Over
         class Notes(val page: ReaderPage) : Over
+        class Files(val page: ReaderPage) : Over
+        /** [back] is the list it was opened from. */
+        class File(val page: ReaderPage, val name: String, val back: Files? = null) : Over
+        data object Style : Over
     }
 
     var tab by mutableStateOf(Tab.TODAY)
@@ -88,6 +102,10 @@ class Place {
     /** The search button of another tab asks for the keyboard. */
     var searching by mutableStateOf(false)
     var over by mutableStateOf<Over?>(null)
+    /** Whether there is room for a list and an article beside each other. */
+    var isRoomy by mutableStateOf(false)
+    /** The notes stand beside the article, in the room of the list. */
+    var beside by mutableStateOf(false)
     val wish = PlanWish()
     val todayRows = LazyListState()
     private val rows = mutableMapOf<ShelfFilter, LazyListState>()
@@ -110,8 +128,9 @@ class Place {
             Over.Feeds -> box.putString("over", "feeds")
             Over.Jobs -> box.putString("over", "jobs")
             is Over.Assistant -> box.putString("over", "assistant")
+            Over.Style -> box.putString("over", "style")
             is Over.Edit -> { box.putString("over", "edit"); box.putString("id", now.id) }
-            is Over.Mark, is Over.Notes, is Over.Words, null -> Unit
+            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Words, null -> Unit
         }
     }
 
@@ -122,7 +141,7 @@ class Place {
         shelf = key("shelf")
         part = box.getStringArray("part")?.let { (category, source, list) -> ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)) }
         search = box.getString("search").orEmpty()
-        over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); else -> null }
+        over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "style" -> Over.Style; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); else -> null }
     }
 
     /** The first row of each list when it was last shown. */
@@ -189,20 +208,30 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
     // The keyboard and the selected words belong to the page below.
     LaunchedEffect(covered) { if (covered) focus.clearFocus(force = true) }
     val writing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    Box(Modifier.fillMaxSize().background(Spark.colors.paper)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Spark.colors.paper)) {
+        val isWide = maxWidth >= 600.dp
+        val isRoomy = maxWidth >= 840.dp
+        // Before anything below asks, or the article would be laid out twice.
+        if (Snapshot.withoutReadObservation { place.isRoomy } != isRoomy) {
+            place.isRoomy = isRoomy
+            if (!isRoomy) place.beside = false
+        }
         // What lies below keeps its place, and a screen reader does not reach it.
         Box((if (covered) Modifier.clearAndSetSemantics {} else Modifier).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
             if (connection == null) WelcomeScreen(session) { adding = true } else {
                 val reading = (if (place.tab == Place.Tab.TODAY) place.today else if (place.tab == Place.Tab.SHELF) place.shelf else null) != null
-                Column(Modifier.imePadding()) {
-                    Box(Modifier.weight(1f)) {
-                        when (place.tab) {
-                            Place.Tab.TODAY -> TodayScreen(connection, place, covered)
-                            Place.Tab.SHELF -> ShelfScreen(connection, place, covered)
-                            Place.Tab.MINE -> MineScreen(session, connection, place) { adding = true }
+                Row(Modifier.imePadding()) {
+                    if (isWide) Rail(place)
+                    Column(Modifier.weight(1f)) {
+                        Box(Modifier.weight(1f)) {
+                            when (place.tab) {
+                                Place.Tab.TODAY -> TodayScreen(connection, place, covered)
+                                Place.Tab.SHELF -> ShelfScreen(connection, place, covered)
+                                Place.Tab.MINE -> MineScreen(session, connection, place) { adding = true }
+                            }
                         }
+                        if (!isWide && !reading && !writing) Tabs(place)
                     }
-                    if (!reading && !writing) Tabs(place)
                 }
             }
         }
@@ -225,6 +254,9 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
             }) { place.over = null }
             is Place.Over.Mark -> MarkScreen(over.page, over.id, over.isNew) { place.over = null }
             is Place.Over.Notes -> NotesScreen(over.page) { place.over = null }
+            is Place.Over.Files -> FilesScreen(over.page, { place.over = Place.Over.File(over.page, it, over) }) { place.over = null }
+            is Place.Over.File -> FileScreen(over.page, over.name) { place.over = over.back }
+            Place.Over.Style -> StyleScreen { place.over = null }
             null -> Unit
         }
         PlanQuestion(place.wish)
@@ -249,6 +281,43 @@ private fun Tabs(place: Place) = NavigationBar(containerColor = Spark.colors.sid
             colors = NavigationBarItemDefaults.colors(
                 selectedIconColor = Spark.colors.accent, selectedTextColor = Spark.colors.accent, indicatorColor = Spark.colors.soft,
                 unselectedIconColor = Spark.colors.muted, unselectedTextColor = Spark.colors.muted))
+    }
+}
+
+/** The same at the side of a wide window, where it also stays while somebody reads. */
+@Composable
+private fun Rail(place: Place) = NavigationRail(containerColor = Spark.colors.side) {
+    Spacer(Modifier.weight(1f))
+    Place.Tab.entries.forEach { tab ->
+        NavigationRailItem(
+            place.tab == tab, { place.tab = tab }, modifier = Modifier.padding(vertical = 6.dp),
+            icon = { Icon(painterResource(if (place.tab == tab) tab.chosen else tab.icon), null, Modifier.size(24.dp)) },
+            label = { Text(tab.title, fontWeight = if (place.tab == tab) FontWeight.Bold else FontWeight.Medium) },
+            colors = NavigationRailItemDefaults.colors(
+                selectedIconColor = Spark.colors.accent, selectedTextColor = Spark.colors.accent, indicatorColor = Spark.colors.soft,
+                unselectedIconColor = Spark.colors.muted, unselectedTextColor = Spark.colors.muted))
+    }
+    Spacer(Modifier.weight(1f))
+}
+
+/** A list and the article opened from it: beside each other where there is room, or one instead of the other. */
+@Composable
+fun Panes(connection: Connection, place: Place, open: ReaderPage?, covered: Boolean, back: () -> Unit, list: @Composable () -> Unit) {
+    if (!place.isRoomy) return if (open == null) list() else ReaderScreen(connection, open, place, covered, back)
+    Row(Modifier.fillMaxSize()) {
+        val beside = place.beside && open?.canNote == true
+        if (!beside) {
+            Box(Modifier.width(360.dp)) { list() }
+            VerticalDivider(color = Spark.colors.rule)
+        }
+        Box(Modifier.weight(1f)) {
+            if (open != null) ReaderScreen(connection, open, place, covered, back)
+            else Box(Modifier.fillMaxSize(), Alignment.Center) { Meta("在左边选一篇来读") }
+        }
+        if (beside) {
+            VerticalDivider(color = Spark.colors.rule)
+            Box(Modifier.width(360.dp)) { NotesScreen(open!!) { place.beside = false } }
+        }
     }
 }
 

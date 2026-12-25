@@ -63,6 +63,41 @@ class NotesTest {
         assertTrue(item in page.state.value.spots)
     }
 
+    @Test fun wordsOfSeveralParagraphsReadAsOneHighlight() = runTest {
+        val page = connection().open("第一段。\n\n第二段。\n\n- 一\n- 二\n\n## 题\n\n题下一段。\n\n末段。")
+        fun range(block: Int, start: Int, end: Int) = ReaderPage.Range(listOf(block), start, end)
+        val ids = page.highlight(listOf(range(0, 2, 4), range(1, 0, 4), range(2, 0, 1)))
+        assertEquals(3, ids.size)
+        val one = page.state.value.joined.single()
+        assertEquals(ids, one.ids)
+        assertEquals("段。\n第二段。\n一", one.quote)
+        // A heading ends it, and so does a note.
+        val below = page.highlight(listOf(range(5, 0, 5), range(6, 0, 1)))
+        assertEquals(listOf(ids, below), page.state.value.joined.map { it.ids })
+        page.setNote(ids[1], "到这里")
+        assertEquals(listOf(ids.take(2), ids.drop(2), below), page.state.value.joined.map { it.ids })
+        page.setNote(ids[1], "")
+        assertEquals(ids.take(2), page.state.value.joinedUpTo(ids[1])!!.ids)
+        assertTrue("> 段。\n> 第二段。\n> 一" in page.state.value.notesText)
+        // Words that end before the paragraph does stand alone.
+        val gone = page.removeHighlights(ids)
+        assertEquals(3, gone.size)
+        val short = page.highlight(listOf(range(0, 0, 2), range(1, 0, 2)))
+        assertEquals(3, page.state.value.joined.size)
+        page.removeHighlights(short)
+        gone.forEach(page::putBack)
+        assertTrue(page.state.value.joined.any { it.ids == ids })
+    }
+
+    @Test fun aTranslationBetweenTwoParagraphsDoesNotPartThem() = runTest {
+        val page = connection().open("One here.\n\n> 这里是一。\n\nTwo here.\n\n> 这里是二。")
+        val originals = page.highlight(listOf(ReaderPage.Range(listOf(0), 0, 9), ReaderPage.Range(listOf(2), 0, 3)))
+        assertEquals(listOf(originals), page.state.value.joined.map { it.ids })
+        page.removeHighlights(originals)
+        val chinese = page.highlight(listOf(ReaderPage.Range(listOf(1, 0), 2, 5), ReaderPage.Range(listOf(3, 0), 0, 2)))
+        assertEquals(listOf(chinese), page.state.value.joined.map { it.ids })
+    }
+
     @Test fun placesReturnAfterANewStartAndAnEdit() = runTest {
         val first = connection()
         val page = first.open((0 until 20).joinToString("\n\n") { "第 $it 段" })

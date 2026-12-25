@@ -1,0 +1,146 @@
+package dev.sparkcloud.spark2
+
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.sparkcloud.spark2.core.Palette
+import dev.sparkcloud.spark2.core.ReadingStyle
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+
+/** The same choices from the settings, where no article stands behind them. */
+@Composable
+fun StyleScreen(close: () -> Unit) {
+    val appearance = (LocalContext.current.applicationContext as SparkApp).appearance
+    BackHandler(onBack = close)
+    Sheet("阅读与外观", "完成", close) {
+        val style = appearance.style
+        fun family(id: String) = if (id == ReadingStyle.SYSTEM) null else FontFamily(appearance.fonts.typeface(id))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Spark.colors.side).padding(16.dp).semantics(mergeDescendants = true) { contentDescription = "版式示例" }, Arrangement.spacedBy(10.dp)) {
+            Text("海边书房", color = if (style.tinted) Spark.colors.accent else Spark.colors.ink, fontFamily = family(style.heading), fontWeight = FontWeight.SemiBold, fontSize = (24 * style.headings.scale).sp)
+            Text("窗外是海，桌上是昨天没读完的那一页。风翻过几页，又翻回来。", fontFamily = family(style.body), fontSize = style.size.sp, lineHeight = (style.size * style.line).sp)
+        }
+        StyleChoices(appearance)
+    }
+}
+
+/** The type, the space and the colours of articles. */
+@Composable
+fun StyleChoices(appearance: Appearance) {
+    val style = appearance.style
+    val fonts = appearance.fonts
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { address ->
+        if (address != null) scope.launch { fonts.add(context, address)?.let { appearance.style = appearance.style.copy(body = it) } }
+    }
+    var removing by remember { mutableStateOf<FontShelf.Face?>(null) }
+    @Composable
+    fun font(title: String, now: String, choose: (String) -> Unit) =
+        Choices(title, fonts.all.firstOrNull { it.id == now }?.title ?: "缺少的字体，先用系统字体", fonts.all, { it.title }) { choose(it.id) }
+
+    Panel {
+        font("正文字体", style.body) { appearance.style = style.copy(body = it) }
+        font("标题字体", style.heading) { appearance.style = style.copy(heading = it) }
+        fonts.added.forEach { face ->
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text(face.title, Modifier.weight(1f))
+                PlainButton("删除", Spark.colors.warm) { removing = face }
+            }
+        }
+        fonts.problem?.let { Text(it, color = Spark.colors.warm) }
+        PlainButton("加入字体文件") { picker.launch("*/*") }
+    }
+    Panel {
+        Amount("字号", style.size, ReadingStyle.sizes, 1.0, { "${it.roundToInt()}" }) { appearance.style = style.copy(size = it) }
+        Amount("行距", style.line, ReadingStyle.lines, 0.05, { "%.2f".format(java.util.Locale.ROOT, it) }) { appearance.style = style.copy(line = it) }
+        Amount("页边距", style.margin, ReadingStyle.margins, 1.0, { "${it.roundToInt()}" }) { appearance.style = style.copy(margin = it) }
+        Amount("最大栏宽", style.width, ReadingStyle.widths, 2.0, { "${it.roundToInt()}" }) { appearance.style = style.copy(width = it) }
+        Choices("标题大小", style.headings.title, ReadingStyle.Level.entries, { it.title }) { appearance.style = style.copy(headings = it) }
+        Choices("段落间距", style.gaps.title, ReadingStyle.Level.entries, { it.title }) { appearance.style = style.copy(gaps = it) }
+        Turn("两端对齐", style.justified) { appearance.style = style.copy(justified = it) }
+        if (style.justified && !canSpreadHan) Meta("这台手机的系统版本只能对齐外文，中文要 Android 15 以上。")
+        Turn("标题用主题色", style.tinted) { appearance.style = style.copy(tinted = it) }
+    }
+    Panel {
+        Choices("主题", appearance.palette.title, Palette.entries, { it.title }) { appearance.palette = it }
+        Choices("文章底色", style.sheet.title, ReadingStyle.Sheet.entries, { it.title }) { appearance.style = style.copy(sheet = it) }
+    }
+    PlainButton("恢复默认版式") { appearance.style = ReadingStyle() }
+    Meta("版式只存在这台手机上。文字大小还会跟随系统设置。")
+    removing?.let { face ->
+        AlertDialog({ removing = null }, { PlainButton("删除", Spark.colors.warm) { fonts.remove(face); removing = null } }, containerColor = Spark.colors.paper,
+                    dismissButton = { PlainButton("取消") { removing = null } }, title = { Text("删除字体「${face.title}」？") }, text = { Text("以后要用，需要重新加入。") })
+    }
+}
+
+@Composable
+private fun <T> Choices(title: String, now: String, all: List<T>, name: (T) -> String, choose: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.DropdownList) { open = true }, Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Text(title)
+            Text(now, color = Spark.colors.accent)
+        }
+        DropdownMenu(open, { open = false }, containerColor = Spark.colors.soft) { all.forEach { one -> DropdownMenuItem({ Text(name(one)) }, { open = false; choose(one) }) } }
+    }
+}
+
+@Composable
+private fun Turn(title: String, on: Boolean, change: (Boolean) -> Unit) =
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Switch, onValueChange = change), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Text(title)
+        Switch(on, null, colors = SwitchDefaults.colors(checkedTrackColor = Spark.colors.control, checkedThumbColor = Spark.colors.onControl))
+    }
+
+@Composable
+private fun Amount(title: String, value: Double, range: ClosedFloatingPointRange<Double>, step: Double, text: (Double) -> String, change: (Double) -> Unit) = Column {
+    Row(Modifier.fillMaxWidth().clearAndSetSemantics {}, Arrangement.SpaceBetween) {
+        Text(title)
+        Text(text(value), color = Spark.colors.muted)
+    }
+    Slider(value.toFloat(), {
+        // In whole steps, without the crowd of dots that the slider would draw for them.
+        val new = (range.start + ((it - range.start) / step).roundToInt() * step).coerceIn(range)
+        if (new != value) change(new)
+    }, Modifier.semantics { contentDescription = title; stateDescription = text(value) }, valueRange = range.start.toFloat()..range.endInclusive.toFloat(),
+           colors = SliderDefaults.colors(thumbColor = Spark.colors.control, activeTrackColor = Spark.colors.control, inactiveTrackColor = Spark.colors.rule))
+}

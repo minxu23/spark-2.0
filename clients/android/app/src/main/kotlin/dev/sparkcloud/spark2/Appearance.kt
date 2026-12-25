@@ -1,0 +1,156 @@
+package dev.sparkcloud.spark2
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Build
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.sparkcloud.spark2.core.Bilingual
+import dev.sparkcloud.spark2.core.Palette
+import dev.sparkcloud.spark2.core.ReadingStyle
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** How this phone shows Spark. It belongs to the device and not to an account. */
+class Appearance(private val kept: SharedPreferences, val fonts: FontShelf) {
+    private var reading by mutableStateOf(ReadingStyle.of(kept.getString("reading", null)))
+    private var colors by mutableStateOf(Palette.entries.firstOrNull { it.name == kept.getString("palette", null) } ?: Palette.CLOUD)
+    private var words by mutableStateOf(Bilingual.Language.entries.firstOrNull { it.name == kept.getString("language", null) } ?: Bilingual.Language.BOTH)
+
+    var style: ReadingStyle
+        get() = reading
+        set(new) { reading = new; kept.edit().putString("reading", new.kept()).apply() }
+    var palette: Palette
+        get() = colors
+        set(new) { colors = new; kept.edit().putString("palette", new.name).apply() }
+    /** The same for every article that has translations. */
+    var language: Bilingual.Language
+        get() = words
+        set(new) { words = new; kept.edit().putString("language", new.name).apply() }
+}
+
+/** The fonts an article can use: those of the system and files that the person added. */
+class FontShelf(private val folder: File) {
+    @Immutable
+    data class Face(val id: String, val title: String, val file: File? = null)
+
+    var added by mutableStateOf(emptyList<Face>())
+        private set
+    var problem by mutableStateOf<String?>(null)
+        private set
+    private val faces = mutableMapOf<String, Typeface>()
+
+    init { added = folder.listFiles().orEmpty().sortedBy { it.name }.mapNotNull(::face) }
+
+    val all get() = SYSTEM + added
+
+    fun has(id: String) = all.any { it.id == id }
+
+    /** A font that is missing leaves the choice alone and shows the system type meanwhile. */
+    fun typeface(id: String): Typeface = when (id) {
+        ReadingStyle.SYSTEM -> Typeface.DEFAULT
+        SERIF -> Typeface.SERIF
+        else -> faces[id] ?: Typeface.DEFAULT
+    }
+
+    private fun face(file: File): Face? {
+        val title = title(file) ?: return null
+        faces[file.name] = open(file) ?: return null
+        return Face(file.name, title, file)
+    }
+
+    private fun open(file: File): Typeface? = try {
+        // Before Android 8.1 a damaged file gives the font of the system instead of nothing.
+        Typeface.Builder(file).build()?.takeIf { it != Typeface.DEFAULT }
+    } catch (_: RuntimeException) { null }
+
+    /** Copies a font file into the app and returns its name. */
+    suspend fun add(context: Context, address: Uri): String? {
+        problem = null
+        val file = File(folder, UUID.randomUUID().toString())
+        val face = withContext(Dispatchers.IO) {
+            try {
+                folder.mkdirs()
+                var size = 0L
+                context.contentResolver.openInputStream(address)?.use { from ->
+                    file.outputStream().use { to ->
+                        val part = ByteArray(65_536)
+                        while (true) {
+                            val count = from.read(part)
+                            if (count < 0) break
+                            size += count
+                            if (size > LIMIT) break
+                            to.write(part, 0, count)
+                        }
+                    }
+                }
+                if (size in 1..LIMIT) face(file) else null
+            } catch (_: IOException) { null } catch (_: SecurityException) { null }
+        }
+        if (face == null) {
+            file.delete()
+            problem = "没有加入这个字体。请选择 32 MB 以内、没有损坏的 TTF 或 OTF 文件。"
+            return null
+        }
+        added.firstOrNull { it.title == face.title }?.let { same -> faces.remove(file.name); file.delete(); return same.id }
+        added = added + face
+        return face.id
+    }
+
+    fun remove(face: Face) {
+        faces.remove(face.id)
+        face.file?.delete()
+        added = added - face
+    }
+
+    companion object {
+        const val SERIF = "serif"
+        private const val LIMIT = 32L * 1024 * 1024
+        private val SYSTEM = listOf(Face(ReadingStyle.SYSTEM, "系统字体"), Face(SERIF, "衬线体（系统）"))
+
+        /** The full name that the font file gives itself, the Chinese one first. Null for what is no font. */
+        internal fun title(file: File): String? = try {
+            RandomAccessFile(file, "r").use { from ->
+                if (from.readInt() !in listOf(0x00010000, 0x4F54544F, 0x74727565)) return null
+                val tables = from.readUnsignedShort()
+                from.skipBytes(6)
+                var names: ByteBuffer? = null
+                for (table in 0 until tables) {
+                    val tag = from.readInt()
+                    from.readInt()
+                    val start = from.readInt().toLong() and 0xffffffffL
+                    val size = from.readInt()
+                    if (tag == 0x6E616D65) {
+                        if (size !in 6..1_000_000) return null
+                        val bytes = ByteArray(size)
+                        from.seek(start)
+                        from.readFully(bytes)
+                        names = ByteBuffer.wrap(bytes)
+                        break
+                    }
+                }
+                val table = names ?: return null
+                val texts = table.getShort(4).toInt() and 0xffff
+                (0 until (table.getShort(2).toInt() and 0xffff)).mapNotNull { index ->
+                    val at = 6 + index * 12
+                    fun number(place: Int) = table.getShort(at + place).toInt() and 0xffff
+                    // Names for Windows, which every font of today has.
+                    if (number(0) != 3 || number(6) != 4) return@mapNotNull null
+                    number(4) to String(table.array(), texts + number(10), number(8), Charsets.UTF_16BE)
+                }.filter { it.second.isNotBlank() }.minByOrNull { (language, _) -> when (language) { 0x0804 -> 0; 0x0409 -> 1; else -> 2 } }?.second?.take(60)
+            }
+        } catch (_: IOException) { null } catch (_: IndexOutOfBoundsException) { null }
+    }
+}
+
+/** Han letters can be spread over a line only since Android 15. */
+val canSpreadHan get() = Build.VERSION.SDK_INT >= 35

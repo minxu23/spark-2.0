@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -48,6 +49,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.sparkcloud.spark2.core.Palette
+import dev.sparkcloud.spark2.core.ReadingStyle
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -56,7 +59,7 @@ import java.util.Locale
 
 /** The colours of design/system, under the same names as in the iPhone app. */
 @Immutable
-class SparkColors(
+data class SparkColors(
     val accent: Color, val control: Color, val onControl: Color, val ink: Color, val muted: Color, val mark: Color,
     val paper: Color, val rule: Color, val side: Color, val signal: Color, val soft: Color, val warm: Color,
 )
@@ -70,6 +73,31 @@ private val dark = SparkColors(
     muted = Color(0xFFB6BAC2), mark = Color(0xFF63512D), paper = Color(0xFF202227), rule = Color(0xFF40444B),
     side = Color(0xFF191B20), signal = Color(0xFF779CE0), soft = Color(0xFF363A40), warm = Color(0xFFF3B48C))
 
+private val green = Color(0xFF006E48)
+// Darker than on the Mac, because white words stand on it.
+private val greenControl = Color(0xFF00704B)
+
+/** The colours in which a palette differs from the first one. The values are those of the Mac and the iPhone. */
+fun colors(palette: Palette, isDark: Boolean): SparkColors = when {
+    isDark && palette.isGreen -> Color(0xFF74DEB1).let { dark.copy(accent = it, signal = it, control = it) }
+    isDark -> dark
+    palette == Palette.PINE -> light.copy(accent = green, signal = green, control = greenControl)
+    palette == Palette.OCEAN -> light.copy(paper = Color(0xFFF6F8FC), side = Color(0xFFEDF1F8), ink = Color(0xFF172842), muted = Color(0xFF586B84),
+                                           rule = Color(0xFFDBE3EF), accent = Color(0xFF184A9D), soft = Color(0xFFE2EBFE))
+    palette == Palette.FOREST -> light.copy(paper = Color(0xFFFCFDFD), side = Color(0xFFEFF3F3), ink = Color(0xFF18292C), muted = Color(0xFF576E6A),
+                                            rule = Color(0xFFDCE6E3), accent = Color(0xFF155B4E), soft = Color(0xFFDCF1E9), signal = green, control = greenControl)
+    else -> light
+}
+
+/** The colours of an article. A page with its own colour needs words that can be read on it, whatever the system shows. */
+fun colors(palette: Palette, sheet: ReadingStyle.Sheet, isDark: Boolean): SparkColors = when (sheet) {
+    ReadingStyle.Sheet.THEME -> colors(palette, isDark)
+    ReadingStyle.Sheet.CLOUD -> colors(palette, false).copy(paper = Color(0xFFF0EEE9))
+    ReadingStyle.Sheet.WHITE -> colors(palette, false).copy(paper = Color.White)
+    ReadingStyle.Sheet.WARM -> colors(palette, false).copy(paper = Color(0xFFF5E8CF))
+    ReadingStyle.Sheet.NIGHT -> colors(palette, true).copy(paper = Color(0xFF202227))
+}
+
 private val LocalColors = staticCompositionLocalOf { light }
 
 object Spark {
@@ -81,9 +109,11 @@ object Spark {
 }
 
 @Composable
-fun SparkTheme(content: @Composable () -> Unit) {
-    val night = isSystemInDarkTheme()
-    val colors = if (night) dark else light
+fun SparkTheme(palette: Palette = (LocalContext.current.applicationContext as SparkApp).appearance.palette, content: @Composable () -> Unit) =
+    Themed(colors(palette, isSystemInDarkTheme()), isSystemInDarkTheme(), content)
+
+@Composable
+fun Themed(colors: SparkColors, night: Boolean, content: @Composable () -> Unit) {
     val scheme = (if (night) darkColorScheme() else lightColorScheme()).copy(
         primary = colors.control, onPrimary = colors.onControl, secondary = colors.control, onSecondary = colors.onControl,
         secondaryContainer = colors.soft, onSecondaryContainer = colors.accent,

@@ -76,10 +76,12 @@ import kotlinx.coroutines.launch
 
 /** What is new today, a few to begin with, and where reading stopped. */
 @Composable
-fun TodayScreen(connection: Connection, place: Place, covered: Boolean) {
+fun TodayScreen(connection: Connection, place: Place, covered: Boolean) =
+    Panes(connection, place, place.today?.let(connection::page), covered, { place.today = null }) { Today(connection, place, covered) }
+
+@Composable
+private fun Today(connection: Connection, place: Place, covered: Boolean) {
     val session = (LocalContext.current.applicationContext as SparkApp).session
-    val open = place.today?.let(connection::page)
-    if (open != null) return ReaderScreen(connection, open, place, covered) { place.today = null }
     val list = connection.today
     val scope = rememberCoroutineScope()
     val work = remember(connection) { RowWork() }
@@ -118,11 +120,11 @@ fun TodayScreen(connection: Connection, place: Place, covered: Boolean) {
             if (connection.isLocal) session.episodes?.let { item("episodes") { EpisodeStatus(it) { place.over = Place.Over.Jobs } } }
             if (hasBrief) {
                 item("brief") { SectionTitle("今日简报", "未读 ${brief.value?.unread} 篇") }
-                items(picked, { "brief ${it.key}" }) { ItemRow(connection, it) { place.today = it.key } }
+                items(picked, { "brief ${it.key}" }) { ItemRow(connection, it, open = place.today) { place.today = it.key } }
             }
             resumed?.let { item ->
                 item("resumed title") { SectionTitle("继续阅读") }
-                item("resumed") { ItemRow(connection, item) { place.today = item.key } }
+                item("resumed") { ItemRow(connection, item, open = place.today) { place.today = item.key } }
             }
             if (hasBrief || resumed != null) item("today") { SectionTitle("最新更新") }
         }
@@ -131,9 +133,7 @@ fun TodayScreen(connection: Connection, place: Place, covered: Boolean) {
 
 /** The overview of the shelf, one of its parts, and the article. */
 @Composable
-fun ShelfScreen(connection: Connection, place: Place, covered: Boolean) {
-    val open = place.shelf?.let(connection::page)
-    if (open != null) return ReaderScreen(connection, open, place, covered) { place.shelf = null }
+fun ShelfScreen(connection: Connection, place: Place, covered: Boolean) = Panes(connection, place, place.shelf?.let(connection::page), covered, { place.shelf = null }) {
     val part = place.part
     if (part == null && connection.hasFacets) Overview(connection, place) else Part(connection, place, part ?: ShelfFilter(), covered)
 }

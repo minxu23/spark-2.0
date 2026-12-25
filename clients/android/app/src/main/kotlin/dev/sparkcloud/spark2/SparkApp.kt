@@ -55,6 +55,8 @@ open class SparkApp : Application() {
         override fun onAvailable(network: Network) { if (SystemClock.elapsedRealtime() - began > 5_000) { session.work { session.episodes?.resume() }; session.reconnect() } }
     }
     val look by lazy { ListLook(getSharedPreferences("look", MODE_PRIVATE)) }
+    val appearance by lazy { Appearance(getSharedPreferences("appearance", MODE_PRIVATE), FontShelf(File(filesDir, "Fonts"))) }
+    val formulas by lazy { Formulas(this) }
     val note by lazy { NoteDraft(root) }
 }
 

@@ -22,6 +22,25 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     /** [start] counts the characters of the paragraph before it. */
     class Part(val text: ArticleText, val start: Int, val end: Int, val isLast: Boolean)
     class Marked(val highlight: Highlight, val spot: Spot)
+    /** Words of one text, counted in characters. */
+    data class Range(val path: List<Int>, val start: Int, val end: Int)
+
+    /** What the person marked in one go. Each paragraph has its own highlight, and those that follow each other read as one. */
+    class Joined internal constructor(val parts: List<Highlight>, /** The words as they stand now, or as they were kept. */ val quote: String?) {
+        /** The last one carries the note. */
+        val last get() = parts.last()
+        val note get() = last.note
+        val ids get() = parts.map { it.id }
+    }
+
+    /** What is found out about the blocks only when it is asked for, and holds as long as the text does. */
+    internal class Known(private val blocks: Map<ReadingSection, List<ArticleBlock>>) {
+        private val passages = mutableMapOf<ReadingSection, List<Passage>>()
+        private val places = mutableMapOf<ReadingSection, Map<List<Int>, Int>>()
+
+        fun passages(section: ReadingSection) = passages.getOrPut(section) { Passage.all(blocks[section].orEmpty()) }
+        fun place(section: ReadingSection, path: List<Int>) = places.getOrPut(section) { passages(section).withIndex().associate { it.value.path to it.index } }[path]
+    }
 
     /** Compared by identity in the flow: every change makes a new one. */
     class State internal constructor(
@@ -52,12 +71,28 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         val moved: Set<String> = emptySet(),
         /** Highlights that cannot be named in the Markdown, or that the service did not take. They stay on this phone. */
         val stuck: Set<String> = emptySet(),
+        internal val bilinguals: Map<ReadingSection, Bilingual> = emptyMap(),
+        private val known: Known = Known(blocks),
     ) {
         /** The drafts that have text, in reading order. */
         val sections get() = ReadingSection.entries.filter { !blocks[it].isNullOrEmpty() }
         val current get() = blocks[section].orEmpty()
         val lines get() = rows[section].orEmpty()
         val outline get() = outlines[section].orEmpty()
+        /** Null when the text has no translations below its paragraphs. */
+        val bilingual get() = bilinguals[section]
+
+        /** What stands on the screen. [start] is a line that begins a row, and [isApart] gives every paragraph a view of its own. */
+        fun shown(language: Bilingual.Language, start: Int?, isApart: Boolean): List<ReadingRow> {
+            val both = bilingual
+            return ReadingRow.rows(lines, current, start, isApart, { both?.shows(it, language) != false }) { if (language == Bilingual.Language.CHINESE) both?.body(it) else null }
+        }
+
+        /** The line to go to when this one is hidden by the choice of the language. */
+        fun visible(line: Int, language: Bilingual.Language): Int {
+            val block = lines.getOrNull(line)?.block ?: return line
+            return bilingual?.visible(block, language)?.takeIf { it != block }?.let { row(section, it) } ?: line
+        }
 
         /** The highlights inside one text on the screen. */
         fun marks(path: List<Int>): List<Marked> = record.highlights.mapNotNull { highlight ->
@@ -88,6 +123,48 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
             first.zip(second).firstOrNull { it.first != it.second }?.let { it.first.compareTo(it.second) } ?: first.size.compareTo(second.size)
         }
 
+        /** The highlights in the order of the text, joined where one goes on in the next paragraph. */
+        val joined: List<Joined> by lazy(LazyThreadSafetyMode.NONE) {
+            val groups = mutableListOf<MutableList<Highlight>>()
+            for (highlight in highlights) {
+                // An older one may lie inside of the last paragraph, and does not end what goes on past it.
+                val path = groups.lastOrNull()?.let { spots[it.last().id]?.all?.last()?.path }
+                var place = groups.lastIndex
+                while (place >= 0 && !goesOn(groups[place].last(), highlight)) place = if (path != null && spots[groups[place][0].id]?.path == path) place - 1 else -1
+                if (place >= 0) groups[place] += highlight else groups += mutableListOf(highlight)
+            }
+            groups.map(::join)
+        }
+
+        private fun join(parts: List<Highlight>) = Joined(parts, parts.mapNotNull { spots[it.id]?.quote ?: it.quote }.takeIf { it.isNotEmpty() }?.joinToString("\n"))
+
+        private fun goesOn(one: Highlight, next: Highlight): Boolean {
+            // A note ends what was marked in one go. What waits for an answer of the person stays alone.
+            if (one.section != next.section || one.note.isNotEmpty() || listOf(one, next).any { it.id in moved || it.doubled }) return false
+            val from = spots[one.id]?.all?.last() ?: return false
+            val to = spots[next.id]?.takeIf { it.start == 0 } ?: return false
+            val blocks = blocks[one.section].orEmpty()
+            val all = known.passages(one.section)
+            val start = known.place(one.section, from.path) ?: return false
+            val end = known.place(one.section, to.path)?.takeIf { it > start } ?: return false
+            val low = from.path[0]
+            val high = to.path[0]
+            // A selection ends at a heading and at a table, so nothing goes on from there.
+            if (!ReadingRow.isText(blocks[low]) || !ReadingRow.isText(blocks[high])) return false
+            if (from.end != ArticleText.plain(all[start].source).let { it.codePointCount(0, it.length) }) return false
+            val between = all.subList(start + 1, end).filter { SparkText.hasVisibleText(ArticleText.plain(it.source)) }.map { it.path[0] }
+            if (low in between || high in between) return false
+            // Between two paragraphs may stand their translations, between two translations the originals, and an empty paragraph.
+            val gap = (low + 1 until high).filter { it in between || !ReadingRow.isText(blocks[it]) }
+            val both = bilinguals[one.section]
+            return gap.isEmpty() || both != null && listOf(Bilingual.Language.ORIGINAL, Bilingual.Language.CHINESE).any { language -> gap.none { both.shows(it, language) } }
+        }
+
+        fun joined(id: String): Joined? = joined.firstOrNull { id in it.ids }
+
+        /** The one that ends here. While its note is not written yet, one that was marked behind it earlier looks like a part of it. */
+        fun joinedUpTo(id: String): Joined? = joined(id)?.parts?.let { parts -> join(parts.subList(0, parts.indexOfFirst { it.id == id } + 1)) }
+
         /** The words that a note on a whole paragraph belongs to. */
         fun quote(mark: ReadingMark): String? = paragraphs[mark.section]?.getOrNull(mark.paragraph)?.let(ArticleText::plain)
 
@@ -98,9 +175,9 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
             val parts = mutableListOf<String>()
             if (record.reflection.isNotEmpty()) parts += record.reflection
             document?.marks?.forEach { mark -> quote(mark)?.let { parts += "> " + it.replace("\n", "\n> ") }; parts += mark.note }
-            for (highlight in highlights) {
-                (spots[highlight.id]?.quote ?: highlight.quote)?.let { parts += "> " + it.replace("\n", "\n> ") }
-                if (highlight.note.isNotEmpty()) parts += highlight.note
+            for (one in joined) {
+                one.quote?.let { parts += "> " + it.replace("\n", "\n> ") }
+                if (one.note.isNotEmpty()) parts += one.note
             }
             if (parts.isEmpty()) return ""
             return (listOf("# " + document?.title.orEmpty()) + parts + listOfNotNull(original?.let { "原网页：$it" })).joinToString("\n\n") + "\n"
@@ -111,7 +188,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
             section: ReadingSection = this.section, pictures: Pictures = this.pictures, files: Map<String, ByteArray> = this.files,
             record: ReadingRecord = this.record, spots: Map<String, Spot> = this.spots, jump: Jump? = this.jump, asksNotes: Boolean = this.asksNotes, asksWords: Int? = this.asksWords,
             moved: Set<String> = this.moved, stuck: Set<String> = this.stuck,
-        ) = State(document, loading, problem, section, blocks, rows, outlines, paragraphs, pictures, files, record, spots, jump, original, facts, asksNotes, asksWords, moved, stuck)
+        ) = State(document, loading, problem, section, blocks, rows, outlines, paragraphs, pictures, files, record, spots, jump, original, facts, asksNotes, asksWords, moved, stuck, bilinguals, known)
     }
 
     internal val store get() = connection.store
@@ -318,6 +395,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         val texts = mapOf(ReadingSection.SUMMARY to new.summary, ReadingSection.BODY to new.body)
         val blocks = texts.mapValues { ArticleBlock.parse(it.value, new.title) }
         return State(new, blocks = blocks, rows = blocks.mapValues { rows(it.value) }, outlines = blocks.mapValues { headings(it.value) }, paragraphs = texts.mapValues { SparkText.paragraphs(it.value) },
+                     bilinguals = blocks.mapNotNull { (section, all) -> Bilingual.of(all)?.let { section to it } }.toMap(),
                      record = record, spots = located(record.highlights, blocks), original = original(new.body), facts = ArticleFacts.of(new.body).let { ArticleFacts(new.author ?: it.author, new.published ?: it.published, new.seconds ?: it.seconds) })
     }
 
@@ -367,20 +445,35 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     // Highlights, notes and choices
 
     /** Marks characters of one text on the screen. The same ones again give the highlight that is there. */
-    fun highlight(path: List<Int>, start: Int, end: Int): String? {
+    fun highlight(path: List<Int>, start: Int, end: Int): String? = highlight(listOf(Range(path, start, end))).lastOrNull()
+
+    /**
+     * Marks words in several texts at once, one highlight for each of them, so other devices need to know nothing new.
+     * Returns them in the order of the text. Empty when nothing was kept.
+     */
+    fun highlight(ranges: List<Range>): List<String> {
+        if (!canNote) return emptyList()
         val now = state.value
-        now.marks(path).firstOrNull { it.spot.start == start && it.spot.end == end }?.let { return it.highlight.id }
-        val passage = Passage.all(now.current).firstOrNull { it.path == path } ?: return null
-        val text = ArticleText.plain(passage.source).points()
-        if (!canNote || start < 0 || start >= end || end > text.size) return null
-        val quote = text.text(start, end)
-        if (!SparkText.hasVisibleText(quote)) return null
+        val passages = Passage.all(now.current).associateBy { it.path }
         val time = connection.session.now()
-        val new = Highlight(section = now.section, paragraph = passage.paragraph, leaf = passage.leaf, start = start, seal = PassageSeal.of(text, start, end),
-                            quote = quote.takeIf { keepsWords }, created = time, updated = time)
-        if (!store.change(item.key) { it.copy(highlights = it.highlights + new) }) return null
-        _state.update { it.copy(record = store.record(item.key), spots = it.spots + (new.id to Spot(path, start, end, quote))) }
-        return new.id
+        val ids = mutableListOf<String>()
+        val new = mutableMapOf<Highlight, Spot>()
+        for ((path, start, end) in ranges) {
+            now.marks(path).firstOrNull { it.spot.start == start && it.spot.end == end }?.let { ids += it.highlight.id; continue }
+            val passage = passages[path] ?: continue
+            val text = ArticleText.plain(passage.source).points()
+            if (start < 0 || start >= end || end > text.size) continue
+            val quote = text.text(start, end)
+            if (!SparkText.hasVisibleText(quote)) continue
+            val made = Highlight(section = now.section, paragraph = passage.paragraph, leaf = passage.leaf, start = start, seal = PassageSeal.of(text, start, end),
+                                 quote = quote.takeIf { keepsWords }, created = time, updated = time)
+            new[made] = Spot(path, start, end, quote)
+            ids += made.id
+        }
+        if (new.isEmpty()) return ids
+        if (!store.change(item.key) { it.copy(highlights = it.highlights + new.keys) }) return emptyList()
+        _state.update { it.copy(record = store.record(item.key), spots = it.spots + new.map { (made, spot) -> made.id to spot }) }
+        return ids
     }
 
     /** The words of other people never reach the disk. A report of this person may quote them. */
@@ -404,6 +497,9 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         gone.remove(id)
         return old.takeIf { isDone }
     }
+
+    /** Takes away all that was marked in one go. */
+    fun removeHighlights(ids: List<String>): List<Highlight> = ids.mapNotNull(::removeHighlight)
 
     fun putBack(highlight: Highlight) = change { record ->
         // The removal may have reached the service or be on its way, so this counts as a new one.
@@ -429,10 +525,21 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     // Pictures
 
     /** Attachments come with the whole document, up to about 14 MB, so only an article with pictures asks for them. */
-    suspend fun loadPictures() {
+    suspend fun loadPictures() { if (hasPicture { ArticleBlock.attachment(it) != null }) loadFiles() }
+
+    fun page(name: String): Int = state.value.files[name]?.let { state.value.record.pages[fingerprint(it)] } ?: 0
+
+    fun keepPage(name: String, page: Int) {
+        val file = fingerprint(state.value.files[name] ?: return)
+        store.change(item.key, shows = false) { it.copy(pages = it.pages + (file to page), moved = connection.session.now()) }
+        _state.update { it.copy(record = store.record(item.key)) }
+    }
+
+    /** All that came with the article, also what its text does not name. */
+    suspend fun loadFiles() {
         val before = state.value
         val document = before.document ?: return
-        if (connection.ended || before.pictures !in listOf(Pictures.NONE, Pictures.FAILED) || !hasPicture { ArticleBlock.attachment(it) != null }) return
+        if (connection.ended || item.kind != ResourceKind.DOC || before.pictures !in listOf(Pictures.NONE, Pictures.FAILED)) return
         _state.update { it.copy(pictures = Pictures.LOADING) }
         try {
             val found = connection.client.attachments(document.id, document.rev)

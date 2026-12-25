@@ -26,6 +26,11 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import dev.sparkcloud.spark2.core.ReadingStyle
+import dev.sparkcloud.spark2.core.ReadingSection
+import dev.sparkcloud.spark2.core.Palette
+import dev.sparkcloud.spark2.core.Bilingual
 import dev.sparkcloud.spark2.core.Clip
 import dev.sparkcloud.spark2.core.DeviceStore
 import dev.sparkcloud.spark2.core.ModelChoice
@@ -193,6 +198,98 @@ let x = 1
         screen.onNodeWithText("我的").performClick()
         waitFor("占用")
         shot("17-mine")
+    }
+
+    private fun select(words: TextView, from: Int, to: Int, choice: Int) = screen.runOnUiThread {
+        words.requestFocus()
+        android.text.Selection.setSelection(words.text as android.text.Spannable, from, to)
+        val menu = org.robolectric.fakes.RoboMenu(app)
+        val mode = words.startActionMode(words.customSelectionActionModeCallback, android.view.ActionMode.TYPE_FLOATING)!!
+        words.customSelectionActionModeCallback.onCreateActionMode(mode, menu)
+        words.customSelectionActionModeCallback.onActionItemClicked(mode, menu.getItem(choice))
+    }
+
+    private val both = "# Reading at the sea\n\n> 海边的阅读\n\nThe first paragraph tells of the sea and of a book.\n\n> 第一段讲海，也讲一本书。\n\n" +
+        "The second one is a little longer, so that its lines break somewhere on the screen of a phone.\n\n> 第二段长一些，这样它在手机屏幕上会折行，看得出行距。\n\n- An item\n\n> 一项\n\n" +
+        (3..30).joinToString("\n\n") { "Paragraph $it has a few words of its own.\n\n> 第 $it 段有几句自己的话。" }
+
+    @Test fun readsInTwoLanguagesAndMarksOverParagraphs() {
+        start()
+        collect("双语文章", both)
+        waitFor("双语文章")
+        screen.onAllNodesWithText("双语文章")[0].performClick()
+        waitFor("对照")
+        shot("60-both")
+        screen.onNodeWithText("中文").performClick()
+        wait { texts().any { it.text.startsWith("第一段讲海") } && texts().none { "first paragraph" in it.text } }
+        shot("61-chinese")
+        val words = texts().first { it.text.startsWith("第一段讲海") }
+        // From the middle of one paragraph into the next one.
+        val end = words.text.indexOf("第二段") + 3
+        select(words, 6, end, 0)
+        waitFor("撤销")
+        val page = app.session.openLibrary()!!.page(ShelfItem.Key(ResourceKind.DOC, app.session.openLibrary()!!.today.state.value.items.first().id))!!
+        assertEquals(listOf("也讲一本书。\n第二段"), page.state.value.joined.map { it.quote })
+        shot("62-marked")
+        screen.onNodeWithText("撤销").performClick()
+        screen.waitForIdle()
+        assertTrue(page.state.value.joined.isEmpty())
+        // The other language stands where the reading was.
+        screen.runOnUiThread { page.go(ReadingSection.BODY, page.state.value.outline.size + 40) }
+        screen.waitForIdle()
+        val place = page.place(ReadingSection.BODY)!!
+        assertTrue("$place", place > 30)
+        screen.onNodeWithContentDescription("阅读与外观").performClick()
+        waitFor("恢复默认版式")
+        screen.runOnUiThread { app.appearance.style = ReadingStyle(size = 25.0, sheet = ReadingStyle.Sheet.WARM, tinted = true) }
+        screen.waitForIdle()
+        shot("63-style")
+        assertTrue("$place ${page.place(ReadingSection.BODY)}", page.place(ReadingSection.BODY)!! in place - 1..place + 1)
+        screen.onNodeWithText("完成").performClick()
+        screen.runOnUiThread { app.appearance.language = Bilingual.Language.ORIGINAL }
+        screen.waitForIdle()
+        shot("64-original")
+        assertTrue("$place ${page.place(ReadingSection.BODY)}", page.place(ReadingSection.BODY)!! in place - 2..place + 2)
+    }
+
+    @Test fun picturesAndSettingsOpenOverTheArticle() {
+        start()
+        val square = Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff4477aa.toInt()) }
+        collect("有图的文章", "看图。\n\n![](attachments/a.png)", listOf(NamedFile("a.png", ByteArrayOutputStream().also { square.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray())))
+        waitFor("有图的文章")
+        screen.onAllNodesWithText("有图的文章")[0].performClick()
+        wait { screen.onAllNodesWithContentDescription("图片").fetchSemanticsNodes().isNotEmpty() }
+        screen.onAllNodesWithContentDescription("图片")[0].performClick()
+        waitFor("用其他应用打开")
+        wait { screen.onAllNodesWithContentDescription("图片，双击放大").fetchSemanticsNodes().isNotEmpty() }
+        shot("65-picture")
+        screen.onNodeWithText("关闭").performClick()
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        screen.onNodeWithText("附件").performClick()
+        waitFor("a.png")
+        screen.onNodeWithText("关闭").performClick()
+        shot("66-end")
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.onNodeWithText("我的").performClick()
+        screen.onNodeWithText("打开").performScrollTo().performClick()
+        waitFor("恢复默认版式")
+        screen.runOnUiThread { app.appearance.palette = Palette.FOREST }
+        shot("67-settings")
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w1200dp-h800dp-xhdpi") fun aWideWindowShowsListArticleAndNotes() {
+        start()
+        collect("双语文章", both)
+        waitFor("双语文章")
+        shot("70-wide")
+        screen.onAllNodesWithText("双语文章")[0].performClick()
+        waitFor("对照")
+        // The list stays.
+        screen.onNodeWithText("书架").assertExists()
+        shot("71-wide-article")
+        screen.onNodeWithContentDescription("笔记").performClick()
+        waitFor("读后想法")
+        shot("72-wide-notes")
     }
 
     @Test fun takesWhatAnotherAppShares() = runBlocking {
