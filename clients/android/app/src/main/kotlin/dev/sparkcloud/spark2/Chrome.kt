@@ -83,7 +83,7 @@ fun SubTop(title: String, back: () -> Unit, siblings: List<Sibling> = emptyList(
         LazyRow(Modifier.weight(1f).selectableGroup().faded(), rows, PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
             itemsIndexed(siblings, { _, one -> one.title }) { _, one ->
                 Box(Modifier.heightIn(min = 48.dp).selectable(one.isOpen, role = Role.Tab, onClick = one.open), Alignment.Center) {
-                    Text(one.title, Modifier.clip(CircleShape).background(if (one.isOpen) Spark.colors.ink.copy(alpha = 0.075f) else Color.Transparent).padding(horizontal = 12.dp, vertical = 7.dp),
+                    Text(one.title, Modifier.clip(CircleShape).background(if (one.isOpen) Spark.colors.chosen else Color.Transparent).padding(horizontal = 12.dp, vertical = 7.dp),
                          if (one.isOpen) Spark.colors.accent else Spark.colors.muted, fontSize = 15.5.sp, lineHeight = 22.sp, fontWeight = if (one.isOpen) FontWeight.SemiBold else FontWeight.Normal)
                 }
             }
@@ -108,7 +108,7 @@ fun TabBar(place: Place, modifier: Modifier) =
         val small = LocalDensity.current.fontScale.coerceAtMost(1.3f) / LocalDensity.current.fontScale
         Place.Tab.entries.forEach { tab ->
             val on = place.tab == tab
-            Column(Modifier.weight(1f).clip(CircleShape).background(if (on) Spark.colors.ink.copy(alpha = 0.075f) else Color.Transparent)
+            Column(Modifier.weight(1f).clip(CircleShape).background(if (on) Spark.colors.chosen else Color.Transparent)
                        .selectable(on, role = Role.Tab) { place.choose(tab) }.heightIn(min = 54.dp), Arrangement.spacedBy(2.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
                 val color = if (on) Spark.colors.accent else Spark.colors.ink
                 Icon(painterResource(if (on) tab.chosen else tab.icon), null, Modifier.size(25.dp), color)
@@ -165,9 +165,9 @@ fun Swiped(place: Place, key: Any, start: List<Swipe>, end: List<Swipe>, content
         if (opens && now != 0f) shift.animateTo(if (now > 0) room else -room) else close()
     })) {
         if (shift.value != 0f) Row(Modifier.matchParentSize().clearAndSetSemantics {}, if (shift.value > 0) Arrangement.Start else Arrangement.End) {
-            (if (shift.value > 0) start else end).forEach { one ->
-                Box(Modifier.width(WIDTH).fillMaxHeight().background(if (one.isGrave) Spark.colors.warm else Spark.colors.side).clickable { close(); one.run() }, Alignment.Center) {
-                    Text(one.title, color = if (one.isGrave) Spark.colors.paper else Spark.colors.accent, style = Spark.status, fontWeight = FontWeight.SemiBold)
+            (if (shift.value > 0) start else end).forEachIndexed { index, one ->
+                Box(Modifier.width(WIDTH).fillMaxHeight().background(if (one.isGrave) Spark.colors.grave else if (index == 0) Spark.colors.swipe else Spark.colors.beside).clickable { close(); one.run() }, Alignment.Center) {
+                    Text(one.title, color = Color.White, style = Spark.status, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

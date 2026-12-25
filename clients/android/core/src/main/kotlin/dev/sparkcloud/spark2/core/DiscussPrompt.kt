@@ -8,6 +8,9 @@ import kotlinx.serialization.Serializable
 internal object DiscussPrompt {
     /** So many articles give their text to an answer, with so many passages of each. */
     const val MOST_TEXTS = 12
+    /** With fewer articles of a topic the latest ones are added, up to so many. */
+    const val LEAST_ON_TAG = 3
+    const val FILLED = 6
     const val MOST_PASSAGES = 2
     const val PASSAGE_LIMIT = 600
     /** So many are listed when the question wants all of them. */
@@ -57,18 +60,20 @@ internal object DiscussPrompt {
 
     private fun head(number: Int, material: Material) = "[$number] ${material.type}　${material.source}"
 
-    fun answer(question: String, history: List<Turn>, materials: List<Material>): String {
+    fun answer(question: String, history: List<Turn>, materials: List<Material>, tag: String? = null): String {
         val blocks = materials.withIndex().joinToString("\n") { (place, material) ->
             "\n" + (listOf(head(place + 1, material)) + listOfNotNull(material.tldr.ifEmpty { null }?.let { "一句话：$it" }) + material.passages.map { "摘录：\n$it" }).joinToString("\n")
         }
-        return Prompts.fill(Prompts.discussAnswer, "scope" to "", "style" to Prompts.reviewStyle, "past" to past(history, 6, 800, "之前的对话"), "n" to materials.size, "materials" to blocks, "question" to question)
+        return Prompts.fill(Prompts.discussAnswer, "scope" to scope(tag), "style" to Prompts.reviewStyle, "past" to past(history, 6, 800, "之前的对话"), "n" to materials.size, "materials" to blocks, "question" to question)
     }
 
+    private fun scope(tag: String?) = if (tag == null) "" else "（范围限定在「$tag」这个主题下的文章）"
+
     /** [total] is how many there are, of which the latest are listed. */
-    fun list(question: String, history: List<Turn>, materials: List<Material>, total: Int): String {
+    fun list(question: String, history: List<Turn>, materials: List<Material>, total: Int, tag: String? = null): String {
         val count = materials.size
         val lines = materials.withIndex().joinToString("\n") { (place, material) -> head(place + 1, material) + flat(material.tldr).let { if (it.isEmpty()) "" else "　一句话：" + cut(it, 80) } }
-        return Prompts.fill(Prompts.discussList, "scope" to "", "style" to Prompts.reviewStyle, "past" to past(history, 6, 800, "之前的对话"),
+        return Prompts.fill(Prompts.discussList, "scope" to scope(tag), "style" to Prompts.reviewStyle, "past" to past(history, 6, 800, "之前的对话"),
                             "count" to if (total > count) "这是按条件从笔记库里列出的文章，共 $total 篇，下面是最新的 $count 篇。" else "这是按条件从笔记库里列出的全部 $count 篇。",
                             "head" to if (total > count) "共 $total 篇，下面是最新的 $count 篇" else "共 $count 篇", "materials" to lines, "question" to question)
     }
@@ -141,8 +146,8 @@ internal object DiscussPrompt {
 
     fun title(question: String) = flat(question).let { all -> all.firstPoints(30).let { if (it.length == all.length) "讨论：$it" else "讨论：$it…" } }
 
-    fun document(turns: List<Answered>, stamp: String): String =
-        "- 生成时间：$stamp\n- 范围：整个资料库\n- 共 ${turns.size} 轮\n\n" + turns.joinToString("\n\n") { turn ->
+    fun document(turns: List<Answered>, stamp: String, tag: String? = null): String =
+        "- 生成时间：$stamp\n- 范围：${if (tag == null) "整个资料库" else "主题「$tag」"}\n- 共 ${turns.size} 轮\n\n" + turns.joinToString("\n\n") { turn ->
             listOf("## 问：" + flat(turn.question), EpisodePrompt.contained(turn.answer.trim()), if (turn.sources.isEmpty()) "" else "出处：\n" + turn.sources.joinToString("\n") { it.line })
                 .filter { it.isNotEmpty() }.joinToString("\n\n")
         }

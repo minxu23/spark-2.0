@@ -18,7 +18,7 @@ import kotlinx.serialization.json.JsonPrimitive
 class ReadingClient(val route: ServiceRoute, private val token: String, internal val transport: Transport, private val background: CoroutineContext = EmptyCoroutineContext) {
     internal enum class Operation(val key: String) {
         CAPABILITIES("capabilities"), SHELF("shelf"), FACETS("shelf_facets"), BRIEF("brief"), READER("reader"), READ("read"), STATUS("pair_status"), LEAVE("pair_leave"),
-        PERSONAL("personal_get"), RECENT("continuity_list"), REPORT("report_get"), VERSIONS("versions"), PULL("pull")
+        PERSONAL("personal_get"), RECENT("continuity_list"), REPORT("report_get"), VERSIONS("versions"), PULL("pull"), RELATED("related")
     }
 
     // Used from the main thread only, like the session that owns it.
@@ -84,6 +84,10 @@ class ReadingClient(val route: ServiceRoute, private val token: String, internal
     suspend fun facets(): ShelfFacets = call(Operation.FACETS)
 
     suspend fun brief(today: Long): DailyBrief = call(Operation.BRIEF, "today" to JsonPrimitive(today))
+
+    /** Pairs of an article about the same thing and the words that say so. */
+    internal suspend fun related(item: ShelfItem.Key): List<Kin> =
+        call<Related.Answer>(Operation.RELATED, "kind" to JsonPrimitive(item.kind.key), "id" to JsonPrimitive(item.id)).items.take(Related.MOST).map { it.kin }
 
     suspend fun reader(item: ShelfItem.Key): ReaderDocument {
         val document = call<ReaderDocument>(Operation.READER, "kind" to JsonPrimitive(item.kind.key), "id" to JsonPrimitive(item.id))

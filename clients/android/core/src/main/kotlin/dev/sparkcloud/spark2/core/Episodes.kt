@@ -274,10 +274,10 @@ class Episodes internal constructor(
     /** What the person did with every article, also what no list shows. */
     internal fun states() = session.openLibrary()?.store?.freshStates().orEmpty()
 
-    private val discussions = mutableMapOf<String?, Discussion>()
+    private val discussions = mutableMapOf<Pair<String?, String?>, Discussion>()
 
-    /** One conversation for each article, and one for the library, also after its page was left. */
-    fun discussion(article: String?): Discussion = discussions.getOrPut(article) { Discussion(article, library, this, session) }
+    /** One conversation for each article, and one for each topic, and one for the library, also after its page was left. */
+    fun discussion(article: String?, tag: String? = null): Discussion = discussions.getOrPut(article to tag) { Discussion(article, tag, library, this, session) }
 
     internal fun asks(more: Int) = _state.update { it.copy(asking = it.asking + more) }
 
@@ -783,7 +783,7 @@ class Episodes internal constructor(
             val names = if (speakers?.isConversation == true && words.named == null) "，发言人是根据上下文推测的" else ""
             parts += "## 整理稿\n\n*由 ${client.choice.model} 根据${source}整理$names，可能有改写或翻译误差。*\n\n" + EpisodePrompt.contained(script.text.trim())
         }
-        put(id, parts.joinToString("\n\n"), summary.tldr, client)
+        put(id, parts.joinToString("\n\n"), summary, client)
         // What was answered stays, so another try asks only for the rest.
         if (failure != null) throw ModelClient.Failure("已写好小结。整理稿没有写成：" + message(failure))
         script?.problem?.let { throw ModelClient.Failure("已写好小结和整理稿，译文没有写全：" + message(it) + "重试只补缺的部分。") }
@@ -816,8 +816,8 @@ class Episodes internal constructor(
         step(id, "正在写小结")
         if (!material.isEpisode) {
             val text = withContext(session.background) { ArticleText.plain(ArticleTranslation.original(material.text).firstPoints(2 * EpisodePrompt.MOST)) }
-            val summary = EpisodePrompt.parseArticle(ask.ask(EpisodePrompt.article(material.source, material.title, text), 4000, 600))
-            put(id, summary(summary, null, client, "原文", material.text.length), summary.tldr, client)
+            val summary = EpisodePrompt.parseArticle(ask.ask(EpisodePrompt.article(material.source, material.title, text, usedTags(id, client)), 4000, 600))
+            put(id, summary(summary.copy(topics = emptyList()), null, client, "原文", material.text.length), summary, client)
             return Outcome("已写好小结", true)
         }
         val paragraphs = SpeechScript.paragraphs(material.text)
@@ -838,7 +838,7 @@ class Episodes internal constructor(
         }
         val made = summary(summary, null, client, "原文", material.text.length)
         // Where some are missing the text stays as it is, so that the same questions find the answers that are paid for.
-        put(id, made, summary.tldr, client, if (problem == null) translations else emptyMap())
+        put(id, made, summary, client, if (problem == null) translations else emptyMap())
         change(id) { it.copy(lacksTranslation = problem != null) }
         if (problem != null) throw ModelClient.Failure("已写好小结，译文没有写全：" + message(problem) + "重试只补缺的部分。")
         return Outcome(if (translations.isEmpty()) "已写好小结" + if (missing == 0) "" else "，模型给的译文不能用，没有配上"
@@ -851,11 +851,31 @@ class Episodes internal constructor(
         val found get() = if (isConversation == null || speakers == null) null else SpeakerLabels.Found(isConversation, speakers)
     }
 
-    private suspend fun put(id: String, made: String, tldr: String, client: ModelClient, translations: Map<String, String> = emptyMap()) {
+    private suspend fun put(id: String, made: String, summary: EpisodePrompt.Summary, client: ModelClient, translations: Map<String, String> = emptyMap()) {
         currentCoroutineContext().ensureActive()
-        library.finish(id, made, tldr, client.choice.title, translations) ?: throw Gone()
+        library.finish(id, made, summary.tldr, client.choice.title, translations) ?: throw Gone()
+        // An episode has up to six, as in Spark 1.0. An answer without any takes nothing away.
+        val tags = ArticleTags.found(summary.topics, 6)
+        if (tags.isNotEmpty()) session.openLibrary()?.let { local -> ShelfItem.Key(ResourceKind.DOC, id).let { key -> local.store.change(key) { it.tagging { giving(tags) } }; local.pages[key]?.refresh() } }
         look(id)
         session.openLibrary()?.changed(id)
+    }
+
+    /** The tags that the question about this article names. They stay the same until it is done, or another try would be another question and cost again. */
+    private suspend fun usedTags(id: String, client: ModelClient): List<String> {
+        val desk = LocalLibrary.Desk.Article(id)
+        val place = question("tags", client)
+        library.answer(place, desk)?.let { decodeOrNull<List<String>>(it) }?.let { return it }
+        val used = ownTags().take(EpisodePrompt.USED_TAGS)
+        library.keepAnswer(json.encodeToString(used), place, desk)
+        return used
+    }
+
+    /** Those that came from no account. Others go to no model with an article that has nothing to do with them. */
+    internal suspend fun ownTags(): List<String> {
+        val own = library.all().filter { it.origin == null }.map { it.id }.toSet()
+        val records = session.openLibrary()?.store?.all.orEmpty().filterKeys { it.kind == ResourceKind.DOC && it.id in own }.values
+        return Topics.ranked(records.map { record -> record.tags - record.tagged?.sources.orEmpty().keys }).map { it.name }
     }
 
     /** The words of an episode, for its page. */

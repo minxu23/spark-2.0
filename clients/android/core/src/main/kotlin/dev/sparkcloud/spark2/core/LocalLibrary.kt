@@ -84,13 +84,13 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     class State internal constructor(val read: Boolean = false, val starred: Boolean = false, val later: Boolean = false, internal val marks: List<Mark> = emptyList(), internal val reflection: String = "",
                                      /** When somebody last read it here, in Unix seconds. */ internal val opened: Long? = null,
                                      /** The accounts that some of the notes came from. */ internal val accounts: Set<String> = emptySet(),
-                                     /** Notes that only the service knows. */ internal val more: Int = 0) {
+                                     /** Notes that only the service knows. */ internal val more: Int = 0, internal val tags: List<String> = emptyList()) {
         internal class Mark(val id: String, val quote: String, val note: String)
         val notes get() = marks.size + more + if (reflection.isEmpty()) 0 else 1
 
         /** Whatever was done on one side counts for both. The words of the notes are those of this phone. */
         internal fun with(other: State) = State(read || other.read, starred || other.starred, later || other.later, marks, reflection,
-                                                listOfNotNull(opened, other.opened).maxOrNull(), accounts, maxOf(notes, other.notes) - marks.size - if (reflection.isEmpty()) 0 else 1)
+                                                listOfNotNull(opened, other.opened).maxOrNull(), accounts, maxOf(notes, other.notes) - marks.size - if (reflection.isEmpty()) 0 else 1, tags)
     }
 
     /** How much there is from one source. */
@@ -699,15 +699,15 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     internal sealed interface Desk {
         data class Article(val id: String) : Desk
         data class Report(val id: String) : Desk
-        /** About one article, or about the whole library. */
-        data class Questions(val article: String?) : Desk
+        /** About one article, about those with a tag, or about the whole library. */
+        data class Questions(val article: String?, val tag: String? = null) : Desk
     }
 
     private fun desk(desk: Desk) = when (desk) {
         is Desk.Article -> File(folder(desk.id), "Answers")
         is Desk.Report -> File(File(root, "Reports"), desk.id)
         // No article has a name with a dot.
-        is Desk.Questions -> File(File(root, "Questions"), desk.article ?: "all.library")
+        is Desk.Questions -> File(File(root, "Questions"), desk.article ?: desk.tag?.let { fingerprint(it.toByteArray()) + ".tag" } ?: "all.library")
     }
 
     /** Answers of a model, by the question. Work that was interrupted goes on without paying twice. */
@@ -726,6 +726,17 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     internal suspend fun forgetAnswer(question: String, desk: Desk) = work { File(desk(desk), question).delete(); Unit }
     internal suspend fun forgetAnswers(desk: Desk) = work { desk(desk).deleteRecursively(); Unit }
+
+    // Topics
+
+    private val topics = File(root, "topics.json")
+
+    internal suspend fun topicChoices(): TopicChoices = work { try { choices() } catch (_: IOException) { TopicChoices() } }
+    private fun choices() = topics.contents()?.let { decodeOrNull<TopicChoices>(String(it)) } ?: TopicChoices()
+    /** False when there is no room, or when the earlier choices cannot be read now, which this would lose. */
+    internal suspend fun decide(change: (TopicChoices) -> TopicChoices): Boolean = work {
+        try { topics.replace(json.encodeToString(change(choices())).toByteArray()); true } catch (_: IOException) { false }
+    }
 
     /** Reports that nobody waits for any more. */
     internal suspend fun forgetReports(wanted: Set<String>) = work { File(root, "Reports").listFiles().orEmpty().filter { it.name !in wanted }.forEach { it.deleteRecursively() } }
@@ -850,6 +861,14 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     /** What reports and questions may use. Reports themselves are left out, or they would quote each other. */
     internal suspend fun texts(): List<LibraryText> = work { present().filter { it.page == null && it.category !in SUMMARIES }.map { LibraryText(it, folder(it.id)) } }
+
+    /** Articles about the same thing, by their titles and the first words the lists have of them. */
+    internal suspend fun related(id: String): List<Kin> {
+        val all = work { present().filter { it.category !in SUMMARIES }.take(Related.COMPARED).filter { it.id != id }.map { it to Related.Text(it.id, it.title, if (it.page == null) it.summary else "") } }
+        val focus = work { entries[id]?.let { Related.Text(it.id, it.title, if (it.page == null) it.summary else "") } } ?: return emptyList()
+        val rows = all.associate { (entry) -> entry.id to entry }
+        return withContext(context) { Related.find(focus, all.map { it.second }) }.mapNotNull { (other, words) -> rows[other]?.let { Kin(row(it, null), words) } }
+    }
 
     /** The accounts whose words a model saw: those of the articles, and those of the notes on them. */
     internal suspend fun accounts(articles: Collection<String>, states: Map<String, State>): Set<String> = work {
@@ -980,14 +999,18 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val category = input.word("category")
         val source = input.word("source")
         val list = input.word("list")
+        val tag = input.word("tag")
         return lists.present(order).filter { entry ->
             val state = states[entry.id]
             entry.updated >= today && (category.isEmpty() || entry.category == if (category == ShelfFilter.UNCATEGORIZED) "" else category) &&
-                (source.isEmpty() || entry.source == source) && when (list) {
+                (source.isEmpty() || entry.source == source) &&
+                // As the topics count them.
+                (tag.isEmpty() || tag in state?.tags.orEmpty() && entry.page == null && entry.category !in SUMMARIES && !Guests.key(entry.id).isAway) && when (list) {
                     "starred" -> state?.starred == true
                     "later" -> state?.later == true
                     "unread" -> state?.read != true
                     "notes" -> (state?.notes ?: 0) > 0
+                    "remarked" -> state != null && (state.reflection.isNotBlank() || state.marks.any { it.note.isNotBlank() })
                     "shared" -> entry.id in lists.shared
                     else -> true
                 }
@@ -1027,7 +1050,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         fun look(entry: Entry, body: String?): ShelfHit? {
             val state = states[entry.id]
             return state?.written(words, entry.id) ?: body?.let(words::excerptOfArticle)?.let { ShelfHit(entry.id, ShelfHit.Place.BODY, it) } ?: state?.quote(words, entry.id)
-                ?: (if (Guests.key(entry.id).isAway) words.excerpt(entry.summary)?.let { ShelfHit(entry.id, ShelfHit.Place.BODY, it) } else said(entry, words)) ?: ShelfHit(entry.id, ShelfHit.Place.BODY, "").takeIf { entry.id in also }
+                ?: (if (Guests.key(entry.id).isAway) words.excerpt(entry.summary)?.let { ShelfHit(entry.id, ShelfHit.Place.BODY, it) } else said(entry, words)) ?: state?.tagged(words, entry.id) ?: ShelfHit(entry.id, ShelfHit.Place.BODY, "").takeIf { entry.id in also }
         }
         // One text that cannot be read must not hide the others. It may have got a new one meanwhile, and the old one is gone.
         // What only the service has lies in no file here, and its name is not one of this phone.

@@ -33,7 +33,7 @@ data class Capabilities(val version: Int, val workspace: String, val service: St
                         val library: Lists? = null, val continuity: Continuity = Continuity(), val reports: Reports = Reports()) {
     /** What the lists of this service can do beyond showing everything. */
     @Serializable
-    data class Lists(val version: Int = 1, val labels: Boolean = false, val filters: Boolean = false, val lists: Boolean = false, val brief: Boolean = false)
+    data class Lists(val version: Int = 1, val labels: Boolean = false, val filters: Boolean = false, val lists: Boolean = false, val brief: Boolean = false, val related: Boolean = false)
 
     /** What the service keeps of the reading of one person. An older service names none of it. */
     @Serializable
@@ -143,7 +143,7 @@ internal class DocumentContent(val id: String, val rev: Int, val archived: Boole
 internal class PersonalState(val version: Int, val fields: Fields = Fields(), /** The revision that the places of the marks belong to. */ val rev: Int? = null,
                              /** Another value after every restore of the service from a backup. */ val restored: String? = null) {
     @Serializable
-    class Fields(val read: Boolean? = null, val starred: Boolean? = null, val later: Boolean? = null, val remark: String? = null,
+    class Fields(val read: Boolean? = null, val starred: Boolean? = null, val later: Boolean? = null, val remark: String? = null, val tags: List<String> = emptyList(),
                  val positions: Map<String, Position> = emptyMap(), @SerialName("marksByID") val marks: Map<String, ExactMark> = emptyMap())
 }
 

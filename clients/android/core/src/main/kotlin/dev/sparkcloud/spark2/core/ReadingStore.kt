@@ -74,6 +74,7 @@ data class ReadingRecord internal constructor(
     internal val reflectionOrigin: String? = null,
     /** The page of each PDF where the person was, by the digest of the file. */
     internal val pages: Map<String, Int> = emptyMap(),
+    internal val tagged: ArticleTags? = null,
 ) {
     val hasNotes get() = highlights.isNotEmpty() || reflection.isNotEmpty()
 
@@ -87,13 +88,13 @@ data class ReadingRecord internal constructor(
 
     internal val remarkWaits get() = reflection != remark?.agreed.orEmpty()
     /** Whether the service has yet to hear of something that a person did here on purpose. */
-    internal val waits get() = ReadingFlag.entries.any { this[it]?.let { flag -> flag.agreed == null } == true } || remarkWaits || removed.isNotEmpty() || highlights.any { it.waits }
+    internal val waits get() = ReadingFlag.entries.any { this[it]?.let { flag -> flag.agreed == null } == true } || remarkWaits || tagged?.waits == true || removed.isNotEmpty() || highlights.any { it.waits }
 
     /** Numbers of another text say nothing about this one. */
     internal fun of(text: String) = if (text == this.text) this else copy(text = text, seen = 0, reported = null)
 
     /** The service was set back to an older copy, or is another one, so what it had taken over may be missing there. */
-    internal fun startedOver() = copy(read = read?.copy(agreed = null), starred = starred?.copy(agreed = null), later = later?.copy(agreed = null), remark = null,
+    internal fun startedOver() = copy(read = read?.copy(agreed = null), starred = starred?.copy(agreed = null), later = later?.copy(agreed = null), remark = null, tagged = tagged?.startedOver(),
                                       highlights = highlights.map { it.copy(agreed = null) }, filed = emptyMap())
 
     companion object {
@@ -296,7 +297,7 @@ class ReadingStore internal constructor(folder: File?, internal val identity: Id
     private fun Map<ShelfItem.Key, ReadingRecord>.states() = entries.filter { it.key.kind == ResourceKind.DOC }.associate { (key, record) ->
         key.id to LocalLibrary.State(record.read?.value == true, record.starred?.value == true, record.later?.value == true,
                                      record.highlights.map { LocalLibrary.State.Mark(it.id, it.quote.orEmpty(), it.note) }, record.reflection,
-                                     listOfNotNull(record.stayed, record.moved).maxOrNull(), (record.highlights.mapNotNull { it.origin } + listOfNotNull(record.reflectionOrigin)).toSet())
+                                     listOfNotNull(record.stayed, record.moved).maxOrNull(), (record.highlights.mapNotNull { it.origin } + listOfNotNull(record.reflectionOrigin) + record.tagged?.sources.orEmpty().values).toSet(), tags = record.tags)
     }
 
     internal companion object {

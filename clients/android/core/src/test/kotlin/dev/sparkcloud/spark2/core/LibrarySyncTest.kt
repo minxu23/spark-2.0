@@ -270,6 +270,119 @@ class LibrarySyncTest {
         assertEquals("正文\n\n我补的", there(other).body)
     }
 
+    // Tags
+
+    private fun tagged(title: String, vararg tags: String) = Article(title, "一").also { it.tags = tags.toList() }
+    private fun Phone.tags(id: String) = record(id).tags
+    private fun Phone.retag(id: String, change: (List<String>) -> List<String>) = local.retag(listOf(item(id).key), change)
+
+    @Test fun tagsAreJoinedOneByOne() = runTest {
+        service.put("a", tagged("甲", "旧的", "共同"))
+        val phone = started()
+        assertEquals(setOf("旧的", "共同"), phone.tags("a").toSet())
+        phone.retag("a") { it - "旧的" + listOf("手机加的", "  手机加的 ", "长".repeat(90)) }
+        there("a").tags = listOf("旧的", "共同", "网页加的")
+        phone.round()
+        val all = setOf("共同", "手机加的", "网页加的", "长".repeat(64))
+        until { there("a").tags.toSet() == all }
+        assertEquals(all, phone.tags("a").toSet())
+        // Nothing is left to say.
+        phone.round()
+        service.operations.clear()
+        phone.round()
+        assertFalse(service.did("personal_patch"))
+        phone.retag("a") { emptyList() }
+        phone.round()
+        until { there("a").tags.isEmpty() }
+        assertTrue("tags" !in there("a").fields && phone.tags("a").isEmpty())
+    }
+
+    @Test fun tagsWrittenElsewhereArrive() = runTest {
+        for (index in 0 until 30) service.put("a$index", tagged("甲$index", "网页"))
+        val phone = started()
+        until { phone.local.store.all.values.count { it.tags == listOf("网页") } == 30 }
+        there("a3").tags = listOf("网页", "后来的")
+        phone.round()
+        assertEquals(listOf("网页", "后来的"), phone.tags("a3"))
+    }
+
+    /** The Spark before this one joined everything except the tags, and nothing changed since. */
+    @Test fun tagsArriveAfterAnUpdateOfSpark() = runTest {
+        service.put("a", Article("甲", "一", remark = "想法").also { it.tags = listOf("网页") })
+        val first = started()
+        for (store in listOf(first.local.store, first.session.connection.value!!.store)) store.change(item("a").key) { it.copy(tagged = null) }
+        first.leave().join()
+        val files = root.walk().filter { it.isFile && "\"tagged\":true" in it.readText() }.toList()
+        assertEquals(1, files.size)
+        files[0].writeText(files[0].readText().replace("\"tagged\":true", "\"tagged\":false").replace(",\"tags\":[\"网页\"]", ""))
+        val again = connected()
+        again.round()
+        assertEquals(listOf("网页"), again.tags("a"))
+        assertEquals(listOf("网页"), there("a").tags)
+    }
+
+    @Test fun tooManyTagsDoNotHoldBackTheStar() = runTest {
+        service.put("a", tagged("甲", *Array(30) { "网页$it" }))
+        val phone = connected()
+        phone.retag("a") { List(30) { "手机$it" } }
+        start(phone)
+        phone.star("a")
+        phone.round()
+        until { there("a").starred }
+        assertEquals(50, there("a").tags.size)
+        assertEquals(50, phone.tags("a").size)
+    }
+
+    @Test fun tagsOfOneAccountDoNotGoToAnother() = runTest {
+        val phone = connected()
+        val id = phone.collect("甲", "自己的正文")
+        start(phone)
+        there(id).tags = listOf("公司的项目")
+        phone.round()
+        phone.retag(id) { it + "自己的" }
+        phone.round()
+        until { there(id).tags == listOf("公司的项目", "自己的") }
+        assertEquals(1, phone.local.store.states().getValue(id).accounts.size)
+        assertEquals(listOf("自己的"), phone.session.episodes!!.ownTags())
+        // Taken away and put back, it is still theirs.
+        phone.retag(id) { listOf("自己的") }
+        phone.retag(id) { listOf("公司的项目") + it }
+        assertEquals(listOf("自己的"), phone.session.episodes!!.ownTags())
+        phone.round()
+        // What a model said about an article of that account is about that account, too.
+        service.put("theirs", Article("乙", "一"))
+        phone.round()
+        phone.retag("theirs") { listOf("并购项目") }
+        assertEquals(listOf("自己的"), phone.session.episodes!!.ownTags())
+        phone.leave().join()
+        service.articles.clear()
+        val other = connected(member = "someone")
+        start(other)
+        other.round()
+        assertEquals(listOf("自己的"), there(id).tags)
+        assertEquals(listOf("公司的项目", "自己的"), other.tags(id))
+    }
+
+    @Test fun tagsWithoutRoomHereStayOnTheService() = runTest {
+        val phone = connected()
+        val id = phone.collect("甲", "自己的正文")
+        start(phone)
+        there(id).tags = List(10) { "甲方$it" }
+        phone.round()
+        assertEquals(10, phone.tags(id).size)
+        phone.leave().join()
+        service.articles.clear()
+        val other = connected(member = "someone")
+        start(other)
+        other.round()
+        there(id).owner = "someone"
+        val all = List(50) { "乙方$it" }
+        there(id).tags = all
+        repeat(3) { other.round(); there(id).version += 1 }
+        assertEquals(50, other.tags(id).size)
+        assertEquals(all.toSet(), there(id).tags.toSet())
+    }
+
     /** The names of a workspace and a member are only what a service says about itself. */
     @Test fun aServiceThatOnlyCallsItselfTheSameIsAskedAboutAgain() = runTest {
         service.put("a", Article("甲", "一", starred = true, remark = "读后感"))

@@ -18,7 +18,7 @@ import kotlinx.serialization.encodeToString
  * Every answer was paid for, so all of them stay on this phone until the person clears them.
  * The rules are those of `Discussion.swift`. Use it from the main thread only.
  */
-class Discussion internal constructor(/** Null for the whole library. */ val article: String?, private val library: LocalLibrary, private val episodes: Episodes, private val session: MobileSession) {
+class Discussion internal constructor(/** Null for the library. */ val article: String?, /** The questions keep to the articles with this tag. */ val tag: String?, private val library: LocalLibrary, private val episodes: Episodes, private val session: MobileSession) {
     /** An article that an answer names. */
     data class Source(val id: String, val number: Int, val title: String, val about: String)
 
@@ -61,7 +61,7 @@ class Discussion internal constructor(/** Null for the whole library. */ val art
     private val now get() = state.value
     /** What the person is writing. A question without an answer stays here, also when its page was left. */
     var draft = ""
-    private val desk = LocalLibrary.Desk.Questions(article)
+    private val desk = LocalLibrary.Desk.Questions(article, tag)
     private var work: Job? = null
     private var isLoaded = false
     private var keptIn: String? = null
@@ -148,21 +148,25 @@ class Discussion internal constructor(/** Null for the whole library. */ val art
             return turn(answer, emptyList(), if (part.length < whole.text.length) "这篇太长，只把前 ${maxOf(1, part.length * 100L / whole.text.length)}% 交给了模型。"
                         else if (whole.isShortened) "用到的原文里，太长的只把前面一部分交给了模型。" else "", whole.accounts)
         }
+        // Before anything is paid for.
+        val states = episodes.states()
+        val texts = library.texts().let { if (tag == null) it else Topics.on(tag, it, states) }
+        if (tag != null && texts.isEmpty()) throw ModelClient.Failure("「$tag」这个主题下已经没有文章。")
         tell("正在想检索词…")
         val reply = DiscussPrompt.reply(ask.ask(DiscussPrompt.words(question, history, day(session.now()).toString()), 300, 180), question)
-        val texts = library.texts()
-        val states = episodes.states()
-        var (found, total) = if (reply.isFull) withContext(session.background) { LibraryQuestions.list(texts, reply) } else emptyList<LibraryQuestions.Found>() to 0
+        var (found, total) = if (reply.isFull) withContext(session.background) { LibraryQuestions.list(texts, states, reply) } else emptyList<LibraryQuestions.Found>() to 0
         val isList = found.isNotEmpty()
         if (!isList) {
             tell("正在资料库里找相关内容${reply.span}…")
             found = withContext(session.background) { LibraryQuestions.search(texts, states, reply) }
         }
+        // Few of them hold the words, but all are about the topic. The newest ones help out with their summaries.
+        if (tag != null && !isList && found.size < DiscussPrompt.LEAST_ON_TAG) found = LibraryQuestions.filled(found, texts, reply)
         if (found.isEmpty()) return Turn(question, DiscussPrompt.NOT_FOUND, remark = "找的是：" + reply.words.joinToString("、"))
         tell("正在用 ${found.size} 篇材料写回答…")
         val accounts = library.accounts(found.map { it.source.id }, states)
         val materials = found.map { it.material }
-        val prompt = if (isList) DiscussPrompt.list(question, history, materials, total) else DiscussPrompt.answer(question, history, materials)
+        val prompt = if (isList) DiscussPrompt.list(question, history, materials, total, tag) else DiscussPrompt.answer(question, history, materials, tag)
         val answer = ask.ask(prompt, if (isList) DiscussPrompt.LIST_LIMIT else 4000, 600).trim()
         return turn(answer, LibraryQuestions.cited(answer, found), "", accounts)
     }
@@ -183,7 +187,7 @@ class Discussion internal constructor(/** Null for the whole library. */ val art
                     _state.update { it.copy(kept = turns.size, status = "已存进本文末尾的「追问」。") }
                 } else {
                     val models = turns.map { it.model }.filter { it.isNotEmpty() }.distinct().joinToString("、")
-                    val body = DiscussPrompt.document(turns.map { DiscussPrompt.Answered(it.question, it.answer, it.cited) }, Review.stamp(session.now(), models.ifEmpty { "模型" }))
+                    val body = DiscussPrompt.document(turns.map { DiscussPrompt.Answered(it.question, it.answer, it.cited) }, Review.stamp(session.now(), models.ifEmpty { "模型" }), tag)
                     // The same conversation again is the same report, also when the app ended before it knew that it was kept. Unless the person threw that one away.
                     val id = ("report-" + turns.last().id).let { if (library.entry(it)?.archived == true) Review.newId() else it }
                     library.report(id, DiscussPrompt.title(turns[0].question), body, DiscussPrompt.flat(ArticleText.plain(turns[0].answer)), turns.lastOrNull { it.writer.isNotEmpty() }?.writer.orEmpty(),
