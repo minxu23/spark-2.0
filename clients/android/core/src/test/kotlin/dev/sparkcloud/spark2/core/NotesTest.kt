@@ -89,6 +89,30 @@ class NotesTest {
         assertTrue(page.state.value.joined.any { it.ids == ids })
     }
 
+    @Test fun aPageOfAFileIsKeptAndDoesNotCountAsReading() = runTest {
+        val connection = connection()
+        connection.collect(Clip("题", text = "字。", id = "doc", files = listOf(NamedFile("a.pdf", "%PDF".toByteArray()))))
+        connection.list(ShelfFilter()).reload()
+        val page = connection.page(ShelfItem.Key(ResourceKind.DOC, "doc"))!!.also { it.open() }
+        page.keepPage("a.pdf", 3)
+        assertEquals(0, page.page("a.pdf"))
+        page.loadFiles()
+        page.keepPage("a.pdf", 3)
+        assertEquals(3, page.page("a.pdf"))
+        assertNull(page.state.value.record.moved)
+        connection.store.flush()
+        val again = connection().also { it.list(ShelfFilter()).reload() }.page(ShelfItem.Key(ResourceKind.DOC, "doc"))!!
+        again.open()
+        again.loadFiles()
+        assertEquals(3, again.page("a.pdf"))
+    }
+
+    @Test fun headingsAreListedInTheLanguageOfTheText() = runTest {
+        val state = connection().open("# One\n\n> 一章\n\nHere.\n\n> 这里。\n\n## Two\n\n> 二节\n\nThere.\n\n> 那里。").state.value
+        assertEquals(listOf("一章" to 1, "二节" to 5), state.outline(Bilingual.Language.CHINESE).map { it.title to it.block })
+        assertEquals(listOf("One", "Two"), state.outline(Bilingual.Language.BOTH).map { it.title })
+    }
+
     @Test fun aTranslationBetweenTwoParagraphsDoesNotPartThem() = runTest {
         val page = connection().open("One here.\n\n> 这里是一。\n\nTwo here.\n\n> 这里是二。")
         val originals = page.highlight(listOf(ReaderPage.Range(listOf(0), 0, 9), ReaderPage.Range(listOf(2), 0, 3)))

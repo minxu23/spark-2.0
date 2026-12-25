@@ -231,9 +231,14 @@ let x = 1
         val page = app.session.openLibrary()!!.page(ShelfItem.Key(ResourceKind.DOC, app.session.openLibrary()!!.today.state.value.items.first().id))!!
         assertEquals(listOf("也讲一本书。\n第二段"), page.state.value.joined.map { it.quote })
         shot("62-marked")
-        screen.onNodeWithText("撤销").performClick()
+        // A note that was not written takes only its own highlight away.
+        val rest = texts().first { it.text.startsWith("第一段讲海") }
+        select(rest, end, end + 2, 1)
+        waitFor("删除划线")
+        screen.onNodeWithText("完成").performClick()
         screen.waitForIdle()
-        assertTrue(page.state.value.joined.isEmpty())
+        assertEquals(2, page.state.value.highlights.size)
+        screen.runOnUiThread { page.removeHighlights(page.state.value.highlights.map { it.id }) }
         // The other language stands where the reading was.
         screen.runOnUiThread { page.go(ReadingSection.BODY, page.state.value.outline.size + 40) }
         screen.waitForIdle()

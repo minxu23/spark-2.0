@@ -85,7 +85,7 @@ class Place {
         class Assistant(val then: (() -> Unit)? = null) : Over
         class Words(val page: ReaderPage, val part: Int? = null) : Over
         data class Edit(val id: String) : Over
-        class Mark(val page: ReaderPage, val id: String, val isNew: Boolean = false) : Over
+        class Mark(val page: ReaderPage, val id: String, /** What was marked only for this note. */ val made: List<String> = emptyList()) : Over
         class Notes(val page: ReaderPage) : Over
         class Files(val page: ReaderPage) : Over
         /** [back] is the list it was opened from. */
@@ -252,7 +252,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
                     tell(context, "已另存为新的一篇")
                 }
             }) { place.over = null }
-            is Place.Over.Mark -> MarkScreen(over.page, over.id, over.isNew) { place.over = null }
+            is Place.Over.Mark -> MarkScreen(over.page, over.id, over.made) { place.over = null }
             is Place.Over.Notes -> NotesScreen(over.page) { place.over = null }
             is Place.Over.Files -> FilesScreen(over.page, { place.over = Place.Over.File(over.page, it, over) }) { place.over = null }
             is Place.Over.File -> FileScreen(over.page, over.name) { place.over = over.back }
@@ -316,7 +316,7 @@ fun Panes(connection: Connection, place: Place, open: ReaderPage?, covered: Bool
         }
         if (beside) {
             VerticalDivider(color = Spark.colors.rule)
-            Box(Modifier.width(360.dp)) { NotesScreen(open!!) { place.beside = false } }
+            Box(Modifier.width(360.dp)) { NotesScreen(open!!, isBeside = true) { place.beside = false } }
         }
     }
 }

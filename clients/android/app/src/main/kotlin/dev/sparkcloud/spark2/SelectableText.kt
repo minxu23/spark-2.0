@@ -109,10 +109,10 @@ private class Written(val pieces: List<TextPiece>, colors: SparkColors, density:
         val all = SpannableStringBuilder()
         pieces.forEachIndexed { index, piece ->
             starts[index] = all.length
-            all.append(styled(piece, colors, density, app, room))
-            if (index < pieces.lastIndex) all.append('\n')
             val markerWidth = piece.marker?.let { marker -> TextPaint().apply { textSize = density.px(piece.look.size); typeface = face }.measureText(marker) } ?: 0f
             val hang = density.px(piece.indent) + if (piece.marker == null) 0f else markerWidth + density.px(8f)
+            all.append(styled(piece, colors, density, app, room - hang.roundToInt()))
+            if (index < pieces.lastIndex) all.append('\n')
             all.setSpan(Setting(starts[index], starts[index] + piece.text.text.length, index == pieces.lastIndex, density.px(piece.look.size),
                                 density.px(piece.look.size) * line(piece), density.px(piece.gap), hang.roundToInt(), density.px(piece.indent), piece.marker,
                                 colors.muted.toArgb(), if (piece.quote != null) colors.rule.toArgb() else null, density.px(2f),

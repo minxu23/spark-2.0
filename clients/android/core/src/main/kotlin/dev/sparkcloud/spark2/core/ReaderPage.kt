@@ -88,6 +88,17 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
             return ReadingRow.rows(lines, current, start, isApart, { both?.shows(it, language) != false }) { if (language == Bilingual.Language.CHINESE) both?.body(it) else null }
         }
 
+        /** The headings that this choice shows, in its words. */
+        fun outline(language: Bilingual.Language): List<Heading> {
+            val both = bilingual ?: return outline
+            return outline.mapNotNull { heading ->
+                if (both.shows(heading.block, language)) return@mapNotNull heading
+                val block = both.visible(heading.block, language)
+                val text = both.body(block)?.firstNotNullOfOrNull { inner -> inner.kind.let { (it as? ArticleBlock.Kind.Heading)?.text ?: (it as? ArticleBlock.Kind.Paragraph)?.text } }
+                text?.let { Heading(block, heading.level, ArticleText.plain(it)) }
+            }
+        }
+
         /** The line to go to when this one is hidden by the choice of the language. */
         fun visible(line: Int, language: Bilingual.Language): Int {
             val block = lines.getOrNull(line)?.block ?: return line
@@ -527,11 +538,16 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     /** Attachments come with the whole document, up to about 14 MB, so only an article with pictures asks for them. */
     suspend fun loadPictures() { if (hasPicture { ArticleBlock.attachment(it) != null }) loadFiles() }
 
-    fun page(name: String): Int = state.value.files[name]?.let { state.value.record.pages[fingerprint(it)] } ?: 0
+    /** The digests of the files, which take a while for a large one. */
+    private var sums = emptyMap<String, String>()
+
+    fun page(name: String): Int = state.value.record.pages[sums[name]] ?: 0
 
     fun keepPage(name: String, page: Int) {
-        val file = fingerprint(state.value.files[name] ?: return)
-        store.change(item.key, shows = false) { it.copy(pages = it.pages + (file to page), moved = connection.session.now()) }
+        val file = sums[name] ?: return
+        if (state.value.record.pages[file] ?: 0 == page) return
+        // The time of the last reading stays, which decides between the places of two devices.
+        store.change(item.key, shows = false) { it.copy(pages = it.pages + (file to page)) }
         _state.update { it.copy(record = store.record(item.key)) }
     }
 
@@ -543,7 +559,9 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         _state.update { it.copy(pictures = Pictures.LOADING) }
         try {
             val found = connection.client.attachments(document.id, document.rev)
+            val digests = withContext(connection.session.background) { found.filterKeys { it.endsWith(".pdf", ignoreCase = true) }.mapValues { fingerprint(it.value) } }
             if (connection.ended || state.value.document?.rev != document.rev) return
+            sums = digests
             _state.update { it.copy(pictures = Pictures.READY, files = found) }
         } catch (stopped: CancellationException) {
             _state.update { it.copy(pictures = Pictures.FAILED) }

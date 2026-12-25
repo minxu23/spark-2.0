@@ -142,7 +142,7 @@ fun FileScreen(page: ReaderPage, name: String, close: () -> Unit) {
 private fun isPDF(name: String, data: ByteArray) = name.lowercase().endsWith(".pdf") || data.size > 4 && String(data, 0, 4, Charsets.ISO_8859_1) == "%PDF"
 
 private suspend fun Context.keep(data: ByteArray, place: Uri): Boolean = withContext(Dispatchers.IO) {
-    try { contentResolver.openOutputStream(place)?.use { it.write(data) } != null } catch (_: IOException) { false } catch (_: SecurityException) { false }
+    try { contentResolver.openOutputStream(place, "wt")?.use { it.write(data) } != null } catch (_: IOException) { false } catch (_: SecurityException) { false }
 }
 
 /** Where a picture was moved to, and how large it is. */

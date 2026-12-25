@@ -1,5 +1,6 @@
 package dev.sparkcloud.spark2
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -67,10 +68,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -83,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -143,7 +147,9 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
     val choose: (Bilingual.Language) -> Unit = { appearance.language = it; showsBoth = false }
     val dark = isSystemInDarkTheme()
     val style = appearance.style
-    Themed(colors(appearance.palette, style.sheet, dark), if (style.sheet == ReadingStyle.Sheet.THEME) dark else style.sheet == ReadingStyle.Sheet.NIGHT) {
+    val night = if (style.sheet == ReadingStyle.Sheet.THEME) dark else style.sheet == ReadingStyle.Sheet.NIGHT
+    if (!covered && !place.isRoomy && night != dark) BarsOver(night, dark, styling)
+    Themed(colors(appearance.palette, style.sheet, dark), night) {
         CompositionLocalProvider(LocalReadingLook provides ReadingLook(style)) {
             Column(Modifier.fillMaxSize().background(Spark.colors.paper).statusBarsPadding()) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -159,7 +165,7 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when {
                         state.document != null -> key(state.section) {
-                            Article(connection, page, state, place, language, choose, { showsBoth = true }, { id, isNew -> place.over = Place.Over.Mark(page, id, isNew) }, notes, open)
+                            Article(connection, page, state, place, language, choose, { showsBoth = true }, { id, made -> place.over = Place.Over.Mark(page, id, made) }, notes, open)
                         }
                         problem != null -> Page { Note(problem, "重试", open) }
                         else -> Box(Modifier.fillMaxSize(), Alignment.Center) { Working("正在读取…") }
@@ -181,12 +187,27 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
     }
     if (outline) AlertDialog({ outline = false }, { PlainButton("关闭") { outline = false } }, containerColor = Spark.colors.paper, title = { Text("目录") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            state.outline.filter { state.bilingual?.shows(it.block, language) != false }.forEach { heading ->
+            state.outline(language).forEach { heading ->
                 Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { outline = false; page.go(state.section, heading.block) }
                         .padding(start = 14.dp * (heading.level - 1).coerceIn(0, 3)), Alignment.CenterStart) { Text(heading.title) }
             }
         }
     })
+}
+
+/** The signs of the system stand on the paper of the article and must be seen there. */
+@Composable
+private fun BarsOver(night: Boolean, dark: Boolean, onlyTop: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(view, night, dark, onlyTop) {
+        val bars = (view.context as? Activity)?.window?.let { WindowCompat.getInsetsController(it, view) }
+        bars?.isAppearanceLightStatusBars = !night
+        if (!onlyTop) bars?.isAppearanceLightNavigationBars = !night
+        onDispose {
+            bars?.isAppearanceLightStatusBars = !dark
+            bars?.isAppearanceLightNavigationBars = !dark
+        }
+    }
 }
 
 @Composable
@@ -265,7 +286,7 @@ private data class Layout(val look: ReadingLook, val language: Bilingual.Languag
 
 @Composable
 private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.State, place: Place, wanted: Bilingual.Language, choose: (Bilingual.Language) -> Unit, showBoth: () -> Unit,
-                    mark: (String, Boolean) -> Unit, notes: () -> Unit, open: () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+                    mark: (String, List<String>) -> Unit, notes: () -> Unit, open: () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val section = state.section
     val context = LocalContext.current
     val app = context.applicationContext as SparkApp
@@ -339,8 +360,8 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
             val before = page.state.value.highlights.mapTo(mutableSetOf()) { it.id }
             val ids = page.highlight(ranges)
             val new = ids.filter { it !in before }
-            if (ids.isEmpty()) tell(context, "没有存下这处划线，请重新选择。") else if (writes) mark(ids.last(), new.isNotEmpty()) else if (new.isNotEmpty()) undo = new
-        }, { mark(page.state.value.joined(it)?.last?.id ?: it, false) }, links, { footnote = it }), links) { place.over = Place.Over.File(page, it) }
+            if (ids.isEmpty()) tell(context, "没有存下这处划线，请重新选择。") else if (writes) mark(ids.last(), new) else if (new.isNotEmpty()) undo = new
+        }, { mark(page.state.value.joined(it)?.last?.id ?: it, emptyList()) }, links, { footnote = it }), links) { place.over = Place.Over.File(page, it) }
     }
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val column = Modifier.widthIn(max = look.style.width.dp).fillMaxWidth()
@@ -474,7 +495,7 @@ private fun rememberWords(key: Any?, kept: String): MutableState<String> {
 
 /** The note of one highlight. Leaving in any way keeps what was written. */
 @Composable
-fun MarkScreen(page: ReaderPage, id: String, isNew: Boolean, close: () -> Unit) {
+fun MarkScreen(page: ReaderPage, id: String, made: List<String>, close: () -> Unit) {
     val context = LocalContext.current
     val state by page.state.collectAsStateWithLifecycle()
     val present = state.record.highlights.firstOrNull { it.id == id }
@@ -488,8 +509,8 @@ fun MarkScreen(page: ReaderPage, id: String, isNew: Boolean, close: () -> Unit) 
     Writing(page)
     var deleting by remember(id) { mutableStateOf(false) }
     val leave = {
-        // It was made only for the note that was not written.
-        if (isNew && words.isBlank()) page.removeHighlights(ids)
+        // These were made only for the note that was not written.
+        if (words.isBlank()) page.removeHighlights(made)
         close()
     }
     BackHandler(onBack = leave)
@@ -523,17 +544,19 @@ private fun Moved(page: ReaderPage, id: String) {
 
 /** All highlights of one article with a thought about the whole. */
 @Composable
-fun NotesScreen(page: ReaderPage, close: () -> Unit) {
+fun NotesScreen(page: ReaderPage, isBeside: Boolean = false, close: () -> Unit) {
     val state by page.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var reflection by rememberWords(page, state.record.reflection)
-    Writing(page)
+    var isFocused by remember(page) { mutableStateOf(false) }
+    // Beside the article it stands there for as long as somebody reads, and what others write has to arrive.
+    if (!isBeside || isFocused) Writing(page)
     var editing by remember(page) { mutableStateOf<String?>(null) }
-    editing?.let { return MarkScreen(page, it, false) { editing = null } }
+    editing?.let { return MarkScreen(page, it, emptyList()) { editing = null } }
     BackHandler(onBack = close)
     Sheet("笔记", "关闭", close) {
         Trouble(page)
-        LimitedField(reflection, { reflection = it; page.setReflection(it) }, "读后想法", "读后想法", ReadingRecord.REFLECTION_LIMIT)
+        Box(Modifier.onFocusChanged { isFocused = it.hasFocus }) { LimitedField(reflection, { reflection = it; page.setReflection(it) }, "读后想法", "读后想法", ReadingRecord.REFLECTION_LIMIT) }
         if (state.highlights.isEmpty()) Meta("还没有划线。长按正文里的文字，选「划线」或「写笔记」。")
         state.joined.forEach { joined ->
             val highlight = joined.last

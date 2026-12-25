@@ -57,6 +57,12 @@ open class SparkApp : Application() {
     val look by lazy { ListLook(getSharedPreferences("look", MODE_PRIVATE)) }
     val appearance by lazy { Appearance(getSharedPreferences("appearance", MODE_PRIVATE), FontShelf(File(filesDir, "Fonts"))) }
     val formulas by lazy { Formulas(this) }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND) formulas.forget()
+    }
+
     val note by lazy { NoteDraft(root) }
 }
 

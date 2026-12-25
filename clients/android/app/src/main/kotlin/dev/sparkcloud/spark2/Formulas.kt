@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.util.LruCache
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -41,8 +42,12 @@ class Formulas(private val context: Context) {
 
     private data class Key(val tex: String, val display: Boolean, /** In pixels. */ val size: Int, val color: Int)
 
-    private val drawn = mutableMapOf<Key, Drawn>()
     private val asked = mutableSetOf<Key>()
+    /** Counted in KB, up to an eighth of what Spark may use. One that had to go is drawn again when it is asked for. */
+    private val drawn = object : LruCache<Key, Drawn>((Runtime.getRuntime().maxMemory() / 8192).toInt().coerceIn(8_000, 64_000)) {
+        override fun sizeOf(key: Key, value: Drawn) = value.image.allocationByteCount / 1024 + 1
+        override fun entryRemoved(evicted: Boolean, key: Key, old: Drawn, new: Drawn?) { if (new == null) asked -= key }
+    }
     private val waiting = ArrayDeque<Key>()
     private val scope: CoroutineScope = MainScope()
     private var work: Job? = null
@@ -65,12 +70,12 @@ class Formulas(private val context: Context) {
         return null
     }
 
+    /** The system wants memory while Spark is not on the screen. */
+    fun forget() = drawn.evictAll()
+
     private suspend fun draw() {
-        if (asked.size > 1000) {
-            asked.clear()
-            asked += waiting
-            drawn.clear()
-        }
+        // Only those that could not be drawn are left out, and may try again.
+        if (asked.size > 3000) { asked.clear(); asked += waiting; asked += drawn.snapshot().keys }
         var losses = 0
         while (waiting.isNotEmpty()) {
             val view = if (losses < 3) ready() else null
@@ -85,7 +90,7 @@ class Formulas(private val context: Context) {
             var arrived = false
             for (key in some) {
                 if (isGone) break
-                draw(key, view)?.let { drawn[key] = it; arrived = true }
+                draw(key, view)?.let { drawn.put(key, it); arrived = true }
             }
             if (arrived) version += 1
             // The system may end the page's process to win memory. Its formulas then need a new page.
@@ -93,7 +98,7 @@ class Formulas(private val context: Context) {
                 view.destroy()
                 page = null
                 losses += 1
-                waiting.addAll(0, some.filter { it !in drawn })
+                waiting.addAll(0, some.filter { drawn[it] == null })
             }
         }
     }
