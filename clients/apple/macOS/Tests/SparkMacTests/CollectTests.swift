@@ -6,7 +6,7 @@ import Testing
 struct CollectTests {
     private func workspace() async throws -> Workspace {
         let location = try LibraryLocation(WorkflowTests().root())
-        try LibraryWriter.write(location, path: "随手记/旧.md", text: LibraryWriter.document("旧", kind: "剪藏", source: "example.com", body: "正文", link: "https://example.com/old"))
+        try LibraryWriter.write(location, path: "Spark/剪藏/旧.md", text: LibraryWriter.document("旧", kind: "剪藏", source: "example.com", body: "正文", link: "https://example.com/old"))
         return Workspace(local: try await LocalLibrary.load(LocalLibrary.scan(location)), defaults: nil)
     }
 

@@ -70,7 +70,7 @@ struct SourcesPage: View {
                         PageLink("订阅管理") { workspace.tools("订阅") }
                     }
                 }
-                ForEach(shown) { source in SourceLine(name: source.id, latest: source.latest.title, facts: facts(source)) { workspace.open(source: source.id) }.id(source.id) }
+                ForEach(shown) { source in LibrarySourceLine(name: source.id, latest: source.latest.title, facts: facts(source)) { workspace.open(source: source.id) }.id(source.id) }
                 if shown.isEmpty { Text(query.isEmpty ? "暂无来源" : "没有找到").foregroundStyle(Theme.muted).padding(.vertical, 18) }
                 if !shape.hasColumn { VStack(alignment: .leading, spacing: 0) { side }.padding(.top, 44) }
             } header: { PageTabs(names: names, choice: $kind) }
@@ -113,7 +113,7 @@ struct SourcesPage: View {
     private var nothing: some View { Text("暂无").font(.system(size: 13)).foregroundStyle(Theme.muted) }
 }
 
-private struct SourceLine: View {
+private struct LibrarySourceLine: View {
     @Environment(ReaderPreferences.self) private var prefs
     let name: String
     let latest: String

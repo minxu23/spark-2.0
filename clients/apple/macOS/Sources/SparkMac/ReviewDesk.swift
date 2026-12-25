@@ -1,4 +1,5 @@
 import AppKit
+import SparkCore
 import SwiftUI
 
 /// The pages under 「复盘」.

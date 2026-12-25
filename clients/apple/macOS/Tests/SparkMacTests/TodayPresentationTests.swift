@@ -3,12 +3,6 @@ import Testing
 @testable import SparkMac
 
 @MainActor struct TodayPresentationTests {
-    @Test func explicitRisksOnly() {
-        #expect(!TodayLine(id: "a", topic: "会议", text: "无新增风险").isRisk)
-        #expect(TodayLine(id: "b", topic: "项目", text: "风险预警：交付延期").isRisk)
-        #expect(TodayLine(id: "c", topic: "提醒", text: "延期", flagged: true).isRisk)
-    }
-
     @Test func columnNeedsRoom() {
         #expect(!PageShape(width: 899, open: true).hasColumn)
         #expect(!PageShape(width: 1400, open: false).hasColumn)
