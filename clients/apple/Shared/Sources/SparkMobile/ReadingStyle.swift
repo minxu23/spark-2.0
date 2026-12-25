@@ -79,12 +79,21 @@ public struct ReadingStyle: Codable, Sendable, Equatable {
 @MainActor @Observable public final class Appearance {
     public var style: ReadingStyle { didSet { if style != oldValue { keep(style, "reading.style") } } }
     public var palette: Palette { didSet { if palette != oldValue { defaults.set(palette.rawValue, forKey: "appearance.palette") } } }
+    /// Whether Spark follows the system into the dark.
+    public var shade: Shade { didSet { if shade != oldValue { defaults.set(shade.rawValue, forKey: "appearance.shade") } } }
     @ObservationIgnored private let defaults: UserDefaults
+
+    public enum Shade: String, CaseIterable, Sendable {
+        case system, light, dark
+
+        public var title: String { switch self { case .system: "跟随系统"; case .light: "浅色"; case .dark: "深色" } }
+    }
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         style = defaults.data(forKey: "reading.style").flatMap { try? JSONDecoder().decode(ReadingStyle.self, from: $0) } ?? ReadingStyle()
         palette = defaults.string(forKey: "appearance.palette").flatMap(Palette.init(rawValue:)) ?? .cloud
+        shade = defaults.string(forKey: "appearance.shade").flatMap(Shade.init(rawValue:)) ?? .system
     }
 
     private func keep(_ style: ReadingStyle, _ key: String) {

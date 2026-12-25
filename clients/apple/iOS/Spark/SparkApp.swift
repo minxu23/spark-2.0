@@ -18,6 +18,7 @@ import SwiftUI
                 .environment(session)
                 .environment(inbox)
                 .tint(Color.tone(.accent))
+                .preferredColorScheme(appearance.shade == .system ? nil : appearance.shade == .dark ? .dark : .light)
                 .simplifiedChinese()
                 // The system camera opens the same link as the scanner inside Spark. It is read once and never stored.
                 .onOpenURL { session.open($0.absoluteString) }

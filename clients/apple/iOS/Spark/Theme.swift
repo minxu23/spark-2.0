@@ -40,7 +40,34 @@ enum Tone: String {
         }
     }
 
+    /// The dark colours of the first palette. The others keep those of the catalog.
+    private var dark: UInt32? {
+        switch self {
+        case .paper: 0x181916
+        case .ink: 0xE8E6DF
+        case .muted: 0xA3A198
+        case .rule: 0x34352F
+        case .side: 0x2A2B27
+        case .soft: 0x232420
+        case .accent: 0xA3BDEE
+        case .signal, .control: 0x7FA3E8
+        case .mark: 0x57481F
+        case .warm: 0xDDA07F
+        case .onControl: nil
+        }
+    }
+
+    /// A sheet is lighter than the page under it, because no shadow shows in the dark.
+    fileprivate func raised(_ palette: Palette) -> UIColor {
+        switch (palette, self) {
+        case (.cloud, .paper): UIColor(hex: 0x22231F)
+        case (.cloud, .soft): UIColor(hex: 0x2A2B27)
+        default: color(palette, dark: true)
+        }
+    }
+
     func color(_ palette: Palette, dark: Bool) -> UIColor {
+        if dark, palette == .cloud, let hex = self.dark { return UIColor(hex: hex) }
         if dark, palette.isGreen, [.accent, .signal, .control].contains(self) { return UIColor(hex: 0x74DEB1) }
         if !dark, let hex = light(palette) { return UIColor(hex: hex) }
         let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
@@ -57,13 +84,27 @@ extension UIColor {
 extension Color {
     static func tone(_ tone: Tone) -> Color {
         let palette = appearance.palette
-        let (light, dark) = (tone.color(palette, dark: false), tone.color(palette, dark: true))
-        // UIKit may ask for the colour away from the main thread.
-        return Color(uiColor: UIColor { @Sendable traits in traits.userInterfaceStyle == .dark ? dark : light })
+        return changing(tone.color(palette, dark: false), tone.color(palette, dark: true), raised: tone.raised(palette))
     }
 
-    /// Lies under what is chosen, on the page as well as on a white bar.
-    static var chosen: Color { tone(.ink).opacity(0.075) }
+    /// Lies under what is chosen, on the page as well as on a bar.
+    static var chosen: Color {
+        let ink = Tone.ink, palette = appearance.palette
+        return changing(ink.color(palette, dark: false).withAlphaComponent(0.075), ink.color(palette, dark: true).withAlphaComponent(0.11))
+    }
+
+    /// Of the bars and buttons that float over the page.
+    static var bar: Color {
+        let palette = appearance.palette
+        return changing(Tone.soft.color(palette, dark: false), (palette == .cloud ? Tone.side : .soft).color(palette, dark: true))
+    }
+
+    private static func changing(_ light: UIColor, _ dark: UIColor, raised: UIColor? = nil) -> Color {
+        // UIKit may ask for the colour away from the main thread.
+        Color(uiColor: UIColor { @Sendable traits in
+            traits.userInterfaceStyle != .dark ? light : traits.userInterfaceLevel == .elevated ? raised ?? dark : dark
+        })
+    }
 }
 
 /// The sizes, the heights of the lines and the weights of `手机版新界面.md`, at the default text size.
@@ -113,7 +154,7 @@ extension View {
     /// White and round with a faint shadow, for the bars and buttons that float over the page.
     func floating() -> some View {
         background {
-            Capsule().fill(Color.tone(.soft))
+            Capsule().fill(Color.bar)
                 .overlay { Capsule().strokeBorder(Color.tone(.ink).opacity(0.08), lineWidth: 0.5) }
                 .shadow(color: .black.opacity(0.09), radius: 9, y: 4)
         }
