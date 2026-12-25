@@ -23,14 +23,17 @@ SCENES = {
         "复盘和续读": (942, 235, 1210, 510),
     }),
     "阅读": ("Mac相关阅读", {
-        "篇名": (250, 145, 920, 230), "相关阅读": (978, 100, 1240, 552),
-        "琥珀划线": (245, 565, 925, 650),
+        "篇名": (250, 145, 920, 230), "琥珀划线": (245, 565, 925, 650),
     }),
     "阅读版式": ("Mac阅读版式", {
         "版式选项": (940, 66, 1250, 792), "字号滑块": (1034, 285, 1178, 324),
         "行距滑块": (1034, 433, 1178, 478), "宽度滑块": (1034, 542, 1178, 586),
     }),
 }
+
+
+# 相关推荐移到文末以后，正文在侧栏以外的整个宽度里居中，比原图靠右。
+READING_SHIFT = 147
 
 
 # 四套主题原型的右栏依次是近期事件、继续阅读。旧图中的续读在不同位置，
@@ -128,7 +131,8 @@ def compare(page, path):
             for y, inside in [(158, False), (186, True), (324, True), (349, False)]:
                 if (gray.getpixel((x, y)) < 180) != inside:
                     yield f"今天 / 晨报边界异常 ({x}, {y})"
-    checks = [(name, box, box) for name, box in regions.items()]
+    shift = READING_SHIFT if page == "阅读" else 0
+    checks = [(name, box, (box[0]+shift, box[1], box[2]+shift, box[3])) for name, box in regions.items()]
     if page in TODAY:
         yield from today_errors(page, native)
         checks.extend(today_regions(page))
@@ -139,11 +143,11 @@ def compare(page, path):
         if name.endswith("滑块") or name == "琥珀划线":
             # 按连续色带的纵向范围量位置与高度，忽略文字抗锯齿和按钮上的蓝色字。
             def band(image):
-                area = mask(image.crop(box), name)
+                area = mask(image, name)
                 rows = [area.crop((0, y, w, y+1)).histogram()[255] for y in range(h)]
                 strong = [y for y, count in enumerate(rows) if count >= max(4, max(rows) * 0.45)]
                 return (strong[0], strong[-1]) if strong else None
-            expected, measured = band(original), band(native)
+            expected, measured = band(original.crop(box)), band(native.crop(target))
             if not expected or not measured or max(abs(i-j) for i, j in zip(expected, measured)) > 3:
                 yield f"{page} / {name}  色带上下边缘相对位置应为 {expected}，实际为 {measured}"
         ratio = b.histogram()[255] / max(1, a.histogram()[255])

@@ -7,6 +7,7 @@ struct WorkspaceView: View {
     @State private var workspace: Workspace
     @State private var relationIndex = ContentRelationIndex()
     @State private var episodeMenu = EpisodeSupplementMenu()
+    @Environment(\.openURL) private var openURL
 
     let session: LibrarySession?
     init(workspace: Workspace = Workspace(), editingLayout: Bool = false, session: LibrarySession? = nil, initialManagement: ManagementRoute? = nil) {
@@ -34,8 +35,7 @@ struct WorkspaceView: View {
     @State private var showCapture = false
     @State private var captureURL = ""
     @State private var editingLayout = false
-    @State private var textWidth: CGFloat = 666
-    @State private var relatedHint = ""
+    @State private var textWidth: CGFloat = 840
     @State private var profileTrial = false
     @State private var sampleReviewAnswers: [Bool: SampleReviewAnswer] = [:]
     @State private var reviewPage = "问答"
@@ -89,12 +89,12 @@ struct WorkspaceView: View {
                                 LibraryReader(workspace: workspace, article: article, library: library, textWidth: $textWidth)
                                     .id(library.generation.uuidString + article.id)
                             } else {
-                                ReaderView(workspace: workspace, article: article, assistantName: displayName, allowRelated: !split && !workspace.focus && workspace.route.inspector == nil, textWidth: $textWidth, relatedHint: $relatedHint)
+                                ReaderView(workspace: workspace, article: article, assistantName: displayName, textWidth: $textWidth)
                                     .id(article.id)
                             }
                             if formatting {
                                 Divider()
-                                ReadingPanel(textWidth: textWidth, relatedHint: split && prefs.layout.related ? "分栏时隐藏推荐" : relatedHint, brief: article.id == "brief", podcast: workspace.local != nil && article.kind == "播客", done: finishLayout).frame(width: 324)
+                                ReadingPanel(textWidth: textWidth, brief: article.id == "brief", podcast: workspace.local != nil && article.kind == "播客", done: finishLayout).frame(width: 324)
                             } else if let inspector = workspace.route.inspector {
                                 Divider()
                                 inspectorPanel(inspector, article: article).frame(width: width >= 960 ? 284 : 240)
@@ -341,51 +341,10 @@ struct WorkspaceView: View {
                         }.secondaryPicker().pickerStyle(.menu).labelsHidden().menuIndicator(.visible).fixedSize()
                     }.buttonStyle(.automatic).layoutPriority(1).help("切换中文、英文或中英对照")
                 }
-                if !workspace.isLocal && article.id != "brief" && !workspace.focus && !prefs.layout.split && workspace.route.inspector == nil {
-                    Button("相关阅读", systemImage: "rectangle.split.3x1") { prefs.layout.related.toggle() }
-                        .labelStyle(.iconOnly).foregroundStyle(prefs.layout.related ? prefs.signal : Theme.muted)
-                        .frame(width: 36, height: 36).help("相关阅读")
-                }
                 if let library = workspace.local, article.kind != "简报", !workspace.focus {
                     ReaderRelationButton(workspace: workspace, library: library, articleID: article.id, index: relationIndex)
                 }
-                toolbarButton(workspace.focus ? "退出专注" : "专注", symbol: "viewfinder") {
-                    workspace.route.inspector = nil
-                    editingLayout = false
-                    workspace.focus.toggle()
-                }
-                toolbarButton(workspace.stars.contains(article.id) ? "取消星标" : "加星标",
-                              symbol: workspace.stars.contains(article.id) ? "star.fill" : "star") {
-                    workspace.toggleFlag(article,star:true)
-                }
-                if workspace.canShare(article) {
-                    toolbarButton("分享…", symbol: "square.and.arrow.up") { workspace.share(article) }
-                        .publicSceneIdentifier("reader.share", label: "分享")
-                }
-                if workspace.isLocal && article.kind == "播客" {
-                    toolbarButton("节目资料", symbol: "info.circle") {
-                        workspace.episodeInfoRequest = UUID()
-                    }
-                    .accessibilityIdentifier("reader.episode.info")
-                }
-                if workspace.isLocal {
-                    if !episodeMenu.actions(for: article, in: workspace).isEmpty {
-                        Menu {
-                            episodeMenu.buttons(for: article, in: workspace)
-                        } label: {
-                            ToolbarIcon(symbol: "ellipsis")
-                                .frame(width: 36, height: 36)
-                                .contentShape(Rectangle())
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .tint(nil)
-                        .accessibilityLabel("更多")
-                        .accessibilityIdentifier("reader.episode.more")
-                        .help("更多")
-                    }
-                }
+                if workspace.isLocal { MaterialButton(workspace:workspace,article:article) }
                 Button {
                     if editingLayout { finishLayout() }
                     else {
@@ -400,11 +359,11 @@ struct WorkspaceView: View {
                 }
                 .accessibilityLabel("阅读版式")
                 .help("阅读版式")
-                toolbarButton("我的笔记", symbol: "note.text") { workspace.toggleInspector(.notes) }
-                if workspace.isLocal { MaterialButton(workspace:workspace,article:article) }
-                if workspace.isLocal {
-                    Button("编辑") { workspace.tools("编辑") }
+                toolbarButton(workspace.stars.contains(article.id) ? "取消星标" : "加星标",
+                              symbol: workspace.stars.contains(article.id) ? "star.fill" : "star") {
+                    workspace.toggleFlag(article,star:true)
                 }
+                readerMenu(article)
                 Button(action: openAssistant) {
                     HStack(spacing: 8) {
                         SparkMark().fill(prefs.signal).frame(width: 18, height: 18).accessibilityHidden(true)
@@ -418,10 +377,14 @@ struct WorkspaceView: View {
                 .foregroundStyle(prefs.accent)
                 .help("打开\(displayName)（⌘J）")
                 if workspace.isLocal {
-                    let saved = workspace.later.contains(article.id)
-                    toolbarButton(saved ? "移出稍后再读" : "稍后再读", symbol: saved ? "bookmark.fill" : "bookmark") {
-                        workspace.toggleFlag(article,star:false)
+                    toolbarButton("目录和笔记", symbol: "sidebar.right") {
+                        let covered = workspace.focus || workspace.route.inspector != nil
+                        if covered { workspace.showColumn(true, prefs) }
+                        workspace.columnRequest = .init(open: covered)
                     }
+                    .publicSceneIdentifier("reader.column", label: "目录和笔记")
+                } else {
+                    toolbarButton("我的笔记", symbol: "note.text") { workspace.toggleInspector(.notes) }
                 }
             } else {
                 if workspace.category && workspace.route.space == .library && workspace.route.project == nil {
@@ -478,6 +441,49 @@ struct WorkspaceView: View {
                 Button("搜索", action: { showSearch = true }).keyboardShortcut("k").hidden()
             }
         }
+    }
+
+    private func readerMenu(_ article: Article) -> some View {
+        Menu {
+            if workspace.isLocal {
+                Button(workspace.later.contains(article.id) ? "移出稍后再读" : "稍后再读",
+                       systemImage: workspace.later.contains(article.id) ? "bookmark.fill" : "bookmark") {
+                    workspace.toggleFlag(article, star: false)
+                }
+                Button("编辑", systemImage: "square.and.pencil") { workspace.tools("编辑") }
+            }
+            if workspace.canShare(article) {
+                Button("分享…", systemImage: "square.and.arrow.up") { workspace.share(article) }
+            }
+            if let address = article.meta.episodeURL, LocalTasks.valid(address) {
+                Button("原网页", systemImage: "safari") { openURL(address) }
+                    .disabled(!ReaderPreferences.allowsBrowser)
+            }
+            Button(workspace.focus ? "退出专注" : "专注阅读", systemImage: "viewfinder") {
+                workspace.route.inspector = nil
+                editingLayout = false
+                workspace.focus.toggle()
+            }
+            if article.kind == "播客" || !episodeMenu.actions(for: article, in: workspace).isEmpty, workspace.isLocal {
+                Divider()
+                if article.kind == "播客" {
+                    Button("节目资料", systemImage: "info.circle") { workspace.episodeInfoRequest = UUID() }
+                }
+                episodeMenu.buttons(for: article, in: workspace)
+            }
+        } label: {
+            ToolbarIcon(symbol: "ellipsis")
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
+        }
+        // A borderless menu shrinks to its icon and ignores the frame above.
+        .menuStyle(.button).buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .tint(nil)
+        .accessibilityLabel("更多")
+        .publicSceneIdentifier("reader.more", label: "更多")
+        .help("更多")
     }
 
     private func toolbarButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {

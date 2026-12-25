@@ -32,7 +32,7 @@ function applyMark(mark,part) {
   notes.push(note)
   ranges.forEach(({node,a,b},i)=>{
     const highlight=make('mark',node.data.slice(a,b))
-    if(!i) highlight.id=id
+    if(!i) { highlight.id=id; highlight.dataset.mine='1' }
     const middle=node.splitText(a)
     middle.splitText(b-a)
     middle.replaceWith(highlight)
@@ -73,7 +73,7 @@ async function saveMark(mark,part) {
     } else applyMark(mark,part)
     closeTools()
     getSelection().removeAllRanges()
-    episode?.rail.refreshNotes()
+    column?.refreshNotes()
     await bridge({type:'notes',notes})
   } catch {
     tools.append(make('div','保存失败，请检查选区长度或本机存储空间。','message'))
