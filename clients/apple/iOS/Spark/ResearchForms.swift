@@ -371,7 +371,7 @@ struct GatherForm: View {
         let all = file?.contents.map { contents in contents.judgements.filter(contents.isActive) } ?? [], chosen = all.first { $0.id == thesis } ?? all.first
         ResearchForm(title: "加入研究", action: source != nil && chosen != nil ? "加入" : nil, isTyped: false) {
             guard let source, let file, let chosen else { return "请先选择判断。" }
-            return await file.addEvidence(excerpt, from: source, for: chosen.id, relation: relation)
+            return await file.addEvidence(excerpt, from: source, for: chosen.id, relation: relation, isTold: file.contents?.isShared == true)
         } done: { done() } fields: {
             Section { Text(simplified: excerpt.words).lineLimit(8).padding(.horizontal, 4).background(Color.tone(.mark)) }
             if source == nil {

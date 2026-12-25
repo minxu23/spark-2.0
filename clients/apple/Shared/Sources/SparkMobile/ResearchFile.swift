@@ -212,11 +212,11 @@ public struct ResearchContents: Sendable {
         }
     }
 
-    func close(isGone: Bool = false) {
+    func close(isGone: Bool = false, problem reason: String? = nil) {
         round += 1
         (seen, view, texts, fetches, lost) = (0, nil, [], [:], [:])
         (contents, loading, self.isGone) = (nil, false, isGone)
-        problem = isGone ? "这个项目不可用，它可能已归档，或你已不再参与。" : nil
+        problem = isGone ? "这个项目不可用，它可能已归档，或你已不再参与。" : reason
     }
 
     /// The text of a material as it was put into the project.
@@ -385,22 +385,25 @@ public struct ResearchContents: Sendable {
     }
 
     /// Quotes a passage of an own article for or against a judgement. The service copies the article into the project itself,
-    /// so all who take part can read it from then on.
-    public func addEvidence(_ excerpt: ResearchExcerpt, from source: ShelfItem.Key, for thesis: String, relation: String) async -> String? {
-        await Task { await gather(excerpt, source, thesis, relation) }.value
+    /// so all who take part can read it from then on. `isTold` says that the person knows of them.
+    public func addEvidence(_ excerpt: ResearchExcerpt, from source: ShelfItem.Key, for thesis: String, relation: String, isTold: Bool) async -> String? {
+        await Task { await gather(excerpt, source, thesis, relation, isTold) }.value
     }
 
-    private func gather(_ excerpt: ResearchExcerpt, _ source: ShelfItem.Key, _ thesis: String, _ relation: String) async -> String? {
+    private func gather(_ excerpt: ResearchExcerpt, _ source: ShelfItem.Key, _ thesis: String, _ relation: String, _ isTold: Bool) async -> String? {
         let what = ["evidence", source.name, excerpt.id.uuidString, thesis, relation]
-        if let sending = lost[what.joined(separator: "\0")] {
-            return await write(what[0], what[1], what[2], what[3], what[4], material: sending.material, changes: sending.changes)
-        }
         // Without the latest state the same article would be put in again.
         await load()
         guard let connection = research?.live else { return Research.gone }
         guard let contents, problem == nil else { return problem ?? Research.gone }
         guard contents.project.isOpen else { return "你在这个项目里只能查看。" }
+        // Somebody joined while the form was open. Then it says so now, and the person decides again.
+        guard isTold || !contents.isShared else { return "项目刚有其他参与人加入，他们可以阅读这篇文章的全文。请确认后再加入。" }
         guard contents.record("thesis", thesis) != nil else { return "这条判断已被删除，请重新选择。" }
+        // It may be there already, so it goes out as it was. Who takes part was checked above, because it may also not be there.
+        if let sending = lost[what.joined(separator: "\0")] {
+            return await write(what[0], what[1], what[2], what[3], what[4], material: sending.material, changes: sending.changes)
+        }
         let document: ReaderDocument
         do { document = try await connection.client.reader(kind: source.kind, id: source.id) } catch {
             await connection.session?.check(error, from: connection)

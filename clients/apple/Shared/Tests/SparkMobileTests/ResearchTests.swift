@@ -49,8 +49,8 @@ private func thesis(_ seq: Int, _ rev: Int, _ status: String = "pending", owner:
     record("thesis", "t", seq, rev: rev, ["statement": "判断", "status": status, "owner": owner, "nextReview": "2026-01-02", "signal": "s", "conditions": ["c"]])
 }
 
-private func answer(_ records: [[String: Any]], view: String = "", next: Int? = nil, reset: Bool? = nil, materials: [[String: Any]] = [], project: [String: Any] = Projects.project("p")) -> FakeService.Reply {
-    var value: [String: Any] = ["project": project, "records": records, "next": next as Any? ?? NSNull(), "view": view, "members": [["member": "owner", "name": "我", "active": true]],
+private func answer(_ records: [[String: Any]], view: String = "", next: Int? = nil, reset: Bool? = nil, materials: [[String: Any]] = [], others: [String] = [], project: [String: Any] = Projects.project("p")) -> FakeService.Reply {
+    var value: [String: Any] = ["project": project, "records": records, "next": next as Any? ?? NSNull(), "view": view, "members": [["member": "owner", "name": "我", "active": true]] + others.map { ["member": $0, "name": $0, "active": true] },
                                 "materials": materials, "today": "2026-02-01", "due": [], "locked": ["o"]]
     if let reset { value["reset"] = reset }
     return .value(value)
@@ -335,7 +335,7 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
         let (file, research, page) = try await connected()
         let source = try #require(research.source(of: page)), chosen = try excerpt(page, 0...0, 2..<3)
         projects.get { _ in answer([thesis(5, 1)]) }
-        #expect(await file.addEvidence(chosen, from: source, for: "t", relation: "supports") == nil)
+        #expect(await file.addEvidence(chosen, from: source, for: "t", relation: "supports", isTold: false) == nil)
         let first = try #require(projects.asked("investment_write").last), material = try #require(first["material"] as? [String: Any])
         #expect(Set(material.keys) == ["id", "source"] && (material["source"] as? [String: Any])?["rev"] as? Int == 3)
         let changes = try #require(first["changes"] as? [[String: Any]])
@@ -344,16 +344,35 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
         let known = ["id": "m", "digest": InvestmentText(body: Self.body).digest, "title": "文章", "readable": true] as [String: Any]
         let data = try #require(changes[0]["data"] as? [String: Any]).merging(["material": "m"]) { $1 }
         projects.get { _ in answer([thesis(5, 1), record("evidence", "x", 6, data), record("link", "l", 7, ["evidence": "x", "target": ["type": "thesis", "id": "t"], "relation": "supports"])], materials: [known]) }
-        #expect(await file.addEvidence(chosen, from: source, for: "t", relation: "supports") == "这一处已经加入过。")
-        #expect(await file.addEvidence(chosen, from: source, for: "t", relation: "opposes")?.contains("支持") == true)
-        #expect(await file.addEvidence(try excerpt(page, 1...1), from: source, for: "t", relation: "opposes") == nil)
+        #expect(await file.addEvidence(chosen, from: source, for: "t", relation: "supports", isTold: false) == "这一处已经加入过。")
+        #expect(await file.addEvidence(chosen, from: source, for: "t", relation: "opposes", isTold: false)?.contains("支持") == true)
+        #expect(await file.addEvidence(try excerpt(page, 1...1), from: source, for: "t", relation: "opposes", isTold: false) == nil)
         let second = try #require(projects.asked("investment_write").last)
         #expect(second["material"] == nil && ((second["changes"] as? [[String: Any]])?.first?["data"] as? [String: Any])?["material"] as? String == "m")
         #expect(projects.asked("investment_write").count == 2)
         // A judgement that is gone, and a project that is only for reading.
-        #expect(await file.addEvidence(chosen, from: source, for: "none", relation: "supports")?.contains("判断") == true)
+        #expect(await file.addEvidence(chosen, from: source, for: "none", relation: "supports", isTold: false)?.contains("判断") == true)
         projects.get { _ in answer([], project: Projects.project("p", access: "read")) }
-        #expect(await file.addEvidence(chosen, from: source, for: "t", relation: "context")?.contains("只能查看") == true)
+        #expect(await file.addEvidence(chosen, from: source, for: "t", relation: "context", isTold: false)?.contains("只能查看") == true)
+    }
+
+    /// Whoever takes part can read the whole article, so nobody may learn of them only afterwards.
+    @Test func whoJoinedMeanwhileIsNamedFirst() async throws {
+        let (file, research, page) = try await connected(), source = try #require(research.source(of: page)), chosen = try excerpt(page, 0...0)
+        projects.get { _ in answer([thesis(5, 1)], others: ["b"]) }
+        #expect(await file.addEvidence(chosen, from: source, for: "t", relation: "supports", isTold: false)?.contains("参与人") == true)
+        #expect(projects.asked("investment_write").isEmpty && file.contents?.isShared == true)
+        #expect(await file.addEvidence(chosen, from: source, for: "t", relation: "supports", isTold: true) == nil)
+    }
+
+    /// Otherwise an open page would wait for ever.
+    @Test func anOpenProjectSaysWhyItIsEmpty() async throws {
+        let (_, research, file) = try await file()
+        projects.get { _ in answer([thesis(5, 1)]) }
+        await file.load()
+        await service.set { $0.answering = { _, _ in .refusal(403, "read_only") } }
+        await research.load()
+        #expect(file.contents == nil && file.problem != nil && research.projects == nil && research.problem != nil)
     }
 
     @Test func onlyOwnArticlesCanGoIn() async throws {

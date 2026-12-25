@@ -56,7 +56,7 @@ import SparkCore
             loading = false
         } catch {
             guard mine == round, live != nil else { return }
-            if (error as? ReadingProblem)?.hidesContent == true { clear() }
+            if (error as? ReadingProblem)?.hidesContent == true { clear(Self.message(error)) }
             (loading, problem) = (false, Self.message(error))
             await connection.session?.check(error, from: connection)
         }
@@ -99,9 +99,9 @@ import SparkCore
     }
 
     /// The pages still hold the files, so these stay and are empty.
-    func clear() {
+    func clear(_ reason: String? = nil) {
         round += 1
-        for file in files.values { file.close() }
+        for file in files.values { file.close(problem: reason) }
         (projects, reviews, loading, problem) = (nil, [], false, nil)
         lost = [:]
     }

@@ -71,7 +71,20 @@ struct ResearchPage: View {
     }
 }
 
+/// Reads a project when its page comes, and again when Spark does: rights and days may have changed meanwhile.
+private struct FileReading: ViewModifier {
+    let file: ResearchFile
+    @Environment(\.scenePhase) private var phase
+
+    func body(content: Content) -> some View {
+        content.refreshable { await file.load() }
+            .task { await file.load() }
+            .onChange(of: phase) { if phase == .active { Task { await file.load() } } }
+    }
+}
+
 private extension View {
+    func reads(_ file: ResearchFile) -> some View { modifier(FileReading(file: file)) }
     func researchPage(_ title: String) -> some View { pageList().centred().solidTop().smallTitle(title).subPage() }
 }
 
@@ -266,8 +279,7 @@ private struct ProjectPage: View {
             }
         }
         .subPage()
-        .refreshable { await file.load() }
-        .task { await file.load() }
+        .reads(file)
         .opens($sheet, of: file)
         .navigationDestination(item: $judgement) { JudgementPage(file: file, id: $0) }
     }
@@ -360,8 +372,7 @@ private struct JudgementPage: View {
             }
         }
         .researchPage("判断")
-        .refreshable { await file.load() }
-        .task { await file.load() }
+        .reads(file)
         .opens($sheet, of: file)
     }
 
