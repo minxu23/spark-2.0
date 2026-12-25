@@ -120,6 +120,10 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val writer: String? = null,
         /** What was said lies beside the article. */
         val hasWords: Boolean = false,
+        /** The person changed the text of something that a subscription brought. */
+        val isEdited: Boolean = false,
+        /** The account of a service that it came from. It does not go on to another one. */
+        val origin: String? = null,
     ) {
         @Serializable
         data class Attached(val name: String, val digest: String, val size: Int)
@@ -137,6 +141,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     private val lock = Mutex()
     private var entries = mutableMapOf<String, Entry>()
     private var loaded = false
+    /** Told after every change of an article, on any thread. */
+    @Volatile internal var changed: (() -> Unit)? = null
     /** The lists as they were sorted last, until something changes. */
     private val ordered = mutableMapOf<ShelfOrder, List<Entry>>()
     /** Entries that a newer Spark wrote or that are broken. They stay as they are. */
@@ -202,6 +208,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         writing { File(folder(entry.id), "entry.json").replace(json.encodeToString(entry).toByteArray()) }
         entries[entry.id] = entry
         ordered.clear()
+        changed?.invoke()
         return entry
     }
 
@@ -221,6 +228,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         }
         entries[entry.id] = entry
         ordered.clear()
+        changed?.invoke()
         return entry
     }
 
@@ -291,7 +299,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             try { File(File(folder(id), "files"), file.digest).contents() } catch (_: IOException) { null } ?: throw Problem(Problem.Kind.MISSING)
         }
         create(old.copy(id = UUID.randomUUID().toString(), title = title.trim().firstPoints(TITLE_LIMIT), rev = 1, created = clock(), updated = clock(), summary = excerpt(body),
-                        archived = false, page = null, collected = null, hasGiven = false), body, files,
+                        archived = false, page = null, collected = null, hasGiven = false, isEdited = true), body, files,
                // The summary is known by these words, and the copy speaks of the same episode.
                (listOf(WORDS) + MADE).mapNotNull { name -> try { File(folder(id), name).contents() } catch (_: IOException) { null }?.let { name to it } }.toMap()).id
     }
@@ -447,7 +455,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             // The same again, after the app was ended before it heard of the first time.
             entry.title == clean && text(entry) == body -> entry.rev
             entry.rev != base -> throw Problem(Problem.Kind.CHANGED)
-            else -> replace(entry, clean, body).rev
+            else -> replace(entry, clean, body) { it.copy(isEdited = true) }.rev
         }
     }
 
@@ -479,12 +487,88 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         draft(id).delete()
         entries.remove(id)
         ordered.clear()
+        changed?.invoke()
         true
     }
 
     class Size(val count: Int, val bytes: Long, /** Articles that are here and cannot be read. */ val damaged: Int)
 
     suspend fun size(): Size = work { Size(entries.values.count { !it.archived }, documents.walkBottomUp().filter { it.isFile }.sumOf { it.length() }, damaged) }
+
+    // The other side of a synchronization
+
+    /** One article as the service has it. */
+    internal class Brought(val title: String, val body: String, val category: String, val source: String, val updated: Long?, val files: List<NamedFile>, val origin: String) {
+        val link = LocalLibrary.link(body)
+    }
+
+    internal class Whole(val title: String, val body: String, val files: List<NamedFile>, val digest: String, val fileDigest: String)
+
+    internal suspend fun all(): List<Entry> = work { entries.values.sortedWith(compareBy({ it.created }, { it.id })) }
+
+    internal suspend fun linked(link: String, known: Set<String>, origin: String): String? = work {
+        entries.values.filter { it.link == link && !it.archived && it.id !in known && (it.origin == null || it.origin == origin) }.minOfOrNull { it.id }
+    }
+
+    /** The title of an article that the person deleted for good. */
+    internal suspend fun deleted(id: String): String? = work {
+        if (id in entries) null else try { grave(id).contents()?.let { String(it) } } catch (_: IOException) { throw Problem(Problem.Kind.CLOSED) }
+    }
+
+    /** It lies here, but this Spark cannot read it. */
+    internal suspend fun isBroken(id: String): Boolean = work { id !in entries && isName(id) && folder(id).exists() }
+
+    internal suspend fun whole(id: String): Whole? = work { entries[id]?.let(::whole) }
+
+    private fun whole(entry: Entry): Whole {
+        val body = text(entry)
+        val files = entry.files.map { file ->
+            NamedFile(file.name, try { File(File(folder(entry.id), "files"), file.digest).contents() } catch (_: IOException) { throw Problem(Problem.Kind.CLOSED) } ?: throw Problem(Problem.Kind.MISSING))
+        }
+        return Whole(entry.title, body, files, digest(entry.title, body), fileDigest(entry.files.map { it.name to it.digest }))
+    }
+
+    /**
+     * Takes in the text of the service. Null when the article here is no longer the one it was compared with.
+     * With [copy], the present text stays beside it under that title.
+     */
+    internal suspend fun bring(new: Brought, id: String, over: Int?, copy: String? = null, wasArchived: Boolean? = null): Int? = work {
+        val old = entries[id]
+        // It may also have gone into the trash meanwhile.
+        if (old?.rev != over || wasArchived != null && old?.archived != wasArchived) return@work null
+        if (copy != null && old != null) keepCopy(old, copy)
+        val category = new.category.takeIf { it in CATEGORIES }.orEmpty()
+        val time = new.updated ?: clock()
+        if (old == null) return@work create(Entry(id = id, title = new.title, rev = 1, created = clock(), updated = time, category = category, source = new.source, summary = excerpt(new.body),
+                                                  files = new.files.map(::attached), link = new.link, origin = new.origin), new.body, new.files.map { it.data }).rev
+        val files = add(new.files, id)
+        val entry = replace(old, new.title, new.body) {
+            // From now on it is a text of that account.
+            it.copy(files = files, archived = false, page = null, hasGiven = false, updated = time, category = if (new.category.isEmpty()) it.category else category, source = new.source.ifEmpty { it.source },
+                    link = it.link ?: new.link, origin = new.origin)
+        }
+        val left = files.map { it.digest }.toSet()
+        old.files.filter { it.digest !in left }.forEach { File(File(folder(id), "files"), it.digest).delete() }
+        entry.rev
+    }
+
+    /** Keeps the text of this phone beside the one that takes its place. The name comes from the text, so the same one is kept once. */
+    private fun keepCopy(old: Entry, title: String) {
+        val whole = whole(old)
+        val name = "copy-" + fingerprint(listOf(old.id, whole.digest, whole.fileDigest).joinToString("\n").toByteArray()).take(40)
+        entries[name]?.let { if (!it.archived && it.files == old.files && text(it) == whole.body) return }
+        // Without the link, or it would count as the same page.
+        create(Entry(id = if (folder(name).exists()) UUID.randomUUID().toString() else name, title = title, rev = 1, created = clock(), updated = clock(), category = old.category, source = old.source,
+                     summary = old.summary, files = old.files, isEdited = true, origin = old.origin), whole.body, whole.files.map { it.data })
+    }
+
+    /** Follows the service into the trash. What was written here since [digest] stays outside, under the title of [copy]. */
+    internal suspend fun bury(id: String, digest: String, copy: String) = work {
+        val entry = entries[id]?.takeIf { !it.archived } ?: return@work
+        if (digest(entry.title, text(entry)) != digest) keepCopy(entry, copy)
+        save(entry.copy(archived = true))
+        Unit
+    }
 
     // Summaries
 
@@ -800,11 +884,22 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         internal val INFO = Capabilities(1, "local", "team", MEMBER, "owner", true, Capabilities.Lists(1, labels = true, filters = true, lists = true, brief = true))
 
         /** The same name for the same text, also usable as the name of a folder. */
-        private fun name(text: String): String {
+        internal fun name(text: String): String {
             val mark = fingerprint(text.toByteArray())
             return listOf(0..7, 8..11, 12..15, 16..19, 20..31).joinToString("-") { mark.substring(it) }
         }
 
+        internal fun isName(id: String) = NAME.matches(id)
+
+        /** The same for the same attachments in any order. */
+        internal fun fileDigest(files: List<Pair<String, String>>) = fingerprint(files.map { it.first + "\n" + it.second }.sorted().joinToString("\n").toByteArray())
+
+        private val LINK = Regex("""^(?:- )?(?:原网页|原文链接|链接|url|source_url|link)[:：]\s*["'<]?(https?://[^\s"'<>]+)""", RegexOption.IGNORE_CASE)
+
+        /** The page that an article names as its origin. Only its beginning speaks of that. */
+        internal fun link(body: String): String? = body.lineSequence().filter { it.isNotEmpty() }.take(20).firstNotNullOfOrNull { LINK.find(it)?.groupValues?.get(1) }
+
+        /** Two texts with the same digest are the same article. */
         internal fun digest(title: String, body: String) = fingerprint((title + "\n" + body).toByteArray())
 
         private val SKIPPED = listOf("#", "![", "```")

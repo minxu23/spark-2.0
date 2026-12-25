@@ -36,6 +36,8 @@ class FakeService : Transport {
     val shelfPages = mutableMapOf<String, Any>()
     val documents = mutableMapOf<String, Any>()
     val contents = mutableMapOf<String, Any>()
+    /** What this service can do besides reading. */
+    var abilities = mapOf<String, Any>()
     val calls = mutableListOf<Call>()
     val operations get() = calls.map { it.operation }
 
@@ -68,7 +70,7 @@ class FakeService : Transport {
             }
             "pair_leave" -> { revoked += bearer; reply(mapOf("revoked" to true)) }
             "capabilities" -> reply(mapOf("version" to 1, "workspace" to "synthetic", "service" to "team", "member" to "owner",
-                                          "role" to "owner", "paired" to true, "reading" to true))
+                                          "role" to "owner", "paired" to true, "reading" to true) + abilities)
             "shelf" -> shelfPages[text("query") + "|" + text("after")]?.let { reply(it) } ?: refusal("internal", 500)
             "reader" -> if (text("id") in refused) refusal("read_only") else documents[text("id")]?.let { reply(it) } ?: refusal("not_found", 404)
             "read" -> if (text("id") in refused) refusal("read_only") else contents[text("id")]?.let { reply(it) } ?: refusal("not_found", 404)
@@ -79,8 +81,8 @@ class FakeService : Transport {
     companion object {
         val CODE = "c".repeat(43)
 
-        fun link(host: String = "synthetic.local"): String {
-            val content = jsonOf(mapOf("spark" to 1, "service" to "team", "at" to listOf("https://$host:18763"), "cert" to "0f".repeat(32), "code" to CODE))
+        fun link(host: String = "synthetic.local", certificate: String = "0f".repeat(32)): String {
+            val content = jsonOf(mapOf("spark" to 1, "service" to "team", "at" to listOf("https://$host:18763"), "cert" to certificate, "code" to CODE))
             return "spark2://pair?d=" + Base64.getUrlEncoder().withoutPadding().encodeToString(content.toString().toByteArray())
         }
     }

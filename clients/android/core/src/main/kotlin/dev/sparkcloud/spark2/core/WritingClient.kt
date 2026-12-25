@@ -1,0 +1,116 @@
+package dev.sparkcloud.spark2.core
+
+import dev.sparkcloud.spark2.core.ReadingProblem.Kind
+import java.util.Base64
+import java.util.UUID
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.encodeToJsonElement
+
+/** What a phone may change on the service, while the person has syncing on. */
+internal class WritingClient(private val route: ServiceRoute, private val token: String, private val transport: Transport) {
+    private enum class Operation(val key: String) {
+        PUT("put"), ARCHIVE("archive"), RESTORE("restore"), PERSONAL("personal_patch"), READING("reading_save")
+    }
+
+    @Serializable
+    private class Written(val id: String, val rev: Int = 0)
+    @Serializable
+    private class Receipt(val version: Int)
+
+    // Used from the main thread only, like the session that owns it.
+    private var preferred = 0
+
+    /** Moves on to the next address only when nothing was sent. After `LOST` nobody knows whether the service acted. */
+    private suspend inline fun <reified T> call(operation: Operation, fields: Map<String, JsonElement>): T {
+        var problem = ReadingProblem(Kind.UNREACHABLE)
+        for (index in route.addresses.indices.map { (preferred + it) % route.addresses.size }) {
+            try {
+                val reply = transport.send(ReadingClient.message(route, index, operation.key, token, fields, tried = false, once = true))
+                preferred = index
+                return ReadingClient.decode(reply)
+            } catch (failure: ReadingProblem) {
+                when (failure.kind) {
+                    Kind.UNREACHABLE -> Unit
+                    // Another computer has this address now. Nothing was sent to it.
+                    Kind.CERTIFICATE -> problem = failure
+                    else -> throw failure
+                }
+            }
+        }
+        throw problem
+    }
+
+    /** Stores a new private document. The same request with the same content is stored once, however often it is sent. */
+    suspend fun create(id: String, title: String, body: String, category: String, source: String, files: List<NamedFile>) {
+        val written = call<Written>(Operation.PUT, text(id, 0, title, body) + mapOf("category" to JsonPrimitive(category), "source" to JsonPrimitive(source)) +
+            if (files.isEmpty()) emptyMap() else mapOf("attachments" to fields(files)))
+        if (written.id != id || written.rev != 1) throw ReadingProblem(Kind.UNREADABLE)
+    }
+
+    /** Replaces the text of the person's own article and returns the new revision. The service stops sharing it. Attachments stay unless new ones are given. */
+    suspend fun save(id: String, base: Int, title: String, body: String, files: List<NamedFile>?): Int {
+        val written = call<Written>(Operation.PUT, text(id, base, title, body) + if (files == null) emptyMap() else mapOf("attachments" to fields(files)))
+        if (written.id != id || written.rev <= base) throw ReadingProblem(Kind.UNREADABLE)
+        return written.rev
+    }
+
+    private fun text(id: String, base: Int, title: String, body: String) = mapOf(
+        "id" to JsonPrimitive(id), "base" to JsonPrimitive(base), "request" to JsonPrimitive(UUID.randomUUID().toString()), "title" to JsonPrimitive(title), "body" to JsonPrimitive(body))
+
+    private fun fields(files: List<NamedFile>) = JsonArray(files.map {
+        JsonObject(mapOf("name" to JsonPrimitive(it.name), "data" to JsonPrimitive(Base64.getEncoder().encodeToString(it.data)), "sha256" to JsonPrimitive(fingerprint(it.data))))
+    })
+
+    /** Moves the person's own article into the trash or back. Either one ends the sharing. */
+    suspend fun setArchived(archived: Boolean, id: String, rev: Int) {
+        val written = call<Written>(if (archived) Operation.ARCHIVE else Operation.RESTORE, mapOf("id" to JsonPrimitive(id), "rev" to JsonPrimitive(rev)))
+        if (written.id != id) throw ReadingProblem(Kind.UNREADABLE)
+    }
+
+    /** One change of the personal state. It carries its own request, so the same patch can be sent again after a lost reply. */
+    class Patch(
+        val flags: Map<ReadingFlag, Boolean> = emptyMap(), /** Empty takes the remark away. */ val remark: String? = null, val positions: Map<String, Position> = emptyMap(),
+        val marks: Map<String, Mark> = emptyMap(), /** New words for marks whose place stays as it is. */ val notes: Map<String, String> = emptyMap(), val removed: List<String> = emptyList(),
+    ) {
+        class Mark(val section: ReadingSection, val source: MarkPlaces.Source, val note: String)
+
+        private val request = UUID.randomUUID().toString()
+        val isEmpty get() = flags.isEmpty() && remark == null && positions.isEmpty() && marks.isEmpty() && notes.isEmpty() && removed.isEmpty()
+
+        fun payload(item: ShelfItem.Key, rev: Int, version: Int): Map<String, JsonElement> {
+            val set = mutableMapOf<String, JsonElement>()
+            val remove = removed.sorted().map { "marksByID.$it" }.toMutableList()
+            for ((flag, on) in flags) set[flag.key] = JsonPrimitive(on)
+            if (remark != null) { if (remark.isEmpty()) remove += "remark" else set["remark"] = JsonPrimitive(remark) }
+            if (positions.isNotEmpty()) set["positions"] = json.encodeToJsonElement(positions)
+            val all = notes.mapValues { JsonObject(mapOf("note" to JsonPrimitive(it.value))) } + marks.mapValues { (_, mark) ->
+                JsonObject(mapOf("section" to json.encodeToJsonElement(mark.section), "paragraph" to JsonPrimitive(mark.source.paragraph), "start" to JsonPrimitive(mark.source.start),
+                                 "end" to JsonPrimitive(mark.source.end), "quote" to JsonPrimitive(mark.source.quote), "note" to JsonPrimitive(mark.note)))
+            }
+            if (all.isNotEmpty()) set["marksByID"] = JsonObject(all)
+            return mapOf("target" to ReadingClient.target(item), "sourceRev" to JsonPrimitive(rev), "baseVersion" to JsonPrimitive(version), "request" to JsonPrimitive(request)) +
+                (if (set.isEmpty()) emptyMap() else mapOf("set" to JsonObject(set))) + if (remove.isEmpty()) emptyMap() else mapOf("remove" to JsonArray(remove.map(::JsonPrimitive)))
+        }
+    }
+
+    /** Returns the new version of the personal state. */
+    suspend fun patch(patch: Patch, item: ShelfItem.Key, rev: Int, version: Int): Int {
+        val payload = patch.payload(item, rev, version)
+        return try { call<Receipt>(Operation.PERSONAL, payload) } catch (problem: ReadingProblem) {
+            // The service answers the same request with the same receipt.
+            if (problem.isLost) call(Operation.PERSONAL, payload) else throw problem
+        }.version
+    }
+
+    /** Saves the place together with every paragraph note, because the service replaces the whole list. */
+    suspend fun reading(document: ReaderDocument, section: ReadingSection, paragraph: Int): ReaderDocument {
+        val receipt = call<Receipt>(Operation.READING, mapOf(
+            "kind" to JsonPrimitive(document.kind.key), "id" to JsonPrimitive(document.id), "rev" to JsonPrimitive(document.rev), "version" to JsonPrimitive(document.version),
+            "section" to json.encodeToJsonElement(section), "paragraph" to JsonPrimitive(paragraph), "marks" to json.encodeToJsonElement(document.marks)))
+        return document.copy(version = receipt.version, section = section, paragraph = paragraph)
+    }
+}

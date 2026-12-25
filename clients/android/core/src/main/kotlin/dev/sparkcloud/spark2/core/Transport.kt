@@ -51,11 +51,20 @@ class ReadingProblem(val kind: Kind, val status: Int = 0, val reason: String? = 
 
     /** The credential itself no longer works, as opposed to one document or one operation. */
     val endsSession
-        get() = kind == Kind.WRONG_SERVICE || kind == Kind.REFUSED && (status == 401 || status == 403 && reason in ENDING)
+        get() = kind == Kind.WRONG_SERVICE || kind == Kind.REFUSED && status == 403 && reason in ENDING
 
-    private companion object {
+    /** The thirty days of this device are over. Nobody took its access away. */
+    val isExpiry get() = reason == EXPIRED
+    /** The service cannot be reached, or cannot answer now. Asking again later may help. */
+    internal val isPassing get() = kind == Kind.UNREACHABLE || kind == Kind.LOST || kind == Kind.REFUSED && (status == 429 || status >= 500)
+    internal val isLost get() = kind == Kind.LOST
+    internal fun isRefusal(vararg states: Int) = kind == Kind.REFUSED && status in states
+
+    internal companion object {
+        const val EXPIRED = "device_expired"
+        // Spark itself never answers 401 to a credential. Something in between does, and that says nothing about the access.
         // The last two: the account waits for deletion. No device of it may read any more.
-        val ENDING = listOf("access_denied", "pairing_pending", "account_pending", "account_frozen")
+        private val ENDING = listOf("access_denied", EXPIRED, "pairing_pending", "account_pending", "account_frozen")
     }
 }
 

@@ -92,6 +92,7 @@ class ShelfList internal constructor(
         val before = state.value
         val stamp = connection.store.stamp.value
         val change = connection.changes.value
+        val asked = connection.session.now()
         try {
             val page = connection.client.shelf(query, start, after, before.filter, order)
             var rows = page.items
@@ -104,6 +105,7 @@ class ShelfList internal constructor(
                 next = more.next?.takeIf { it != next }
             }
             if (round != this.round || connection.ended) return
+            connection.remember(rows, asked)
             if (after.isEmpty()) {
                 cursors.clear()
                 this.start = start
