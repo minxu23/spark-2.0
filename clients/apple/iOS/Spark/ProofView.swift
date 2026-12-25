@@ -57,7 +57,14 @@ struct ProofView: View {
     /// Pages of these sites like to open their own apps, which would leave Spark.
     private final class Guide: NSObject, WKNavigationDelegate {
         func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-            ["https", "about", "blob", "data"].contains(action.request.url?.scheme?.lowercased() ?? "") ? .allow : .cancel
+            guard let url = action.request.url else { return .cancel }
+            if url.scheme?.lowercased() == "http", action.targetFrame?.isMainFrame == true, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+                // The short addresses still lead to one without encryption.
+                parts.scheme = "https"
+                if let safe = parts.url { view.load(URLRequest(url: safe)) }
+                return .cancel
+            }
+            return ["https", "about", "blob", "data"].contains(url.scheme?.lowercased() ?? "") ? .allow : .cancel
         }
     }
 

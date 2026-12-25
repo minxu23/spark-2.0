@@ -135,6 +135,33 @@ import WebKit
         #expect(words.text.contains("## References") && !Paper.beforeReferences(words.text).contains("Somebody") && Paper.beforeReferences(words.text).contains("about figs"))
     }
 
+    @Test func onlyTheNumbersOfPagesAreTakenOffTheirEdges() {
+        let pages = (0..<4).map { page in ["\(page + 11) A Study of Tests", "Region \(page) 120", "Region \(page) 340", "Total \(page * page * 17 + 3)"].joined(separator: "\n") }
+        let clean = Paper.clean(pages).joined(separator: "\n")
+        #expect(!clean.contains("Study") && clean.contains("Region 3 120") && clean.contains("Total 156"))
+        #expect(!Paper.clean((1...4).map { "words \($0 * 7)\nmore\nand more\nof it\nJournal - Page \($0)" }).joined().contains("Journal"))
+    }
+
+    @Test func aPDFThatTakesTooLongDoesNotHoldUpTheOthers() async throws {
+        let data = Self.pdf((0..<400).map { page in (0..<40).map { "Line \($0) of page \(page). " + Self.long } })
+        do { _ = try await Paper.words(of: data, within: .milliseconds(1)); Issue.record("read") } catch { #expect(error.localizedDescription == Paper.tooSlow) }
+    }
+
+    /// Spark would fetch a picture that the text names.
+    @Test func wordsNameNoPictures() async throws {
+        let trap = "Look ![](https://tracker.example/open.png) <!-- here"
+        #expect(try await Paper.words(of: Self.pdf([[trap, Self.long]])).text.contains("! [](https://tracker.example/open.png) < !-- here"))
+        let post = try await XPost.read("20", load: answer(["tweet": ["text": trap]]))
+        #expect(post.text == "Look ! [](https://tracker.example/open.png) < !-- here")
+        let page = try RedNote.page(["", "题", trap, ""], at: note)
+        #expect(!page.text.contains("![]"))
+    }
+
+    @Test func theNoteOfTheAddressIsTaken() throws {
+        let script = #"window.__INITIAL_STATE__={"note":{"noteDetailMap":{"aaaaaaaaaaaaaaaaaaaaaaaa":{"note":{"title":"别的","desc":"别的"}},"6b032d72000000001803883f":{"note":{"title":"这一篇","desc":"正文"}}}}}"#
+        for _ in 0..<5 { #expect(try RedNote.page([script, "", "", ""], at: note).title == "这一篇") }
+    }
+
     @Test func aPDFWithoutWordsOrOneThatIsDamagedSaysWhy() async throws {
         for (data, reason) in [(Self.pdf([[""], [""]]), Paper.scanned), (Data("%PDF-1.4 broken".utf8), Paper.locked), (Data("<html>".utf8), Paper.locked)] {
             do { _ = try await Paper.words(of: data); Issue.record("read \(reason)") } catch { #expect(error.localizedDescription == reason) }
@@ -173,6 +200,9 @@ import WebKit
         #expect(second.text.contains("the end of the page") && second.files.count == 1)
         let bare = web([api: atom]), third = try #require(try await Paper.read(url, load: bare, large: bare) { _ in "" })
         #expect(third.text.contains("只存了 arXiv 上的摘要") && third.text.hasSuffix("Short.") && third.files.isEmpty)
+        // It may be there in an hour, so the summary does not take its place for good.
+        let busy: Subscriptions.Load = { request in if request.url!.absoluteString == api { .init(atom, request.url!) } else { throw FeedSource.Refused(status: 503) } }
+        await #expect(throws: Paper.Refused.self) { try await Paper.read(url, load: busy, large: busy) { _ in "" } }
         let offline: Subscriptions.Load = { _ in throw URLError(.notConnectedToInternet) }
         await #expect(throws: URLError.self) { try await Paper.read(url, load: offline, large: offline) { _ in throw URLError(.notConnectedToInternet) } }
     }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PDFKit
 
 /// Papers: what arXiv says about one, and the words of a PDF. The rules are those of Spark 1.0 (`Paper.swift`).
@@ -12,9 +13,14 @@ enum Paper {
     /// So much of a paper goes to a model.
     static let most = 400_000
 
+    static let beginning = "bytes=0-1023"
+    /// The system cannot be stopped inside of a page. A page can be made so that it takes hours.
+    static let longest = Duration.seconds(120)
+
     static let scanned = "这份 PDF 是扫描版，取不出文字。"
     static let locked = "这个 PDF 打不开，可能已损坏或设了密码。"
     static let tooLarge = "PDF 超过 50 MB，没有读取。"
+    static let tooSlow = "这份 PDF 太复杂，两分钟内没有读完。"
     static let tooLong = "PDF 超过 1000 页，没有读取。"
 
     // MARK: Addresses
@@ -121,7 +127,7 @@ enum Paper {
     static func hidden(at url: URL, load: Subscriptions.Load, large: Subscriptions.Load) async throws -> Clipper.Page? {
         var request = URLRequest(url: url, timeoutInterval: 30)
         request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
-        request.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+        request.setValue(beginning, forHTTPHeaderField: "Range")
         guard let start = try? await load(request).data, isPDF(start) else { return nil }
         return try await page(of: file(url, large), at: url, load: load)
     }
@@ -132,10 +138,17 @@ enum Paper {
         return meta.facts
     }
 
+    struct Refused: LocalizedError {
+        let status: Int
+        /// It may be there later.
+        var isPassing: Bool { status == 408 || status == 429 || status >= 500 }
+        var errorDescription: String? { isPassing ? "网站暂时没有给出 PDF（\(status)），过一会儿再试。" : "PDF 没有打开（\(status)）。" }
+    }
+
     private static func file(_ url: URL, _ large: Subscriptions.Load) async throws -> Data {
         var request = URLRequest(url: url, timeoutInterval: 90)
         request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
-        do { return try await large(request).data } catch let refused as FeedSource.Refused { throw SitePages.Failure("PDF 没有打开（\(refused.status)）。") } catch let error as URLError where error.code == .dataLengthExceedsMaximum { throw SitePages.Failure(tooLarge) }
+        do { return try await large(request).data } catch let refused as FeedSource.Refused { throw Refused(status: refused.status) } catch let error as URLError where error.code == .dataLengthExceedsMaximum { throw SitePages.Failure(tooLarge) }
     }
 
     /// Nil when neither the interface nor the page of the paper answers.
@@ -174,7 +187,7 @@ enum Paper {
         var note = ""
         if text.isEmpty {
             // Without a network it is read later. The abstract is only better than nothing.
-            if let problem, problem is CancellationError || problem is URLError { throw problem }
+            if let problem, problem is CancellationError || problem is URLError || (problem as? Refused)?.isPassing == true { throw problem }
             guard let summary = meta?.summary, !summary.isEmpty else { throw problem ?? SitePages.Failure("没有取到这篇论文的正文。") }
             (text, note) = (summary, "正文没有取到，只存了 arXiv 上的摘要。")
         }
@@ -193,8 +206,28 @@ enum Paper {
 
     struct Words: Sendable { let title, text: String; let stamp: String? }
 
-    /// Away from the screen, because a long one takes a while.
-    @concurrent static func words(of data: Data) async throws -> Words {
+    /// Away from the screen, because a long one takes a while. What takes too long goes on alone, and the others need not wait for it.
+    static func words(of data: Data, within time: Duration = longest) async throws -> Words {
+        let work = Task.detached { try read(data) }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (waiting: CheckedContinuation<Words, any Error>) in
+                let first = OSAllocatedUnfairLock(initialState: true)
+                func give(_ result: Result<Words, any Error>) { if first.withLock({ let was = $0; $0 = false; return was }) { waiting.resume(with: result) } }
+                let clock = Task.detached {
+                    try await Task.sleep(for: time)
+                    work.cancel()
+                    give(.failure(SitePages.Failure(tooSlow)))
+                }
+                Task.detached {
+                    let result = await work.result
+                    clock.cancel()
+                    give(result)
+                }
+            }
+        } onCancel: { work.cancel() }
+    }
+
+    private static func read(_ data: Data) throws -> Words {
         guard data.count <= maxBytes else { throw SitePages.Failure(tooLarge) }
         guard isPDF(data), let document = PDFDocument(data: data), !document.isLocked, document.pageCount > 0 else { throw SitePages.Failure(locked) }
         guard document.pageCount <= maxPages else { throw SitePages.Failure(tooLong) }
@@ -207,7 +240,7 @@ enum Paper {
             pages.append(text)
         }
         guard pages.reduce(0, { $0 + $1.unicodeScalars.count { !$0.properties.isWhitespace } }) >= 20 * pages.count else { throw SitePages.Failure(scanned) }
-        return Words(title: squash(document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String ?? ""), text: paragraphs(clean(pages)), stamp: stamp(pages[0]))
+        return Words(title: squash(document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String ?? ""), text: SitePages.words(paragraphs(clean(pages))), stamp: stamp(pages[0]))
     }
 
     static func title(file: String) -> String {
@@ -236,16 +269,27 @@ enum Paper {
             let full = lines.indices.filter { !lines[$0].isEmpty }
             return Set(full.prefix(2) + full.suffix(2))
         }
-        func key(_ line: String) -> String { squash(line).lowercased().replacing(/[0-9]+/, with: "0") }
+        // The number of a page may stand at either end of such a line. It moves on with the pages, as the numbers of a table do not.
+        func key(_ line: String, _ page: Int) -> String {
+            let line = squash(line).lowercased()
+            if let match = line.wholeMatch(of: /([0-9]{1,4})(\D.*)/), let number = Int(match.1) { return "\(number - page)<" + match.2 }
+            if let match = line.wholeMatch(of: /(.*\D)([0-9]{1,4})/), let number = Int(match.2) { return match.1 + ">\(number - page)" }
+            return line
+        }
         var counts = [String: Int]()
         if pages.count >= 3 {
-            for (lines, edge) in zip(split, edges) { for key in Set(edge.map { lines[$0] }.filter { $0.count <= 120 }.map(key)) { counts[key, default: 0] += 1 } }
+            for (page, (lines, edge)) in zip(split, edges).enumerated() {
+                // The left and the right pages of a book may differ, and some lines stay the same with their number.
+                let here = edge.map { lines[$0] }.filter { $0.count <= 120 }
+                for key in Set(here.flatMap { [key($0, page), squash($0).lowercased()] }) { counts[key, default: 0] += 1 }
+            }
         }
         let enough = max(3, (pages.count + 1) / 2)
-        return zip(split, edges).map { lines, edge in
-            lines.enumerated().flatMap { index, line -> [String] in
+        return zip(split, edges).enumerated().map { page, both in
+            let (lines, edge) = both
+            return lines.enumerated().flatMap { index, line -> [String] in
                 guard !line.isEmpty, line.count <= 120 else { return [line] }
-                if edge.contains(index), counts[key(line), default: 0] >= enough || matches(line.lowercased(), number) { return [] }
+                if edge.contains(index), max(counts[key(line, page), default: 0], counts[squash(line).lowercased(), default: 0]) >= enough || matches(line.lowercased(), number) { return [] }
                 return matches(line.lowercased(), "^" + references + "$") ? ["", "## " + line, ""] : [line]
             }.joined(separator: "\n")
         }

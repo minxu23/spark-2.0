@@ -293,7 +293,8 @@ import SparkCore
         }
         let own = "原网页：", mac = /(?:- 原文链接[：:]\s*<?|\[(?:原文|阅读原文)\]\(<?)(https:\/\/[^\s>)]+)>?\)?\s*/
         let found = (first + lines.prefix(1)).lazy.compactMap { $0.wholeMatch(of: label)?.1 }.first
-            ?? lines.last { $0.hasPrefix(own) }?.dropFirst(own.count)
+            // The first one. Spark writes it above the text, which may hold such a line itself.
+            ?? lines.first { $0.hasPrefix(own) }?.dropFirst(own.count)
             ?? lines.lazy.filter { $0.hasPrefix("- 原文链接") || $0.hasPrefix("[") }.compactMap { $0.wholeMatch(of: mac)?.1 }.first
         return found.flatMap { ArticleBlock.webAddress(String($0)) }
     }
@@ -510,9 +511,26 @@ import SparkCore
         public var ids: [UUID] { parts.map(\.id) }
     }
 
+    /// What `marked` was made of. The notes panel asks for it at every letter that is typed.
+    private struct Marks: Equatable {
+        let highlights: [Highlight]
+        let spots: [UUID: Spot]
+        let moved: Set<UUID>
+        let rev: Int?
+    }
+    @ObservationIgnored private var known: (of: Marks, marked: [Marked])?
+
     /// The highlights in the order of the text, joined where one goes on in the next paragraph.
     public var marked: [Marked] {
-        var groups = [[Highlight]](), passages = [ReadingSection: [Passage]](), places = [ReadingSection: [[Int]: Int]]()
+        let marks = Marks(highlights: record.highlights, spots: spots, moved: moved, rev: document?.rev)
+        if let known, known.of == marks { return known.marked }
+        let new = joined()
+        known = (marks, new)
+        return new
+    }
+
+    private func joined() -> [Marked] {
+        var groups = [[Highlight]](), passages = [ReadingSection: [Passage]](), places = [ReadingSection: [[Int]: Int]](), order = [ReadingSection: [Int: Int]]()
         func goesOn(_ one: Highlight, _ next: Highlight) -> Bool {
             // A note ends what was marked in one go. What waits for an answer of the person stays alone.
             guard one.section == next.section, one.note.isEmpty, ![one, next].contains(where: { moved.contains($0.id) || $0.doubled == true }),
@@ -521,17 +539,29 @@ import SparkCore
             if passages[one.section] == nil {
                 let all = Passage.all(in: blocks)
                 (passages[one.section], places[one.section]) = (all, Dictionary(all.enumerated().map { ($1.path, $0) }) { first, _ in first })
+                order[one.section] = Dictionary(blocks.enumerated().map { ($1.id, $0) }) { first, _ in first }
             }
             guard let all = passages[one.section], let start = places[one.section]?[from.path], let end = places[one.section]?[to.path], start < end,
-                  let low = blocks.firstIndex(where: { $0.id == from.path[0] }), let high = blocks.firstIndex(where: { $0.id == to.path[0] }),
+                  let low = order[one.section]?[from.path[0]], let high = order[one.section]?[to.path[0]],
+                  // A selection ends at a heading and at a table, so nothing goes on from there.
+                  ReadingRow.isText(blocks[low]), ReadingRow.isText(blocks[high]),
                   from.range.upperBound == ArticleText.plain(all[start].source).unicodeScalars.count else { return false }
-            if low == high { return end == start + 1 }
-            // A translation may stand between two paragraphs, and nothing else.
-            return blocks[(low + 1)..<high].allSatisfy { !shows($0.id, in: .original) }
-                && all[(start + 1)..<end].allSatisfy { $0.path[0] != from.path[0] && $0.path[0] != to.path[0] }
+            let between = all[(start + 1)..<end].filter { SparkText.hasVisibleText(ArticleText.plain($0.source)) }
+            if between.contains(where: { $0.path[0] == from.path[0] || $0.path[0] == to.path[0] }) { return false }
+            guard low < high else { return true }
+            // Between two paragraphs may stand their translations, between two translations the originals, and an empty paragraph.
+            let bilingual = bilinguals[one.section], full = Set(between.map { $0.path[0] })
+            let gap = blocks[(low + 1)..<high].filter { !ReadingRow.isText($0) || full.contains($0.id) }
+            return gap.isEmpty || [Bilingual.Language.original, .chinese].contains { language in gap.allSatisfy { bilingual?.shows($0.id, in: language) == false } }
         }
         for highlight in highlightsInOrder {
-            if let last = groups.last?.last, goesOn(last, highlight) { groups[groups.count - 1].append(highlight) } else { groups.append([highlight]) }
+            // An older one may lie inside of the last paragraph, and does not end what goes on past it.
+            let path = groups.last?.last.flatMap { spots[$0.id]?.all.last?.path }
+            var place = groups.count - 1
+            while place >= 0, !goesOn(groups[place][groups[place].count - 1], highlight) {
+                place = spots[groups[place][0].id].map { $0.path == path } == true ? place - 1 : -1
+            }
+            if place >= 0 { groups[place].append(highlight) } else { groups.append([highlight]) }
         }
         return groups.map { parts in
             let words = parts.compactMap { spots[$0.id]?.words ?? $0.quote }

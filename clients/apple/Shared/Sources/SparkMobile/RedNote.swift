@@ -16,7 +16,7 @@ enum RedNote {
     static func page(_ found: [String], at address: URL) throws -> Clipper.Page {
         let path = address.path().lowercased()
         guard !path.hasPrefix("/404"), !path.contains("login"), !path.contains("captcha"), found.count >= 4 else { throw SitePages.Failure(closed) }
-        if let note = state(in: found[0]).flatMap(note) {
+        if let note = state(in: found[0]).flatMap({ note($0, name: path.firstMatch(of: /\/([0-9a-f]{24})(?:\/|$)/).map { String($0.1) }) }) {
             let user = note["user"] as? [String: Any]
             var pictures = (note["imageList"] as? [[String: Any]] ?? []).compactMap(best)
             let isFilm = note["type"] as? String == "video"
@@ -32,7 +32,7 @@ enum RedNote {
     }
 
     private static func page(title: String, text: String, pictures: [String], isFilm: Bool, facts: ArticleFacts) throws -> Clipper.Page {
-        let text = words(text), title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = SitePages.words(words(text)), title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         var known = Set<String>()
         let parts = (text.isEmpty ? [] : [text]) + (isFilm ? ["（视频笔记，视频没有存）"] : []) + pictures.filter { known.insert($0).inserted }.compactMap { SitePages.picture($0) }
         guard !parts.isEmpty else { throw SitePages.Failure(closed) }
@@ -46,11 +46,13 @@ enum RedNote {
             .split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
-    private static func note(_ state: [String: Any]) -> [String: Any]? {
+    private static func note(_ state: [String: Any], name: String?) -> [String: Any]? {
         // The page for phones, and then the one for computers.
         if let note = ((state["noteData"] as? [String: Any])?["data"] as? [String: Any])?["noteData"] as? [String: Any], !note.isEmpty { return note }
         let all = (state["note"] as? [String: Any])?["noteDetailMap"] as? [String: Any] ?? [:]
-        return all.values.lazy.compactMap { ($0 as? [String: Any])?["note"] as? [String: Any] }.first { !$0.isEmpty }
+        // Others may lie beside the one that was asked for.
+        guard let one = name.flatMap({ all[$0] }) ?? (all.count == 1 ? all.values.first : nil), let note = (one as? [String: Any])?["note"] as? [String: Any] else { return nil }
+        return note.isEmpty ? nil : note
     }
 
     private static func best(_ picture: [String: Any]) -> String? {

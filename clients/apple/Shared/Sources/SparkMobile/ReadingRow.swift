@@ -28,8 +28,8 @@ public enum ReadingRow: Sendable, Equatable, Identifiable {
     public static func rows(_ blocks: some Sequence<ArticleBlock>, start: Int?, body: (ArticleBlock) -> [ArticleBlock]? = { _ in nil }) -> [ReadingRow] {
         var rows = [ReadingRow](), run = [Piece](), first: ArticleBlock?, count = 0, size = 0
         func close() {
-            // One alone needs no view for several.
-            if count == 1, let first { rows.append(.block(first)) } else if count > 1 { rows.append(.run(run)) }
+            // One alone needs no view for several, and a very long quote gets a view for each of its paragraphs.
+            if count == 1, let first, run.count == 1 || size > mostBytes || run.count > 2 * mostBlocks { rows.append(.block(first)) } else if count > 0 { rows.append(.run(run)) }
             (run, first, count, size) = ([], nil, 0, 0)
         }
         for block in blocks {
@@ -48,6 +48,9 @@ public enum ReadingRow: Sendable, Equatable, Identifiable {
         close()
         return rows
     }
+
+    /// Whether a selection can go on from this block to the next one.
+    static func isText(_ block: ArticleBlock) -> Bool { pieces(of: block, nil) != nil }
 
     /// Nil for what is no plain text: a heading, a picture, a table, or a quote that holds one.
     private static func pieces(of block: ArticleBlock, _ body: [ArticleBlock]?) -> [Piece]? {

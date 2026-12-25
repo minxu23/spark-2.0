@@ -42,7 +42,7 @@ enum XPost {
     }
 
     private static func lines(_ text: String) -> [String] {
-        text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        SitePages.words(text).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
     /// The paragraphs of a long article on X.
@@ -59,7 +59,7 @@ enum XPost {
         }
         var parts = [String](), number = 0
         for block in blocks {
-            let text = (block["text"] as? String ?? "").split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces), type = block["type"] as? String ?? ""
+            let text = SitePages.words(block["text"] as? String ?? "").split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces), type = block["type"] as? String ?? ""
             number = type == "ordered-list-item" ? number + 1 : 0
             if type == "atomic" {
                 let key = ((block["entityRanges"] as? [[String: Any]])?.first?["key"]).map { "\($0)" }

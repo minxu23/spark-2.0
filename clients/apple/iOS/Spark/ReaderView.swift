@@ -14,8 +14,6 @@ struct ReaderView: View {
     @State private var offset: CGFloat?
     /// The block the page went to last, which begins a row of its own.
     @State private var start: Int?
-    /// Where the texts of a row begin that has several.
-    @State private var tops = [ReadingSection: [Int: [CGFloat]]]()
     @Environment(\.accessibilityVoiceOverEnabled) private var spoken
     @State private var marking = Marking()
     @State private var panel = false
@@ -290,7 +288,6 @@ struct ReaderView: View {
                                     .onDisappear { offset = nil }
                             }
                         }
-                        .modifier(reports(row))
                 }
                 Color.clear.frame(height: 1).id(-2).onAppear { ending = true }.onDisappear { ending = false }.accessibilityHidden(true)
                 // The end of a summary is not the end of the article.
@@ -306,16 +303,22 @@ struct ReaderView: View {
         .id(page.section)
         .opacity(placed ? 1 : 0)
         .task(id: landing) { await land() }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in
-            guard position.landing?.section == page.section, let rest = position.rest else { return }
-            // Blocks from far away pass by while the lines break anew.
-            placed = false
-            page.placeID = rest
-            turns += 1
-        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in stay() }
+        // The page holds the top of a row. Inside of one that has many paragraphs it would slip.
+        .onChange(of: look) { if let rest = position.rest, !rows.contains(where: { $0.id == rest }) { stay() } }
+        .onChange(of: spoken) { stay() }
         // On its way to its place a page may pass the end.
         .onChange(of: placed && ending) { if $1 { page.reachedEnd() } }
         .task(id: page.document?.rev) { await page.loadPictures() }
+    }
+
+    /// Goes back to where the page rested, after everything on it has moved.
+    private func stay() {
+        guard position.landing?.section == page.section, let rest = position.rest else { return }
+        // Blocks from far away pass by while the lines break anew.
+        placed = false
+        page.placeID = rest
+        turns += 1
     }
 
     /// VoiceOver reads and marks one paragraph after the other, so there each stays a view of its own.
@@ -326,8 +329,8 @@ struct ReaderView: View {
 
     @ViewBuilder private func piece(_ row: ReadingRow) -> some View {
         switch row {
-        case .block(let block): piece(block)
-        case .run(let pieces): RunView(pieces: pieces, page: page) { tops[page.section, default: [:]][row.id] = $0 }
+        case .block(let block): piece(block).modifier(reports(block.id))
+        case .run(let pieces): Run(pieces: pieces, page: page) { reports(row.id, $0) }
         }
     }
 
@@ -391,9 +394,17 @@ struct ReaderView: View {
         return Binding { position.landing?.section == section ? position.top : nil } set: { _ in }
     }
 
-    private func reports(_ row: ReadingRow) -> FirstVisible {
-        guard case .run(let pieces) = row, let tops = tops[page.section]?[row.id], tops.count == pieces.count else { return reports(row.id) }
-        return reports(row.id, zip(pieces, tops).map { ($0.block, $1) })
+    /// Keeps to itself where its texts begin. The page would draw every row again for each one that comes into view.
+    private struct Run: View {
+        let pieces: [ReadingRow.Piece]
+        let page: ReaderPage
+        let reports: ([(block: Int, top: CGFloat)]) -> FirstVisible
+        @State private var tops = [CGFloat]()
+
+        var body: some View {
+            RunView(pieces: pieces, page: page) { tops = $0 }
+                .modifier(reports(tops.count == pieces.count ? zip(pieces, tops).map { ($0.block, $1) } : []))
+        }
     }
 
     private func reports(_ block: Int, _ parts: [(block: Int, top: CGFloat)] = []) -> FirstVisible {
@@ -531,7 +542,7 @@ private struct OriginView: View {
 
 /// Tells when a block becomes the first one that can be read. The position of the scroll view already names the next
 /// block when half of this one is gone, and a page that went there would lose the lines that were still in view.
-private struct FirstVisible: ViewModifier {
+fileprivate struct FirstVisible: ViewModifier {
     let line: Double
     let block: Int
     /// The blocks inside a row that has several, and how far below its top they begin.

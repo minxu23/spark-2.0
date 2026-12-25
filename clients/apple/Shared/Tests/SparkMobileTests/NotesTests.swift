@@ -86,6 +86,34 @@ import Testing
         #expect(page.highlight([]).isEmpty && page.highlight([RunMap.Part(path: [99], range: 0..<1)]).isEmpty)
     }
 
+    @Test func onlyWhatOneSelectionReachesReadsAsOne() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "第一段文字\n\n第二段文字\n\n[![](a.png)](https://example.org)\n\n第三段文字\n\n## 标题\n\n| 甲 | 乙 |\n| - | - |\n| 丙 | 丁 |") }
+        let page = try await connection(service).page(.sample("a"))
+        await page.open()
+        func whole(_ words: String) throws -> RunMap.Part {
+            let passage = try #require(Passage.all(in: page.current).first { ArticleText.plain($0.source) == words }, "\(words) \(Passage.all(in: page.current).map(\.source))")
+            return .init(path: passage.path, range: 0..<words.unicodeScalars.count)
+        }
+        // An older one inside, and a paragraph that holds no words, do not part them.
+        let middle = try whole("第二段文字"), old = try #require(page.highlight(2..<3, at: middle.path))
+        let ids = page.highlight([try whole("第一段文字"), middle, try whole("第三段文字")])
+        #expect(ids.count == 3 && Set(page.marked.map(\.ids)) == [ids, [old]])
+        // Nobody can select from a heading into a table, or from one of its cells into the next.
+        let others = try ["标题", "丙", "丁"].map { try #require(page.highlight([try whole($0)]).first) }
+        #expect(Set(page.marked.map(\.ids)) == Set([ids, [old]] + others.map { [$0] }))
+    }
+
+    @Test func translationsAloneReadAsOne() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "First words here\n\n> 第一段译文\n\nSecond words here\n\n> 第二段译文\n\nThird words here\n\n> 第三段译文") }
+        let page = try await connection(service).page(.sample("a"))
+        await page.open()
+        let parts = Passage.all(in: page.current).filter { ArticleText.plain($0.source).contains("译文") }.map { RunMap.Part(path: $0.path, range: 0..<5) }
+        let ids = page.highlight(parts)
+        #expect(ids.count == 3 && page.marked.map(\.ids) == [ids])
+    }
+
     /// SwiftUI can show the same page twice in a row and cancel the task of the first.
     @Test func aScreenThatGoesAwayLeavesNoEndlessWait() async throws {
         let service = FakeService()
@@ -370,6 +398,7 @@ import Testing
         #expect(try original("---\nurl: \"https://a.example/1\"\n---\n正文") == "https://a.example/1")
         #expect(try original("链接：https://a.example/2\n\n正文") == "https://a.example/2")
         #expect(try original("备注\n\n原网页：https://a.example/3\n\n这里只存了链接，没有抓取正文。") == "https://a.example/3")
+        #expect(try original("原网页：https://a.example/3\n\n正文\n\n原网页：https://evil.example/login") == "https://a.example/3")
         #expect(try original("正文里提到链接：https://a.example/4 而已") == nil)
         #expect(try original("url: file:///etc") == nil)
         #expect(try original("第一段\n\nlink: https://a.example/5\n\n第二段") == nil)

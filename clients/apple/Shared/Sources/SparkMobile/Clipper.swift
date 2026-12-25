@@ -46,8 +46,8 @@ import WebKit
     public private(set) var fetching = Set<String>()
     public private(set) var notes = [String: String]()
     @ObservationIgnored private let pictures: PagePictures
-    /// The article that is open, which goes before the others.
-    @ObservationIgnored private var wanted: String?
+    /// The articles that the person opened or asked for. The last one goes before the others.
+    @ObservationIgnored private var wanted = [String]()
 
     init(library: LocalLibrary, read: @escaping Read, load: @escaping Subscriptions.Load) { (self.library, self.read, self.load, pictures) = (library, read, load, PagePictures(load: load)) }
 
@@ -82,7 +82,7 @@ import WebKit
         if case .waiting(let address) = page {
             // Whoever collects a post is told first who learns of it. One from a subscription waits until the person has read that.
             if SitePages.notice(for: address) != nil, (try? await library.entry(id))?.feed != nil { return }
-            wanted = id
+            want(id)
             Task { await run() }
         }
     }
@@ -112,8 +112,10 @@ import WebKit
         } catch { return (error as? SitePages.Failure)?.localizedDescription ?? "没有读到正文，等网页显示完再试。" }
     }
 
+    private func want(_ id: String) { wanted = wanted.filter { $0 != id } + [id] }
+
     public func retry(_ id: String) async {
-        wanted = id
+        want(id)
         try? await library.tryAgain(id)
         states[id] = .waiting
         tries[id] = nil
@@ -126,11 +128,19 @@ import WebKit
         defer { running = false }
         repeat {
             again = false
-            var rest = ((try? await library.waiting()) ?? []).filter { !$0.isFed || $0.id == wanted || URL(string: $0.address).map(SitePages.isAskedFor) != true }.map { ($0.id, $0.address) }
+            var rest = ((try? await library.waiting()) ?? []).filter { !$0.isFed || wanted.contains($0.id) || URL(string: $0.address).map(SitePages.isAskedFor) != true }.map { ($0.id, $0.address) }
             while !rest.isEmpty {
                 guard !Task.isCancelled else { return }
-                let (id, address) = rest.remove(at: rest.firstIndex { $0.0 == wanted } ?? 0)
-                guard await clip(id, address) else { return }
+                let (id, address) = rest.remove(at: wanted.reversed().lazy.compactMap { id in rest.firstIndex { $0.0 == id } }.first ?? 0)
+                guard (try? await library.begin(id)) != false else {
+                    await library.settle(id)
+                    await fail(id, "读取这一篇时 Spark 两次意外关闭，先不再试。")
+                    continue
+                }
+                let goesOn = await clip(id, address)
+                await library.settle(id)
+                if states[id] != .waiting { wanted.removeAll { $0 == id } }
+                guard goesOn else { return }
             }
         } while again
     }
@@ -176,7 +186,7 @@ import WebKit
                 guard let url = URL(string: address).flatMap(FeedSource.encrypted) else { throw URLError(.badURL) }
                 do { page = try await read(url) } catch let refused as CaptureFailure {
                     // It may be a PDF that does not say so. A subscription alone is no reason to load a large file.
-                    let isFed = try await library.entry(id)?.feed != nil, isAsked = !isFed || id == wanted
+                    let isFed = try await library.entry(id)?.feed != nil, isAsked = !isFed || wanted.contains(id)
                     guard isAsked, let paper = try await Paper.hidden(at: url, load: load, large: FeedSource.large) else { throw refused }
                     page = paper
                 }
@@ -201,10 +211,14 @@ import WebKit
                 return true
             }
             let reason = (error as? CaptureFailure)?.localizedDescription ?? (error as? SitePages.Failure)?.localizedDescription ?? "网页没有打开，请检查网络和地址后重试。"
-            let new = try? await library.missed(id, reason)
-            states[id] = .failed(reason)
-            if let new { await connection?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev) }
+            await fail(id, reason)
         }
         return true
+    }
+
+    private func fail(_ id: String, _ reason: String) async {
+        let new = try? await library.missed(id, reason)
+        states[id] = .failed(reason)
+        if let new { await connection?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev) }
     }
 }

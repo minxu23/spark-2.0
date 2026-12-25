@@ -98,8 +98,28 @@ import Testing
         // It is not asked for again by itself.
         #expect(clipper.states[name] != nil)
         await clipper.retry(name)
+        #expect(await until { clipper.states[name] == nil })
         await library.shelf.reload()
-        #expect(clipper.states[name] == nil && library.shelf.items.first?.title == "我的标题" && library.shelf.items.first?.rev == 2)
+        #expect(library.shelf.items.first?.title == "我的标题" && library.shelf.items.first?.rev == 2)
+    }
+
+    /// Such as a file that uses up the memory.
+    @Test func aPageThatEndsSparkTwiceIsLeftAlone() async throws {
+        let id = UUID().uuidString.lowercased()
+        let earlier = LocalLibrary(root.appending(path: "Ended"))
+        try await earlier.collect(InboxItem(title: "a", address: "https://example.org/a"), files: [])
+        let name = try #require(try await earlier.waiting().first?.id)
+        #expect(try await earlier.begin(name) && id != name)
+        #expect(try await earlier.begin(name))
+        // It ended in the middle of both, and the next start knows.
+        let library = LocalLibrary(root.appending(path: "Ended")), clipper = Clipper(library: library, read: { _ in Issue.record("read"); throw URLError(.badURL) }, load: { _ in throw URLError(.badURL) })
+        await clipper.run()
+        #expect(clipper.states[name] == .failed("读取这一篇时 Spark 两次意外关闭，先不再试。"))
+        // The person may still ask for it.
+        try await library.tryAgain(name)
+        #expect(try await library.begin(name))
+        await library.settle(name)
+        #expect(try await library.entry(name)?.tried == nil)
     }
 
     @Test func listsAndCountsFollowTheChoicesOfThisPhone() async throws {

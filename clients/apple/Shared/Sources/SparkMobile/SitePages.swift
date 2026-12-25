@@ -13,7 +13,7 @@ import WebKit
         case x(String), redNote, weChat
 
         /// How the page is opened in a browser and what it says. Nil for X, which has another way.
-        @MainActor var browser: (hosts: [String], script: String, page: ([String], URL) throws -> Clipper.Page)? {
+        @MainActor var browser: (hosts: [String], script: String, page: @Sendable ([String], URL) throws -> Clipper.Page)? {
             switch self {
             case .x: nil
             case .redNote: (RedNote.hosts, RedNote.script, RedNote.page)
@@ -46,7 +46,7 @@ import WebKit
         guard let site = site(of: url)?.browser else { return nil }
         guard let address = view.url, PageLook.allows(address, site.hosts) else { throw Failure("现在打开的不是这篇文章的网页，没有读取。") }
         guard !isAnother(address, than: url) else { throw Failure("现在打开的是另一篇，没有读取。请回到原来那一篇，或者把这一篇另外收录。") }
-        return try site.page(await PageLook.run(site.script, in: view), address)
+        return try await page(site.page, await PageLook.run(site.script, in: view), address)
     }
 
     /// Both addresses name an article in the same way, and not the same one. One that was short may become a long one.
@@ -72,8 +72,16 @@ import WebKit
         if case .x(let id) = site { return try await XPost.read(id, load: load) }
         guard let site = site?.browser else { return nil }
         let found = try await look(url, site.hosts, site.script)
-        return try site.page(found.values, found.address)
+        return try await page(site.page, found.values, found.address)
     }
+
+    /// Away from the screen, because the site decides how long its text is.
+    private static func page(_ read: @escaping @Sendable ([String], URL) throws -> Clipper.Page, _ found: [String], _ address: URL) async throws -> Clipper.Page {
+        try await Task.detached { try read(found, address) }.value
+    }
+
+    /// Words that are no Markdown. In them no picture may be named, because Spark would fetch it, and no comment may hide the rest.
+    nonisolated static func words(_ text: String) -> String { text.replacing("![", with: "! [").replacing("<!--", with: "< !--") }
 
     /// In seconds or in thousandths of one, as a number or as words. Nil for what cannot be the day of a post.
     nonisolated static func moment(_ value: Any?) -> Int? {
@@ -132,8 +140,8 @@ enum WeChatPage {
         let facts = ArticleFacts(author: ArticleFacts.name(found[3]), published: SitePages.moment(found[4]))
         var text = FeedText.markdown(found[1], base: address)
         // A post of pictures holds its words and its pictures elsewhere on the page.
-        if text.replacing(/!\[[^\]]*\]\(<[^>]*>\)/, with: "").count(where: { !$0.isWhitespace }) < 50 {
-            let words = found[5].replacing("\\x0a", with: "\n").replacing(/\\x26lt;[\s\S]*?\\x26gt;/, with: "").split(whereSeparator: \.isNewline).joined(separator: "\n\n")
+        if text.replacing(/!\[[^\[\]]*\]\(<[^<>]*>\)/, with: "").count(where: { !$0.isWhitespace }) < 50 {
+            let words = SitePages.words(String(found[5].prefix(20_000))).replacing("\\x0a", with: "\n").replacing(/\\x26lt;[\s\S]{0,500}?\\x26gt;/, with: "").split(whereSeparator: \.isNewline).joined(separator: "\n\n")
             let more = found[7...].compactMap { SitePages.picture($0.replacing("\\x26amp;", with: "&").replacing("&amp;", with: "&")) }
             if !more.isEmpty { text = ([words, text].filter { !$0.isEmpty } + more.filter { !text.contains($0) }).joined(separator: "\n\n") }
         }

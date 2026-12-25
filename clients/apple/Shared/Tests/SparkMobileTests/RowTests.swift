@@ -18,6 +18,11 @@ import Testing
         #expect(Set(pieces.map(\.path)) == known)
     }
 
+    @Test func aQuoteAloneIsOneViewUnlessItIsHuge() {
+        #expect(rows("## 题\n\n> 一\n>\n> 二\n\n## 题").map { texts($0).count } == [0, 2, 0])
+        #expect(rows("## 题\n\n" + (0..<100).map { "> 第\($0)段" }.joined(separator: "\n>\n")).map { texts($0).count } == [0, 0])
+    }
+
     @Test func aRowBeginsWhereTheReaderGoes() {
         let blocks = ArticleBlock.parse("一\n\n二\n\n三\n\n四"), rows = rows("一\n\n二\n\n三\n\n四", start: blocks[2].id)
         #expect(rows.map(\.id) == [blocks[0].id, blocks[2].id] && rows.map(texts) == [["一", "二"], ["三", "四"]])

@@ -137,13 +137,19 @@ private struct MarkedWords: View {
 /// One text among those of a view, with what stands around it.
 struct RunText: Equatable {
     let path: [Int]
-    let drawing: Drawing
+    var drawing: Drawing
     /// Below it, when another one follows.
     var gap = 0.0
     var indent = 0.0
     var marker: String?
     /// The block of the quote it belongs to.
     var quote: Int?
+
+    var unmarked: RunText {
+        var text = self
+        text.drawing.marks = []
+        return text
+    }
 }
 
 /// Everything one text needs to be drawn. Equal drawings leave the text view alone, so a selection survives.
@@ -156,7 +162,7 @@ struct Drawing: Equatable {
     let role: Words.Role
     let tone: Tone
     let look: Look
-    let marks: [Mark]
+    var marks: [Mark]
     let formulas: [Formula]
 
     init(_ source: String, at path: [Int], of page: ReaderPage, role: Words.Role, tone: Tone, look: Look) {
@@ -316,7 +322,7 @@ extension [RunText] {
                 let range = string.paragraphRange(for: NSRange(location: line, length: 0))
                 let style = (result.attribute(.paragraphStyle, at: line, effectiveRange: nil) as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
                 (style.firstLineHeadIndent, style.headIndent) = (line == start ? text.indent : hang, hang)
-                if text.marker != nil { style.tabStops = [NSTextTab(textAlignment: .natural, location: hang)] }
+                if text.marker != nil { (style.tabStops, style.defaultTabInterval) = ([NSTextTab(textAlignment: .natural, location: hang)], look.size * 2) }
                 // A text may break its lines itself. The gap comes below all of them, where a space between lines is already.
                 style.paragraphSpacing = NSMaxRange(range) >= NSMaxRange(all) && !isLast ? Swift.max(0, text.gap - style.lineSpacing) : 0
                 result.addAttribute(.paragraphStyle, value: style, range: NSIntersectionRange(range, all))
@@ -399,6 +405,8 @@ private struct MarkableText: UIViewRepresentable {
         let storage = NSTextStorage(), layout = LineBackgrounds()
         var texts = [RunText]()
         var map = RunMap()
+        /// Marks that came from another device while the person was selecting words.
+        var held: (() -> Void)?
         var mark: ([RunMap.Part], Bool) -> Bool = { _, _ in false }
         var open: (Drawing.Target) -> Void = { _ in }
         var actions: (UUID) -> [UIAction] = { _ in [] }
@@ -413,6 +421,13 @@ private struct MarkableText: UIViewRepresentable {
                 }
             }
             return UIMenu(children: [action("划线", note: false), action("写笔记", note: true)] + suggestedActions)
+        }
+
+        func textViewDidChangeSelection(_ view: UITextView) {
+            guard view.selectedRange.length == 0, let show = held else { return }
+            held = nil
+            // The system is in the middle of its own change.
+            DispatchQueue.main.async(execute: show)
         }
 
         func textView(_ view: UITextView, primaryActionFor item: UITextItem, defaultAction: UIAction) -> UIAction? {
@@ -457,7 +472,18 @@ private struct MarkableText: UIViewRepresentable {
         let coordinator = context.coordinator
         (coordinator.mark, coordinator.open, coordinator.actions) = (mark, open, actions)
         view.tops = tops
-        guard coordinator.texts != texts, let drawing = texts.first?.drawing else { return }
+        guard coordinator.texts != texts else { return coordinator.held = nil }
+        // New text would take the selection away. Other marks can wait for its end.
+        if view.selectedRange.length > 0, texts.map(\.unmarked) == coordinator.texts.map(\.unmarked) {
+            coordinator.held = { [weak view] in if let view { show(in: view, coordinator) } }
+            return
+        }
+        coordinator.held = nil
+        show(in: view, coordinator)
+    }
+
+    private func show(in view: RunTextView, _ coordinator: Coordinator) {
+        guard let drawing = texts.first?.drawing else { return }
         coordinator.texts = texts
         let (text, map, starts) = texts.draw()
         coordinator.map = map
@@ -465,8 +491,8 @@ private struct MarkableText: UIViewRepresentable {
         view.attributedText = text
         view.tintColor = drawing.look.color(.accent)
         if case .heading = drawing.role { view.accessibilityTraits.insert(.header) }
-        // Selecting words is hard without seeing them, so VoiceOver can mark all of this text at once.
-        let whole = map.all
+        // Selecting words is hard without seeing them, so VoiceOver can mark all of this text at once. Several paragraphs are no single one.
+        let whole = texts.count == 1 ? map.all : []
         view.accessibilityCustomActions = whole.isEmpty ? nil : [("划线整段", false), ("给整段写笔记", true)].map { title, note in
             UIAccessibilityCustomAction(name: title) { [weak coordinator] _ in
                 coordinator?.mark(whole, note) ?? false

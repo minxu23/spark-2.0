@@ -87,22 +87,23 @@ struct FeedSource: Sendable {
     }
 
     /// Without cookies, saved passwords and a cache.
-    private static let session: URLSession = {
+    private static func session(_ longest: Double) -> URLSession {
         let settings = URLSessionConfiguration.ephemeral
         settings.httpCookieStorage = nil
         settings.httpShouldSetCookies = false
         settings.urlCredentialStorage = nil
         settings.urlCache = nil
         settings.timeoutIntervalForRequest = 20
-        settings.timeoutIntervalForResource = 50
+        settings.timeoutIntervalForResource = longest
         return URLSession(configuration: settings)
-    }()
+    }
+    private static let short = session(50), long = session(900)
 
-    static let network: Load = { try await ask($0, limit: limit) }
-    /// For the PDF of a paper.
-    static let large: Load = { try await ask($0, limit: Paper.maxBytes) }
+    static let network: Load = { try await ask($0, limit: limit, in: short) }
+    /// For the PDF of a paper, which may take minutes in a weak network.
+    static let large: Load = { try await ask($0, limit: Paper.maxBytes, in: long) }
 
-    private static func ask(_ request: URLRequest, limit: Int) async throws -> Subscriptions.Answer {
+    private static func ask(_ request: URLRequest, limit: Int, in session: URLSession) async throws -> Subscriptions.Answer {
         // Also for the addresses that a feed names inside.
         var request = request
         guard let address = request.url.flatMap(encrypted) else { throw URLError(.badURL) }
@@ -110,12 +111,15 @@ struct FeedSource: Sendable {
         let way = Redirects()
         let (bytes, response) = try await session.bytes(for: request, delegate: way)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        guard http.statusCode == 200 else { throw Refused(status: http.statusCode) }
+        // Asked for the beginning, some servers send all of it.
+        let part = request.value(forHTTPHeaderField: "Range") == Paper.beginning ? 1024 : nil
+        guard http.statusCode == 200 || part != nil && http.statusCode == 206 else { throw Refused(status: http.statusCode) }
         // Counted while it comes, because a packed answer can be a thousand times as large as it seems.
         var data = Data()
         for try await byte in bytes {
             guard data.count < limit else { throw URLError(.dataLengthExceedsMaximum) }
             data.append(byte)
+            if data.count == part { break }
         }
         return .init(data, http.url ?? address, lasting: way.lasting ?? address)
     }

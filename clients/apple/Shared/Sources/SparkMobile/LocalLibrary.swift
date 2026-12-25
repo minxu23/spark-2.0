@@ -90,6 +90,8 @@ public actor LocalLibrary {
         var isGuest: Bool?
         /// The text is that of a paper, although a subscription brought it and its category stays.
         var holdsPaper: Bool?
+        /// How often its page was begun and never ended. A file that ends the app would otherwise end it at every start.
+        var tried: Int?
 
         var isPaper: Bool { category == Paper.category || holdsPaper == true }
 
@@ -418,6 +420,23 @@ public actor LocalLibrary {
         try load()
         guard let file = entries[id]?.files.first(where: { $0.name == name }) else { return nil }
         do { return try Data(contentsOf: folder(id).appending(path: "files").appending(path: file.digest)) } catch CocoaError.fileReadNoSuchFile { return nil } catch { throw Problem.closed }
+    }
+
+    /// Before its page is read. False when Spark was ended twice in the middle of that.
+    func begin(_ id: String) throws -> Bool {
+        try load()
+        guard var entry = entries[id] else { return true }
+        guard entry.tried ?? 0 < 2 else { return false }
+        entry.tried = (entry.tried ?? 0) + 1
+        try save(entry)
+        return true
+    }
+
+    /// The reading ended in some way.
+    func settle(_ id: String) {
+        guard var entry = entries[id], entry.tried != nil else { return }
+        entry.tried = nil
+        try? save(entry)
     }
 
     func tryAgain(_ id: String) throws {
