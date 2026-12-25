@@ -293,7 +293,7 @@ function setLanguage(mode) {
   document.documentElement.dataset.language=mode
   for (const p of parts) {
     displayPairs(p.pairs || [],mode)
-    p.visible=p.blocks.map((node,index)=>({node,index})).filter(x=>!x.node.closest('.translation-hidden'))
+    p.visible=p.blocks.map((node,index)=>({node,index})).filter(x=>!x.node.closest('.translation-hidden,.folded'))
   }
   episode?.visibility()
   if (!episode) column?.refresh()
@@ -397,6 +397,8 @@ function foldMetadata(root, model, header) {
   if (!found.published && !found.collected) return
   hidden.forEach(item => item.classList.add('folded'))
   if (hidden.length === list.children.length) list.classList.add('folded')
+  // A hidden line has no place on the page, so it cannot be where the reader stands.
+  parts[0].visible = parts[0].visible.filter(x => !x.node.closest('.folded'))
   const source = header.querySelector(':scope > .source')
   source.classList.add('folded')
   header.querySelector(':scope > div.meta').textContent =

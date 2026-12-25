@@ -448,6 +448,7 @@ private struct NotedArticle: View {
                 } label: { ToolbarIcon(symbol: "ellipsis").foregroundStyle(Theme.muted).frame(width: 30, height: 30).contentShape(Rectangle()) }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("更多，" + article.title)
             }
+            .padding(.bottom, 6)
             let extracts = commentsOnly ? row.extracts.filter { !$0.comment.isEmpty || $0.label == "读后感" } : row.extracts
             ForEach(extracts.indices, id: \.self) { PassageLine(workspace: workspace, article: article, extract: extracts[$0]) }
             if !article.remark.isEmpty { Text("备注：" + article.remark).font(.system(size: 14.5)).foregroundStyle(Theme.muted).padding(.vertical, 8) }

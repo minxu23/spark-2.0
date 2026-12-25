@@ -42,7 +42,7 @@ img,video,audio{display:block;max-width:100%;max-height:80vh;margin:1em auto;bor
 @keyframes landed{0%,45%{background-color:color-mix(in srgb,var(--mark) 55%,transparent)}to{background-color:transparent}}
 /* A highlight is yellow already, so it turns darker for the moment and stays yellow. */
 mark.focused{animation-name:landed-mark}
-@keyframes landed-mark{0%,45%{background-color:color-mix(in srgb,var(--accent) 24%,var(--mark))}to{background-color:var(--mark)}}
+@keyframes landed-mark{0%,45%{background-color:color-mix(in srgb,#dda63a 35%,var(--mark))}to{background-color:var(--mark)}}
 header .source.folded,li.folded,ul.folded{display:none}
 @media(max-width:540px){main{width:calc(100% - 38px);padding-top:26px}header h1{font-size:calc(28px * var(--scale))}}
 
