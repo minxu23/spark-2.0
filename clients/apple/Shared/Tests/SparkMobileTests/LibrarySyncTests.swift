@@ -16,7 +16,7 @@ actor ArticleService {
         /// What only the library of a phone may say.
         var away: String?
         /// It is an episode of that video, or of a page.
-        var isEpisode = false, video: String?, page: String?, notes = "", size: Int?
+        var isEpisode = false, video: String?, page: String?, notes = "", size: Int?, track: String?, number: Int?
     }
 
     let base = FakeService()
@@ -84,7 +84,7 @@ actor ArticleService {
                 (["kind": article.isEpisode ? "job" : "doc", "id": id, "title": article.title, "rev": article.rev, "updated": article.updated, "owner": article.owner ?? owner, "shared": article.shared, "category": article.category,
                  "source": article.source, "summary": article.summary, "read": article.read, "starred": article.starred, "later": false, "notes": 0] as [String: Any])
                     .merging(tellsNumbers ? ["personal": article.version] : [:]) { $1 }
-                    .merging((["link": article.link, "textRev": article.textRev, "away": article.away, "size": article.size] as [String: Any?]).compactMapValues { $0 }) { $1 }
+                    .merging((["link": article.link, "textRev": article.textRev, "away": article.away, "size": article.size, "track": article.track, "number": article.number] as [String: Any?]).compactMapValues { $0 }) { $1 }
             }])
         case "visit": return try reply(200, ["since": since as Any? ?? NSNull(), "count": 0])
         case "versions":

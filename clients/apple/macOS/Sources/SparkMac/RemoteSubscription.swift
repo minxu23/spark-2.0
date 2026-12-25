@@ -17,6 +17,9 @@ struct RemoteSubscription: Decodable, Sendable {
     var interval, nextCheck, automationRevision, lastQueued: Int?
     var autoCollect: Bool?
     var lastRun: String?
+    /// A podcast whose talks belong together as one meeting. Missing on older services.
+    var meeting: Bool? = nil
+    var sort: String { meeting == true ? "meeting" : kind }
 
     var isFormal: Bool { !id.hasPrefix("single-") }
   }
@@ -182,7 +185,10 @@ final class RemoteSubscriptionModel {
   var name = ""
   var group = ""
   var address = ""
+  /// `meeting` stands for a podcast that is a meeting.
   var kind = "info"
+  var isMeeting = false
+  private(set) var canGather = false
   var editing: Box.Source?
   var pending: Box.Source?
   var importing = false
@@ -247,6 +253,8 @@ final class RemoteSubscriptionModel {
     else { throw ServiceConnection.Failure(code: 403) }
     try Task.checkCancellation()
     canAutomate = info.canAutomateSubscriptions
+    canGather = info.subscriptionMeetings == true
+    if !canGather, kind == "meeting" { kind = "podcast" }
     episodeQuota = info.canRunEpisodes ? info.remaining : nil
     episodeTerms = info.episodeTerms
     canAutoCollect = canAutomate && info.canRunEpisodes
