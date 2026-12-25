@@ -598,11 +598,14 @@ struct ReaderView: View {
         position.resting?.cancel()
         whereabouts.chapters = page.chapters(in: language)
         let goal = page.takeGoal(), target = position.target ?? (goal == nil ? position.below : nil), stand = goal ?? (target == nil ? position.again ?? page.stand : nil)
-        (position.target, position.again, position.landing, position.skipped) = (nil, nil, landing, target == Mark.end || target == Mark.related)
+        let isEnd = target == Mark.end || target == Mark.related
+        // Who jumped to the end has still not read what is above when only the width changes there.
+        (position.target, position.again, position.landing, position.skipped) = (nil, nil, landing, isEnd || position.skipped && ending)
+        defer { if placed, !isEnd, !ending { position.skipped = false } }
         // Until something else is seen at the top. A page that comes back from another one lands here again.
-        position.below = position.skipped ? target : nil
-        if !position.skipped { whereabouts.isAtEnd = false }
-        if !position.skipped { (position.rest, position.rested) = (stand, true) }
+        position.below = isEnd ? target : nil
+        if !isEnd { whereabouts.isAtEnd = false }
+        if !isEnd { (position.rest, position.rested) = (stand, true) }
         var aimed = target, part = target == Mark.bar && unfolded ? Whereabouts.Part.summary : target == Mark.end || target == Mark.related ? .end : .head, isCovered = false
         if let stand {
             let isSummary = page.isSummary(stand.block, in: stand.section)
