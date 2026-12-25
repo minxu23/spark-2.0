@@ -274,7 +274,7 @@ enum SpeechScript {
                                   instruction: instruction, maxTokens: maxTokens, timeout: timeout, split: false, ask: ask)
         let tail = try await tidy(tailLines.joined(separator: "\n"), title: title, note: note, template: template, langName: langName,
                                   instruction: instruction, maxTokens: maxTokens, timeout: timeout, split: false, ask: ask)
-        return (prompt, [head.text, tail.text].filter { !$0.isEmpty }.joined(separator: "\n\n"))
+        return (prompt, [head.text, tail.text].map(EpisodePrompt.contained).filter { !$0.isEmpty }.joined(separator: "\n\n"))
     }
 
     static func rawChunkText(_ chunk: String) -> String {
@@ -392,7 +392,7 @@ enum SpeechScript {
         }
         for part in parts {
             for (i, fixed) in part {
-                let old = paras[i - 1], new = trim(fixed)
+                let old = paras[i - 1], new = EpisodePrompt.contained(trim(fixed))
                 if cjkCount(new) >= cjkCount(old), linkTargets(new) == linkTargets(old) {
                     paras[i - 1] = zhPunctuation(keepSpeakerLabel(trim(old), new))
                 }

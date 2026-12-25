@@ -1,4 +1,5 @@
 import Foundation
+import SparkCore
 
 /// What a model is asked for the summary of an episode or an article, and how its answer is read.
 /// After Spark 1.0 (`FeedRunner.swift`, 547c105). The prompts are taken over word by word.
@@ -110,7 +111,9 @@ enum EpisodePrompt {
     /// Lines, blocks and comments are read as `ArticleBlock` reads them.
     static func contained(_ text: String) -> String {
         var fence: String?, formula: String?
-        var lines = text.components(separatedBy: "\n").map { raw in
+        var lines = SparkText.normalizeLineEndings(text).components(separatedBy: "\n").map { raw in
+            // Inside of a block it is a part of what is shown there. The line that opens one is still read for comments.
+            let raw = fence == nil && formula == nil ? raw.replacing("<!--", with: "< !--") : raw
             let line = raw.trimmingCharacters(in: .whitespaces)
             if let end = fence {
                 if line.hasPrefix(end) { fence = nil }
@@ -121,8 +124,7 @@ enum EpisodePrompt {
                 return raw
             }
             if line.hasPrefix("```") || line.hasPrefix("~~~") { fence = String(line.prefix(3)) } else if line.hasPrefix("$$"), !line.dropFirst(2).contains("$$") { formula = "$$" } else if line == "\\[" { formula = "\\]" }
-            // Inside of a block it is a part of what is shown there.
-            return fence == nil && formula == nil ? raw.replacing("<!--", with: "< !--") : raw
+            return raw
         }
         if let end = fence ?? formula { lines.append(end) }
         return lines.joined(separator: "\n")

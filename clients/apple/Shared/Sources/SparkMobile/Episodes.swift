@@ -635,18 +635,27 @@ import SparkCore
         actor Asked {
             var all = [String: Int]()
             func times(_ question: String) -> Int { all[question, default: 0] += 1; return all[question]! }
+            /// It got no answer, so the next one takes this place. Otherwise a retry would not find it.
+            func giveBack(_ question: String) { all[question, default: 1] -= 1 }
         }
         let asked = Asked(), library = library
         return { [weak self] prompt, limit, timeout in
-            var question = Self.question(prompt, client)
-            question = Self.place(question, await asked.times(question))
+            let plain = Self.question(prompt, client), question = Self.place(plain, await asked.times(plain))
             if let answer = await library.answer(question, for: desk) { return answer }
             // The article may be in the trash by now, and the person may have changed or removed the model.
             if case .article(let id) = desk, await !library.isKept(id) { throw Gone() }
             guard await self?.assistant.choice == client.choice else { throw ModelClient.Failure("模型或密钥刚刚改过，请重试。", isRefusal: true) }
             if case .article(let id) = desk { try await self?.pay(id) } else if case .report(let id) = desk { try await self?.pay(id) }
-            let answer = try await client.complete(prompt, limit: limit, timeout: timeout)
-            if !answer.isEmpty {
+            let answer: String
+            do { answer = try await client.complete(prompt, limit: limit, timeout: timeout) } catch {
+                await asked.giveBack(plain)
+                // Nothing was sent, so nothing was paid.
+                if (error as? ModelClient.Interrupted).map({ !$0.isBroken && !$0.isStorage }) == true {
+                    if case .article(let id) = desk { await self?.refund(id) } else if case .report(let id) = desk { await self?.refund(id) }
+                }
+                throw error
+            }
+            if answer.isEmpty { await asked.giveBack(plain) } else {
                 // An answer to a question goes on the screen, also when there is no room for it.
                 if case .questions = desk { try? await library.store(answer, as: question, for: desk) } else { try await library.store(answer, as: question, for: desk) }
             }
@@ -668,6 +677,8 @@ import SparkCore
         let first = isAway ? 0 : 1
         if job(id)?.begun ?? 0 > first { change(id) { $0.begun = first } }
     }
+
+    private func refund(_ id: String) { if job(id)?.paid ?? 0 > 0 { change(id) { $0.paid = ($0.paid ?? 1) - 1 } } }
 
     /// Before each question. An episode that only waits for its captions costs nothing and takes no place among those of the day.
     private func pay(_ id: String) throws {
@@ -730,21 +741,18 @@ import SparkCore
         }
         step(id, "正在写整理稿")
         var script: SpeechScript.Result?
-        let texts = OSAllocatedUnfairLock(initialState: false)
+        // Only an answer that was given without names binds the next try to them. Otherwise it asks for the names again.
+        let nameless = isNameless ? String(decoding: try JSONEncoder().encode(Kept(title: title, isTold: true, mode: speakers?.mode, speakers: speakers?.speakers)), as: UTF8.self) : nil
+        let isBound = OSAllocatedUnfairLock(initialState: false), store = library
         let write: SpeechScript.Ask = { prompt, limit, timeout in
             let answer = try await ask(prompt, limit, timeout)
-            texts.withLock { $0 = true }
+            if let nameless, isBound.withLock({ let was = $0; $0 = true; return !was }) { try await store.store(nameless, as: place, for: .article(id)) }
             return answer
         }
         if !isTooLong, failure == nil { do { script = try await SpeechScript.generate(title: title, paragraphs: words.paragraphs, lang: words.language, speakers: speakers, ask: write) } catch {
             // An answer that was no use must not come again. The others are paid for and stay.
             if let useless = error as? SpeechScript.Failure {
                 for prompt in useless.prompts { for time in 1...8 { await library.forget(answer: Self.place(Self.question(prompt, client), time), for: id) } }
-            }
-            // Only an answer that was given without names binds the next try to them. Otherwise it asks for the names again.
-            if isNameless, texts.withLock({ $0 }) {
-                kept.isTold = true
-                try? await keep()
             }
             // The summary is worth keeping without it, but not in the place of a whole one.
             guard Self.interruption(error) == nil, !Task.isCancelled, !(error is ModelClient.Interrupted), !(error is Gone), !isShort, material.writer == nil else { throw error }

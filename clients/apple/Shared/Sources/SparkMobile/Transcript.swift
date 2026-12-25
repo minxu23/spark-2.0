@@ -156,7 +156,7 @@ public struct Transcript: Codable, Sendable, Equatable {
                 return Line(at: ((row["startTime"] ?? row["start"]) as? NSNumber)?.doubleValue ?? 0, text: words.trimmingCharacters(in: .whitespacesAndNewlines),
                             speaker: (row["speaker"] as? String).flatMap { $0.isEmpty ? nil : $0 })
             })
-        } else if text.prefixMatch(of: /\s*(?:\{\s*"|\[\s*[\[{])/) != nil {
+        } else if text.prefixMatch(of: /\s*(?:\{\s*"|\[\s*\{|\[\s*\[\s*[\[{"])/) != nil {
             // Broken, or nested without end. Its signs are nothing to read.
             return nil
         } else if text.contains("-->") {
