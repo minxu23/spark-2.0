@@ -13,7 +13,14 @@ import SwiftUI
         var file: URL?
     }
 
-    static let downloads = [Face(id: "STSongti-SC-Regular", title: "宋体"), Face(id: "STKaitiSC-Regular", title: "楷体")]
+    /// Apple keeps these and fetches one when it is chosen. The same list as on the Mac.
+    static let downloads = [("STSongti-SC-Regular", "宋体"), ("STKaitiSC-Regular", "楷体"), ("STFangsong", "仿宋"), ("STYuanti-SC-Regular", "圆体"),
+                            ("FZLTXHK--GBK1-0", "兰亭黑"), ("STLibianSC-Regular", "隶变"), ("Weibei-SC-Bold", "魏碑"), ("STXingkaiSC-Light", "行楷")]
+        .map { Face(id: $0.0, title: $0.1) }
+    /// Open fonts that come with the app. They are the files of the Mac app.
+    private static let bundled = [("LXGWWenKai-Regular", "ttf", "霞鹜文楷"), ("SourceHanSansCN-Medium", "otf", "思源黑体")]
+    /// Listed only where this system has them.
+    private static let extras = [("HiraginoSansGB-W3", "冬青黑体"), ("STHeitiSC-Medium", "华文黑体")]
     private static let limit = 32 * 1024 * 1024
     private static let folder = URL.applicationSupportDirectory.appending(path: "Fonts")
 
@@ -23,13 +30,19 @@ import SwiftUI
     private(set) var version = 0
 
     private init() {
+        for (name, type, _) in Self.bundled {
+            if let file = Bundle.main.url(forResource: name, withExtension: type) { CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil) }
+        }
         let files = (try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil)) ?? []
         for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             if let face = Self.face(file), CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil) { added.append(face) }
         }
     }
 
-    var faces: [Face] { [Face(id: ReadingStyle.systemFont, title: "苹方（系统）")] + Self.downloads + added }
+    var faces: [Face] {
+        let own = Self.bundled.map { Face(id: $0.0, title: $0.2) } + Self.extras.map { Face(id: $0.0, title: $0.1) }
+        return [Face(id: ReadingStyle.systemFont, title: "苹方（系统）")] + own.filter { has($0.id) } + Self.downloads + added
+    }
 
     func has(_ id: String) -> Bool {
         _ = version

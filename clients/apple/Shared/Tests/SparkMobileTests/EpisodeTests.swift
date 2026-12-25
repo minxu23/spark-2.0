@@ -799,12 +799,20 @@ import Testing
         #expect(named.first?.speaker == "小林" && named.first?.text == "你好")
     }
 
-    @Test func thePublishersCaptionsComeBeforeAutomaticOnes() {
+    @Test func whatWasSaidComesBeforeTranslations() {
         func track(_ language: String, _ automatic: Bool) -> Captions.Track { .init(address: language, language: language, isAutomatic: automatic) }
         #expect(Captions.choose([track("ar", true), track("en", true), track("zh-Hans", false)])?.language == "zh-Hans")
         #expect(Captions.choose([track("ar", true), track("en-US", true)])?.language == "en-US")
         #expect(Captions.choose([track("ja", false), track("fr", true)])?.language == "fr")
         #expect(Captions.choose([]) == nil)
+        // What was said comes before a translation that the publisher wrote, and before dubbed voices.
+        #expect(Captions.choose([track("zh-Hans", false), track("en", true)])?.language == "en")
+        #expect(Captions.choose([track("zh-Hans", false), track("en", true), track("es", true)], spoken: "en")?.language == "en")
+        #expect(Captions.choose([track("zh-Hans", false), track("en", false), track("en", true)], spoken: "en")?.isAutomatic == false)
+        #expect(Captions.choose([track("en", false), track("ja", true), track("es", true)], spoken: "ja")?.language == "ja")
+        let voices: [[String: Any]] = [["audioTrack": ["id": "es.3", "displayName": "Spanish"]], ["audioTrack": ["id": "en.4", "displayName": "English (original)"]]]
+        #expect(Captions.spoken(["streamingData": ["adaptiveFormats": voices]]) == "en")
+        #expect(Captions.spoken([:]) == nil)
     }
 
     @Test func aKeyStaysWithItsAddress() throws {

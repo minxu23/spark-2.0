@@ -88,7 +88,7 @@ import Testing
 
     @Test func onlyWhatOneSelectionReachesReadsAsOne() async throws {
         let service = FakeService()
-        await service.set { $0.documents["a"] = Self.document("a", body: "第一段文字\n\n第二段文字\n\n[![](a.png)](https://example.org)\n\n第三段文字\n\n## 标题\n\n| 甲 | 乙 |\n| - | - |\n| 丙 | 丁 |") }
+        await service.set { $0.documents["a"] = Self.document("a", body: "第一段文字\n\n第二段文字\n\n\u{200B}\n\n第三段文字\n\n## 标题\n\n| 甲 | 乙 |\n| - | - |\n| 丙 | 丁 |") }
         let page = try await connection(service).page(.sample("a"))
         await page.open()
         func whole(_ words: String) throws -> RunMap.Part {
@@ -530,6 +530,6 @@ import Testing
         #expect(again.style == appearance.style && again.palette == .pine && again.shade == .dark)
         defaults.set(Data(#"{"size":999,"line":"x","sheet":"later","justified":true}"#.utf8), forKey: "reading.style")
         let repaired = Appearance(defaults: defaults).style
-        #expect(repaired.size == 32 && repaired.line == 1.88 && repaired.sheet == .theme && repaired.justified)
+        #expect(repaired.size == 24 && repaired.line == 1.88 && repaired.sheet == .theme && repaired.justified)
     }
 }

@@ -95,6 +95,12 @@ public actor LocalLibrary {
         /// The text is that of a paper, although a subscription brought it and its category stays.
         var holdsPaper: Bool?
 
+        /// Of a talk at a meeting: the track it belongs to, and its number in the list of its meeting.
+        var track: String?
+        var number: Int?
+        /// A page about a meeting rather than a talk at it: `MeetingRole`.
+        var role: String?
+
         var isPaper: Bool { category == Paper.category || holdsPaper == true }
 
         var bytes: Int { files.reduce(0) { $0 + $1.size } }
@@ -220,10 +226,52 @@ public actor LocalLibrary {
         do { return try String(contentsOf: folder(entry.id).appending(path: Self.body(entry.rev)), encoding: .utf8) } catch CocoaError.fileReadNoSuchFile { throw Problem.missing } catch { throw Problem.closed }
     }
 
-    private func save(_ entry: Entry) throws {
+    func save(_ entry: Entry) throws {
         do { try JSONEncoder().encode(entry).write(to: folder(entry.id).appending(path: "entry.json"), options: Self.options) } catch { throw Problem.disk }
         entries[entry.id] = entry
         changed?()
+    }
+
+    /// What a cable brought about articles from the Mac. An article that was changed here takes it too, because it says nothing about the text.
+    func takePlaces() async throws {
+        let list = root.appending(path: PhoneCopy.Place.file)
+        guard let data = try? Data(contentsOf: list), let places = try? JSONDecoder().decode([String: PhoneCopy.Place].self, from: data) else { return }
+        try load()
+        let ids = Array(places.keys)
+        for start in stride(from: 0, to: ids.count, by: 50) {
+            var placed = [String: Entry]()
+            for id in ids[start..<min(start + 50, ids.count)] {
+                guard let place = places[id], var entry = entries[id], entry.origin == PhoneCopy.origin,
+                      (entry.source, entry.track, entry.number, entry.role) != (place.source, place.track, place.number, place.role) else { continue }
+                (entry.source, entry.track, entry.number, entry.role) = (place.source, place.track, place.number, place.role)
+                do { try JSONEncoder().encode(entry).write(to: folder(id).appending(path: "entry.json"), options: Self.options) } catch { throw Problem.disk }
+                placed[id] = entry
+            }
+            if !placed.isEmpty { entries.merge(placed) { $1 } }
+            await Task.yield()
+        }
+        changed?()
+        // Only now, so that what was cut short begins again.
+        try? FileManager.default.removeItem(at: list)
+    }
+
+    /// Articles that came from the Mac before `excerpt` knew the facts of Spark 1.0 show these in the lists. Everything else of them stays.
+    func mendSummaries() async throws {
+        try load()
+        let ids = entries.values.filter { $0.origin == PhoneCopy.origin && $0.summary.starts(with: /时长：约|视频链接：|<!-- spark-|本目录由 summit2md|由 summit2md/) }.map(\.id)
+        for start in stride(from: 0, to: ids.count, by: 50) {
+            var mended = [String: Entry]()
+            for id in ids[start..<min(start + 50, ids.count)] {
+                guard var entry = entries[id], let words = (try? text(entry)).map(Self.excerpt), !words.isEmpty, words != entry.summary else { continue }
+                entry.summary = words
+                do { try JSONEncoder().encode(entry).write(to: folder(id).appending(path: "entry.json"), options: Self.options) } catch { throw Problem.disk }
+                mended[id] = entry
+            }
+            if !mended.isEmpty { entries.merge(mended) { $1 } }
+            // A page or a list may be asked for meanwhile.
+            await Task.yield()
+        }
+        if !ids.isEmpty { changed?() }
     }
 
     func create(_ entry: Entry, body: String, files: [Data]) throws {
@@ -264,9 +312,19 @@ public actor LocalLibrary {
     static func excerpt(_ body: String) -> String {
         var lines = body.split(whereSeparator: \.isNewline).prefix(200)
         if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") { lines = lines[(end + 1)...] }
+        // Talks and episodes of Spark 1.0 begin with a list of facts. Behind it stands one line that says it all, or the talk itself.
+        if lines.contains(where: { $0.hasPrefix("- 时长：约") }), let start = lines.firstIndex(where: { $0.hasPrefix("## ") }) {
+            let isGist = lines[start] == "## 议题小结"
+            lines = lines[(start + 1)...]
+            if isGist, let line = lines.first, line.hasPrefix("**") { lines = lines.prefix(1) }
+        }
+        // The page of a whole meeting begins with how it was made.
+        if lines.contains(where: { $0.contains("summit2md") }), let start = lines.firstIndex(of: "### 大会概览") ?? lines.firstIndex(of: "### 主题综述") ?? lines.firstIndex(where: { $0.hasPrefix("## ") }) {
+            lines = lines[(start + 1)...]
+        }
         var words = ""
         for line in lines where words.count < 160 {
-            guard !line.hasPrefix("#"), !line.hasPrefix("!["), !ArticleFacts.isFact(String(line)), !line.hasPrefix("```"), line != placeholder, line != unread else { continue }
+            guard !line.hasPrefix("#"), !line.hasPrefix("!["), !line.hasPrefix("<!--"), !ArticleFacts.isFact(String(line)), !line.hasPrefix("```"), line != placeholder, line != unread else { continue }
             let plain = ArticleText.plain(line.short(600)).trimmingCharacters(in: CharacterSet(charactersIn: ">-*| ").union(.whitespaces))
             if !plain.isEmpty { words += (words.isEmpty ? "" : " ") + plain }
         }
@@ -411,7 +469,7 @@ public actor LocalLibrary {
     }
 
     /// Lies beside the others before the entry names it.
-    private func add(_ files: [(name: String, data: Data)], to id: String) throws -> [Entry.File] {
+    func add(_ files: [(name: String, data: Data)], to id: String) throws -> [Entry.File] {
         let place = folder(id).appending(path: "files")
         do {
             if !files.isEmpty { try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true) }
@@ -438,6 +496,18 @@ public actor LocalLibrary {
     }
 
     /// The content of one of its files, as it was stored.
+    func files(of id: String, revision: Int) throws -> (files: [String: Data], damaged: Int) {
+        try load()
+        guard let entry = entries[id], entry.rev == revision, !entry.archived else { throw ReadingProblem.refused(status: 409, reason: "revision_conflict") }
+        var files = [String: Data](), damaged = 0
+        for file in entry.files {
+            if let data = try? Data(contentsOf: folder(id).appending(path: "files").appending(path: file.digest)), SparkTransport.fingerprint(data) == file.digest {
+                files[file.name] = data
+            } else { damaged += 1 }
+        }
+        return (files, damaged)
+    }
+
     func data(of name: String, in id: String) throws -> Data? {
         try load()
         guard let file = entries[id]?.files.first(where: { $0.name == name }) else { return nil }
@@ -935,7 +1005,9 @@ public actor LocalLibrary {
         case "reader":
             let entry = try named(input["id"], present: true)
             guard input["kind"] as? String == ResourceKind.doc.rawValue else { throw Refused(status: 404, reason: "not_found") }
-            let facts: [String: Any?] = ["author": entry.author, "published": entry.published, "seconds": entry.seconds]
+            // The text does not always show it, such as in a paper that came from the Mac.
+            let papers = entry.category == Paper.category ? entry.files.map(\.name).filter { $0.lowercased().hasSuffix(".pdf") } : []
+            let facts: [String: Any?] = ["author": entry.author, "published": entry.published, "seconds": entry.seconds, "paper": papers.count == 1 ? papers[0] : nil]
             return ["kind": "doc", "id": entry.id, "title": entry.title, "rev": entry.rev, "updated": entry.updated, "body": try text(entry), "summary": "",
                     "section": "body", "paragraph": 0, "marks": [Any](), "version": 0, "owner": Self.member, "shared": false]
                 .merging(facts.compactMapValues { $0 }) { $1 }

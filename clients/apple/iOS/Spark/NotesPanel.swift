@@ -12,6 +12,8 @@ struct NotesPanel: View {
     @State private var copied = false
     @State private var editing: Editing?
     @State private var discarding: EarlierNotes.Item?
+    /// The note that was tapped last. Beside the text it offers to be written on.
+    @State private var followed: UUID?
 
     private struct Editing: Identifiable {
         let mark: ReadingMark
@@ -55,7 +57,7 @@ struct NotesPanel: View {
                     let highlight = marked.last, spot = page.spots[marked.id]
                     row(quote: marked.quote, note: highlight.note,
                         remark: marked.parts.lazy.compactMap { remark($0, page.spots[$0.id]) }.first) {
-                        if let spot { page.go(to: highlight.section, block: spot.path[0]); follow() } else { marking.note = .init(id: highlight.id) }
+                        if let spot { page.go(to: highlight.section, block: spot.path[0]); followed = highlight.id; follow() } else { marking.note = .init(id: highlight.id) }
                     }
                     .swipeActions {
                         Button("删除", role: .destructive) { marking.remove(marked.ids, from: page) }.tint(.red)
@@ -65,6 +67,9 @@ struct NotesPanel: View {
                         if page.moved.contains(highlight.id) { Button("确认新位置") { page.confirmPlace(highlight.id) } }
                         Button("编辑批注") { marking.note = .init(id: highlight.id) }
                         Button("删除", role: .destructive) { marking.remove(marked.ids, from: page) }
+                    }
+                    if followed == highlight.id {
+                        Button(highlight.note.isEmpty ? "写批注" : "改批注") { marking.note = .init(id: highlight.id) }.buttonStyle(RoomyButton()).font(.callout).plainRow()
                     }
                     if page.moved.contains(highlight.id) {
                         Button("位置对，就放在这里") { page.confirmPlace(highlight.id) }.buttonStyle(RoomyButton()).font(.callout).plainRow()
@@ -114,11 +119,10 @@ struct NotesPanel: View {
     private func former(_ note: EarlierNotes.Item) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if let quote = note.quote {
-                Text(simplified: ArticleText.plain(quote)).lineLimit(4).foregroundStyle(Color.tone(.muted))
-                    .padding(.leading, 10)
-                    .overlay(alignment: .leading) { Color.tone(.rule).frame(width: 3) }
+                QuoteRecord(words: quote, note: note.note).textSelection(.enabled)
+            } else if !note.note.isEmpty {
+                CommentBox(text: note.note).textSelection(.enabled)
             }
-            if !note.note.isEmpty { Text(simplified: note.note).foregroundStyle(Color.tone(.ink)).textSelection(.enabled) }
             HStack(spacing: 24) {
                 if note.places.count == 1, let place = note.places.first {
                     Button("放回原段") { Task { _ = await page.putBack(note, at: place, in: note.section) } }.fontWeight(.medium)
@@ -152,20 +156,23 @@ struct NotesPanel: View {
     }
 
     private func row(quote: String?, note: String, remark: String?, open: @escaping () -> Void) -> some View {
-        Button(action: open) {
-            VStack(alignment: .leading, spacing: 6) {
-                if let quote {
-                    Text(simplified: quote).lineLimit(4).foregroundStyle(Color.tone(.muted))
-                        .padding(.leading, 10)
-                        .overlay(alignment: .leading) { Color.tone(.mark).frame(width: 3) }
-                }
-                if !note.isEmpty { Text(simplified: note).foregroundStyle(Color.tone(.ink)) }
+        VStack(alignment: .leading, spacing: 6) {
+            if let quote {
+                QuoteRecord(words: quote, note: note, open: open)
                 if let remark { Text(remark).font(.meta).foregroundStyle(Color.tone(.warm)) }
+            } else {
+                // The words were not found again. The row still opens what was written.
+                Button(action: open) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !note.isEmpty { CommentBox(text: note) }
+                        if let remark { Text(remark).font(.meta).foregroundStyle(Color.tone(.warm)) }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
             }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .plainRow()
     }
 }

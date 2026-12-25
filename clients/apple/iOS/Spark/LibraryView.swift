@@ -169,6 +169,8 @@ struct ShelfListing: View {
     @State private var status: StatusPage?
     /// A page of its own that finds things. It leads on to everything, unless it looks through everything already.
     var search: Search?
+    /// Whether 「今天」 has its column, which takes the suggestions and the parts of the shelf from the list.
+    private var hasColumn: Bool { list.onlyToday && search == nil && place.showsColumn }
     @AppStorage("shelf.orders") private var orders = ShelfOrders()
     /// The dates stand in the rows, so a part of the shelf has titles for them only when asked for.
     @AppStorage("shelf.days") private var hasTitles = false
@@ -182,6 +184,8 @@ struct ShelfListing: View {
         if search != nil { rows } else if list.onlyToday {
             // Holding a row down leads to choosing several, so a phone needs no third button.
             rows
+                .besideColumn { todayColumn }
+                .columnButton()
                 .mainPage("今天") {
                     Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: true) }
                     AddMenu(adding: $adding)
@@ -271,7 +275,7 @@ struct ShelfListing: View {
                 ExpiryNote()
                 SyncQuestion(connection: connection.isLocal ? session.connection ?? connection : connection)
                 LibrarySyncQuestion()
-                if connection.isLocal { head(picks) } else if connection.hasFilters { TodaySections(connection: connection, marks: marks, selection: selection) }
+                if connection.isLocal { head(picks) } else if connection.hasFilters { TodaySections(connection: connection, marks: marks, selection: selection, showsBrief: !hasColumn) }
             }
             savedThere
             TitledSection {
@@ -464,8 +468,45 @@ struct ShelfListing: View {
     /// Nothing has been collected yet.
     private var isBlank: Bool { list.onlyToday && connection.isLocal && list.loaded && list.items.isEmpty && connection.facets.value?.total == 0 }
 
-    @ViewBuilder private func head(_ picks: [Pick]) -> some View {
+    private var todayColumn: some View {
+        let picks = picks
+        return List(selection: $selection) {
+            if connection.isLocal {
+                if recommends { recommended(picks) }
+            } else if connection.hasFilters {
+                TodaySections(connection: connection, marks: marks, selection: selection, showsResumed: false)
+            }
+            if connection.facets.value != nil {
+                TitledSection {
+                    let shelves = connection.shelves
+                    ForEach(shelves, id: \.self) { filter in
+                        let unread = connection.unread(of: filter) ?? 0
+                        Button { place.open(filter) } label: {
+                            HStack {
+                                Text(filter.title).lettered(.summary).foregroundStyle(Color.tone(.ink))
+                                Spacer(minLength: 0)
+                                if unread > 0 { Text(unread.words).lettered(.status).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
+                            }
+                            .frame(minHeight: 44).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain).linedRow(top: 2, bottom: 2, isLast: filter == shelves.last)
+                    }
+                } header: { SectionTitle("分类") }
+            }
+        }
+        .pageList()
+    }
+
+    private func recommended(_ picks: [Pick]) -> some View {
         let unread = connection.facets.value?.lists?.unread
+        return TitledSection {
+            ForEach(picks, id: \.item.key) { line($0.item, isUnderDay: false, isLast: $0.item.key == picks.last?.item.key, reason: $0.reason) }
+        } header: {
+            SectionTitle("推荐", action: unread ?? 0 > picks.count { $0.item.read != true } ? ("换一批", { Task { await connection.pick(others: true) } }) : nil)
+        }
+    }
+
+    @ViewBuilder private func head(_ picks: [Pick]) -> some View {
         if let resumed = connection.resumed {
             TitledSection {
                 ResumedRow(title: resumed.item.title, part: connection.progress(of: resumed.item) ?? 0, isBold: chosen(resumed.item))
@@ -474,12 +515,8 @@ struct ShelfListing: View {
             } header: { SectionTitle("继续阅读") }
         }
         // The last ones that were read give way as well.
-        if recommends {
-            TitledSection {
-                ForEach(picks, id: \.item.key) { line($0.item, isUnderDay: false, isLast: $0.item.key == picks.last?.item.key, reason: $0.reason) }
-            } header: {
-                SectionTitle("推荐", action: unread ?? 0 > picks.count { $0.item.read != true } ? ("换一批", { Task { await connection.pick(others: true) } }) : nil)
-            }
+        if recommends, !hasColumn {
+            recommended(picks)
         } else if isBlank {
             TitledSection {
                 ForEach(Adding.first) { start in

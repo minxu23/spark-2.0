@@ -275,5 +275,84 @@ globalThis.createReaderText = () => {
     return found;
   }
 
-  return { languages, ranges, choices, defaults, checked, load, save, apply, survey, written, html, text, pairs };
+  // ---- A passage quoted outside its text: in lists of highlights, notes and sources. One layout for all of them.
+
+  // Signs of Markdown go, bold and lists stay, a heading is one bold line, and nothing in it can be pressed.
+  function quoted(source) {
+    const box = make("div");
+    box.innerHTML = markup(source, 0, survey([source]));
+    // Notes of the article are not part of the words. Brackets written as code stay.
+    for (const note of box.querySelectorAll("sup")) if (note.textContent.startsWith("[^") || note.querySelector("button")) note.remove();
+    for (const heading of box.querySelectorAll("h1,h2,h3,h4,h5,h6")) {
+      const line = make("p"), strong = make("strong");
+      strong.append(...heading.childNodes);
+      line.append(strong);
+      heading.replaceWith(line);
+    }
+    for (const entry of box.querySelectorAll("a,mark,blockquote")) entry.replaceWith(...entry.childNodes);
+    for (const rule of box.querySelectorAll("hr")) rule.remove();
+    // A piece cut out of a paragraph can be nothing but a sign, which alone would show nothing.
+    if (!box.textContent.trim()) box.textContent = source;
+    return { html: box.innerHTML.trim(), length: box.textContent.length, lines: box.querySelectorAll("p,li,tr,br").length };
+  }
+
+  const escaped = value => String(value).replace(/[&<>"']/g, sign => `&#${sign.charCodeAt(0)};`);
+  // Long quotes that were opened stay open when the list is drawn again.
+  const opened = new Set();
+  function settle() {
+    for (const entry of document.querySelectorAll(".hl.folded")) {
+      const words = entry.querySelector(".hl-words"), control = entry.querySelector(".hl-fold");
+      if (!control || !words.clientHeight || words.scrollHeight > words.clientHeight + 4) continue;
+      entry.classList.remove("folded");
+      control.hidden = true;
+    }
+  }
+  // The quote with its dot, and the note under it. `go` is the action and value of the button over the quote
+  // that leads to the passage. `missing` stands where there are no words.
+  function quote({ words = "", note = "", label = "批注", go = null, missing = "", fold = true }) {
+    const shown = words ? quoted(words) : null;
+    // The page folds what may be long, then opens again whatever turns out to fit.
+    const long = fold && shown && (shown.length > 90 || shown.lines > 3);
+    if (long) globalThis.requestAnimationFrame?.(settle);
+    const open = long && opened.has(words);
+    const body = shown ? shown.html : missing ? `<p class="muted">${escaped(missing)}</p>` : "";
+    return `<div class="hl${long && !open ? " folded" : ""}">${body || go ? `<div class="hl-body"><div class="hl-words">${body}</div>${go ?
+      `<button type="button" class="hl-go" data-action="${go[0]}" data-value="${escaped(go[1])}" title="看原文" aria-label="看原文：${escaped((words || note || missing).slice(0, 60))}"></button>` : ""}</div>` : ""}${
+      long ? `<button type="button" class="hl-fold" data-fold="${escaped(words)}" aria-expanded="${open}">${open ? "收起" : "展开"}</button>` : ""}${
+      note.trim() ? `<p class="hl-note"><span class="hl-label">${label}</span><span class="hl-text">${escaped(note)}</span></p>` : ""}</div>`;
+  }
+  globalThis.document?.addEventListener?.("click", ({ target }) => {
+    const control = target.closest?.("[data-fold]");
+    if (!control) return;
+    const open = control.closest(".hl").classList.contains("folded");
+    opened[open ? "add" : "delete"](control.getAttribute("data-fold"));
+    control.closest(".hl").classList.toggle("folded", !open);
+    control.setAttribute("aria-expanded", String(open));
+    control.textContent = open ? "收起" : "展开";
+  });
+
+  // A saved article may open with a list of where it came from and when. Those lines join the one line under its
+  // title. A list with anything else in it stays as it is.
+  const origin = /^\s*[-*+]\s+(来源|发表时间|发布时间|收录时间)\s*[：:]\s*(\S.*?)\s*$/;
+  function sourceLines(paragraph, year = new Date().getFullYear()) {
+    const found = {};
+    for (const line of String(paragraph ?? "").split("\n").filter(line => line.trim())) {
+      const [, name, value] = origin.exec(line) ?? [];
+      if (!name) return null;
+      found[name === "发表时间" ? "发布时间" : name] = value;
+    }
+    if (!Object.keys(found).length) return null;
+    const day = value => {
+      const [, y, month, date] = /^(\d{4})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})/.exec(value ?? "") ?? [];
+      return y ? `${Number(y) === year ? "" : y + " 年 "}${Number(month)} 月 ${Number(date)} 日` : value;
+    };
+    const [, name, address] = /^\[([^\]]*)\]\(<?(https?:\/\/[^\s>)]+)>?\)$/.exec(found.来源 ?? "") ?? [];
+    const [, bare, host] = /^<?(https?:\/\/([^\/\s>?#]+)[^\s>]*)>?$/.exec(found.来源 ?? "") ?? [];
+    // An address the one line cannot carry stays in the list, where it can be pressed.
+    if (!address && !bare && /https?:\/\//i.test(found.来源 ?? "")) return null;
+    return { source: name ?? host ?? (found.来源 ? text(found.来源, 0, survey([found.来源])).trim() : ""), address: address ?? bare ?? "",
+      published: day(found.发布时间), collected: day(found.收录时间) };
+  }
+
+  return { languages, ranges, choices, defaults, checked, load, save, apply, survey, written, html, text, pairs, quote, sourceLines };
 };

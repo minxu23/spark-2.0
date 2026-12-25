@@ -16,9 +16,12 @@ struct TodaySections: View {
     let connection: Connection
     let marks: Bool
     let selection: ShelfItem.Key?
+    /// The two may stand in different columns.
+    var showsBrief = true, showsResumed = true
 
     var body: some View {
-        if let problem = connection.brief.problem {
+        if !showsBrief {
+        } else if let problem = connection.brief.problem {
             Note(text: "今日简报没有读到。\(problem)", action: ("重试", { Task { await connection.brief.load() } })).plainRow()
         } else if let brief = connection.brief.value, !brief.items.isEmpty || brief.edition != nil {
             TitledSection {
@@ -31,7 +34,8 @@ struct TodaySections: View {
                 SectionTitle("今日简报", detail: brief.items.isEmpty ? "" : "未读 \(brief.unread) 篇，选出 \(brief.items.count) 篇")
             }
         }
-        if let resumed = connection.resumed {
+        if !showsResumed {
+        } else if let resumed = connection.resumed {
             row(resumed.item.key, resumed.item.title, "这台设备上次读到这里，" + resumed.moved.formatted(.relative(presentation: .named)))
         } else if let activity = connection.stoppedElsewhere, let kind = ResourceKind(rawValue: activity.target.kind),
            let id = activity.target.id {

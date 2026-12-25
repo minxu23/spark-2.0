@@ -63,7 +63,11 @@ struct ReaderView: View {
     @Environment(\.legibilityWeight) private var weight
 
     /// Whether the notes stand beside the text.
-    private var roomy: Bool { place.roomy }
+    private var roomy: Bool { place.roomy || hasSide }
+    /// A column on the right for the chapters, and for the notes while they are asked for.
+    private var hasSide: Bool { place.column && width >= Place.columnWindow && page.document != nil }
+    private var showsSide: Bool { hasSide && place.showsColumn }
+    private var sideWidth: Double { min(284, max(248, width * 0.22)) }
 
     private var look: Look {
         let style = appearance.style
@@ -84,7 +88,7 @@ struct ReaderView: View {
             // A search found something beside the text.
             .onChange(of: page.aside, initial: true) {
                 switch page.aside {
-                case .notes: panel = true
+                case .notes: showNotes()
                 case .words(let place): (part, saying) = (place, true)
                 case nil: return
                 }
@@ -99,7 +103,7 @@ struct ReaderView: View {
             // Only somebody who asked for a place in the text leaves what was said. A new text does not.
             .onChange(of: page.jumps) { saying = false }
             .sheet(isPresented: $outlining) {
-                ContentsView(page: page, chapters: page.chapters(in: language), here: whereabouts.chapter, hasRelated: !kin.isEmpty, go: go) { panel = true }
+                ContentsView(page: page, chapters: page.chapters(in: language), whereabouts: whereabouts, hasRelated: !kin.isEmpty, go: go) { showNotes() }
             }
             .task(id: [page.document?.rev, page.offlineSince == nil ? 0 : 1]) {
                 // Without the service there are none to be had. Those that are here stay.
@@ -268,6 +272,13 @@ struct ReaderView: View {
         return (connection.joint ?? connection).trashWords([page.leaving], syncs: session.librarySync?.isOn == true)
     }
 
+    /// Brings the column back where the notes would stand in it.
+    private func showNotes() { (panel, place.columnHidden) = (true, false) }
+
+    private func toggleContents() {
+        if !hasSide { outlining = true } else if panel { (panel, place.columnHidden) = (false, false) } else { place.columnHidden.toggle() }
+    }
+
     private func takeRoom(_ take: Bool) {
         guard let home else { return }
         if take { place.notesOwners[home] = own } else if place.notesOwners[home] == own { place.notesOwners[home] = nil }
@@ -278,19 +289,28 @@ struct ReaderView: View {
         HStack(spacing: 0) {
             content.frame(minWidth: beside?.start, maxWidth: beside?.start ?? .infinity)
                 // Beside the notes the bar would show the text below it as a pale strip.
-                .mask { Rectangle().ignoresSafeArea(edges: panel && roomy ? [.bottom, .horizontal] : .all) }
-            if panel, roomy {
+                .mask { Rectangle().ignoresSafeArea(edges: showsBeside ? [.bottom, .horizontal] : .all) }
+            if showsBeside {
                 Color.tone(.rule).frame(width: 1).ignoresSafeArea()
                 if let beside { Color.clear.frame(width: beside.end - beside.start - 1) }
-                NotesPanel(page: page) {}.frame(minWidth: 0, idealWidth: 340, maxWidth: beside == nil ? 340 : .infinity)
+                Group {
+                    if panel {
+                        NotesPanel(page: page) {}
+                    } else {
+                        ContentsView(page: page, chapters: page.chapters(in: language), whereabouts: whereabouts, hasRelated: !kin.isEmpty, go: go, openNotes: { showNotes() }, isBeside: true)
+                    }
+                }
+                .frame(minWidth: 0, idealWidth: hasSide ? sideWidth : 340, maxWidth: beside == nil ? (hasSide ? sideWidth : 340) : .infinity)
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.widthToEdge } action: { width = $0 }
     }
 
-    /// The fold between the text and its notes.
+    private var showsBeside: Bool { hasSide ? showsSide : panel && roomy }
+
+    /// The fold between the text and what stands beside it.
     private var beside: Fold? {
-        guard panel, roomy, let fold = place.fold?.inView(width: width), fold.start > 1 else { return nil }
+        guard showsBeside, let fold = place.fold?.inView(width: width), fold.start > 1 else { return nil }
         return fold
     }
 
@@ -304,7 +324,7 @@ struct ReaderView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     if let since = page.offlineSince { offline(since) }
-                    ReaderTools(page: page, whereabouts: saying ? nil : whereabouts, style: { styling = true }, contents: { outlining = true }).disabled(styling)
+                    ReaderTools(page: page, whereabouts: saying ? nil : whereabouts, style: { styling = true }, contents: toggleContents).disabled(styling)
                 }
                 .background { LinearGradient(colors: [paper.opacity(0), paper], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.45)).ignoresSafeArea().allowsHitTesting(false) }
             }
@@ -317,15 +337,23 @@ struct ReaderView: View {
     }
 
     @ToolbarContentBuilder private var tools: some ToolbarContent {
-        ToolbarItem(placement: .principal) { VersionCapsule { texts }.disabled(styling) }
+        // An article with versions has their capsule there, and its languages are in the menu.
+        // Not from `texts`, which reads where the person is, so that every new chapter would draw the page again.
+        let languageInBar = page.document != nil && !saying && !hasSaid && page.paper == nil && versions.count < 2 && page.bilingual(in: page.text) != nil
+        ToolbarItem(placement: .principal) {
+            Group {
+                if languageInBar { LanguageCapsule(choice: languageChoice) } else { VersionCapsule { texts } }
+            }
+            .disabled(styling)
+        }
         if page.document != nil {
             let state = page.state
             ToolbarItemGroup(placement: .topBarTrailing) {
                 // Beside the text there is room for them. On a phone they are in the menu.
-                if roomy { Button("笔记", image: .notes) { panel.toggle() }.disabled(styling) }
+                if roomy { Button("笔记", image: .notes) { if hasSide, place.columnHidden { (place.columnHidden, panel) = (false, true) } else { panel.toggle() } }.disabled(styling) }
                 Menu("更多", systemImage: "ellipsis.circle") {
-                    if page.bilingual(in: page.text) != nil, !saying { languages.pickerStyle(.inline) }
-                    if !roomy { Button("笔记") { panel = true } }
+                    if page.bilingual(in: page.text) != nil, !saying, !languageInBar { languages.pickerStyle(.inline) }
+                    if !roomy { Button("笔记") { showNotes() } }
                     if page.canTag { Button("标签") { tagging = true } }
                     if canAsk { Button("追问…") { asking = true } }
                     Toggle("稍后再读", isOn: Binding(get: { state.later == true }, set: { page.set(.later, $0) }))
@@ -392,7 +420,7 @@ struct ReaderView: View {
                 lines(asSummary: false)
                 Color.clear.frame(height: 1).id(Mark.last).onAppear { ending = true }.onDisappear { ending = false }.accessibilityHidden(true)
                     .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < ($0.bounds(of: .scrollView)?.height ?? 0) / 2 } action: { whereabouts.isAtEnd = $0 }
-                ReadingEnd(page: page, openNotes: { panel = true }, openTags: { tagging = true }, ask: canAsk ? { asking = true } : nil).modifier(reports(nil, as: .end, mark: Mark.end)).modifier(measured(Mark.end)).id(Mark.end)
+                ReadingEnd(page: page, openNotes: { showNotes() }, openTags: { tagging = true }, ask: canAsk ? { asking = true } : nil).modifier(reports(nil, as: .end, mark: Mark.end)).modifier(measured(Mark.end)).id(Mark.end)
                 if !kin.isEmpty { RelatedRows(kin: kin) { cited = lists?.page($0) }.modifier(reports(nil, as: .end, mark: Mark.related)).modifier(measured(Mark.related)).id(Mark.related) }
                 PageEnd { position.end = $0 }.frame(height: 60).accessibilityHidden(true)
             }
@@ -505,8 +533,10 @@ struct ReaderView: View {
         .background(Color.tone(.soft))
     }
 
+    private var languageChoice: Binding<Bilingual.Language> { Binding(get: { language }, set: { (chosen, showsBoth) = ($0, false) }) }
+
     private var languages: some View {
-        Picker("语言", selection: Binding(get: { language }, set: { (chosen, showsBoth) = ($0, false) })) { ForEach(Bilingual.Language.allCases, id: \.self) { Text($0.title).tag($0) } }
+        Picker("语言", selection: languageChoice) { ForEach(Bilingual.Language.allCases, id: \.self) { Text($0.title).tag($0) } }
     }
 
     /// What makes the page go somewhere, as opposed to its own scrolling.
@@ -661,10 +691,10 @@ struct ReaderView: View {
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(simplified: page.facts.joined(separator: "，")).font(.meta).foregroundStyle(Color.tone(.muted)).padding(.bottom, 16)
             ArticleTitle(text: page.document?.title ?? page.item.title)
+            // One line, whatever the text says about itself at its start.
+            Text(simplified: page.line.joined(separator: "，")).font(.meta).foregroundStyle(Color.tone(.muted)).padding(.top, 10).padding(.bottom, 4)
             Group {
-                if page.bilingual(in: page.text) != nil { languages.pickerStyle(.segmented).controlSize(.large).fixedSize() }
                 if let origin = page.origin, !origin.sources.isEmpty || origin.previous != nil {
                     Button(origin.sources.isEmpty ? "上一版" : "引用的原文 \(origin.sources.count) 处") { citing = true }.buttonStyle(RoomyButton()).font(.callout)
                 }

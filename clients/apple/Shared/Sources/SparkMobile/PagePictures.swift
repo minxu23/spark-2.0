@@ -119,7 +119,7 @@ struct PagePictures: Sendable {
     }
 
     /// Where the lines end that belong together with this one.
-    private static func end(of reference: Reference, in text: String) -> String.Index {
+    static func end(of reference: Reference, in text: String) -> String.Index {
         var place = reference.range.upperBound
         while let next = text[place...].firstIndex(of: "\n") {
             let line = text[text.index(after: next)...].prefix { $0 != "\n" }
