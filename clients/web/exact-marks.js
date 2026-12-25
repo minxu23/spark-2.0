@@ -523,7 +523,7 @@ globalThis.createExactMarks = host => {
   });
 
   const focusMark = id => ([...$("dialog").querySelectorAll('[data-action="exact-edit"]')].find(each => each.dataset.value === id) ??
-    $("reader-marks-toggle"))?.focus();
+    (host.side() ? $("reader-marks").querySelector("button") : $("reader-marks-toggle")))?.focus();
 
   // ---- Showing
 
@@ -559,6 +559,9 @@ globalThis.createExactMarks = host => {
       `<p class="exact-words">${esc(mark.note)}</p><div class="actions reader-tools">${button("编辑笔记", "exact-edit", id)}</div>`}</div>`;
   }
 
+  // With the list in the column, the text shows the colour only.
+  const inText = (entry, [id, mark]) => !host.side() && (mark.note || entry.editing?.id === id);
+
   // The marks of the section on screen by paragraph.
   function beside(entry, reader) {
     const result = new Map();
@@ -587,7 +590,7 @@ globalThis.createExactMarks = host => {
     for (const [index, list] of marks) {
       next.set(index, [
         JSON.stringify(list.map(([id, mark]) => [id, mark.start, mark.end, Boolean(mark.note)])),
-        JSON.stringify(list.filter(([id, mark]) => mark.note || entry.editing?.id === id).map(([id, mark]) => [id, mark.note, entry.editing?.id === id]))
+        JSON.stringify(list.filter(row => inText(entry, row)).map(([id, mark]) => [id, mark.note, entry.editing?.id === id]))
       ]);
     }
     for (const index of new Set([...drawn.keys(), ...next.keys()])) {
@@ -597,6 +600,8 @@ globalThis.createExactMarks = host => {
     reader.exactDrawn = next;
     const field = $("exact-note"), writing = field && document.activeElement === field ? [field.selectionStart, field.selectionEnd] : null;
     const update = () => {
+      // After a move between the text and the column, cards of the other place would stay.
+      if (all) for (const place of $("reader-scroll").querySelectorAll("[data-exact-notes]")) place.replaceChildren();
       for (const [index, text, cards] of changed) {
         const block = $(`reader-p-${index}`), list = marks.get(index) ?? [];
         if (!block) continue;
@@ -612,7 +617,7 @@ globalThis.createExactMarks = host => {
           }
         }
         if (cards) {
-          block.querySelector("[data-exact-notes]").innerHTML = list.filter(([id, mark]) => mark.note || entry.editing?.id === id)
+          block.querySelector("[data-exact-notes]").innerHTML = list.filter(row => inText(entry, row))
             .map(([id, mark]) => card(entry, id, mark)).join("");
         }
       }
@@ -631,25 +636,28 @@ globalThis.createExactMarks = host => {
   }
 
   function showList(entry, reader, marks) {
-    const panel = $("reader-marks");
-    const here = new Set([...marks.values()].flat().map(([id]) => id));
+    const panel = $("reader-marks"), side = host.side();
+    const here = new Set(side ? [] : [...marks.values()].flat().map(([id]) => id));
     const list = ordered(current(entry)), stale = !fresh(entry);
-    const rows = list.map(([id, mark]) => {
+    // A long list would push itself out of the column. What needs an answer is always there.
+    const folds = side && list.length > 4;
+    const seen = folds && !entry.all ? list.filter(([id, mark], index) => index < 3 || mark.state !== "current" || entry.editing?.id === id) : list;
+    const rows = seen.map(([id, mark]) => {
       // The text shows this one open already.
       const editing = entry.editing?.id === id && !here.has(id);
       const remark = !placed(mark) ? "待核对：原文已经改动，没有找到这一处。" : mark.state === "moved" ? "原文改过，这一处的位置变了，请核对。" : "";
-      return `<li>${quoted(mark)}${editing ? form(entry) : mark.note ? `<p class="exact-words">${esc(mark.note)}</p>` : ""}
+      const words = `${mark.note ? `<span class="exact-words">${esc(mark.note)}</span>` : ""}${mark.quote ? `<small>${esc(host.plain(mark.quote))}</small>` : ""}`;
+      return `<li>${placed(mark) && !stale ? `<button type="button" class="side-note" title="看原文" data-action="exact-go" data-value="${esc(id)}">${words}</button>` : `<div class="side-note">${words}</div>`}
         ${remark ? `<p class="exact-remark">${remark}</p>` : ""}
-        ${editing ? "" : `<div class="actions reader-tools">${placed(mark) && !stale ? button("看原文", "exact-go", id) : ""}
-          ${mark.state === "moved" && !stale ? button("位置没错", "exact-confirm", id) : ""}
-          ${button(mark.note ? "编辑笔记" : "写笔记", "exact-edit", id)}${button("删除", "exact-remove", id)}</div>`}</li>`;
+        ${editing ? form(entry) : `<div class="actions reader-tools">${mark.state === "moved" && !stale ? button("位置没错", "exact-confirm", id) : ""}
+          ${button(mark.note ? "改笔记" : "写笔记", "exact-edit", id)}</div>`}</li>`;
     }).join("");
-    const html = `<p role="status" id="exact-status">${stale ? "原文刚更新过，重新打开后才能对上位置。" : esc(entry.problem)}</p>
+    const html = `<h3>笔记${list.length ? ` ${list.length}` : ""}</h3><p role="status" id="exact-status">${stale ? "原文刚更新过，重新打开后才能对上位置。" : esc(entry.problem)}</p>
       <div class="actions">${stale ? button("重新打开", "reader-reload") : ""}${entry.ops.length && !entry.running ? button("重试保存", "exact-retry") : ""}</div>
       ${entry.kept.length ? `<div class="exact-kept">${entry.kept.map(({ quote, note }, index) =>
         `<label>没有保存的文字<textarea rows="2" readonly data-exact-kept="${index}"></textarea></label>`).join("")}
         ${button("清除这些文字", "exact-forget")}</div>` : ""}
-      ${rows ? `<ul>${rows}</ul>` : '<p class="muted">在正文里选中文字，就能划线或写笔记。手机和 Mac 上的划线也在这里。</p>'}`;
+      ${rows ? `<ul>${rows}</ul>${folds && (entry.all || seen.length < list.length) ? button(entry.all ? "收起" : `全部 ${list.length} 条`, "exact-all", "", "link") : ""}` : '<p class="muted">在正文里选中文字，就能划线或写笔记。手机和 Mac 上的划线也在这里。</p>'}`;
     if (panel.exactHTML === html && panel.childNodes.length) return;
     const focused = panel.contains(document.activeElement) ? document.activeElement.dataset : null;
     panel.exactHTML = html;
@@ -664,7 +672,7 @@ globalThis.createExactMarks = host => {
   function showToggle(entry) {
     const toggle = $("reader-marks-toggle");
     if (!toggle) return;
-    toggle.hidden = !entry;
+    toggle.hidden = !entry || host.side();
     if (!entry) return;
     const marks = [...current(entry).values()], check = marks.filter(mark => mark.state !== "current").length;
     toggle.textContent = [marks.length ? `划线 ${marks.length}` : "划线", ...(check ? [`待核对 ${check}`] : []),
@@ -700,6 +708,9 @@ globalThis.createExactMarks = host => {
       entry.editing = null;
       draw(entry);
       focusMark(id);
+    } else if (action === "exact-all") {
+      entry.all = !entry.all;
+      draw(entry);
     } else if (action === "exact-confirm") {
       if (entry.marks.get(value)?.state === "moved" && !entry.ops.some(op => op.type === "place" && op.id === value)) push(entry, { type: "place", id: value });
     } else if (action === "exact-go") {
@@ -717,7 +728,7 @@ globalThis.createExactMarks = host => {
     adopt, render, redraw, act, hideBar, sourceMap,
     bar: `<div id="exact-bar" class="exact-bar" role="toolbar" aria-label="所选文字" hidden>
       ${button("划线", "exact-mark")}${button("写笔记", "exact-write")}</div>`,
-    available: reader => Boolean(entryOf(reader)),
+    available: reader => Boolean(entryOf(reader)), toggle: reader => showToggle(entryOf(reader)),
     list: reader => { const entry = entryOf(reader); return entry ? ordered(current(entry)).map(([, { quote, note }]) => ({ quote: quote ?? "", note: note ?? "" })) : null; },
     version: reader => entryOf(reader)?.version,
     // Another change of the personal state went through and moved the shared number on.
