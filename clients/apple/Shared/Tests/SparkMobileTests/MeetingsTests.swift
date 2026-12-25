@@ -44,6 +44,13 @@ import Testing
         #expect(groups[2].title == "未归类")
     }
 
+    /// What a phone holds before the list of a meeting has come: no track, no number, no role.
+    @Test func talksWithoutAListStillMakeAMeeting() throws {
+        let group = try #require(Gatherings.make([piece("b", "后讲的", of: "示例大会", at: 2000), piece("a", "先讲的", of: "示例大会", at: 1000)], category: "会议").first)
+        #expect(group.talks.map(\.item.id) == ["a", "b"])
+        #expect(group.tracks.isEmpty && group.overview == nil && group.pages.isEmpty)
+    }
+
     @Test func shortVideosStandApartInAProgramme() throws {
         let watch = "https://www.youtube.com/watch?v=abcdefghijk"
         let groups = Gatherings.make([
