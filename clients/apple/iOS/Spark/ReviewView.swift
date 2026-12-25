@@ -9,6 +9,8 @@ enum ReviewChoice: Hashable {
     case discussion
     /// The three pages that stand beside each other.
     case notes, reports, topics
+    /// The research projects of the service, beside those three.
+    case research
     /// The highlights about the topic of the week.
     case marks
 
@@ -16,7 +18,7 @@ enum ReviewChoice: Hashable {
     var isReading: Bool {
         switch self {
         case .session, .report, .discussion: true
-        case .notes, .reports, .topics, .marks: false
+        case .notes, .reports, .topics, .research, .marks: false
         }
     }
 }
@@ -29,6 +31,8 @@ struct ReviewView: View {
     @State private var columns = NavigationSplitViewVisibility.all
     /// The pages here are opened by buttons, not by a list's selection, so a phone is told which column to show.
     @State private var front = NavigationSplitViewColumn.sidebar
+    /// Whether the overview is on the screen.
+    @State private var overviewShown = false
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
@@ -38,13 +42,19 @@ struct ReviewView: View {
             }
             .paperBehindTabs()
             .listWidth(upTo: place.fold)
+            .onAppear { overviewShown = true }
+            .onDisappear { overviewShown = false }
         } detail: {
             detail
         }
         .navigationSplitViewStyle(.balanced)
         .onChange(of: place.review, initial: true) { front = place.review == nil ? .sidebar : .detail }
-        // Going back on a phone closes what was open.
-        .onChange(of: front) { if front == .sidebar, width == .compact { place.review = nil } }
+        // Going back on a phone closes what was open. A page that goes back inside the column says the same
+        // while the overview is not there. Without a correction the column would lose what it shows.
+        .onChange(of: front) {
+            guard front == .sidebar, width == .compact else { return }
+            if overviewShown { place.review = nil } else if place.review != nil { front = .detail }
+        }
         .columns($columns, fitting: place.leavesList(on: .review) ? .detailOnly : .all, article: place.review)
         // What was interrupted goes on, as on the page of all tasks.
         .task { episodes?.resume() }
@@ -73,6 +83,8 @@ struct ReviewView: View {
                     .besideFold()
                     .id(choice)
             }
+        case .research:
+            ResearchStack().besideFold()
         case nil:
             ContentUnavailableView(connection.isLocal ? "选一项复盘内容" : "选一次讨论或一篇报告", systemImage: Place.Tab.review.symbol)
                 .foregroundStyle(Color.tone(.muted))
@@ -87,7 +99,7 @@ struct ReviewView: View {
         case .reports: ReportsPage(connection: connection, episodes: episodes)
         case .topics: TopicsPage(connection: connection, episodes: episodes)
         case .marks: WeekMarksPage(connection: connection)
-        case .session, .report, .discussion: EmptyView()
+        case .session, .report, .discussion, .research: EmptyView()
         }
     }
 }
@@ -105,6 +117,7 @@ private struct ServiceReview: View {
             if let problem = sessions.problem ?? reports.problem {
                 Note(text: problem, action: ("重试", { Task { await load() } })).plainRow()
             }
+            if let research = connection.research { ResearchCard(research: research) }
             if let items = sessions.value, !items.isEmpty {
                 TitledSection {
                     ForEach(items) { item in

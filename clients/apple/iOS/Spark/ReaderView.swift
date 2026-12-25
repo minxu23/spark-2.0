@@ -132,6 +132,7 @@ struct ReaderView: View {
                 FootnoteView(label: footnote.label, text: page.footnote(footnote.label, in: footnote.section))
             }
             .fullScreenCover(item: $marking.file) { FileCover(page: page, name: $0.name) }
+            .modifier(GathersResearch(page: page, marking: marking))
             .task {
                 await page.open()
                 await page.clipper?.look(page.item.id)

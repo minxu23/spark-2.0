@@ -45,6 +45,8 @@ import SparkCore
     /// Only the library of this phone reads web pages by itself.
     public let clipper: Clipper?
     public let folded: FoldedSources
+    /// Research projects, on a service that opens them to phones. They are only in memory.
+    public let research: Research?
     let identity: ReadingStore.Identity
     let writer: WritingClient
     let token: String
@@ -95,6 +97,7 @@ import SparkCore
         drafts = DraftStore(folder: notes, identity: identity, place: client.route.place, isKnown: isKnown || clipper != nil)
         offline = OfflineShelf(folder: notes, identity: identity, service: service, info: info, expires: expires, token: token, place: client.route.place, isKnown: isKnown)
         folded = FoldedSources(folder: notes, name: identity.file)
+        research = clipper == nil && info.investment?.phone == true ? Research() : nil
         writer = WritingClient(route: client.route, token: token, send: send)
         sync = ReadingSync(store: store)
         self.client = client
@@ -124,6 +127,7 @@ import SparkCore
         sessions.connection = self
         tasks.connection = self
         sync.connection = self
+        research?.connection = self
     }
 
     public var hasFilters: Bool { info.library?.filters == true }
@@ -548,6 +552,7 @@ import SparkCore
     func hidePages() {
         for page in pages.values { page.hide() }
         pages = [:]
+        research?.clear()
     }
 
     public func expiresSoon(at now: Date = Date()) -> Bool {

@@ -4,7 +4,8 @@ It writes link, wrong (a false fingerprint), owner and page to the given file, t
 Commands on standard input: `allow` and `deny` answer the waiting phone, `link` writes a fresh link,
 `state` prints a digest of everything a phone could have changed, `docs` and `jobs` what is there.
 `lose`, `cut` and `away` act on the next writes until `normal`: the reply is dropped, the request is dropped, or nobody
-answers at all. `terms` offers episodes that cost money. `other` makes a link for another member. No episode is ever processed.
+answers at all. `terms` offers episodes that cost money. `other` makes a link for another member. Two research projects are
+there, one of them empty. No episode is ever processed.
 """
 import base64
 import hashlib
@@ -185,6 +186,37 @@ def seed(session, count):
     return guest
 
 
+def study(session, guest):
+    """A project that both take part in, with something to review, and one that is empty."""
+    made = session("investment_create", request="study", kind="competition", data=dict(name="合成项目：供应链重组", timezone="Asia/Shanghai"))
+    me, other = session("capabilities")["member"], guest("capabilities")["member"]
+    session("investment_members", id=made["id"], rev=made["rev"], request="study-members",
+            members=[dict(member=me, name="甲", access="lead", duties=[]), dict(member=other, name="乙", access="edit", duties=[])])
+    article = session("reader", kind="doc", id="article")
+
+    def add(*changes, **more):
+        session("investment_write", id=made["id"], request=f"study-{changes[0][1]}-{changes[0][2]}",
+                changes=[dict(type=kind, id=key, base=base, data=data) for kind, key, base, data in changes], **more)
+
+    thesis = dict(statement="主要客户会在一年内引入第三家供应商", status="pending", owner=me, nextReview="2026-01-05")
+    add(("thesis", "supplier", 0, thesis), ("thesis", "share", 0, dict(statement="现有供应商的份额会降到五成以下", status="pending", owner=other, nextReview="2026-01-20")))
+    add(("thesis", "supplier", 1, dict(thesis, status="partial", reason="两家客户已经开始认证。")))
+    add(("evidence", "quote", 0, dict(material="weekly", position=dict(section="body", paragraph=1), nature="third")),
+        ("link", "quote-link", 0, dict(evidence="quote", target=dict(type="thesis", id="supplier"), relation="supports")),
+        ("evidence", "contrary", 0, dict(material="weekly", position=dict(section="body", paragraph=9), nature="third")),
+        ("link", "contrary-link", 0, dict(evidence="contrary", target=dict(type="thesis", id="supplier"), relation="opposes")),
+        material=dict(id="weekly", source=dict(kind="doc", id="article", rev=article["rev"])))
+    add(("task", "cycle", 0, dict(question="新供应商的认证周期有多长？", owner=me, blocking=False, state="open", due="2026-01-03")),
+        ("task", "stop", 0, dict(question="名单由谁确认？", owner=other, blocking=True, state="open")),
+        ("event", "list", 0, dict(title="客户公布年度供应商名单", date="2027-06-14", status="expected")),
+        ("metric", "part", 0, dict(name="第一大供应商份额", unit="%", scope="consolidated", span="single")))
+    for number, value in ((2, "61.5"), (3, "58")):
+        end = {2: "2026-06-30", 3: "2026-09-30"}[number]
+        add(("observation", f"part-{number}", 0, dict(metric="part", period=dict(type="quarter", year=2026, n=number, end=end), kind="actual", value=value, confirmed=number == 2)))
+    add(("decision", "diary", 0, dict(kind="diary", action="track", reason="等年度名单公布后再看一次。")))
+    session("investment_create", request="study-empty", kind="security", data=dict(name="合成项目：空白", timezone="Asia/Shanghai"))
+
+
 def fingerprint(session):
     """Digest of documents, reading state, personal state and tasks. Reading must leave it unchanged."""
     digest = hashlib.sha256()
@@ -222,6 +254,7 @@ def main():
                 service.listener(session.workspace, 0) as local, \
                 service.phone_listener(session.workspace, Path(root) / "state", port, local) as phones:
             guest = seed(session, 120)
+            study(session, guest)
             # Tasks can be started and stopped, but nothing here takes them on.
             session.workspace.enabled = True
             phones.RequestHandlerClass, usual = Phones, tasks.episode_terms
