@@ -5,12 +5,11 @@ import SwiftUI
 /// The evidence of a judgement as a bundle of threads. The numbers beside it say the same, so nobody has to see it.
 struct EvidencePicture: View {
     let evidence: [Bool]
-    var spread = 33.0
     var seed = 2.0
 
     var body: some View {
         Canvas { canvas, size in
-            let picture = EvidenceThreads(evidence, width: size.width, height: size.height, spread: spread, seed: seed)
+            let picture = EvidenceThreads(evidence, width: size.width, height: size.height, seed: seed)
             for (index, thread) in picture.threads().enumerated() {
                 var path = Path()
                 path.addLines(thread.map { CGPoint(x: $0.x, y: $0.y) })
@@ -51,7 +50,7 @@ struct ResearchTop: View {
         Group {
             if let lead = research.lead { judgement(lead) } else if research.projects?.isEmpty == true || research.hasNoJudgement { start } else {
                 // On its way, or it could not be read, which the list below says.
-                EvidencePicture(evidence: [], spread: 36, seed: 4).padding(.horizontal, -21)
+                EvidencePicture(evidence: [], seed: 4).padding(.horizontal, -21)
                     .overlay { if research.projects == nil, research.problem == nil { ProgressView("正在读取…").tint(Color.onBlue) } }
             }
         }
@@ -63,14 +62,13 @@ struct ResearchTop: View {
     private var start: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("写下一个判断，\n用读过的文章检验它").font(.title.weight(.bold)).lineLimit(3).minimumScaleFactor(0.6).padding(.top, 8).accessibilityAddTraits(.isHeader).layoutPriority(1)
-            EvidencePicture(evidence: [], spread: 38, seed: 4).frame(minHeight: 30).padding(.horizontal, -21)
+            EvidencePicture(evidence: [], seed: 4).frame(minHeight: 30).padding(.horizontal, -21)
             Button { adding = true } label: { Text("新建研究项目").frame(maxWidth: .infinity) }.buttonStyle(OnBlueButton())
         }
     }
 
     private func judgement(_ lead: ResearchLead) -> some View {
-        let more = research.dueCount - 1
-        return VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             Button { place.study(.judgement(project: lead.project.id, id: lead.thesis)) } label: {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .firstTextBaseline, spacing: 9) {
@@ -81,7 +79,7 @@ struct ResearchTop: View {
                     }
                     .lineLimit(1)
                     Text(simplified: lead.statement).font(.title.weight(.bold)).lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.leading).padding(.top, 6).layoutPriority(1)
-                    EvidencePicture(evidence: lead.evidence, spread: more > 0 ? 20 : 33).frame(minHeight: 30).padding(.horizontal, -21)
+                    EvidencePicture(evidence: lead.evidence).frame(minHeight: 30).padding(.horizontal, -21)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).contentShape(.rect)
                 .accessibilityElement(children: .combine).accessibilityHint("打开判断")
@@ -89,19 +87,11 @@ struct ResearchTop: View {
             HStack(spacing: 18) {
                 counts(lead)
                 Spacer(minLength: 0)
-                if lead.isDue { Button("今天复核") { review(lead) }.buttonStyle(OnBlueButton()) } else if !lead.day.isEmpty {
+                if lead.isDue { Button(research.dueCount > 1 ? "今天复核 \(research.dueCount)" : "今天复核") { review(lead) }.buttonStyle(OnBlueButton()) } else if !lead.day.isEmpty {
                     Text(researchDay(lead.day) + "复核").font(.subheadline).monospacedDigit().foregroundStyle(Color.onBlueFaint)
                 }
             }
             .lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 46)
-            if lead.isDue, more > 0 {
-                Button { place.study() } label: {
-                    HStack { Text("另有 \(more) 个判断今天复核").monospacedDigit(); Spacer(minLength: 0); Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).accessibilityHidden(true) }
-                        .font(.subheadline).lineLimit(1).frame(minHeight: 44).contentShape(.rect)
-                }
-                .overlay(alignment: .top) { Color.onBlue.opacity(0.22).frame(height: 1) }
-                .padding(.top, 8).padding(.bottom, -10)
-            }
         }
     }
 

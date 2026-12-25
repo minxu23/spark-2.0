@@ -107,9 +107,9 @@ public struct EvidenceThreads: Sendable {
     public let knots: [Knot]
     private let spread, seed: Double
 
-    public init(_ evidence: [Bool], width: Double, height: Double, spread: Double = 33, seed: Double = 2) {
+    public init(_ evidence: [Bool], width: Double, height: Double, seed: Double = 2) {
         let last = Array(evidence.suffix(Self.most))
-        (self.width, self.height, self.spread, self.seed) = (width, height, spread, seed)
+        (self.width, self.height, self.spread, self.seed) = (width, height, height * 0.36, seed)
         knots = last.enumerated().map { index, supports in
             let x = Double(index + 1) / Double(last.count + 1) * width
             return Knot(x: x, y: Self.middle(x, width, height, seed), supports: supports)
