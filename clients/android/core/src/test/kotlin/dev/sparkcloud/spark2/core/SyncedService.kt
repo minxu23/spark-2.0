@@ -20,7 +20,8 @@ class SyncedService : Transport {
     var summary = ""
 
     class Article(var title: String, var body: String, var rev: Int = 1, var archived: Boolean = false, var shared: Boolean = false, var category: String = "", var source: String = "",
-                  var files: List<Map<String, String>> = emptyList(), starred: Boolean = false, remark: String = "") {
+                  var files: List<Map<String, String>> = emptyList(), starred: Boolean = false, remark: String = "",
+                  var owner: String = "owner", var link: String? = null, var updated: Long = 100, var summary: String = "") {
         var version = 0
         val fields = mutableMapOf<String, JsonElement>()
         var marks = mapOf<String, Map<String, JsonElement>>()
@@ -103,9 +104,9 @@ class SyncedService : Transport {
         val id = text("id") ?: input["target"]?.jsonObject?.getValue("id")?.jsonPrimitive?.content ?: ""
         val article = articles[id]
         return when (operation) {
-            "shelf" -> reply(mapOf("items" to articles.filter { !it.value.archived }.toSortedMap().map { (id, one) ->
-                mapOf("kind" to "doc", "id" to id, "title" to one.title, "rev" to one.rev, "updated" to 100, "owner" to "owner", "shared" to one.shared, "category" to one.category,
-                      "source" to one.source, "summary" to "", "read" to one.on("read"), "starred" to one.starred, "later" to one.on("later"), "notes" to one.marks.size) + if (tellsVersions) mapOf("personal" to one.version) else emptyMap()
+            "shelf" -> reply(mapOf("items" to articles.filter { !it.value.archived && (text("query").isNullOrEmpty() || text("query")!! in it.value.body) && (text("owned") != "mine" || it.value.owner == "owner") }.toSortedMap().map { (id, one) ->
+                mapOf("kind" to "doc", "id" to id, "title" to one.title, "rev" to one.rev, "updated" to one.updated, "owner" to one.owner, "link" to one.link, "shared" to one.shared, "category" to one.category,
+                      "source" to one.source, "summary" to one.summary, "read" to one.on("read"), "starred" to one.starred, "later" to one.on("later"), "notes" to one.marks.size) + if (tellsVersions) mapOf("personal" to one.version) else emptyMap()
             }, "next" to null))
             "versions" -> reply(input.getValue("ids").jsonArray.map { it.jsonPrimitive.content }.filter { articles[it]?.archived == false }.associateWith { articles.getValue(it).rev })
             "pull" -> reply(mapOf("items" to articles.toSortedMap().map { (id, one) -> mapOf("id" to id, "title" to one.title, "rev" to one.rev, "owner" to "owner", "archived" to one.archived) }, "next" to null))
@@ -119,7 +120,7 @@ class SyncedService : Transport {
             }
             "reader" -> if (article == null || article.archived) refusal(404, "not_found") else
                 reply(mapOf("kind" to "doc", "id" to id, "title" to article.title, "rev" to article.rev, "updated" to 100, "body" to article.body, "summary" to summary, "section" to "body",
-                            "paragraph" to article.paragraph, "marks" to article.notes, "version" to article.readingVersion, "owner" to "owner", "shared" to article.shared))
+                            "paragraph" to article.paragraph, "marks" to article.notes, "version" to article.readingVersion, "owner" to article.owner, "shared" to article.shared))
             "reading_save" -> {
                 if (number("version") != article!!.readingVersion || number("rev") != article.rev) return conflict()
                 article.readingVersion += 1

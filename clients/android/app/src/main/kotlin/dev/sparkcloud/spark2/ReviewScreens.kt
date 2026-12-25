@@ -62,7 +62,7 @@ class ReviewWish(val kind: Review.Kind, val articles: List<String> = emptyList()
 @Composable
 fun ReviewScreen(connection: Connection, place: Place, covered: Boolean) {
     val session = session
-    val episodes = session.episodes?.takeIf { connection.isLocal }
+    val episodes = session.episodes
     val talk: (@Composable () -> Unit)? = if (place.talks && episodes != null) ({ DiscussionScreen(remember(episodes) { episodes.discussion(null) }, episodes, place, covered) { place.talks = false } }) else null
     Listing(connection, place, covered, talk) {
         val list = connection.list(ShelfFilter(category = "报告"))
@@ -74,8 +74,8 @@ fun ReviewScreen(connection: Connection, place: Place, covered: Boolean) {
         LaunchedEffect(episodes) { episodes?.resume() }
         Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             MainTop("复盘") { PictureButton(R.drawable.search, "搜索") { place.search() } }
-            Rows(connection, list, place, remember(connection) { place.rows(list.base) }, Modifier.weight(1f), today = false, work = work, covered = covered, reload = { list.reload() },
-                 empty = { Note(if (connection.isLocal) "写好的复盘会列在这里。" else "${connection.service.title} 上还没有报告。") }, show = { place.review = it.key }) {
+            Rows(connection, list, place, remember(connection) { place.rows(list.base) }, Modifier.weight(1f), today = false, work = work, covered = covered, reload = { list.reload(); connection.refreshGuests() },
+                 empty = { Note("写好的复盘会列在这里。") }, show = { place.review = it.key }) {
                 if (episodes == null) return@Rows
                 item("tiles") { Inset { Tiles({ place.over = Place.Over.Write(ReviewWish(it)) }) { place.talks = true } } }
                 val halt = state?.halt

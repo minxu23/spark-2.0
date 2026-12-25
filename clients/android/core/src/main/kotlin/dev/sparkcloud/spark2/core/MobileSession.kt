@@ -123,7 +123,7 @@ class Connection internal constructor(
         else pages[key] ?: (known(key) ?: if (isLocal) ShelfItem(key.kind, key.id, "", 0, 0) else null)?.let(::page)
 
     /** What the lists say about an article that was opened by its name alone, such as from a report. */
-    suspend fun row(key: ShelfItem.Key): ShelfItem? = known(key) ?: try { library?.item(key.id) } catch (_: LocalLibrary.Problem) { null }
+    suspend fun row(key: ShelfItem.Key): ShelfItem? = if (key.isAway) guests?.row(key) else known(key) ?: try { library?.item(key.id) } catch (_: LocalLibrary.Problem) { null }
 
     /** A list asked for after a choice was taken over knows it, or knows of a later one. */
     internal fun remember(items: List<ShelfItem>, asked: Long) {
@@ -202,6 +202,9 @@ class Connection internal constructor(
 
     /** An article as the lists show it now. */
     private suspend fun find(key: ShelfItem.Key): ShelfItem? = try { if (library == null) known(key) else library.listed(key, store.freshStates(), guests?.snapshot()) } catch (_: LocalLibrary.Problem) { null }
+
+    /** How much of an article lies above the screen, from 0 to 1, where it was read last. */
+    fun part(item: ShelfItem): Float = (listOf(item.key) + guests?.others(item.key).orEmpty()).mapNotNull { key -> host(key)?.store?.record(key.there) }.maxByOrNull { it.moved ?: 0 }?.part ?: 0f
 
     private val _picks = MutableStateFlow<List<Pick>?>(null)
     /** Three articles to begin with. They stay until the person wants others, so nothing moves while they are read. */

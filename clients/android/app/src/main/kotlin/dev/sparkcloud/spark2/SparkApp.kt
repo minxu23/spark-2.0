@@ -10,7 +10,6 @@ import android.os.Handler
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import dev.sparkcloud.spark2.core.DeviceStore
 import dev.sparkcloud.spark2.core.HttpsTransport
 import dev.sparkcloud.spark2.core.LocalLibrary
@@ -78,17 +77,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        dress()
         session.restore()
         // An activity that comes back still carries the link of its first start.
         if (savedInstanceState == null) read(intent) else forgetLink()
-        setContent { SparkTheme { RootScreen(session, app.note) } }
+        setContent { Dressed(::dress) { RootScreen(session, app.note) } }
     }
 
     /** The bars of the system take the colours of the day or of the night. */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        enableEdgeToEdge()
+        dress()
     }
 
     override fun onStart() {

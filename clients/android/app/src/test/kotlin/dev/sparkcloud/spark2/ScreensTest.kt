@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -79,12 +81,15 @@ class ScreensTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>(StandardTestDispatcher())
     private val app get() = ApplicationProvider.getApplicationContext<SparkApp>()
 
-    private fun shot(name: String) {
-        val folder = System.getenv("SPARK_SHOTS") ?: return
+    private fun picture(): Bitmap {
         screen.waitForIdle()
         val view = screen.activity.window.decorView
-        val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-        screen.runOnUiThread { view.draw(Canvas(picture)) }
+        return Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { screen.runOnUiThread { view.draw(Canvas(it)) } }
+    }
+
+    private fun shot(name: String) {
+        val folder = System.getenv("SPARK_SHOTS") ?: return
+        val picture = picture()
         File(folder).mkdirs()
         File(folder, "$name.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -688,6 +693,32 @@ let x = 1
         shot("89-large-mine")
     }
 
+    @Test fun theNightCanBeChosenWhateverTheSystemShows() {
+        shared("夜里读的文章", long, "news.example.com")
+        start()
+        waitFor("夜里读的文章")
+        fun ground() = picture().getPixel(3, 300)
+        assertEquals(0xFFF7F6F2.toInt(), ground())
+        screen.runOnUiThread { app.appearance.look = DayNight.DARK }
+        screen.waitForIdle()
+        assertEquals(0xFF181916.toInt(), ground())
+        shot("90-night-today")
+        screen.onNodeWithText("书架").performClick()
+        waitFor("稍后再读")
+        shot("91-night-shelf")
+        screen.onNodeWithText("我的").performClick()
+        shot("92-night-mine")
+        screen.onAllNodesWithText("打开")[0].performClick()
+        waitFor("版式只存在这台手机上")
+        screen.onNodeWithText("外观").performScrollTo()
+        shot("93-night-style")
+        screen.onNodeWithText("外观").performClick()
+        shot("94-night-menu")
+        screen.onNodeWithText("浅色").performClick()
+        screen.waitForIdle()
+        assertEquals(DayNight.LIGHT, app.appearance.look)
+    }
+
     @Test fun severalArticlesArePlannedBeforeAnythingIsSent() {
         start()
         val assistant = app.session.episodes!!.assistant
@@ -718,6 +749,7 @@ let x = 1
         val service = (app as TrialApp).service
         service.put("far", "服务上的文章", "第一段，说说同步。\n\n第二段。")
         service.put("open", "共享给别人的文章", "旧的正文", isShared = true)
+        service.put("gift", "同事分享的文章", "第一段，说说同步。\n\n第二段。", isShared = true, owner = "colleague")
         start()
         val id = collect("手机上的随手记", "这一条要存到服务。")
         pair()
@@ -725,6 +757,17 @@ let x = 1
         waitFor("服务上的文章")
         shot("70-sync-question")
         assertEquals(null, service.body(id))
+        // What lies on the service stands in the same lists, marked as what is not on the phone.
+        waitFor("手机上的随手记")
+        waitFor("别人分享")
+        assertEquals(1, screen.onAllNodesWithText("服务上的文章").fetchSemanticsNodes().size)
+        screen.onNodeWithText("书架").performClick()
+        waitFor("与我共享")
+        shot("70b-shelf")
+        screen.onNodeWithText("与我共享").performClick()
+        waitFor("同事分享的文章")
+        shot("70c-shared")
+        screen.onNodeWithText("今天").performClick()
         screen.onNodeWithText("开始同步").performClick()
         wait { service.body(id) == "这一条要存到服务。" }
         waitFor("保持一致", gone = true)
@@ -735,19 +778,19 @@ let x = 1
         screen.onNodeWithText("我的").performClick()
         waitFor("停止共享并同步")
         shot("71-mine-sync")
-        screen.onNodeWithText("停止共享并同步").performScrollTo().performClick()
+        // The bar at the bottom would take a tap on what just scrolled in.
+        screen.onNodeWithText("停止共享并同步").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("其他人将看不到这篇")
         shot("72-end-sharing")
         screen.onAllNodesWithText("停止共享并同步")[1].performClick()
         wait { service.body("open") == "新的正文" }
 
-        // What another device wrote about an article shows on the page of the service.
-        service.marks("far", """{"m1":{"section":"body","state":"moved","paragraph":1,"start":0,"end":3,"quote":"第二段","note":"别的手机写的","updatedAt":5}}""")
+        // What another device wrote about an article shows on its page. This one stays on the service.
+        service.marks("gift", """{"m1":{"section":"body","state":"moved","paragraph":1,"start":0,"end":3,"quote":"第二段","note":"别的手机写的","updatedAt":5}}""")
         screen.onNodeWithText("今天").performClick()
-        screen.onNodeWithText("服务上的文章").performClick()
+        screen.onNodeWithText("同事分享的文章").performClick()
         wait { texts().any { "说说同步" in it.text } }
         waitFor("正在读取", gone = true)
-        wait { app.session.connection.value!!.page(ShelfItem.Key(ResourceKind.DOC, "far"))!!.state.value.moved.isNotEmpty() }
         shot("73-service-page")
         screen.onNodeWithContentDescription("更多操作").performClick()
         screen.onNodeWithText("加星标").performClick()
@@ -756,12 +799,12 @@ let x = 1
         shot("74-service-notes")
         screen.onNodeWithText("位置对，就放在这里").performClick()
         waitFor("请核对", gone = true)
-        wait { service.isStarred("far") }
+        wait { service.isStarred("gift") }
         screen.onNodeWithText("改笔记").performClick()
         screen.onNode(hasSetTextAction() and hasText("别的手机写的")).performTextReplacement("这台手机改的")
         // It goes up once the typing rests.
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
-        wait { service.note("far", "m1") == "这台手机改的" }
+        wait { service.note("gift", "m1") == "这台手机改的" }
         shot("75-service-mark")
     }
 

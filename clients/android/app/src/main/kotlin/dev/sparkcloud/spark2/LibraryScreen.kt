@@ -58,11 +58,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Connection
-import dev.sparkcloud.spark2.core.Pick
 import dev.sparkcloud.spark2.core.ShelfFacets
 import dev.sparkcloud.spark2.core.ShelfFilter
 import dev.sparkcloud.spark2.core.ShelfItem
-import dev.sparkcloud.spark2.core.ShelfOrder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -84,7 +82,6 @@ private fun Today(connection: Connection, place: Place, covered: Boolean) {
     val list = connection.today
     val scope = rememberCoroutineScope()
     val work = remember(connection) { RowWork() }
-    val brief by connection.brief.state.collectAsStateWithLifecycle()
     val facets by connection.facets.state.collectAsStateWithLifecycle()
     val picks by connection.picks.collectAsStateWithLifecycle()
     val later by connection.list(LATER).state.collectAsStateWithLifecycle()
@@ -93,35 +90,31 @@ private fun Today(connection: Connection, place: Place, covered: Boolean) {
     val shown by list.state.collectAsStateWithLifecycle()
     val changes by connection.changes.collectAsStateWithLifecycle()
     val asksLibrary = asksForLibrarySync(session)
-    val asksNotes = connection.store.syncs.collectAsStateWithLifecycle().value == null && remember(stamp) { connection.sync.asks }
     // It may have been read to its end or moved to the trash.
     LaunchedEffect(connection, stamp, changes, shown.items, place.today) {
         resumed = connection.resumed()
         connection.pick()
     }
     LaunchedEffect(connection, stamp) { if (connection.hasFacets) connection.facets.load() }
-    LaunchedEffect(connection) { if (connection.hasBrief && !connection.isLocal) connection.brief.load() }
     LaunchedEffect(list) { if (!list.state.value.loaded) list.reload() }
     val unread = facets.value?.lists?.unread
-    // The library of this phone chooses by itself. A service sends its own choice, and with so little there is nothing to choose from.
-    val chosen = if (connection.isLocal) picks.orEmpty() else brief.value?.takeIf { it.total > 3 }?.let { value -> (listOfNotNull(value.edition) + value.items).map { Pick(it, "") } }.orEmpty()
-    val isDone = connection.isLocal && chosen.isEmpty() && unread == 0 && (facets.value?.total ?: 0) > 0
+    val chosen = picks.orEmpty()
+    val isDone = chosen.isEmpty() && unread == 0 && (facets.value?.total ?: 0) > 0
     LaunchedEffect(isDone, stamp) { if (isDone) connection.list(LATER).let { if (!it.state.value.loaded || it.isStale) it.reload() } }
-    val isEmpty = connection.isLocal && shown.loaded && shown.items.isEmpty()
+    val isEmpty = shown.loaded && shown.items.isEmpty()
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         MainTop("今天") {
             PictureButton(R.drawable.search, "搜索") { place.search() }
-            if (connection.isLocal) PictureButton(R.drawable.add, "收录") { place.over = Place.Over.Add }
+            PictureButton(R.drawable.add, "收录") { place.over = Place.Over.Add }
         }
         Rows(connection, list, place, place.todayRows, Modifier.weight(1f), today = true, work = work, covered = covered, head = "status", without = remember(chosen) { chosen.mapTo(HashSet()) { it.item.key } }, reload = {
-            list.reload()
-            if (connection.hasBrief && !connection.isLocal) connection.brief.load()
             // Goes on by itself when the person leaves the page.
-            if (connection.isLocal) session.work { session.subscriptions?.check() }
+            session.work { session.subscriptions?.check() }
+            list.reload()
+            connection.refreshGuests()
         }, empty = { if (!isEmpty) Note("还没有资料。", "重新读取") { scope.launch { list.reload() } } }, show = { place.today = it.key }) {
             item("status") { Status(connection, place, if (isEmpty) "暂无资料" else unread?.let { if (it > 0) "$it 篇未读" else "全部已读" }) }
             if (asksLibrary) item("sync") { Inset { LibrarySyncQuestion(session) } }
-            if (!connection.isLocal && asksNotes) item("notes sync") { Inset { NoteSyncQuestion(connection) } }
             if (isEmpty) {
                 item("begin") { SectionTitle("开始") }
                 item("begin feed") { Entry("添加订阅", R.drawable.feed) { place.want = Place.Want.FEED; place.over = Place.Over.Feeds } }
@@ -133,8 +126,8 @@ private fun Today(connection: Connection, place: Place, covered: Boolean) {
                 item("resumed") { Resumed(connection, item) { place.today = item.key } }
             }
             if (chosen.isNotEmpty()) {
-                item("picks") { SectionTitle("推荐") { if (connection.isLocal && (unread ?: 0) > 3) PlainLink("换一批") { scope.launch { connection.pick(others = true) } } } }
-                items(chosen, { "pick ${it.item.key}" }) { pick -> ItemRow(connection, pick.item, Listed(reason = pick.reason.ifEmpty { null }), work, place) { place.today = pick.item.key } }
+                item("picks") { SectionTitle("推荐") { if ((unread ?: 0) > 3) PlainLink("换一批") { scope.launch { connection.pick(others = true) } } } }
+                items(chosen, { "pick ${it.item.key}" }) { pick -> ItemRow(connection, pick.item, Listed(reason = pick.reason), work, place) { place.today = pick.item.key } }
             }
             if (isDone && later.items.isNotEmpty()) {
                 item("later title") { SectionTitle("稍后再读") { PlainLink("全部") { place.open(LATER) } } }
@@ -152,18 +145,31 @@ private fun Status(connection: Connection, place: Place, count: String?) {
     val app = LocalContext.current.applicationContext as SparkApp
     val session = app.session
     val isOnline by app.isOnline.collectAsStateWithLifecycle()
-    val feeds = session.subscriptions?.takeIf { connection.isLocal }
-    val episodes = session.episodes?.takeIf { connection.isLocal }
+    val feeds = session.subscriptions
+    val episodes = session.episodes
+    val service by session.connection.collectAsStateWithLifecycle()
+    val restoring by session.restoring.collectAsStateWithLifecycle()
+    val lost by session.restoreProblem.collectAsStateWithLifecycle()
+    val notice by session.notice.collectAsStateWithLifecycle()
+    // Read again whenever the connection changes.
+    val guests = remember(service, connection.changes.collectAsStateWithLifecycle().value) { connection.guests }
+    val there = guests?.state?.collectAsStateWithLifecycle()?.value
     LaunchedEffect(feeds) { feeds?.open() }
     val feed = feeds?.state?.collectAsStateWithLifecycle()?.value
     val work = episodes?.state?.collectAsStateWithLifecycle()?.value
     val jobs = { place.over = Place.Over.Jobs }
     val news = { place.over = Place.Over.Feeds }
+    val mine = { place.tab = Place.Tab.MINE }
     val now = java.time.LocalDate.now()
     val line: Triple<String, Color, (() -> Unit)?> = when {
         !isOnline -> Triple("离线" + (feed?.lastChecked?.let { "，更新于 " + if (isToday(it)) timeText(it) else shortDay(it) } ?: ""), Spark.colors.warm, null)
         work?.problem != null || work?.halt != null -> Triple((work.problem ?: work.halt).orEmpty(), Spark.colors.warm, jobs)
         feed?.problem != null -> Triple(feed.problem.orEmpty(), Spark.colors.warm, news)
+        there?.problem != null -> Triple("连不上 ${guests.name}", Spark.colors.warm, mine)
+        service == null && lost != null -> Triple("连不上之前的服务", Spark.colors.warm, mine)
+        service == null && notice != null -> Triple("与服务的连接已结束", Spark.colors.warm, mine)
+        restoring -> Triple("正在连接服务", Spark.colors.accent, mine)
+        there != null && there.loading && there.last == null -> Triple("正在读取 ${guests.name}", Spark.colors.accent, mine)
         work != null && work.running != null -> Triple("正在整理 ${work.open.size} 篇", Spark.colors.accent, jobs)
         feed?.progress != null -> Triple("正在检查订阅，${feed.progress!!.done}/${feed.progress!!.total}", Spark.colors.accent, news)
         work != null && work.open.isNotEmpty() -> Triple("${work.open.size} 篇等待整理", Spark.colors.accent, jobs)
@@ -180,7 +186,7 @@ private fun Status(connection: Connection, place: Place, count: String?) {
 /** The article that was not read to its end. Its line shows how far. */
 @Composable
 private fun Resumed(connection: Connection, item: ShelfItem, show: () -> Unit) {
-    val part = connection.store.record(item.key).part ?: 0f
+    val part = connection.part(item)
     Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().clickable(role = Role.Button, onClick = show).padding(horizontal = 21.dp).padding(top = 4.dp)
                .semantics(mergeDescendants = true) { stateDescription = "已读 ${(part * 100).toInt()}%" }) {
         Text(item.title, style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 4, overflow = TextOverflow.Ellipsis)
@@ -207,10 +213,10 @@ private fun Overview(connection: Connection, place: Place) {
     var pulled by remember { mutableStateOf(false) }
     val facets = state.value
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        MainTop("书架", if (!connection.isLocal) null else ({ PictureButton(R.drawable.add, "收录") { place.over = Place.Over.Add } }))
+        MainTop("书架") { PictureButton(R.drawable.add, "收录") { place.over = Place.Over.Add } }
         PullToRefreshBox(pulled, {
             pulled = true
-            scope.launch { try { connection.facets.load() } finally { pulled = false } }
+            scope.launch { try { connection.facets.load(); connection.refreshGuests() } finally { pulled = false } }
         }, Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
                 item("search") { SearchButton { place.search() } }
@@ -218,8 +224,8 @@ private fun Overview(connection: Connection, place: Place) {
                 if (facets != null) {
                     facets.lists?.takeIf { connection.hasLists }?.let { lists ->
                         item("tiles") {
-                            Tiles(listOf(Tile(R.drawable.star, ShelfFilter.Collected.STARRED, lists.starred), Tile(R.drawable.later, ShelfFilter.Collected.LATER, lists.later),
-                                         Tile(R.drawable.notes, ShelfFilter.Collected.NOTES, lists.notes))) { place.open(ShelfFilter(list = it)) }
+                            Tiles(listOfNotNull(Tile(R.drawable.star, ShelfFilter.Collected.STARRED, lists.starred), Tile(R.drawable.later, ShelfFilter.Collected.LATER, lists.later),
+                                                Tile(R.drawable.notes, ShelfFilter.Collected.NOTES, lists.notes), Tile(R.drawable.people, ShelfFilter.Collected.SHARED, lists.shared).takeIf { it.count > 0 })) { place.open(ShelfFilter(list = it)) }
                         }
                     }
                     item("categories") { SectionTitle("分类") { Meta("共 ${facets.total} 篇") } }
@@ -234,7 +240,7 @@ private fun Overview(connection: Connection, place: Place) {
                     }
                 }
                 item("all") { Entry("全部资料", detail = facets?.let { "${it.total} 篇" }.orEmpty()) { place.open(ShelfFilter()) } }
-                if (connection.isLocal) item("trash") { Entry("废纸篓") { place.over = Place.Over.Trash } }
+                item("trash") { Entry("废纸篓") { place.over = Place.Over.Trash } }
             }
             if (state.loading && facets == null) Box(Modifier.fillMaxSize(), Alignment.Center) { Working("正在读取…") }
         }
@@ -284,11 +290,13 @@ fun Entry(title: String, icon: Int? = null, detail: String = "", open: () -> Uni
         HorizontalDivider(color = Spark.colors.rule)
     }
 
+private val COLLECTED = listOf(ShelfFilter.Collected.STARRED, ShelfFilter.Collected.LATER, ShelfFilter.Collected.SHARED)
+
 /** The parts of the shelf that stand beside [part]. */
-private fun siblings(part: ShelfFilter, connection: Connection, place: Place): List<Sibling> {
+private fun siblings(part: ShelfFilter, connection: Connection, place: Place, /** Something is shared with the person. */ hasShared: Boolean): List<Sibling> {
     val all = when {
         part.source.isNotEmpty() -> emptyList()
-        part.list == ShelfFilter.Collected.STARRED || part.list == ShelfFilter.Collected.LATER -> listOf(ShelfFilter.Collected.STARRED, ShelfFilter.Collected.LATER).map { ShelfFilter(list = it) }
+        part.list in COLLECTED -> COLLECTED.filter { it != ShelfFilter.Collected.SHARED || hasShared || part.list == it }.map { ShelfFilter(list = it) }
         part.category in ShelfFilter.CATEGORIES && connection.hasFacets -> ShelfFilter.CATEGORIES.map { ShelfFilter(category = it) }
         else -> emptyList()
     }
@@ -303,7 +311,7 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
     val rows = place.rows(part)
     val look = (LocalContext.current.applicationContext as SparkApp).look
-    val order = if (connection.isLocal) look.shelfOrder else ShelfOrder.NEWEST
+    val order = look.shelfOrder
     val work = remember(list) { RowWork() }
     BackHandler(!covered && connection.hasFacets) { place.open(null) }
     LaunchedEffect(connection, stamp) { if (connection.hasFacets) connection.facets.load() }
@@ -317,17 +325,16 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
     }
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         val search: @Composable () -> Unit = { PictureButton(R.drawable.search, "搜索") { place.search(part) } }
-        if (connection.hasFacets) key(part.source.isEmpty()) { SubTop(part.title, { place.open(null) }, siblings(part, connection, place), search) } else MainTop("书架", search)
+        if (connection.hasFacets) key(part.source.isEmpty()) { SubTop(part.title, { place.open(null) }, siblings(part, connection, place, (facets.value?.lists?.shared ?: 0) > 0), search) } else MainTop("书架", search)
         Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text(if (state.filter == part) facets.value?.let { count(part, it) }.orEmpty() else "", color = Spark.colors.muted, style = Spark.status)
             ListMenu(connection, list, place, work)
         }
-        Rows(connection, list, place, rows, Modifier.weight(1f), today = false, work = work, covered = covered, reload = { list.reload("") }, empty = {
+        Rows(connection, list, place, rows, Modifier.weight(1f), today = false, work = work, covered = covered, reload = { list.reload(""); connection.refreshGuests() }, empty = {
             when {
                 state.filter.list == ShelfFilter.Collected.UNREAD -> Note("没有未读的文章。")
-                connection.isLocal && part == ShelfFilter() -> Note("资料库还是空的。", "收录第一篇") { place.over = Place.Over.Add }
-                connection.isLocal -> Note("这里还没有资料。")
-                else -> Note("这个空间里还没有资料。在电脑上收录或整理后，会显示在这里。")
+                part == ShelfFilter() -> Note("资料库还是空的。", "收录第一篇") { place.over = Place.Over.Add }
+                else -> Note("这里还没有资料。")
             }
         }, show = { place.shelf = it.key })
     }
@@ -344,6 +351,7 @@ private fun count(part: ShelfFilter, facets: ShelfFacets): String? {
         part.list == ShelfFilter.Collected.STARRED -> lists?.starred
         part.list == ShelfFilter.Collected.LATER -> lists?.later
         part.list == ShelfFilter.Collected.NOTES -> lists?.notes
+        part.list == ShelfFilter.Collected.SHARED -> lists?.shared
         else -> return "${facets.total} 篇" + if ((lists?.unread ?: 0) > 0) "，${lists?.unread} 篇未读" else ""
     }?.let { "$it 篇" }
 }
@@ -373,23 +381,22 @@ private fun SearchScreen(connection: Connection, place: Place, find: Place.Find,
         if (words.isEmpty()) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
             if (opened.isNotEmpty()) item("opened") { SectionTitle("最近打开") }
             items(opened, { "opened ${it.key}" }) { ItemRow(connection, it, place = place) { place.show(it.key) } }
-            // What was looked for on a service stays there.
-            if (connection.isLocal && look.searches.isNotEmpty()) {
+            if (look.searches.isNotEmpty()) {
                 item("searches") { SectionTitle("最近搜索") { PlainLink("清除") { look.forgetSearches() } } }
                 items(look.searches, { "search $it" }) { Entry(it) { find.words = it } }
             }
         } else if (state.query != words && !state.loaded) Box(Modifier.fillMaxWidth().padding(top = 40.dp), Alignment.TopCenter) { state.problem?.let { Inset { Note(it, "重试") { scope.launch { list.reload(words) } } } } ?: Working("正在搜索…") }
         else Rows(connection, list, place, find.rows, Modifier.weight(1f), today = false, work = work, covered = covered, head = "found", reload = { list.reload(words) }, empty = {
-            Note(if (connection.isLocal) "没有结果。已搜索标题、正文、划线和笔记。" else "没有结果。已搜索你在 ${connection.service.title} 上有权限阅读的标题和正文。")
+            Note("没有结果。已搜索标题、正文、划线和笔记。")
         }, show = {
-            if (connection.isLocal) look.searched(state.query)
+            look.searched(state.query)
             place.open = it.key
         }, below = {
             if (find.scope != ShelfFilter()) item("wider") { Entry("搜索全部资料") { find.scope = ShelfFilter() } }
         }) {
             item("found") {
                 SectionTitle(if (state.items.isEmpty()) "" else "${state.items.size} 篇" + if (state.hasMore || state.isCut) "以上" else "") {
-                    if (connection.isLocal && !state.loading && changes != state.change) PlainLink("资料库有变化，重新搜索") { scope.launch { list.reload() } }
+                    if (!state.loading && changes != state.change) PlainLink("资料库有变化，重新搜索") { scope.launch { list.reload() } }
                 }
             }
         }

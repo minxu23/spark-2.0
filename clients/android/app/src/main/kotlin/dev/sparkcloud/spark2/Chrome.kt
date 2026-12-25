@@ -37,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -103,7 +102,7 @@ private fun Modifier.faded() = graphicsLayer(compositingStrategy = CompositingSt
 /** The four main pages, over the end of the list. */
 @Composable
 fun TabBar(place: Place, modifier: Modifier) =
-    Row(modifier.widthIn(max = 460.dp).fillMaxWidth().shadow(9.dp, CircleShape, ambientColor = Color(0x66292A28), spotColor = Color(0x66292A28)).background(Spark.colors.soft, CircleShape)
+    Row(modifier.widthIn(max = 460.dp).fillMaxWidth().floating(9.dp)
             .pointerInput(Unit) { detectTapGestures {} }.heightIn(min = 62.dp).padding(4.dp).selectableGroup()) {
         // Large letters would push each other out. The picture and the place say the same.
         val small = LocalDensity.current.fontScale.coerceAtMost(1.3f) / LocalDensity.current.fontScale
@@ -128,7 +127,7 @@ fun UndoCapsule(undo: Undo, modifier: Modifier, close: () -> Unit) {
         delay(access?.calculateRecommendedTimeoutMillis(5_000, containsText = true, containsControls = true) ?: 5_000)
         close()
     }
-    Row(modifier.shadow(9.dp, CircleShape, ambientColor = Color(0x66292A28), spotColor = Color(0x66292A28)).background(Spark.colors.soft, CircleShape)
+    Row(modifier.floating(9.dp)
             // A finger beside the words must not reach the article below.
             .pointerInput(Unit) { detectTapGestures {} }.semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 20.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(undo.words, Modifier.weight(1f, fill = false).padding(vertical = 10.dp), style = Spark.note)

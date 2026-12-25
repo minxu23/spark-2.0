@@ -13,8 +13,10 @@ import kotlinx.coroutines.withContext
 class ReaderPage internal constructor(val item: ShelfItem, internal val connection: Connection) {
     /** Where the text lies: the library of this phone or the service. */
     val host: Connection get() = connection
-    /** The name of the article in the lists of this phone. */
-    val key get() = item.key.copy(isAway = !connection.isLocal && connection.session.library != null)
+    /** The article as the lists of this phone name it. */
+    val listed: ShelfItem get() = if (connection.isLocal || connection.session.library == null) item
+        else item.copy(away = if (item.owner == connection.info.member) ShelfItem.Away.OWN else ShelfItem.Away.SHARED)
+    val key get() = listed.key
 
     enum class Pictures { NONE, LOADING, FAILED, READY }
 

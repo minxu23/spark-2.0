@@ -158,7 +158,8 @@ class Place {
     /** What brings the person back to the same page after the system ended Spark. */
     fun saved(): Bundle = Bundle().also { box ->
         box.putInt("tab", tab.ordinal)
-        fun put(name: String, key: ShelfItem.Key?) = key?.let { box.putStringArray(name, arrayOf(it.kind.name, it.id)) }
+        // What came from a service is not there after a new start.
+        fun put(name: String, key: ShelfItem.Key?) = key?.takeIf { !it.isAway }?.let { box.putStringArray(name, arrayOf(it.kind.name, it.id)) }
         put("today", today)
         put("shelf", shelf)
         put("review", review)
@@ -166,7 +167,7 @@ class Place {
         for ((id, one) in left) box.putBundle("talk $id", one)
         for ((discussion, rows) in talkRows) box.putBundle("talk ${discussion.article.orEmpty()}", rows.saved(discussion))
         box.putBoolean("talks", talks)
-        for ((tab, way) in followed) box.putStringArray("followed ${tab.name}", way.toList().flatMap { listOf(it.kind.name, it.id) }.toTypedArray())
+        for ((tab, way) in followed) if (way.toList().none { it.isAway }) box.putStringArray("followed ${tab.name}", way.toList().flatMap { listOf(it.kind.name, it.id) }.toTypedArray())
         part?.let { box.putStringArray("part", arrayOf(it.category, it.source, it.list.name)) }
         for ((tab, find) in finds) box.putStringArray("find ${tab.name}", find.scope.run { arrayOf(category, source, list.name, find.words) })
         when (val now = over) {
@@ -237,6 +238,12 @@ class Place {
     /** Opens an article that a report was made of. [leave] comes back to the report. */
     fun follow(key: ShelfItem.Key) {
         open?.let { followed[tab] = key to it }
+        open = key
+    }
+
+    /** The other version of the article that is open. The way back stays the same. */
+    fun turn(key: ShelfItem.Key) {
+        followed[tab]?.takeIf { it.first == open }?.let { followed[tab] = key to it.second }
         open = key
     }
 

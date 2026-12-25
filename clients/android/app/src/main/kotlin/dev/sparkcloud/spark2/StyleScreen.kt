@@ -100,6 +100,7 @@ fun StyleChoices(appearance: Appearance) {
         Turn("标题用主题色", style.tinted) { appearance.style = style.copy(tinted = it) }
     }
     Panel {
+        Choices("外观", appearance.look.title, DayNight.entries, { it.title }) { appearance.look = it }
         Choices("主题", appearance.palette.title, Palette.entries, { it.title }) { appearance.palette = it }
         Choices("文章底色", style.sheet.title, ReadingStyle.Sheet.entries, { it.title }) { appearance.style = style.copy(sheet = it) }
     }

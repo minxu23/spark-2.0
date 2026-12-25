@@ -58,6 +58,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogWindowProvider
@@ -74,6 +75,8 @@ import java.util.Locale
 data class SparkColors(
     val accent: Color, val control: Color, val onControl: Color, val ink: Color, val muted: Color, val mark: Color,
     val paper: Color, val rule: Color, val side: Color, val signal: Color, val soft: Color, val warm: Color,
+    /** Levels show by their colours and not by shadows. */
+    val isDark: Boolean = false,
 )
 
 private val light = SparkColors(
@@ -84,9 +87,14 @@ private val light = SparkColors(
 private val early = light.copy(control = Color(0xFF2050B0), ink = Color(0xFF292A28), muted = Color(0xFF64635E), paper = Color(0xFFF0EEE9),
                                rule = Color(0xFFD9D7D2), side = Color(0xFFE6E4DE), soft = Color(0xFFFBFAF6))
 private val dark = SparkColors(
+    accent = Color(0xFFA3BDEE), control = Color(0xFFA3BDEE), onControl = Color(0xFF181916), ink = Color(0xFFE8E6DF),
+    muted = Color(0xFFA3A198), mark = Color(0xFF57481F), paper = Color(0xFF181916), rule = Color(0xFF34352F),
+    side = Color(0xFF2A2B27), signal = Color(0xFFA3BDEE), soft = Color(0xFF232420), warm = Color(0xFFDDA07F), isDark = true)
+/** The night of the other palettes. */
+private val earlyDark = SparkColors(
     accent = Color(0xFF8DAEF0), control = Color(0xFF6D93D8), onControl = Color(0xFF202227), ink = Color(0xFFEBEBEE),
     muted = Color(0xFFB6BAC2), mark = Color(0xFF63512D), paper = Color(0xFF202227), rule = Color(0xFF40444B),
-    side = Color(0xFF191B20), signal = Color(0xFF779CE0), soft = Color(0xFF363A40), warm = Color(0xFFF3B48C))
+    side = Color(0xFF191B20), signal = Color(0xFF779CE0), soft = Color(0xFF363A40), warm = Color(0xFFF3B48C), isDark = true)
 
 private val green = Color(0xFF006E48)
 // Darker than on the Mac, because white words stand on it.
@@ -94,8 +102,8 @@ private val greenControl = Color(0xFF00704B)
 
 /** The colours in which a palette differs from the first one. The values are those of the Mac and the iPhone. */
 fun colors(palette: Palette, isDark: Boolean): SparkColors = when {
-    isDark && palette.isGreen -> Color(0xFF74DEB1).let { dark.copy(accent = it, signal = it, control = it) }
-    isDark -> dark
+    isDark && palette.isGreen -> Color(0xFF74DEB1).let { earlyDark.copy(accent = it, signal = it, control = it) }
+    isDark -> if (palette == Palette.CLOUD) dark else earlyDark
     palette == Palette.PINE -> early.copy(accent = green, signal = green, control = greenControl)
     palette == Palette.OCEAN -> early.copy(paper = Color(0xFFF6F8FC), side = Color(0xFFEDF1F8), ink = Color(0xFF172842), muted = Color(0xFF586B84),
                                            rule = Color(0xFFDBE3EF), accent = Color(0xFF184A9D), soft = Color(0xFFFFFFFF))
@@ -110,7 +118,7 @@ fun colors(palette: Palette, sheet: ReadingStyle.Sheet, isDark: Boolean): SparkC
     ReadingStyle.Sheet.CLOUD -> colors(palette, false).copy(paper = Color(0xFFF0EEE9))
     ReadingStyle.Sheet.WHITE -> colors(palette, false).copy(paper = Color.White)
     ReadingStyle.Sheet.WARM -> colors(palette, false).copy(paper = Color(0xFFF5E8CF))
-    ReadingStyle.Sheet.NIGHT -> colors(palette, true).copy(paper = Color(0xFF202227))
+    ReadingStyle.Sheet.NIGHT -> colors(palette, true)
 }
 
 private val LocalColors = staticCompositionLocalOf { light }
@@ -134,11 +142,15 @@ object Spark {
 
 @Composable
 fun SparkTheme(palette: Palette = (LocalContext.current.applicationContext as SparkApp).appearance.palette, content: @Composable () -> Unit) =
-    Themed(colors(palette, isSystemInDarkTheme()), isSystemInDarkTheme(), content)
+    Themed(colors(palette, isNight()), content)
+
+/** What the person chose for Spark, or else what the system shows. */
+@Composable
+fun isNight(): Boolean = (LocalContext.current.applicationContext as SparkApp).appearance.look.isNight(isSystemInDarkTheme())
 
 @Composable
-fun Themed(colors: SparkColors, night: Boolean, content: @Composable () -> Unit) {
-    val scheme = (if (night) darkColorScheme() else lightColorScheme()).copy(
+fun Themed(colors: SparkColors, content: @Composable () -> Unit) {
+    val scheme = (if (colors.isDark) darkColorScheme() else lightColorScheme()).copy(
         primary = colors.control, onPrimary = colors.onControl, secondary = colors.control, onSecondary = colors.onControl,
         secondaryContainer = colors.soft, onSecondaryContainer = colors.accent,
         background = colors.paper, onBackground = colors.ink, surface = colors.paper, onSurface = colors.ink,
@@ -247,9 +259,13 @@ fun Top(title: String, start: @Composable () -> Unit, end: (@Composable () -> Un
 
 /** Round white ground for one or more buttons with a picture. */
 @Composable
-fun Buttons(content: @Composable RowScope.() -> Unit) = Row(Modifier.shadow(5.dp, CircleShape, ambientColor = shade, spotColor = shade).background(Spark.colors.soft, CircleShape), content = content)
+fun Buttons(content: @Composable RowScope.() -> Unit) = Row(Modifier.floating(5.dp), content = content)
 
 private val shade = Color(0x66292A28)
+
+/** A capsule that lies over the page. */
+@Composable
+fun Modifier.floating(height: Dp) = then(if (Spark.colors.isDark) Modifier else Modifier.shadow(height, CircleShape, ambientColor = shade, spotColor = shade)).background(Spark.colors.soft, CircleShape)
 
 @Composable
 fun PictureButton(icon: Int, name: String, run: () -> Unit) = IconButton(run, Modifier.size(48.dp)) { Icon(painterResource(icon), name, Modifier.size(22.dp), Spark.colors.ink) }

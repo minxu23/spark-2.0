@@ -132,21 +132,17 @@ fun ListMenu(connection: Connection, list: ShelfList, place: Place, work: RowWor
     val sources = facets.value?.sources.orEmpty()
     val canChooseSource = connection.hasFacets && base.source.isEmpty() && sources.isNotEmpty()
     val canChooseUnread = connection.hasLists && base.list == ShelfFilter.Collected.ALL
-    if (!connection.isLocal && !canChooseSource && !canChooseUnread) return
-    val words = listOfNotNull("未读".takeIf { isUnread }, filter.source.take(12).takeIf { it.isNotEmpty() && base.source.isEmpty() }, look.shelfOrder.title.takeIf { connection.isLocal })
+    val words = listOfNotNull("未读".takeIf { isUnread }, filter.source.take(12).takeIf { it.isNotEmpty() && base.source.isEmpty() }, look.shelfOrder.title)
     Box {
         Row(Modifier.clickable(role = Role.Button) { open = true }.heightIn(min = 48.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-            Text(words.joinToString("，").ifEmpty { "筛选" }, color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.SemiBold)
+            Text(words.joinToString("，"), color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.SemiBold)
             Icon(painterResource(R.drawable.down), null, Modifier.size(15.dp), Spark.colors.accent)
         }
         DropdownMenu(open, { open = false }, containerColor = Spark.colors.soft) {
-            if (connection.isLocal) {
-                OrderItems(ShelfOrder.entries, look.shelfOrder, { it.title }) { look.shelfOrder = it; open = false }
-                HorizontalDivider(color = Spark.colors.rule)
-            }
+            OrderItems(ShelfOrder.entries, look.shelfOrder, { it.title }) { look.shelfOrder = it; open = false }
+            HorizontalDivider(color = Spark.colors.rule)
             if (canChooseUnread) DropdownMenuItem({ Text(if (isUnread) "显示全部" else "只看未读") }, { open = false; scope.launch { list.choose(filter.copy(list = if (isUnread) base.list else ShelfFilter.Collected.UNREAD)) } })
             if (canChooseSource) DropdownMenuItem({ Text("来源：" + filter.source.ifEmpty { "全部" }) }, { open = false; asks = true })
-            if (!connection.isLocal) return@DropdownMenu
             DropdownMenuItem({ Text("选择多篇") }, { open = false; work.picked = emptySet() }, enabled = state.items.isNotEmpty())
             val source = filter.source
             val folded = connection.folded
@@ -210,15 +206,6 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
         val before = visible()
         list.loadMore()
         hides = list.state.value.items.size > old && visible() == before
-    }
-    if (folds) {
-        val stamp by connection.store.stamp.collectAsStateWithLifecycle()
-        LaunchedEffect(connection, stamp) {
-            val feeds = session.subscriptions ?: return@LaunchedEffect
-            // Every letter of a note counts as a change.
-            if (feeds.state.value.tallies.isNotEmpty()) delay(500)
-            feeds.count()
-        }
     }
     val words = remember(state.query) { if (state.query.isEmpty()) null else SearchWords(state.query) }
     BackHandler(!covered && picked != null) { work.picked = null }
@@ -339,14 +326,14 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
     var menu by remember { mutableStateOf(false) }
     val picked = work?.picked
     val isPicked = picked?.contains(item.key) == true
-    val canAct = picked == null && (if (connection.isLocal) item.kind == ResourceKind.DOC else connection.canChoose)
+    val canAct = picked == null && connection.canChoose(item)
     var finger by remember { mutableStateOf(DpOffset.Zero) }
     val isOpen = place.isRoomy && place.open == item.key
     Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().finger { finger = it }) {
         Swiped(place, item.key, if (!canAct) emptyList() else listOf(
             Swipe(if (item.starred == true) "取消星标" else "星标") { connection.set(ReadingFlag.STARRED, item.starred != true, item.key) },
             Swipe(if (item.later == true) "移出" else "稍后再读") { connection.later(item, item.later != true, place) },
-        ), if (!canAct || !connection.isLocal) emptyList() else listOf(Swipe("删除", isGrave = true) { session.discard(connection, item, place) })) {
+        ), if (!canAct || item.away != null) emptyList() else listOf(Swipe("删除", isGrave = true) { session.discard(connection, item, place) })) {
             Column(Modifier.background(if (isOpen) Spark.colors.side else Color.Transparent)
                        .combinedClickable(role = if (picked == null) Role.Button else Role.Checkbox, onLongClickLabel = if (canAct) "更多操作" else null, onLongClick = if (canAct) ({ menu = true }) else null,
                                           onClick = { if (picked == null) show() else work.toggle(item.key) })
@@ -363,11 +350,12 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
                         else if (note.isNotEmpty()) Text(note, Modifier.padding(top = 3.dp), Spark.colors.muted, style = Spark.note, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Row(Modifier.padding(top = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                             val category = item.category ?: item.kind.title
-                            val origin = listOfNotNull(category.takeIf { !look.isCategorized }, item.source, item.author).filter { it.isNotEmpty() }.distinct()
+                            val origin = listOfNotNull(category.takeIf { !look.isCategorized }, "别人分享".takeIf { item.away == ShelfItem.Away.SHARED }, item.source, item.author).filter { it.isNotEmpty() }.distinct()
                             Text(origin.joinToString("，"), Modifier.weight(1f), Spark.colors.muted, style = Spark.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (item.starred == true) Icon(painterResource(R.drawable.star_on), "已加星标", Modifier.size(14.dp), Spark.colors.muted)
                             if (item.later == true) Icon(painterResource(R.drawable.later_on), "稍后再读", Modifier.size(14.dp), Spark.colors.muted)
                             if ((item.notes ?: 0) > 0) Icon(painterResource(R.drawable.notes), "有笔记", Modifier.size(14.dp), Spark.colors.muted)
+                            if (item.away == ShelfItem.Away.OWN) Icon(painterResource(R.drawable.cloud), "还没有下载", Modifier.size(14.dp), Spark.colors.muted)
                             Meta(moment(item, look))
                         }
                     }
@@ -417,9 +405,9 @@ private val ShelfHit.Place.label get() = when (this) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FoldedRow(connection: Connection, item: ShelfItem, place: Place, open: () -> Unit) {
-    val subscriptions = (LocalContext.current.applicationContext as SparkApp).session.subscriptions
     val source = item.source.orEmpty()
-    val tally = subscriptions?.state?.collectAsStateWithLifecycle()?.value?.tallies?.get(source)
+    val facets by connection.facets.state.collectAsStateWithLifecycle()
+    val tally = remember(facets.value, source) { facets.value?.sources?.firstOrNull { it.name == source } }
     var menu by remember { mutableStateOf(false) }
     var finger by remember { mutableStateOf(DpOffset.Zero) }
     Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().background(if (place.isRoomy && place.open == item.key) Spark.colors.side else Color.Transparent).finger { finger = it }) {
@@ -427,7 +415,7 @@ private fun FoldedRow(connection: Connection, item: ShelfItem, place: Place, ope
             Column(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 14.dp)) {
                 Text(source, style = Spark.row, fontWeight = if ((tally?.unread ?: 1) > 0) FontWeight.SemiBold else FontWeight.Normal)
                 Text(item.title, Modifier.padding(top = 3.dp), color = Spark.colors.muted, style = Spark.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                tally?.let { Meta("${it.count} 篇" + if (it.unread > 0) "，${it.unread} 篇未读" else "", Modifier.padding(top = 6.dp)) }
+                tally?.let { Meta("${it.count} 篇" + if ((it.unread ?: 0) > 0) "，${it.unread} 篇未读" else "", Modifier.padding(top = 6.dp)) }
             }
             HorizontalDivider(color = Spark.colors.rule)
         }
@@ -446,7 +434,6 @@ fun ItemActions(connection: Connection, item: ShelfItem, place: Place, work: Row
     flag(ReadingFlag.STARRED, item.starred == true, "加星标", "取消星标")
     DropdownMenuItem({ Text(if (item.later == true) "移出稍后再读" else "稍后再读") }, { close(); connection.later(item, item.later != true, place) })
     flag(ReadingFlag.READ, item.read == true, "标为已读", "标为未读")
-    if (!connection.isLocal) return
     if (isRow) {
         val scope = rememberCoroutineScope()
         // Only while the list is there, or a sheet of the system would open over something else.
@@ -459,7 +446,8 @@ fun ItemActions(connection: Connection, item: ShelfItem, place: Place, work: Row
             if (source !in names) DropdownMenuItem({ Text("把「${source.take(16)}」折成一行") }, { close(); folded.set(source, true) })
         }
     }
-    DropdownMenuItem({ Text("移到废纸篓", color = Spark.colors.warm) }, {
+    // What lies on the service is taken away there.
+    if (item.away == null) DropdownMenuItem({ Text("移到废纸篓", color = Spark.colors.warm) }, {
         close()
         session.discard(connection, item, place, archived)
     })
@@ -477,6 +465,8 @@ private fun PickedBar(connection: Connection, items: List<ShelfItem>, work: RowW
     val context = LocalContext.current
     val session = (context.applicationContext as SparkApp).session
     val chosen = items.filter { it.key in work.picked.orEmpty() }
+    // What only the service has can be marked here, and no more.
+    val near = chosen.filter { it.away == null }
     var menu by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf<List<ShelfItem>?>(null) }
     val isAll = chosen.size == items.size
@@ -489,14 +479,14 @@ private fun PickedBar(connection: Connection, items: List<ShelfItem>, work: RowW
             DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.soft) {
                 for ((name, flag, on) in listOf(Triple("加星标", ReadingFlag.STARRED, true), Triple("稍后再读", ReadingFlag.LATER, true), Triple("标为已读", ReadingFlag.READ, true), Triple("标为未读", ReadingFlag.READ, false)))
                     DropdownMenuItem({ Text(name) }, { menu = false; chosen.forEach { connection.set(flag, on, it.key) }; work.picked = null })
-                if (session.episodes != null) {
-                    DropdownMenuItem({ Text("整理…") }, { menu = false; val ids = chosen.map { it.id }; place.wish.ask(session, place, { work.picked = null }) { ids } })
-                    if (chosen.size > 1) DropdownMenuItem({ Text("综合小结…") }, {
+                if (session.episodes != null && near.isNotEmpty()) {
+                    DropdownMenuItem({ Text("整理…") }, { menu = false; val ids = near.map { it.id }; place.wish.ask(session, place, { work.picked = null }) { ids } })
+                    if (near.size > 1) DropdownMenuItem({ Text("综合小结…") }, {
                         menu = false
-                        place.over = Place.Over.Write(ReviewWish(Review.Kind.PICKED, chosen.map { it.id }) { work.picked = null; tell(context, "已开始写，进度和结果在「复盘」里") })
+                        place.over = Place.Over.Write(ReviewWish(Review.Kind.PICKED, near.map { it.id }) { work.picked = null; tell(context, "已开始写，进度和结果在「复盘」里") })
                     })
                 }
-                DropdownMenuItem({ Text("移到废纸篓", color = Spark.colors.warm) }, { menu = false; leaving = chosen })
+                if (near.isNotEmpty()) DropdownMenuItem({ Text("移到废纸篓", color = Spark.colors.warm) }, { menu = false; leaving = near })
             }
         }
         PlainButton("取消") { work.picked = null }
@@ -515,6 +505,6 @@ private fun PickedBar(connection: Connection, items: List<ShelfItem>, work: RowW
                 }
             }
         }, dismissButton = { PlainButton("取消") { leaving = null } },
-            title = { Text("把 ${going.size} 篇移到废纸篓？") }, text = { Text("可以在书架底部的废纸篓里恢复。") })
+            title = { Text("把 ${going.size} 篇移到废纸篓？") }, text = { Text("可以在书架底部的废纸篓里恢复。" + if (near.size < chosen.size) "另外 ${chosen.size - near.size} 篇不在这台手机上，不会移动。" else "") })
     }
 }
