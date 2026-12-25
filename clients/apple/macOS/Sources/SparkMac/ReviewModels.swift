@@ -1,3 +1,4 @@
+import enum SparkMobile.ForeignJSON
 import SwiftUI
 
 enum ModelService: String, Codable, CaseIterable, Sendable {
@@ -32,7 +33,7 @@ enum ModelService: String, Codable, CaseIterable, Sendable {
     return req
   }
   func parse(_ data: Data) throws -> String {
-    let dict = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+    let dict = try ForeignJSON.object(data) as? [String: Any]
     let choices = dict?["choices"] as? [[String: Any]]
     let message = choices?.first?["message"] as? [String: Any]
     let blocks = dict?["content"] as? [[String: Any]]

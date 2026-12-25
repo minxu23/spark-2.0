@@ -63,6 +63,9 @@ struct ServiceConnection: Sendable {
         var canResearch: Bool {
             investment?.version == 1 && investment?.projects == true && !paired && ["owner", "member"].contains(role)
         }
+        /// Whether the service processes episodes with the model that a member chose. Only such a service hands out captions to fetch.
+        var memberModels: Bool? = nil
+        var canUseRelays: Bool { service == "cloud" && !paired && memberModels == true && ["owner", "member"].contains(role) }
         var taskExecution: Bool? = nil
         var canReadJobs: Bool {
             version == 1 && ["team", "cloud"].contains(service) && ["owner", "member"].contains(role)

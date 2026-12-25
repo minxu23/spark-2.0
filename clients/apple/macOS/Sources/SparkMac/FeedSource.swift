@@ -1,3 +1,4 @@
+import enum SparkMobile.ForeignJSON
 import Foundation
 
 enum FeedSource {
@@ -8,7 +9,7 @@ enum FeedSource {
     }
 
     static func legacy(_ data:Data,location:LibraryLocation,explicit:Bool=false) throws -> [Subscription] {
-        guard data.count<=8_000_000,let list=try JSONSerialization.jsonObject(with:data) as? [[String:Any]] else {
+        guard data.count<=8_000_000,let list=try ForeignJSON.object(data) as? [[String:Any]] else {
             throw LibraryWriter.Failure("请选择旧版 subscriptions.json 清单。")
         }
         guard let root=pathComponents(location.folder.path) else {throw LibraryIssue.unavailable}
