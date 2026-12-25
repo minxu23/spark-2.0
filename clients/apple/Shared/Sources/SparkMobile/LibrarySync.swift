@@ -436,9 +436,12 @@ import SparkCore
     /// Follows the service into the trash.
     private func bury(_ id: String, _ rev: Int) async throws {
         if let pair = contents.pairs[id], let entry = try await library.entry(id), !entry.archived, isOurs(entry) {
+            let own = try await library.whole(id)
             try await library.bury(id, since: pair.digest, copy: Self.copied(entry.title))
             connection?.session?.local?.forget(.init(kind: .doc, id: id))
             note(id) { ($0.local, $0.title) = (entry.rev, entry.title) }
+            // What was written here is in the copy. The one in the trash is still that text, and gives way when the article comes back.
+            if let own { note(id) { ($0.digest, $0.fileDigest) = (own.digest, own.fileDigest) } }
             again = true
         }
         note(id) { ($0.archived, $0.rev, $0.shared) = (true, rev, false) }
@@ -680,8 +683,6 @@ import SparkCore
         let digest = LocalLibrary.digest(content.title, content.body ?? "")
         contents.pairs[entry.id] = Pair(remote: entry.id, rev: content.rev, local: entry.rev, digest: digest, fileDigest: Self.fileDigest(content), title: entry.title)
         try await bury(entry.id, content.rev)
-        // What lies in the trash here is still the text of this phone.
-        note(entry.id) { ($0.digest, $0.fileDigest) = (whole.digest, whole.fileDigest) }
         try save()
         return nil
     }
@@ -724,8 +725,10 @@ import SparkCore
                 try check()
                 try await connection.writer.setArchived(false, id: pair.remote, rev: rev)
                 rev += 1
-                note(id) { ($0.archived, $0.gone, $0.rev, $0.shared) = (false, false, rev, false) }
-                if LocalLibrary.digest(content.title, content.body ?? "") != pair.digest || Self.fileDigest(content) != pair.fileDigest {
+                let isSame = LocalLibrary.digest(content.title, content.body ?? "") == pair.digest && Self.fileDigest(content) == pair.fileDigest
+                // The number of a text that this phone does not have yet is not remembered, or the next change here would go over it when `take` fails.
+                note(id) { ($0.archived, $0.gone, $0.rev, $0.shared) = (false, false, isSame ? rev : pair.rev, false) }
+                if !isSame {
                     try await take(pair.remote)
                     try save()
                     return true
