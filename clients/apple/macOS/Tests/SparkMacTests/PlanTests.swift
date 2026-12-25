@@ -179,15 +179,6 @@ extension PlanTests {
     print(
       "STRESS", first.timeIntervalSince(start), reload.timeIntervalSince(first),
       Date().timeIntervalSince(reload), stats.ru_maxrss, lib.reused)
-    let directory=try WorkflowTests().root()
-    let beforeCache=Date()
-    _=try await LocalLibrary.load(LocalLibrary.scan(location),cacheDirectory:directory)
-    let startCached=Date()
-    let cached=try await LocalLibrary.load(LocalLibrary.scan(location),cacheDirectory:directory)
-    #expect(cached.reused==10000)
-    #expect(cached.index?.reused==10000)
-    #expect(try await cached.matching("验证热更新").count==1)
-    print("DISK_INDEX",startCached.timeIntervalSince(beforeCache),Date().timeIntervalSince(startCached),cached.reused)
   }
 }
 

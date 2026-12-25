@@ -92,9 +92,7 @@ final class LibrarySession {
     private func activate(_ preview: LibraryPreview) async throws {
         try Task.checkCancellation()
         phase = .loading
-        let cache = defaults === UserDefaults.standard && !ReaderPreferences.preview
-            ? FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first?.appendingPathComponent("Spark2/Index") : nil
-        let library = try await LocalLibrary.load(preview,replacing:workspace.local,cacheDirectory:cache)
+        let library = try await LocalLibrary.load(preview, replacing: workspace.local, indexing: false)
         try Task.checkCancellation()
         guard !ServiceExit.isQuitting else { return }
         let saved = try JSONEncoder().encode(library.location)
@@ -125,6 +123,16 @@ final class LibrarySession {
         welcome = false
         defaults?.set(saved, forKey: Self.key)
         phase = nil
+        workspace.indexText()
+        if defaults === UserDefaults.standard, !ReaderPreferences.preview { Self.removeOldCache() }
+    }
+
+    /// Up to build 54 parsed articles were kept on the disk, 2 GB of them. Reading the files again is faster.
+    private static func removeOldCache() {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+        Task.detached(priority: .background) {
+            try? FileManager.default.removeItem(at: caches.appendingPathComponent("Spark2/Index", isDirectory: true))
+        }
     }
 
     func refresh() {

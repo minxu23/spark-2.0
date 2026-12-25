@@ -13,8 +13,9 @@ python3 "$project/tools/verify-baseline.py" begin "$snapshots/inputs.json"
 SPARK_SNAPSHOT_DIR="$snapshots" swift test --package-path "$package" --scratch-path "$scratch"
 python3 "$project/tools/check-mac-layout.py" "$snapshots"
 printf '本次样例窗口保存在 %s\n' "$snapshots"
-swift build --package-path "$package" --scratch-path "$scratch"
-binary_dir="$(swift build --package-path "$package" --scratch-path "$scratch" --show-bin-path)"
+# 不优化的版本打开大资料库要多花一倍时间。
+swift build -c release --package-path "$package" --scratch-path "$scratch"
+binary_dir="$(swift build -c release --package-path "$package" --scratch-path "$scratch" --show-bin-path)"
 release_dir="$(mktemp -d "$output/demo.XXXXXX")"
 app="$release_dir/Spark 2.0.app"
 mkdir -p "$app/Contents/MacOS"
@@ -43,7 +44,7 @@ PLIST
 if [[ "${1:-}" = --beta ]]; then
     plutil -replace CFBundleIdentifier -string local.spark2.macos.baseline14 "$app/Contents/Info.plist"
     plutil -replace CFBundleShortVersionString -string 0.1.17 "$app/Contents/Info.plist"
-    plutil -replace CFBundleVersion -string 54 "$app/Contents/Info.plist"
+    plutil -replace CFBundleVersion -string 55 "$app/Contents/Info.plist"
 fi
 plutil -lint "$app/Contents/Info.plist"
 agents="$app/Contents/Library/LaunchAgents"

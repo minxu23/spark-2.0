@@ -63,15 +63,11 @@ import Testing
  @Test func restart() async throws {
   let (loc,lib,_)=try await fixture()
   let next=try await LocalLibrary.load(LocalLibrary.scan(loc),replacing:lib)
-  let cache=try WorkflowTests().root()
-  _=try await LocalLibrary.load(LocalLibrary.scan(loc),cacheDirectory:cache)
-  let cold=try await LocalLibrary.load(LocalLibrary.scan(loc),cacheDirectory:cache)
-  #expect(cold.index?.reused==3)
+  #expect(next.index?.reused==3)
   try LibraryWriter.write(loc,path:"Spark/信息/new.md",text:"# 新稿")
-  let changed=try await LocalLibrary.load(LocalLibrary.scan(loc),cacheDirectory:cache)
+  let changed=try await LocalLibrary.load(LocalLibrary.scan(loc),replacing:next)
   #expect(changed.reused==3 && changed.articles.count==4)
-  print("PROBE index warm vs cold",next.reused,cold.reused,next.index?.reused ?? -1,cold.index?.reused ?? -1)
-  #expect(next.reused==3 && cold.reused==3)
+  #expect(next.reused==3 && changed.index?.reused==3)
  }
 
 }

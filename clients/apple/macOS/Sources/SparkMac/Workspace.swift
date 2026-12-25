@@ -299,6 +299,21 @@ final class Workspace {
     }
     @ObservationIgnored private var unscannedSaves = 0
 
+    @ObservationIgnored private var indexing: Task<Void, Never>?
+
+    /// Makes the search index of a library that opened without one. Until then a search reads all texts.
+    func indexText() {
+        guard let local, local.index == nil else { return }
+        let articles = local.articles, generation = local.generation
+        indexing?.cancel()
+        indexing = Task { [weak self] in
+            let work = Task.detached(priority: .utility) { try? TextIndex(articles) }
+            let index = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            guard !Task.isCancelled, let self, self.local?.generation == generation else { return }
+            self.local?.index = index
+        }
+    }
+
     /// A file was added while a task held the library. Shows it once the task has ended.
     func rescanWhenIdle() {
         guard let jobs, let location = local?.location else { return }
