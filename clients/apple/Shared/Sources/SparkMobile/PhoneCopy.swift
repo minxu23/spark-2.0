@@ -171,7 +171,8 @@ extension Subscriptions {
     /// Keeps a list without asking the sources, now or later by itself. The number of those that were not there yet.
     func keep(_ rows: [FeedSource.Listed]) throws -> Int {
         guard open() else { throw LocalLibrary.Problem.closed }
-        isAutomatic = false
+        // On a phone that has some already, the person has decided.
+        if feeds.isEmpty { isAutomatic = false }
         var count = 0
         for row in rows where !feeds.contains(where: { $0.address == row.address || $0.feed == row.address }) {
             guard save(Feed(title: String(row.title.prefix(200)), kind: row.kind, group: row.group, address: row.address, start: 1)) else { throw LocalLibrary.Problem.disk }

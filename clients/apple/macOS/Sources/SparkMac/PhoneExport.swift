@@ -6,6 +6,8 @@ import SparkMobile
 /// Beside the folder, `phone-ledger.json` says what was written for which article.
 /// A cable then brings the folder onto the phone. The library is only read, and only counts are printed.
 /// A folder that already holds a phone library keeps what it has, so the same command can run again.
+/// For a phone that is in use, begin with the folder as it lies on the phone now: its file of notes is changed, and a copy of
+/// an older one would take away what was noted since. Leave out the subscriptions then, or those that were ended come back.
 enum PhoneExport {
     static let argument = "--copy-for-phone"
     static let largest: Int64 = 60 * 1024 * 1024
@@ -88,9 +90,12 @@ enum PhoneExport {
                 report.articles += 1
             }
         } catch {
+            // The articles that are written already count as known the next time, so their notes must be there too.
+            try? phone.finish()
             try? keep()
             throw error
         }
+        try phone.finish()
         try keep()
         if let subscriptions { try phone.add(subscriptions: subscriptions) }
         try phone.finish()
