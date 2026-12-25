@@ -1,3 +1,4 @@
+import SparkCore
 import SparkMobile
 import SwiftUI
 
@@ -31,6 +32,104 @@ struct EvidencePicture: View {
         // The hole goes through the threads only, not through what lies below them.
         .compositingGroup()
         .accessibilityHidden(true).allowsHitTesting(false)
+    }
+}
+
+/// What the blue top of 「复盘」 says: the judgement that most needs a look, with its evidence. It never changes the height of the top.
+struct ResearchTop: View {
+    let research: Research
+    @Environment(Place.self) private var place
+    @State private var adding = false
+    @State private var reviewing: InvestmentRecord?
+
+    /// As the first row of the page.
+    static func row(_ research: Research, @ViewBuilder buttons: () -> some View) -> some View {
+        BlueTop("复盘", buttons: buttons, lines: { EmptyView() }) { ResearchTop(research: research) }
+    }
+
+    var body: some View {
+        Group {
+            if let lead = research.lead { judgement(lead) } else if research.projects?.isEmpty == true || research.hasNoJudgement { start } else {
+                // On its way, or it could not be read, which the list below says.
+                EvidencePicture(evidence: [], spread: 36, seed: 4).padding(.horizontal, -21)
+                    .overlay { if research.projects == nil, research.problem == nil { ProgressView("正在读取…").tint(Color.onBlue) } }
+            }
+        }
+        .foregroundStyle(Color.onBlue).buttonStyle(.plain)
+        .sheet(isPresented: $adding) { NewProjectForm(research: research) { place.study(.project($0)) } }
+        .sheet(item: $reviewing) { one in if let lead = research.lead { ReviewForm(file: research.file(lead.project.id), thesis: one) } }
+    }
+
+    private var start: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("写下一个判断，\n用读过的文章检验它").font(.title.weight(.bold)).lineLimit(3).minimumScaleFactor(0.6).padding(.top, 8).accessibilityAddTraits(.isHeader).layoutPriority(1)
+            EvidencePicture(evidence: [], spread: 38, seed: 4).frame(minHeight: 30).padding(.horizontal, -21)
+            Button { adding = true } label: { Text("新建研究项目").frame(maxWidth: .infinity) }.buttonStyle(OnBlueButton())
+        }
+    }
+
+    private func judgement(_ lead: ResearchLead) -> some View {
+        let more = research.dueCount - 1
+        return VStack(alignment: .leading, spacing: 0) {
+            Button { place.study(.judgement(project: lead.project.id, id: lead.thesis)) } label: {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: 9) {
+                        Text(simplified: lead.project.name).font(.body.weight(.semibold)).layoutPriority(1)
+                        Text(simplified: lead.project.topic).font(.footnote).foregroundStyle(Color.onBlueFaint)
+                        Spacer(minLength: 0)
+                        if lead.fresh > 0 { Text("新增 \(lead.fresh) 条证据").font(.footnote.weight(.semibold)).monospacedDigit().layoutPriority(2) }
+                    }
+                    .lineLimit(1)
+                    Text(simplified: lead.statement).font(.title.weight(.bold)).lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.leading).padding(.top, 6).layoutPriority(1)
+                    EvidencePicture(evidence: lead.evidence, spread: more > 0 ? 20 : 33).frame(minHeight: 30).padding(.horizontal, -21)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).contentShape(.rect)
+                .accessibilityElement(children: .combine).accessibilityHint("打开判断")
+            }
+            HStack(spacing: 18) {
+                counts(lead)
+                Spacer(minLength: 0)
+                if lead.isDue { Button("今天复核") { review(lead) }.buttonStyle(OnBlueButton()) } else if !lead.day.isEmpty {
+                    Text(researchDay(lead.day) + "复核").font(.subheadline).monospacedDigit().foregroundStyle(Color.onBlueFaint)
+                }
+            }
+            .lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 46)
+            if lead.isDue, more > 0 {
+                Button { place.study() } label: {
+                    HStack { Text("另有 \(more) 个判断今天复核").monospacedDigit(); Spacer(minLength: 0); Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).accessibilityHidden(true) }
+                        .font(.subheadline).lineLimit(1).frame(minHeight: 44).contentShape(.rect)
+                }
+                .overlay(alignment: .top) { Color.onBlue.opacity(0.22).frame(height: 1) }
+                .padding(.top, 8).padding(.bottom, -10)
+            }
+        }
+    }
+
+    /// Nothing before the project was read, so no wrong number shows for a moment.
+    @ViewBuilder private func counts(_ lead: ResearchLead) -> some View {
+        if let supports = lead.supports, let opposes = lead.opposes {
+            HStack(spacing: 7) { Circle().frame(width: 9, height: 9).accessibilityHidden(true); Text("支持 \(supports)") }.font(.subheadline).accessibilityElement(children: .combine)
+            if opposes > 0 {
+                HStack(spacing: 7) { Circle().strokeBorder(lineWidth: 2).frame(width: 10, height: 10).accessibilityHidden(true); Text("反驳 \(opposes)") }.font(.subheadline).accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    /// The form at once, when the judgement is here and the person may review it. Its page says otherwise why not.
+    private func review(_ lead: ResearchLead) {
+        let file = research.file(lead.project.id)
+        if let one = file.contents?.record("thesis", lead.thesis), file.mayReview(one) { reviewing = one } else { place.study(.judgement(project: lead.project.id, id: lead.thesis)) }
+    }
+}
+
+/// The one thing to do on the blue: white there, the accent in the dark.
+private struct OnBlueButton: ButtonStyle {
+    @Environment(\.colorScheme) private var scheme
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.callout.weight(.semibold)).padding(.horizontal, 24).frame(minHeight: 46)
+            .foregroundStyle(Color.tone(scheme == .dark ? .paper : .accent)).background(scheme == .dark ? Color.tone(.accent) : .white, in: Capsule())
+            .contentShape(.capsule).opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 
