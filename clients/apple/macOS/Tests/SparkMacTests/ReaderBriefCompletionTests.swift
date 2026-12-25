@@ -7,17 +7,9 @@ import WebKit
 
 @MainActor
 struct ReaderBriefCompletionTests {
-    @Test func recommendationRailUsesSpaceOnlyForAvailableItems() {
-        let width: CGFloat = 1048
-        let measure: CGFloat = 666
-        #expect(ReaderRecommendations.railWidth(width, textWidth: measure, count: 0) == 0)
-        #expect(ReaderRecommendations.railWidth(1019, textWidth: measure, count: 2) == 0)
-        let rail = ReaderRecommendations.railWidth(width, textWidth: measure, count: 2)
-        #expect(rail == 294)
-        #expect(width - rail - 2 * ReaderSurface.horizontalInset(width - rail) == measure)
-        #expect(ReaderSurface.topInset(width - rail) == 44)
-        #expect(ReaderSurface.columnWidth(width, rail: 0) == width)
-        #expect(ReaderSurface.columnWidth(1700, rail: 310) == 1390)
+    @Test func articleKeepsAMarginAndItsPaper() {
+        #expect(ReaderSurface.horizontalInset(1048) == 64)
+        #expect(ReaderSurface.topInset(1048) == 44)
         #expect(ReaderSurface.paper("暖纸", night: false) == "#F5E8CF")
         #expect(ReaderSurface.paper("跟随", night: true) == "#202227")
     }

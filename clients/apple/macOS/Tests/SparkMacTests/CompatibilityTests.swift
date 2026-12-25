@@ -209,7 +209,10 @@ import AVFoundation
         #expect(pdf?.document.pageCount == 3)
         _ = try await web.evaluateJavaScript("document.querySelector('mark').click();true")
         try await Task.sleep(for:.milliseconds(100))
-        #expect(ws.route.inspector == .notes)
+        let marked = try await web.evaluateJavaScript(
+            "document.querySelector('.reader-note.current')?.dataset.note === document.querySelector('mark').id")
+        #expect(marked as? Bool == true)
+        #expect(ws.route.inspector == nil)
         _ = try await web.evaluateJavaScript("""
             (()=>{
             const e=document.querySelector('blockquote p')
