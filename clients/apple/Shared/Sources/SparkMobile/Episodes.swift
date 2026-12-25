@@ -858,7 +858,7 @@ import SparkCore
     private func usedTags(for id: String, _ client: ModelClient) async throws -> [String] {
         let place = Self.question("tags", client)
         if let text = await library.answer(place, for: .article(id)), let known = try? JSONDecoder().decode([String].self, from: Data(text.utf8)) { return known }
-        let used = Array(ownTags.prefix(40))
+        let used = Array(try await ownTags().prefix(40))
         try await library.store(String(decoding: JSONEncoder().encode(used), as: UTF8.self), as: place, for: .article(id))
         return used
     }

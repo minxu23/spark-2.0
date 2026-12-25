@@ -136,8 +136,8 @@ struct ReviewSheet: View {
     private var cost: String? {
         guard counted == key, let outlook, outlook.problem == nil, let model = episodes.assistant.choice?.model else { return nil }
         let what = switch wish.kind {
-        case .reading, .clips: (outlook.all > outlook.articles ? "一共 \(outlook.all) 篇，用最近的 \(outlook.articles) 篇。" : "") + "会把这 \(outlook.articles) 篇的标题、小结或开头，还有你的标签、读后感、划线和笔记（每篇最多 12 处）发给 \(model)，问 1 次。" + (wish.kind == .clips ? "也会用到更早的剪藏各标签的篇数，和同一段时间里最多 20 篇相关文章的标题和一句话。" : "")
-        case .tag: (outlook.all > outlook.articles ? "一共 \(outlook.all) 篇，用最近的 \(outlook.articles) 篇。" : "") + "会把这 \(outlook.articles) 篇的标题、小结或开头发给 \(model)，问 1 次。"
+        case .reading, .clips: (outlook.all > outlook.articles ? "一共 \(outlook.all) 篇，用最近的 \(outlook.articles) 篇。" : "") + "会把这 \(outlook.articles) 篇的标题、小结或开头，还有这些文章的标签（包括从服务同步来的）、你的读后感、划线和笔记（每篇最多 12 处）发给 \(model)，问 1 次。" + (wish.kind == .clips ? "也会用到更早的剪藏各标签的篇数，和同一段时间里最多 20 篇相关文章的标题和一句话。" : "")
+        case .tag: (outlook.all > outlook.articles ? "一共 \(outlook.all) 篇，用最近的 \(outlook.articles) 篇。" : "") + "会把这个标签的名称，和这 \(outlook.articles) 篇的标题、小结或开头发给 \(model)，问 1 次。"
         case .picked: "会把这 \(outlook.articles) 篇的正文，还有你的读后感、划线和笔记（每篇最多 12 处）发给 \(model)，问 1 次。太长的只取前面一部分。" + (outlook.articles < wish.articles.count ? "其余的没有正文，或者是报告、简报，不用。" : "")
         case .topic: "在 \(outlook.articles) 篇里检索。先把提到这个主题的几段文字发给 \(model) 弄清含义，再请它判断最多 \(Review.mostScreened) 篇的标题和片段是否相关，最后用最多 \(Review.mostOnTopic) 篇的小结或开头写。最多问 \(outlook.questions) 次。"
         case .claims: topic.trimmingCharacters(in: .whitespaces).isEmpty ? "会把 \(outlook.articles) 篇的小结发给 \(model)，最多问 \(outlook.questions) 次。"

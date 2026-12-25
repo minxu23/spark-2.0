@@ -796,7 +796,7 @@ import SparkCore
         }
         let present = Set(entries.map(\.id))
         misses = 0
-        for id in inOrder(contents.pairs.keys.sorted(), { contents.pairs[$0]?.remote ?? $0 }) where !present.contains(id) {
+        for id in inOrder(contents.pairs.keys.sorted(), { contents.pairs[$0]?.remote ?? $0 }) where !present.contains(id) && !tired.contains(id) {
             guard var pair = contents.pairs[id], !pair.gone, try await library.entry(id) == nil else { continue }
             guard let title = try await library.deleted(id) else {
                 // Nobody deleted it. One that cannot be read stays as it is, and one that is lost comes from the service again.
@@ -1026,7 +1026,9 @@ import SparkCore
         let order = contents.pairs.map { id, pair in
             (id: id, rank: (sync.troubled[.init(kind: .doc, id: pair.remote)] ?? 0, -(rows[pair.remote]?.updated ?? 0), id))
         }.sorted { $0.rank < $1.rank }
-        articles: for id in order.map(\.id) {
+        articles: for (index, id) in order.map(\.id).enumerated() {
+            // Thousands without a change must not hold up the screen.
+            if index > 0, index.isMultiple(of: 200) { await Task.yield(); try check() }
             // Highlights only fit the same text.
             guard let pair = contents.pairs[id], !pair.archived, !pair.gone, let entry = entries[id], !entry.archived, isOurs(entry), entry.rev == pair.local else { continue }
             let own = ShelfItem.Key(kind: .doc, id: id), far = ShelfItem.Key(kind: .doc, id: pair.remote), row = rows[pair.remote]
@@ -1198,11 +1200,14 @@ import SparkCore
         }
         write(here, own, mine, other, origin: account)
         write(there, far, theirs, one, origin: nil)
+        // With tags of another account an article may have no room for all of them. Those that found none were never here, so nobody took them away.
+        let kept = Set(here.record(own).tags), agreed = tags.filter(kept.contains)
+        result.tags = agreed.isEmpty ? nil : agreed.sorted()
         // What stayed out of this was still agreed once.
         for name in foreign.notes { result.notes[name] = known?.notes[name] }
         if foreign.reflection { result.reflection = known?.reflection ?? "" }
         let apart = (known?.tags ?? []).filter(foreign.tags.contains)
-        if !apart.isEmpty { result.tags = Set(tags + apart).sorted() }
+        if !apart.isEmpty { result.tags = Set(agreed + apart).sorted() }
         return .joined(result)
     }
 
@@ -1237,7 +1242,7 @@ private extension ReadingRecord {
     func foreign(to account: String) -> Foreign {
         .init(reflection: !reflection.isEmpty && reflectionOrigin.map { $0 != account } == true,
               notes: Set(highlights.filter { $0.origin.map { $0 != account } == true }.map(\.key)),
-              tags: Set((tagged?.origins ?? [:]).filter { $0.value != account }.keys))
+              tags: Set((tagged?.sources ?? [:]).filter { $0.value != account }.keys))
     }
 
     /// `row` is what the service listed, for choices that this phone knows nothing about. Without it nothing says that they changed.

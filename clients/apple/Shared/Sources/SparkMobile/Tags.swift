@@ -12,8 +12,10 @@ struct ArticleTags: Codable, Sendable, Equatable {
     private(set) var given: [String]?
     /// Those that the person took away. No model brings them back.
     private(set) var dropped: [String]?
-    /// The accounts that tags came from, in the library of this phone.
-    private(set) var origins: [String: String]?
+    /// The accounts that tags came from, in the library of this phone. Also of tags that were taken away, because they may come back.
+    private var origins: [String: String]?
+    /// The accounts of the tags that the article has now.
+    var sources: [String: String] { (origins ?? [:]).filter { names.contains($0.key) } }
 
     /// As much as the service takes. One tag that it refuses would keep every other choice about the article from it.
     static let longest = 64, most = 50
@@ -47,10 +49,9 @@ struct ArticleTags: Codable, Sendable, Equatable {
         let gone = names.filter { !now.contains($0) }
         dropped = Self.kept((dropped ?? []).filter { !now.contains($0) } + gone)
         given = Self.kept((given ?? []).filter(now.contains))
-        var origins = (origins ?? [:]).filter { now.contains($0.key) }
-        if let origin { for name in new where !old.contains(name) { origins[name] = origin } }
-        self.origins = origins.isEmpty ? nil : origins
+        if let origin { for name in new where !old.contains(name) { origins = (origins ?? [:]).merging([name: origin]) { $1 } } }
         names = new
+        forget()
     }
 
     /// What a model found. The tags of the person stay as they are.
@@ -59,8 +60,13 @@ struct ArticleTags: Codable, Sendable, Equatable {
         let new = Self.cleaned(found).filter { !known.contains($0) }
         names = Self.cleaned(own + new)
         given = Self.kept(new.filter(Set(names).contains))
-        let now = Set(names), origins = (origins ?? [:]).filter { now.contains($0.key) }
-        self.origins = origins.isEmpty ? nil : origins
+        forget()
+    }
+
+    private mutating func forget() {
+        let known = Set(names + (dropped ?? []))
+        origins = origins?.filter { known.contains($0.key) }
+        if origins?.isEmpty == true { origins = nil }
     }
 
     private static func kept(_ names: [String]) -> [String]? { names.isEmpty ? nil : Array(names.suffix(200)) }
@@ -190,9 +196,13 @@ extension Episodes {
         return await Task.detached { Topics(texts, states) }.value
     }
 
-    /// The tags that a model may use again. Those of an account say something about it, so no question names them.
-    var ownTags: [String] {
+    /// The tags that a model may use again. Those of an account, or of an article that came from one, say something about it, so no question about another article names them.
+    func ownTags() async throws -> [String] {
+        let foreign = Set(try await library.all().filter { $0.origin != nil }.map(\.id))
         guard let store = session?.local?.store else { return [] }
-        return Set(store.all.values.flatMap { record in record.tags.filter { record.tagged?.origins?[$0] == nil } }).sorted()
+        return Set(store.all.filter { !foreign.contains($0.key.id) }.values.flatMap { record in
+            let sources = record.tagged?.sources ?? [:]
+            return record.tags.filter { sources[$0] == nil }
+        }).sorted()
     }
 }

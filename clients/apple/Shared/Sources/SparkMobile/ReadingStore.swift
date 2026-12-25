@@ -242,7 +242,8 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
         dirty = true
         if shows { stamp += 1 }
         saveSoon()
-        if shows, tells, new.waits { changed?(key) }
+        // In the library of this phone nothing waits once the last tag or the thoughts are gone, and a service still has them.
+        if shows, tells, new.waits || new.tags != old.tags || new.reflection != old.reflection { changed?(key) }
         return true
     }
 

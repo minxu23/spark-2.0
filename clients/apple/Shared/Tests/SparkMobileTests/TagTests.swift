@@ -200,6 +200,8 @@ import Testing
         try await add(session, "b", "另一篇", tags: [name], daysAgo: 1, tldr: "补上来的一句")
         try await add(session, "c", "别处的量产", tldr: "不该出现")
         let talk = episodes.discussion(.tag(name))
+        // Nothing is paid for before it is clear that there is something to read.
+        #expect(await !episodes.discussion(.tag("没有的主题")).ask("有吗？") && world.asked.isEmpty)
         #expect(await talk.ask("什么时候？"), "\(talk.problem ?? "")")
         let prompt = try #require(world.asked.last)
         #expect(prompt.contains("（范围限定在「\(name)」这个主题下的文章）") && prompt.contains("补上来的一句") && !prompt.contains("不该出现"))

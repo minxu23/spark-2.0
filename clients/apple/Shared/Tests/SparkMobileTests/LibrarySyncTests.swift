@@ -36,6 +36,8 @@ private actor ArticleService {
     var failing = Set<String>(), broken = [String: Int]()
     /// The list says how often the reading state of an article changed. Older services only count highlights and notes of passages.
     var tellsNumbers = false
+    /// Whose articles they are.
+    var owner = "owner"
     /// Runs before a text is stored.
     var gate: (@Sendable () async -> Void)?
     /// The list never ends.
@@ -68,7 +70,7 @@ private actor ArticleService {
         case "shelf" where isEndless: return try reply(200, ["items": [Any](), "next": "page-\(operations.count)"])
         case "shelf":
             return try reply(200, ["items": articles.filter { !$0.value.archived }.sorted { $0.key < $1.key }.map { id, article in
-                (["kind": "doc", "id": id, "title": article.title, "rev": article.rev, "updated": 100, "owner": "owner", "shared": article.shared, "category": article.category,
+                (["kind": "doc", "id": id, "title": article.title, "rev": article.rev, "updated": 100, "owner": owner, "shared": article.shared, "category": article.category,
                  "source": article.source, "summary": "", "read": article.read, "starred": article.starred, "later": false, "notes": 0] as [String: Any])
                     .merging(tellsNumbers ? ["personal": article.version] : [:]) { $1 }
             }])
@@ -529,7 +531,17 @@ private actor ArticleService {
         await sync.run(whole: true)
         #expect(await service.articles[id]?.tags == ["公司的项目", "自己的"])
         #expect(session.local?.store.states[id]?.accounts.count == 1)
-        #expect(session.episodes?.ownTags == ["自己的"])
+        #expect(try await session.episodes?.ownTags() == ["自己的"])
+        // Taken away and put back, it is still theirs.
+        session.local?.retag([key]) { _ in ["自己的"] }
+        session.local?.retag([key]) { ["公司的项目"] + $0 }
+        #expect(try await session.episodes?.ownTags() == ["自己的"])
+        await sync.run(whole: true)
+        // What a model said about an article of that account is about that account, too.
+        await service.set { $0.articles["theirs"] = .init(title: "乙", body: "一") }
+        await sync.run(whole: true)
+        session.local?.retag([.init(kind: .doc, id: "theirs")]) { _ in ["并购项目"] }
+        #expect(try await session.episodes?.ownTags() == ["自己的"])
         await session.disconnect()
 
         await service.set { $0.articles = [:]; $0.forgetOperations() }
@@ -538,6 +550,40 @@ private actor ArticleService {
         await other.run(whole: true)
         #expect(await service.articles[id]?.tags == ["自己的"])
         #expect(again.local?.store.record(key).tags == ["公司的项目", "自己的"])
+    }
+
+    @Test func tagsWithoutRoomHereStayOnTheService() async throws {
+        let (session, sync) = try await connected()
+        let id = try await collect(session, "甲", "自己的正文"), key = ShelfItem.Key(kind: .doc, id: id)
+        await start(sync)
+        await service.set { $0.articles[id]?.tags = (0..<10).map { "甲方\($0)" }; $0.articles[id]?.version += 1; $0.articles[id]?.starred = true }
+        await sync.run(whole: true)
+        #expect(session.local?.store.record(key).tags.count == 10)
+        await session.disconnect()
+
+        await service.set { $0.articles = [:]; $0.forgetOperations(); $0.tellsNumbers = true; $0.owner = "someone" }
+        let (again, other) = try await connected(member: "someone"), all = (0..<50).map { "乙方\($0)" }
+        await start(other)
+        await other.run(whole: true)
+        await service.set { $0.articles[id]?.tags = all; $0.articles[id]?.version += 1 }
+        for _ in 0..<3 {
+            await other.run(whole: true)
+            await service.set { $0.articles[id]?.version += 1 }
+        }
+        #expect(again.local?.store.record(key).tags.count == 50, "\(again.local?.store.record(key).tags ?? [])")
+        #expect(await Set(service.articles[id]?.tags ?? []) == Set(all))
+    }
+
+    @Test func takingTheLastTagAwayStartsASync() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "一", tags: ["旧的"]) }
+        let (session, sync) = try await connected(), key = ShelfItem.Key(kind: .doc, id: "a"), local = try #require(session.local)
+        await start(sync)
+        #expect(local.store.record(key).tags == ["旧的"])
+        var told = 0
+        let earlier = local.store.changed
+        local.store.changed = { told += 1; earlier?($0) }
+        local.retag([key]) { _ in [] }
+        #expect(told == 1)
     }
 
     /// Deleting for good while the notes are being compared must not take them from the service.

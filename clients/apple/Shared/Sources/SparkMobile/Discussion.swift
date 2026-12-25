@@ -151,11 +151,12 @@ import Observation
                         remark: part.count < text.count ? "这篇太长，只把前 \(max(1, part.count * 100 / text.count))% 交给了模型。" : isShortened ? "用到的原文里，太长的只把前面一部分交给了模型。" : "",
                         accounts: accounts, model: client.choice.model, writer: client.choice.title)
         case .library, .tag:
+            // Before anything is paid for.
+            let states = episodes.states, all = try await library.texts(), texts = topic.isEmpty ? all : Topics.on(topic, all, states)
+            guard topic.isEmpty || !texts.isEmpty else { throw ModelClient.Failure("「\(topic)」这个主题下已经没有文章。") }
             status = "正在想检索词…"
             let raw = try await complete(DiscussPrompt.queryPrompt(question: question, history: history, today: LibraryText.day(.now)), 300, 180)
-            let reply = DiscussPrompt.parseReply(raw, question: question), states = episodes.states, all = try await library.texts()
-            let texts = topic.isEmpty ? all : Topics.on(topic, all, states)
-            guard topic.isEmpty || !texts.isEmpty else { throw ModelClient.Failure("「\(topic)」这个主题下已经没有文章。") }
+            let reply = DiscussPrompt.parseReply(raw, question: question)
             let span = reply.start.isEmpty ? nil : LibraryQuestions.Span(start: reply.start, end: reply.end)
             var found = [LibraryQuestions.Found](), total: Int?
             if reply.full {
