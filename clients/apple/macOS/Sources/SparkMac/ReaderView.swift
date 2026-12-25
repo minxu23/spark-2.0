@@ -282,7 +282,5 @@ struct ReaderRecommendations: View {
                 if item.id != items.last?.id { Divider() }
             }
         }
-        // 系统语言里繁体排在简体前面时，标点会居中。这里只设 locale 没有效果。
-        .typesettingLanguage(.init(languageCode: .chinese, script: .hanSimplified))
     }
 }
