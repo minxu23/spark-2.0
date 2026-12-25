@@ -442,6 +442,9 @@ extension InvestmentProject {
     /// Records money and moves none. Whoever pays before the conditions are met says why.
     func verifyTranche(_ record: InvestmentRecord, old: InvestmentValue?, _ data: InvestmentValue) throws {
         guard info.enterprise else { throw InvestmentSchema.bad("type") }
+        // A condition of another purpose, once met, speaks against the plan.
+        for id in Set(data.strings("conditions")).subtracting(old?.strings("conditions") ?? [])
+            where record("condition", id)?.text("purpose") != "prerequisite" { throw InvestmentSchema.bad("conditions") }
         let paid = old?.text("status") == "paid"
         if paid, data["correction"] == nil, Self.paidFields.contains(where: { old?[$0] != data[$0] }) {
             throw InvestmentProblem(400, "correction_required", field: "correction")

@@ -477,7 +477,7 @@ globalThis.createInvestment = host => {
   function dueRow({ key: name, date, type, id }) {
     const act = type === "round" ? button("写意见", "inv-opinion", id) : type === "decision" ? button("记录结果", "inv-new", `decision|outcome:${looked(id)}`) : button("处理", "inv-edit", `${type}:${id}`);
     return `<div class="inv-item inv-line"><span>${esc(date)}</span><span class="muted">${types[type]}</span><span>${esc(label(`${type}:${id}`))}</span>
-      ${type === "tranche" && record(type, id)?.data.due !== date ? chip("条件已满足") : ""}${editable() || type === "round" && project.info.state === "active" && !project.info.readonly ? `<div class="actions">${act}${editable() ? button("明天再说", "inv-hide", name) : ""}</div>` : ""}</div>`;
+      ${type === "tranche" && record(type, id)?.data.due !== date && analysis.ready(record(type, id)) ? chip("条件已满足") : ""}${editable() || type === "round" && project.info.state === "active" && !project.info.readonly ? `<div class="actions">${act}${editable() ? button("明天再说", "inv-hide", name) : ""}</div>` : ""}</div>`;
   }
 
   function renderOverview() {
@@ -675,7 +675,8 @@ globalThis.createInvestment = host => {
       return people.length < 2 ? "" : wrap(select(name, [...(kind === "member?" ? [["", "不填"]] : []), ...people.map(item => [item.member, person(item.member)])], value));
     }
     if (kind.endsWith("[]")) {
-      const items = current(kind.slice(0, -2));
+      const items = kind === "prerequisite[]" ? current("condition").filter(item => item.data.purpose === "prerequisite" || value?.includes(item.id)) : current(kind.slice(0, -2));
+      if (kind === "prerequisite[]" && !items.length) return `<p class="muted" data-field="${name}">${esc(title + "：还没有可选的。先新增一项条件，用途选「前提条件」。")}</p>`;
       return items.length ? `<fieldset data-field="${name}"><legend>${esc(title)}</legend>${items.map(item => `<label class="inv-flag"><input type="checkbox" data-many="${name}" value="${esc(item.id)}"${value?.includes(item.id) ? " checked" : ""}><span>${esc(label(key(item)))}</span></label>`).join("")}</fieldset>` : "";
     }
     if (kind.endsWith("#")) return wrap(select(name, [["", "不填"], ...current(kind.slice(0, -1)).map(item => [item.id, label(key(item))])], value));

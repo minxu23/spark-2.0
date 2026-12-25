@@ -10260,6 +10260,87 @@
      "error": "invalid_request"
     }
    ]
+  },
+  {
+   "name": "投入计划的条件只能是前提条件",
+   "kind": "enterprise",
+   "steps": [
+    {
+     "now": 1728000000,
+     "changes": [
+      {
+       "type": "option",
+       "id": "b0",
+       "base": 0,
+       "data": {
+        "name": "维持现状或暂缓",
+        "baseline": true
+       }
+      },
+      {
+       "type": "condition",
+       "id": "k1",
+       "base": 0,
+       "data": {
+        "text": "客户少于三家",
+        "kind": "manual",
+        "purpose": "refute",
+        "owner": "m1"
+       }
+      },
+      {
+       "type": "condition",
+       "id": "k2",
+       "base": 0,
+       "data": {
+        "text": "设备验收合格",
+        "kind": "manual",
+        "purpose": "prerequisite",
+        "owner": "m1"
+       }
+      }
+     ]
+    },
+    {
+     "now": 1728000001,
+     "changes": [
+      {
+       "type": "tranche",
+       "id": "i1",
+       "base": 0,
+       "data": {
+        "name": "第一期",
+        "amount": "100",
+        "currency": "CNY",
+        "status": "planned",
+        "conditions": [
+         "k1"
+        ]
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "now": 1728000002,
+     "changes": [
+      {
+       "type": "tranche",
+       "id": "i1",
+       "base": 0,
+       "data": {
+        "name": "第一期",
+        "amount": "100",
+        "currency": "CNY",
+        "status": "planned",
+        "conditions": [
+         "k2"
+        ]
+       }
+      }
+     ]
+    }
+   ]
   }
  ],
  "passages": [

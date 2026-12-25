@@ -4327,6 +4327,12 @@ test("投入计划：分期、条件和合计，投出前条件没有满足要�
   await app.click("inv-tab", "calendar");
   assert.match(content(app), /2027-03-31 ?投入计划 ?第一期/);
 
+  const other = await renewalPage([noted("condition", "k2", { text: "客户少于三家", kind: "manual", purpose: "refute", owner: "m1" })], {}, undefined, funding);
+  await other.click("inv-tab", "judgement");
+  await other.click("inv-new", "tranche|");
+  assert.equal(other.document.querySelector('[data-many="conditions"]'), null);
+  assert.match(other.document.querySelector('[data-field="conditions"]').textContent, /还没有可选的[^]*前提条件/);
+
   const old = await renewalPage([]);
   await old.click("inv-tab", "judgement");
   assert.doesNotMatch(content(old), /投入计划/);

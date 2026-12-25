@@ -47,7 +47,7 @@ globalThis.createInvestmentAnalysis = page => {
   });
   const paid = draft => draft.status === "paid";
   page.forms.tranche = [["name", "名称", "line", "例如：第一期，设备采购"], ["amount", "金额", "line", "只填数字，写全额，例如 30000000"], ["currency", "币种", "line", "例如 CNY"], ["status", "状态", "tranche"],
-    ["conditions", "要先满足的条件", "condition[]"], ["due", "预计投出日", "date", "到这一天会提醒"], ["paidOn", "实际投出日", "date", "", paid],
+    ["conditions", "要先满足的条件", "prerequisite[]"], ["due", "预计投出日", "date", "到这一天会提醒"], ["paidOn", "实际投出日", "date", "", paid],
     ["override", "条件没有满足仍投出的理由", "text", "", draft => paid(draft) && (draft.override || unmet(draft).length > 0)],
     ["correction", "更正原因", "text", "改动已投出的金额、币种、日期或状态时必须填写", (_, old) => old && paid(old.data)], ["note", "备注", "text"]];
   for (const group of ["promise", "cause", "tranche"]) page.requiredChoices.add(group);
@@ -524,6 +524,7 @@ globalThis.createInvestmentAnalysis = page => {
   const stages = ["planned", "reserved", "committed", "paid"];
   /** Conditions that nobody has confirmed yet, or that lost their evidence. */
   const unmet = data => (data.conditions ?? []).filter(id => page.project().conditions[id]?.fulfilled !== true);
+  const ready = item => item?.data.conditions?.length > 0 && !unmet(item.data).length;
   const cash = (value, currency) => `${short(value, 4)} ${currency}`;
 
   /** One stage as a line of plain text. A memo passes in the versions of the records it was submitted with. */
@@ -768,5 +769,5 @@ globalThis.createInvestmentAnalysis = page => {
       ...entry.problems.map(text => problem(text, data.method))].join("；")].filter(Boolean).join("："))].join("\n");
   }
 
-  return { actions, brief, figures, companies, describe, feedText, renderInvestigations, renderMetrics, calculationForm, short, starters, defined, definitions, paired, subjects, subjectName, outlookLines, renderOutlooks, funded, trancheLine, renderTranches, renderInformants, renderComparison };
+  return { actions, brief, figures, companies, describe, feedText, renderInvestigations, renderMetrics, calculationForm, short, starters, defined, definitions, paired, subjects, subjectName, outlookLines, renderOutlooks, funded, ready, trancheLine, renderTranches, renderInformants, renderComparison };
 };

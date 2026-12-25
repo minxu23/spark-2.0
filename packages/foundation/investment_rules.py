@@ -934,6 +934,9 @@ class Project:
     def _verify_tranche(self, record, old, data):
         """Records money and moves none. Whoever pays before the conditions are met says why."""
         need(self.kind == "enterprise", "type")
+        # A condition of another purpose, once met, speaks against the plan.
+        for key in set(data.get("conditions", ())) - set((old or {}).get("conditions", ())):
+            need(self.record("condition", key)["data"]["purpose"] == "prerequisite", "conditions")
         paid = old is not None and old["status"] == "paid"
         if paid and "correction" not in data and any(old.get(key) != data.get(key) for key in PAID_FIELDS):
             raise Refused(400, "correction_required", "correction")
