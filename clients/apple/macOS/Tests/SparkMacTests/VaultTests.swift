@@ -163,6 +163,11 @@ struct VaultTests {
         #expect(session.box != nil)
         #expect(VaultSession(near: other, memory: (defaults, "a")).box?.folder.lastPathComponent == folder.lastPathComponent)
         #expect(VaultSession(near: other, memory: (defaults, "b")).box == nil)
+        // Also before a vault of the library itself.
+        _ = try VaultFixture.make(other)
+        #expect(VaultSession(near: other, memory: (defaults, "a")).box == session.box)
+        try FileManager.default.removeItem(at: root)
+        #expect(VaultSession(near: other, memory: (defaults, "a")).box != nil)
     }
 
     @Test func aHiddenPasswordIsDescribedWithoutShowingIt() {

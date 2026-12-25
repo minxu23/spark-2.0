@@ -247,21 +247,22 @@ private struct VaultArticle: View {
     let item: VaultItem
     @Environment(ReaderPreferences.self) private var prefs
     @State private var blocks = [ArticleBlock]()
+    private var size: Double { prefs.layout.size }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                Text(verbatim: item.summary.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                Text(verbatim: item.summary.title).font(.system(size: size * 1.5, weight: .bold)).accessibilityAddTraits(.isHeader)
                 Text(verbatim: [item.summary.source, item.summary.date].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .foregroundStyle(Theme.muted)
+                    .font(.system(size: size * 0.75)).foregroundStyle(Theme.muted)
                 if let url = item.url { Link("查看原文", destination: url) }
                 ForEach(blocks) { VaultBlock(block: $0, item: item) }
                 if let remark = item.remark {
-                    Text("备注").font(.headline).padding(.top, 10)
+                    Text("备注").font(.system(size: size * 1.1, weight: .bold)).padding(.top, 10)
                     LongText(text: remark)
                 }
                 if !item.excerpts.isEmpty {
-                    Text("摘录").font(.headline).padding(.top, 10)
+                    Text("摘录").font(.system(size: size * 1.1, weight: .bold)).padding(.top, 10)
                     ForEach(Array(item.excerpts.enumerated()), id: \.offset) { LongText(text: $0.element) }
                 }
             }
@@ -295,7 +296,7 @@ private struct VaultBlock: View {
                 .foregroundStyle(Theme.muted).padding(.leading, 12)
                 .overlay(alignment: .leading) { Rectangle().fill(Theme.rule).frame(width: 2) }
         case .code(let text), .formula(let text):
-            Text(verbatim: text).font(.system(size: 13, design: .monospaced)).padding(10)
+            Text(verbatim: text).font(.system(size: size * 0.8, design: .monospaced)).padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading).background(Theme.sidebar, in: .rect(cornerRadius: 6))
         case .table(let header, let rows):
             Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 8) {
@@ -307,7 +308,7 @@ private struct VaultBlock: View {
                         }
                     }
                 }
-            }.font(.callout).padding(10).background(Theme.sidebar, in: .rect(cornerRadius: 6))
+            }.font(.system(size: size * 0.85)).padding(10).background(Theme.sidebar, in: .rect(cornerRadius: 6))
         case .image(let alt, let source):
             if let file = item.attachment(source), let image = NSImage(data: file.bytes) {
                 Image(nsImage: image).resizable().scaledToFit()
@@ -319,8 +320,8 @@ private struct VaultBlock: View {
         case .rule: Divider()
         case .footnote(let label, let text):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(verbatim: label).font(.caption).foregroundStyle(Theme.accent)
-                Text(ArticleText.inline(text)).font(.callout)
+                Text(verbatim: label).font(.system(size: size * 0.7)).foregroundStyle(Theme.accent)
+                Text(ArticleText.inline(text)).font(.system(size: size * 0.85))
             }
         }
     }

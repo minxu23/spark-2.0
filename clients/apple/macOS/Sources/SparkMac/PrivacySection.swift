@@ -117,7 +117,7 @@ struct PrivacySection: View {
                 navigation(.cleanup, "photo.stack", "找出没有文章在用的图片和重复图片，确认后移进废纸篓")
                 Button {
                     dismiss()
-                    workspace.open(project: VaultPanel.route, fresh: true)
+                    workspace.open(project: VaultPanel.route)
                 } label: {
                     row("lock", "保险箱", "输入 1.0 的密码后只读查看。排除在索引、备份和导出之外")
                 }
