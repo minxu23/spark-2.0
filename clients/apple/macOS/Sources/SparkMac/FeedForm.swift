@@ -168,7 +168,7 @@ struct FeedForm: View {
             Toggle("自动收录新节目的字幕", isOn: $captions)
             Text("只收录有字幕的新节目，不下载音轨，不调用模型。").font(.caption).foregroundStyle(Theme.muted)
         }
-        DisclosureGroup("更多设置", isExpanded: $more) {
+        MoreSettings(isOpen: $more) {
             VStack(alignment: .leading, spacing: 12) {
                 InvestmentLabelled("来源") {
                     Picker("来源", selection: $format) {

@@ -118,7 +118,7 @@ struct TodayView: View {
 
     @ViewBuilder private var categories: some View {
         let unread = workspace.unreadByKind
-        ColumnHeading("分类")
+        ColumnHeading("分类").padding(.top, 8)
         ForEach(Article.shelfTabs.dropFirst().filter { $0 != "简报" }, id: \.self) { kind in
             ColumnLine(title: kind, detail: unread[kind].map { "\($0) 篇未读" } ?? "", id: "today.category." + kind) {
                 workspace.resetFilters()

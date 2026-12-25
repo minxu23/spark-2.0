@@ -171,6 +171,24 @@ extension LibraryJobs {
     }
 }
 
+/// The fields that few people change. The words open it as well as the triangle.
+struct MoreSettings<Content: View>: View {
+    @Binding var isOpen: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { isOpen.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: isOpen ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .semibold)).frame(width: 12).accessibilityHidden(true)
+                    Text("更多设置")
+                }.padding(.vertical, 4).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityValue(isOpen ? "已展开" : "已收起")
+            if isOpen { content() }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// A text field of several lines in a form.
 struct FormEditor: View {
     let label: String
@@ -213,7 +231,7 @@ struct CollectLinks: View {
                     }
                     if !links.episodes.isEmpty { episodes(approval) }
                     if !links.pages.isEmpty || links.episodes.isEmpty {
-                        DisclosureGroup("更多设置", isExpanded: $more) { pages(links).padding(.top, 10) }
+                        MoreSettings(isOpen: $more) { pages(links).padding(.top, 10) }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 12)
             }

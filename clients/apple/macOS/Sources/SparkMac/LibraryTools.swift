@@ -318,7 +318,7 @@ struct LibraryTools:View {
                         FormEditor(label: "内容", prompt: "支持 Markdown", text: $drafts.capture.body, height: 190).accessibilityIdentifier("collect.note")
                     }
                     filing(["随手记","剪藏","信息","会议","播客","论文","报告"])
-                    DisclosureGroup("更多设置", isExpanded: $more) { origin.padding(.top, 10) }
+                    MoreSettings(isOpen: $more) { origin.padding(.top, 10) }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 12)
             }.disabled(saving)
             HStack {

@@ -346,7 +346,7 @@ extension Article {
         }
         let category = explicit ?? inferred
         let summary = shelfSummary([meta["tldr"] ?? ""] + sections, title: title)
-        let source = meta["source"].flatMap { $0.isEmpty ? nil : $0 } ?? (folder.isEmpty ? "本机" : folder)
+        let source = meta["source"].flatMap { $0.isEmpty ? nil : $0 } ?? (category == "简报" ? "Spark 简报" : folder.isEmpty ? "本机" : folder)
         var note = Article(id: "local:" + entry.relative, kind: category, source: source,
                        title: title, summary: summary, sections: sections, modified: contentDate(meta, fileTitle) ?? entry.date)
         note.sparkID = MarkdownIdentity(text).id

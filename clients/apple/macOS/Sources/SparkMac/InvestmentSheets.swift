@@ -515,7 +515,7 @@ struct InvestmentInfoForm: View {
                 if let template {
                     InvestmentLabelled("先查清的问题") { InvestmentQuestionList(topic: template, existing: [], chosen: $asked) }
                 }
-                DisclosureGroup("更多设置", isExpanded: $more) {
+                MoreSettings(isOpen: $more) {
                     VStack(alignment: .leading, spacing: 14) { details; location }.padding(.top, 10)
                 }
                 if !more, let chosen = store.places.first(where: { $0.id == place }), !chosen.id.isEmpty {
