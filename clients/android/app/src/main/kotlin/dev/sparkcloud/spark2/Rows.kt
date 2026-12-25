@@ -168,7 +168,7 @@ fun <T> OrderItems(all: List<T>, chosen: T, title: (T) -> String, choose: (T) ->
 /** The rows of one list, by days where time decides their order. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListState, modifier: Modifier, today: Boolean, work: RowWork, covered: Boolean, head: Any? = null,
+fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListState, modifier: Modifier, today: Boolean, work: RowWork, covered: Boolean, head: Any? = null, /** Stands under the title in the place of the summary. */ note: ((ShelfItem) -> String)? = null,
          /** Those that stand above the list already. */ without: Set<ShelfItem.Key> = emptySet(),
          reload: suspend () -> Unit, empty: @Composable () -> Unit, show: (ShelfItem) -> Unit, below: LazyListScope.() -> Unit = {}, above: LazyListScope.() -> Unit = {}) {
     val state by list.state.collectAsStateWithLifecycle()
@@ -220,7 +220,7 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
 
     fun LazyListScope.lines(shown: List<ShelfItem>, isUnderDay: Boolean) = items(shown, { "row ${it.key}" }) { item ->
         if (folds && folded?.holds(item) == true) FoldedRow(connection, item, place) { place.open(ShelfFilter(source = item.source.orEmpty())) }
-        else ItemRow(connection, item, Listed(isUnderDay, state.order, words, state.hits[item.key], hasNote = !today, isCategorized = !today && list.base.category.isNotEmpty()), work, place) {
+        else ItemRow(connection, item, Listed(isUnderDay, state.order, words, state.hits[item.key], hasNote = !today, isCategorized = !today && list.base.category.isNotEmpty(), note = note?.invoke(item)), work, place) {
             if (words != null) session.work { connection.page(item).seek(state.query, state.hits[item.key]) }
             show(item)
         }
@@ -303,7 +303,7 @@ private fun FingerMenu(open: Boolean, finger: DpOffset, close: () -> Unit, conte
 
 /** How a row stands in its list. */
 class Listed(/** Its day stands above it already. */ val isUnderDay: Boolean = false, val order: ShelfOrder = ShelfOrder.NEWEST, val words: SearchWords? = null, val hit: ShelfHit? = null,
-             /** The first words of the summary stand under the title. */ val hasNote: Boolean = false, /** The page names the category already. */ val isCategorized: Boolean = false, /** Why it is among the few at the top. */ val reason: String? = null)
+             /** The first words of the summary stand under the title. */ val hasNote: Boolean = false, /** The page names the category already. */ val isCategorized: Boolean = false, /** Why it is among the few at the top. */ val reason: String? = null, val note: String? = null)
 
 @Composable
 private fun marked(text: String, words: SearchWords?, before: String = ""): AnnotatedString {
@@ -345,7 +345,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
                         Text(marked(item.title, look.words), Modifier.semantics { item.read?.let { stateDescription = if (it) "已读" else "未读" } }, style = Spark.row,
                              fontWeight = if (item.read == true) FontWeight.Normal else FontWeight.SemiBold,
                              color = if (item.read == true) Spark.colors.muted else Spark.colors.ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                        val note = item.summary.takeIf { look.hasNote }.orEmpty()
+                        val note = look.note ?: item.summary.takeIf { look.hasNote }.orEmpty()
                         if (hit != null) Text(marked(hit.excerpt, look.words, hit.place.label), Modifier.padding(top = 3.dp), style = Spark.note, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         else if (note.isNotEmpty()) Text(note, Modifier.padding(top = 3.dp), Spark.colors.muted, style = Spark.note, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Row(Modifier.padding(top = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {

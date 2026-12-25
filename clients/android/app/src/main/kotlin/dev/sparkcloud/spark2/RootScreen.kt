@@ -91,6 +91,9 @@ class Place {
         class Write(val wish: ReviewWish) : Over
         /** Questions about one article. */
         data class Ask(val id: String) : Over
+        /** The tags of an article. */
+        class Tags(val page: ReaderPage) : Over
+        data object Licenses : Over
         /** The page that an article was made of. */
         class Web(val page: ReaderPage, val address: String) : Over
         data class Edit(val id: String) : Over
@@ -106,8 +109,21 @@ class Place {
     var today by mutableStateOf<ShelfItem.Key?>(null)
     var shelf by mutableStateOf<ShelfItem.Key?>(null)
     var review by mutableStateOf<ShelfItem.Key?>(null)
-    /** Questions to the library are open, perhaps below an article that an answer names. */
-    var talks by mutableStateOf(false)
+    /** Questions to the library, or to the articles with one [tag], perhaps below an article that an answer names. */
+    data class Talk(val tab: Tab, val tag: String? = null)
+    private var talking by mutableStateOf<Talk?>(null)
+    /** Those that the open tab shows. */
+    val talk get() = talking?.takeIf { it.tab == tab }
+    fun talk(tag: String? = null) { talking = Talk(tab, tag) }
+    fun endTalk() { talking = null }
+
+    /** The pages behind 「复盘」, some of which the shelf opens too. */
+    private val looks = mutableStateMapOf<Tab, List<Side>>()
+    val look get() = looks[tab]?.lastOrNull()
+    fun look(new: Side) { looks[tab] = looks[tab].orEmpty() + new }
+    /** Another page beside this one. The way back stays the same. */
+    fun turn(new: Side) { looks[tab] = looks[tab].orEmpty().dropLast(1) + new }
+    fun endLook() { looks[tab] = looks[tab].orEmpty().dropLast(1) }
     /** What the open tab shows. */
     var open: ShelfItem.Key?
         get() = when (tab) { Tab.TODAY -> today; Tab.SHELF -> shelf; Tab.REVIEW -> review; Tab.MINE -> null }
@@ -124,6 +140,8 @@ class Place {
         var scope by mutableStateOf(scope)
         var words by mutableStateOf(words)
         val rows = LazyListState()
+        /** It looks for topics, and not for articles. */
+        var isForTopics = false
         /** The keyboard comes once, not again when an article is closed. */
         var isNew = words.isEmpty()
     }
@@ -132,6 +150,7 @@ class Place {
     val find get() = finds[tab]
 
     fun search(scope: ShelfFilter = ShelfFilter()) { finds[tab] = Find(scope) }
+    fun searchTopics() { finds[tab] = Find(ShelfFilter()).also { it.isForTopics = true } }
     fun endSearch() { finds.remove(tab) }
 
     /** What a page that opens next begins with. */
@@ -168,11 +187,12 @@ class Place {
         put("review", review)
         // By the article that a conversation is about, or nothing for the one with the whole library.
         for ((id, one) in left) box.putBundle("talk $id", one)
-        for ((discussion, rows) in talkRows) box.putBundle("talk ${discussion.article.orEmpty()}", rows.saved(discussion))
-        box.putBoolean("talks", talks)
+        for ((discussion, rows) in talkRows) box.putBundle("talk ${name(discussion)}", rows.saved(discussion))
+        talking?.let { box.putStringArray("talks", arrayOf(it.tab.name, it.tag.orEmpty())) }
+        for ((tab, all) in looks) box.putStringArray("looks ${tab.name}", all.map { it.saved }.toTypedArray())
         for ((tab, way) in followed) if (way.none { it.first.isAway || it.second.isAway }) box.putStringArray("followed ${tab.name}", way.flatMap { it.toList() }.flatMap { listOf(it.kind.name, it.id) }.toTypedArray())
         part?.let { box.putStringArray("part", arrayOf(it.category, it.source, it.list.name)) }
-        for ((tab, find) in finds) box.putStringArray("find ${tab.name}", find.scope.run { arrayOf(category, source, list.name, find.words) })
+        for ((tab, find) in finds) if (!find.isForTopics) box.putStringArray("find ${tab.name}", find.scope.run { arrayOf(category, source, list.name, find.words) })
         when (val now = over) {
             Over.Add -> box.putString("over", "add")
             Over.Trash -> box.putString("over", "trash")
@@ -180,9 +200,10 @@ class Place {
             Over.Jobs -> box.putString("over", "jobs")
             is Over.Assistant -> box.putString("over", "assistant")
             Over.Style -> box.putString("over", "style")
+            Over.Licenses -> box.putString("over", "licenses")
             is Over.Ask -> { box.putString("over", "ask"); box.putString("id", now.id) }
             is Over.Edit -> { box.putString("over", "edit"); box.putString("id", now.id) }
-            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Write, null -> Unit
+            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Write, is Over.Tags, null -> Unit
         }
     }
 
@@ -192,14 +213,15 @@ class Place {
         today = key("today")
         shelf = key("shelf")
         review = key("review")
-        talks = box.getBoolean("talks")
+        talking = box.getStringArray("talks")?.let { (tab, tag) -> Talk(Tab.valueOf(tab), tag.ifEmpty { null }) }
+        for (tab in Tab.entries) box.getStringArray("looks ${tab.name}")?.let { looks[tab] = it.mapNotNull(Side::of) }
         for (name in box.keySet()) if (name.startsWith("talk ")) box.getBundle(name)?.let { left[name.removePrefix("talk ")] = it }
         for (tab in Tab.entries) box.getStringArray("followed ${tab.name}")?.let { all ->
             followed[tab] = all.toList().chunked(4).filter { it.size == 4 }.map { (kind, id, from, source) -> ShelfItem.Key(ResourceKind.valueOf(kind), id) to ShelfItem.Key(ResourceKind.valueOf(from), source) }
         }
         part = box.getStringArray("part")?.let { (category, source, list) -> ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)) }
         for (tab in Tab.entries) box.getStringArray("find ${tab.name}")?.let { (category, source, list, words) -> finds[tab] = Find(ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)), words) }
-        over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "style" -> Over.Style; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); "ask" -> box.getString("id")?.let(Over::Ask); else -> null }
+        over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "style" -> Over.Style; "licenses" -> Over.Licenses; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); "ask" -> box.getString("id")?.let(Over::Ask); else -> null }
     }
 
     /** The first row of each list when it was last shown. */
@@ -225,11 +247,14 @@ class Place {
 
     fun rows(discussion: Discussion) = talkRows.getOrPut(discussion) {
         TalkRows().also { rows ->
-            val box = left.remove(discussion.article.orEmpty()) ?: return@also
+            val box = left.remove(name(discussion)) ?: return@also
             if (discussion.draft.isEmpty()) discussion.draft = box.getString("draft").orEmpty()
             rows.left = box.getIntArray("rows")?.takeIf { it.size == 3 && it[0] > 0 }?.let { (count, row, offset) -> Triple(count, row, offset) }
         }
     }
+
+    /** No article has a name with a mark like this one. */
+    private fun name(discussion: Discussion) = discussion.article ?: discussion.tag?.let { "#$it" }.orEmpty()
 
     fun rows(part: ShelfFilter) = rows.getOrPut(part) { LazyListState() }
 
@@ -258,6 +283,7 @@ class Place {
             is Over.Web -> over.page
             is Over.Mark -> over.page
             is Over.Notes -> over.page
+            is Over.Tags -> over.page
             is Over.Files -> over.page
             is Over.File -> over.page
             else -> null
@@ -279,6 +305,7 @@ class Place {
         part = filter
         shelf = null
         finds.remove(Tab.SHELF)
+        looks.remove(Tab.SHELF)
         tab = Tab.SHELF
     }
 
@@ -286,6 +313,7 @@ class Place {
     fun choose(new: Tab) {
         if (new != tab) { tab = new; return }
         finds.remove(tab)
+        looks.remove(tab)
         if (tab == Tab.SHELF) part = null
     }
 }
@@ -351,7 +379,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
         // What lies below keeps its place, and a screen reader does not reach it.
         Box((if (covered) Modifier.clearAndSetSemantics {} else Modifier).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
             if (connection == null) WelcomeScreen(session) { adding = true } else {
-                val reading = place.open != null || place.tab == Place.Tab.REVIEW && place.talks
+                val reading = place.open != null || place.talk != null
                 Row(Modifier.imePadding()) {
                     if (isWide) Rail(place)
                     val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -400,6 +428,8 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
             is Place.Over.Files -> FilesScreen(over.page, { place.over = Place.Over.File(over.page, it, over) }) { place.over = null }
             is Place.Over.File -> FileScreen(over.page, over.name) { place.over = over.back }
             Place.Over.Style -> StyleScreen { place.over = null }
+            Place.Over.Licenses -> LicensesScreen { place.over = null }
+            is Place.Over.Tags -> TagsScreen(connection, over.page, place) { place.over = null }
             null -> Unit
         }
         PlanQuestion(place.wish)

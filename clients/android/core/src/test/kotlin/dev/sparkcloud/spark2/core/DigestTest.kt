@@ -69,5 +69,6 @@ class DigestTest {
         assertEquals(listOf("数据中心"), found[1].second)
         assertEquals(listOf("meta"), found[2].second)
         assertTrue(Related.find(text("a", "今天的文章"), others).isEmpty())
+        assertTrue(Related.find(text("a", "港口潮汐计怎样校准"), listOf(text("b", "怎样过早晨"), text("c", "晚饭吃什么"))).isEmpty())
     }
 }

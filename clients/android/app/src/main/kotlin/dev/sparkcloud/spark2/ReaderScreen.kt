@@ -110,6 +110,7 @@ import dev.sparkcloud.spark2.core.ReadingStyle
 import dev.sparkcloud.spark2.core.ResourceKind
 import dev.sparkcloud.spark2.core.ShelfItem
 import dev.sparkcloud.spark2.core.WebAddress
+import dev.sparkcloud.spark2.core.canTag
 import dev.sparkcloud.spark2.core.confirmPlace
 import dev.sparkcloud.spark2.core.firstPoints
 import dev.sparkcloud.spark2.core.leave
@@ -235,6 +236,7 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
             @Composable
             fun entry(name: String, run: () -> Unit) = DropdownMenuItem({ Text(name) }, { menu = false; run() })
             if (page.canNote) entry("笔记", notes)
+            if (page.canTag) entry("标签") { place.over = Place.Over.Tags(page) }
             if (page.item.kind == ResourceKind.DOC) entry("附件") { place.over = Place.Over.Files(page) }
             // A video plays in the app or the browser that the person has for it.
             state.original?.let { if (WebAddress.video(it) != null) entry("打开原视频") { context.browse(it) } else {
@@ -448,7 +450,7 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
             val below = info.visibleItemsInfo.firstOrNull { it.index >= end }
             val entry = entries.getOrNull(rows.firstVisibleItemIndex)
             when {
-                rows.canScrollBackward && below != null && below.offset < info.viewportEndOffset / 2 || rows.canScrollBackward && !rows.canScrollForward -> "已读完"
+                rows.canScrollBackward && below != null && below.offset < info.viewportEndOffset / 2 || rows.canScrollBackward && !rows.canScrollForward -> "文末"
                 entry is Entry.Words && entry.inDigest || (entry == Entry.Head || entry == Entry.Summary) && unfolded -> "摘要"
                 chapters.isEmpty() -> "目录"
                 else -> "第 ${maxOf(1, reading?.let { block -> chapters.count { it <= block } } ?: 1)} 节"

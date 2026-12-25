@@ -731,9 +731,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     private val topics = File(root, "topics.json")
 
-    internal suspend fun topicChoices(): TopicChoices = work { choices() }
-    private fun choices() = try { topics.contents()?.let { decodeOrNull<TopicChoices>(String(it)) } } catch (_: IOException) { null } ?: TopicChoices()
-    /** False when there is no room. */
+    internal suspend fun topicChoices(): TopicChoices = work { try { choices() } catch (_: IOException) { TopicChoices() } }
+    private fun choices() = topics.contents()?.let { decodeOrNull<TopicChoices>(String(it)) } ?: TopicChoices()
+    /** False when there is no room, or when the earlier choices cannot be read now, which this would lose. */
     internal suspend fun decide(change: (TopicChoices) -> TopicChoices): Boolean = work {
         try { topics.replace(json.encodeToString(change(choices())).toByteArray()); true } catch (_: IOException) { false }
     }
@@ -999,14 +999,18 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val category = input.word("category")
         val source = input.word("source")
         val list = input.word("list")
+        val tag = input.word("tag")
         return lists.present(order).filter { entry ->
             val state = states[entry.id]
             entry.updated >= today && (category.isEmpty() || entry.category == if (category == ShelfFilter.UNCATEGORIZED) "" else category) &&
-                (source.isEmpty() || entry.source == source) && when (list) {
+                (source.isEmpty() || entry.source == source) &&
+                // As the topics count them.
+                (tag.isEmpty() || tag in state?.tags.orEmpty() && entry.page == null && entry.category !in SUMMARIES && !Guests.key(entry.id).isAway) && when (list) {
                     "starred" -> state?.starred == true
                     "later" -> state?.later == true
                     "unread" -> state?.read != true
                     "notes" -> (state?.notes ?: 0) > 0
+                    "remarked" -> state != null && (state.reflection.isNotBlank() || state.marks.any { it.note.isNotBlank() })
                     "shared" -> entry.id in lists.shared
                     else -> true
                 }

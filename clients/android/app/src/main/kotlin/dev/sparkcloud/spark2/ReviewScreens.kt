@@ -42,7 +42,7 @@ import dev.sparkcloud.spark2.core.Episodes
 import dev.sparkcloud.spark2.core.Review
 import dev.sparkcloud.spark2.core.ShelfFilter
 
-private val Review.Kind.title get() = when (this) {
+val Review.Kind.title get() = when (this) {
     Review.Kind.READING -> "阅读复盘"
     Review.Kind.CLIPS -> "剪藏复盘"
     Review.Kind.TOPIC -> "来龙去脉"
@@ -52,45 +52,15 @@ private val Review.Kind.title get() = when (this) {
 }
 
 /** What the page for a new report holds. It outlives that page while the person chooses a model. */
-class ReviewWish(val kind: Review.Kind, val articles: List<String> = emptyList(), val begun: () -> Unit = {}) {
+class ReviewWish(val kind: Review.Kind, val articles: List<String> = emptyList(), topic: String = "", val begun: () -> Unit = {}) {
     var days by mutableIntStateOf(if (kind == Review.Kind.CLIPS) 30 else 7)
     var months by mutableIntStateOf(6)
-    var topic by mutableStateOf("")
+    var topic by mutableStateOf(topic)
     val review get() = Review(kind, days, topic.trim(), months, articles)
 }
 
-/** The ways to a report, the reports that are being written, and those that are there. */
 @Composable
-fun ReviewScreen(connection: Connection, place: Place, covered: Boolean) {
-    val session = session
-    val episodes = session.episodes
-    val talk: (@Composable () -> Unit)? = if (place.talks && episodes != null) ({ DiscussionScreen(remember(episodes) { episodes.discussion(null) }, episodes, place, covered) { place.talks = false } }) else null
-    Listing(connection, place, covered, talk) {
-        val list = connection.list(ShelfFilter(category = "报告"))
-        val state = episodes?.state?.collectAsStateWithLifecycle()?.value
-        val writing = state?.jobs.orEmpty().filter { it.review != null && it.step != Episodes.Job.Step.DONE }
-        val work = remember(connection) { RowWork() }
-        LaunchedEffect(list) { if (!list.state.value.loaded || list.isStale) list.reload() }
-        // What was interrupted goes on, as on the page of all tasks.
-        LaunchedEffect(episodes) { episodes?.resume() }
-        Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-            MainTop("复盘") { PictureButton(R.drawable.search, "搜索") { place.search() } }
-            Rows(connection, list, place, remember(connection) { place.rows(list.base) }, Modifier.weight(1f), today = false, work = work, covered = covered, reload = { list.reload(); connection.refreshGuests() },
-                 empty = { Note("写好的复盘会列在这里。") }, show = { place.review = it.key }) {
-                if (episodes == null) return@Rows
-                item("tiles") { Inset { Tiles({ place.over = Place.Over.Write(ReviewWish(it)) }) { place.talks = true } } }
-                val halt = state?.halt
-                if (halt != null && writing.isNotEmpty()) item("halt") { Inset { Note(halt, "继续", episodes::goOn) } }
-                if (writing.isNotEmpty()) item("writing") { SectionTitle(if (writing.any { it.isOpen }) "正在写" else "没有写成") }
-                items(writing, { "job ${it.id}" }) { JobRow(it, episodes, place, state?.running == null) }
-                item("reports") { SectionTitle("复盘和报告") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun JobRow(job: Episodes.Job, episodes: Episodes, place: Place, isIdle: Boolean) = Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 10.dp)) {
+fun JobRow(job: Episodes.Job, episodes: Episodes, place: Place, isIdle: Boolean) = Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 10.dp)) {
     Text(job.title, fontWeight = FontWeight.Medium)
     if (job.step == Episodes.Job.Step.RUNNING) Working(job.words) else Text(job.words, color = if (job.step == Episodes.Job.Step.FAILED) Spark.colors.warm else Spark.colors.muted, style = Spark.meta)
     Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -101,27 +71,6 @@ private fun JobRow(job: Episodes.Job, episodes: Episodes, place: Place, isIdle: 
     }
     HorizontalDivider(color = Spark.colors.rule)
 }
-
-/** As on the page of Spark 1.0. */
-@Composable
-private fun Tiles(choose: (Review.Kind) -> Unit, discuss: () -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
-    @Composable
-    fun RowScope.tile(kind: Review.Kind, about: String, icon: Int) = Tile(kind.title, about, icon, Modifier.weight(1f).fillMaxHeight()) { choose(kind) }
-    val pairs = listOf<@Composable RowScope.() -> Unit>(
-        { tile(Review.Kind.READING, "这段时间读了什么、收获", R.drawable.review_reading) }, { tile(Review.Kind.CLIPS, "存下来的文章讲了什么", R.drawable.review_clips) },
-        { tile(Review.Kind.TOPIC, "一个主题怎么演变", R.drawable.review_topic) }, { tile(Review.Kind.CLAIMS, "当初的判断应验了没", R.drawable.review_claims) })
-    // Large letters need the whole width.
-    for (row in pairs.chunked(if (LocalDensity.current.fontScale > 1.4f) 1 else 2)) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), Arrangement.spacedBy(10.dp)) { row.forEach { it() } }
-    Tile("讨论", "向整个资料库提问，回答注明出处", R.drawable.review_discuss, Modifier.fillMaxWidth(), discuss)
-}
-
-@Composable
-private fun Tile(title: String, about: String, icon: Int, modifier: Modifier, open: () -> Unit) =
-    Column(modifier.clip(RoundedCornerShape(12.dp)).background(Spark.colors.soft).clickable(role = Role.Button, onClick = open).padding(14.dp), Arrangement.spacedBy(5.dp)) {
-        Icon(painterResource(icon), null, Modifier.size(24.dp), Spark.colors.accent)
-        Text(title, fontWeight = FontWeight.Medium)
-        Meta(about)
-    }
 
 /** Asks for the span or the topic, and says how many articles go to which model before anything is sent. */
 @Composable

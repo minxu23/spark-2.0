@@ -293,6 +293,13 @@ class Connection internal constructor(
         return if (item.away != null) item else alone(item)
     }
 
+    /** The last one, for a page that is shown again. */
+    var looked: LookBack? = null
+        internal set
+
+    /** What this phone and the service keep about one article. */
+    internal fun records(key: ShelfItem.Key): List<ReadingRecord> = (listOf(key) + guests?.others(key).orEmpty()).mapNotNull { host(it)?.store?.record(it.there) }
+
     /** The same without the other side. */
     private fun alone(item: ShelfItem): ShelfItem {
         val listed = listed(item)
