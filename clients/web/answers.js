@@ -440,8 +440,8 @@ globalThis.createAnswers = host => {
       }
       own.found = own.found.sort((a, b) => b.score - a.score).slice(0, 20);
       show(own.found.length ? `<ul class="find-list">${own.found.map(({ quote, data }, index) => `<li><label><input type="checkbox" data-found="${index}">
-        <span><strong>${esc(data.title || "资料")}</strong>${available() && data.owner !== host.capabilities().member ? ' <small class="muted">别人共享，不能发给模型</small>' : ""}<br>
-        ${esc([...quote].slice(0, 160).join(""))}${[...quote].length > 160 ? "…" : ""}</span></label></li>`).join("")}</ul>
+        <div><strong>${esc(data.title || "资料")}</strong>${available() && data.owner !== host.capabilities().member ? ' <small class="muted">别人共享，不能发给模型</small>' : ""}
+        ${host.quote({ words: quote, fold: false })}</div></label></li>`).join("")}</ul>
         <div class="actions">${button("加入所选", "find-add", "", "primary")}</div>` : "<p>没有找到。换个说法试试。</p>");
     } catch (error) {
       if (!current()) return;
