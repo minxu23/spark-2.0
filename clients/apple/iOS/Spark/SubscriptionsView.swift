@@ -3,28 +3,11 @@ import SparkMobile
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// One line on 「今天」: when the sources were asked last and what came, or how far the round is.
-struct FeedStatus: View {
-    let subscriptions: Subscriptions
-    let open: () -> Void
-
-    var body: some View {
-        Button(action: open) {
-            HStack(spacing: 8) {
-                if subscriptions.progress != nil { ProgressView().controlSize(.small) }
-                Text(simplified: subscriptions.problem ?? subscriptions.status).multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").imageScale(.small).accessibilityHidden(true)
-            }
-            .font(.meta).foregroundStyle(Color.tone(subscriptions.problem == nil ? .muted : .warm)).frame(minHeight: 44).contentShape(.rect)
-        }
-        .buttonStyle(.plain).accessibilityHint("打开订阅")
-    }
-}
-
 /// What a line at the head of 「今天」 leads to.
 enum StatusPage: Identifiable {
     case feeds, jobs
+    /// Those of the service.
+    case tasks
     var id: Self { self }
 }
 
@@ -39,6 +22,7 @@ struct StatusSheet: View {
                 switch page {
                 case .feeds: if let subscriptions = session.subscriptions { SubscriptionsView(subscriptions: subscriptions) { dismiss() } }
                 case .jobs: if let episodes = session.episodes { JobsView(episodes: episodes) }
+                case .tasks: if let service = session.connection { TasksView(connection: service) }
                 }
             }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
@@ -47,8 +31,6 @@ struct StatusSheet: View {
 }
 
 extension Subscriptions {
-    var hasStatus: Bool { !feeds.isEmpty || problem != nil }
-
     var status: String {
         if let progress { return "正在检查订阅，\(progress.done)/\(progress.total)" }
         guard let lastChecked else { return "订阅还没有检查过" }
@@ -342,7 +324,7 @@ private struct FeedPlace: View {
 }
 
 /// An address first, then what lies there, and only then the subscription.
-private struct AddFeedView: View {
+struct AddFeedView: View {
     let subscriptions: Subscriptions
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""

@@ -1,0 +1,174 @@
+import SparkCore
+import SparkMobile
+import SwiftUI
+
+/// An article in a list: its title, what it says, and at the end where it comes from and when.
+struct ItemRow: View {
+    /// `today` leaves out what the article says. `mixed` and `today` name the category, because all of them stand together.
+    enum Style { case plain, today, shelf, mixed }
+
+    let item: ShelfItem
+    let style: Style
+    let selected: Bool
+    var order = ShelfOrder.newest
+    /// Its day stands above it already.
+    var isUnderDay = false
+    /// The words of the search, and where they stand.
+    var words: SearchWords?
+    var hit: ShelfHit?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(marked(item.title)).lettered(item.read == true ? .readTitle : .title).fontWeight(selected ? .bold : nil)
+                .foregroundStyle(Color.tone(item.read == true ? .muted : .ink))
+            if let hit {
+                Text(marked(hit.place.label, inside: false) + marked(hit.excerpt)).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(3).padding(.top, 3)
+            } else if style == .shelf || style == .mixed, let summary = item.summary, !summary.isEmpty {
+                Text(simplified: summary).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(2).padding(.top, 3)
+            }
+            RowFacts(origin, date, isAway: item.away == .own).padding(.top, 6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        // The weight of the title alone says nothing to a listener.
+        .accessibilityValue([item.read.map { $0 ? "已读" : "未读" }, item.away == .own ? "还没下载到手机" : nil].compactMap { $0 }.joined(separator: "，"))
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func marked(_ text: String, inside: Bool = true) -> AttributedString {
+        var result = AttributedString(text)
+        // The search covers the page, and there the setting for the whole app does not reach.
+        result.languageIdentifier = "zh-Hans"
+        for range in inside ? words?.ranges(in: text) ?? [] : [] {
+            if let range = Range(range, in: result) { result[range].backgroundColor = Color.tone(.hit) }
+        }
+        return result
+    }
+
+    private var origin: String {
+        if style == .plain { return item.kind == .job ? "节目" : "文章" }
+        // The service does not say who shares it.
+        let all = [style == .shelf && hit == nil ? nil : item.categoryTitle, item.away == .shared ? "别人分享" : nil, item.source, item.author].compactMap { $0 }
+        var seen = Set<String>()
+        return all.filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: "，")
+    }
+
+    private var date: String {
+        if order == .published, let published = item.published { return "发布于 " + day(Date(timeIntervalSince1970: Double(published))) }
+        return day(Date(timeIntervalSince1970: Double(item.updated)))
+    }
+
+    private func day(_ date: Date) -> String {
+        let calendar = Calendar.current
+        // A time that a source wrote may be of another zone, or none at all.
+        if order != .published, isUnderDay, date >= calendar.startOfDay(for: calendar.date(byAdding: .day, value: -6, to: .now) ?? .now) { return date.formatted(.dateTime.hour().minute()) }
+        if calendar.isDateInToday(date) { return order == .published ? "今天" : date.formatted(.dateTime.hour().minute()) }
+        if calendar.isDateInYesterday(date) { return "昨天" }
+        let sameYear = calendar.isDate(date, equalTo: .now, toGranularity: .year)
+        return sameYear ? date.dayWords : date.yearWords + date.dayWords
+    }
+}
+
+/// The last line of a row: where it comes from, and when.
+struct RowFacts: View {
+    let origin, date: String
+    /// Its text is still on the service.
+    let isAway: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    init(_ origin: String, _ date: String = "", isAway: Bool = false) { (self.origin, self.date, self.isAway) = (origin, date, isAway) }
+
+    var body: some View {
+        // Large words need the whole width.
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 7))
+        layout {
+            if !origin.isEmpty { Text(simplified: origin).lineLimit(textSize.isAccessibilitySize ? 2 : 1) }
+            if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
+            HStack(spacing: 5) {
+                if isAway { Image(systemName: "cloud").imageScale(.small).accessibilityHidden(true) }
+                if !date.isEmpty { Text(date).monospacedDigit().lineLimit(1) }
+            }
+            .layoutPriority(1)
+        }
+        .lettered(.meta).foregroundStyle(Color.tone(.muted))
+    }
+}
+
+/// A title with one line below it, in the lists of anything else than articles.
+struct PlainRow: View {
+    let title, detail: String
+    /// Something that needs attention is brown.
+    let tone: Tone
+    let isBold: Bool
+
+    init(_ title: String, _ detail: String = "", tone: Tone = .muted, isBold: Bool = false) { (self.title, self.detail, self.tone, self.isBold) = (title, detail, tone, isBold) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(simplified: title).lettered(.title).fontWeight(isBold ? .bold : nil).foregroundStyle(Color.tone(.ink))
+            // A reason may be long, so it is never cut.
+            if !detail.isEmpty { Text(simplified: detail).lettered(.meta).foregroundStyle(Color.tone(tone)).padding(.top, 6) }
+        }
+        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading).contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension ShelfHit.Place {
+    /// What the words belong to, when that is not the text.
+    var label: String {
+        switch self {
+        case .body: ""
+        case .note: "笔记："
+        case .quote: "划线："
+        case .reflection: "读后感："
+        case .transcript: "文字记录："
+        case .tag: "标签："
+        }
+    }
+}
+
+extension ShelfOrder {
+    var title: String {
+        switch self {
+        case .newest: "最近更新"
+        case .oldest: "最早更新"
+        case .published: "发表时间"
+        case .name: "名称"
+        case .unread: "未读优先"
+        }
+    }
+}
+
+/// How each part of the shelf is sorted. Every one keeps its own way, as in Spark 1.0.
+struct ShelfOrders: RawRepresentable {
+    private var all: [String: String]
+
+    init() { all = [:] }
+    init?(rawValue: String) { all = (try? JSONDecoder().decode([String: String].self, from: Data(rawValue.utf8))) ?? [:] }
+    var rawValue: String { (try? JSONEncoder().encode(all)).map { String(decoding: $0, as: UTF8.self) } ?? "" }
+
+    subscript(_ part: ShelfFilter) -> ShelfOrder {
+        // All sources are sorted alike, so their names are not kept here.
+        get { all[Self.name(part)].flatMap(ShelfOrder.init) ?? .newest }
+        set { all[Self.name(part)] = newValue.rawValue }
+    }
+
+    private static func name(_ part: ShelfFilter) -> String { part.source.isEmpty ? part.list.rawValue + "/" + part.category : "source" }
+}
+
+extension ShelfItem {
+    var categoryTitle: String { category.flatMap { $0.isEmpty ? nil : $0 } ?? "未分类" }
+}
+
+
+extension Date {
+    /// 「12 月 25 日」, whatever region the phone is set to.
+    var dayWords: String { let parts = Calendar.current.dateComponents([.month, .day], from: self); return "\(parts.month!) 月 \(parts.day!) 日" }
+    fileprivate var yearWords: String { "\(Calendar.current.component(.year, from: self)) 年 " }
+}
+
+extension Int {
+    /// 「1,087」 also where a region would write a point, which looks like a fraction beside Chinese words.
+    var words: String { formatted(.number.locale(Locale(identifier: "zh-Hans"))) }
+}

@@ -38,7 +38,8 @@ import SparkCore
     private var cursors = Set<String>()
     private var round = 0
     private var loadingMore = false
-    private var start = 0
+    /// The midnight before the list was read.
+    private var day = 0
 
     init(onlyToday: Bool, base: ShelfFilter = ShelfFilter()) {
         self.onlyToday = onlyToday
@@ -51,16 +52,11 @@ import SparkCore
         Int(calendar.startOfDay(for: now).timeIntervalSince1970)
     }
 
-    /// 「今天」 shows a week, day by day, as in Spark 1.0.
-    static func week(_ now: Date = Date(), calendar: Calendar = .current) -> Int {
-        midnight(calendar.date(byAdding: .day, value: -6, to: now) ?? now, calendar: calendar)
-    }
-
     /// Reads the first page. The current list stays until the new one arrives.
     public func reload(query: String? = nil, order: ShelfOrder? = nil, now: Date = Date()) async {
         round += 1
         wanted = (query ?? wanted.query, connection?.isLocal == true && !onlyToday ? order ?? wanted.order : .newest)
-        await load(query: wanted.query, order: wanted.order, after: "", start: onlyToday ? Self.week(now) : 0, round: round)
+        await load(query: wanted.query, order: wanted.order, after: "", day: Self.midnight(now), round: round)
     }
 
     /// Rows of the earlier choice leave at once, so they never stand under the new one.
@@ -80,17 +76,17 @@ import SparkCore
             if loading { try? await Task.sleep(for: .milliseconds(50)); continue }
             guard let next else { return }
             let mine = round
-            await load(query: query, order: order, after: next, start: start, round: mine)
+            await load(query: query, order: order, after: next, day: day, round: mine)
             // A reload in between threw this page away.
             if mine == round { return }
         }
     }
 
     public func isYesterday(_ now: Date = Date()) -> Bool {
-        onlyToday && loaded && start != Self.week(now)
+        onlyToday && loaded && day != Self.midnight(now)
     }
 
-    /// Yesterday's list must not stay under the title of today.
+    /// The rows of yesterday must not stand under the title of today.
     public func refreshAfterMidnight(now: Date = Date()) async {
         guard isYesterday(now) else { return }
         await reload(now: now)
@@ -98,8 +94,27 @@ import SparkCore
 
     func remove(_ key: ShelfItem.Key) {
         items.removeAll { $0.key == key }
+        hits[key] = nil
         noted.removeAll { $0.key == key }
     }
+
+    /// Nothing of a service may stay on the screen when its connection ended.
+    func removeAway() {
+        // Its name may be known there only.
+        if filter.source != base.source { filter = base }
+        guard wanted.query.isEmpty else {
+            // Also a row of this phone may show words from a note that belongs to the account there.
+            round += 1
+            (items, noted, hits, next, loaded, loading, searching) = ([], [], [:], nil, false, false, false)
+            Task { await reload() }
+            return
+        }
+        items.removeAll { $0.away != nil }
+        hits = hits.filter { !$0.key.isAway }
+    }
+
+    /// Whether the list is the answer to this search, and no other one is on its way.
+    public func answers(_ query: String) -> Bool { loaded && problem == nil && self.query == query && wanted.query == query }
 
     /// Nothing holds the words that stand in the search field.
     var foundNothing: Bool { loaded && !query.isEmpty && query == wanted.query && items.isEmpty && noted.isEmpty }
@@ -123,31 +138,33 @@ import SparkCore
     /// The moment that decides the place of a row.
     public func moment(of item: ShelfItem) -> Int { order == .published ? item.published ?? item.updated : item.updated }
 
-    private func load(query: String, order: ShelfOrder, after: String, start: Int, round: Int) async {
+    private func load(query: String, order: ShelfOrder, after: String, day: Int, round: Int) async {
         guard let connection, !connection.ended else { return }
-        let asked = Date()
+        let asked = Date(), guests = connection.guests
         loading = true
         problem = nil
         if after.isEmpty { searching = false }
         do {
-            let page = try await connection.client.shelf(query: query, today: start, after: after, filter: filter, order: order)
+            let page = try await connection.client.shelf(query: query, after: after, filter: filter, order: order)
             var rows = page.items, following = page.next
             // Something arrived in the library of this phone while the person was further down. The place must not be lost.
-            let shown = after.isEmpty && connection.isLocal && loaded && query == self.query && start == self.start && order == self.order ? items.count : 0
+            let shown = after.isEmpty && connection.isLocal && loaded && query == self.query && order == self.order ? items.count : 0
             while rows.count < shown, let next = following, round == self.round {
-                let more = try await connection.client.shelf(query: query, today: start, after: next, filter: filter, order: order)
+                let more = try await connection.client.shelf(query: query, after: next, filter: filter, order: order)
                 rows += more.items
                 following = more.next == next ? nil : more.next
             }
             guard round == self.round else { return }
             guard !connection.ended else { return loading = false }
+            // The service may have gone since. Nothing of it may come back.
+            rows.removeAll { !connection.stays($0) }
             // Whoever asked for it does not want it any more.
             if after.isEmpty { try Task.checkCancellation() }
             if after.isEmpty {
                 items = []
                 cursors = []
-                (self.query, self.order, self.start) = (query, order, start)
-                hits = Dictionary((page.hits ?? []).map { (.init(kind: .doc, id: $0.id), $0) }) { $1 }
+                (self.query, self.order, self.day) = (query, order, day)
+                hits = places(page, isWhole: connection.guests === guests)
                 (noted, unlisted) = ([], 0)
                 isCut = page.isCut == true
             }
@@ -158,6 +175,7 @@ import SparkCore
             next = following.flatMap { cursors.insert($0).inserted ? $0 : nil }
             loaded = true
             loading = false
+            if after.isEmpty, !query.isEmpty, let guests, connection.guests === guests { return await searchThere(query, order, guests, connection, round) }
             // The notes of this phone are asked only about everything, because nobody knows whether an unknown article fits a filter.
             guard after.isEmpty, !connection.isLocal, filter == ShelfFilter(), !query.isEmpty else { return }
             searching = true
@@ -177,6 +195,30 @@ import SparkCore
             if (error as? ReadingProblem)?.hidesContent == true { (items, noted, next, loaded) = ([], [], nil, false) }
             problem = MobileSession.message(error)
             await connection.session?.check(error, from: connection)
+        }
+    }
+
+    private func places(_ page: ShelfPage, isWhole: Bool) -> [ShelfItem.Key: ShelfHit] {
+        Dictionary((page.hits ?? []).map { (ShelfItem.Key(listed: $0.id), $0) }.filter { isWhole || !$0.0.isAway }) { $1 }
+    }
+
+    /// The words may stand in texts that only the service has. What this phone found is on the screen meanwhile.
+    private func searchThere(_ query: String, _ order: ShelfOrder, _ guests: Guests, _ connection: Connection, _ round: Int) async {
+        searching = true
+        defer { if round == self.round { searching = false } }
+        do {
+            let found = try await guests.search(query)
+            guard round == self.round, connection.guests === guests, !found.names.isEmpty else { return }
+            let page = try await connection.client.shelf(query: query, filter: filter, order: order, also: found.names)
+            guard round == self.round, connection.guests === guests else { return }
+            var seen = Set<ShelfItem.Key>()
+            items = page.items.filter { connection.stays($0) && seen.insert($0.key).inserted }
+            connection.know(items)
+            (hits, isCut) = (places(page, isWhole: true), page.isCut == true || found.isCut)
+        } catch {
+            guard round == self.round, connection.guests === guests, !(error is CancellationError), !Task.isCancelled else { return }
+            problem = "没有搜索 \(guests.name) 上的正文。" + MobileSession.message(error)
+            await guests.service.session?.check(error, from: guests.service)
         }
     }
 }

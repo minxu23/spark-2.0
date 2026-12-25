@@ -91,7 +91,7 @@ import SparkCore
 
     /// Counts the articles again. The last numbers stay while the phone is locked.
     public func count() async {
-        guard let store = session?.local?.store, let new = try? await library.tallies(store.states), new != tallies else { return }
+        guard let local = session?.local, let new = try? await library.tallies(local.store.states, there: local.guests?.snapshot), new != tallies else { return }
         tallies = new
     }
 

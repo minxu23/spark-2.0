@@ -172,35 +172,6 @@ struct WordsOfEpisode: View {
     }
 }
 
-/// One line on 「今天」 while summaries are being written or when they stopped.
-struct EpisodeStatus: View {
-    let episodes: Episodes
-    let words: String
-    let open: () -> Void
-
-    var body: some View {
-        Button(action: open) {
-            HStack(spacing: 8) {
-                if episodes.isWorking { ProgressView().controlSize(.small) }
-                Text(simplified: words).lineLimit(2).multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").imageScale(.small).accessibilityHidden(true)
-            }
-            .font(.meta).foregroundStyle(Color.tone(episodes.halt == nil ? .muted : .warm)).frame(minHeight: 44).contentShape(.rect)
-        }
-        .buttonStyle(.plain).accessibilityHint("打开整理任务")
-    }
-}
-
-extension Episodes {
-    /// Nil when nothing is being worked on or waits.
-    var status: String? {
-        if let halt { return halt }
-        guard let first = running ?? open.first else { return nil }
-        return first.words + "：" + first.title + (open.count > 1 ? "，还有 \(open.count - 1) 篇" : "")
-    }
-}
-
 /// 「整理任务」: what is being worked on, what waits and what came of the rest.
 struct JobsView: View {
     let episodes: Episodes

@@ -114,6 +114,7 @@ import SparkCore
             $0.places[section.rawValue] = kept
             $0.belongs(to: digest)
             ($0.section, $0.seen, $0.moved) = (section, (saved ?? document).version, Date())
+            $0.part = Double(index + 1) / Double(current.count)
             if canSync { $0.unsent = true }
         }
         reportSoon()
@@ -322,6 +323,8 @@ import SparkCore
     private func load() async {
         await read()
         guard document != nil, problem == nil, offlineSince == nil else { return }
+        // Not when only its notes are compared.
+        connection?.joint?.wasOpened(item.key)
         await loadEarlier()
         let isReport = await loadOrigin()
         if let connection, !connection.ended, let document, let isReport {
@@ -383,6 +386,7 @@ import SparkCore
             // What the service said about a place holds as long as the text does.
             let known = self.spots.filter { id, _ in record.highlights.contains { $0.id == id && $0.isShared } }
             (document, saved, blocks, self.outlines, paragraphs, self.digest) = (new, nil, parsed, outlines, split, digest)
+            connection.learned(item.key, title: new.title, rev: new.rev, updated: new.updated)
             // Only articles are kept on this phone.
             if offlineSince != nil { isReport = false }
             self.spots = changed || first ? spots : spots.merging(known) { $1 }
@@ -436,15 +440,21 @@ import SparkCore
         return Double(activity.confirmedAt) > moved.timeIntervalSince1970
     }
 
+    /// Nothing of it may stay readable.
+    func hide() {
+        reporting?.cancel()
+        hidings += 1
+        isReport = nil
+        (document, blocks, outlines, files, pictures, places) = (nil, [:], [:], [:], .none, [:])
+        (paragraphs, spots, original, facts, saved, offlineSince) = ([:], [:], nil, [], nil, nil)
+        (moved, stuck, confirming, earlier, origin, writing, known) = ([], [], [], nil, nil, [:], nil)
+    }
+
     func failed(_ error: Error, _ connection: Connection) async {
+        // The next connection of the same account has the notes by now.
+        guard !connection.ended else { return }
         if (error as? ReadingProblem)?.hidesContent == true {
-            reporting?.cancel()
-            hidings += 1
-            isReport = nil
-            // Nothing of it may stay readable.
-            (document, blocks, outlines, files, pictures, places) = (nil, [:], [:], [:], .none, [:])
-            (paragraphs, spots, original, facts, saved, offlineSince) = ([:], [:], nil, [], nil, nil)
-            (moved, stuck, confirming, earlier, origin, writing) = ([], [], [], nil, nil, [:])
+            hide()
             // Thirty days are over, but the access to the article is not.
             if error as? ReadingProblem != .expired, !connection.isLocal {
                 connection.store.dropQuotes(item.key)
@@ -686,14 +696,16 @@ import SparkCore
     }
 
     /// The item with the choices made on this phone.
-    public var state: ShelfItem { connection?.merged(item) ?? item }
+    public var state: ShelfItem { connection?.shown(item) ?? item }
 
-    public func set(_ flag: ReadingFlag, _ on: Bool) { store?.set(flag, on, of: item) }
+    public func set(_ flag: ReadingFlag, _ on: Bool) { connection?.set(flag, on, of: item) }
 
     /// So long in front of the person makes an article one that was read, for a report on that. After Spark 1.0 (`ReadLog.swift`).
     public nonisolated static let stay = Duration.seconds(20)
 
     public var isLocal: Bool { connection?.isLocal == true }
+    /// The service that it came from was left. Nothing of it may stay on the screen.
+    public var isOver: Bool { connection?.ended != false }
     public func stayed(_ now: Date = Date()) {
         guard document != nil else { return }
         store?.change(item.key, shows: false) { $0.stayed = now }

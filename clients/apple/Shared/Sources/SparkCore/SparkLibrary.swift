@@ -22,6 +22,8 @@ public struct ShelfFilter: Hashable, Sendable {
         case all = "", starred, later, unread, notes
         /// What was opened last. It is made on the phone, so no service hears of it.
         case recent
+        /// What others share with the person. Only the lists of a phone know it, which hold what a service has.
+        case shared
     }
 
     /// The category name the service uses for materials without one.
@@ -38,20 +40,24 @@ public struct ShelfFilter: Hashable, Sendable {
 
     /// Only what is chosen, because an older service would ignore a filter and send everything.
     var payload: [String: Any] {
-        ["category": category, "source": source, "owned": owned.rawValue, "list": list == .recent ? "" : list.rawValue].filter { !$0.value.isEmpty }
+        ["category": category, "source": source, "owned": owned.rawValue, "list": [.recent, .shared].contains(list) ? "" : list.rawValue].filter { !$0.value.isEmpty }
     }
 }
 
 /// How a list is sorted. A service sends the newest first and knows no other way.
-public enum ShelfOrder: String, Sendable, CaseIterable { case newest, oldest, published, name }
+public enum ShelfOrder: String, Sendable, CaseIterable { case newest, oldest, published, name, unread }
 
 public struct ShelfFacets: Codable, Sendable, Equatable {
     public struct Count: Codable, Sendable, Equatable {
         public let name: String
         public let count: Int
+        /// Only the library of a phone counts these.
+        public private(set) var unread: Int?
     }
     public struct Lists: Codable, Sendable, Equatable {
         public let starred, later, unread, notes: Int
+        /// The same.
+        public private(set) var shared: Int?
     }
 
     public let total, mine: Int

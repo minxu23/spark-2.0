@@ -46,21 +46,30 @@ struct ItemActions: ViewModifier {
     var work: RowWork?
     /// Whether several rows can be chosen here and sources fold.
     var choosesMany = true
+    /// Why 「推荐」 shows it.
+    var reason: String?
+    @Environment(Place.self) private var place
+
+    /// Whoever takes it off by mistake may not find it again.
+    private func setLater(_ on: Bool) {
+        connection.set(.later, on, of: item)
+        if !on { place.undo = Undo(text: "已移出稍后再读") { connection.set(.later, true, of: item) } }
+    }
 
     func body(content: Content) -> some View {
         let starred = item.starred == true, later = item.later == true, read = item.read == true
         content
             .swipeActions(edge: .leading) {
                 Button(starred ? "取消星标" : "星标", image: .star) { connection.set(.starred, !starred, of: item) }.tint(Color.tone(.swipe))
+                Button(later ? "移出" : "稍后再读", image: .later) { setLater(!later) }.tint(Color.tone(.swipe))
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 if let work, connection.canArchive(item) { Button("废纸篓", systemImage: "trash") { work.discarding = [item] }.tint(.red) }
-                Button(later ? "移出稍后再读" : "稍后再读", image: .later) { connection.set(.later, !later, of: item) }.tint(Color.tone(.swipe))
-                if let work { Button("分享", systemImage: "square.and.arrow.up") { work.share(item, of: connection) }.tint(Color.tone(.swipe)) }
             }
             .contextMenu {
+                if let reason { Section("推荐理由：\(reason)") {} }
                 Button(starred ? "取消星标" : "加星标") { connection.set(.starred, !starred, of: item) }
-                Button(later ? "移出稍后再读" : "稍后再读") { connection.set(.later, !later, of: item) }
+                Button(later ? "移出稍后再读" : "稍后再读") { setLater(!later) }
                 Button(read ? "标为未读" : "标为已读") { connection.set(.read, !read, of: item) }
                 if let work {
                     if item.kind == .doc { Button("标签…") { work.tagging = .init(id: item.key) } }
@@ -68,7 +77,7 @@ struct ItemActions: ViewModifier {
                     if choosesMany { Button("选择多篇") { work.picked = [item.key] } }
                     if connection.canArchive(item) { Button("移到废纸篓", role: .destructive) { work.discarding = [item] } }
                 }
-                if choosesMany, let source = item.source, !source.isEmpty { Button("把「\(source)」折成一行") { connection.folded.set(source, true) } }
+                if choosesMany, let source = item.source, !source.isEmpty { Button("把「\(source)」折成一行") { Task { await connection.setFolded(source, true) } } }
             }
     }
 }
@@ -93,11 +102,18 @@ struct RowQuestions: ViewModifier {
                                 isPresented: Binding(get: { !work.discarding.isEmpty }, set: { if !$0 { work.discarding = [] } }), titleVisibility: .visible, presenting: work.discarding) { leaving in
                 Button("移到废纸篓", role: .destructive) { archive(leaving) }
             } message: { leaving in
-                Text((leaving.count == 1 ? "「\(leaving[0].title)」" : "") + connection.trashWords(shared: leaving.count { $0.shared != false }, of: leaving.count, syncs: session.librarySync?.isOn == true))
+                Text((leaving.count == 1 ? "「\(leaving[0].title)」" : "") + connection.trashWords(leaving, syncs: session.librarySync?.isOn == true))
             }
             .alert("没有完成", isPresented: Binding(get: { work.problem != nil }, set: { if !$0 { work.problem = nil } })) {} message: { Text(simplified: work.problem ?? "") }
             .sheet(item: $work.shared) { ShareSheet(item: $0.item).presentationDetents([.medium, .large]) }
-            .sheet(item: $work.tagging) { TagSheet(connection: connection, article: $0.id) }
+            .sheet(item: $work.tagging) { if let host = connection.host($0.id) { TagSheet(connection: host, article: $0.id.there) } }
+            // Nothing of a service may stay on the screen without it.
+            .onChange(of: session.connection?.id) { old, _ in
+                guard old != nil else { return }
+                work.discarding.removeAll { $0.away != nil }
+                if work.tagging?.id.isAway == true { work.tagging = nil }
+                work.shared = nil
+            }
             .modifier(SummaryQuestion(wanted: $work.wanted) { work.picked = nil })
             .sheet(item: $work.review) { wish in
                 if let episodes = session.episodes {
@@ -125,8 +141,10 @@ struct RowQuestions: ViewModifier {
                 Button("标为已读") { mark(.read, true) }
                 Button("标为未读") { mark(.read, false) }
                 if connection.isLocal {
-                    Button("整理或写小结…") { work.wanted = chosen.map(\.id) }
-                    if chosen.count > 1 { Button("综合小结…") { work.review = ReviewWish(kind: .picked, articles: chosen.map(\.id)) } }
+                    // The model of this phone reads only what lies here.
+                    let here = chosen.compactMap(connection.localID), less = here.count < chosen.count ? "（手机上的 \(here.count) 篇）" : ""
+                    if !here.isEmpty { Button("整理或写小结…" + less) { work.wanted = here } }
+                    if here.count > 1 { Button("综合小结…" + less) { work.review = ReviewWish(kind: .picked, articles: here) } }
                 }
                 let own = chosen.filter(connection.canArchive)
                 if !own.isEmpty { Button(own.count == chosen.count ? "移到废纸篓" : "把自己的 \(own.count) 篇移到废纸篓", role: .destructive) { work.discarding = own } }
@@ -152,9 +170,10 @@ struct RowQuestions: ViewModifier {
     private func archive(_ leaving: [ShelfItem]) {
         let picked = work.picked
         work.moving = true
+        let discarded = connection.discarding(leaving)
         Task {
             // The person may be on another page by now.
-            if let problem = await connection.archive(leaving) { session.unfinished = problem }
+            if let problem = await connection.archive(leaving) { session.unfinished = problem } else { place.offer(discarded, of: connection, session) }
             work.moving = false
             // The person may have begun to choose others meanwhile.
             if work.picked == picked { work.picked = nil } else { work.picked?.subtract(leaving.map(\.key)) }
@@ -163,16 +182,24 @@ struct RowQuestions: ViewModifier {
     }
 }
 
-extension Connection {
-    /// What follows when an article goes into the trash.
-    func trashWords(shared: Int, of all: Int, syncs: Bool) -> String {
-        if isLocal { return (syncs ? "同步过的文章，在服务上也会移到废纸篓。" : "") + "可以在书架底部的废纸篓里恢复。" }
-        return shared > 0 ? "所有设备上都不再显示，\(all > 1 && shared < all ? "其中 \(shared) 篇的" : "")共享也会停止。以后恢复，要在 Mac 或网页版重新共享。" : "所有设备上都不再显示。可以在书架底部的废纸篓里恢复。"
+extension Place {
+    func offer(_ discarded: Connection.Discarded, of connection: Connection, _ session: MobileSession) {
+        undo = Undo(text: discarded.count == 1 ? "已移到废纸篓" : "已把 \(discarded.count) 篇移到废纸篓") {
+            Task { if let problem = await connection.putBack(discarded) { session.unfinished = "没有全部恢复。" + problem } }
+        }
     }
 }
 
-extension ReaderPage {
-    func trashWords(syncs: Bool) -> String { connection?.trashWords(shared: isShared ? 1 : 0, of: 1, syncs: syncs) ?? "" }
+extension Connection {
+    /// What follows when articles go into the trash.
+    func trashWords(_ items: [ShelfItem], syncs: Bool) -> String {
+        let back = "可以在书架底部的废纸篓里恢复。"
+        let there = isLocal ? items.filter { $0.away != nil } : items, shared = there.count { $0.shared != false }
+        guard !there.isEmpty else { return (syncs ? "同步过的文章，在服务上也会移到废纸篓。" : "") + back }
+        return (there.contains { $0.away == .version } ? "手机上和 \(guests?.name ?? "服务") 上的两份都会移走。" : "")
+            + (isLocal && there.count < items.count ? "其中 \(there.count) 篇在 \(guests?.name ?? "服务") 上，移走后" : "")
+            + (shared > 0 ? "所有设备上都不再显示，\(items.count > 1 && shared < items.count ? "其中 \(shared) 篇的" : "")共享也会停止。以后恢复，要在 Mac 或网页版重新共享。" : "所有设备上都不再显示。" + back)
+    }
 }
 
 /// Says how many articles go to which model before anything is sent. Without a model it lets the person choose one first.
@@ -253,6 +280,7 @@ struct FoldedRow: View {
     @Environment(MobileSession.self) private var session
 
     private var source: String { item.source ?? "" }
+    private func fold(_ on: Bool) { Task { await connection.setFolded(source, on) } }
 
     var body: some View {
         let tally = connection.isLocal ? session.subscriptions?.tallies[source] : nil
@@ -271,7 +299,7 @@ struct FoldedRow: View {
         }
         .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityHint("打开这个来源的全部文章")
         .linedRow(isLast: isLast)
-        .contextMenu { Button("不再折成一行") { connection.folded.set(source, false) } }
-        .swipeActions { Button("展开") { connection.folded.set(source, false) }.tint(Color.tone(.swipe)) }
+        .contextMenu { Button("不再折成一行") { fold(false) } }
+        .swipeActions(edge: .leading) { Button("展开") { fold(false) }.tint(Color.tone(.swipe)) }
     }
 }

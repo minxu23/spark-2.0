@@ -36,7 +36,7 @@ struct ReadingEnd: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text("标签").foregroundStyle(Color.tone(.ink))
                         Spacer(minLength: 16)
-                        Text(verbatim: record.tags.isEmpty ? "加标签" : record.tags.joined(separator: "、")).foregroundStyle(Color.tone(record.tags.isEmpty ? .accent : .muted)).multilineTextAlignment(.trailing)
+                        Text(simplified: record.tags.isEmpty ? "加标签" : record.tags.joined(separator: "、")).foregroundStyle(Color.tone(record.tags.isEmpty ? .accent : .muted)).multilineTextAlignment(.trailing)
                     }
                 }
                 .buttonStyle(RoomyButton()).accessibilityHint("改这一篇的标签")
@@ -104,18 +104,10 @@ struct UndoBar: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
             if let undo = marking.undo {
-                HStack(spacing: 14) {
-                    Text(undo.removed.isEmpty ? "已划线" : "已删除划线")
-                    Button("撤销") {
-                        if undo.removed.isEmpty { page.removeHighlights(undo.highlights) } else { for old in undo.removed { page.putBack(old) } }
-                        marking.undo = nil
-                    }
-                    .fontWeight(.semibold).foregroundStyle(Color.tone(.accent)).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                UndoToast(text: undo.removed.isEmpty ? "已划线" : "已删除划线") {
+                    if undo.removed.isEmpty { page.removeHighlights(undo.highlights) } else { for old in undo.removed { page.putBack(old) } }
+                    marking.undo = nil
                 }
-                .font(.callout).foregroundStyle(Color.tone(.ink))
-                .padding(.horizontal, 18)
-                .floating()
-                .padding(.bottom, 12)
                 .task(id: undo.id) {
                     if spoken { AccessibilityNotification.Announcement(undo.removed.isEmpty ? "已划线，可以撤销" : "已删除划线，可以撤销").post() }
                     guard (try? await Task.sleep(for: .seconds(spoken ? 15 : 5))) != nil else { return }

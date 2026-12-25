@@ -181,7 +181,15 @@ private struct MarkdownField: UIViewRepresentable {
 
 /// The person's own articles that were taken off the shelf.
 struct TrashView: View {
-    let connection: Connection
+    /// This phone, or the service whose pages are shown.
+    let first: Connection
+    /// The service beside this phone. What lies in its trash stays there.
+    let other: Connection?
+    @State private var showsOther = false
+    private var connection: Connection { showsOther ? other ?? first : first }
+
+    init(connection: Connection, other: Connection? = nil) { (first, self.other) = (connection, other) }
+
     @Environment(\.dismiss) private var dismiss
     @State private var problem: String?
     @State private var restoring: String?
@@ -190,6 +198,9 @@ struct TrashView: View {
     var body: some View {
         NavigationStack {
             List {
+                if let other, other.canWrite {
+                    Picker("位置", selection: $showsOther) { Text("手机").tag(false); Text(other.service.title).tag(true) }.pickerStyle(.segmented).disabled(restoring != nil).plainRow()
+                }
                 if let words = problem ?? connection.trash.problem {
                     Note(text: words, action: ("重试", { problem = nil; Task { await connection.loadTrash() } })).plainRow()
                 }
@@ -222,7 +233,10 @@ struct TrashView: View {
             .smallTitle("废纸篓")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
-        .task { await connection.loadTrash() }
+        .task(id: showsOther) {
+            problem = nil
+            await connection.loadTrash()
+        }
     }
 
     private func restore(_ item: DocumentContent) {
@@ -230,7 +244,7 @@ struct TrashView: View {
         Task {
             problem = await connection.setArchived(false, id: item.id, rev: item.rev)
             restoring = nil
-            if problem != nil { await connection.loadTrash() }
+            if problem != nil { await connection.loadTrash() } else if showsOther { await first.refreshGuests() }
         }
     }
 }

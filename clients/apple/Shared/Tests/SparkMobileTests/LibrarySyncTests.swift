@@ -4,13 +4,17 @@ import Testing
 @testable import SparkMobile
 
 /// A service that keeps the articles of one member by the rules of `workspace.py`.
-private actor ArticleService {
+actor ArticleService {
     struct Article: Sendable {
         var title, body: String
         var rev = 1, archived = false, shared = false
         var category = "", source = ""
         var files = [[String: String]]()
         var version = 0, read = false, starred = false, remark = "", tags = [String]()
+        /// Somebody else's, and what newer services say about an article.
+        var owner: String?, link: String?, textRev: Int?, updated = 100, summary = ""
+        /// What only the library of a phone may say.
+        var away: String?
     }
 
     let base = FakeService()
@@ -69,10 +73,12 @@ private actor ArticleService {
         switch operation {
         case "shelf" where isEndless: return try reply(200, ["items": [Any](), "next": "page-\(operations.count)"])
         case "shelf":
-            return try reply(200, ["items": articles.filter { !$0.value.archived }.sorted { $0.key < $1.key }.map { id, article in
-                (["kind": "doc", "id": id, "title": article.title, "rev": article.rev, "updated": 100, "owner": owner, "shared": article.shared, "category": article.category,
-                 "source": article.source, "summary": "", "read": article.read, "starred": article.starred, "later": false, "notes": 0] as [String: Any])
+            let words = input["query"] as? String ?? ""
+            return try reply(200, ["items": articles.filter { !$0.value.archived && (words.isEmpty || ($0.value.title + $0.value.body).contains(words)) }.sorted { $0.key < $1.key }.map { id, article in
+                (["kind": "doc", "id": id, "title": article.title, "rev": article.rev, "updated": article.updated, "owner": article.owner ?? owner, "shared": article.shared, "category": article.category,
+                 "source": article.source, "summary": article.summary, "read": article.read, "starred": article.starred, "later": false, "notes": 0] as [String: Any])
                     .merging(tellsNumbers ? ["personal": article.version] : [:]) { $1 }
+                    .merging((["link": article.link, "textRev": article.textRev, "away": article.away] as [String: Any?]).compactMapValues { $0 }) { $1 }
             }])
         case "versions":
             return try reply(200, Dictionary(uniqueKeysWithValues: (input["ids"] as! [String]).compactMap { id in
@@ -86,12 +92,12 @@ private actor ArticleService {
             guard let article else { return try reply(404, ["error": "not_found"]) }
             if endless.contains(id) { throw ReadingProblem.lost }
             if corrupt.contains(id) { return try reply(500, ["error": "attachment_corrupt"]) }
-            return try reply(200, ["id": id, "title": article.title, "rev": article.rev, "owner": "owner", "archived": article.archived, "shared": article.shared,
+            return try reply(200, ["id": id, "title": article.title, "rev": article.rev, "owner": article.owner ?? "owner", "archived": article.archived, "shared": article.shared,
                                    "body": article.body, "attachments": article.files])
         case "reader":
             guard let article, !article.archived else { return try reply(404, ["error": "not_found"]) }
             return try reply(200, ["kind": "doc", "id": id, "title": article.title, "rev": article.rev, "updated": 100, "body": article.body, "summary": "", "section": "body",
-                                   "paragraph": 0, "marks": [Any](), "version": 0, "owner": "owner", "shared": article.shared])
+                                   "paragraph": 0, "marks": [Any](), "version": 0, "owner": article.owner ?? "owner", "shared": article.shared])
         case "put":
             if let gate { await gate() }
             if isFull { return try reply(413, ["error": "storage_limit"]) }

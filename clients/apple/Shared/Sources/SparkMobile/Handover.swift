@@ -51,8 +51,6 @@ extension MobileSession {
         do {
             let found = try await connection.client.resolve(handoff)
             guard connection === self.connection else { return }
-            // It belongs to the service.
-            showService()
             switch (found.type, found.target.id) {
             case (.reading, let id?):
                 guard let kind = ResourceKind(rawValue: found.target.kind) else { throw ReadingProblem.unreadable }
@@ -60,9 +58,14 @@ extension MobileSession {
                 // Names it, so that a page can open.
                 guard await connection.item(key) != nil, connection === self.connection else { throw ReadingProblem.unreachable }
                 connection.page(key)?.followOtherDevice()
-                destination = .article(key)
-            case (.review, let id?): destination = .review(id)
-            case (.task, _): destination = .tasks
+                destination = .article(await shown(key, of: connection))
+            // These belong to the service.
+            case (.review, let id?):
+                showService()
+                destination = .review(id)
+            case (.task, _):
+                showService()
+                destination = .tasks
             default: throw ReadingProblem.unreadable
             }
         } catch {
@@ -72,6 +75,15 @@ extension MobileSession {
             } else { "没有接过来。" + Self.message(error) }
             await check(error, from: connection)
         }
+    }
+
+    /// The name of an article of the service on the screen, which shows it among those of this phone.
+    private func shown(_ key: ShelfItem.Key, of connection: Connection) async -> ShelfItem.Key {
+        guard library != nil else { return key }
+        showLibrary()
+        guard let guests = local?.guests, guests.service === connection else { return key }
+        await guests.learn(connection.listed(ShelfItem(kind: key.kind, id: key.id, title: "", rev: 0, updated: 0)))
+        return key.away
     }
 
     /// The screens are there now, or the person has read the message.

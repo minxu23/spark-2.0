@@ -74,6 +74,8 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     /// Notes of paragraphs that are being written and are not on the service yet, by their places.
     var typed: [String: TypedNote]?
     var tagged: ArticleTags?
+    /// How much of the text lies above the place where it was left, from 0 to 1.
+    public internal(set) var part: Double?
 
     subscript(flag: ReadingFlag) -> LocalFlag? {
         get { switch flag { case .read: read; case .starred: starred; case .later: later } }
@@ -145,6 +147,8 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     /// Told after the person erased everything here.
     @ObservationIgnored var erased: (() -> Void)?
 
+    /// The library of this phone reads its marks here and has no others, so none may go because a service says the same.
+    @ObservationIgnored var standsAlone = false
     @ObservationIgnored private var records = [ShelfItem.Key: ReadingRecord]()
     /// Counts erasures. An answer that was asked for before one must not bring anything back or take anything away.
     @ObservationIgnored private(set) var erasures = 0
@@ -233,7 +237,8 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     /// False when nothing was changed because the earlier state could not be read.
     /// `tells` is false for what the service said itself.
     @discardableResult func change(_ key: ShelfItem.Key, shows: Bool = true, tells: Bool = true, _ edit: (inout ReadingRecord) -> Void) -> Bool {
-        guard load() else { return false }
+        // What a list of this phone shows of a service has its notes and choices in the store of that service.
+        guard !key.isAway, load() else { return false }
         let old = records[key] ?? ReadingRecord()
         var new = old
         edit(&new)
@@ -270,7 +275,7 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
             // Taking back 已读 is remembered, or the end of the text would set it again.
             // So is what may have reached the service.
             let tried = $0[flag]?.agreed == nil ? $0[flag]?.tried : nil
-            $0[flag] = on == was && flag != .read && tried != true ? nil : LocalFlag(value: on, was: was, tried: tried)
+            $0[flag] = on == was && flag != .read && tried != true && !(standsAlone && on) ? nil : LocalFlag(value: on, was: was, tried: tried)
         }
     }
 
@@ -342,7 +347,19 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
 }
 
 extension ShelfItem.Key {
-    var name: String { kind.rawValue + "/" + id }
+    /// The same article in the lists of this phone, and as the service itself names it.
+    public var away: Self { .init(kind: kind, id: id, isAway: true) }
+    public var there: Self { .init(kind: kind, id: id) }
+
+    private static let prefix = "away/"
+    /// No article of this phone has a stroke in its name.
+    var name: String { (isAway ? Self.prefix : "") + kind.rawValue + "/" + id }
+
+    /// From the names that the library gives to its rows, which are those of its articles and of what lies away.
+    init(listed name: String) {
+        if name.hasPrefix(Self.prefix), let key = Self(name: String(name.dropFirst(Self.prefix.count))) { self = key.away } else { self.init(kind: .doc, id: name) }
+    }
+
 
     init?(name: String) {
         let parts = name.split(separator: "/", maxSplits: 1).map(String.init)
