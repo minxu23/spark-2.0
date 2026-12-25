@@ -21,6 +21,8 @@ struct CloudListing: View {
 
     private static let part = ShelfFilter(list: .cloud)
     private var rows: (new: [CloudBatch], earlier: [CloudBatch]) { shelf?.rows(sort) ?? ([], []) }
+    /// What is chosen stays so while another kind is shown.
+    private var everything: [CloudBatch] { (shelf?.new ?? []) + (shelf?.earlier ?? []) }
     private var sync: LibrarySync? { session.librarySync }
 
     private struct Seen: Equatable { let stamp, revision, new, all: Int; let last: Date?, since: Int? }
@@ -62,7 +64,7 @@ struct CloudListing: View {
                 } header: { if !new.isEmpty { SectionTitle("更早") } }
             }
         }
-        .modifier(Downloading(connection: connection, choice: choice, items: all.flatMap(\.items), hint: "可以选整场会议、整个节目或单篇"))
+        .modifier(Downloading(connection: connection, choice: choice, items: everything.flatMap(\.items), hint: "可以选整场会议、整个节目或单篇"))
         .pageList()
         .overlay { if shelf == nil, !failed || connection.guests?.loading == true { ProgressView("正在读取…") } }
         .refreshable { await connection.refreshGuests() }
@@ -93,8 +95,7 @@ struct CloudListing: View {
 
     @ViewBuilder private func head(_ all: [CloudBatch]) -> some View {
         if choice.picked != nil {
-            let open = all.filter { $0.items.contains(where: LibrarySync.canTake) }
-            ChoiceHead(choice: choice, count: open.count { choice.has($0.items) }, items: all.flatMap(\.items))
+            ChoiceHead(choice: choice, count: everything.count { choice.has($0.items) }, items: all.flatMap(\.items))
         } else {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(simplified: status).monospacedDigit()

@@ -886,7 +886,7 @@ import SparkCore
         } catch { throw LocalLibrary.Problem.disk }
     }
 
-    private var canServe: Bool { download?.isOver == false && downloadProblem == nil && !stopped && isPossible && connection?.unconfirmed == false }
+    private var canServe: Bool { download?.isOver == false && downloadProblem == nil && !stopped && isPossible && connection?.ended == false && connection?.unconfirmed == false }
 
     /// Goes on with the download, unless a round is running, which does that itself.
     private func pump() {
@@ -911,7 +911,10 @@ import SparkCore
                 settle(next, as: id)
                 if id != nil { fresh += 1 }
                 triesDone = 0
-            } catch is CancellationError where !canServe { break } catch { await miss(next, error) }
+            } catch is CancellationError {
+                // The service left, or comparing was switched off during a round. Then it goes on by itself after that round.
+                break
+            } catch { await miss(next, error) }
             // What was not written is found again by comparing, so not every one needs a writing.
             if fresh >= 20 {
                 do { try keepDownload(); try save(always: true) } catch { stand(still: MobileSession.message(error)) }
