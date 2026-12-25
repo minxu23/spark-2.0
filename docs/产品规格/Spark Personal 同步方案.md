@@ -75,3 +75,23 @@
 - 同时连着 Cloud 时，两边都没有多出文章。
 - 没有配对、已移除和指纹不符的设备读不到任何资料。
 - 关掉开关后端口不再监听。
+
+## 7. 开工时注意
+
+**从哪里开始**
+
+- 等协调者通知，开新话题做 P1。先读本文、[20A 开工方案](移动端20A开工方案.md)的实现记录和[同步与恢复](../../contracts/sync/移动端同步与恢复.md)。
+- 手机端：`clients/apple/Shared/Sources/SparkMobile/` 的 `LibrarySync.swift`、`MobileSession.swift`、`PhoneCopy.swift`，配对在 `SparkCore/SparkPairing.swift`。`ServiceMode` 现在只有 `team` 和 `cloud`，不认识的类型会显示「配对信息不完整」。
+- Mac 端：`LocalLibrary.swift`、`LibraryWriter.swift`、`ReadingJournal.swift`（划线和阅读记录，`DocumentBinding` 认出改过名的文件）、`PhoneExport.swift`。配对和证书的现成规则看 `servers/transport.py` 和 `packages/foundation/devices.py`。
+- `PhoneCopy.swift` 和 `PhoneExport.swift` 在搬运 1.0 的分支上，开工前先确认已经合并，并核对对照表的最终格式。
+
+**容易出错的地方**
+
+- `LibrarySync` 只同步 `origin` 为空或等于当前账号的文章，`mac` 的现在会被跳过，要让 Personal 认领，同时保证 Cloud 和 Team 仍然跳过。
+- 版本记录写到一半退出、资料库换了位置、从备份恢复，都不能被当成「Mac 上删掉了」。
+- 1.0 的划线写在 Markdown 里（`==文字==`），2.0 的划线存在偏好设置里。手机改动写回时两种都要照顾，正文比较时要先去掉这些记号。
+- Mac 的正文和送到手机的正文由 `PhoneExport` 换算。换算规则改了，摘要会全部变化，不能因此当作每一篇都改过。
+- 保险箱里的文章不能进列表、搜索和版本记录的对外部分。
+- 不要用 Harvey 正式的偏好设置和资料库做测试，用副本和单独的应用标识。
+
+**做法**：同步部分用 Opus，照定稿写界面用 Sonnet 5.6。Swift 只能在 Harvey 的 Mac 上编译和测试，写的时候只跑相关测试，合并前跑一次完整测试。
