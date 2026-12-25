@@ -394,10 +394,15 @@ struct VaultPasswordField: NSViewRepresentable {
         field.isEnabled = context.environment.isEnabled
         // While an input method is composing, the field is ahead of the text.
         if field.stringValue != text, (field.currentEditor() as? NSTextView)?.hasMarkedText() != true { field.stringValue = text }
-        guard let place = focus, field.isEnabled else { return }
-        // The field may not be in its window yet.
+        (field as? VaultField)?.arrived = { [weak field] in if let field { takeFocus(field) } }
+        takeFocus(field)
+    }
+
+    /// Without a window yet, the field asks again when it gets one.
+    private func takeFocus(_ field: NSTextField) {
+        guard focus != nil, field.isEnabled else { return }
         DispatchQueue.main.async {
-            guard focus != nil, let window = field.window, field.isEnabled, window.makeFirstResponder(field) else { return }
+            guard let place = focus, let window = field.window, field.isEnabled, window.makeFirstResponder(field) else { return }
             focus = nil
             guard let editor = field.currentEditor() as? NSTextView else { return }
             Self.quiet(editor)
@@ -416,7 +421,14 @@ struct VaultPasswordField: NSViewRepresentable {
     }
 
     /// The system resets the limit whenever the field takes the focus, also by a click.
-    private final class RomanSecureField: NSSecureTextField {
+    private final class RomanSecureField: NSSecureTextField, VaultField {
+        var arrived: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { arrived?() }
+        }
+
         override func becomeFirstResponder() -> Bool {
             let accepted = super.becomeFirstResponder()
             if accepted, let editor = currentEditor() as? NSTextView { VaultPasswordField.quiet(editor) }
@@ -424,7 +436,14 @@ struct VaultPasswordField: NSViewRepresentable {
         }
     }
 
-    private final class RomanTextField: NSTextField {
+    private final class RomanTextField: NSTextField, VaultField {
+        var arrived: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { arrived?() }
+        }
+
         override class var cellClass: AnyClass? {
             get { OwnEditorCell.self }
             set {}
@@ -478,4 +497,8 @@ struct VaultPasswordField: NSViewRepresentable {
             return true
         }
     }
+}
+
+@MainActor private protocol VaultField: NSTextField {
+    var arrived: (() -> Void)? { get set }
 }
