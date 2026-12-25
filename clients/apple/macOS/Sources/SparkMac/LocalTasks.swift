@@ -1,5 +1,5 @@
+import enum SparkMobile.ForeignJSON
 import Foundation
-import SparkMobile
 import NaturalLanguage
 import Observation
 

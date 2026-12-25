@@ -1,6 +1,6 @@
+import enum SparkMobile.ForeignJSON
 import SparkIngestion
 import Foundation
-import SparkMobile
 
 enum YouTubeCaptions {
     typealias NoTracks = NoCaptionTracks

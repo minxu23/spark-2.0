@@ -50,7 +50,7 @@ struct CaptionRelayTests {
         let script = Script(["relay_claim": [(200, "{}"), Self.task, Self.revoked], "relay_submit": [Self.accepted]])
         let pauses = Pauses()
         let store = store
-        let ending = await try relay(script, pauses: pauses, fetch: { task, _, named in
+        let ending = try await relay(script, pauses: pauses, fetch: { task, _, named in
             #expect(store.status?.phase == .fetching && store.status?.video == task.video)
             named("正在取的节目")
             #expect(store.status?.title == "正在取的节目")
@@ -67,14 +67,14 @@ struct CaptionRelayTests {
     @Test func olderServiceGetsNoTitle() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let script = Script(["relay_claim": [(200, #"{"id":"lease","video":"abcdefghijk","want":"captions"}"#), Self.revoked], "relay_submit": [Self.accepted]])
-        _ = await try relay(script).run()
+        _ = try await relay(script).run()
         #expect(await script.text("relay_submit", "title") == ["-"])
     }
 
     @Test func refusalIsReportedAndShown() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let script = Script(["relay_claim": [Self.task, Self.revoked], "relay_submit": [Self.accepted]])
-        _ = await try relay(script, fetch: { _, _, _ in throw YouTubeCaptions.failure("读取字幕列表", "Sign in to confirm you're not a bot") }).run()
+        _ = try await relay(script, fetch: { _, _, _ in throw YouTubeCaptions.failure("读取字幕列表", "Sign in to confirm you're not a bot") }).run()
         #expect(await script.text("relay_submit", "error") == ["youtube_access"])
         #expect(await script.text("relay_submit", "refused") == ["1"])
         #expect(store.status?.refusedAt != nil && store.status?.delivered == nil)
@@ -96,7 +96,7 @@ struct CaptionRelayTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let script = Script(["relay_claim": [Self.task, Self.revoked], "relay_submit": [(409, #"{"error":"lease_lost"}"#)]])
         let pauses = Pauses()
-        #expect(await try relay(script, pauses: pauses).run() == .revoked)
+        #expect(try await relay(script, pauses: pauses).run() == .revoked)
         #expect(await script.operations() == ["relay_claim", "relay_submit", "relay_claim"])
         #expect(await pauses.seconds == [5])
         #expect(store.status?.delivered == nil)
@@ -106,7 +106,7 @@ struct CaptionRelayTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let script = Script(["relay_claim": [Self.sound, Self.revoked], "relay_audio": [Self.accepted, (0, ""), Self.accepted]])
         let pauses = Pauses()
-        _ = await try relay(script, pauses: pauses, fetch: { _, folder, _ in
+        _ = try await relay(script, pauses: pauses, fetch: { _, folder, _ in
             let file = folder.appendingPathComponent("audio.webm")
             try Data(repeating: 7, count: CaptionRelay.part + 3).write(to: file)
             return .audio(file, duration: 60, title: "")
@@ -122,7 +122,7 @@ struct CaptionRelayTests {
         // A sign-in page of a hotel also answers 403.
         let script = Script(["relay_claim": [(0, ""), (403, "<html>"), (502, ""), (0, ""), (0, ""), (0, ""), (200, "{}"), (0, ""), Self.revoked]])
         let pauses = Pauses()
-        #expect(await try relay(script, pauses: pauses).run() == .revoked)
+        #expect(try await relay(script, pauses: pauses).run() == .revoked)
         #expect(await pauses.seconds == [60, 120, 240, 480, 600, 600, 60, 60])
     }
 
@@ -131,9 +131,9 @@ struct CaptionRelayTests {
         let script = Script(["relay_claim": [Self.revoked]])
         let pauses = Pauses()
         let attempts = Script(["relay_claim": []])
-        #expect(await try relay(script, pauses: pauses, prepare: { _ in
+        #expect(try await relay(script, pauses: pauses, prepare: { _ in
             _ = try await attempts.answer(URLRequest(url: URL(string: "https://x.invalid/prepare")!))
-            if await attempts.asked.count <= 2 { throw URLError(.notConnectedToInternet) }
+            if await attempts.operations().count <= 2 { throw URLError(.notConnectedToInternet) }
         }).run() == .revoked)
         #expect(await pauses.seconds == [60])
         #expect(await script.operations() == ["relay_claim"])
@@ -253,6 +253,18 @@ struct CaptionRelayTests {
         try await tools.prepare(update: true)
         #expect(try installed().contains("echo 4"))
         #expect(try FileManager.default.contentsOfDirectory(atPath: tools.folder.path).sorted() == ["deno", "yt-dlp", "yt-dlp.sha256"])
+    }
+
+    /// The system itself ends the app when it reads this away from the main thread.
+    @Test func deeplyNestedAnswersAreOnlyUnreadable() async {
+        for depth in [600, 200_000] {
+            let nested = String(repeating: "{\"a\":", count: depth) + "1" + String(repeating: "}", count: depth)
+            let deep = Data(("{\"subtitles\":{},\"automatic_captions\":" + nested + "}").utf8)
+            await Task.detached {
+                #expect(throws: LibraryWriter.Failure.self) { try YouTubeCaptions.select(deep) }
+                #expect(YouTubeCaptions.duration(deep) == nil)
+            }.value
+        }
     }
 
     @Test func stateIsTold() {

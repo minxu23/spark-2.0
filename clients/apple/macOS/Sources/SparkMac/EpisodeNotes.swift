@@ -1,6 +1,6 @@
+import enum SparkMobile.ForeignJSON
 import SparkIngestion
 import Foundation
-import SparkMobile
 import NaturalLanguage
 
 /// 保留原文，按语句和说话人分段。未启用云端发送时也能离线摘录。

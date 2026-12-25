@@ -1,6 +1,6 @@
+import enum SparkMobile.ForeignJSON
 import Darwin
 import Foundation
-import SparkMobile
 
 /// What this Mac needs to fetch captions for a Spark Cloud that YouTube refuses, and what it is doing now.
 /// The window and the background process share these files. The key can do nothing but fetch, and the member can withdraw it.

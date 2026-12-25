@@ -1,5 +1,5 @@
+import enum SparkMobile.ForeignJSON
 import Foundation
-import SparkMobile
 
 /// One recorded session of a meeting, before it is collected.
 struct MeetingTopic: Identifiable, Equatable, Sendable {
