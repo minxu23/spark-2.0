@@ -259,3 +259,25 @@ import UniformTypeIdentifiers
         #expect(shown("短い記事です。\n\n> 一篇短文。", .chinese) == ["一篇短文。"])
     }
 }
+
+struct PicturesInTheTextTests {
+    private func pictures(_ blocks: [ArticleBlock]) -> [String] {
+        blocks.flatMap { block -> [String] in
+            switch block.kind {
+            case .image(_, let source): [source]
+            case .quote(let inner): pictures(inner)
+            default: []
+            }
+        }
+    }
+
+    @Test func linkedAndInlinePicturesAreDrawn() {
+        let blocks = ArticleBlock.parse("[![标志](logo.png)](https://example.com)\n\n前面 ![图](<chart 1.png>) 后面。\n\n- 一项 ![[photo.jpg]]\n\n> 引文 [![x](https://example.com/x.png)](https://example.com)\n\n代码 `![no](no.png)` 不算。")
+        #expect(pictures(blocks) == ["logo.png", "chart 1.png", "photo.jpg", "https://example.com/x.png"])
+        // A line of nothing but pictures has no text left.
+        if case .image = blocks[0].kind {} else { Issue.record("the linked picture stays a paragraph") }
+        // Text keeps its words and its paragraph, so that marks stay where they are.
+        #expect(blocks.contains { if case .paragraph(let text) = $0.kind { text == "前面 ![图](<chart 1.png>) 后面。" && $0.paragraph == 1 } else { false } })
+        #expect(blocks.map(\.id) == Array(0..<blocks.count))
+    }
+}
