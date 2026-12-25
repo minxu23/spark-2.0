@@ -149,7 +149,6 @@ test("成果里不显示编号，退订来源后文章仍有标题", async () =>
   box.checked = true;
   await app.fire(box, "change");
   await app.click("preview");
-  await app.click("confirm-plan");
   await app.click("start");
   await app.click("view", "inbox");
   await app.click("check");
@@ -159,7 +158,7 @@ test("成果里不显示编号，退订来源后文章仍有标题", async () =>
   assert.ok(!text.includes("doc-id-1"));
 });
 
-test("101 个来源、待选优先、跨组草稿、先保存再启动、部分失败可重试", async () => {
+test("101 个来源、待选优先、跨组草稿、确认一次就开始、部分失败可重试", async () => {
   const snapshot = fixture();
   let planned = [];
   const app = page(snapshot, (op, body) => {
@@ -198,12 +197,11 @@ test("101 个来源、待选优先、跨组草稿、先保存再启动、部分�
   await app.click("select-visible");
   await app.click("preview");
   assert.deepEqual(planned, ["news", "backlog"]);
-  await app.click("confirm-plan");
-  assert.equal(app.calls.some(call => call.operation === "subscription_start"), false);
-  await app.click("abandon");
-  assert.match(app.$("selection").textContent, /已选 2/);
+  assert.equal(app.calls.some(call => ["subscription_confirm", "subscription_start"].includes(call.operation)), false);
+  await app.click("close");
+  assert.match(app.$("selection").textContent, /已选 2[\s\S]*收录选中的 2 条/);
   await app.click("preview");
-  await app.click("confirm-plan");
+  assert.match(app.$("dialog").textContent, /开始收录 2 条/);
   await app.click("start");
   assert.deepEqual(app.calls.find(call => call.operation === "subscription_start").body, { plan: "preview" });
   assert.match(app.$("feedback").textContent, /1 条收录失败/);
@@ -318,6 +316,7 @@ test("来源编辑携带版本，选择与忽略互斥，陈旧计划保留仍�
   });
   await app.connect();
   await app.click("view", "sources");
+  await app.click("source-more", "s1");
   await app.click("edit", "s1");
   app.$("source-form").querySelector('[name="name"]').value = "新名称";
   await app.fire(app.$("source-form"), "submit");
@@ -741,12 +740,14 @@ test("来源自动检查、单独确认开启字幕加工、运行记录和规�
   }
   await app.click("view", "sources");
   assert.equal(app.$("main-list").querySelector('[data-value="single-0"]'), null);
+  await app.click("source-more", "s1");
   await app.click("schedule", "s1");
   assert.match(app.$("dialog").textContent, /下次[\s\S]*额度不足[\s\S]*最近入队 · 2 条/);
   assert.equal(app.$("dialog").querySelector("[name=autoCollect]"), null);
   app.$("schedule-form").querySelector("select").value = "1440";
   await app.fire(app.$("schedule-form"), "submit");
   assert.deepEqual(app.calls.at(-1).body, { ids: ["s1"], revisions: [1], interval: 1440, autoCollect: false });
+  await app.click("source-more", "s0");
   await app.click("schedule", "s0");
   app.$("schedule-form").querySelector("select").value = "360";
   app.$("schedule-form").querySelector("[name=autoCollect]").checked = true;
@@ -755,8 +756,9 @@ test("来源自动检查、单独确认开启字幕加工、运行记录和规�
   assert.match(app.$("dialog").textContent, /确认开启自动加工[\s\S]*新增视频[\s\S]*只取字幕/);
   await app.click("confirm-schedule");
   assert.deepEqual(app.calls.at(-1).body, { ids: ["s0"], revisions: [4], interval: 360, autoCollect: true });
-  assert.match(app.$("main-list").textContent, /每 6 小时 · 自动加工 · 下次/);
+  assert.match(app.$("main-list").textContent, /自动加工 · 下次/);
   conflict = true;
+  await app.click("source-more", "s0");
   await app.click("schedule", "s0");
   app.$("schedule-form").querySelector("select").value = "0";
   await app.fire(app.$("schedule-form"), "submit");
@@ -765,6 +767,168 @@ test("来源自动检查、单独确认开启字幕加工、运行记录和规�
     { operation: "subscription_inbox", body: {} }
   ]);
   assert.match(app.$("feedback").textContent, /已重新读取清单/);
+});
+
+// Three podcasts and one page in one group, with different rules.
+function automated() {
+  const source = (id, extra) => ({ id, name: `来源 ${id}`, kind: "podcast", group: "甲组", url: "https://fixture.invalid/" + id,
+    revision: 1, checked: 0, error: "", automationRevision: 1, interval: 0, autoCollect: false, ...extra });
+  return { version: "v1", service: "team", episode: true, sources: [
+    source("off"), source("daily", { interval: 1440 }), source("auto", { interval: 60, autoCollect: true, automationRevision: 7 }),
+    source("page", { kind: "info", automationRevision: 3 }), source("other", { group: "乙组" })],
+    items: [{ id: "text", source: "page", state: "new", title: "网页文章", video: "", document: "", job: "", url: "", published: "" }] };
+}
+const pick = async (app, el, value) => { el.value = value; await app.fire(el, "change"); };
+
+function automatedPage(snapshot, more = () => undefined) {
+  return page(snapshot, (op, body) => {
+    const reply = more(op, body);
+    if (reply !== undefined) return reply;
+    if (op === "capabilities") return { subscriptionSources: true, subscriptionAutomation: true };
+    if (op !== "subscription_schedule") return;
+    for (const [i, id] of body.ids.entries()) {
+      const source = snapshot.sources.find(entry => entry.id === id);
+      assert.equal(body.revisions[i], source.automationRevision);
+      Object.assign(source, { interval: body.interval, autoCollect: body.autoCollect, automationRevision: source.automationRevision + 1 });
+    }
+    return snapshot;
+  });
+}
+const interval = (app, id) => app.$("main-list").querySelector(`[data-interval="${id}"]`);
+const groupInterval = (app, name) => app.$("main-list").querySelector(`[data-interval-group="group:${name}"]`);
+
+test("在来源那一行直接改更新频率，自动加工保持原样，关掉时先说明", async () => {
+  const app = automatedPage(automated());
+  await app.connect();
+  await app.click("view", "sources");
+  assert.equal(interval(app, "daily").value, "1440");
+  await pick(app, interval(app, "off"), "1440");
+  assert.deepEqual(callsFor(app, "subscription_schedule"), [{ ids: ["off"], revisions: [1], interval: 1440, autoCollect: false }]);
+  assert.equal(interval(app, "off").value, "1440");
+  assert.match(app.$("feedback").textContent, /「来源 off」已改为每天检查/);
+  await pick(app, interval(app, "auto"), "360");
+  assert.deepEqual(callsFor(app, "subscription_schedule").at(-1), { ids: ["auto"], revisions: [7], interval: 360, autoCollect: true });
+  await pick(app, interval(app, "auto"), "0");
+  assert.equal(callsFor(app, "subscription_schedule").length, 2);
+  assert.equal(interval(app, "auto").value, "360");
+  assert.match(app.$("dialog").textContent, /开着自动加工，会一起关闭/);
+  await app.click("confirm-schedule");
+  assert.deepEqual(callsFor(app, "subscription_schedule").at(-1), { ids: ["auto"], revisions: [8], interval: 0, autoCollect: false });
+});
+
+test("整组改频率先说明影响，只发有变化的来源，自动加工分开保存", async () => {
+  const app = automatedPage(automated());
+  await app.connect();
+  await app.click("view", "sources");
+  await pick(app, groupInterval(app, "甲组"), "1440");
+  assert.equal(callsFor(app, "subscription_schedule").length, 0);
+  assert.match(app.$("dialog").textContent, /把 3 个来源改为每天[\s\S]*仅手动 2 个，每小时 1 个[\s\S]*1 个开着自动加工，会保持打开/);
+  await app.click("close");
+  assert.equal(callsFor(app, "subscription_schedule").length, 0);
+  await pick(app, groupInterval(app, "甲组"), "1440");
+  await app.click("confirm-schedule");
+  assert.deepEqual(callsFor(app, "subscription_schedule"), [
+    { ids: ["off", "page"], revisions: [1, 3], interval: 1440, autoCollect: false },
+    { ids: ["auto"], revisions: [7], interval: 1440, autoCollect: true }]);
+  assert.match(app.$("feedback").textContent, /3 个来源已改为每天检查/);
+  await pick(app, groupInterval(app, "甲组"), "1440");
+  assert.match(app.$("feedback").textContent, /已经是每天/);
+  assert.equal(callsFor(app, "subscription_schedule").length, 2);
+});
+
+test("整组改频率中途失败时重新读取清单", async () => {
+  let sent = 0;
+  const app = automatedPage(automated(), op => op === "subscription_schedule" && ++sent === 2 ? { status: 400, body: { error: "bad_request" } } : undefined);
+  await app.connect();
+  await app.click("view", "sources");
+  await pick(app, groupInterval(app, "甲组"), "1440");
+  await app.click("confirm-schedule");
+  assert.equal(app.calls.at(-1).operation, "subscription_inbox");
+  assert.equal(app.$("dialog").open, false);
+  assert.equal(interval(app, "off").value, "1440");
+  assert.equal(interval(app, "auto").value, "60");
+  assert.match(app.$("feedback").textContent, /已重新读取清单/);
+});
+
+test("检查更新只查设了自动更新的来源，其余按组检查，范围跟着搜索走", async () => {
+  const app = automatedPage(automated());
+  const checked = () => callsFor(app, "subscription_check").at(-1).ids;
+  await app.connect();
+  assert.match(app.$("check-actions").textContent, /检查更新 · 2 个来源/);
+  await app.click("check");
+  assert.deepEqual(checked(), ["daily", "auto"]);
+  await app.click("view", "sources");
+  await app.click("check-group", "group:甲组");
+  assert.deepEqual(checked(), ["off", "daily", "auto", "page"]);
+  app.$("search").value = "来源 o";
+  await app.fire(app.$("search"), "input");
+  assert.match(app.$("check-actions").textContent, /检查更新 · 2 个来源/);
+  await app.click("check");
+  assert.deepEqual(checked(), ["off", "other"]);
+  app.$("search").value = "来源 a";
+  await app.fire(app.$("search"), "input");
+  await app.click("check");
+  assert.deepEqual(checked(), ["auto"]);
+});
+
+test("一条节目单独允许转写，不带到别的条目；停用节目处理时整组只改其余来源", async () => {
+  const snapshot = automated();
+  Object.assign(snapshot.items[0], { audio: true });
+  snapshot.items.push({ ...snapshot.items[0], id: "second", title: "另一期" });
+  let episode = true;
+  const app = automatedPage(snapshot, (op, body) => {
+    if (op === "capabilities") return { subscriptionSources: true, subscriptionAutomation: true, episode };
+    if (op === "subscription_plan") return { ...freeTerms, plan: "p", service: "team", count: 1, groups: [], allowAudio: body.allowAudio, model: "",
+      remaining: 5, expectedCalls: body.allowAudio ? 1 : 0 };
+  });
+  await app.connect();
+  await app.click("collect", "text");
+  assert.equal(callsFor(app, "subscription_start").length, 0);
+  app.$("allow-audio").checked = true;
+  await app.fire(app.$("allow-audio"), "change");
+  assert.deepEqual(callsFor(app, "subscription_plan").at(-1).selected, ["text"]);
+  assert.equal(callsFor(app, "subscription_plan").at(-1).allowAudio, true);
+  await app.click("close");
+  const box = app.$("main-list").querySelector('[data-select="second"]');
+  box.checked = true;
+  await app.fire(box, "change");
+  await app.click("preview");
+  assert.equal(callsFor(app, "subscription_plan").at(-1).allowAudio, false);
+  await app.click("close");
+  episode = false;
+  await app.fire(app.document, "visibilitychange");
+  await app.click("view", "sources");
+  await pick(app, groupInterval(app, "甲组"), "1440");
+  assert.match(app.$("dialog").textContent, /把 2 个来源改为每天[\s\S]*另有 1 个开着自动加工/);
+  await app.click("confirm-schedule");
+  assert.deepEqual(callsFor(app, "subscription_schedule").map(body => body.ids), [["off", "page"]]);
+});
+
+test("一篇网页点一下就收录，已选的条目不受影响，启动失败会重新读取", async () => {
+  for (const fails of [false, true]) {
+    const snapshot = automated();
+    snapshot.items.push({ ...snapshot.items[0], id: "second", title: "另一篇" });
+    const app = automatedPage(snapshot, op => {
+      if (op === "subscription_plan") return { plan: "p", service: "team", count: 1, groups: [], allowAudio: false, model: "", remaining: 0, expectedCalls: 0 };
+      if (op === "subscription_confirm") return { plan: "p" };
+      if (op === "subscription_start") {
+        if (fails) return { status: 413, body: { error: "storage_limit" } };
+        Object.assign(snapshot.items[0], { state: "collected", document: "doc" });
+        return { jobs: [], documents: ["doc"], failed: [] };
+      }
+    });
+    await app.connect();
+    const box = app.$("main-list").querySelector('[data-select="second"]');
+    box.checked = true;
+    await app.fire(box, "change");
+    await app.click("collect", "text");
+    assert.deepEqual(callsFor(app, "subscription_plan").map(body => [body.selected, body.ignore, body.restore]), [[["text"], [], []]]);
+    assert.deepEqual(callsFor(app, "subscription_start"), [{ plan: "p" }]);
+    assert.equal(app.$("dialog").open, false);
+    assert.equal(app.calls.at(-1).operation, "subscription_inbox");
+    assert.match(app.$("selection").textContent, /已选 1/);
+    assert.match(app.$("feedback").textContent, fails ? /已重新读取清单/ : /已收录到书架/);
+  }
 });
 
 test("工作概览跳转需处理、失败、任务和成果，旧服务及撤权隐藏新增控件", async () => {
@@ -792,16 +956,18 @@ test("工作概览跳转需处理、失败、任务和成果，旧服务及撤�
   await app.click("view", "results");
   assert.match(app.$("main-list").textContent, /已完成[\s\S]*历史成果/);
   await app.click("view", "sources");
-  assert.equal(app.$("main-list").querySelector('[data-action="schedule"]'), null);
+  assert.equal(app.$("main-list").querySelector("[data-interval], [data-interval-group]"), null);
   caps = { ...caps, subscriptionAutomation: true, jobBatch: true };
   await app.fire(app.document, "visibilitychange");
+  await app.click("source-more", "s0");
   await app.click("schedule", "s0");
   caps = { subscriptionSources: true };
   await app.fire(app.document, "visibilitychange");
   assert.equal(app.$("dialog").open, false);
-  assert.equal(app.$("main-list").querySelector('[data-action="schedule"]'), null);
+  assert.equal(app.$("main-list").querySelector("[data-interval], [data-interval-group]"), null);
   caps = { ...caps, jobBatch: true, subscriptionAutomation: true, episode: false };
   await app.fire(app.document, "visibilitychange");
+  await app.click("source-more", "s0");
   await app.click("schedule", "s0");
   assert.ok(app.$("schedule-form").querySelector("[name=autoCollect]").disabled);
   await app.click("close");
@@ -1765,19 +1931,18 @@ test("普通播客：允许转写才成为节目任务，自带文字稿的总�
   }
 });
 
-test("保存、启动分开确认，收费条件变化阻断，免费任务只启动一次", async () => {
+test("一次确认后先保存再启动，两步之前都核对收费条件，免费任务只启动一次", async () => {
   for (const step of ["save","start","free"]) {
     const {app,caps} = await episodePlan();
     assert.match(app.$("dialog").textContent,/模型费用 0/);
     const changed = {...freeTerms,paidModel:true};
     if (step === "save") caps.episodeTerms = changed;
-    await app.click("confirm-plan");
+    // The terms change after the plan is saved and before it starts.
+    if (step === "start") Object.defineProperty(caps, "episodeTerms", { enumerable: true, configurable: true,
+      get: () => app.calls.some(c => c.operation === "subscription_confirm") ? changed : freeTerms });
+    await app.click("start");
     const count = op => app.calls.filter(c => c.operation === op).length;
     assert.equal(count("subscription_confirm"),step === "save" ? 0 : 1);
-    assert.equal(count("subscription_start"),0);
-    if (step === "save") continue;
-    if (step === "start") caps.episodeTerms = changed;
-    await app.click("start");
     assert.equal(count("subscription_start"),step === "free" ? 1 : 0);
   }
 });
@@ -1990,12 +2155,9 @@ for (const [service, location] of [["team", "Team · 团队服务"], ["cloud", "
     assert.deepEqual(callsFor(app, "subscription_plan").map(body => body.selected), [["video"]]);
     const planFacts = { 执行位置: location, 结果去向: "当前账号的私人成果，可在工作台的「成果」查看" };
     assert.deepEqual(executionFacts(app), planFacts);
-    await app.click("confirm-plan");
-    assert.deepEqual(callsFor(app, "subscription_confirm"), [{ plan: "preview15" }]);
-    assert.deepEqual(executionFacts(app), planFacts);
-    assert.deepEqual(callsFor(app, "subscription_start"), []);
-
+    assert.deepEqual(callsFor(app, "subscription_confirm"), []);
     await app.click("start");
+    assert.deepEqual(callsFor(app, "subscription_confirm"), [{ plan: "preview15" }]);
     assert.deepEqual(callsFor(app, "subscription_start"), [{ plan: "preview15" }]);
     assert.match(app.$("main-list").textContent, /收录成果与提交回执[\s\S]*合成订阅节目[\s\S]*排队中/);
     assert.ok(!app.$("main-list").textContent.includes(id));
@@ -2963,13 +3125,14 @@ test("G5 订阅自动化缺失时禁止保存仅检查规则", async () => {
   const app = page(snapshot, op => op === "capabilities" ? caps : undefined);
   await app.connect();
   await app.click("view", "sources");
+  await app.click("source-more", snapshot.sources[0].id);
   await app.click("schedule", snapshot.sources[0].id);
   delete caps.subscriptionAutomation;
   app.$("schedule-form").querySelector("select").value = "1440";
   await app.fire(app.$("schedule-form"), "submit");
   assert.deepEqual(callsFor(app, "subscription_schedule"), []);
   assert.equal(app.$("dialog").open, false);
-  assert.equal(app.$("main-list").querySelector('[data-action="schedule"]'), null);
+  assert.equal(app.$("main-list").querySelector("[data-interval], [data-interval-group]"), null);
 });
 
 test("G5 Cloud 写入收到 account_frozen 时立即清空页面且不再请求旧接口", async () => {
@@ -6645,13 +6808,17 @@ test("固定的来源排在侧栏，别的设备刚固定的也保留", async ()
 });
 
 test("本周复盘摘录自己的资料，每周一篇，原文里的符号不当作格式", async () => {
-  let written = [], elsewhere = false;
+  let written = [], elsewhere = false, held = null, release = () => {};
+  const hold = () => { held = new Promise(resolve => { release = resolve; }); };
   const { app } = comfortable((op, body) => {
     if (op === "capabilities") return { ...shelfCaps, documentImport: true, library: shelfCaps.library };
     if (op === "shelf" && body.query) return { items: written, next: null };
     if (op === "shelf" && body.owned) return body.after ? { items: [labelled("b", { category: "播客", title: "第二篇" })], next: null } :
       { items: [labelled("a", { category: "信息", title: "# [标题]", summary: "1. <b>摘要" }), labelled("r", { category: "报告", title: "旧报告" })], next: "more" };
-    if (op === "versions" && body.ids[0].startsWith("week-")) return { [body.ids[0]]: elsewhere ? 1 : null };
+    if (op === "versions" && body.ids[0].startsWith("week-")) {
+      const answer = { [body.ids[0]]: elsewhere ? 1 : null };
+      return held ? held.then(() => answer) : answer;
+    }
     if (op === "put") return body.id.length < 80 ? { status: 409, body: { error: "revision_conflict" } } : { id: body.id, rev: 1 };
   });
   await app.connect({ stay: true });
@@ -6680,9 +6847,12 @@ test("本周复盘摘录自己的资料，每周一篇，原文里的符号不�
   written = [];
   elsewhere = true;
   app.document.querySelector("[data-action=shelf-week]").focus();
+  // The answer is held back, because a fast computer would finish the report before the next press.
+  hold();
   await app.click("shelf-week");
   // An article opened in the meantime stays.
   await app.click("document", "a");
+  release();
   for (let i = 0; i < 20 && callsFor(app, "put").length < 3; i++) await new Promise(resolve => setTimeout(resolve, 10));
   await app.settle();
   assert.equal(callsFor(app, "put").length, 3);
@@ -6692,10 +6862,13 @@ test("本周复盘摘录自己的资料，每周一篇，原文里的符号不�
   await app.click("close");
   // Somebody who searches meanwhile keeps the results.
   const opened = callsFor(app, "reader").length;
+  hold();
   await app.click("shelf-week");
   await searchShelf(app, "别的");
+  assert.equal(callsFor(app, "reader").length, opened);
+  release();
   for (let i = 0; i < 20 && callsFor(app, "put").length < 4; i++) await new Promise(resolve => setTimeout(resolve, 10));
-  await app.settle();
+  for (let i = 0; i < 3; i++) await app.settle();
   assert.equal(callsFor(app, "put").length, 4);
   assert.equal(callsFor(app, "reader").length, opened);
   assert.equal(callsFor(app, "shelf").at(-1).query, "别的");

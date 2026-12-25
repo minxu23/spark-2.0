@@ -28,7 +28,9 @@ dependencies {
 
 tasks.test {
     val samples = rootDir.resolve("../../contracts/formats/mobile-samples.json")
-    inputs.file(samples)
+    val questions = rootDir.resolve("../apple/Shared/Tests/SparkMobileTests/Fixtures/discuss_query_cases.json")
+    inputs.files(samples, questions)
+    systemProperty("spark.questions", questions.path)
     systemProperty("spark.samples", samples.path)
     // The file that tools/pairing-live.py writes. Without it the test over a real connection is skipped.
     val live = providers.environmentVariable("SPARK_PAIRING_LIVE").orNull

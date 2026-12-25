@@ -190,7 +190,10 @@ struct VaultItem: Sendable, Identifiable {
     /// The attachment a picture in the text means.
     func attachment(_ link: String) -> File? {
         guard let name = link.removingPercentEncoding?.split(separator: "/").last.map(String.init) else { return nil }
-        return files.dropFirst().first { ($0.path as NSString).lastPathComponent == name }
+        if let file = files.dropFirst().first(where: { ($0.path as NSString).lastPathComponent == name }) { return file }
+        // A link to one page of a PDF.
+        guard let end = link.firstIndex(where: { $0 == "#" || $0 == "?" }) else { return nil }
+        return attachment(String(link[..<end]))
     }
 
     /// Writes the original files into a new folder. An existing file is never replaced.

@@ -70,6 +70,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.ReadingFlag
 import dev.sparkcloud.spark2.core.ResourceKind
+import dev.sparkcloud.spark2.core.Review
 import dev.sparkcloud.spark2.core.SearchWords
 import dev.sparkcloud.spark2.core.ShelfDays
 import dev.sparkcloud.spark2.core.ShelfFilter
@@ -197,7 +198,7 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
 
     fun LazyListScope.lines(shown: List<ShelfItem>, isUnderDay: Boolean) = items(shown, { "${it.kind} ${it.id}" }) { item ->
         if (folds && folded?.holds(item) == true) FoldedRow(connection, item) { place.open(ShelfFilter(source = item.source.orEmpty())) }
-        else ItemRow(connection, item, Listed(isUnderDay, state.order, words, state.hits[item.key]), work, if (today) place.today else place.shelf) {
+        else ItemRow(connection, item, Listed(isUnderDay, state.order, words, state.hits[item.key]), work, place.open) {
             if (words != null) session.work { connection.page(item).seek(state.query, state.hits[item.key]) }
             show(item)
         }
@@ -437,6 +438,10 @@ private fun PickedBar(connection: Connection, items: List<ShelfItem>, work: RowW
                     DropdownMenuItem({ Text(name) }, { menu = false; chosen.forEach { connection.set(flag, on, it.key) }; work.picked = null })
                 if (session.episodes != null) {
                     DropdownMenuItem({ Text("整理…") }, { menu = false; val ids = chosen.map { it.id }; place.wish.ask(session, place, { work.picked = null }) { ids } })
+                    if (chosen.size > 1) DropdownMenuItem({ Text("综合小结…") }, {
+                        menu = false
+                        place.over = Place.Over.Write(ReviewWish(Review.Kind.PICKED, chosen.map { it.id }) { work.picked = null; tell(context, "已开始写，进度和结果在「复盘」里") })
+                    })
                 }
                 DropdownMenuItem({ Text("移到废纸篓", color = Spark.colors.warm) }, { menu = false; leaving = chosen })
             }

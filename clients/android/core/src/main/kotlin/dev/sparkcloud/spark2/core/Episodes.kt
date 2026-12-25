@@ -4,7 +4,6 @@ import java.io.File
 import java.io.IOException
 import java.util.Collections
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -56,6 +55,12 @@ class Episodes internal constructor(
         internal val delayed: Long? = null,
         /** How often work on it began since it last got any further. It stays when Spark is ended in the middle. */
         internal val begun: Int = 0,
+        /** So many questions were sent since the person last wished for it. */
+        internal val paid: Int = 0,
+        /** A report about several articles, whose own name is [id]. */
+        val review: Review? = null,
+        /** Its text gets a translation, and nothing else. */
+        val isTranslation: Boolean = false,
         /** It has its place among the automatic work of a day. */
         internal val isCounted: Boolean = false,
         val changed: Long = 0,
@@ -71,6 +76,9 @@ class Episodes internal constructor(
         /** Its audio is what counts, and the person may want another language. */
         val isHeard get() = listens != null
         val isOpen get() = step == Step.WAITING || step == Step.RUNNING
+        /** A report has none before it is written. */
+        val hasPage get() = review == null || step == Step.DONE
+        internal val desk get() = if (review == null) LocalLibrary.Desk.Article(id) else LocalLibrary.Desk.Report(id)
     }
 
     data class State(
@@ -81,9 +89,13 @@ class Episodes internal constructor(
         val offers: Map<String, Offer> = emptyMap(),
         /** The list could not be read or stored. */
         val problem: String? = null,
+        /** So many questions of the person wait for an answer. */
+        val asking: Int = 0,
     ) {
         val running get() = jobs.firstOrNull { it.step == Job.Step.RUNNING }
         val open get() = jobs.filter { it.isOpen }
+        /** Something was sent, or will be, and its answer is waited for. */
+        val isAwaited get() = running != null || asking > 0
         fun job(id: String) = jobs.firstOrNull { it.id == id }
     }
 
@@ -100,7 +112,11 @@ class Episodes internal constructor(
         val language: String,
         /** Whether a summary makes sense. A short text and a report need none. */
         val canSum: Boolean,
+        /** So many paragraphs are in another language and have no translation yet. */
+        val untranslated: Int = 0,
     ) {
+        val canTranslate get() = untranslated > 0
+
         enum class Kind {
             /** There are captions, a text of the publisher, or words that were heard before. */
             EPISODE,
@@ -164,12 +180,14 @@ class Episodes internal constructor(
         _state.update { it.copy(problem = null, halt = saved.halt, jobs = saved.jobs.map { job ->
             if (job.step != Job.Step.RUNNING) job
             // Otherwise a file that ends the app would end it again at every start.
-            else if (job.begun >= 3) job.copy(step = Job.Step.FAILED, words = "整理这一篇时 Spark 连续 3 次意外关闭，先不再试。", begun = 0)
+            else if (job.begun >= 3) job.copy(step = Job.Step.FAILED, words = "做这一篇时 Spark 连续 3 次意外关闭，先不再试。", begun = 0)
             else job.copy(step = Job.Step.WAITING, words = "上次被打断，接着做")
         }) }
         loaded = true
         if (now.jobs.none { it.isHeard }) listener?.forget()
         if (!assistant.state.value.isAutomatic) dropAutomatic { true }
+        // The app may have ended before a report that was stopped was thrown away.
+        library.forgetReports(now.jobs.filter { it.review != null }.map { it.id }.toSet())
         true
     }
 
@@ -206,7 +224,8 @@ class Episodes internal constructor(
         val material = try { library.material(id) } catch (_: LocalLibrary.Problem) { null }
         val kind = material?.takeIf { !it.isWaiting }?.let { withContext(session.background) { kind(it) } }
         val offer = if (kind == null) null else Offer(kind, material.writer, material.hasWords, material.audio != null, material.seconds,
-                                                      withContext(session.background) { Transcript.language(material.title + "\n" + material.text) }, material.isWorkable)
+                                                      withContext(session.background) { Transcript.language(material.title + "\n" + material.text) }, material.isWorkable,
+                                                      withContext(session.background) { untranslated(material) })
         _state.update { it.copy(offers = if (offer == null) it.offers - id else it.offers + (id to offer)) }
     }
 
@@ -229,6 +248,38 @@ class Episodes internal constructor(
         wish()
         resume()
     }
+
+    /** Every paragraph gets its translation. */
+    suspend fun translate(id: String, title: String) {
+        if (open() && job(id)?.isOpen != true) begin(Job(id, title, isTranslation = true))
+    }
+
+    suspend fun outlook(review: Review): Review.Outlook {
+        val texts = try { library.texts() } catch (problem: LocalLibrary.Problem) { return Review.Outlook(questions = 0, problem = problem.words) }
+        val states = states()
+        return withContext(session.background) { ReviewDesk(review, session.now(), texts, states).outlook() }
+    }
+
+    /** Puts a report on the list. Two taps are one wish. */
+    suspend fun start(review: Review) {
+        if (open() && now.open.none { it.review == review }) begin(Job(Review.newId(), review.title, review = review))
+    }
+
+    private suspend fun begin(job: Job) {
+        add(job)
+        wish()
+        resume()
+    }
+
+    /** What the person did with every article, also what no list shows. */
+    internal fun states() = session.openLibrary()?.store?.freshStates().orEmpty()
+
+    private val discussions = mutableMapOf<String?, Discussion>()
+
+    /** One conversation for each article, and one for the library, also after its page was left. */
+    fun discussion(article: String?): Discussion = discussions.getOrPut(article) { Discussion(article, library, this, session) }
+
+    internal fun asks(more: Int) = _state.update { it.copy(asking = it.asking + more) }
 
     /** What would happen with several articles at once. The person sees the numbers before anything is sent. */
     data class Plan(
@@ -271,10 +322,12 @@ class Episodes internal constructor(
         resume()
     }
 
-    private fun add(id: String, title: String, listens: String?) {
-        val lacks = job(id)?.lacksTranslation == true || id in lacking
-        lacking -= id
-        set(now.jobs.filter { it.id != id } + Job(id, title, listens = listens, lacksTranslation = lacks, changed = session.now()))
+    private fun add(id: String, title: String, listens: String?) = add(Job(id, title, listens = listens))
+
+    private fun add(job: Job) {
+        val lacks = job(job.id)?.lacksTranslation == true || job.id in lacking
+        lacking -= job.id
+        set(now.jobs.filter { it.id != job.id } + job.copy(lacksTranslation = lacks, changed = session.now()))
     }
 
     /** A wish of the person goes on by itself. What Spark put on the list and then stopped waits for 「继续」, because it costs money too. */
@@ -301,7 +354,7 @@ class Episodes internal constructor(
     private fun dropAutomatic(matches: (String) -> Boolean) = now.jobs.filter { it.isAutomatic && it.isOpen && matches(it.id) }.forEach { remove(it.id) }
 
     fun retry(id: String) {
-        change(id) { it.copy(step = Job.Step.WAITING, words = QUEUED, isWordless = false, isAutomatic = false, broken = 0) }
+        change(id) { it.copy(step = Job.Step.WAITING, words = QUEUED, isWordless = false, isAutomatic = false, broken = 0, paid = 0) }
         wish()
         session.work { resume() }
     }
@@ -309,14 +362,19 @@ class Episodes internal constructor(
     /** Stops it, or takes it off the list. What it brought stays, also the answers that were paid for, so another start asks only for the rest. */
     fun remove(id: String) {
         val old = job(id) ?: return
-        if (old.step == Job.Step.RUNNING) current?.cancel()
+        val going = current?.takeIf { old.step == Job.Step.RUNNING }
+        going?.cancel()
         if (old.lacksTranslation) lacking += id
+        // Nobody can start a report again that has left the list. Its work may still be writing.
+        if (old.review != null) session.work { going?.join(); library.forgetAnswers(old.desk) }
         set(now.jobs.filter { it.id != id })
         if (old.isHeard && now.jobs.none { it.isHeard }) session.work { listener?.forget() }
     }
 
     fun clearDone() {
         lacking += now.jobs.filter { !it.isOpen && it.lacksTranslation }.map { it.id }
+        val reports = now.jobs.filter { !it.isOpen && it.review != null }.map { it.desk }
+        if (reports.isNotEmpty()) session.work { reports.forEach { library.forgetAnswers(it) } }
         set(now.jobs.filter { it.isOpen })
         if (now.jobs.none { it.isHeard }) session.work { listener?.forget() }
     }
@@ -407,7 +465,7 @@ class Episodes internal constructor(
                 val done = result
                 change(id, keeps = false) { it.copy(step = Job.Step.DONE, words = done?.words.orEmpty(), listens = null, begun = 0) }
                 // Not before the list says that it is done, or the next start would pay for the same again.
-                if (files.withLock { store() } && done?.isWhole == true) library.forgetAnswers(id)
+                if (files.withLock { store() } && done?.isWhole == true) library.forgetAnswers(next.desk)
                 if (next.listens != null) listener?.forget()
                 // The latest twenty tell enough.
                 val past = now.jobs.filter { it.step == Job.Step.DONE }.dropLast(20).toSet()
@@ -474,10 +532,17 @@ class Episodes internal constructor(
 
     private fun step(id: String, words: String) = change(id, keeps = false) { if (it.step == Job.Step.RUNNING) it.copy(words = words) else it }
 
+    private fun chosen() = assistant.client ?: throw ModelClient.Failure("还没有选好模型。请到「我的」里的「助手与模型」设置。")
+
+    /** The model for a question of the person, and a way to ask it. */
+    internal fun client(desk: LocalLibrary.Desk): Pair<ModelClient, Ask> = chosen().let { it to ask(desk, it) }
+
     private suspend fun work(job: Job): Outcome {
+        if (job.review != null) return write(job, job.review)
         val material = library.material(job.id) ?: throw Gone()
+        if (job.isTranslation) return translate(job.id, material)
         val isInText = withContext(session.background) { !material.isEpisode || material.isSpoken && material.video == null && material.transcript == null && !material.hasWords }
-        if (isInText) return sum(job.id, material, assistant.client ?: throw ModelClient.Failure("还没有选好模型。请到「我的」里的「助手与模型」设置。"))
+        if (isInText) return sum(job.id, material, chosen())
         val words = words(job, material)
         val client = assistant.client ?: return Outcome("已存下文字记录。选好模型后可以整理", false)
         // The words may have brought a title. With another one every question would be new after an interruption.
@@ -540,38 +605,135 @@ class Episodes internal constructor(
     }
 
     /** Asks the model, and takes the answer of an earlier attempt where there is one. A question that comes twice in one attempt wants another answer. */
-    private fun ask(id: String, client: ModelClient): Ask {
+    private fun ask(desk: LocalLibrary.Desk, client: ModelClient): Ask {
         val asked = Collections.synchronizedSet(HashSet<String>())
-        val paid = AtomicInteger()
+        val id = when (desk) {
+            is LocalLibrary.Desk.Article -> desk.id
+            is LocalLibrary.Desk.Report -> desk.id
+            is LocalLibrary.Desk.Questions -> null
+        }
         return Ask { prompt, limit, seconds ->
             val question = question(prompt, client)
-            if (asked.add(question)) library.answer(question, id)?.let { return@Ask it }
+            if (asked.add(question)) library.answer(question, desk)?.let { return@Ask it }
             // The article may be in the trash by now, and the person may have changed or removed the model.
-            if (!library.isKept(id)) throw Gone()
-            // The longest episode needs less. A text can be made so that every answer leaves something open.
-            if (paid.incrementAndGet() > MOST_QUESTIONS) throw ModelClient.Failure("这一篇已经问了模型 $MOST_QUESTIONS 次还没有做完，先停下了，免得多花钱。", isRefusal = true)
-            job(id)?.let {
-                if (it.isAutomatic && !it.isCounted) {
-                    spent += session.now()
-                    change(id) { job -> job.copy(isCounted = true) }
+            if (desk is LocalLibrary.Desk.Article && !library.isKept(desk.id)) throw Gone()
+            if (id != null) pay(id)
+            val answer = try { client.complete(prompt, limit, seconds) } catch (problem: ModelClient.Interrupted) {
+                // Nothing was sent, so nothing was paid.
+                if (id != null && !problem.isBroken) change(id) { it.copy(paid = maxOf(0, it.paid - 1)) }
+                throw problem
+            }
+            // It is paid for, whatever happens now.
+            withContext(NonCancellable) {
+                try { library.keepAnswer(answer, question, desk) } catch (problem: ModelClient.Interrupted) {
+                    // An answer to a question of the person goes on the screen, also when there is no room for it.
+                    if (id != null) throw problem
                 }
             }
-            val answer = client.complete(prompt, limit, seconds)
-            // It is paid for, whatever happens now.
-            withContext(NonCancellable) { library.keepAnswer(answer, question, id) }
-            job(id)?.let { if (it.broken > 0 || it.begun > 1) change(id) { job -> job.copy(broken = 0, begun = 1) } }
+            if (id != null) job(id)?.let { if (it.broken > 0 || it.begun > 1) change(id) { job -> job.copy(broken = 0, begun = 1) } }
             answer
         }
+    }
+
+    /** The longest episode needs less than [MOST_QUESTIONS]. A text can be made so that every answer leaves something open. */
+    private fun pay(id: String) {
+        val job = job(id) ?: return
+        if (job.paid >= MOST_QUESTIONS) throw ModelClient.Failure("已经问了模型 $MOST_QUESTIONS 次还没有做完，停在「${job.words}」，免得多花钱。要接着做，请点重试。", isRefusal = true)
+        if (job.isAutomatic && !job.isCounted) spent += session.now()
+        change(id) { it.copy(paid = it.paid + 1, isCounted = it.isCounted || it.isAutomatic) }
+    }
+
+    /** Every paragraph in Chinese below its original. What was translated earlier is not sent again. */
+    private suspend fun translate(id: String, material: LocalLibrary.Material): Outcome {
+        val (pieces, count) = withContext(session.background) { ArticleTranslation.pieces(material.text) to untranslated(material) }
+        if (count == 0) return Outcome("没有要翻译的段落", true)
+        val ask = onMain(ask(LocalLibrary.Desk.Article(id), chosen()))
+        val places = pieces.indices.filter { pieces[it].wants }
+        if (isTooLong(places.map { pieces[it].source })) throw ModelClient.Failure("这篇太长，不翻译。")
+        step(id, "正在翻译 ${places.size} 段")
+        val language = Transcript.language(material.text)
+        val name = if (language.startsWith("en")) "英文" else SpeechScript.languageName(language)
+        // A paragraph that is longer than any answer is not translated.
+        val texts = places.map { place -> pieces[place].source.let { if (it.length > 12_000) "[-]" else it } }
+        val (found, problem) = withContext(session.background) { SpeechScript.translated(texts, name, ArticleTranslation.BATCH, { ArticleTranslation.prompt(it, name) }, ask) }
+        currentCoroutineContext().ensureActive()
+        val desk = LocalLibrary.Desk.Article(id)
+        val (translations, text) = withContext(session.background) {
+            val good = found.entries.mapNotNull { (number, text) ->
+                val place = places.getOrNull(number - 1) ?: return@mapNotNull null
+                val piece = pieces[place]
+                if (TranslationRule.plausible(piece.source, text, piece.marker.startsWith("#")) && ArticleTranslation.fits(text, piece)) place to SpeechScript.chinesePunctuation(text) else null
+            }.toMap()
+            good to ArticleTranslation.joined(pieces, good)
+        }
+        if (translations.isEmpty()) {
+            // After an interruption the next try goes on behind these answers. Without one they would only come again.
+            if (problem == null) library.forgetAnswers(desk)
+            throw problem ?: ModelClient.Failure("模型给的译文不能用，没有写进文章。可以换一个模型再试。")
+        }
+        // What is there is worth keeping. Another try asks for the rest only, because it finds these in the text.
+        if (!(library.rewrite(id, material.text, text) ?: throw Gone())) throw ModelClient.Failure("翻译时正文改过了，译文没有写进去。请重试。")
+        library.forgetAnswers(desk)
+        look(id)
+        session.openLibrary()?.changed(id)
+        val missing = places.size - translations.size
+        if (problem != null) throw ModelClient.Failure("已配上 ${translations.size} 段译文，还缺 $missing 段：" + message(problem) + "重试只补缺的部分。")
+        return Outcome("已配上中文译文" + if (missing == 0) "" else "，有 $missing 段模型没有译出", true)
+    }
+
+    private suspend fun write(job: Job, review: Review): Outcome {
+        val id = job.id
+        val desk = job.desk
+        var written = library.entry(id)
+        if (written == null) {
+            val client = chosen()
+            val ask = ask(desk, client)
+            val keep = ReviewDesk.Keeper(library, desk)
+            step(id, "正在读资料库")
+            val states = states()
+            val texts = library.texts()
+            val begun = keep.get<Long>("begun") { session.now() }
+            val asking = onMain(ask)
+            val here = currentCoroutineContext()[kotlin.coroutines.ContinuationInterceptor]!!
+            val draft = try {
+                keep.get<ReviewDesk.Draft>("draft") {
+                    withContext(session.background) { ReviewDesk(review, begun, texts, states).draft(asking, keep) { words -> withContext(here) { step(id, words) } } }
+                }
+            } catch (nothing: ReviewDesk.Nothing) {
+                library.forgetAnswers(desk)
+                throw nothing
+            }
+            // Now, because an article may be gone when the answer comes.
+            val accounts = keep.accounts(draft.sources + draft.seen, states)
+            step(id, "正在用 ${draft.sources.size} 篇写复盘")
+            val answer = ask.ask(draft.prompt, 8000, 1200)
+            val (title, text) = if (review.kind == Review.Kind.CLAIMS) "" to answer else ReviewPrompt.splitTitle(answer)
+            if (text.isBlank()) {
+                // Another try has to ask again.
+                library.forgetAnswer(question(draft.prompt, client), desk)
+                throw ModelClient.Failure("模型没有写出内容，请重试。")
+            }
+            currentCoroutineContext().ensureActive()
+            // The person may have taken it off the list during the last answer.
+            if (job(id)?.wish != job.wish) throw Gone()
+            val facts = listOfNotNull("生成时间：" + Review.stamp(session.now(), client.choice.model), draft.titled?.takeIf { title.isNotEmpty() }) + draft.facts
+            val body = listOf(facts.joinToString("\n") { "- $it" }, draft.lead, text.trim(), "## 出处\n\n" + draft.names.joinToString("\n") { "- $it" }).joinToString("\n\n", transform = EpisodePrompt::contained)
+            written = library.report(id, if (title.isEmpty()) draft.title else draft.prefix + title, body, draft.lead, client.choice.title, draft.sources, accounts)
+        }
+        change(id, keeps = false) { it.copy(title = written.title) }
+        session.openLibrary()?.changed(id)
+        return Outcome("已写好", true)
     }
 
     private suspend fun write(id: String, whole: Transcript, material: LocalLibrary.Material, client: ModelClient): Outcome {
         // Stored before that was cut.
         val words = withContext(session.background) { whole.inPieces() }
-        val ask = ask(id, client)
+        val desk = LocalLibrary.Desk.Article(id)
+        val ask = ask(desk, client)
         val heading = withoutTags(if (words.title.isNotEmpty() && material.title.startsWith("http")) words.title else material.title)
         // Both stand in every question. With others the answers that are paid for would not fit any more.
         val kept = question("kept " + fingerprint(json.encodeToString(words).toByteArray()), client)
-        val before = library.answer(kept, id)?.let { decodeOrNull<Kept>(it) }
+        val before = library.answer(kept, desk)?.let { decodeOrNull<Kept>(it) }
         val title = before?.title ?: heading
         var failure: Exception? = null
         val seconds = if (material.seconds > 0) material.seconds else words.seconds
@@ -593,13 +755,13 @@ class Episodes internal constructor(
                 if (SpeechScript.isEnd(problem) || interruption(problem) != null) throw problem
                 // The names stand in every question about the text, so they come first. The second time it goes on without them.
                 val nameless = question("nameless", client)
-                if (library.answer(nameless, id) == null) {
-                    library.keepAnswer("1", nameless, id)
+                if (library.answer(nameless, desk) == null) {
+                    library.keepAnswer("1", nameless, desk)
                     failure = problem
                 }
             }
         }
-        if (before == null && failure == null) library.keepAnswer(json.encodeToString(Kept(title, speakers?.isConversation, speakers?.speakers)), kept, id)
+        if (before == null && failure == null) library.keepAnswer(json.encodeToString(Kept(title, speakers?.isConversation, speakers?.speakers)), kept, desk)
         step(id, "正在写整理稿")
         var script: SpeechScript.Result? = null
         val asking = onMain(ask)
@@ -608,7 +770,7 @@ class Episodes internal constructor(
             script = withContext(session.background) { SpeechScript.generate(title, words.parts, words.language, speakers, asking) }
         } catch (problem: Exception) {
             // An answer that was no use must not come again. The others are paid for and stay.
-            if (problem is SpeechScript.Failure) problem.prompts.forEach { library.forgetAnswer(question(it, client), id) }
+            if (problem is SpeechScript.Failure) problem.prompts.forEach { library.forgetAnswer(question(it, client), desk) }
             // The summary is worth keeping without it, but not in the place of a whole one.
             if (SpeechScript.isEnd(problem) || interruption(problem) != null || isShort || material.writer != null) throw problem
             failure = problem
@@ -650,10 +812,10 @@ class Episodes internal constructor(
     /** An article, or an episode whose words stand in the article itself. */
     private suspend fun sum(id: String, material: LocalLibrary.Material, client: ModelClient): Outcome {
         if (!material.isWorkable) throw ModelClient.Failure("正文太短，不用写小结。")
-        val ask = ask(id, client)
+        val ask = ask(LocalLibrary.Desk.Article(id), client)
         step(id, "正在写小结")
         if (!material.isEpisode) {
-            val text = withContext(session.background) { ArticleText.plain(material.text.firstPoints(2 * EpisodePrompt.MOST)) }
+            val text = withContext(session.background) { ArticleText.plain(ArticleTranslation.original(material.text).firstPoints(2 * EpisodePrompt.MOST)) }
             val summary = EpisodePrompt.parseArticle(ask.ask(EpisodePrompt.article(material.source, material.title, text), 4000, 600))
             put(id, summary(summary, null, client, "原文", material.text.length), summary.tldr, client)
             return Outcome("已写好小结", true)
@@ -710,6 +872,10 @@ class Episodes internal constructor(
         /** About twelve hours of talk. A whole text costs a question for every few pages, and nobody asked what a broken file would cost. */
         private fun isTooLong(texts: List<String>) = texts.sumOf { it.length + 1 } > 600_000
 
+        /** Spark 1.0 leaves out what is hardly longer than a title. */
+        private fun untranslated(material: LocalLibrary.Material) =
+            if (!material.isEpisode && material.text.length >= 200 && !Transcript.language(material.text).startsWith("zh")) ArticleTranslation.missing(material.text) else 0
+
         internal fun question(prompt: String, client: ModelClient) = fingerprint((client.choice.title + client.choice.base + "\n" + prompt).toByteArray())
 
         /** Why the work waits, for everything that is no failure. */
@@ -724,7 +890,7 @@ class Episodes internal constructor(
 
         internal fun message(problem: Exception): String = when (problem) {
             is FeedSource.Failure, is IOException -> FeedSource.message(problem)
-            is ModelClient.Failure, is SpeechScript.Failure, is Listener.Refused, is Wordless, is Captions.Blocked, is LocalLibrary.Problem -> problem.message.orEmpty()
+            is ModelClient.Failure, is SpeechScript.Failure, is Listener.Refused, is Wordless, is Captions.Blocked, is LocalLibrary.Problem, is ReviewDesk.Nothing -> problem.message.orEmpty()
             else -> "没有做成，请重试。"
         }
     }

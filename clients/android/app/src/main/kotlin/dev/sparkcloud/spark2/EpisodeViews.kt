@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -59,7 +60,7 @@ internal val session @Composable get() = (LocalContext.current.applicationContex
 
 /** Runs [start] at once, or after the person has chosen a model. */
 fun Episodes.withModel(place: Place, start: () -> Unit) {
-    if (assistant.state.value.choice != null) start() else place.over = Place.Over.Assistant(start)
+    if (assistant.state.value.choice != null) start() else place.over = Place.Over.Assistant(start, place.over)
 }
 
 /** Under the title of an article of this phone: what can be done with it, how far that is, and why it failed. */
@@ -72,6 +73,7 @@ fun EpisodeBar(page: ReaderPage, episodes: Episodes, place: Place) {
     val title = reading.document?.title ?: page.item.title
     val job = state.job(id)
     var listening by rememberSaveable { mutableStateOf(false) }
+    var translating by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(reading.document?.rev) { episodes.look(id) }
     // The summary came while the page was open.
     var worked by remember { mutableStateOf(false) }
@@ -86,11 +88,18 @@ fun EpisodeBar(page: ReaderPage, episodes: Episodes, place: Place) {
     if (failed != null) {
         if (episodes.canHear(failed, offer)) Note(failed.words, "转写") { listening = true }
         else Note(failed.words, "重试") { episodes.withModel(place) { episodes.retry(id) } }
-    } else if (offer.writer == null) {
-        if (offer.kind == Episodes.Offer.Kind.AUDIO) {
-            if (episodes.canListen) PlainButton("转写并整理") { listening = true } else Note(DEAF)
-        } else if (offer.canSum) PlainButton(if (offer.kind == Episodes.Offer.Kind.ARTICLE) "写小结" else "整理") { episodes.withModel(place) { session.work { episodes.start(id, title) } } }
+    } else if (offer.writer == null && offer.kind == Episodes.Offer.Kind.AUDIO) {
+        if (episodes.canListen) PlainButton("转写并整理") { listening = true } else Note(DEAF)
     }
+    val sums = offer.writer == null && offer.canSum && offer.kind != Episodes.Offer.Kind.AUDIO && (failed == null || failed.isTranslation)
+    val translates = offer.canTranslate && failed?.isTranslation != true
+    if (sums || translates) FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        if (sums) PlainButton(if (offer.kind == Episodes.Offer.Kind.ARTICLE) "写小结" else "整理") { episodes.withModel(place) { session.work { episodes.start(id, title) } } }
+        if (translates) PlainButton(if (reading.bilingual == null) "翻译成中文" else "补上译文") { episodes.withModel(place) { translating = true } }
+    }
+    if (translating) AlertDialog({ translating = false }, { PlainButton("翻译") { translating = false; session.work { episodes.translate(id, title) } } }, containerColor = Spark.colors.paper,
+                                 dismissButton = { PlainButton("取消") { translating = false } }, title = { Text("翻译这一篇？") },
+                                 text = { Text("还没有译文的 ${offer.untranslated} 段会分批发给 ${episodes.assistant.state.value.choice?.model ?: "模型"}，可能产生费用。译文写在每段原文下面，原文不变。") })
     if (listening) ListenQuestion(offer, { listening = false }) { language -> session.work { episodes.start(id, title, language) } }
 }
 
@@ -207,11 +216,11 @@ fun JobsScreen(episodes: Episodes, place: Place, close: () -> Unit) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             state.problem?.let { item("problem") { Inset { Note(it) } } }
             state.halt?.let { item("halt") { Inset { Note(it, "继续", episodes::goOn) } } }
-            if (state.jobs.isEmpty()) item("empty") { Inset { Note("还没有整理任务。打开一篇节目或文章，点「整理」或「写小结」。") } }
+            if (state.jobs.isEmpty()) item("empty") { Inset { Note("还没有整理任务。打开一篇节目或文章，点「整理」「写小结」或「翻译成中文」，也可以在「复盘」里写一篇。") } }
             val all = state.open + ended
             itemsIndexed(all, { _, job -> job.id }) { _, job ->
                 Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp)) {
-                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "打开这一篇", role = Role.Button) { place.show(ShelfItem.Key(ResourceKind.DOC, job.id)) }.padding(top = 10.dp), Alignment.CenterStart) {
+                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(job.hasPage, "打开这一篇", Role.Button) { if (job.review != null) place.tab = Place.Tab.REVIEW; place.show(ShelfItem.Key(ResourceKind.DOC, job.id)) }.padding(top = 10.dp), Alignment.CenterStart) {
                         Text(job.title, fontWeight = FontWeight.Medium)
                     }
                     if (job.step == Episodes.Job.Step.RUNNING) Working(job.words)
@@ -253,9 +262,7 @@ class PlanWish {
     fun ask(session: MobileSession, place: Place, started: () -> Unit = {}, ids: suspend () -> List<String>) {
         val episodes = session.episodes ?: return
         this.started = started
-        // The page that this began on comes back after the model was chosen.
-        val over = place.over
-        episodes.withModel(place) { place.over = over; session.work { plan = episodes.plan(ids()) } }
+        episodes.withModel(place) { session.work { plan = episodes.plan(ids()) } }
     }
 }
 

@@ -415,7 +415,9 @@ class EpisodeTest {
         File(root, "Local/jobs.json").writeText("""{"jobs":[{"id":"$id","title":"a","step":"running","begun":3},{"id":"b","title":"b","step":"running","begun":1}]}""")
         val session = session()
         assertTrue(session.work.open())
-        assertEquals(listOf(Episodes.Job.Step.FAILED, Episodes.Job.Step.WAITING), session.work.state.value.jobs.map { it.step })
+        assertEquals(Episodes.Job.Step.FAILED, session.work.job(id)!!.step)
+        // The other one goes on, and may have begun already.
+        assertTrue(session.work.job("b")?.step != Episodes.Job.Step.FAILED)
     }
 
     @Test fun anAnswerThatIsNeverWholeEndsAfterSomeQuestions() = runTest {

@@ -534,6 +534,28 @@ function filteredSources() {
     (!$("group").value || groupKey(source) === $("group").value));
 }
 
+// What the source page shows: the filters, and the search over name, group and address.
+function shownSources() {
+  const query = $("search").value.trim().toLocaleLowerCase();
+  return filteredSources().filter(source => !source.id.startsWith("single-") &&
+    [source.name, source.group, source.url].some(value => matches(value, query)));
+}
+
+const canAutomate = source => canSchedule && Number.isInteger(source.automationRevision);
+
+// Sources that the person set to update by themselves come first. The rest are checked by group or one by one.
+function checkTargets() {
+  const listed = view === "sources" ? shownSources() : (view !== "inbox" ? inbox.sources :
+    filteredSources()).filter(source => !source.id.startsWith("single-") && (view !== "inbox" || !$("source").value || source.id === $("source").value));
+  const automatic = listed.filter(source => source.interval > 0);
+  return automatic.length ? automatic : listed;
+}
+
+function checkButton() {
+  const count = checkTargets().length;
+  return button(`检查更新 · ${count} 个来源`, "check", "", "primary", !count);
+}
+
 function visibleItems() {
   const ids = new Set(filteredSources().map(source => source.id));
   const query = $("search").value.trim().toLocaleLowerCase();
@@ -587,7 +609,7 @@ function render() {
   fillSelect($("group"), option("", "全部分组") + [...groups].sort((a, b) => a[1].localeCompare(b[1], "zh-CN")).map(([key, name]) => option(key, name)).join(""));
   fillSelect($("source"), option("", "全部来源") + filteredSources().map(source => option(source.id, source.name)).join(""));
   $("check-actions").innerHTML = view === "today" ? `<p class="muted">${esc(shelf.today())}</p>` : isShelf() || publicViews.has(view) || ["profile", "review", "research", "trash"].includes(view) ? "" : view === "members" ? button("刷新", "access-refresh") : isJobs ? button("刷新任务", "reload-jobs") : button(view === "overview" ? "刷新概览" : "刷新清单", "reload") +
-    button("单次收录", "clip") + (inbox.sources.length ? button("检查更新", "check", "", "primary") : "");
+    button("单次收录", "clip") + (inbox.sources.length ? checkButton() : "");
   const failures = inbox.sources.filter(source => source.error);
   $("failures").innerHTML = (isInbox || view === "sources") && failures.length ? `<section class="warning" aria-label="检查未成功的来源">
     <h2>${failures.length} 个来源检查失败</h2>
@@ -614,11 +636,11 @@ function render() {
     const outside = selected.size - items.filter(item => selected.has(item.id)).length;
     const eligible = items.filter(item => selectable(item) && !ignored.has(item.id));
     const all = eligible.length > 0 && eligible.every(item => selected.has(item.id));
-    $("selection").innerHTML = `<div>已选 <strong>${selected.size}</strong> 条 · 筛选外 ${outside} 条
-      <small> · 待忽略 ${ignored.size} · 待恢复 ${restored.size}</small></div><div class="actions">
+    $("selection").innerHTML = `<div>已选 <strong>${selected.size}</strong> 条${outside ? ` · 筛选外 ${outside} 条` : ""}
+      <small>${ignored.size ? ` · 待忽略 ${ignored.size}` : ""}${restored.size ? ` · 待恢复 ${restored.size}` : ""}</small></div><div class="actions">
       ${button(all ? "取消当前结果全选" : "全选当前结果", "select-visible", "", "", !eligible.length)}
-      ${button("清空草稿", "clear", "", "", !(selected.size + ignored.size + restored.size))}
-      ${button("预览输出计划", "preview", "", "primary", !(selected.size + ignored.size + restored.size))}
+      ${button(ignored.size + restored.size ? "清空草稿" : "取消选择", "clear", "", "", !(selected.size + ignored.size + restored.size))}
+      ${button(selected.size || !(ignored.size + restored.size) ? `收录选中的 ${selected.size} 条` : "保存忽略与恢复", "preview", "", "primary", !(selected.size + ignored.size + restored.size))}
       </div>`;
   }
 }
@@ -633,7 +655,8 @@ function sourceActions() {
 }
 
 // Entries under a heading for each group, in the order they come. One group needs no heading.
-function renderSections(entries, sourceOf, describe, draw) {
+// The tools stand below the heading, because a press inside it would fold the group.
+function renderSections(entries, sourceOf, describe, draw, tools = () => "") {
   const sections = new Map();
   for (const entry of entries) {
     const source = sourceOf(entry);
@@ -641,14 +664,14 @@ function renderSections(entries, sourceOf, describe, draw) {
     if (!sections.has(key)) sections.set(key, { name: source.group || "未分组", entries: [] });
     sections.get(key).entries.push(entry);
   }
-  if (sections.size < 2) return entries.map(draw).join("");
+  if (sections.size < 2) return [...sections].map(([key, section]) => tools(key, section.entries)).join("") + entries.map(draw).join("");
   const searching = Boolean($("search").value.trim());
   return [...sections].map(([key, section]) => {
     const id = `${view}:${key}`;
     const open = searching || (sectionChoices.get(id) ?? entries.length <= SHORT_LIST);
     return `<details class="group-section" data-section="${esc(id)}" data-shown="${open}" ${open ? "open" : ""}>
       <summary><strong>${esc(section.name)}</strong><small>${esc(describe(section.entries))}</small></summary>
-      ${section.entries.map(draw).join("")}</details>`;
+      ${tools(key, section.entries)}${section.entries.map(draw).join("")}</details>`;
   }).join("");
 }
 
@@ -658,7 +681,7 @@ function renderInbox(items) {
   const hasNew = inbox.items.some(item => item.state === "new");
   const summary = `<p class="muted">最近检查 · ${esc(date(checked))} · 新增 ${inbox.items.filter(item => item.state === "new").length} 条</p>`;
   if (!items.length) {
-    if (!checked && !inbox.items.length) return empty("等待检查更新", "检查后可按来源选取条目。", button("检查更新", "check", "", "primary"));
+    if (!checked && !inbox.items.length) return empty("等待检查更新", "检查后可按来源选取条目。", checkButton());
     const actions = button("查看往期", "history") + button("清除筛选", "reset-filters");
     return summary + empty(hasNew ? "当前筛选没有条目" : "没有新增条目",
       "可查看往期，或调整筛选查看其他状态。", actions);
@@ -698,12 +721,13 @@ function renderItem(item) {
       button(item.state === "collected" ? "打开任务" : "查看任务", "job", item.job) :
     item.state === "ignored" ? button(restored.has(item.id) ? "撤销恢复" : "恢复", "restore", item.id) :
     runnable.has(item.state) ? button(ignored.has(item.id) ? "撤销忽略" : "忽略", "ignore", item.id) : "";
+  const collect = selectable(item) && !ignored.has(item.id) ? button("收录", "collect", item.id) : "";
   return `<div class="row ${focused === item.id ? "active" : ""}">
     ${selectable(item) && !ignored.has(item.id) ? `<label class="check"><input type="checkbox" data-select="${esc(item.id)}"
       aria-label="选择 ${esc(item.title)}" ${selected.has(item.id) ? "checked" : ""}></label>` : ""}
     <button type="button" class="title" data-action="detail" data-value="${esc(item.id)}">
       <strong>${esc(item.title)}</strong><small>${esc(labelState(item))}${item.published ? ` · ${esc(item.published)}` : ""}</small>
-    </button>${failedJob ? `<div class="actions">${button("查看原任务", "job", item.job)}${action}</div>` : action}</div>`;
+    </button>${failedJob ? `<div class="actions">${button("查看原任务", "job", item.job)}${collect}${action}</div>` : collect + action}</div>`;
 }
 
 function detail(item, headingId = "") {
@@ -716,23 +740,46 @@ function detail(item, headingId = "") {
     <div class="actions">${actions}${item.job ? button(item.state === "failed" && hasJob(item) ? "查看原任务" : "查看任务", "job", item.job) : ""}</div>`;
 }
 
+const minutes = source => Number(source.interval) || 0;
+const intervalOptions = (chosen = null) => Object.entries(scheduleIntervals).map(([value, label]) =>
+  Number(value) === chosen ? option(value, label).replace("<option", "<option selected") : option(value, label)).join("");
+const shownInGroup = key => shownSources().filter(source => groupKey(source) === key);
+
 function renderSources() {
-  const query = $("search").value.trim().toLocaleLowerCase();
-  const shown = filteredSources().filter(source => !source.id.startsWith("single-"))
-    .filter(source => [source.name, source.group, source.url].some(value => matches(value, query)));
-  return `<div class="actions">${sourceActions()}</div>` + (renderSections(shown, source => source, section => {
+  const query = $("search").value.trim();
+  return `<div class="actions">${sourceActions()}</div>` + (renderSections(shownSources(), source => source, section => {
     const automatic = section.filter(source => source.interval > 0).length;
     return `${section.length} 个来源${automatic ? ` · ${automatic} 个自动更新` : ""}`;
   }, source => `<article class="row panel source-row">
       <div class="title"><strong>${esc(source.name)}</strong>
-      <small>${esc(kindName(source.kind))} · ${esc(source.group || "未分组")} · ${esc(serviceName(inbox.service))} · ${esc(date(source.checked))}</small>
-      <small>${esc(source.url)}</small>${limitedNote(source)}
-      ${canSchedule && Number.isInteger(source.automationRevision) ? `<small>${esc(scheduleSummary(source))}</small>` : ""}</div>
-      <div class="actions">${button("查看条目", "source-items", source.id)}
-      ${button("检查", "check-one", source.id)}${button("编辑", "edit", source.id)}
-      ${canSchedule && Number.isInteger(source.automationRevision) ? button("自动更新", "schedule", source.id) : ""}
-      ${button("退订", "unsubscribe", source.id)}</div></article>`) ||
-    empty("没有匹配的来源", "添加来源或调整筛选。"));
+      <small>${esc(sourceStatus(source))}</small>${limitedNote(source)}</div>
+      <div class="actions">${canAutomate(source) ? `<select data-interval="${esc(source.id)}" aria-label="${esc(source.name)} 的更新频率">${
+        intervalOptions(minutes(source))}</select>` : ""}
+      ${button("检查", "check-one", source.id)}${button("更多", "source-more", source.id)}</div></article>`,
+  (key, section) => {
+    const settable = section.filter(canAutomate).length;
+    return section.length < 2 ? "" : `<div class="actions section-tools">
+      ${button(`${query ? "检查找到的" : "检查这"} ${section.length} 个`, "check-group", key)}
+      ${settable ? `<select data-interval-group="${esc(key)}" aria-label="一起设置这 ${settable} 个来源的更新频率">
+        ${option("", `这 ${settable} 个都改为…`)}${intervalOptions()}</select>` : ""}</div>`;
+  }) || empty("没有匹配的来源", "添加来源或调整筛选。"));
+}
+
+function sourceStatus(source) {
+  const trouble = source.error ? sourceError(source.error) :
+    ["quota", "disabled", "storage_limit"].includes(source.lastRun) ? runStates[source.lastRun] : "";
+  return [kindName(source.kind), source.checked > 0 ? `上次检查 ${date(source.checked)}` : "还没有检查过",
+    source.interval && source.autoCollect ? "自动加工" : "",
+    source.interval && source.nextCheck > 0 ? `下次 ${date(source.nextCheck)}` : "", trouble].filter(Boolean).join(" · ");
+}
+
+function sourceMenu(source) {
+  modal(source.name, `<p>${esc(kindName(source.kind))} · ${esc(source.group || "未分组")}</p>
+    <p class="muted">${esc(source.url)}</p>
+    ${canAutomate(source) ? `<p>${esc(scheduleSummary(source))}</p>` : ""}
+    <div class="actions">${button("查看条目", "source-items", source.id)}${button("编辑名称和分组", "edit", source.id)}
+    ${canAutomate(source) ? button(source.kind === "podcast" ? "自动加工和运行记录" : "运行记录", "schedule", source.id) : ""}
+    ${button("退订", "unsubscribe", source.id)}</div>`, button("关闭", "close"));
 }
 
 function outputEntries() {
@@ -3613,8 +3660,8 @@ function changeSelection(id, checked) {
   } else if (selected.delete(id)) allowAudio = false;
 }
 
-function reconcile(error) {
-  if (!(error instanceof APIError) || [404, 409].includes(error.status) || error.status >= 500) {
+function reconcile(error, always = false) {
+  if (always || !(error instanceof APIError) || [404, 409].includes(error.status) || error.status >= 500) {
     return load().then(() => "已重新读取清单，请核对操作结果。", refreshError => {
       if ([401, 403].includes(refreshError.status)) disconnect("会话已失效或访问权限已撤销，请重新连接。", true);
       return "请先刷新清单核对操作结果。";
@@ -3626,11 +3673,16 @@ function reconcile(error) {
 async function check(ids) {
   if (!ids.length) return;
   await run(async () => {
+    const before = new Set(inbox.items.filter(item => item.state === "new").map(item => item.id));
     for (let offset = 0; offset < ids.length; offset += 6) {
+      if (ids.length > 6) notify(`正在检查，已完成 ${offset} / ${ids.length} 个来源…`);
       adopt(await post("subscription_check", { ids: ids.slice(offset, offset + 6) }));
+      if (!inbox) return;
     }
-    const waiting = inbox?.checking?.length ?? 0;
-    notify(waiting ? `${waiting} 个来源仍在后台检查，请稍后刷新清单。` : "检查完成。");
+    const added = inbox.items.filter(item => item.state === "new" && !before.has(item.id)).length;
+    const found = `${added ? `新增 ${added} 条` : "没有新增条目"}${added && view !== "inbox" ? "，在「待处理」里" : ""}。`;
+    const waiting = inbox.checking?.length ?? 0;
+    notify(waiting ? `已检查，${found}${waiting} 个来源仍在后台检查，请稍后刷新清单。` : `检查完成，${found}`);
   }, reconcile);
 }
 
@@ -3643,7 +3695,7 @@ function scheduleSummary(source) {
 }
 
 function scheduleForm(source) {
-  if (!canSchedule || !source || source.id.startsWith("single-") || !Number.isInteger(source.automationRevision)) return;
+  if (!source || source.id.startsWith("single-") || !canAutomate(source)) return;
   const podcast = source.kind === "podcast";
   modal("自动更新", `<p>${esc(source.name)} · ${esc(scheduleSummary(source))}</p>
     <details class="automation-record"><summary>最近运行记录</summary>
@@ -3652,7 +3704,7 @@ function scheduleForm(source) {
       ${source.lastQueued > 0 ? `<p>最近入队 · ${esc(source.lastQueued)} 条</p>` : ""}
       ${source.error ? `<p class="error">${esc(sourceError(source.error))}</p>` : ""}</details>
     <form id="schedule-form">
-      <label>检查频率<select name="interval">${Object.entries(scheduleIntervals).map(([value, label]) => option(value, label)).join("")}</select></label>
+      <label>检查频率<select name="interval">${intervalOptions()}</select></label>
       <p class="muted">自动检查发现的新内容保留在待处理列表，供手动选择。</p>
       ${podcast ? `<label class="automation-choice"><input type="checkbox" name="autoCollect" ${source.autoCollect ? "checked" : ""}
         ${!canProcessEpisodes && !source.autoCollect ? "disabled" : ""}>
@@ -3671,7 +3723,7 @@ function scheduleForm(source) {
     if (autoCollect && !canProcessEpisodes) { notify("当前服务未启用节目处理。", true); return; }
     const payload = { ids: [source.id], revisions: [source.automationRevision], interval, autoCollect };
     if (autoCollect && !source.autoCollect) {
-      pendingSchedule = payload;
+      pendingSchedule = { payloads: [payload] };
       modal("确认开启自动加工", `<p>${esc(source.name)} 今后发现的新增视频会自动排队加工。只取字幕，不使用音轨。</p>
         <p>自动加工受账户额度限制。</p>`, button("返回设置", "schedule", source.id) +
         button("确认开启", "confirm-schedule", "", "primary"));
@@ -3681,18 +3733,65 @@ function scheduleForm(source) {
   });
 }
 
-function saveSchedule(payload) {
-  if (!canSchedule || !payload || (payload.autoCollect && !canProcessEpisodes)) return;
-  run(async () => {
+function saveSchedule(...payloads) {
+  const collects = payloads.some(payload => payload?.autoCollect);
+  if (!canSchedule || !payloads.length || !payloads.every(Boolean)) return;
+  if (collects && !canProcessEpisodes) return notify("当前服务未启用节目处理，没有保存。", true);
+  return run(async () => {
     const caps = await post("capabilities");
-    if (!adoptCapabilities(caps) || !canSchedule || (payload.autoCollect && !canProcessEpisodes)) return;
-    adopt(await post("subscription_schedule", payload));
-    $("dialog").close();
-    notify("自动更新规则已保存。");
+    if (!adoptCapabilities(caps)) return;
+    if (!canSchedule || (collects && !canProcessEpisodes)) {
+      if ($("dialog").open) $("dialog").close();
+      return notify(canSchedule ? "当前服务未启用节目处理，没有保存。" : "当前服务不再提供自动更新，没有保存。", true);
+    }
+    for (const payload of payloads) adopt(await post("subscription_schedule", payload));
+    if ($("dialog").open) $("dialog").close();
+    const { interval, ids } = payloads[0];
+    const count = payloads.reduce((sum, payload) => sum + payload.ids.length, 0);
+    notify(`${count > 1 ? `${count} 个来源` : `「${getSource(ids[0])?.name ?? "来源"}」`}已改为${scheduleIntervals[interval]}${interval ? "检查，很快会先检查一次" : ""}。`);
   }, async error => {
-    if ([404, 409].includes(error.status)) $("dialog").close();
-    return reconcile(error);
+    // Of several requests the first ones may be saved already.
+    const several = payloads.length > 1;
+    if ($("dialog").open && (several || [404, 409].includes(error.status))) $("dialog").close();
+    return reconcile(error, several);
   });
+}
+
+// The service writes one rule for all sources of a request. Automatic processing stays as each source has it.
+function intervalPayloads(sources, interval) {
+  const changed = sources.filter(source => canAutomate(source) && minutes(source) !== interval);
+  return [false, true].map(autoCollect => {
+    const part = changed.filter(source => Boolean(interval && source.autoCollect) === autoCollect);
+    return { ids: part.map(source => source.id), revisions: part.map(source => source.automationRevision), interval, autoCollect };
+  }).filter(payload => payload.ids.length);
+}
+
+function changeInterval(source, interval, back) {
+  if (!source || !Object.hasOwn(scheduleIntervals, interval)) return;
+  const payloads = intervalPayloads([source], interval);
+  if (!payloads.length) return;
+  if (!interval && source.autoCollect) return askIntervals([source], interval, back);
+  saveSchedule(...payloads)?.then(back);
+}
+
+function askIntervals(all, interval, back) {
+  // Without episode processing the service refuses rules that collect, so those sources stay as they are.
+  const sources = all.filter(source => !interval || !source.autoCollect || canProcessEpisodes);
+  const left = all.length - sources.length;
+  const payloads = intervalPayloads(sources, interval);
+  if (!payloads.length) return left ? notify("当前服务未启用节目处理，开着自动加工的来源不能改频率。", true) :
+    notify(`这些来源已经是${scheduleIntervals[interval]}。`);
+  const ids = new Set(payloads.flatMap(payload => payload.ids));
+  const changed = sources.filter(source => ids.has(source.id));
+  const now = Object.entries(scheduleIntervals).map(([value, label]) =>
+    [label, changed.filter(source => minutes(source) === Number(value)).length]).filter(([, count]) => count);
+  const collecting = changed.filter(source => source.interval && source.autoCollect).length;
+  pendingSchedule = { payloads, back };
+  modal(`把 ${ids.size} 个来源改为${scheduleIntervals[interval]}？`, `<p>现在：${now.map(([label, count]) => `${label} ${count} 个`).join("，")}。</p>
+    ${interval ? "<p>保存后会先检查一次。新内容留在「待处理」，由你选择收录。</p>" : "<p>以后不再自动检查，可以随时手动检查。</p>"}
+    ${collecting ? `<p>${interval ? `其中 ${collecting} 个开着自动加工，会保持打开。` : `其中 ${collecting} 个开着自动加工，会一起关闭。`}</p>` : ""}
+    ${left ? `<p>另有 ${left} 个开着自动加工。当前服务未启用节目处理，这几个不改。</p>` : ""}`,
+    button("取消", "close") + button("确认修改", "confirm-schedule", "", "primary"));
 }
 
 function sourceForm(source) {
@@ -3873,32 +3972,30 @@ function showPlan() {
   const audioEligible = inbox.episode && items.some(mayListen);
   const episodes = items.filter(item => isEpisode(item, plan.allowAudio)).length;
   const rows = plan.groups.map(group => `<li>${esc(getSource(group.source)?.name ?? group.source)} · ${esc(group.count)} 篇</li>`).join("");
-  const confirmed = staged.phase === "saved";
   const location = executionLocations.get(plan.service) ?? "服务位置未提供";
   const destination = count ? "当前账号的私人成果，可在工作台的「成果」查看" : "仅更新当前账号的订阅记录";
-  modal(confirmed ? "计划已保存" : "输出计划", `${rows ? `<ul>${rows}</ul>` : ""}
+  const { ignore, restore } = staged.payload;
+  modal(count ? `收录 ${count} 条` : "保存忽略与恢复", `${rows ? `<ul>${rows}</ul>` : ""}
     <p>共 ${esc(plan.count)} 篇 · 模型 ${esc(plan.model || "无")}</p>
     <dl class="execution-facts">
       <div><dt>执行位置</dt><dd>${esc(count ? location : "无需执行采集或整理")}</dd></div>
       <div><dt>结果去向</dt><dd>${esc(destination)}</dd></div>
     </dl>
     ${plan.organizing > 0 ? `<p>${esc(plan.organizing)} 篇文章收录后由 ${esc(plan.model)} 写小结，外文同时翻译，费用由模型服务商向你收取。</p>` : ""}
-    ${!confirmed && count > episodes && articleModel() ? `<p><label><span><input type="checkbox" id="organize-articles" ${staged.payload.organize ? "checked" : ""}> 文章也翻译并写小结 · 更改后重新预览</span></label></p>` : ""}
+    ${count > episodes && articleModel() ? `<p><label><span><input type="checkbox" id="organize-articles" ${staged.payload.organize ? "checked" : ""}> 文章也翻译并写小结 · 更改后重新预览</span></label></p>` : ""}
     <p>节目任务 ${episodes} 个 · 剩余任务额度 ${esc(plan.remaining)} 次</p>
-    <p>待忽略 ${staged.payload.ignore.length} 条 · 待恢复 ${staged.payload.restore.length} 条</p>
+    ${ignore.length + restore.length ? `<p>${count ? "同时保存：" : ""}忽略 ${ignore.length} 条 · 恢复 ${restore.length} 条</p>` : ""}
     ${episodes ? `<p>${ownModel(plan) ? "翻译和小结由你选的模型完成，费用由模型服务商向你收取" : "模型费用 0"} · 不上传本机音频。优先使用字幕。</p>` : ""}
-    ${audioEligible ? `${confirmed ? `<p>${plan.allowAudio ? "已授权无字幕时转写" : "仅使用可用字幕"}</p>` :
-      `<p><label><span><input type="checkbox" id="allow-audio" ${plan.allowAudio ? "checked" : ""}> 无字幕时允许转写 · 更改后重新预览</span></label></p>`}${
-      items.some(item => item.audio && !item.captions) ? `<p>${plan.allowAudio ? "普通播客由服务器下载音频并转写，一小时的节目可能要转写一小时。" : "没有文字稿的播客，不允许转写就只收录网页正文。"}</p>` : ""}` : ""}
-    <p>${confirmed ? "保存未启动处理。选择「确认启动」后才开始处理。" : "保存计划不会启动处理，只应用本计划的忽略与恢复记录。"}</p>`,
-    confirmed ? button("返回清单", "abandon") + button(`确认启动 ${count} 条`, "start", "", "primary") :
-      button("返回选择", "close") + button("保存计划", "confirm-plan", "", "primary"));
+    ${audioEligible ? `<p><label><span><input type="checkbox" id="allow-audio" ${plan.allowAudio ? "checked" : ""}> 无字幕时允许转写 · 更改后重新预览</span></label></p>${
+      items.some(item => item.audio && !item.captions) ? `<p>${plan.allowAudio ? "普通播客由服务器下载音频并转写，一小时的节目可能要转写一小时。" : "没有文字稿的播客，不允许转写就只收录网页正文。"}</p>` : ""}` : ""}`,
+    button("返回选择", "close") + button(count ? `开始收录 ${count} 条` : "保存忽略与恢复", "start", "", "primary"));
 }
 
-async function preview() {
+// One entry can be taken by itself. What else is chosen stays as it is.
+async function preview(only = "", choice = { allowAudio: only ? false : allowAudio, organize }) {
   const payload = {
-    version: inbox.version, selected: [...selected], ignore: [...ignored], restore: [...restored], allowAudio, podcasts: true,
-    ...(articleModel() ? { organize } : {})
+    version: inbox.version, selected: only ? [only] : [...selected], ignore: only ? [] : [...ignored], restore: only ? [] : [...restored], allowAudio: choice.allowAudio, podcasts: true,
+    ...(articleModel() ? { organize: choice.organize } : {})
   };
   if (!(payload.selected.length + payload.ignore.length + payload.restore.length)) return;
   staged = null;
@@ -3913,12 +4010,12 @@ async function preview() {
       throw new APIError(422, "无法确认执行服务、节目额度或费用，请检查服务版本");
     }
     if (plan.organizing > 0 && !ownModel(plan)) throw new APIError(422, "无法确认整理文章的模型，请检查服务版本");
-    staged = { preview: plan, payload, videos, phase: "preview" };
-    showPlan();
-  }, async error => {
-    if ($("dialog").open) $("dialog").close();
-    return reconcile(error);
-  });
+    staged = { preview: plan, payload, videos, only, phase: "preview" };
+    // Reading one page costs nothing and leaves nothing to choose, so it starts at once.
+    const free = only && !videos && !(plan.organizing > 0) && !articleModel() && !mayListen(getItem(only));
+    if (free) await carryOut();
+    else showPlan();
+  }, planFailed);
 }
 
 async function verifyPlanTerms() {
@@ -3934,58 +4031,51 @@ async function verifyPlanTerms() {
   return true;
 }
 
-async function confirmPlan() {
-  if (staged?.phase !== "preview") return;
-  await run(async () => {
-    if (!await verifyPlanTerms()) return;
-    const saved = await post("subscription_confirm", { plan: staged.preview.plan });
-    if (!saved.plan || saved.plan !== staged.preview.plan) throw new APIError(502, "服务未返回已保存计划");
-    staged.saved = saved.plan;
-    staged.phase = "saved";
-    ignored.clear();
-    restored.clear();
-    if (!staged.payload.selected.length) {
-      clearDraft();
-      $("dialog").close();
-      await load();
-      notify("忽略与恢复记录已保存。");
-    } else {
-      showPlan();
-    }
-  }, async error => {
-    if ([404, 409].includes(error.status) || !(error instanceof APIError) || error.status >= 500) {
-      staged = null;
-      if ($("dialog").open) $("dialog").close();
-      return reconcile(error);
-    }
-    return "";
-  });
+// The plan on screen is saved and started by one press. The terms are read again before each of the two.
+async function startPlan() {
+  if (staged?.phase === "preview") await run(carryOut, planFailed);
 }
 
-async function startPlan() {
-  if (staged?.phase !== "saved") return;
-  await run(async () => {
-    if (!await verifyPlanTerms()) return;
-    const response = await post("subscription_start", { plan: staged.saved });
-    if (!Array.isArray(response.jobs) || !Array.isArray(response.documents)) throw new APIError(502, "服务未返回任务或文档清单");
-    results.jobs = [...new Map([...results.jobs, ...response.jobs].map(job => [job.id, job])).values()];
-    results.documents = [...new Set([...results.documents, ...response.documents])];
-    const failedIds = new Set(Array.isArray(response.failed) ? response.failed : []);
-    results.failed = results.failed.filter(item => !staged.payload.selected.includes(item.id));
-    results.failed.push(...staged.payload.selected.filter(id => failedIds.has(id))
-      .map(id => ({ id, title: getItem(id)?.title ?? id })));
-    for (const id of staged.payload.selected) if (!failedIds.has(id)) selected.delete(id);
-    allowAudio = false;
-    staged = null;
+function planFailed(error) {
+  const saved = staged?.phase === "saved";
+  staged = null;
+  if ($("dialog").open) $("dialog").close();
+  return reconcile(error, saved);
+}
+
+async function carryOut() {
+  if (!await verifyPlanTerms()) return;
+  const saved = await post("subscription_confirm", { plan: staged.preview.plan });
+  if (!saved.plan || saved.plan !== staged.preview.plan) throw new APIError(502, "服务未返回已保存计划");
+  staged.phase = "saved";
+  for (const id of staged.payload.ignore) ignored.delete(id);
+  for (const id of staged.payload.restore) restored.delete(id);
+  if (!staged.payload.selected.length) {
+    clearDraft();
     $("dialog").close();
-    setView("results");
-    notify(response.leftOut > 0 ? `存储空间不够，有 ${Number(response.leftOut)} 条没有收录。请腾出空间，或请管理员提高上限后重试。` : failedIds.size ? `本次有 ${failedIds.size} 条收录失败，可从结果页重试。` : "处理已启动。", Boolean(failedIds.size));
     await load();
-  }, async error => {
-    staged = null;
-    if ($("dialog").open) $("dialog").close();
-    return reconcile(error);
-  });
+    notify("忽略与恢复记录已保存。");
+    return;
+  }
+  if (!await verifyPlanTerms()) return;
+  const response = await post("subscription_start", { plan: staged.preview.plan });
+  if (!Array.isArray(response.jobs) || !Array.isArray(response.documents)) throw new APIError(502, "服务未返回任务或文档清单");
+  results.jobs = [...new Map([...results.jobs, ...response.jobs].map(job => [job.id, job])).values()];
+  results.documents = [...new Set([...results.documents, ...response.documents])];
+  const failedIds = new Set(Array.isArray(response.failed) ? response.failed : []);
+  results.failed = results.failed.filter(item => !staged.payload.selected.includes(item.id));
+  results.failed.push(...staged.payload.selected.filter(id => failedIds.has(id))
+    .map(id => ({ id, title: getItem(id)?.title ?? id })));
+  for (const id of staged.payload.selected) if (!failedIds.has(id)) selected.delete(id);
+  const { only } = staged;
+  if (!only) allowAudio = false;
+  staged = null;
+  if ($("dialog").open) $("dialog").close();
+  if (!only) setView("results");
+  if (only && !(response.leftOut > 0)) {
+    notify(failedIds.size ? "这一条没有抓到，可以稍后再试。" : response.jobs.length ? "已开始处理，可在「任务中心」查看进度。" : "已收录到书架。", Boolean(failedIds.size));
+  } else notify(response.leftOut > 0 ? `存储空间不够，有 ${Number(response.leftOut)} 条没有收录。请腾出空间，或请管理员提高上限后重试。` : failedIds.size ? `本次有 ${failedIds.size} 条收录失败，可从结果页重试。` : "处理已启动。", Boolean(failedIds.size));
+  await load();
 }
 
 function jobFailure(error) {
@@ -4858,7 +4948,7 @@ $("main-list").addEventListener("toggle", event => {
 }, true);
 
 $("dialog").addEventListener("cancel", event => {
-  if (busy || staged?.phase === "saved" || reading) event.preventDefault();
+  if (busy || reading) event.preventDefault();
   if (research?.dirty()) {
     event.preventDefault();
     research.act("inv-cancel", "");
@@ -5032,19 +5122,31 @@ document.addEventListener("change", event => {
     $("main-list").querySelector(`[data-shelf-filter="${filter}"]`)?.focus();
     return;
   }
+  const { interval: timed, intervalGroup } = event.target.dataset;
+  if (timed !== undefined || intervalGroup !== undefined) {
+    const chosen = event.target.value;
+    render(); // The list shows what is saved. A new choice appears once the service has it.
+    if (chosen === "") return;
+    const back = () => [...$("main-list").querySelectorAll("[data-interval], [data-interval-group]")]
+      .find(el => timed !== undefined ? el.dataset.interval === timed : el.dataset.intervalGroup === intervalGroup)?.focus();
+    back(); // A dialog that opens now returns here.
+    if (timed !== undefined) changeInterval(getSource(timed), Number(chosen), back);
+    else askIntervals(shownInGroup(intervalGroup), Number(chosen), back);
+    return;
+  }
   const id = event.target.dataset.select;
   if (id !== undefined) {
     changeSelection(id, event.target.checked);
     render();
     [...$("main-list").querySelectorAll("[data-select]")].find(el => el.dataset.select === id)?.focus();
   }
-  if (event.target.id === "organize-articles") {
-    organize = event.target.checked;
-    preview();
-  }
-  if (event.target.id === "allow-audio") {
-    allowAudio = event.target.checked;
-    preview();
+  const agreed = { "organize-articles": "organize", "allow-audio": "allowAudio" }[event.target.id];
+  if (agreed && staged) {
+    // What is agreed for one entry holds for that entry only.
+    const { only, payload } = staged;
+    const choice = { allowAudio: payload.allowAudio, organize: Boolean(payload.organize), [agreed]: event.target.checked };
+    if (!only) ({ allowAudio, organize } = choice);
+    preview(only, choice);
   }
 });
 
@@ -5157,8 +5259,14 @@ document.addEventListener("click", event => {
     case "prepare-batch": prepareBatch(value); return;
     case "confirm-batch": changeBatch(pendingBatch); return;
     case "schedule": pendingSchedule = null; scheduleForm(source); return;
-    case "confirm-schedule": saveSchedule(pendingSchedule); return;
-    case "check": check(inbox.sources.map(entry => entry.id)); return;
+    case "confirm-schedule": if (pendingSchedule) {
+      const { payloads, back } = pendingSchedule;
+      saveSchedule(...payloads)?.then(back);
+    } return;
+    case "check": check(checkTargets().map(entry => entry.id)); return;
+    case "check-group": check(shownInGroup(value).map(entry => entry.id)); return;
+    case "source-more": if (source) sourceMenu(source); return;
+    case "collect": if (selectable(item)) preview(value); return;
     case "check-one": if (source) check([source.id]); return;
     case "retry-check": check(inbox.sources.filter(entry => entry.error).map(entry => entry.id)); return;
     case "history": resetFilters(); $("state").value = "backlog"; break;
@@ -5168,6 +5276,7 @@ document.addEventListener("click", event => {
       break;
     case "reset-filters": resetFilters(); break;
     case "source-items":
+      $("dialog").close();
       setView("inbox");
       render();
       $("source").value = value;
@@ -5218,13 +5327,7 @@ document.addEventListener("click", event => {
     case "preview":
       if (!inbox.items.some(entry => mayListen(entry) && selected.has(entry.id))) allowAudio = false;
       preview(); return;
-    case "confirm-plan": confirmPlan(); return;
     case "start": startPlan(); return;
-    case "abandon":
-      staged = null;
-      $("dialog").close();
-      run(load);
-      return;
     case "close":
       if (reading) returnFromReader();
       else $("dialog").close();

@@ -40,7 +40,8 @@ def configure(space, db, owner, data, now):
         db.execute("""INSERT INTO feed_rules(source,minutes,collect,due,revision,enabled_at)
                       VALUES(?,?,?,?,?,?) ON CONFLICT(source) DO UPDATE SET minutes=excluded.minutes,
                       collect=excluded.collect, due=excluded.due, revision=excluded.revision,
-                      enabled_at=excluded.enabled_at, outcome='', queued=0""",
+                      enabled_at=CASE WHEN feed_rules.collect AND excluded.collect
+                      THEN feed_rules.enabled_at ELSE excluded.enabled_at END, outcome='', queued=0""",
                    (key,minutes,collect,now if minutes else 0,version+1,now))
         emit(db,owner,"schedule",key,at=now)
 
