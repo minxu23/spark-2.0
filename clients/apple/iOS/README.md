@@ -1,6 +1,6 @@
 # Spark 2.0 iPhone 与 iPad 版
 
-试用版。划线、笔记和进度可以在自己的设备之间同步，也可以编辑、归档和恢复自己的文章，规则见[移动端 20C 开工方案](../../../docs/产品规格/移动端20C开工方案.md)。需要 iOS 17 或更新版本，与 Spark 1.0 并存。界面在 `Spark/`，系统分享里的「收录到 Spark」在 `ShareExtension/`（只存进与 App 共用的应用组，不联网），配对和阅读的逻辑在 [`../Shared`](../Shared) 的 `SparkMobile`，可以直接在 Mac 上测试：
+试用版。划线、笔记和进度可以在自己的设备之间同步，也可以编辑、归档和恢复自己的文章，规则见[移动端 20C 开工方案](../../../docs/产品规格/移动端20C开工方案.md)。需要 iOS 17 或更新版本，与 Spark 1.0 并存。界面在 `Spark/`，颜色和开关在 `Look/`（和系统分享共用，数值在 `SparkMobile` 的 `Tones.swift`），系统分享里的「收录到 Spark」在 `ShareExtension/`（只存进与 App 共用的应用组，不联网），配对和阅读的逻辑在 [`../Shared`](../Shared) 的 `SparkMobile`，可以直接在 Mac 上测试：
 
 ```bash
 swift test --package-path clients/apple/Shared

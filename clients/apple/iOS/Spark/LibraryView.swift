@@ -137,7 +137,7 @@ struct ReadingColumn: View {
             NavigationStack { ReaderView(page: page) }
                 .id(selection)
         } else {
-            ContentUnavailableView("选一篇开始读", systemImage: Place.Tab.shelf.symbol)
+            ContentUnavailableView("选一篇开始读", systemImage: Place.Tab.shelf.symbol).foregroundStyle(Color.tone(.muted))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.tone(.paper))
                 .paperBehindTabs()
@@ -197,6 +197,8 @@ struct ShelfListing: View {
                 .toolbar {
                     if isPhone, let pages = connection.siblings(of: list.base) {
                         ToolbarItem(placement: .principal) { Siblings(pages: pages.map { ($0.title, $0) }, current: list.base) { place.base = $0 } }
+                    } else if marks || isPhone {
+                        SmallTitle(title: title)
                     }
                     ToolbarItem(placement: .topBarTrailing) { more.tint(isPhone ? Color.tone(.ink) : nil) }
                 }
@@ -573,7 +575,7 @@ struct RowBackground: View {
         Color.tone(.paper)
             .overlay {
                 if selected {
-                    RoundedRectangle(cornerRadius: 4).fill(Color.tone(.soft))
+                    RoundedRectangle(cornerRadius: 4).fill(Color.chosen)
                         .overlay(alignment: .leading) { Color.tone(.signal).frame(width: 3).padding(.vertical, 12) }
                         .padding(.horizontal, 9)
                 }
@@ -618,7 +620,7 @@ struct ItemRow: View {
     private func marked(_ text: String) -> AttributedString {
         var result = AttributedString(text)
         for range in words?.ranges(in: text) ?? [] {
-            if let range = Range(range, in: result) { result[range].backgroundColor = Color.hit }
+            if let range = Range(range, in: result) { result[range].backgroundColor = Color.tone(.hit) }
         }
         return result
     }

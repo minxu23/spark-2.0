@@ -51,12 +51,12 @@ struct ItemActions: ViewModifier {
         let starred = item.starred == true, later = item.later == true, read = item.read == true
         content
             .swipeActions(edge: .leading) {
-                Button(starred ? "取消星标" : "星标", image: .star) { connection.set(.starred, !starred, of: item) }.tint(Color.tone(.control))
+                Button(starred ? "取消星标" : "星标", image: .star) { connection.set(.starred, !starred, of: item) }.tint(Color.tone(.swipe))
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 if let work, connection.canArchive(item) { Button("废纸篓", systemImage: "trash") { work.discarding = [item] }.tint(.red) }
-                Button(later ? "移出稍后再读" : "稍后再读", image: .later) { connection.set(.later, !later, of: item) }.tint(Color.tone(.control))
-                if let work { Button("分享", systemImage: "square.and.arrow.up") { work.share(item, of: connection) }.tint(Color.tone(.muted)) }
+                Button(later ? "移出稍后再读" : "稍后再读", image: .later) { connection.set(.later, !later, of: item) }.tint(Color.tone(.swipe))
+                if let work { Button("分享", systemImage: "square.and.arrow.up") { work.share(item, of: connection) }.tint(Color.tone(.swipe)) }
             }
             .contextMenu {
                 Button(starred ? "取消星标" : "加星标") { connection.set(.starred, !starred, of: item) }
@@ -141,7 +141,7 @@ struct RowQuestions: ViewModifier {
         }
         .buttonStyle(RoomyButton()).font(.callout).foregroundStyle(Color.tone(.ink))
         .padding(.horizontal, 21).padding(.vertical, 6)
-        .background(Color.tone(.soft).ignoresSafeArea(edges: isPhone ? [.horizontal, .bottom] : .horizontal))
+        .background(Color.tone(.bar).ignoresSafeArea(edges: isPhone ? [.horizontal, .bottom] : .horizontal))
     }
 
     private func mark(_ flag: ReadingFlag, _ on: Bool) {
@@ -272,6 +272,6 @@ struct FoldedRow: View {
         .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityHint("打开这个来源的全部文章")
         .linedRow(isLast: isLast)
         .contextMenu { Button("不再折成一行") { connection.folded.set(source, false) } }
-        .swipeActions { Button("展开") { connection.folded.set(source, false) }.tint(Color.tone(.control)) }
+        .swipeActions { Button("展开") { connection.folded.set(source, false) }.tint(Color.tone(.swipe)) }
     }
 }

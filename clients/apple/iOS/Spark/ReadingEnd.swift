@@ -84,7 +84,7 @@ private struct ReflectionEditor: View {
             .foregroundStyle(Color.tone(.ink))
             .padding(21)
             .background(Color.tone(.paper))
-            .navigationTitle("读后感").navigationBarTitleDisplayMode(.inline)
+            .smallTitle("读后感")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
@@ -110,11 +110,11 @@ struct UndoBar: ViewModifier {
                         if undo.removed.isEmpty { page.removeHighlights(undo.highlights) } else { for old in undo.removed { page.putBack(old) } }
                         marking.undo = nil
                     }
-                    .fontWeight(.semibold).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                    .fontWeight(.semibold).foregroundStyle(Color.tone(.accent)).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
                 }
-                .font(.callout).foregroundStyle(Color.tone(.onControl))
+                .font(.callout).foregroundStyle(Color.tone(.ink))
                 .padding(.horizontal, 18)
-                .background(Color.tone(.control), in: Capsule())
+                .floating()
                 .padding(.bottom, 12)
                 .task(id: undo.id) {
                     if spoken { AccessibilityNotification.Announcement(undo.removed.isEmpty ? "已划线，可以撤销" : "已删除划线，可以撤销").post() }

@@ -4,112 +4,77 @@ import SwiftUI
 /// How this device shows Spark. Every colour below follows it.
 let appearance = Appearance()
 
-enum Tone: String {
-    case paper = "Paper", ink = "Ink", muted = "Muted", rule = "Rule", side = "Side", soft = "Soft", control = "Control"
-    case signal = "Signal", mark = "Mark", accent = "AccentColor", warm = "Warm", onControl = "OnControl"
-
-    /// The light colours in which a palette differs from the asset catalog. The catalog holds those that the Mac and the Web show at first.
-    private func light(_ palette: Palette) -> UInt32? {
-        switch (palette, self) {
-        // Only on phones and tablets, after `手机版新界面.md`.
-        case (.cloud, .paper): 0xF7F6F2
-        case (.cloud, .ink): 0x1F201E
-        case (.cloud, .muted): 0x686761
-        case (.cloud, .rule): 0xE3E1DA
-        case (.cloud, .side): 0xEAE8E1
-        case (.cloud, .soft): 0xFFFFFF
-        case (.ocean, .paper): 0xF6F8FC
-        case (.ocean, .side): 0xEDF1F8
-        case (.ocean, .ink): 0x172842
-        case (.ocean, .muted): 0x586B84
-        case (.ocean, .rule): 0xDBE3EF
-        case (.ocean, .accent): 0x184A9D
-        case (.forest, .paper): 0xFCFDFD
-        case (.forest, .side): 0xEFF3F3
-        case (.forest, .ink): 0x18292C
-        case (.forest, .muted): 0x576E6A
-        case (.forest, .rule): 0xDCE6E3
-        case (.forest, .accent): 0x155B4E
-        // Rows and notes are white there, which the page almost is as well.
-        case (.ocean, .soft): 0xE2EBFE
-        case (.forest, .soft): 0xDCF1E9
-        case (.pine, .accent), (.pine, .signal), (.forest, .signal): 0x006E48
-        // Darker than on the Mac, because white words stand on it.
-        case (.pine, .control), (.forest, .control): 0x00704B
-        default: nil
-        }
-    }
-
-    /// The dark colours of the first palette. The others keep those of the catalog.
-    private var dark: UInt32? {
-        switch self {
-        case .paper: 0x181916
-        case .ink: 0xE8E6DF
-        case .muted: 0xA3A198
-        case .rule: 0x34352F
-        case .side: 0x2A2B27
-        case .soft: 0x232420
-        case .accent: 0xA3BDEE
-        case .signal, .control: 0x7FA3E8
-        case .mark: 0x57481F
-        case .warm: 0xDDA07F
-        case .onControl: nil
-        }
-    }
-
-    /// A sheet is lighter than the page under it, because no shadow shows in the dark.
-    fileprivate func raised(_ palette: Palette) -> UIColor {
-        switch (palette, self) {
-        case (.cloud, .paper): UIColor(hex: 0x22231F)
-        case (.cloud, .soft): UIColor(hex: 0x2A2B27)
-        default: color(palette, dark: true)
-        }
-    }
-
-    func color(_ palette: Palette, dark: Bool) -> UIColor {
-        if dark, palette == .cloud, let hex = self.dark { return UIColor(hex: hex) }
-        if dark, palette.isGreen, [.accent, .signal, .control].contains(self) { return UIColor(hex: 0x74DEB1) }
-        if !dark, let hex = light(palette) { return UIColor(hex: hex) }
-        let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
-        return UIColor(named: rawValue)?.resolvedColor(with: traits) ?? .label
-    }
-}
-
-extension UIColor {
-    convenience init(hex: UInt32) {
-        self.init(red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255, alpha: 1)
-    }
-}
-
 extension Color {
-    static func tone(_ tone: Tone) -> Color {
-        let palette = appearance.palette
-        return changing(tone.color(palette, dark: false), tone.color(palette, dark: true), raised: tone.raised(palette))
+    static func tone(_ tone: Tone) -> Color { .tone(tone, of: appearance.palette) }
+
+    /// Lies under what is chosen, and is the ground of a button.
+    static var chosen: Color { tone(.side) }
+
+    /// What is chosen on a bar. In the dark the bar itself has the colour above.
+    static var chosenOnBar: Color { .tone(.side, dark: .segment, of: appearance.palette) }
+}
+
+extension ToggleStyle where Self == PaletteSwitch {
+    static var palette: Self { PaletteSwitch(palette: appearance.palette) }
+}
+
+/// The small title of a bar. Over a background of its own, SwiftUI draws it black or white, whatever the appearance of the bar says.
+/// Its size is fixed like that of the system, which shows it large on a long press.
+struct SmallTitle: ToolbarContent {
+    let title: String
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            Text(title).font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(1).accessibilityAddTraits(.isHeader).accessibilityShowsLargeContentViewer()
+        }
+    }
+}
+
+extension View {
+    func smallTitle(_ title: String) -> some View {
+        navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar { SmallTitle(title: title) }
+    }
+}
+
+/// UIKit draws these itself and asks for their colours only once: segmented controls, fields for a search and the large titles of an iPad.
+@MainActor enum Paint {
+    static func lay(_ palette: Palette) {
+        dress(UISegmentedControl.appearance(), palette)
+        dress(UISearchTextField.appearance(), palette)
+        dress(UINavigationBar.appearance(), palette)
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows { repaint(window, palette) }
+        }
     }
 
-    /// Lies under what is chosen, on the page as well as on a bar.
-    static var chosen: Color {
-        let ink = Tone.ink, palette = appearance.palette
-        return changing(ink.color(palette, dark: false).withAlphaComponent(0.075), ink.color(palette, dark: true).withAlphaComponent(0.11))
+    private static func dress(_ control: UISegmentedControl, _ palette: Palette) {
+        // On a card of a sheet the chosen part would vanish in a lighter ground.
+        control.backgroundColor = .tone(.side, raised: .sheet, of: palette)
+        control.selectedSegmentTintColor = .tone(.segment, of: palette)
+        control.setTitleTextAttributes([.foregroundColor: UIColor.tone(.ink, of: palette)], for: .normal)
+        control.setTitleTextAttributes([.foregroundColor: UIColor.tone(.accent, of: palette)], for: .selected)
     }
 
-    /// Lies under what a search found. Yellow is for what the reader marked.
-    static var hit: Color {
-        guard appearance.palette == .cloud else { return tone(.mark).opacity(0.45) }
-        return changing(UIColor(hex: 0xD5DFF0), UIColor(hex: 0x2D3B57))
+    private static func dress(_ field: UISearchTextField, _ palette: Palette) {
+        field.backgroundColor = .tone(.side, of: palette)
+        field.textColor = .tone(.ink, of: palette)
     }
 
-    /// Of the bars and buttons that float over the page.
-    static var bar: Color {
-        let palette = appearance.palette
-        return changing(Tone.soft.color(palette, dark: false), (palette == .cloud ? Tone.side : .soft).color(palette, dark: true))
+    private static func dress(_ bar: UINavigationBar, _ palette: Palette) {
+        bar.largeTitleTextAttributes = [.foregroundColor: UIColor.tone(.ink, of: palette)]
+        // The titles of pages that have no words of their own there.
+        bar.titleTextAttributes = [.font: UIFont.systemFont(ofSize: 18, weight: .semibold), .foregroundColor: UIColor.tone(.ink, of: palette)]
     }
 
-    private static func changing(_ light: UIColor, _ dark: UIColor, raised: UIColor? = nil) -> Color {
-        // UIKit may ask for the colour away from the main thread.
-        Color(uiColor: UIColor { @Sendable traits in
-            traits.userInterfaceStyle != .dark ? light : traits.userInterfaceLevel == .elevated ? raised ?? dark : dark
-        })
+    /// What is on the screen already.
+    private static func repaint(_ view: UIView, _ palette: Palette) {
+        switch view {
+        case let control as UISegmentedControl: dress(control, palette)
+        case let field as UISearchTextField: dress(field, palette)
+        case let bar as UINavigationBar: dress(bar, palette)
+        default: break
+        }
+        for part in view.subviews { repaint(part, palette) }
     }
 }
 
@@ -157,10 +122,10 @@ private struct Lettered: ViewModifier {
 extension View {
     func lettered(_ lettering: Lettering) -> some View { modifier(Lettered(lettering)) }
 
-    /// White and round with a faint shadow, for the bars and buttons that float over the page.
+    /// Round with a faint shadow, for the bars and buttons that float over the page.
     func floating() -> some View {
         background {
-            Capsule().fill(Color.bar)
+            Capsule().fill(Color.tone(.bar))
                 .overlay { Capsule().strokeBorder(Color.tone(.ink).opacity(0.08), lineWidth: 0.5) }
                 .shadow(color: .black.opacity(0.09), radius: 9, y: 4)
         }
@@ -194,7 +159,7 @@ struct RoomyButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(.rect)
-            .foregroundStyle(Color.tone(configuration.role == .destructive ? .warm : .accent))
+            .foregroundStyle(configuration.role == .destructive ? Color.red : .tone(.accent))
             .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
     }
 }

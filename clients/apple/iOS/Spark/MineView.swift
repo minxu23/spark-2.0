@@ -82,7 +82,7 @@ struct MineView: View {
                 Section {
                     if let problem = connection.store.problem ?? connection.sync.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
                     if connection.sync.isPossible {
-                        Toggle("在我的设备之间同步", isOn: Binding(get: { connection.sync.isOn }, set: connection.sync.turn)).tint(Color.tone(.control))
+                        Toggle("在我的设备之间同步", isOn: Binding(get: { connection.sync.isOn }, set: connection.sync.turn)).toggleStyle(.palette)
                         if connection.sync.isOn, connection.sync.waiting > 0 {
                             LabeledContent("还没有同步", value: "\(connection.sync.waiting) 篇")
                         }
@@ -115,7 +115,7 @@ struct MineView: View {
                 if !connection.isLocal, connection.offline.isPossible, connection.canWrite {
                     Section {
                         if let problem = connection.offline.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
-                        Toggle("离线保存我自己的文章", isOn: Binding(get: { connection.offline.isOn }, set: connection.offline.turn)).tint(Color.tone(.control))
+                        Toggle("离线保存我自己的文章", isOn: Binding(get: { connection.offline.isOn }, set: connection.offline.turn)).toggleStyle(.palette)
                             .disabled(!session.remembers)
                         if connection.offline.isOn {
                             LabeledContent("已保存", value: "\(connection.offline.entries.count) 篇，" + Int64(connection.offline.bytes).formatted(.byteCount(style: .file)))
@@ -128,7 +128,7 @@ struct MineView: View {
                 if !connection.isLocal {
                     Section {
                         Toggle("在这台设备上保持连接", isOn: Binding(get: { session.remembers }, set: session.setRemember))
-                            .tint(Color.tone(.control))
+                            .toggleStyle(.palette)
                     } footer: {
                         FormWords("打开后，凭据存入这台设备的钥匙串，不会同步到 iCloud。" + (session.librarySync?.isOn == true ? "资料库同步打开着，你自己的文章也存在这台设备的本机资料库里，断开后仍会留下。"
                             : "除了你打开离线保存的文章，手机上只存你自己文章里划线的那几句，和没保存完的修改。") + "关闭时，离线保存的文章会一起删掉。")
@@ -146,8 +146,7 @@ struct MineView: View {
                 Section { NavigationLink("开源许可") { LicensesView().subPage() } }.listRowBackground(Color.tone(.soft))
             }
             .labeledContentStyle(QuietContent())
-            .scrollContentBackground(.hidden)
-            .background(Color.tone(.paper))
+            .formPage(appearance.palette)
             .mainPage("我的") { ToolbarItemGroup { } }
             .confirmationDialog("断开 \(connection.service.title)？", isPresented: $leaving, titleVisibility: .visible) {
                 Button("断开连接", role: .destructive) { Task { await session.disconnect() } }
@@ -235,7 +234,7 @@ private struct LicensesView: View {
     var body: some View {
         ScrollView { Text(verbatim: text).font(.footnote).foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading).padding(21) }
             .background(Color.tone(.paper))
-            .navigationTitle("开源许可").navigationBarTitleDisplayMode(.inline)
+            .smallTitle("开源许可")
             .task {
                 let all = Bundle.main.url(forResource: "LICENSES", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
                 text = all.range(of: "\nKaTeX").map { String(all[$0.lowerBound...].dropFirst()) } ?? all

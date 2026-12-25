@@ -58,8 +58,8 @@ struct NotesPanel: View {
                         if let spot { page.go(to: highlight.section, block: spot.path[0]); follow() } else { marking.note = .init(id: highlight.id) }
                     }
                     .swipeActions {
-                        Button("删除", role: .destructive) { marking.remove(marked.ids, from: page) }.tint(Color.tone(.warm))
-                        Button("编辑") { marking.note = .init(id: highlight.id) }.tint(Color.tone(.control))
+                        Button("删除", role: .destructive) { marking.remove(marked.ids, from: page) }.tint(.red)
+                        Button("编辑") { marking.note = .init(id: highlight.id) }.tint(Color.tone(.swipe))
                     }
                     .contextMenu {
                         if page.moved.contains(highlight.id) { Button("确认新位置") { page.confirmPlace(highlight.id) } }
@@ -78,7 +78,7 @@ struct NotesPanel: View {
                     ForEach(Array(others.enumerated()), id: \.offset) { _, mark in
                         if page.canEditMarks {
                             row(quote: page.quote(of: mark), note: mark.note, remark: nil) { page.go(to: mark); follow() }
-                                .swipeActions { Button("编辑") { editing = .init(mark: mark) }.tint(Color.tone(.control)) }
+                                .swipeActions { Button("编辑") { editing = .init(mark: mark) }.tint(Color.tone(.swipe)) }
                                 .contextMenu { Button("编辑或删除") { editing = .init(mark: mark) } }
                                 .accessibilityAction(named: "编辑") { editing = .init(mark: mark) }
                         } else {
@@ -208,7 +208,7 @@ struct NoteEditor: View {
             .foregroundStyle(Color.tone(.ink))
             .padding(21)
             .background(Color.tone(.paper))
-            .navigationTitle("笔记").navigationBarTitleDisplayMode(.inline)
+            .smallTitle("笔记")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("删除划线", role: .destructive) { marking.remove(marked?.ids ?? [id], from: page); dismiss() }.foregroundStyle(Color.tone(.warm))
@@ -268,7 +268,7 @@ private struct MarkEditor: View {
             .padding(21)
             .background(Color.tone(.paper))
             .disabled(page.savingMark)
-            .navigationTitle("段落批注").navigationBarTitleDisplayMode(.inline)
+            .smallTitle("段落批注")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { page.keepUnsaved(nil, for: mark); dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {

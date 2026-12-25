@@ -17,7 +17,7 @@ struct AddServiceView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     camera
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("不能扫码时").font(.headline).accessibilityAddTraits(.isHeader)
+                        Text("不能扫码时").font(.headline).foregroundStyle(Color.tone(.ink)).accessibilityAddTraits(.isHeader)
                         Text("在电脑上点「复制配对信息」，传到这台设备后粘贴。").foregroundStyle(Color.tone(.muted))
                         PasteButton(payloadType: String.self) { texts in
                             Task { @MainActor in if let text = texts.first { read(text) } }
@@ -31,8 +31,7 @@ struct AddServiceView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Color.tone(.paper))
-            .navigationTitle("连接服务")
-            .navigationBarTitleDisplayMode(.inline)
+            .smallTitle("连接服务")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
             // The system camera can open a link while this page is up. Only one page can show at a time.
             .onChange(of: session.pairing != nil) { if session.pairing != nil { dismiss() } }
@@ -109,10 +108,8 @@ private struct ManualEntryView: View {
                 .disabled(address.isEmpty || code.isEmpty)
                 .listRowBackground(Color.tone(.soft))
         }
-        .scrollContentBackground(.hidden)
-        .background(Color.tone(.paper))
-        .navigationTitle("手动填写")
-        .navigationBarTitleDisplayMode(.inline)
+        .formPage(appearance.palette)
+        .smallTitle("手动填写")
     }
 }
 
