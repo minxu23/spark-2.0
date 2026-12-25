@@ -1,8 +1,11 @@
-import Foundation
+import AppKit
+import ImageIO
 import SparkMobile
 
-/// Makes a phone library of a library of this Mac: `Spark --copy-for-phone <library> <folder> [reading log] [subscriptions] [--some <n>]`.
+/// Makes a phone library of a library of this Mac: `Spark --copy-for-phone <library> <folder> [reading log] [subscriptions] [--some <n>] [--repair]`.
 /// With `--some`, only articles with something of the person's own on them and the newest n of each category.
+/// With `--repair`, articles that nobody changed on the phone are written again, such as after pictures were missing. Notes stay.
+/// Pictures that lie only on the web are loaded, because the phone shows none from there.
 /// Beside the folder, `phone-ledger.json` says what was written for which article.
 /// A cable then brings the folder onto the phone. The library is only read, and only counts are printed.
 /// A folder that already holds a phone library keeps what it has, so the same command can run again.
@@ -13,7 +16,7 @@ enum PhoneExport {
     static let largest: Int64 = 60 * 1024 * 1024
 
     struct Report: Equatable {
-        var articles = 0, files = 0, missingPictures = 0, webPictures = 0, tooLarge = 0, read = 0, readUnknown = 0
+        var articles = 0, files = 0, missingPictures = 0, webPictures = 0, loaded = 0, tooLarge = 0, read = 0, readUnknown = 0, skipped = 0
     }
 
     static let ledger = "phone-ledger.json"
@@ -32,6 +35,8 @@ enum PhoneExport {
 
     @MainActor static func run(_ arguments: [String]) async -> Int32 {
         var arguments = arguments, some: Int?
+        let repairs = arguments.contains("--repair")
+        arguments.removeAll { $0 == "--repair" }
         if let place = arguments.firstIndex(of: "--some") {
             guard arguments.count > place + 1, let number = Int(arguments[place + 1]), number >= 0 else { return usage() }
             some = number
@@ -40,9 +45,9 @@ enum PhoneExport {
         guard let place = arguments.firstIndex(of: argument), arguments.count > place + 2 else { return usage() }
         let rest = arguments.dropFirst(place + 1).map { URL(fileURLWithPath: $0) }
         do {
-            let (report, tally) = try await copy(rest[0], to: rest[1], log: rest.count > 2 ? Data(contentsOf: rest[2]) : nil, subscriptions: rest.count > 3 ? Data(contentsOf: rest[3]) : nil, some: some)
-            print("articles \(report.articles), added \(tally.added), known \(tally.known), marks \(tally.marks), marks kept as text \(tally.unplaced), read \(report.read), log lines without article \(report.readUnknown)")
-            print("files \(report.files), pictures on the web \(report.webPictures), pictures missing \(report.missingPictures), files too large \(report.tooLarge)")
+            let (report, tally) = try await copy(rest[0], to: rest[1], log: rest.count > 2 ? Data(contentsOf: rest[2]) : nil, subscriptions: rest.count > 3 ? Data(contentsOf: rest[3]) : nil, some: some, repairs: repairs)
+            print("articles \(report.articles), added \(tally.added), repaired \(tally.repaired), known \(tally.known), marks \(tally.marks), marks kept as text \(tally.unplaced), read \(report.read), log lines without article \(report.readUnknown)")
+            print("files \(report.files), pictures loaded \(report.loaded), still only on the web \(report.webPictures), pictures missing \(report.missingPictures), files too large \(report.tooLarge), left out of the library \(report.skipped)")
             print("subscriptions \(tally.feeds), without a feed \(tally.leftFeeds)")
             return 0
         } catch {
@@ -52,15 +57,22 @@ enum PhoneExport {
     }
 
     private static func usage() -> Int32 {
-        print("\(argument) <library> <folder> [reading log] [subscriptions] [--some <n>]")
+        print("\(argument) <library> <folder> [reading log] [subscriptions] [--some <n>] [--repair]")
         return 2
     }
 
-    @MainActor static func copy(_ source: URL, to target: URL, log: Data? = nil, subscriptions: Data? = nil, some: Int? = nil) async throws -> (Report, PhoneCopy.Tally) {
+    @MainActor static func copy(_ source: URL, to target: URL, log: Data? = nil, subscriptions: Data? = nil, some: Int? = nil, repairs: Bool = false,
+                                load: @escaping Subscriptions.Load = Subscriptions.network) async throws -> (Report, PhoneCopy.Tally) {
+        // The loader takes no drawings, so they come to it as photos.
+        let load: Subscriptions.Load = { [load] request in
+            let answer = try await load(request)
+            guard isDrawing(answer.data), let photo = drawn(answer.data) else { return answer }
+            return .init(photo, answer.address, lasting: answer.lasting)
+        }
         let location = try LibraryLocation(source)
         guard !(real(target) + "/").hasPrefix(location.folder.path + "/") else { throw LibraryIssue.protected }
-        let library = try await LocalLibrary.load(LocalLibrary.scan(location), indexing: false)
-        var report = Report(), phone = PhoneCopy(root: target)
+        let library = try await LocalLibrary.load(LocalLibrary.scan(location), indexing: false, zeros: true)
+        var report = Report(skipped: library.skipped), phone = PhoneCopy(root: target)
         let opened = try log.map { try dates($0, in: library, &report) } ?? [:]
         // In the order of their ids, so that of two files with the same number the same one keeps it every time.
         let all = library.articles.sorted { $0.id < $1.id }
@@ -78,16 +90,37 @@ enum PhoneExport {
             try JSONEncoder().encode(rows).write(to: place, options: .atomic)
         }
         do {
-            for article in all where chosen?.contains(article.id) != false {
-                var left = [Row.Left]()
-                var copy = Self.article(article, in: library, &report, &left)
-                copy.key = keys[article.id] ?? article.id
-                copy.opened = opened[article.id]
-                if let written = try await phone.add(copy), listed.insert(written.id).inserted {
-                    rows.append(Row(id: written.id, key: copy.key, documents: article.documents.map(\.path), content: written.content,
-                                    files: written.files, exported: Int(Date().timeIntervalSince1970), left: left))
+            let wanted = all.filter { chosen?.contains($0.id) != false }
+            for start in stride(from: 0, to: wanted.count, by: 8) {
+                var made = [(copy: PhoneCopy.Article, article: Article, left: [Row.Left])]()
+                for article in wanted[start..<min(start + 8, wanted.count)] {
+                    let key = keys[article.id] ?? article.id
+                    report.articles += 1
+                    // Loading the pictures of what stays as it is would be for nothing.
+                    if !repairs, listed.contains(PhoneCopy.name(key)), try await phone.has(key) { phone.pass(); continue }
+                    var left = [Row.Left]()
+                    var copy = Self.article(article, in: library, &report, &left)
+                    (copy.key, copy.opened) = (key, opened[article.id])
+                    made.append((copy, article, left))
                 }
-                report.articles += 1
+                let ready = await withTaskGroup(of: (Int, PhoneCopy.Article, Int, Int).self) { group in
+                    for (index, one) in made.enumerated() {
+                        let copy = one.copy
+                        group.addTask { let done = await copy.illustrated(load: load); return (index, done.article, done.stored, done.missing) }
+                    }
+                    var done = [Int: (PhoneCopy.Article, Int, Int)]()
+                    for await one in group { done[one.0] = (one.1, one.2, one.3) }
+                    return done
+                }
+                for (index, one) in made.enumerated() {
+                    guard let (copy, stored, missing) = ready[index] else { continue }
+                    report.loaded += stored
+                    report.webPictures += missing
+                    guard let written = try await phone.add(copy, repairs: repairs) else { continue }
+                    let row = Row(id: written.id, key: copy.key, documents: one.article.documents.map(\.path), content: written.content,
+                                  files: written.files, exported: Int(Date().timeIntervalSince1970), left: one.left)
+                    if listed.insert(written.id).inserted { rows.append(row) } else if written.isRepaired, let place = rows.firstIndex(where: { $0.id == row.id }) { rows[place] = row }
+                }
             }
         } catch {
             // The articles that are written already count as known the next time, so their notes must be there too.
@@ -144,6 +177,27 @@ enum PhoneExport {
             chosen.formUnion(group.sorted { (date($0), $0.id) > (date($1), $1.id) }.prefix(newest).map(\.id))
         }
         return chosen
+    }
+
+    static func isDrawing(_ data: Data) -> Bool {
+        let start = String(decoding: data.prefix(600), as: UTF8.self).drop { $0.isWhitespace || $0 == "\u{FEFF}" }.lowercased()
+        return start.hasPrefix("<svg") || start.hasPrefix("<?xml") && start.contains("<svg")
+    }
+
+    static func isUnreadable(_ data: Data) -> Bool {
+        CGImageSourceCreateWithData(data as CFData, nil).map { CGImageSourceGetCount($0) == 0 } ?? true
+    }
+
+    static func drawn(_ data: Data) -> Data? {
+        guard let image = NSImage(data: data), image.size.width > 0, image.size.height > 0 else { return nil }
+        let scale = min(3, 2400 / max(image.size.width, image.size.height)), width = Int(image.size.width * scale), height = Int(image.size.height * scale)
+        guard width > 0, height > 0, let map = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+                                                              hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: map)
+        image.draw(in: NSRect(x: 0, y: 0, width: width, height: height))
+        return map.representation(using: .png, properties: [:])
     }
 
     // MARK: One article
@@ -212,7 +266,6 @@ enum PhoneExport {
         copy.files = files.all
         report.files += files.all.count
         report.missingPictures += files.missing
-        report.webPictures += files.web
         report.tooLarge += files.tooLarge
         left = files.left
         return copy
@@ -229,7 +282,7 @@ enum PhoneExport {
     private final class Files {
         let library: LocalLibrary
         private(set) var all = [PhoneCopy.Article.File]()
-        private(set) var missing = 0, web = 0, tooLarge = 0
+        private(set) var missing = 0, tooLarge = 0
         private var names = [String: String?]()
         private(set) var left = [Row.Left]()
         private var sizes = [String: Int64]()
@@ -273,8 +326,13 @@ enum PhoneExport {
                 } else { data = try file.readToEnd() }
             } catch {}
             guard let data, !data.isEmpty else { names[path] = .some(nil); return nil }
-            let name = free((path as NSString).lastPathComponent)
-            all.append(.init(name: name, data: data))
+            var own = (path as NSString).lastPathComponent, bytes = data
+            // Some pictures are drawings under the name of a photo, which the phone cannot read.
+            if asset.mime.hasPrefix("image/"), PhoneExport.isUnreadable(data), let drawn = PhoneExport.drawn(data) {
+                (own, bytes) = ((own as NSString).deletingPathExtension + ".png", drawn)
+            }
+            let name = free(own)
+            all.append(.init(name: name, data: bytes))
             names[path] = name
             return name
         }
@@ -283,7 +341,6 @@ enum PhoneExport {
         func name(_ link: String, from document: String) -> String? {
             if let name = attach(link, from: document) { return "attachments/" + (name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name) }
             if let path = LibraryAsset.resolve(link, from: document), let picture = MissingPicture(path, library: library) {
-                web += 1
                 return picture.address.absoluteString
             }
             if LibraryAsset.resolve(link, from: document).flatMap({ sizes[$0] }) == nil { missing += 1 }
@@ -378,10 +435,13 @@ struct PhoneText {
 
     /// Pictures get the names of the phone, and links to other files of the library become plain words.
     private static func linked(_ line: String, _ file: (String) -> String?) -> String {
-        guard line.contains("](") || line.contains("<img") else { return line }
+        guard line.contains("](") || line.contains("<img") || line.contains("![[") else { return line }
         func isLocal(_ target: Substring) -> Bool { !target.isEmpty && !target.contains(":") && !target.hasPrefix("#") && !target.hasPrefix("/") }
-        return line.replacing(/<img\b[^>]*?\bsrc="([^"]+)"[^>]*>/) { match in isLocal(match.1) ? "![](\(file(String(match.1)) ?? String(match.1)))" : String(match.0) }
-            .replacing(/(!?)\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\((?:<([^<>]+)>|((?:[^()]|\([^()]*\))+))\)/) { match in
+        return line.replacing(/<img\b[^>]*?\bsrc="([^"]+)"[^>]*>/) { "![](<\($0.1)>)" }
+            .replacing(/!\[\[([^\[\]|]+\.(?:png|jpe?g|gif|webp|avif|heic|bmp|pdf))(?:\|[^\[\]]*)?\]\]/.ignoresCase()) { "![](<\($0.1)>)" }
+            // A picture that is a link opens in Spark. The phone draws no other kind.
+            .replacing(/\[(!\[[^\[\]]*\]\((?:<[^<>]+>|(?:[^()]|\([^()]*\))+)\))\]\((?:<[^<>]*>|(?:[^()]|\([^()]*\))*)\)/) { String($0.1) }
+            .replacing(/(!?)\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\((?:<([^<>]+)>|((?:[^()"]|\([^()]*\))+?))(?:[ \t]+"[^"]*")?\)/) { match in
                 let target = match.3 ?? match.4 ?? ""
                 guard isLocal(target) else { return String(match.0) }
                 if match.1.isEmpty {
