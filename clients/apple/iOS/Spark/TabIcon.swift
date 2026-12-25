@@ -30,7 +30,7 @@ extension Place.Tab {
 extension View {
     /// Makes this the screen of a tab. `chosen` is the tab that is open now.
     func tab(_ tab: Place.Tab, chosen: Place.Tab) -> some View {
-        background { SolidTabBar(palette: appearance.palette) }
+        background { SolidTabBar(fill: .tone(.side), names: .tone(.muted)) }
             .tabItem { Label { Text(tab.name) } icon: { if let image = tab.image(isChosen: tab == chosen) { Image(uiImage: image) } } }
             .tag(tab)
     }
@@ -39,18 +39,19 @@ extension View {
 /// The system draws the bar of a phone as glass, and the words of a list shine through it. This makes it solid, in the colour that the palette has for bars.
 /// `toolbarBackground` cannot, because the glass lies over it.
 private struct SolidTabBar: UIViewControllerRepresentable {
-    /// Named here, so that another palette brings the bar its new colour.
-    let palette: Palette
+    let fill: Color
+    /// For the tabs that are not chosen. Only systems before the glass ask for it, and their own grey is too weak.
+    let names: Color
 
     func makeUIViewController(context: Context) -> Finder { Finder() }
 
     func updateUIViewController(_ finder: Finder, context: Context) {
-        finder.color = UIColor(Color.tone(.side))
+        (finder.fill, finder.names) = (UIColor(fill), UIColor(names))
         finder.paint()
     }
 
     final class Finder: UIViewController {
-        var color: UIColor?
+        var fill: UIColor?, names: UIColor?
 
         /// Only now is it certain that the tabs are around it.
         override func viewIsAppearing(_ animated: Bool) {
@@ -67,7 +68,8 @@ private struct SolidTabBar: UIViewControllerRepresentable {
         func paint() {
             guard let bar = tabBarController?.tabBar else { return }
             // At the side of a fold, the bar also has the buttons of the page and the clock, which a colour would cover.
-            bar.backgroundColor = bar.frame.width > bar.frame.height ? color : nil
+            bar.backgroundColor = bar.frame.width > bar.frame.height ? fill : nil
+            bar.unselectedItemTintColor = names
         }
     }
 }
