@@ -127,7 +127,7 @@ struct ShelfView: View {
             ForEach(all) { tile in
                 Button(action: tile.open) {
                     HStack(spacing: 10) {
-                        tile.icon.foregroundStyle(Color.tone(.accent)).frame(width: 22).accessibilityHidden(true)
+                        tile.icon.font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).frame(width: 22).accessibilityHidden(true)
                         Text(tile.title).font(.callout.weight(.semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(1)
                         Spacer(minLength: 0)
                         Text(tile.count.words).font(.subheadline).monospacedDigit().foregroundStyle(Color.tone(.muted)).layoutPriority(1)

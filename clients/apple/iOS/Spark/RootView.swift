@@ -56,7 +56,7 @@ struct RootView: View {
         }
         .undoes()
         .fullScreenCover(item: $place.finding) { finding in
-            if let connection = session.current { SearchView(connection: connection, scope: finding.part).environment(\.isPhone, isPhone).environment(\.tabRoom, 0).simplifiedChinese() }
+            if let connection = session.current { SearchView(connection: connection, scope: finding.part).environment(\.isPhone, isPhone).environment(\.tabRoom, 0) }
         }
         .environment(\.isPhone, isPhone)
         .environment(\.tabRoom, isPhone ? TabStrip.room(hasHomeLine: hasHomeLine) : 0)

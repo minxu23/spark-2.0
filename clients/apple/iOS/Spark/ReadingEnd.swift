@@ -36,7 +36,7 @@ struct ReadingEnd: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text("标签").foregroundStyle(Color.tone(.ink))
                         Spacer(minLength: 16)
-                        Text(verbatim: record.tags.isEmpty ? "加标签" : record.tags.joined(separator: "、")).foregroundStyle(Color.tone(record.tags.isEmpty ? .accent : .muted)).multilineTextAlignment(.trailing)
+                        Text(simplified: record.tags.isEmpty ? "加标签" : record.tags.joined(separator: "、")).foregroundStyle(Color.tone(record.tags.isEmpty ? .accent : .muted)).multilineTextAlignment(.trailing)
                     }
                 }
                 .buttonStyle(RoomyButton()).accessibilityHint("改这一篇的标签")

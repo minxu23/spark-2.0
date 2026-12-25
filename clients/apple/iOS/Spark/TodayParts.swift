@@ -8,6 +8,7 @@ struct TodayStatus: View {
     let open: (StatusPage) -> Void
     @Environment(MobileSession.self) private var session
     @Environment(Place.self) private var place
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private struct Line {
         let text: String
@@ -30,7 +31,7 @@ struct TodayStatus: View {
     private func words(_ line: Line) -> some View {
         HStack(spacing: 6) {
             if let symbol = line.symbol { Image(systemName: symbol).accessibilityHidden(true) }
-            Text(simplified: line.text).lineLimit(1).monospacedDigit()
+            Text(simplified: line.text).lineLimit(textSize.isAccessibilitySize ? 2 : 1).monospacedDigit()
         }
         .lettered(.status).foregroundStyle(Color.tone(line.tone))
     }
@@ -70,7 +71,7 @@ struct ResumedRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
-            Text(verbatim: title).lettered(.title).fontWeight(isBold ? .bold : nil).foregroundStyle(Color.tone(.ink))
+            Text(simplified: title).lettered(.title).fontWeight(isBold ? .bold : nil).foregroundStyle(Color.tone(.ink))
             Capsule().fill(Color.tone(.rule)).frame(height: 3)
                 .overlay { GeometryReader { Capsule().fill(Color.tone(.signal)).frame(width: $0.size.width * min(1, max(0, part))) } }
         }

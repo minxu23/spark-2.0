@@ -22,9 +22,9 @@ struct ItemRow: View {
             Text(marked(item.title)).lettered(item.read == true ? .readTitle : .title).fontWeight(selected ? .bold : nil)
                 .foregroundStyle(Color.tone(item.read == true ? .muted : .ink))
             if let hit {
-                Text(AttributedString(hit.place.label) + marked(hit.excerpt)).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(3).padding(.top, 3)
+                Text(marked(hit.place.label, inside: false) + marked(hit.excerpt)).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(3).padding(.top, 3)
             } else if style == .shelf || style == .mixed, let summary = item.summary, !summary.isEmpty {
-                Text(verbatim: summary).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(2).padding(.top, 3)
+                Text(simplified: summary).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(2).padding(.top, 3)
             }
             RowFacts(origin, date, isAway: item.away == .own).padding(.top, 6)
         }
@@ -35,9 +35,11 @@ struct ItemRow: View {
         .accessibilityAddTraits(.isButton)
     }
 
-    private func marked(_ text: String) -> AttributedString {
+    private func marked(_ text: String, inside: Bool = true) -> AttributedString {
         var result = AttributedString(text)
-        for range in words?.ranges(in: text) ?? [] {
+        // The search covers the page, and there the setting for the whole app does not reach.
+        result.languageIdentifier = "zh-Hans"
+        for range in inside ? words?.ranges(in: text) ?? [] : [] {
             if let range = Range(range, in: result) { result[range].backgroundColor = Color.tone(.hit) }
         }
         return result
@@ -80,7 +82,7 @@ struct RowFacts: View {
         // Large words need the whole width.
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 7))
         layout {
-            if !origin.isEmpty { Text(verbatim: origin).lineLimit(textSize.isAccessibilitySize ? 2 : 1) }
+            if !origin.isEmpty { Text(simplified: origin).lineLimit(textSize.isAccessibilitySize ? 2 : 1) }
             if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
             HStack(spacing: 5) {
                 if isAway { Image(systemName: "cloud").imageScale(.small).accessibilityHidden(true) }
@@ -103,7 +105,7 @@ struct PlainRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: title).lettered(.title).fontWeight(isBold ? .bold : nil).foregroundStyle(Color.tone(.ink))
+            Text(simplified: title).lettered(.title).fontWeight(isBold ? .bold : nil).foregroundStyle(Color.tone(.ink))
             // A reason may be long, so it is never cut.
             if !detail.isEmpty { Text(simplified: detail).lettered(.meta).foregroundStyle(Color.tone(tone)).padding(.top, 6) }
         }
