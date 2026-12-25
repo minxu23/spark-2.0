@@ -247,6 +247,21 @@ class Place {
         open = key
     }
 
+    /** The service is gone, and nothing that belongs to it may stay or be taken back. */
+    fun forgetService() {
+        when (val over = over) {
+            is Over.Words -> over.page
+            is Over.Mark -> over.page
+            is Over.Notes -> over.page
+            is Over.Files -> over.page
+            is Over.File -> over.page
+            else -> null
+        }?.let { if (it.hasEnded) this.over = null }
+        followed.values.removeAll { way -> way.toList().any { it.isAway } }
+        undo = null
+        swiped = null
+    }
+
     fun leave() {
         open = followed.remove(tab)?.takeIf { it.first == open }?.second
     }
@@ -297,6 +312,13 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
     // An article may go to the trash while it is still open on the other tab.
     if (connection != null) {
         val changes by connection.changes.collectAsStateWithLifecycle()
+        // Read again with every change, and before anything of the page is drawn.
+        val guests = remember(connection, changes) { connection.guests }
+        val had = remember(place) { arrayOf(guests) }
+        if (had[0] !== guests) {
+            had[0] = guests
+            Snapshot.withoutReadObservation { place.forgetService() }
+        }
         LaunchedEffect(connection, changes) {
             place.today?.let { if (connection.isGone(it) && place.today == it) place.today = null }
             place.shelf?.let { if (connection.isGone(it) && place.shelf == it) place.shelf = null }

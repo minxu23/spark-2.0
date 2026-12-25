@@ -66,6 +66,7 @@ data class ShelfItem(
     val author: String? = null, /** Unix seconds. */ val published: Long? = null, val link: String? = null,
     val owner: String? = null, /** Other people can read it. */ val shared: Boolean? = null,
     /** The version of what this person keeps about it. */ val personal: Int? = null,
+    /** The revision that brought the present text. Sharing raises only [rev]. */ val textRev: Int? = null,
     /** Set in the lists of this phone, for what only the connected service has. */ val away: Away? = null,
 ) {
     enum class Away {

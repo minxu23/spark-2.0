@@ -4,6 +4,7 @@ import dev.sparkcloud.spark2.core.SyncedService.Article
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -134,6 +135,107 @@ class GuestsTest {
         local.refreshGuests()
         assertNull(local.rows().single().away)
         assertEquals(2, local.versions(ShelfItem.Key(ResourceKind.DOC, id)).size)
+    }
+
+    @Test fun aNameThatAnotherAccountHasThereStandsForTheSameArticle() = runTest {
+        val session = session()
+        val local = session.current.value!!
+        val id = local.collect(Clip("自己的", text = "正文"))
+        service.put(id, Article("自己的", "正文", owner = "friend", shared = true, summary = "正文"))
+        connect(session)
+        assertNull(local.rows().single().away)
+        session.library!!.setArchived(id, true)
+        // What others share stays there, although the person's own copy went to the trash.
+        assertEquals(ShelfItem.Away.SHARED, local.rows().single().away)
+    }
+
+    @Test fun aSiteThatAFeedNamesForEveryArticleSaysNothing() = runTest {
+        service.put("a", Article("另一篇", "正文", link = "https://blog.example/", owner = "friend", shared = true))
+        val session = session()
+        session.current.value!!.collect(Clip("一篇", "https://blog.example/", text = "摘录"))
+        assertEquals(2, connect(session).titles().size)
+    }
+
+    @Test fun textsThatOnlyLookDifferentAreOne() = runTest {
+        val session = session()
+        val local = session.current.value!!
+        val text = "很长的一段文字。".repeat(60)
+        local.collect(Clip("同一个网页", "https://example.com/x", text = text))
+        service.put("a", Article("同一个网页", text, link = "https://example.com/x", updated = NOW + 100, summary = ("原网页：https://example.com/x " + text).take(159) + "…"))
+        connect(session)
+        val row = local.rows().single()
+        assertNull(row.away)
+        assertTrue(local.versions(row.key).isEmpty())
+    }
+
+    @Test fun aShareIsNoOtherText() = runTest {
+        service.put("a", Article("甲", "正文", updated = 5))
+        val session = session()
+        val local = connect(session, syncs = true)
+        session.librarySync.value!!.turn(false)
+        service.articles.getValue("a").run { rev += 1; textRev = 1; updated = NOW + 100; summary = "正文" }
+        local.refreshGuests()
+        assertNull(local.rows().single().away)
+        service.articles.getValue("a").run { rev += 1; textRev = rev }
+        local.refreshGuests()
+        assertEquals(ShelfItem.Away.VERSION, local.rows().single().away)
+    }
+
+    @Test fun everyOtherTextCanBeReached() = runTest {
+        service.put("own", Article("同一个网页", "手机上的", link = "https://example.com/x", updated = NOW + 100, summary = "手机上的"))
+        service.put("given", Article("同一个网页", "朋友的", link = "https://example.com/x", updated = 5, summary = "朋友的", owner = "friend", shared = true))
+        service.put("one", Article("别的网页", "一", link = "https://example.com/y", summary = "一", owner = "friend", shared = true))
+        service.put("two", Article("别的网页", "二", link = "https://example.com/y", summary = "二", owner = "other", shared = true))
+        val session = session()
+        val local = session.current.value!!
+        local.collect(Clip("同一个网页", "https://example.com/x", text = "手机上的"))
+        connect(session)
+        val rows = local.rows()
+        assertEquals(2, rows.size)
+        // The own copy on the service says the same, so nothing leads there.
+        assertNull(rows.one("同一个网页").away)
+        assertEquals(listOf("手机上的版本", "别人分享的版本"), local.versions(rows.one("同一个网页").key).map { it.title })
+        assertEquals(listOf("别人分享的版本", "别人分享的版本 2"), local.versions(rows.one("别的网页").key).map { it.title })
+    }
+
+    @Test fun nothingComesBackAfterTheEnd() = runTest {
+        service.put("given", Article("别人的", "说到望远镜", owner = "friend", shared = true))
+        val session = session()
+        val local = connect(session)
+        val page = local.page(local.rows().one("别人的").key)!!
+        page.open()
+        val list = local.search(ShelfFilter())
+        list.reload("别人")
+        assertEquals(1, list.state.value.items.size)
+        // One search and one choice are under way while the connection ends.
+        val search = backgroundScope.launch(StandardTestDispatcher(testScheduler)) { list.reload("别人") }
+        val pick = backgroundScope.launch(StandardTestDispatcher(testScheduler)) { local.pick(others = true) }
+        testScheduler.runCurrent()
+        session.disconnect()
+        search.join(); pick.join()
+        assertTrue(list.state.value.items.isEmpty())
+        assertTrue(local.picks.value.orEmpty().isEmpty())
+        // The page of an attachment or of the notes may still be on the screen.
+        assertTrue(page.hasEnded && !page.canNote)
+        assertNull(page.state.value.document)
+        assertNull(page.highlight(listOf(0), 0, 1))
+    }
+
+    @Test fun aServiceCannotSendEndlessOrImpossibleRows() = runTest {
+        service.put("late", Article("很晚", "正文", updated = Long.MAX_VALUE))
+        service.put("early", Article("很早", "正文", updated = -5))
+        val session = session()
+        val local = connect(session)
+        assertEquals(listOf(253_402_300_799, 0L), local.rows().map { it.updated })
+        ShelfDays.of(local.rows()) { it.updated }
+    }
+
+    @Test fun countsOfSubscriptionsKnowTheService() = runTest {
+        service.put("a", Article("服务的", "正文", source = "某刊"))
+        val session = session()
+        val local = connect(session)
+        local.set(ReadingFlag.READ, true, local.rows().single().key)
+        assertEquals(LocalLibrary.Tally(1, 0, 100), session.library!!.tallies(local.store.states(), local.guests!!.snapshot())["某刊"])
     }
 
     @Test fun whatWasTakenAwayHereDoesNotComeBack() = runTest {

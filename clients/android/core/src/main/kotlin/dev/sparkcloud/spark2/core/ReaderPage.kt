@@ -242,7 +242,10 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     /** The last paragraph that was recognized, because a long one takes a while. */
     private var sealed: Pair<String, PassageSeal>? = null
     /** Whether the person may mark this text and write about it here. */
-    val canNote get() = connection.isLocal || connection.sync.isPossible
+    val canNote get() = !connection.ended && (connection.isLocal || connection.sync.isPossible)
+    /** Nothing of it may be shown any more. */
+    val hasEnded get() = connection.ended
+    internal fun end() { _state.value = State() }
     /** The paragraph at the top of the screen. */
     internal val place: Int? get() = state.value.let { now -> places[now.section]?.let { now.lines.getOrNull(it) }?.let { now.current[it.block].paragraph } }
     /** Set while notes cannot be read or stored. */
@@ -542,7 +545,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     }
 
     /** It was in front of somebody for [ReadingRecord.STAY], which makes it one that was read, for a report on that. */
-    fun stayed() { if (state.value.document != null) store.change(item.key, shows = false) { it.copy(stayed = connection.session.now()) } }
+    fun stayed() { if (!connection.ended && state.value.document != null) store.change(item.key, shows = false) { it.copy(stayed = connection.session.now()) } }
 
     /** The end of a draft came on the screen. The end of a summary says nothing about the text it sums up. */
     fun reachedEnd() {

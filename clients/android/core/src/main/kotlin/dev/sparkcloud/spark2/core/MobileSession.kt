@@ -51,7 +51,6 @@ class Connection internal constructor(
     var clipper: Clipper? = null
         internal set
 
-    /** Sources that stand as one row. Only the library of this phone has them. */
     /** What a connected service adds to the lists of this phone. */
     var guests: Guests? = null
         private set
@@ -81,22 +80,30 @@ class Connection internal constructor(
     /** Asks the service again for its list. */
     suspend fun refreshGuests() { guests?.refresh() }
 
-    /** One of two texts of the same article. */
+    /** One of several texts of the same article. */
     class Version(val title: String, val key: ShelfItem.Key)
 
-    /** Both texts, when this phone and the service have different ones. */
+    /** All texts, when this phone and the service have different ones. */
     fun versions(key: ShelfItem.Key): List<Version> {
         val guests = guests ?: return emptyList()
         val id = if (key.isAway) guests.others(key).firstOrNull { !it.isAway }?.id else key.id
-        val twin = guests.meld.twins[id]?.takeIf { it.differs } ?: return emptyList()
-        // Whoever reads another one of the service still sees where it lies.
-        val there = twin.rows.firstOrNull { it.key == key } ?: twin.rows[0]
-        return listOf(Version("手机上的版本", ShelfItem.Key(ResourceKind.DOC, id!!)), Version("${guests.name} 上的版本", there.key))
+        val twin = guests.meld.twins[id]
+        val there = if (twin != null) twin.differing.ifEmpty { return emptyList() }.let { all ->
+            // Whoever reads another one of the service still sees where it lies.
+            all + twin.rows.filter { it.key == key && it !in all }
+        } else (listOf(key) + guests.others(key)).filter { it.isAway }.mapNotNull(guests::row).takeIf { it.size > 1 } ?: return emptyList()
+        val used = mutableMapOf<String, Int>()
+        return listOfNotNull(if (twin != null) Version("手机上的版本", ShelfItem.Key(ResourceKind.DOC, id!!)) else null) + there.map { row ->
+            val title = if (row.away == ShelfItem.Away.SHARED) "别人分享的版本" else "${guests.name} 上的版本"
+            val count = used.merge(title, 1, Int::plus)
+            Version(if (count == 1) title else "$title $count", row.key)
+        }
     }
 
     /** The one that knows this article. Null when it was the service and that is gone. */
     private fun host(key: ShelfItem.Key): Connection? = if (key.isAway) guests?.service else this
 
+    /** Sources that stand as one row. Only the library of this phone has them. */
     val folded: FoldedSources? = library?.let { FoldedSources(java.io.File(it.root, "folded.json")) }
 
     /** Whether the service knows the parts of the shelf. */
@@ -172,7 +179,7 @@ class Connection internal constructor(
     private var again = false
 
     /** Many pages may arrive one after the other. The lists follow at once, and then every few seconds. */
-    private fun refreshSoon() {
+    internal fun refreshSoon() {
         again = true
         if (refreshing?.isActive == true) return
         refreshing = session.scope.launch {
@@ -215,6 +222,7 @@ class Connection internal constructor(
     /** With [others] the present ones go back to the rest, still unread. */
     suspend fun pick(others: Boolean = false) {
         val library = library ?: return
+        val guests = guests
         val now = _picks.value.orEmpty()
         val open = now.filter { merged(it.item).read != true }
         if (others) passed += now.map { it.item.key } else if (now.size == 3 && open.isNotEmpty()) return renewPicks()
@@ -229,7 +237,7 @@ class Connection internal constructor(
             if (new.isEmpty()) new = choose()
         }
         // Others were asked for meanwhile, or one of these went to the trash.
-        if (others || _picks.value.orEmpty() == now) _picks.value = new
+        if (others || _picks.value.orEmpty() == now) _picks.value = if (this.guests === guests) new else new.filter { it.item.away == null }
     }
 
     /** The articles of the choice may have other words by now. One that is gone leaves it, and the others stay where they are. */
@@ -700,6 +708,7 @@ class MobileSession(
         if (!keepsQuotes) store.dropQuotes()
         store.flush()
         ended = true
+        pages.values.forEach { it.end() }
         pages.clear()
     }
 

@@ -218,7 +218,7 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
         if (first == null) place.tops.remove(rows) else place.tops[rows] = first
     }
 
-    fun LazyListScope.lines(shown: List<ShelfItem>, isUnderDay: Boolean) = items(shown, { "${it.kind} ${it.id}" }) { item ->
+    fun LazyListScope.lines(shown: List<ShelfItem>, isUnderDay: Boolean) = items(shown, { "row ${it.key}" }) { item ->
         if (folds && folded?.holds(item) == true) FoldedRow(connection, item, place) { place.open(ShelfFilter(source = item.source.orEmpty())) }
         else ItemRow(connection, item, Listed(isUnderDay, state.order, words, state.hits[item.key], hasNote = !today, isCategorized = !today && list.base.category.isNotEmpty()), work, place) {
             if (words != null) session.work { connection.page(item).seek(state.query, state.hits[item.key]) }

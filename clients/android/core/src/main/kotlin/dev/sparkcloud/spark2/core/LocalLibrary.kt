@@ -369,11 +369,15 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         some.size == 20
     }
 
-    internal suspend fun unread(sources: Set<String>, states: Map<String, State>): List<String> =
-        work { present().filter { it.source in sources && states[it.id]?.read != true }.map { it.id } }
+    /** Those of this phone. What was read on the service counts as read. */
+    internal suspend fun unread(sources: Set<String>, own: Map<String, State>, guests: Guests.Snapshot?): List<String> = work {
+        val states = lists(own, guests).second
+        present().filter { it.source in sources && states[it.id]?.read != true }.map { it.id }
+    }
 
-    internal suspend fun tallies(states: Map<String, State>): Map<String, Tally> = work {
-        present().groupBy { it.source }.mapValues { (_, all) -> Tally(all.size, all.count { states[it.id]?.read != true }, all.first().updated) }
+    internal suspend fun tallies(own: Map<String, State>, guests: Guests.Snapshot?): Map<String, Tally> = work {
+        val (lists, states) = lists(own, guests)
+        lists.present().groupBy { it.source }.mapValues { (_, all) -> Tally(all.size, all.count { states[it.id]?.read != true }, all.first().updated) }
     }
 
     /** Whether a publisher wrote it, and not the person. */
@@ -752,7 +756,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     internal suspend fun meld(rows: Collection<ShelfItem>, links: Map<String, LibrarySync.Link>, member: String): Guests.Meld = work {
         // The same page, and for an episode also the same title, because a show may have one page for all of them.
         fun address(link: String?, category: String?, title: String): String? = link?.takeIf { it.isNotEmpty() }?.let { own ->
-            if (category in listOf("播客", "会议") && WebAddress.video(own) == null) WebAddress.identity(own) + "\n" + title else WebAddress.identity(own)
+            val identity = WebAddress.identity(own)
+            // Some feeds name only their site, whatever the article.
+            if (WebAddress.video(own) == null && (category in listOf("播客", "会议") || WebAddress.isSite(own))) identity + "\n" + title else identity
         }
         val here = entries.values.filter { !it.archived }
         // An address that several articles have says nothing about any of them.
@@ -765,7 +771,12 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val guests = linkedMapOf<String, Pair<ShelfItem, MutableList<ShelfItem>>>()
         val leading = mutableMapOf<String, String>()
         for (row in rows.sortedWith(compareBy<ShelfItem> { it.owner != member }.thenByDescending { it.updated }.thenBy { it.id })) {
-            val id = if (row.kind == ResourceKind.DOC && row.owner == member) known[row.id] ?: row.id.takeIf { it in entries } else null
+            val id = when {
+                row.kind != ResourceKind.DOC -> null
+                row.owner == member -> known[row.id] ?: row.id.takeIf { it in entries }
+                // Another account of this person may have brought it there.
+                else -> row.id.takeIf { entries[it]?.archived == false }
+            }
             if (id != null) {
                 val entry = entries[id]
                 if (entry != null && !entry.archived) twins.getOrPut(id) { mutableListOf() } += row
@@ -788,18 +799,20 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             val entry = entries.getValue(id)
             val latest = all.sortedByDescending { it.updated }
             val link = links[id]?.takeIf { one -> all.any { it.id == one.remote } }
-            val differs = latest.any { row ->
-                val isSame = row.title == entry.title && row.summary.orEmpty() == entry.summary
-                if (link != null && row.id == link.remote && row.owner == member) !link.settles && (row.rev > link.rev || entry.rev > link.own) && !isSame else !isSame
+            val differing = latest.filter { row ->
+                val isSame = row.title == entry.title && Guests.agree(row.summary.orEmpty(), entry.summary)
+                if (link == null || row.id != link.remote || row.owner != member) !isSame
+                // An older service does not say which revision brought the text.
+                else !link.settles && (entry.rev > link.own || row.rev > link.rev && (!isSame || (row.textRev ?: 0) > link.rev))
             }
-            Guests.Twin(latest, differs, differs && latest[0].updated > entry.updated)
+            Guests.Twin(latest, differing, differing.firstOrNull { it.updated > entry.updated })
         }, guests.mapValues { (_, one) -> Guests.Alone(one.first, one.second) })
     }
 
     /** The articles of this phone together with those that only a service has. */
     private inner class Joined(val meld: Guests.Meld) {
         /** What the service has, for the rows that show that. */
-        val rows: Map<String, ShelfItem> = meld.guests.mapValues { it.value.row } + meld.twins.filter { it.value.isLater }.mapValues { it.value.rows[0].copy(away = ShelfItem.Away.VERSION) }
+        val rows: Map<String, ShelfItem> = meld.guests.mapValues { it.value.row } + meld.twins.mapNotNull { (id, twin) -> twin.later?.let { id to it.copy(away = ShelfItem.Away.VERSION) } }
         val all: Map<String, Entry> = entries.values.filter { !it.archived }.associate { own -> own.id to (rows[own.id]?.let { own.copy(title = it.title, updated = it.updated) } ?: own) } +
             meld.guests.mapValues { (name, one) -> one.row.run { Entry(id = name, title = title, rev = rev, created = updated, updated = updated, category = category.orEmpty(), source = source.orEmpty(),
                                                                          summary = summary.orEmpty(), link = link, author = author, published = published) } }

@@ -18,7 +18,7 @@ class Guests internal constructor(internal val service: Connection, private val 
     data class State(val loading: Boolean = false, /** Unix seconds of the last whole list. */ val last: Long? = null, val problem: String? = null)
 
     /** What the service has of an article that is on this phone. The latest comes first. */
-    internal class Twin(val rows: List<ShelfItem>, /** Both texts stay, and the person can choose. */ val differs: Boolean, /** The one of the service was changed last. */ val isLater: Boolean)
+    internal class Twin(val rows: List<ShelfItem>, /** Those with another text. All stay, and the person can choose. */ val differing: List<ShelfItem>, /** One of them that was changed after the one of this phone. */ val later: ShelfItem?)
     /** An article that is not on this phone, and the same one of other people. */
     internal class Alone(val row: ShelfItem, val others: List<ShelfItem>)
 
@@ -44,6 +44,8 @@ class Guests internal constructor(internal val service: Connection, private val 
     private var loading: Job? = null
     private var following: Job? = null
     private var isGone = false
+    /** What went away while the list was being read. */
+    private val withdrawn = mutableSetOf<ShelfItem.Key>()
 
     /** Short, as it stands beside other words. */
     val name get() = if (service.service == ServiceMode.CLOUD) "Cloud" else "Team"
@@ -71,22 +73,34 @@ class Guests internal constructor(internal val service: Connection, private val 
 
     private suspend fun load() {
         _state.update { it.copy(loading = true) }
+        withdrawn.clear()
         val asked = session.now()
         val found = LinkedHashMap<ShelfItem.Key, ShelfItem>()
         val cursors = mutableSetOf<String>()
         var after = ""
+        suspend fun read(): String? {
+            val part = service.client.shelf(after = after)
+            if (isGone) return null
+            service.remember(part.items, asked)
+            for (item in part.items) shown(item)?.takeIf { it.key !in withdrawn }?.let { found[it.key] = it }
+            return part.next
+        }
         try {
             for (page in 1..PAGES) {
-                val part = service.client.shelf(after = after)
+                val next = read()
                 if (isGone) return
-                service.remember(part.items, asked)
-                for (item in part.items) shown(item)?.let { found[it.key] = it }
                 // The newest are there at once. What is missing now is only known when all have come.
-                if (page == 1 && part.next != null) { rows = rows + found; local.refreshLists() }
-                after = part.next?.takeIf(cursors::add) ?: break
+                if (page == 1 && next != null) { rows = rows + found; local.refreshLists() }
+                if (isGone) return
+                after = next?.takeIf { found.size < MOST && cursors.add(it) } ?: break
+            }
+            if (cursors.isNotEmpty()) {
+                // What changed meanwhile went to the front, past the place that was being read.
+                after = ""
+                read()
                 if (isGone) return
             }
-            rows = found
+            rows = found - withdrawn
             _state.value = State(last = session.now())
             local.refreshLists()
         } catch (problem: ReadingProblem) {
@@ -100,7 +114,8 @@ class Guests internal constructor(internal val service: Connection, private val 
     private fun shown(item: ShelfItem): ShelfItem? {
         if (item.id.isEmpty() || item.id.any { it.isWhitespace() }) return null
         val isMine = item.owner == service.info.member
-        return item.copy(away = if (!isMine) ShelfItem.Away.SHARED else if (item.category == "报告") ShelfItem.Away.REPORT else ShelfItem.Away.OWN)
+        // Nothing real is that late, and the days of the lists cannot be counted with it.
+        return item.copy(updated = item.updated.coerceIn(0, LAST), published = item.published?.takeIf { it in 0..LAST }, away = if (!isMine) ShelfItem.Away.SHARED else if (item.category == "报告") ShelfItem.Away.REPORT else ShelfItem.Away.OWN)
     }
 
     /** Finds out again which articles are the same, after one came, went or changed. */
@@ -118,17 +133,27 @@ class Guests internal constructor(internal val service: Connection, private val 
     /** The service does not let the person read it any more. */
     internal fun forget(key: ShelfItem.Key) {
         val away = key.copy(isAway = true)
+        withdrawn += away
         if (away !in rows) return
         rows = rows - away
         local.withdraw(away)
-        session.scope.launch { local.refreshLists() }
+        local.refreshSoon()
     }
 
+    /** Another list of the service, with whether it goes on. */
+    internal class Found(val names: Set<String>, val isCut: Boolean)
+
     /** The names of what the service finds in its texts. */
-    internal suspend fun search(query: String): Set<String> {
+    internal suspend fun search(query: String): Found {
         val asked = session.now()
-        val items = service.client.shelf(query).items
-        if (isGone) return emptySet()
+        val items = mutableListOf<ShelfItem>()
+        var after: String? = ""
+        for (page in 1..SEARCHED) {
+            val part = service.client.shelf(query, after = after ?: break)
+            if (isGone) return Found(emptySet(), false)
+            items += part.items
+            after = part.next?.takeIf { it != after }
+        }
         service.remember(items, asked)
         val found = items.mapNotNull(::shown)
         val new = found.filter { it.key !in rows }
@@ -136,7 +161,7 @@ class Guests internal constructor(internal val service: Connection, private val 
             rows = rows + new.associateBy { it.key }
             join()
         }
-        return found.mapTo(HashSet()) { name(it.key) }
+        return Found(found.mapTo(HashSet()) { name(it.key) }, after != null)
     }
 
     private var stated: Triple<Int, Map<ShelfItem.Key, ShelfItem>, Map<String, LocalLibrary.State>>? = null
@@ -160,7 +185,21 @@ class Guests internal constructor(internal val service: Connection, private val 
         private const val FRESH = 60
         /** A list that never ends must not go on for ever. */
         private const val PAGES = 200
+        /** More than anybody has. The memory of the phone must not be filled. */
+        private const val MOST = 20_000
+        /** Pages of a search. */
+        private const val SEARCHED = 5
+        /** The end of the year 9999. */
+        private const val LAST = 253_402_300_799
         private const val PREFIX = "away/"
+
+        private val ORIGIN = Regex("""原网页：\S*|[\s…]+""")
+
+        /** Whether two beginnings may be of the same text. This phone and the service shorten them in their own ways. */
+        fun agree(one: String, other: String): Boolean {
+            val (short, long) = listOf(one, other).map { it.replace(ORIGIN, "") }.sortedBy { it.length }
+            return short.isEmpty() == long.isEmpty() && long.startsWith(short)
+        }
 
         /** No article of this phone has a stroke in its name. */
         fun name(key: ShelfItem.Key) = PREFIX + key.name

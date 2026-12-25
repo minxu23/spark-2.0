@@ -169,6 +169,17 @@ def _excerpt(text, limit=EXCERPT):
     return words if len(words) <= limit else words[:limit - 1].rstrip() + "…"
 
 
+# The same words as in the clients. Whoever sees the row may read the text, and so the address in it.
+_LINK = re.compile(r"""(?:- )?(?:原网页|原文链接|链接|url|source_url|link)[:：]\s*["'<]?(https?://[^\s"'<>]+)""", re.I)
+
+
+def _link(text):
+    """The page that an article names as its origin. Only its beginning speaks of that."""
+    lines = [line for line in reading.normalized(text).split("\n") if line][:20]
+    found = next(filter(None, map(_LINK.match, lines)), None)
+    return found[1] if found and len(found[1]) <= 2048 else ""
+
+
 def _finish(db, args, rows):
     """Texts are read only for the rows that are sent."""
     items = []
@@ -177,10 +188,14 @@ def _finish(db, args, rows):
         for name in ("shared", "read", "starred", "later"):
             item[name] = bool(item[name])
         if item["kind"] == "doc":
-            text = db.execute("SELECT substr(body,1,6000) FROM docs WHERE id=?", (item["id"],)).fetchone()[0]
+            text, since = db.execute("""SELECT substr(body,1,6000),COALESCE((SELECT since FROM doc_texts WHERE doc=docs.id),rev)
+                                        FROM docs WHERE id=?""", (item["id"],)).fetchone()
+            item.update(link=_link(text), textRev=since)
         else:
-            text = db.execute("""SELECT substr(CASE WHEN has_text(summary) THEN summary ELSE transcript END,1,6000)
-                                 FROM jobs WHERE id=?""", (item["id"],)).fetchone()[0]
+            text, video = db.execute("""SELECT substr(CASE WHEN has_text(summary) THEN summary ELSE transcript END,1,6000),
+                                        CASE WHEN json_valid(payload) THEN json_extract(payload,'$.video') END
+                                        FROM jobs WHERE id=?""", (item["id"],)).fetchone()
+            item["link"] = f"https://www.youtube.com/watch?v={video}" if re.fullmatch(r"[A-Za-z0-9_-]{11}", str(video or "")) else ""
         item["summary"] = _excerpt(text)
         item["notes"] = db.execute(f"SELECT {_NOTES} FROM (SELECT :row_kind kind,:row_id id) x",
                                    dict(me=args["me"], row_kind=item["kind"], row_id=item["id"])).fetchone()[0]

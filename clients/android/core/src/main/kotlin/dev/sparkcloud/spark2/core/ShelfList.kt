@@ -95,6 +95,7 @@ class ShelfList internal constructor(
         val stamp = connection.store.stamp.value
         val change = connection.changes.value
         val asked = connection.session.now()
+        val guests = connection.guests
         try {
             val page = connection.client.shelf(query, 0, after, before.filter, order)
             var rows = page.items
@@ -107,6 +108,8 @@ class ShelfList internal constructor(
                 next = more.next?.takeIf { it != next }
             }
             if (round != this.round || connection.ended) return
+            // The connection may have ended since. Nothing of it may come back.
+            if (connection.guests !== guests) rows = rows.filter { it.away == null }
             connection.remember(rows, asked)
             if (after.isEmpty()) {
                 cursors.clear()
@@ -143,11 +146,11 @@ class ShelfList internal constructor(
             return
         }
         if (round != this.round) return
-        val page = if (found.isEmpty() || connection.guests !== guests) null else connection.client.shelf(query, 0, "", filter, order, found)
+        val page = if (found.names.isEmpty() || connection.guests !== guests) null else connection.client.shelf(query, 0, "", filter, order, found.names)
         if (round != this.round) return
         _state.update { old ->
             if (page == null || connection.guests !== guests) old.copy(loading = false)
-            else old.copy(loading = false, items = page.items.distinctBy { it.key }, hits = page.hits.associateBy { Guests.key(it.id) }, isCut = page.isCut)
+            else old.copy(loading = false, items = page.items.distinctBy { it.key }, hits = page.hits.associateBy { Guests.key(it.id) }, isCut = page.isCut || found.isCut)
         }
     }
 

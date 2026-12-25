@@ -64,6 +64,24 @@ class LibraryCases:
             session(op, **data)
         self.assertEqual((caught.exception.code, caught.exception.reason), (code, reason))
 
+    def test_rows_name_their_origin_and_the_revision_of_their_text(self):
+        self.put("web", body="# 标题\n\n> 引言\n\n原网页：https://example.invalid/page?a=1\n\n正文")
+        self.put("late", body="行\n\n" * 20 + "链接：https://example.invalid/late")
+        self.put("odd", body="原网页：https://example.invalid/" + "x" * 3000)
+        self.job("episode", self.me)
+        self.job("broken", self.me, video="not a video")
+        rows = {row["id"]: row for row in self.device("shelf")["items"]}
+        self.assertEqual({key: row["link"] for key, row in rows.items()}, dict(
+            web="https://example.invalid/page?a=1", late="", odd="", episode="https://www.youtube.com/watch?v=abcdefghijk", broken=""))
+        self.assertNotIn("textRev", rows["episode"])
+        # Sharing gives a new revision, and the text stays the one that it was.
+        self.member("share", id="web", rev=1, scope="member", members=[self.owner("capabilities")["member"]])
+        row = next(row for row in self.device("shelf")["items"] if row["id"] == "web")
+        self.assertEqual((row["rev"], row["textRev"]), (2, 1))
+        self.put("web", body="改过", base=2)
+        row = next(row for row in self.device("shelf")["items"] if row["id"] == "web")
+        self.assertEqual((row["rev"], row["textRev"], row["link"]), (3, 3, ""))
+
     def test_rows_carry_labels_excerpt_and_personal_state(self):
         self.put("a", category="论文", source="arXiv")
         self.patch("a", starred=True, read=True)
@@ -72,7 +90,8 @@ class LibraryCases:
         rows = {item["id"]: item for item in self.device("shelf")["items"]}
         self.assertEqual({k: v for k, v in rows["a"].items() if k not in ("updated", "rev")}, dict(
             kind="doc", id="a", title="a", owner=self.me, shared=False, category="论文", source="arXiv",
-            summary="第一段重点，见原文。 第二段。", read=True, starred=True, later=False, notes=2, personal=1))
+            summary="第一段重点，见原文。 第二段。", read=True, starred=True, later=False, notes=2, personal=1,
+            link="https://example.invalid/a", textRev=1))
         self.assertEqual((rows["episode"]["category"], rows["episode"]["summary"]), ("播客", "节目小结。"))
 
     def test_old_client_edit_keeps_labels_and_empty_text_clears_them(self):
