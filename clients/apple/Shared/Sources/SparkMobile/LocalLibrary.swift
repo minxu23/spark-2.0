@@ -232,6 +232,48 @@ public actor LocalLibrary {
         changed?()
     }
 
+    /// What a cable brought about articles from the Mac. An article that was changed here takes it too, because it says nothing about the text.
+    func takePlaces() async throws {
+        let list = root.appending(path: PhoneCopy.Place.file)
+        guard let data = try? Data(contentsOf: list), let places = try? JSONDecoder().decode([String: PhoneCopy.Place].self, from: data) else { return }
+        try load()
+        let ids = Array(places.keys)
+        for start in stride(from: 0, to: ids.count, by: 50) {
+            var placed = [String: Entry]()
+            for id in ids[start..<min(start + 50, ids.count)] {
+                guard let place = places[id], var entry = entries[id], entry.origin == PhoneCopy.origin,
+                      (entry.source, entry.track, entry.number, entry.role) != (place.source, place.track, place.number, place.role) else { continue }
+                (entry.source, entry.track, entry.number, entry.role) = (place.source, place.track, place.number, place.role)
+                do { try JSONEncoder().encode(entry).write(to: folder(id).appending(path: "entry.json"), options: Self.options) } catch { throw Problem.disk }
+                placed[id] = entry
+            }
+            if !placed.isEmpty { entries.merge(placed) { $1 } }
+            await Task.yield()
+        }
+        changed?()
+        // Only now, so that what was cut short begins again.
+        try? FileManager.default.removeItem(at: list)
+    }
+
+    /// Articles that came from the Mac before `excerpt` knew the facts of Spark 1.0 show these in the lists. Everything else of them stays.
+    func mendSummaries() async throws {
+        try load()
+        let ids = entries.values.filter { $0.origin == PhoneCopy.origin && $0.summary.starts(with: /时长：约|视频链接：|<!-- spark-|本目录由 summit2md|由 summit2md/) }.map(\.id)
+        for start in stride(from: 0, to: ids.count, by: 50) {
+            var mended = [String: Entry]()
+            for id in ids[start..<min(start + 50, ids.count)] {
+                guard var entry = entries[id], let words = (try? text(entry)).map(Self.excerpt), !words.isEmpty, words != entry.summary else { continue }
+                entry.summary = words
+                do { try JSONEncoder().encode(entry).write(to: folder(id).appending(path: "entry.json"), options: Self.options) } catch { throw Problem.disk }
+                mended[id] = entry
+            }
+            if !mended.isEmpty { entries.merge(mended) { $1 } }
+            // A page or a list may be asked for meanwhile.
+            await Task.yield()
+        }
+        if !ids.isEmpty { changed?() }
+    }
+
     func create(_ entry: Entry, body: String, files: [Data]) throws {
         guard !FileManager.default.fileExists(atPath: folder(entry.id).path) else { throw Problem.disk }
         let making = documents.appending(path: ".new-" + UUID().uuidString)
@@ -270,9 +312,19 @@ public actor LocalLibrary {
     static func excerpt(_ body: String) -> String {
         var lines = body.split(whereSeparator: \.isNewline).prefix(200)
         if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") { lines = lines[(end + 1)...] }
+        // Talks and episodes of Spark 1.0 begin with a list of facts. Behind it stands one line that says it all, or the talk itself.
+        if lines.contains(where: { $0.hasPrefix("- 时长：约") }), let start = lines.firstIndex(where: { $0.hasPrefix("## ") }) {
+            let isGist = lines[start] == "## 议题小结"
+            lines = lines[(start + 1)...]
+            if isGist, let line = lines.first, line.hasPrefix("**") { lines = lines.prefix(1) }
+        }
+        // The page of a whole meeting begins with how it was made.
+        if lines.contains(where: { $0.contains("summit2md") }), let start = lines.firstIndex(of: "### 大会概览") ?? lines.firstIndex(of: "### 主题综述") ?? lines.firstIndex(where: { $0.hasPrefix("## ") }) {
+            lines = lines[(start + 1)...]
+        }
         var words = ""
         for line in lines where words.count < 160 {
-            guard !line.hasPrefix("#"), !line.hasPrefix("!["), !ArticleFacts.isFact(String(line)), !line.hasPrefix("```"), line != placeholder, line != unread else { continue }
+            guard !line.hasPrefix("#"), !line.hasPrefix("!["), !line.hasPrefix("<!--"), !ArticleFacts.isFact(String(line)), !line.hasPrefix("```"), line != placeholder, line != unread else { continue }
             let plain = ArticleText.plain(line.short(600)).trimmingCharacters(in: CharacterSet(charactersIn: ">-*| ").union(.whitespaces))
             if !plain.isEmpty { words += (words.isEmpty ? "" : " ") + plain }
         }

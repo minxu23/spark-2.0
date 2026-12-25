@@ -7,7 +7,7 @@ import SparkCore
     /// Stand around marked words until their place in the text is known. Private characters that no text of the library has.
     public nonisolated static let opens: Character = "\u{F5A0}", closes: Character = "\u{F5A1}"
     /// Articles with this origin never go on to a service.
-    static let origin = "mac"
+    nonisolated static let origin = "mac"
 
     public struct Article: Sendable {
         public struct File: Sendable {
@@ -65,6 +65,18 @@ import SparkCore
     public func has(_ key: String) async throws -> Bool { try await library.entry(Self.name(key)) != nil }
     /// Counts one that is there already and stays.
     public mutating func pass() { tally.known += 1 }
+
+    /// Where an article stands in its meeting or its show, said by the library it came from. A list of these lies beside the articles
+    /// after a cable brought it, and the library takes it in when it opens. So nothing else on the phone is written from outside.
+    public struct Place: Codable, Sendable, Equatable {
+        /// `places.json` in the folder of the library.
+        public static let file = "places.json"
+        public var source: String
+        public var track: String?, number: Int?, role: String?
+        public init(source: String, track: String? = nil, number: Int? = nil, role: MeetingRole? = nil) {
+            (self.source, self.track, self.number, self.role) = (source, track, number, role?.rawValue)
+        }
+    }
 
     /// Nil for one that is there already and was changed or thrown away there since.
     @discardableResult public mutating func add(_ article: Article, repairs: Bool = false) async throws -> Written? {

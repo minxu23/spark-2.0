@@ -21,6 +21,19 @@ import SparkMobile
     private nonisolated static let web: Subscriptions.Load = { .init(picture(), $0.url!) }
     private nonisolated static let offline: Subscriptions.Load = { _ in throw URLError(.notConnectedToInternet) }
 
+    @Test func foldersOfSparkOneSayWhereATalkBelongs() {
+        func place(_ path: String, _ isOverview: Bool = false) -> PhoneCopy.Place? { PhoneExport.place(path, isOverview: isOverview) }
+        #expect(place("会议/甲/冷却/speech/012_Talk.md") == .init(source: "甲", track: "冷却", number: 12))
+        #expect(place("Spark/会议/甲/speech/003_Talk.md") == .init(source: "甲", number: 3))
+        #expect(place("会议/甲/甲.md", true) == .init(source: "甲", role: .overview) && place("会议/甲/甲.md") == .init(source: "甲", role: .index))
+        #expect(place("会议/甲/前四个的小结.md", true) == .init(source: "甲", role: .theme) && place("会议/甲/topics/题.md") == .init(source: "甲", role: .theme))
+        #expect(place("会议/甲/冷却/冷却.md") == .init(source: "甲", track: "冷却", role: .index))
+        #expect(place("会议/甲/旧版产物/甲.md", true) == .init(source: "甲", role: .index) && place("会议/甲/旧版产物/topics/题.md") == .init(source: "甲", role: .theme))
+        #expect(place("会议/甲/旧版产物/根目录遗留/speech/001_Talk.md") == .init(source: "甲", number: 1))
+        #expect(place("播客/乙/speech/20261003_一期.md") == .init(source: "乙") && place("播客/乙/乙.md") == .init(source: "乙", role: .index))
+        #expect(place("剪藏/甲.md") == nil)
+    }
+
     @Test func aLibraryOfSparkOneComesToThePhoneWholeAndOnce() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         try put("剪藏/甲.md", """
