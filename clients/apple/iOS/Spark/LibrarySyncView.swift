@@ -14,7 +14,7 @@ struct LibrarySyncQuestion: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 24) {
                     Button("开始同步") { sync.turn(true) }.fontWeight(.medium)
-                    Button("分开存放") { sync.turn(false) }
+                    Button("暂不同步") { sync.turn(false) }
                 }
                 .buttonStyle(RoomyButton())
             }

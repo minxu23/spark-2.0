@@ -540,9 +540,11 @@ struct ShelfListing: View {
                 .lettered(.status)
             } else {
                 HStack {
-                    PlaceMenu(connection: connection)
-                    Spacer()
-                    if list.onlyToday || !list.query.isEmpty { Text(headline) }
+                    if connection.isLocal { Text(headline) } else {
+                        PlaceMenu(connection: connection)
+                        Spacer()
+                        if list.onlyToday || !list.query.isEmpty { Text(headline) }
+                    }
                 }
                 .font(.meta)
             }
@@ -586,7 +588,8 @@ struct PlaceMenu: View {
     let connection: Connection
     @Environment(MobileSession.self) private var session
 
-    static func isChoice(_ connection: Connection, _ session: MobileSession) -> Bool { session.hasLibrary && (!connection.isLocal || session.connection != nil) }
+    /// The library of this phone also lists what the service has, so only the service alone needs a name. 「我的」 leads there and back.
+    static func isChoice(_ connection: Connection, _ session: MobileSession) -> Bool { session.hasLibrary && !connection.isLocal }
 
     var body: some View {
         if Self.isChoice(connection, session) {

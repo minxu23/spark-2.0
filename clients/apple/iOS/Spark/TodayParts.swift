@@ -40,7 +40,7 @@ struct TodayStatus: View {
         let guests = connection.guests, name = guests?.name ?? "服务", feeds = session.subscriptions, episodes = session.episodes
         let last = guests?.last ?? feeds?.lastChecked, since = last.map { "，更新于 " + Self.time($0) } ?? ""
         if session.isOffline { return Line(text: "离线" + since, tone: .warm) }
-        let there = guests?.service.tasks.value?.count { ["queued", "running"].contains($0.state) } ?? 0
+        let there = guests?.problem != nil ? 0 : guests?.service.tasks.value?.count { ["queued", "running"].contains($0.state) } ?? 0
         let here = episodes?.isWorking == true ? max(1, episodes?.open.count ?? 0) : 0
         if here > 0 { return Line(text: "正在整理 \(here + there) 期节目", tone: .accent, symbol: "sparkles", hint: "打开整理任务") { open(.jobs) } }
         if there > 0 { return Line(text: "正在整理 \(there) 期节目", tone: .accent, symbol: "cloud", hint: "打开任务中心") { open(.tasks) } }
