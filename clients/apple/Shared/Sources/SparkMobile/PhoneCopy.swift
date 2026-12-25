@@ -7,7 +7,7 @@ import SparkCore
     /// Stand around marked words until their place in the text is known. Private characters that no text of the library has.
     public nonisolated static let opens: Character = "\u{F5A0}", closes: Character = "\u{F5A1}"
     /// Articles with this origin never go on to a service.
-    static let origin = "mac"
+    nonisolated static let origin = "mac"
 
     public struct Article: Sendable {
         public struct File: Sendable {
