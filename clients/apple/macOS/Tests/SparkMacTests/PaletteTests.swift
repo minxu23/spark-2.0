@@ -68,14 +68,6 @@ import AppKit
         #expect(try contents().isEmpty)
     }
 
-    @Test func briefRows() {
-        var article = Article.samples[0]
-        article.sections = ["## 用电", "**原文要点：** 需等待并网。", "## 设备", "- 来源：[资料](a.md)"]
-        let rows = article.todayLines(headings: ["用电", "设备"])
-        #expect(rows.map(\.text) == ["需等待并网。", ""])
-        #expect(article.todayLines(headings: []).first?.topic == article.title)
-    }
-
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_PALETTE_DIR"] != nil))
     func snapshots() async throws {
         _ = NSApplication.shared
@@ -89,7 +81,7 @@ import AppKit
             try await ShelfTests().capture(WorkspaceView(workspace: ws).environment(prefs),
                 CGSize(width: 1260, height: 820), dir, palette.title)
         }
-        ws.todayCategory = "播客"
+        ws.go(.library); ws.libraryScope = "播客"
         try await ShelfTests().capture(WorkspaceView(workspace: ws).environment(prefs),
             CGSize(width: 920, height: 760), dir, "窄窗口")
         try await ShelfTests().capture(ProfileAppearancePanel(canPreview: true, preview: {}).environment(prefs),

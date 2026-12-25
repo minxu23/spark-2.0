@@ -25,6 +25,10 @@ struct Destination: Equatable {
     var inspector: Inspector?
     /// Research project shown in the library.
     var project: String?
+    /// One judgement of that project.
+    var thesis: String?
+    /// Part of the review pages.
+    var review: ReviewPlace?
 }
 
 enum ServiceConnectionStatus: Equatable {
@@ -155,12 +159,18 @@ final class Workspace {
         isLocal && libraryScope.hasPrefix("folder:") ? String(libraryScope.dropFirst(7)) : nil
     }
     var search = ""
+    /// Narrows the list of sources.
+    var sourceQuery = ""
+    var profileTab = ProfileTab.library
     var shelfQuery = ""
     var shelfServiceLocation: ShelfServiceLocation = .local
     var shelfSearchRequest = 0
     var place = "全部"
     var ownership = "全部"
-    var todayCategory = "全部"
+    /// The choice under 「推荐」, and those that were passed over since the window opened.
+    var pickedIDs: [String] = []
+    @ObservationIgnored var passedPicks = Set<String>()
+    var hasMorePicks = false
     var todayPosition: String?
     var later: Set<String> = ["grid", "training"]
     var briefRead = false
@@ -179,7 +189,7 @@ final class Workspace {
     var jobs: LibraryJobs?
     /// The vault of 1.0 beside the open library, shared by its page and the privacy settings.
     private(set) var vault: VaultSession?
-    var toolTab = "收录"
+    var toolTab = "网页链接"
     var showTools = false
     func tools(_ tab:String) { toolTab = tab; showTools = true }
     /// The local article whose sharing page is open. Opening the page sends nothing.
@@ -362,7 +372,8 @@ final class Workspace {
             switch libraryScope {
             case "全部": return true
             case "会议": return item.kind == "会议" && (meetingName == nil || Meeting.name(item) == meetingName) && catalog.accepts(item,workspace:self)
-            case "播客","信息","论文": return item.kind == libraryScope && catalog.accepts(item,workspace:self)
+            case _ where category: return item.kind == libraryScope && !isFolded(item) && catalog.accepts(item,workspace:self)
+            case "与我共享": return item.ownership == "与我共享"
             case "星标": return stars.contains(item.id)
             case "稍后再读": return later.contains(item.id)
             case "我的笔记": return item.hasNotes || item.id == evidence.id || item.kind == "随手记"
@@ -373,6 +384,10 @@ final class Workspace {
         }
         switch shelfOrder {
         case "按标题": return results.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case "未读在前":
+            let dated = isLocal ? results.sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) } : results
+            let unread = Set(dated.lazy.filter { !self.isRead($0) }.map(\.id))
+            return dated.filter { unread.contains($0.id) } + dated.filter { !unread.contains($0.id) }
         case "最早在前": return results.sorted { ($0.modified ?? .distantPast) < ($1.modified ?? .distantPast) }
         default: return isLocal ? results.sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) } : results
         }
@@ -384,11 +399,6 @@ final class Workspace {
     func toggleMaterial(_ article: Article) {
         if !selection.insert(article.id).inserted { selection.remove(article.id) }
     }
-    var updates: [Article] {
-        articles.filter { jobs?.organization.entries[$0.id]?.folded != true && (isLocal || !["简报", "报告", "随手记"].contains($0.kind)) &&
-            (todayCategory == "全部" || $0.kind == todayCategory) }
-    }
-
     var readPositions: [String: Int] = [:]
     private(set) var progress = ["grid": 63]
     private(set) var resumeArticle = Article.samples[1]
@@ -407,7 +417,7 @@ final class Workspace {
     var continuing: Bool { route.space == .review && history.first?.space == .today }
     func resumeDiscussion() {
         history.append(route)
-        route = Destination(space: .review)
+        route = Destination(space: .review, review: .ask)
         if questionDraft.isEmpty { questionDraft = previousQuestion }
     }
     var discussionDraft: String {
@@ -433,11 +443,15 @@ final class Workspace {
 
     var articles: [Article] {
         if let local {
-            guard let entries=jobs?.organization.entries,!entries.isEmpty else {return local.articles}
+            guard let state=jobs?.organization,!state.entries.isEmpty || state.merged?.isEmpty == false else {return local.articles}
+            let merged=state.merged ?? [:]
             return local.articles.map { item in
-                guard let entry=entries[item.id],!entry.tags.isEmpty else {return item}
+                let added=state.entries[item.id]?.tags ?? []
+                guard !added.isEmpty || !merged.isEmpty && item.tags.contains(where:{merged[$0] != nil}) else {return item}
                 var a=item
-                a.tags=orderedUnique(item.tags+entry.tags)
+                let tags=item.tags+added
+                a.tags=orderedUnique(tags.map{merged[$0] ?? $0})
+                if !merged.isEmpty {a.tagAliases=orderedUnique(item.tagAliases+tags.filter{merged[$0] != nil})}
                 return a
             }
         }
@@ -451,6 +465,7 @@ final class Workspace {
         history = []
         focus = false
         location = nil
+        search = ""
     }
 
     func open(_ article: Article, paragraph: Int? = nil) {
@@ -465,16 +480,52 @@ final class Workspace {
     }
 
     /// From the sidebar a project starts a new trail. From anywhere else it can be left with Back.
-    func open(project id: String, fresh: Bool = false) {
-        if fresh { history = [] } else if route.project != id {
+    func open(project id: String, thesis: String? = nil, fresh: Bool = false) {
+        if fresh { history = [] } else if route.project != id || route.thesis != thesis {
             var previous = route
             previous.paragraph = location
             history.append(previous)
         }
-        route = Destination(space: .library, project: id)
+        route = Destination(space: .library, project: id, thesis: thesis)
         if research.notice?.project == id, research.notice?.text.hasPrefix("已加入") == true { research.notice = nil }
         location = nil
         focus = false
+        search = ""
+    }
+
+    /// The articles of one source. Back leads to the page it was opened from.
+    func open(source name: String) {
+        var previous = route
+        previous.paragraph = location
+        history.append(previous)
+        resetFilters()
+        libraryScope = "folder:" + name
+        route = Destination(space: .library)
+        location = nil
+        focus = false
+        search = ""
+    }
+
+    var reviewPlace: ReviewPlace { route.review ?? .page(.overview) }
+    var reviewPositions: [ReviewPlace: String] = [:]
+    var sampleReview: [Bool: SampleReviewAnswer] = [:]
+
+    /// The pages in a row under 「复盘」 take each other's place. Any other one can be left with Back.
+    func show(_ place: ReviewPlace, fresh: Bool = false) {
+        if fresh { go(.review) }
+        let isOpen = route.space == .review && route.articleID == nil
+        guard !isOpen || reviewPlace != place else { return }
+        if !fresh {
+            if isOpen, case .page = place, case .page = reviewPlace {} else {
+                var previous = route
+                previous.paragraph = location
+                history.append(previous)
+            }
+        }
+        route = Destination(space: .review, review: place)
+        location = nil
+        focus = false
+        search = ""
     }
 
     func select(_ article: Article) {

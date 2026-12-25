@@ -89,16 +89,21 @@ struct InvestmentPage: View {
         if let view { entry.project = view.project }
         let context = InvestmentContext(workspace: workspace, entry: entry, editable: live.editable && past == nil, current: past == nil,
                                         present: { sheet = $0 }, run: run)
-        let tab = Binding(get: { store.tabs[id] ?? .overview }, set: { store.tabs[id] = $0; store.positions[id] = nil })
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                header(live)
-                notices(live, late: view?.late ?? [])
-                SectionTabs(categories: InvestmentTab.allCases.filter { $0 != .review || live.reviews }.map(\.rawValue),
-                            choice: Binding(get: { tab.wrappedValue.rawValue }, set: { tab.wrappedValue = InvestmentTab(rawValue: $0) ?? .overview }))
-                    .padding(.leading, -10)
-                Theme.rule.frame(height: 1).padding(.bottom, 24)
-                switch tab.wrappedValue {
+        return Group {
+            if let thesis = workspace.route.thesis.flatMap({ entry.project.record("thesis", $0) }) {
+                JudgementPage(context: context, thesis: thesis) { notices(live, late: view?.late ?? []) }.id(thesis.id)
+            } else { pages(live, context: context, late: view?.late ?? []) }
+        }
+    }
+
+    private func pages(_ live: InvestmentStore.Entry, context: InvestmentContext, late: [InvestmentMaterial]) -> some View {
+        let tab = store.tabs[id] ?? .overview
+        let position = Binding(get: { store.positions[id] }, set: { store.positions[id] = $0 })
+        return PageFrame(position: position) { shape in
+            header(live)
+            Section {
+                notices(live, late: late)
+                switch tab {
                 case .overview: InvestmentOverview(context: context)
                 case .judgement: InvestmentJudgement(context: context)
                 case .metrics: InvestmentMetrics(context: context)
@@ -106,11 +111,15 @@ struct InvestmentPage: View {
                 case .calendar: InvestmentCalendar(context: context)
                 case .reports: InvestmentReports(context: context)
                 }
+                if !shape.hasColumn { VStack(alignment: .leading, spacing: 0) { InvestmentColumn(context: context) }.padding(.top, 44) }
+            } header: {
+                PageTabs(names: InvestmentTab.allCases.filter { $0 != .review || live.reviews }.map(\.rawValue),
+                         choice: Binding(get: { tab.rawValue }, set: {
+                             store.tabs[id] = InvestmentTab(rawValue: $0) ?? .overview
+                             store.positions[id] = nil
+                         }))
             }
-            .padding(.horizontal, 44).padding(.vertical, 32)
-            .frame(maxWidth: 980, alignment: .leading).frame(maxWidth: .infinity)
-        }
-        .scrollPosition(id: Binding(get: { store.positions[id] }, set: { store.positions[id] = $0 }), anchor: .top)
+        } side: { InvestmentColumn(context: context) }
         .accessibilityIdentifier("investment.page")
     }
 
@@ -130,11 +139,11 @@ struct InvestmentPage: View {
 
     private func header(_ entry: InvestmentStore.Entry) -> some View {
         let info = entry.project.info
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(info.name).font(.system(size: 30, weight: .bold)).fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
+        return VStack(alignment: .leading, spacing: 0) {
+            PageTitle(info.name).help(info.name)
+            PageStatus(text: ([InvestmentLabel.topic(info)] + (info.data["subjects"]?.array ?? []).map {
+                [$0.text("name"), $0.text("code")].filter { !$0.isEmpty }.joined(separator: " ")
+            } + [entry.remote?.place, "负责人 " + entry.name(info.lead)].compactMap { $0 }).joined(separator: "，")) {
                 Menu("项目操作") {
                     if entry.editable && entry.lead { Button("编辑项目信息…") { sheet = .info } }
                     if entry.shared && entry.editable && entry.lead { Button("参与人…") { sheet = .members } }
@@ -148,13 +157,12 @@ struct InvestmentPage: View {
                             run { try await store.save(id, base: info.seq, state: info.archived ? "active" : "archived") }
                         }
                     }
-                }.menuStyle(.borderlessButton).fixedSize().tint(nil)
+                }.menuStyle(.button).buttonStyle(.plain).fixedSize().foregroundStyle(prefs.accent).font(.system(size: 13.5, weight: .semibold))
             }
-            Text(([InvestmentLabel.topic(info)] + (info.data["subjects"]?.array ?? []).map {
-                [$0.text("name"), $0.text("code")].filter { !$0.isEmpty }.joined(separator: " ")
-            } + [entry.remote?.place].compactMap { $0 }).joined(separator: " · ")).foregroundStyle(Theme.muted)
-            if let question = info.data["question"]?.string { Text(question).lineSpacing(4).textSelection(.enabled) }
-        }.padding(.bottom, 18)
+            if let question = info.data["question"]?.string {
+                Text(question).font(.system(size: 15)).lineSpacing(5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
+            }
+        }
     }
 
     @ViewBuilder private func notices(_ entry: InvestmentStore.Entry, late: [InvestmentMaterial]) -> some View {
@@ -221,7 +229,7 @@ struct InvestmentPage: View {
             guard !chosen.isEmpty else { message = "这些材料的原文都不在资料库里，不能带入复盘。"; return }
             store.reviewing = id
             workspace.selection = chosen
-            workspace.go(.review)
+            workspace.askAboutSelection()
         }
     }
 }
@@ -265,10 +273,10 @@ struct InvestmentHeading<Actions: View>: View {
     init(_ title: String, @ViewBuilder actions: () -> Actions = { EmptyView() }) { self.title = title; self.actions = actions() }
     var body: some View {
         HStack {
-            Text(title).font(.system(size: 17, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Text(title).font(.system(size: 20, weight: .bold)).accessibilityAddTraits(.isHeader)
             Spacer()
             actions
-        }.padding(.top, 26).padding(.bottom, 10)
+        }.padding(.top, 30).padding(.bottom, 10)
     }
 }
 
@@ -319,34 +327,11 @@ private struct InvestmentOverview: View {
     var body: some View {
         let today = context.today
         let review = project.review(on: today, viewer: context.entry.me)
-        let theses = project.current("thesis")
-        let latest = theses.max { ($0.at, $0.seq) < ($1.at, $1.seq) }
-        let open = project.current("task").filter { $0.text("state") == "open" }
-        let next = project.upcoming(after: today).first
+        let latest = project.current("thesis").max { ($0.at, $0.seq) < ($1.at, $1.seq) }
+        let evidence = project.current("evidence").sorted { ($0.at, $0.seq) > ($1.at, $1.seq) }.prefix(3)
         let tracking = context.current ? context.store.tracking(context.entry) : []
         let brief = InvestmentBrief(project, on: today, gaps: tracking.filter { !$0.gap.isEmpty }.map { $0.name + "：" + $0.gapText })
         VStack(alignment: .leading, spacing: 0) {
-            row("最近确认的判断") {
-                if let latest {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(latest.text("statement")).fixedSize(horizontal: false, vertical: true)
-                        InvestmentChip(text: InvestmentLabel.value("status", latest.text("status")), strong: ["challenged", "refuted"].contains(latest.text("status")))
-                    }
-                    Text(InvestmentLabel.date(latest.at, in: context.zone)).font(.callout).foregroundStyle(Theme.muted)
-                }
-            }
-            row("此后的变化") { if !brief.isEmpty { Text(brief.summary) } }
-            row("待核实问题") {
-                let unverified = review.signals.filter { $0.text("result") == "unverified" }
-                if !open.isEmpty || !unverified.isEmpty {
-                    ForEach(open.prefix(3)) { Text($0.text("question")) }
-                    ForEach(unverified) { Text(project.label($0) + "（数据待核实）") }
-                    if open.count > 3 { Text("另有 \(open.count - 3) 条").foregroundStyle(Theme.muted) }
-                }
-            }
-            row("下一事件") { if let next { Text(next.date + "　" + project.label(next.record)) } }
-            row("负责人") { Text(context.entry.name(project.info.lead)) }
-
             if !review.signals.isEmpty {
                 InvestmentHeading("触发的条件")
                 ForEach(review.signals) { signal in
@@ -358,7 +343,12 @@ private struct InvestmentOverview: View {
                 InvestmentHeading("到期")
                 ForEach(review.due) { InvestmentDueRow(context: context, due: $0, today: today) }
             }
-            InvestmentHeading("变化简报") {
+            InvestmentHeading("最近确认的判断")
+            if let latest { ThesisLine(context: context, thesis: latest) } else { Text("暂无判断").foregroundStyle(Theme.muted) }
+            InvestmentHeading("最近的证据")
+            if evidence.isEmpty { Text("暂无证据").foregroundStyle(Theme.muted) }
+            ForEach(evidence) { InvestmentEvidenceRow(context: context, evidence: $0, relation: project.links(evidence: $0.id).first) }
+            InvestmentHeading("此后的变化") {
                 // Reading marks are personal, so a read-only participant has them too.
                 if context.current && !project.info.archived {
                     if project.mark.seen < project.seq {
@@ -385,28 +375,35 @@ private struct InvestmentOverview: View {
             if context.current { InvestmentTracks(context: context, tracking: tracking) }
         }
     }
-
-    private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 20) {
-                Text(title).foregroundStyle(Theme.muted).frame(width: 104, alignment: .leading)
-                InvestmentOptional { content() }
-                Spacer(minLength: 0)
-            }.padding(.vertical, 12)
-            Theme.rule.frame(height: 1)
-        }
-    }
 }
 
-/// Shows「尚未记录」when nothing was given, so a gap is stated instead of hidden.
-private struct InvestmentOptional<Content: View>: View {
-    @ViewBuilder let content: Content
+/// What stands beside every page of a project.
+private struct InvestmentColumn: View {
+    let context: InvestmentContext
+
     var body: some View {
-        Group(subviews: content) { items in
-            VStack(alignment: .leading, spacing: 5) {
-                if items.isEmpty { Text("尚未记录").foregroundStyle(Theme.muted) } else { items }
-            }
-        }
+        let project = context.project
+        let open = project.current("task").filter { $0.text("state") == "open" }
+        let unverified = project.review(on: context.today, viewer: context.entry.me).signals.filter { $0.text("result") == "unverified" }
+        let next = project.upcoming(after: context.today).prefix(3)
+        ColumnHeading("待核实")
+        ForEach(unverified) { line(project.label($0), "数据待核实") }
+        ForEach(open.prefix(5)) { line($0.text("question"), $0.data?["due"]?.string.map { "期限 " + $0 } ?? "") }
+        if open.count > 5 { Text("另有 \(open.count - 5) 条").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 6) }
+        if open.isEmpty && unverified.isEmpty { nothing }
+        ColumnRule()
+        ColumnHeading("下一事件")
+        ForEach(Array(next)) { line(project.label($0.record), $0.date + "，" + InvestmentLabel.type($0.record.type)) }
+        if next.isEmpty { nothing }
+    }
+
+    private var nothing: some View { Text("暂无").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+
+    private func line(_ text: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(text).font(.system(size: 14)).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+            if !detail.isEmpty { Text(detail).font(.system(size: 12.5)).foregroundStyle(Theme.muted) }
+        }.padding(.vertical, 6).textSelection(.enabled)
     }
 }
 
@@ -596,24 +593,7 @@ private struct InvestmentJudgement: View {
         VStack(alignment: .leading, spacing: 0) {
             InvestmentHeading("判断") { add("新增判断…") { context.form("thesis") } }
             if theses.isEmpty { empty("还没有判断。先写一句以后可以证实或推翻的话。") }
-            ForEach(theses) { thesis in
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(thesis.text("statement")).font(.system(size: 15, weight: .medium)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                        Spacer()
-                        InvestmentChip(text: InvestmentLabel.value("status", thesis.text("status")), strong: ["challenged", "refuted"].contains(thesis.text("status")))
-                        InvestmentRecordMenu(context: context, record: thesis)
-                    }
-                    Text(([InvestmentLabel.date(thesis.at, in: context.zone)] + [thesis.data?["nextReview"]?.string.map { "下次复核 " + $0 }].compactMap { $0 })
-                        .joined(separator: "　·　")).font(.callout).foregroundStyle(Theme.muted)
-                    if let reason = thesis.data?["reason"]?.string { Text("理由：" + reason).textSelection(.enabled) }
-                    ForEach(thesis.data?.strings("conditions") ?? [], id: \.self) { id in
-                        if let condition = project.record("condition", id) { Text("条件：" + condition.text("text")).font(.callout) }
-                    }
-                    InvestmentEvidenceList(context: context, target: thesis)
-                }.padding(.vertical, 14).id(thesis.key)
-                Theme.rule.frame(height: 1)
-            }
+            ForEach(theses) { ThesisLine(context: context, thesis: $0) }
 
             InvestmentHeading("条件") { add("新增条件…") { context.form("condition") } }
             if conditions.isEmpty { empty("还没有条件。条件写明什么情况下要推翻或重新检查判断。") }
@@ -696,12 +676,14 @@ struct InvestmentEvidenceList: View {
                 Text("\(pairs.count) 条证据，\(groups.count) 个独立来源").font(.callout).foregroundStyle(Theme.muted)
                 ForEach(pairs, id: \.link.id) { InvestmentEvidenceRow(context: context, evidence: $0.evidence, relation: $0.link) }
                 let twins = Self.lookalikes(pairs.map(\.evidence), groups, context.project)
-                if !twins.isEmpty {
-                    Text("标题相同但未归并：" + twins.joined(separator: "、") + "。如果出自同一公告，可在证据里填写相同的「归为同一来源」。")
-                        .font(.caption).foregroundStyle(Theme.gold)
-                }
+                if !twins.isEmpty { Self.hint(twins) }
             }.padding(.leading, 12).overlay(alignment: .leading) { Theme.rule.frame(width: 2) }
         }
+    }
+
+    static func hint(_ titles: [String]) -> some View {
+        Text("标题相同但未归并：" + titles.joined(separator: "、") + "。如果出自同一公告，可在证据里填写相同的「归为同一来源」。")
+            .font(.caption).foregroundStyle(Theme.gold)
     }
 
     /// Titles shared by evidence that counts as separate sources. Only a hint: the person decides.

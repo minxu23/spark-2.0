@@ -35,12 +35,15 @@ struct ModelConnection: Equatable, Sendable {
     }
 
     static let researchOutput = 4000
+    /// The most characters of a report's question, which holds the materials. A local model has a small window.
+    var reportRoom: Int { provider == .local ? 16_000 : 60_000 }
 
     /// Asks for research suggestions. The answer is data and is checked against the materials.
-    func research(_ instruction:String, _ context:String, id: UUID = UUID()) async throws -> String {
-        if provider == .local { return try await LocalTasks.ask(instruction, context:context, model:model) }
+    func research(_ instruction:String, _ context:String, id: UUID = UUID(), most: Int = ModelConnection.researchOutput, report: Bool = false) async throws -> String {
+        if provider == .local { return try await LocalTasks.ask(instruction, context:context, model:model, long:report) }
         let request = try provider.request(model:model, prompt:instruction+"\n\n"+context, token:checkedSecret(),
-                                           maxTokens:Self.researchOutput, base:base)
+                                           maxTokens:most, base:base,
+                                           limit:report ? reportRoom : 30000, timeout:report ? 600 : 90)
         let (data,status) = try await ModelUsage.perform(self, request:request, id:id, send:Self.send)
         guard status == 200 else { throw Self.failure(status) }
         return try provider.parse(data)

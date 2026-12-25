@@ -73,7 +73,7 @@ struct Article: Identifiable, Sendable, Codable {
 }
 
 extension Article {
-    static let shelfTabs = ["全部", "剪藏", "随手记", "播客", "会议", "论文", "信息", "简报"]
+    static let shelfTabs = ["全部", "随手记", "剪藏", "论文", "会议", "播客", "信息", "报告", "简报"]
     static let categories = ["全部", "信息", "播客", "会议", "论文", "剪藏", "随手记", "简报", "报告"]
     static let places = ["本机", "Spark Team", "云端"]
     static let shelf = ["brief","reason","grid","paper","diffusion","clip","training","note","weekly","hypothesis"]

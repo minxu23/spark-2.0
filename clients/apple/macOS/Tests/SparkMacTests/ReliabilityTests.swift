@@ -65,11 +65,11 @@ import Testing
                 walk(window)
                 walk(host)
                 if ids.contains("library.search"), labels.contains(ShelfPage.prompt(ws.libraryScope)),
-                   labels.contains("书架"), searchFields > 0 { break }
+                   labels.contains("我的"), searchFields > 0 { break }
                 try await Task.sleep(for:.milliseconds(50))
             }
             #expect(ids.contains("library.search"))
-            #expect(labels.contains("书架"))
+            #expect(labels.contains("我的"))
             #expect(labels.contains(ShelfPage.prompt(ws.libraryScope)))
             #expect(searchFields==1)
             return

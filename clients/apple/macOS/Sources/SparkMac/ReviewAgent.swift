@@ -9,15 +9,15 @@ import Foundation
 
     static func retrieve(_ query: String, workspace: Workspace, selected: [Article],
                          discover: Bool, includeSelection: Bool,
-                         relationIndex: ContentRelationIndex = ContentRelationIndex()) async throws -> Materials {
+                         relationIndex: ContentRelationIndex = ContentRelationIndex(), pool given: [Article]? = nil) async throws -> Materials {
         let library = workspace.local
         guard selected.allSatisfy({ ReviewPermission.forArticle($0, localLibrary: workspace.isLocal) != .readOnly }) else {
             throw LibraryWriter.Failure("选材中有仅阅读资料，请先移除再复盘。")
         }
         let hidden: Set<String> = Set(workspace.jobs?.organization.entries.compactMap { $0.value.folded ? $0.key : nil } ?? [])
-        let pool = selected.isEmpty ? workspace.articles.filter {
+        let pool = given ?? (selected.isEmpty ? workspace.articles.filter {
             !hidden.contains($0.id) && ReviewPermission.forArticle($0, localLibrary: workspace.isLocal) != .readOnly
-        } : selected
+        } : selected)
         let matches = await LocalTasks.evidence(query, items: pool)
         try Task.checkCancellation()
         guard workspace.local?.generation == library?.generation else { throw LibraryIssue.changed }

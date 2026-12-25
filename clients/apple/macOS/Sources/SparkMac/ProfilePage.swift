@@ -20,6 +20,10 @@ enum ProfileDestination: Hashable {
     }
 }
 
+enum ProfileTab: String, CaseIterable {
+    case library = "资料与同步", subscriptions = "订阅", tasks = "任务", preferences = "偏好", account = "账号"
+}
+
 struct ProfileSources {
     let local: LocalLibrary?
     let connections: [ServiceLink]
@@ -64,49 +68,16 @@ struct ProfilePage: View {
     let session: LibrarySession?
     let assistantName: String
     @Binding var path: [ProfileDestination]
+    @Binding var tab: ProfileTab
     let navigate: (ManagementRoute) -> Void
     let present: @MainActor (ProfilePanel) -> Void
     @Environment(ReaderPreferences.self) private var prefs
     @State private var confirmingExit = false
+    @State private var position: String?
 
     var body: some View {
-        GeometryReader { geometry in
-            let wide = geometry.size.width >= 800
-            let sidePadding: CGFloat = wide ? 52 : geometry.size.width < 440 ? 16 : 24
-            let topPadding: CGFloat = wide ? 35 : 24
-            let page = path.last
-            VStack(spacing: 0) {
-                header(page)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, sidePadding).padding(.top, topPadding).padding(.bottom, 20)
-                    .frame(maxWidth: 1220).frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .contain)
-                ScrollView {
-                    Group {
-                        if let page {
-                            detailPage(page, wide: wide)
-                        } else {
-                            columns(wide: wide) {
-                                VStack(alignment: .leading, spacing: 26) {
-                                    libraryAndDevices
-                                    workbench
-                                    preferences
-                                }
-                            } rail: {
-                                VStack(alignment: .leading, spacing: 26) {
-                                    accounts
-                                    recentEntries
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, sidePadding)
-                    .padding(.bottom, topPadding)
-                    .frame(maxWidth: 1220, alignment: .leading).frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .contain)
-                }
-                .id(path)
-            }
+        Group {
+            if let page = path.last { detail(page) } else { overview }
         }
         .foregroundStyle(Theme.ink).background(Theme.paper)
         .onChange(of: workspace.services.map(\.id), initial: true) { _, ids in
@@ -118,23 +89,58 @@ struct ProfilePage: View {
         }
     }
 
-    @ViewBuilder private func header(_ page: ProfileDestination?) -> some View {
-        if let page {
-            VStack(alignment: .leading, spacing: 10) {
-                Button {
-                    if !path.isEmpty { path.removeLast() }
-                } label: {
-                    Label(backTitle, systemImage: "chevron.left")
+    private var overview: some View {
+        PageFrame(column: false, position: $position) { _ in
+            PageTitle("我的").accessibilityIdentifier("profile.title")
+            Section {
+                // Only the subscriptions are a long list.
+                if tab == .subscriptions { subscriptions } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        switch tab {
+                        case .library, .subscriptions: library
+                        case .tasks: tasks
+                        case .preferences: preferences
+                        case .account: accounts
+                        }
+                    }
                 }
-                .buttonStyle(.link).foregroundStyle(prefs.accent)
-                .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("返回" + backTitle)
-                .accessibilityIdentifier("profile.back")
-                title(detailTitle(page), id: "profile.detail.title")
+            } header: {
+                PageTabs(names: ProfileTab.allCases.map(\.rawValue),
+                         choice: Binding(get: { tab.rawValue }, set: { tab = ProfileTab(rawValue: $0) ?? .library; position = nil }))
             }
-            .tint(prefs.accent)
-        } else {
-            title("我的", id: "profile.title")
+        } side: { EmptyView() }
+    }
+
+    private func detail(_ page: ProfileDestination) -> some View {
+        GeometryReader { geometry in
+            let wide = geometry.size.width >= 800
+            let margin: CGFloat = wide ? 52 : geometry.size.width < 440 ? 16 : 24
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Button {
+                        if !path.isEmpty { path.removeLast() }
+                    } label: {
+                        Label(backTitle, systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.link).foregroundStyle(prefs.accent)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("返回" + backTitle)
+                    .accessibilityIdentifier("profile.back")
+                    PageTitle(detailTitle(page)).accessibilityIdentifier("profile.detail.title")
+                }
+                .tint(prefs.accent)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, margin).padding(.top, 20).padding(.bottom, 20)
+                .frame(maxWidth: 1220).frame(maxWidth: .infinity)
+                .accessibilityElement(children: .contain)
+                ScrollView {
+                    detailPage(page, wide: wide)
+                        .padding(.horizontal, margin).padding(.bottom, 35)
+                        .frame(maxWidth: 1220, alignment: .leading).frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .contain)
+                }
+                .id(path)
+            }
         }
     }
 
@@ -161,130 +167,159 @@ struct ProfilePage: View {
         }
     }
 
-    private func title(_ name: String, id: String) -> some View {
-        Text(name).font(.system(size: 32, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-            .accessibilityLabel(name).accessibilityAddTraits(.isHeader).accessibilityIdentifier(id)
-    }
+    // MARK: 资料与同步
 
-    private var libraryAndDevices: some View {
+    @ViewBuilder private var library: some View {
         let sources = ProfileSources(workspace)
-        return VStack(alignment: .leading, spacing: 0) {
-            heading("资料与设备")
-            if !sources.connections.contains(where: { $0.info.service == "team" }) {
-                ProfileRow(title: "连接 Spark Team", subtitle: "使用设备配对码连接自己的设备",
-                           symbol: "server.rack", id: "profile.team.connect") { present(.teamConnection) }
+        PageHeading(workspace.isLocal ? "本机资料库" : "示例资料")
+        ProfileRow(title: sources.localName, subtitle: sources.localSummary, symbol: "internaldrive",
+                   id: "profile.local") { path.append(.localLibrary) }
+        ProfileRow(title: "管理资料来源", subtitle: sources.toolbarLabel, symbol: "books.vertical",
+                   id: "profile.sources") { present(.sources) }
+        if workspace.local != nil {
+            ProfileRow(title: "备份与导出", subtitle: "备份、恢复或导出全部资料", symbol: "square.and.arrow.up", id: "profile.export") {
+                path.append(.backup)
             }
-            ProfileRow(title: "管理资料来源", subtitle: sources.toolbarLabel, symbol: "books.vertical",
-                       id: "profile.sources") { present(.sources) }
-            ForEach(sources.connections) { link in
-                let account = ProfileIdentity(link: link)
-                let isTeam = link.info.service == "team"
-                let destination = isTeam ? "Spark Team" : "云端私人工作台"
-                ProfileRow(title: destination, subtitle: account.detail(in: workspace),
-                           symbol: isTeam ? "server.rack" : "icloud", id: "profile.service." + link.id) {
-                    if isTeam { navigate(.team(link.id)) }
-                    else { path.append(.overview(link)) }
-                }
-                if account.canManageDevices {
-                    ProfileRow(title: "成员与设备", subtitle: account.host, symbol: "laptopcomputer.and.iphone",
-                               id: "profile.devices." + link.id) { present(.devices(link.id)) }
-                }
+        }
+        PageHeading("连接")
+        ProfileRow(title: "连接与同步", subtitle: "管理存储位置与资料传输", symbol: "arrow.triangle.2.circlepath",
+                   id: "profile.sync") { navigate(.sync) }
+        if !sources.connections.contains(where: { $0.info.service == "team" }) {
+            ProfileRow(title: "连接 Spark Team", subtitle: "使用设备配对码连接自己的设备",
+                       symbol: "server.rack", id: "profile.team.connect") { present(.teamConnection) }
+        }
+        ForEach(sources.connections) { link in
+            let account = ProfileIdentity(link: link)
+            let isTeam = link.info.service == "team"
+            ProfileRow(title: isTeam ? "Spark Team" : "云端私人工作台", subtitle: account.detail(in: workspace),
+                       symbol: isTeam ? "server.rack" : "icloud", id: "profile.service." + link.id) {
+                if isTeam { navigate(.team(link.id)) }
+                else { path.append(.overview(link)) }
             }
-            ProfileRow(title: sources.localName, subtitle: sources.localSummary, symbol: "internaldrive",
-                       id: "profile.local") { path.append(.localLibrary) }
-        }.accessibilityElement(children: .contain)
+            if account.canManageDevices {
+                ProfileRow(title: "成员与设备", subtitle: account.host, symbol: "laptopcomputer.and.iphone",
+                           id: "profile.devices." + link.id) { present(.devices(link.id)) }
+            }
+        }
+        if !workspace.services.isEmpty {
+            ProfileRow(title: "统一搜索…", subtitle: "同时搜索本机和已连接的服务", symbol: "magnifyingglass", id: "profile.remoteSearch") { present(.search) }
+        }
     }
 
-    private var workbench: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            heading("工作台")
-            ProfileRow(title: "连接与同步", subtitle: "管理存储位置与资料传输", symbol: "arrow.triangle.2.circlepath",
-                       id: "profile.sync") { navigate(.sync) }
-            if workspace.jobs != nil {
-                ProfileRow(title: "订阅管理", subtitle: "本机订阅更新、收录队列与任务记录", symbol: "tray.full",
-                           id: "profile.localTasks") { workspace.tools("订阅") }
-                ProfileRow(title: "内容更新", subtitle: "每日简报与每周复盘", symbol: "calendar",
-                           id: "profile.contentUpdates") { path.append(.contentUpdates) }
-                if workspace.isLocal {
-                    ProfileRow(title: "补齐章节短标题", subtitle: "选择本机播客单集并预览待补章节",
-                               symbol: "list.bullet.indent", id: "profile.chapterBackfill") {
-                        path.append(.chapterBackfill)
-                    }
-                }
+    // MARK: 订阅
+
+    @ViewBuilder private var subscriptions: some View {
+        if let jobs = workspace.jobs {
+            PageStatus(text: "\(jobs.subscriptions.count) 个订阅") {
+                if jobs.busy { Text("更新中…").foregroundStyle(Theme.muted) }
+                PageLink("检查更新") {
+                    jobs.presentedFeeds = []
+                    jobs.wantsRefresh = true
+                    workspace.tools("订阅")
+                }.disabled(jobs.busy || jobs.subscriptions.isEmpty)
             }
-            if workspace.research.available && (!workspace.research.entries.isEmpty || ownsResearchTeam) {
-                ProfileRow(title: "研究项目", subtitle: "来源跟踪状态与模型授权默认值", symbol: "scope",
-                           id: "profile.research") { path.append(.research) }
+            ProfileRow(title: "订阅管理", subtitle: "添加、分组、导入和退订", symbol: "tray.full",
+                       id: "profile.localTasks") { workspace.tools("订阅") }
+        }
+        ProfileRow(title: "公共订阅", subtitle: "发现其他人公开的订阅和内容", symbol: "dot.radiowaves.left.and.right",
+                   id: "profile.publicSubscriptions") { navigate(.subscriptions) }
+        if let jobs = workspace.jobs {
+            ProfileRow(title: "内容更新", subtitle: "每日简报与每周复盘", symbol: "calendar",
+                       id: "profile.contentUpdates") { path.append(.contentUpdates) }
+            if !jobs.subscriptions.isEmpty {
+                PageHeading(text: "自动更新") { Text("打开后每天检查一次").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+                ForEach(jobs.subscriptions) { FeedSwitch(jobs: jobs, feed: $0) }
             }
-            ProfileRow(title: "任务中心", subtitle: "选择执行位置、查看进度与成果", symbol: "checklist",
-                       id: "profile.jobs") { navigate(.jobs) }
-            if !workspace.services.isEmpty {
-                ProfileRow(title: "远端任务…", subtitle: "查看 Team 或云端任务", symbol: "list.bullet.rectangle",
-                           id: "profile.remoteTasks") { present(.tasks) }
-            }
-        }.accessibilityElement(children: .contain)
+        }
     }
+
+    // MARK: 任务
+
+    @ViewBuilder private var tasks: some View {
+        if let jobs = workspace.jobs {
+            PageHeading("正在进行")
+            if jobs.busy {
+                ProfileFact(title: jobs.subscriptions.first { $0.id == jobs.currentFeed }?.title ?? "正在处理任务",
+                            detail: jobs.total > 0 ? "\(min(jobs.total, jobs.completed + 1)) / \(jobs.total)" : jobs.importProgress)
+            }
+            if jobs.review.pending { ProfileFact(title: "复盘", detail: "正在处理") }
+            if !jobs.busy && !jobs.review.pending { nothing }
+            PageHeading("最近完成")
+            if jobs.log.isEmpty { nothing }
+            ForEach(Array(jobs.log.prefix(5).enumerated()), id: \.offset) { _, line in ProfileFact(title: line, detail: "") }
+        }
+        PageHeading("管理")
+        ProfileRow(title: "最近操作", subtitle: "全部任务记录", symbol: "clock.arrow.circlepath", id: "profile.recent") { path.append(.recent) }
+        ProfileRow(title: "任务中心", subtitle: "选择执行位置、查看进度与成果", symbol: "checklist",
+                   id: "profile.jobs") { navigate(.jobs) }
+        if !workspace.services.isEmpty {
+            ProfileRow(title: "远端任务…", subtitle: "查看 Team 或云端任务", symbol: "list.bullet.rectangle",
+                       id: "profile.remoteTasks") { present(.tasks) }
+        }
+        if workspace.jobs != nil, workspace.isLocal {
+            ProfileRow(title: "补齐章节短标题", subtitle: "选择本机播客单集并预览待补章节",
+                       symbol: "list.bullet.indent", id: "profile.chapterBackfill") { path.append(.chapterBackfill) }
+        }
+    }
+
+    private var nothing: some View { Text("暂无").foregroundStyle(Theme.muted).padding(.vertical, 8) }
+
+    // MARK: 偏好
 
     /// The owner may have to name a new lead even without taking part in any project.
     private var ownsResearchTeam: Bool {
         workspace.services.contains { $0.info.canResearch && $0.info.role == "owner" && $0.info.investment?.participants == true }
     }
 
-    private var preferences: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            heading("偏好")
-            let model = workspace.jobs.map { assistantName + " · " + $0.provider.rawValue } ?? assistantName
-            ProfileRow(title: workspace.jobs == nil ? "助手名称" : "助手与模型", subtitle: model, symbol: "sparkles",
-                       id: "profile.models") { present(.models) }
-            ProfileRow(title: "阅读与外观", subtitle: prefs.palette.title, symbol: "circle.lefthalf.filled",
-                       id: "profile.appearance") { present(.appearance) }
-            if workspace.local != nil {
-                ProfileRow(title: "隐私与数据…", subtitle: "本机资料、保险箱与备份范围",
-                           symbol: "lock.shield", id: "privacy.open") { present(.privacy) }
-            }
-        }.accessibilityElement(children: .contain)
+    @ViewBuilder private var preferences: some View {
+        PageHeading("外观")
+        ProfileRow(title: "阅读与外观", subtitle: prefs.palette.title, symbol: "circle.lefthalf.filled",
+                   id: "profile.appearance") { present(.appearance) }
+        HStack {
+            ProfileFact(title: "正文字号", detail: "\(Int(prefs.layout.size)) 点", ruled: false)
+            Stepper("正文字号", value: Binding(get: { prefs.layout.size }, set: {
+                prefs.layout.size = $0
+                prefs.layout.explicitSize = true
+            }), in: ReaderPreferences.Layout.sizeRange, step: 1).labelsHidden().accessibilityIdentifier("profile.textSize")
+        }
+        Theme.rule.frame(height: 1)
+        PageHeading("模型")
+        let model = workspace.jobs.map { assistantName + "，" + $0.provider.rawValue } ?? assistantName
+        ProfileRow(title: workspace.jobs == nil ? "助手名称" : "助手与模型", subtitle: model, symbol: "sparkles",
+                   id: "profile.models") { present(.models) }
+        if workspace.research.available && (!workspace.research.entries.isEmpty || ownsResearchTeam) {
+            ProfileRow(title: "研究项目", subtitle: "来源跟踪状态与模型授权默认值", symbol: "scope",
+                       id: "profile.research") { path.append(.research) }
+        }
+        if workspace.services.contains(where: \.info.canUseRelays) || CaptionRelayStore.own.settings != nil {
+            PageHeading("字幕")
+            ProfileRow(title: "用这台 Mac 代取字幕", subtitle: CaptionRelayStore.own.settings == nil ? "未开启" : "已开启",
+                       symbol: "captions.bubble", id: "profile.captionRelay") { present(.captionRelay(nil)) }
+        }
+        if workspace.local != nil {
+            PageHeading("隐私")
+            ProfileRow(title: "隐私与数据…", subtitle: "本机资料、保险箱与备份范围",
+                       symbol: "lock.shield", id: "privacy.open") { present(.privacy) }
+        }
     }
 
-    private var accounts: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            heading("账号与服务")
-            if workspace.services.isEmpty {
-                Text("使用本机资料无需登录云端。")
-                    .font(.callout).foregroundStyle(Theme.muted).padding(.bottom, 10)
-            }
-            ProfileRow(title: workspace.services.isEmpty ? "连接 Spark Cloud…" : "管理服务连接…",
-                       symbol: "network", id: "profile.connect") { present(.connection) }
-            ForEach(workspace.services.filter { $0.info.service == "cloud" }) { link in
-                ProfileRow(title: "云端账号", subtitle: ProfileIdentity(link: link).detail(in: workspace),
-                           symbol: "person.crop.circle", id: "profile.account." + link.id) { path.append(.account(link.id)) }
-            }
-            if workspace.services.contains(where: \.info.canUseRelays) || CaptionRelayStore.own.settings != nil {
-                ProfileRow(title: "用这台 Mac 代取字幕", subtitle: CaptionRelayStore.own.settings == nil ? "未开启" : "已开启",
-                           symbol: "captions.bubble", id: "profile.captionRelay") { present(.captionRelay(nil)) }
-            }
-            ProfileRow(title: "公共订阅", symbol: "dot.radiowaves.left.and.right",
-                       id: "profile.publicSubscriptions") { navigate(.subscriptions) }
-            if !workspace.services.isEmpty {
-                ProfileRow(title: "统一搜索…", symbol: "magnifyingglass", id: "profile.remoteSearch") { present(.search) }
-            }
-            if workspace.local != nil {
-                ProfileRow(title: "备份与导出", symbol: "square.and.arrow.up", id: "profile.export") {
-                    path.append(.backup)
-                }
-            }
-        }.accessibilityElement(children: .contain)
-    }
+    // MARK: 账号
 
-    private var recentEntries: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            heading("常用操作")
-            ProfileRow(title: "最近操作", symbol: "clock.arrow.circlepath", id: "profile.recent") {
-                path.append(.recent)
-            }
-            ProfileRow(title: "查看首次使用", symbol: "sparkle.magnifyingglass", id: "profile.gettingStarted") {
-                path.append(.gettingStarted)
-            }
-        }.accessibilityElement(children: .contain)
+    @ViewBuilder private var accounts: some View {
+        PageHeading("Spark Cloud 账号")
+        if workspace.services.isEmpty {
+            Text("使用本机资料无需登录云端。").foregroundStyle(Theme.muted).padding(.bottom, 10)
+        }
+        ForEach(workspace.services.filter { $0.info.service == "cloud" }) { link in
+            ProfileRow(title: "云端账号", subtitle: ProfileIdentity(link: link).detail(in: workspace),
+                       symbol: "person.crop.circle", id: "profile.account." + link.id) { path.append(.account(link.id)) }
+        }
+        ProfileRow(title: workspace.services.isEmpty ? "连接 Spark Cloud…" : "管理服务连接…",
+                   symbol: "network", id: "profile.connect") { present(.connection) }
+        PageHeading("帮助")
+        ProfileRow(title: "查看首次使用", symbol: "sparkle.magnifyingglass", id: "profile.gettingStarted") {
+            path.append(.gettingStarted)
+        }
     }
 
     private func detailTitle(_ page: ProfileDestination) -> String {
@@ -319,7 +354,7 @@ struct ProfilePage: View {
         return columns(wide: wide) {
             switch page {
             case .team, .cloudDesk:
-                overview(page, account: account)
+                serviceOverview(page, account: account)
             case .account:
                 accountSettings(account)
             default:
@@ -342,7 +377,7 @@ struct ProfilePage: View {
         }.id(page)
     }
 
-    private func overview(_ page: ProfileDestination, account: ProfileIdentity) -> some View {
+    private func serviceOverview(_ page: ProfileDestination, account: ProfileIdentity) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ProfileConnectionCard(account: account, workspace: workspace).padding(.bottom, 22)
             heading("资料与服务")
@@ -401,6 +436,46 @@ struct ProfilePage: View {
 
     private func heading(_ name: String) -> some View {
         Text(name).font(.system(size: 17, weight: .medium)).accessibilityAddTraits(.isHeader).padding(.bottom, 8)
+    }
+}
+
+/// A line that only says something.
+private struct ProfileFact: View {
+    let title: String
+    let detail: String
+    var ruled = true
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(title).font(.system(size: 14)).lineLimit(2)
+            Spacer(minLength: 0)
+            Text(detail).font(.system(size: 13).monospacedDigit()).foregroundStyle(Theme.muted).fixedSize()
+        }
+        .frame(minHeight: 40)
+        .overlay(alignment: .bottom) { if ruled { Theme.rule.frame(height: 1) } }
+    }
+}
+
+private struct FeedSwitch: View {
+    let jobs: LibraryJobs
+    let feed: Subscription
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(feed.title).font(.system(size: 14)).lineLimit(1).truncationMode(.middle)
+                Text(detail).font(.system(size: 12)).foregroundStyle(feed.failed == true ? Theme.gold : Theme.muted).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Toggle("自动更新" + feed.title, isOn: Binding(get: { feed.automatic }, set: { jobs.setAutomatic(feed, $0) }))
+                .toggleStyle(.switch).controlSize(.small).labelsHidden().disabled(!jobs.canEditSources)
+        }
+        .frame(minHeight: 50).overlay(alignment: .bottom) { Theme.rule.frame(height: 1) }
+    }
+
+    private var detail: String {
+        [feed.kind, feed.automatic ? feed.minutes == 1440 ? "每天更新" : "每 \(feed.minutes / 60) 小时更新" : "手动更新", feed.result ?? ""]
+            .filter { !$0.isEmpty }.joined(separator: "，")
     }
 }
 

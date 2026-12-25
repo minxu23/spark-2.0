@@ -2,7 +2,7 @@ import Foundation
 import SparkCore
 
 enum InvestmentTab: String, CaseIterable {
-    case overview = "概览", judgement = "判断与证据", metrics = "指标", review = "评审", calendar = "日历", reports = "报告与决策"
+    case overview = "概览", judgement = "判断", metrics = "指标", review = "评审", calendar = "日历", reports = "报告"
 }
 
 /// Words shown for the values kept in research records.

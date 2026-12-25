@@ -77,6 +77,7 @@ struct PrivacySectionTests {
         do {
             let sample = Workspace(quietDay: false, defaults: defaults)
             sample.go(.profile)
+            sample.profileTab = .preferences
             let sampleWindow = host(sample, defaults: defaults, size: CGSize(width: 1260, height: 820), dark: false)
             defer { sampleWindow.close() }
             try await expectVisibleProfileTitle(in: sampleWindow)
@@ -85,6 +86,7 @@ struct PrivacySectionTests {
 
         let workspace = Workspace(local: local, defaults: defaults)
         workspace.go(.profile)
+        workspace.profileTab = .preferences
         let narrow = host(workspace, defaults: defaults, size: CGSize(width: 680, height: 520), dark: true)
         defer { narrow.close() }
         try await expectVisibleProfileTitle(in: narrow)

@@ -98,14 +98,14 @@ struct ReaderBriefCompletionTests {
         #expect(!workspace.hasReadBrief(brief))
         workspace.back()
         try #require(workspace.selected?.id == brief.id)
-        #expect(!TodayEdition(workspace, now: now).leadRead)
+        #expect(!TodayEdition(workspace, now: now).briefRead)
 
         _ = try await web.evaluateJavaScript("document.querySelector('#reader-brief-end button').click(); true")
         try await waitUntil { workspace.selected == nil && workspace.route.space == .today }
         let reopened = Workspace(local: original, defaults: defaults)
         let edition = TodayEdition(reopened, now: now)
-        try #require(edition.lead?.id == brief.id)
-        #expect(edition.leadRead)
+        try #require(edition.brief?.id == brief.id)
+        #expect(edition.briefRead)
         #expect(reopened.savedSpots[brief.id]?.block == sourcePosition?["block"])
         reopened.openTodayBrief(brief, fromStart: true)
         #expect(reopened.savedSpots[brief.id] == nil)

@@ -425,7 +425,7 @@ struct InvestmentToday: View {
         }.sorted { rank($0.review, $0.gaps) < rank($1.review, $1.gaps) }
         if rows.isEmpty { Color.clear.frame(height: 0).task { await workspace.research.reloadIfOld() } } else {
             VStack(alignment: .leading, spacing: 0) {
-                Text("研究复核").font(.system(size: 18, weight: .bold)).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
+                PageHeading("研究复核")
                 ForEach(rows, id: \.entry.id) { row in
                     Button { workspace.open(project: row.entry.id) } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -437,7 +437,7 @@ struct InvestmentToday: View {
                     }.buttonStyle(.plain).accessibilityIdentifier("today.investment." + row.entry.id)
                     Theme.rule.frame(height: 1)
                 }
-            }.padding(.bottom, 26).task { await workspace.research.reloadIfOld() }
+            }.task { await workspace.research.reloadIfOld() }
         }
     }
 
@@ -455,28 +455,5 @@ struct InvestmentToday: View {
         if let gap = gaps.first { parts.append(gap.name + gap.gapText) }
         if !review.updates.isEmpty { parts.append("来源有 \(review.updates.count) 条新内容") }
         return parts.joined(separator: "　·　")
-    }
-}
-
-/// Hidden while there are no projects, so a library without research looks as it did before.
-struct InvestmentSidebar<Heading: View, Row: View>: View {
-    let workspace: Workspace
-    @ViewBuilder let heading: () -> Heading
-    @ViewBuilder let row: (InvestmentStore.Entry) -> Row
-
-    var body: some View {
-        let store = workspace.research
-        if store.available || !store.entries.isEmpty || !store.unreadable.isEmpty {
-            heading()
-            ForEach(store.active) { row($0) }
-            if !store.archived.isEmpty {
-                DisclosureGroup("已归档 \(store.archived.count)") { ForEach(store.archived) { row($0) } }
-                    .font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.horizontal, 10).padding(.vertical, 6)
-            }
-            ForEach(store.unreadable.sorted { $0.key < $1.key }, id: \.key) { name, reason in
-                Text(name + " 无法读取").font(.system(size: 12)).foregroundStyle(Theme.gold).lineLimit(1)
-                    .padding(.horizontal, 10).padding(.vertical, 6).help(reason)
-            }
-        }
     }
 }

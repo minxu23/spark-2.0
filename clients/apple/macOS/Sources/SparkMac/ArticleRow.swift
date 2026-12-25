@@ -60,22 +60,3 @@ extension Workspace {
         return nil
     }
 }
-
-struct ShelfContinuation: View {
-    let workspace: Workspace
-    let article: Article
-    var featured = false
-    var compact = false
-
-    var body: some View {
-        if workspace.continuation?.id == article.id {
-            ContinueReading(workspace: workspace, featured: featured, compact: compact)
-        } else {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("继续阅读").font(.system(size: compact ? 13 : 16, weight: .bold))
-                    .accessibilityAddTraits(.isHeader)
-                ArticleRow(article: article, compact: compact) { workspace.open(article) }
-            }
-        }
-    }
-}

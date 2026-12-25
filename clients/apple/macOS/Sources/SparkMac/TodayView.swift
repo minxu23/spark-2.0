@@ -2,8 +2,6 @@ import SwiftUI
 
 struct TodayView: View {
     @Bindable var workspace: Workspace
-    @Environment(ReaderPreferences.self) private var prefs
-    let wide: Bool
 
     @State private var checkedLibrary: UUID?
     @State private var libraryAvailable = false
@@ -38,142 +36,152 @@ struct TodayView: View {
         let minute: Int
     }
 
-    @ViewBuilder private func content(_ now: Date) -> some View {
+    private func content(_ now: Date) -> some View {
         let edition = TodayEdition(workspace, now: now)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 21) {
-                HStack {
-                    Text("今天").font(.system(size: 35, weight: .bold)).offset(y: -2).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Text(workspace.isLocal ? now.formatted(.dateTime.month().day().weekday(.wide).locale(Locale(identifier: "zh_CN"))) : "12 月 15 日　星期二").foregroundStyle(Theme.muted)
-                }.frame(minHeight: 45)
-                HStack(alignment: .top, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        InvestmentToday(workspace: workspace)
-                        if workspace.isLocal {
-                            LocalBrief(workspace: workspace, edition: edition)
-                        } else if workspace.quietDay {
-                            Text("关注的主题今天暂无重要变化。").foregroundStyle(Theme.muted)
-                        } else {
-                            DailyBrief(workspace: workspace)
-                        }
-                        if !wide {
-                            ViewThatFits(in: .horizontal) {
-                                HStack(alignment: .top, spacing: 24) {
-                                    railItems(edition).frame(minWidth: 240)
-                                }
-                                rail(edition)
-                            }.padding(.top, 24)
-                        }
-                        Text(workspace.isLocal ? "最近收录" : "最新更新").font(.system(size: 18, weight: .bold)).padding(.top, 26)
-                            .accessibilityAddTraits(.isHeader)
-                        TodayFilters(choice: $workspace.todayCategory)
-                            .padding(.top, 16).padding(.bottom, 13)
-                        let updates = edition.list(workspace)
-                        if workspace.isLocal && updates.isEmpty {
-                            Text(workspace.articles.isEmpty ? "暂无资料" : "此分类暂无其他资料")
-                                .foregroundStyle(Theme.muted)
-                        }
-                        LazyVStack(spacing: 0) {
-                            ForEach(updates) { article in TodayUpdate(workspace: workspace, article: article).id(article.id) }
-                        }.scrollTargetLayout()
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .contain)
-                    if wide {
-                        Rectangle().fill(Theme.rule).frame(width: 1).padding(.leading, 38).padding(.trailing, 25)
-                        rail(edition).frame(width: 210)
-                    }
+        return PageFrame(position: $workspace.todayPosition) { shape in
+            PageTitle("今天")
+            PageStatus(text: status(edition, now)) {
+                if let brief = edition.brief {
+                    PageLink("今日简报" + (edition.briefRead ? "，已读" : "")) { open(brief, read: edition.briefRead) }
+                        .contextMenu { briefMenu(brief, read: edition.briefRead) }
+                        .publicSceneIdentifier("today.brief", label: "今日简报")
                 }
             }
-            .padding(.horizontal, wide ? 52 : 28).padding(.vertical, 36)
-            .frame(maxWidth: wide ? 1220 : 960, alignment: .leading).frame(maxWidth: .infinity)
-        }.scrollIndicators(.never)
-        .scrollPosition(id: $workspace.todayPosition)
-        .onChange(of: workspace.todayCategory) { workspace.todayPosition = nil }
-    }
-
-    private func rail(_ edition: TodayEdition) -> some View {
-        VStack(alignment: .leading, spacing: 24) {
-            railItems(edition)
-        }.accessibilityElement(children: .contain)
-    }
-
-    @ViewBuilder private func railItems(_ edition: TodayEdition) -> some View {
-        TodayEvents(workspace: workspace, events: edition.events)
-        if let resume = edition.resume {
-            TodayResume(workspace: workspace, article: resume)
+            if edition.pendingCount > 0, let jobs = workspace.jobs { waiting(edition, jobs) }
+            if let resume = edition.resume { TodayResume(workspace: workspace, article: resume) }
+            if !shape.hasColumn, !workspace.picks.isEmpty {
+                PageHeading(text: "推荐") {
+                    if workspace.canPickOthers { PageLink("换一批") { workspace.pick(others: true) } }
+                }
+                ForEach(workspace.picks) { ArticleLine(workspace: workspace, article: $0).id("pick:" + $0.id) }
+            }
+            // Without the column, what it holds stands in the text.
+            if !shape.hasColumn { categories }
+            InvestmentToday(workspace: workspace)
+            if !shape.hasColumn {
+                TodayEvents(workspace: workspace, events: edition.events, inColumn: false)
+                if workspace.quietDay { notes(report: edition.report) }
+            }
+            ForEach(edition.days(excluding: workspace.pickedIDs)) { day in
+                PageHeading(day.title).id("day:" + day.title)
+                ForEach(day.articles) { ArticleLine(workspace: workspace, article: $0).id($0.id) }
+            }
+            if workspace.articles.isEmpty { Text("暂无资料").foregroundStyle(Theme.muted).padding(.vertical, 18) }
+        } side: {
+            ColumnPicks(workspace: workspace)
+            if !workspace.picks.isEmpty { ColumnRule() }
+            categories
+            TodayEvents(workspace: workspace, events: edition.events, inColumn: true)
+            if workspace.quietDay { notes(report: edition.report) }
         }
-        if workspace.quietDay { notes(report: edition.report) }
+        .task(id: PickKey(generation: workspace.local?.generation, resumed: edition.resume?.id)) { workspace.pick() }
+    }
+
+    private struct PickKey: Equatable {
+        let generation: UUID?
+        let resumed: String?
+    }
+
+    private func status(_ edition: TodayEdition, _ now: Date) -> String {
+        let date = workspace.isLocal ? now.formatted(.dateTime.month().day().locale(Locale(identifier: "zh_CN"))) : "12 月 15 日"
+        let unread = workspace.unreadByKind["全部"] ?? 0
+        return date + (workspace.articles.isEmpty ? "" : unread > 0 ? "，\(unread) 篇未读" : "，全部已读")
+    }
+
+    private func open(_ brief: Article, read: Bool) {
+        if workspace.isLocal { workspace.openTodayBrief(brief, fromStart: read) } else { workspace.open(brief) }
+    }
+
+    @ViewBuilder private func briefMenu(_ brief: Article, read: Bool) -> some View {
+        if workspace.isLocal {
+            ForEach(brief.briefHeadings, id: \.self) { heading in
+                Button(heading) { workspace.openTodayBrief(brief, heading: heading) }
+            }
+            Divider()
+            if !read { Button("标为已读") { workspace.markTodayBriefRead(brief) } }
+            Button(workspace.selection.contains(brief.id) ? "从本次复盘移除" : "加入本次复盘") { workspace.toggleMaterial(brief) }
+        }
+    }
+
+    /// Episodes that wait for a choice. They are neither read nor unread yet.
+    private func waiting(_ edition: TodayEdition, _ jobs: LibraryJobs) -> some View {
+        HStack(spacing: 8) {
+            Text("\(edition.pendingCount) 期节目待选，来自 \(edition.pending.count) 个订阅").font(.system(size: 14)).foregroundStyle(Theme.muted)
+            Spacer(minLength: 0)
+            PageLink("选择节目") {
+                jobs.presentedFeeds = edition.pending
+                jobs.importSummary = ""
+                workspace.tools("订阅")
+            }
+        }.frame(minHeight: 28)
+    }
+
+    @ViewBuilder private var categories: some View {
+        let unread = workspace.unreadByKind
+        ColumnHeading("分类").padding(.top, 8)
+        ForEach(Article.shelfTabs.dropFirst().filter { $0 != "简报" }, id: \.self) { kind in
+            ColumnLine(title: kind, detail: unread[kind].map { "\($0) 篇未读" } ?? "", id: "today.category." + kind) {
+                workspace.resetFilters()
+                workspace.libraryScope = kind
+                workspace.go(.library)
+            }
+        }
     }
 
     private func notes(report: Article?) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if !workspace.isLocal && workspace.quietDay {
-                Text("上次留下的问题").font(.system(size: 16, weight: .semibold))
-                let question = workspace.previousQuestion
-                Text(question).font(.custom("STSongti-SC-Regular", size: 17))
-                    .lineSpacing(7).fixedSize(horizontal: false, vertical: true)
-                Text("摘自 12 月 8 日的复盘").foregroundStyle(Theme.muted)
-                Button {
-                    workspace.resumeDiscussion()
-                } label: {
-                    HStack { SparkMark().frame(width: 17,height: 17); Text("继续讨论") }
-                        .foregroundStyle(prefs.accent).frame(minHeight: 26)
-                }.buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 10) {
+            ColumnRule()
+            if !workspace.isLocal {
+                ColumnHeading("上次留下的问题")
+                Text(workspace.previousQuestion).font(.system(size: 14.5)).lineSpacing(5).fixedSize(horizontal: false, vertical: true)
+                Text("摘自 12 月 8 日的复盘").font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                PageLink("继续讨论") { workspace.resumeDiscussion() }
             }
-
             if let report {
-                Text("最近的复盘").font(.system(size: 16, weight: .bold)).padding(.top, workspace.quietDay ? 19 : 3)
-                Button { workspace.open(report) } label: {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text(report.dateLabel).foregroundStyle(Theme.muted)
-                        Text(report.title).font(.system(size: 16, weight: .bold)).tracking(0.16)
-                            .multilineTextAlignment(.leading).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
-                    }
-                }.buttonStyle(.plain).padding(.top, 3)
+                ColumnHeading("最近的复盘")
+                ColumnArticle(workspace: workspace, article: report)
             }
-        }.font(.system(size: 13))
+        }
     }
+}
+
+/// The articles of one day, or all of today under 「最新」.
+struct TodayDay: Identifiable {
+    let title: String
+    let articles: [Article]
+    var id: String { title }
 }
 
 @MainActor struct TodayEdition {
     let events: [TodayEvent]
-    let highlights: [Article]
-    var lead: Article? { highlights.first }
-    let leadRead: Bool
-    let freshCount: Int
-    let updates: [Article]
+    /// The brief of this day, if there is one.
+    let brief: Article?
+    let briefRead: Bool
     let resume: Article?
-    var resumeID: String? { resume?.id }
+    let updates: [Article]
     let report: Article?
     let pending: [UUID]
     let pendingCount: Int
+    private let now: Date
 
     init(_ workspace: Workspace, now: Date = .now) {
-        let pool = workspace.articles.filter { workspace.jobs?.organization.entries[$0.id]?.folded != true }
+        self.now = now
+        let pool = workspace.articles.filter { !workspace.isFolded($0) }
         events = TodayEvent.upcoming(pool, local: workspace.isLocal, now: now)
-        let fresh = BriefScope(pool.filter { $0.kind != "报告" && $0.kind != "简报" }, now: now).fresh
-        let brief = pool.compactMap { item -> (article: Article, date: Date)? in
-            guard item.kind == "简报", let date = item.briefDate, date <= now,
-                  Calendar.current.isDate(date, inSameDayAs: now) else { return nil }
-            return (item, date)
-        }.max { $0.date < $1.date }?.article
+        if workspace.isLocal {
+            brief = pool.compactMap { item -> (article: Article, date: Date)? in
+                guard item.kind == "简报", let date = item.briefDate, date <= now,
+                      Calendar.current.isDate(date, inSameDayAs: now) else { return nil }
+                return (item, date)
+            }.max { $0.date < $1.date }?.article
+        } else { brief = pool.first { $0.kind == "简报" } }
+        briefRead = brief.map { workspace.isRead($0) } ?? false
         let continuation = workspace.shelfContinuation(excluding: brief?.id)
-        if !workspace.isLocal {
-            highlights = []
-        } else if let brief {
-            highlights = [brief]
-        } else {
-            highlights = Array(fresh.lazy.filter {
-                $0.id != continuation?.id && (workspace.progress[$0.id] ?? 0) < 100
-            }.prefix(3))
-        }
-        leadRead = brief.map { workspace.hasReadBrief($0) } ?? false
         resume = continuation
-        freshCount = fresh.count
-        updates = pool
-        let resumed = continuation?.id
-        report = workspace.quietDay ? pool.first { $0.kind == "报告" && $0.id != resumed } : nil
+        // The shelf has the person's own notes, the reports and the earlier briefs.
+        let latest = pool.filter { !["报告", "随手记", "简报"].contains($0.kind) && $0.id != continuation?.id }
+        updates = workspace.isLocal ? latest.sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) } : latest
+        report = workspace.quietDay ? pool.first { $0.kind == "报告" && $0.id != continuation?.id } : nil
         var feeds = [UUID]()
         var episodes = Set<String>()
         if let jobs = workspace.jobs {
@@ -189,11 +197,23 @@ struct TodayView: View {
         pendingCount = episodes.count
     }
 
-    func list(_ workspace: Workspace) -> [Article] {
-        var shown = Set(highlights.map(\.id) + [resumeID, report?.id].compactMap { $0 })
-        return updates.filter { article in
-            if !workspace.isLocal && ["简报", "报告", "随手记"].contains(article.kind) && workspace.todayCategory != article.kind { return false }
-            return (workspace.todayCategory == "全部" || article.kind == workspace.todayCategory) && shown.insert(article.id).inserted
+    /// The other articles by day. What stands under 「推荐」 is not shown twice.
+    func days(excluding shown: [String]) -> [TodayDay] {
+        let calendar = Calendar.current, today = calendar.startOfDay(for: now), shown = Set(shown)
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today)
+        var days = [(date: Date?, articles: [Article])]()
+        for article in updates where !shown.contains(article.id) {
+            // A date in the future is one of the content, not of its arrival.
+            let day = article.modified.map { min(calendar.startOfDay(for: $0), today) }
+            if let last = days.last, last.date == day { days[days.count - 1].articles.append(article) } else { days.append((day, [article])) }
+        }
+        return days.map { day in
+            guard let date = day.date else { return TodayDay(title: days.count == 1 ? "最新" : "日期未知", articles: day.articles) }
+            if date == today { return TodayDay(title: "最新", articles: day.articles) }
+            if date == yesterday { return TodayDay(title: "昨天", articles: day.articles) }
+            let style = Date.FormatStyle.dateTime.month().day().locale(Locale(identifier: "zh_CN"))
+            let sameYear = calendar.isDate(date, equalTo: today, toGranularity: .year)
+            return TodayDay(title: date.formatted(sameYear ? style : style.year()), articles: day.articles)
         }
     }
 }

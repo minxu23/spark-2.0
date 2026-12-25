@@ -57,7 +57,6 @@ import Testing
                     }
                     switch scene {
                     case .localOnly: workspace.go(.library)
-                    case .sources, .login: workspace.go(.today)
                     default: workspace.go(.profile)
                     }
                     let window = try host(workspace, size: size, green: green, dark: dark)
@@ -68,12 +67,14 @@ import Testing
                     case .mine:
                         _ = try await node("profile.title", in: window)
                     case .appearance:
+                        workspace.profileTab = .preferences
                         try await press("profile.appearance", in: window)
                         let appearance = try await attached(to: window)
                         _ = try await node("profile.appearance.title", in: appearance)
                         sheet = appearance
                     case .sources, .login:
-                        try await press("profile.toolbar.sources", in: window)
+                        try await press("profile.sync", in: window)
+                        try await press("management.sync.storage", in: window)
                         let sources = try await attached(to: window)
                         _ = try await node("profile.sources.title", in: sources)
                         if scene == .login {
@@ -130,6 +131,7 @@ import Testing
         let window = try host(workspace, size: CGSize(width: 680, height: 520), green: false, dark: true, preferences: prefs)
         defer { window.close() }
         try await settle(window)
+        workspace.profileTab = .preferences
         try await press("profile.appearance", in: window)
         let appearance = try await attached(to: window)
         try await press("profile.appearance.green", in: appearance)
@@ -137,6 +139,7 @@ import Testing
         try await press("profile.panel.close", in: appearance)
         try await waitUntil("阅读与外观面板应关闭") { attachedSheet(to: window) == nil }
 
+        workspace.profileTab = .library
         try await press("profile.service.cloud", in: window)
         try await press("profile.detail.account", in: window)
         try await press("profile.connection.check", in: window)
@@ -175,6 +178,7 @@ import Testing
         try #require(ProcessInfo.processInfo.environment["SPARK_NO_BROWSER"] == "1")
         let workspace = Workspace(local: try fixture(), defaults: nil)
         workspace.go(.profile)
+        workspace.profileTab = .preferences
         let window = try host(workspace, size: CGSize(width: 1260, height: 820), green: false, dark: false)
         defer { window.close() }
         for (entry, title, close) in [
@@ -187,6 +191,7 @@ import Testing
             try await press(close, in: sheet)
             try await waitUntil { window.attachedSheet == nil }
         }
+        workspace.profileTab = .subscriptions
         try await press("profile.publicSubscriptions", in: window)
         _ = try await node("public.close", in: window)
         try await requireText("返回我的", identifiedBy: "public.close", in: window)
@@ -206,9 +211,10 @@ import Testing
         workspace.go(.profile)
         let window = try host(workspace, size: CGSize(width: 1260, height: 820), green: false, dark: false)
         defer { window.close() }
-        for (entry, destination) in [("profile.jobs", "management.jobs.new"),
-                                     ("profile.sync", "management.sync.storage"),
-                                     ("profile.service.team", "profile.team.jobs")] {
+        for (tab, entry, destination) in [(ProfileTab.tasks, "profile.jobs", "management.jobs.new"),
+                                          (.library, "profile.sync", "management.sync.storage"),
+                                          (.library, "profile.service.team", "profile.team.jobs")] {
+            workspace.profileTab = tab
             try await press(entry, in: window)
             _ = try await node(destination, in: window)
             try #require(attachedSheet(to: window) == nil)
@@ -250,6 +256,7 @@ import Testing
                               green: false, dark: false, preferences: prefs)
         defer { window.close() }
         prefs.palette = try #require(AppPalette(rawValue: palette))
+        workspace.profileTab = .tasks
         try await press("profile.recent", in: window)
         try await requireText("最近操作", identifiedBy: "profile.detail.title", in: window)
         try await settle(window)
@@ -260,11 +267,13 @@ import Testing
         try #require(try performShortcut("[", code: 33, in: window))
         _ = try await node("profile.title", in: window)
 
+        workspace.profileTab = .account
         try await press("profile.gettingStarted", in: window)
         try await requireText("首次使用", identifiedBy: "profile.detail.title", in: window)
         _ = try await node("profile.start.library", in: window)
         try await press("profile.back", in: window)
 
+        workspace.profileTab = .library
         try await press("profile.team.connect", in: window)
         let connection = try await attached(to: window)
         _ = try await node("资料与服务", in: connection)

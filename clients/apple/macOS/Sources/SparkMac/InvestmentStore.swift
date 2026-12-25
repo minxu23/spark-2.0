@@ -118,6 +118,8 @@ final class InvestmentStore {
     private(set) var worthProblem = ""
     @ObservationIgnored private var savedWorth: [String: InvestmentWorth]?
     var positions: [String: String] = [:]
+    /// Reviews that are being written, by project and judgement.
+    var reviews: [String: ThesisReview] = [:]
     var creating = false
     /// The sheet that makes several projects from a list.
     var listing = false
@@ -212,6 +214,7 @@ final class InvestmentStore {
         unanswered[id] = nil
         tabs[id] = nil
         positions[id] = nil
+        reviews = reviews.filter { !$0.key.hasPrefix(id + "|") }
         if reviewing == id { reviewing = nil }
         if lastUsed == id { lastUsed = nil }
         if notice?.project == id { notice = nil }

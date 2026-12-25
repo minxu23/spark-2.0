@@ -127,7 +127,7 @@ function readerColumn(model) {
   const rail=make('section'), contents=make('div',null,'toc'), heading=make('div',null,'rail-heading')
   rail.id='reader-rail'
   rail.setAttribute('aria-label','目录和笔记')
-  heading.append(make('strong','目录'))
+  heading.append(make('strong',model.kind==='简报' ? '本期内容' : '目录'))
   const journal=noteList()
   rail.append(heading,contents)
   document.body.append(rail)

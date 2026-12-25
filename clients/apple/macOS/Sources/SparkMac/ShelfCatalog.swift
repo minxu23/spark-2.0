@@ -135,6 +135,8 @@ private extension Character {
     }
     var parent:(Browse,String)?
     var dense = false
+    /// Categories that show their covers or groups in place of the plain list.
+    private(set) var grouped = Set<String>()
     var directory = false
     var restoring = false
     var order:[String:Int] = [:]
@@ -154,6 +156,7 @@ private extension Character {
         self.defaults = defaults
         key = "spark2.shelf."+LibraryWriter.hash(local.location.storageID)
         dense = defaults?.bool(forKey:key+".dense") ?? false
+        grouped = Set(defaults?.stringArray(forKey:key+".grouped") ?? [])
         savedRead = Set(defaults?.stringArray(forKey:key+".read") ?? [])
         if let pins = defaults?.stringArray(forKey:key+".shows") { shows = pins }
         if let pins = defaults?.stringArray(forKey:key+".feeds") { feeds = pins }
@@ -241,6 +244,11 @@ private extension Character {
         if podcast { shows = pins } else { feeds = pins }
         defaults?.set(pins,forKey:key+(podcast ? ".shows":".feeds"))
     }
+    func group(_ kind:String,_ on:Bool) {
+        if on { grouped.insert(kind) } else { grouped.remove(kind) }
+        defaults?.set(grouped.sorted(),forKey:key+".grouped")
+        reset()
+    }
     func toggleDensity() { dense.toggle(); defaults?.set(dense,forKey:key+".dense") }
     func reset() { view = Browse(); parent = nil; directory = false; restoring = false }
     func drill(_ name:String,workspace:Workspace) {
@@ -272,8 +280,8 @@ private extension Character {
         if !view.reportState.isEmpty && a.archiveStatus != view.reportState { return false }
         switch view.status {
         case "有笔记": return workspace.noted(a)
-        case "未读": return !seen.contains(a.id)
-        case "已读": return seen.contains(a.id)
+        case "未读": return !workspace.isRead(a)
+        case "已读": return workspace.isRead(a)
         default: return true
         }
     }
@@ -284,6 +292,8 @@ func orderedUnique(_ names:[String]) -> [String] {
 }
 extension Workspace {
     var category:Bool { ShelfCatalog.kinds.contains(libraryScope) }
+    /// Whether the open category shows its covers or groups.
+    var showsGroups:Bool { category && catalog.grouped.contains(libraryScope) }
     func noted(_ item:Article) -> Bool {
         item.hasNotes || !item.remark.isEmpty || item.documents.contains { journal?.annotated($0.path) == true }
     }

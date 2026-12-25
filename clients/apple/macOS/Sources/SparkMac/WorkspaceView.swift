@@ -18,10 +18,10 @@ struct WorkspaceView: View {
     }
 
     @AppStorage("demo.assistantName") private var assistantName = "Spark"
-    @State private var showSources = false
-    @State private var sourceQuery = ""
     @State private var showSidebar = true
     @State private var showSearch = false
+    @State private var sheetWords = ""
+    @FocusState private var searching: Bool
     @State private var showServices = false
     @State private var profilePanel: ProfilePanel?
     @State private var pendingProfilePanel: ProfilePanel?
@@ -37,9 +37,6 @@ struct WorkspaceView: View {
     @State private var editingLayout = false
     @State private var textWidth: CGFloat = 840
     @State private var profileTrial = false
-    @State private var sampleReviewAnswers: [Bool: SampleReviewAnswer] = [:]
-    @State private var reviewPage = "问答"
-    @State private var showSampleReviewReports = false
 
     private func finishLayout() {
         editingLayout = false
@@ -71,17 +68,17 @@ struct WorkspaceView: View {
                 && width - (formatting ? 325 : sidebarVisible ? 212 : 0) >= 666
             HStack(spacing: 0) {
                 if sidebarVisible {
-                    sidebar.frame(width: width < 1171 && workspace.category ? 175:211)
+                    sidebar.frame(width: 211)
                     Rectangle().fill(Theme.rule).frame(width: 1)
                 }
                 VStack(spacing: 0) {
                     toolbar(sidebarVisible: sidebarVisible, width: width)
-                    Rectangle().fill(Theme.rule).frame(height: 1)
+                    Rectangle().fill(workspace.selected == nil ? .clear : Theme.rule).frame(height: 1)
                     InvestmentNoticeBar(workspace: workspace)
                     HStack(spacing: 0) {
                         if let article = workspace.selected {
                             if split {
-                                LibraryList(workspace: workspace, position: $listPosition, compact: true)
+                                LibraryList(workspace: workspace, position: $listPosition)
                                     .frame(width: 254)
                                 Divider()
                             }
@@ -100,7 +97,9 @@ struct WorkspaceView: View {
                                 inspectorPanel(inspector, article: article).frame(width: width >= 960 ? 284 : 240)
                             }
                         } else {
-                            page(wide: width >= 1050)
+                            if hasPageSearch, !workspace.search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                SearchPage(workspace: workspace) { searchServices = true; showServices = true }
+                            } else { page }
                         }
                     }
                     .frame(maxHeight: .infinity)
@@ -129,7 +128,7 @@ struct WorkspaceView: View {
         .safeAreaInset(edge:.bottom) {
             let audio = workspace.catalog.audio
             if workspace.selected?.kind != "播客", let id = audio.active, let item = workspace.articles.first(where:{$0.id==id}),
-               workspace.selected != nil || workspace.libraryScope != "播客" || workspace.route.space != .library || workspace.catalog.view.filtered || workspace.catalog.view.mode != "首页" || !workspace.shelfQuery.isEmpty {
+               workspace.selected != nil || workspace.libraryScope != "播客" || workspace.route.space != .library || !workspace.showsGroups || workspace.catalog.view.filtered || workspace.catalog.view.mode != "首页" || !workspace.shelfQuery.isEmpty {
                 HStack(spacing:18) {
                     Text(item.title).lineLimit(1)
                     Spacer()
@@ -283,51 +282,57 @@ struct WorkspaceView: View {
             if !sidebarVisible {
                 Color.clear.frame(width: 68, height: 1).accessibilityHidden(true)
             }
-            if configurationReturn != nil || workspace.canGoBack || workspace.focus || !managementPath.isEmpty || !profilePath.isEmpty {
+            let canReturn = configurationReturn != nil || workspace.canGoBack || workspace.focus || !managementPath.isEmpty || !profilePath.isEmpty || openVaultItem != nil
+            if !canReturn || workspace.selected == nil {
+                if width >= 960 {
+                    toolbarButton(sidebarVisible ? "隐藏侧栏" : "显示侧栏", symbol: "sidebar.left") { showSidebar.toggle() }
+                } else {
+                    Menu {
+                        ForEach(Space.allCases, id: \.self) { space in
+                            Button(space.rawValue, systemImage: space.symbol) { workspace.go(space) }
+                        }
+                        if workspace.research.available { Button("研究项目", systemImage: "folder") { workspace.open(project: ProjectsPage.route, fresh: true) } }
+                        if workspace.isLocal { Button("浏览来源", systemImage: "square.stack") { workspace.open(project: SourcesPage.route, fresh: true) } }
+                        if let vault = workspace.vault, vault.box != nil {
+                            Button("保险箱", systemImage: vault.unlocked ? "lock.open" : "lock") { workspace.open(project: VaultPanel.route, fresh: true) }
+                        }
+                    } label: {
+                        ToolbarIcon(symbol: "sidebar.left").frame(width: 36, height: 36)
+                    }
+                    .accessibilityLabel("导航")
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                }
+            }
+            if canReturn {
                 toolbarButton("返回", symbol: "chevron.left") {
                     editingLayout = false
                     goBack()
                 }
-                    .keyboardShortcut("[", modifiers: .command)
-            } else if width >= 960 {
-                toolbarButton(sidebarVisible ? "隐藏侧栏" : "显示侧栏", symbol: "sidebar.left") {
-                    showSidebar.toggle()
-                }
-            } else {
-                Menu {
-                    ForEach(Space.allCases, id: \.self) { space in
-                        Button(space.rawValue, systemImage: space.symbol) { workspace.go(space) }
-                    }
-                    if let vault = workspace.vault, vault.box != nil {
-                        Button("保险箱", systemImage: vault.unlocked ? "lock.open" : "lock") { workspace.open(project: VaultPanel.route, fresh: true) }
-                    }
-                } label: {
-                    ToolbarIcon(symbol: "sidebar.left").frame(width: 36, height: 36)
-                }
-                .accessibilityLabel("导航")
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
+                .keyboardShortcut("[", modifiers: .command)
             }
-            Button {
-                workspace.resetFilters()
-                workspace.libraryScope = "全部"
-                workspace.go(.library)
-            } label: {
-                HStack(spacing: 8) {
-                    ToolbarIcon(symbol: "books.vertical")
-                    if let article = workspace.selected, article.kind == "播客" {
-                        HStack(spacing: 8) {
-                            Text("播客").fontWeight(.medium).fixedSize()
-                            Text("/").foregroundStyle(Theme.muted).accessibilityHidden(true)
-                            Text(article.source).lineLimit(1).truncationMode(.middle)
-                        }.font(.system(size: 13))
-                    } else {
-                        Text(workspace.category ? "书架" : workspace.local?.location.folder.lastPathComponent ?? "全部资料")
-                            .font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                    }
-                }.padding(.horizontal, 8).frame(height: 36).contentShape(Rectangle())
-            }.help("打开统一书架")
+            if workspace.selected != nil {
+                Button {
+                    workspace.resetFilters()
+                    workspace.libraryScope = "全部"
+                    workspace.go(.library)
+                } label: {
+                    HStack(spacing: 8) {
+                        ToolbarIcon(symbol: "books.vertical")
+                        if let article = workspace.selected, article.kind == "播客" {
+                            HStack(spacing: 8) {
+                                Text("播客").fontWeight(.medium).fixedSize()
+                                Text("/").foregroundStyle(Theme.muted).accessibilityHidden(true)
+                                Text(article.source).lineLimit(1).truncationMode(.middle)
+                            }.font(.system(size: 13))
+                        } else {
+                            Text(workspace.category ? "书架" : workspace.local?.location.folder.lastPathComponent ?? "全部资料")
+                                .font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                        }
+                    }.padding(.horizontal, 8).frame(height: 36).contentShape(Rectangle())
+                }.help("打开统一书架")
+            }
             Spacer()
             if let article = workspace.selected {
                 if workspace.isLocal && workspace.bilingualArticleID == article.id && workspace.episodeLanguageID != article.id {
@@ -387,48 +392,7 @@ struct WorkspaceView: View {
                     toolbarButton("我的笔记", symbol: "note.text") { workspace.toggleInspector(.notes) }
                 }
             } else {
-                if workspace.category && workspace.route.space == .library && workspace.route.project == nil {
-                    Button { workspace.go(.review) } label: {
-                        HStack(spacing:9) {
-                            SparkMark().fill(prefs.signal).frame(width:18,height:18)
-                            Text("本次复盘　\(workspace.selection.count)").foregroundStyle(prefs.accent)
-                        }
-                    }.padding(.trailing,17)
-                    Menu {
-                        Button("外观设置") { profilePanel = .appearance }
-                        Button("资料来源…") { profilePanel = .sources }
-                        if workspace.isLocal {
-                            Button("订阅与任务") { workspace.tools("订阅") }
-                            Button("资料与服务…") { profilePanel = .connection }
-                            Button("收录") { workspace.tools("收录") }
-                            refreshActions
-                        }
-                        if let session { Button("打开资料库…") { session.choose() } }
-                    } label: { ToolbarIcon(symbol:"slider.horizontal.3").frame(width:36,height:36) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(nil).accessibilityLabel("设置与任务")
-                    Button("搜索资料") { workspace.shelfSearchRequest += 1 }.keyboardShortcut("k").frame(width:0).clipped().opacity(0)
-                } else {
-                Button { profilePanel = .sources } label: {
-                    HStack(spacing: 10) {
-                        Circle().fill(prefs.signal).frame(width: 7, height: 7)
-                        Text(ProfileSources(workspace).toolbarLabel).font(.system(size: 12)).foregroundStyle(Theme.muted)
-                            .lineLimit(1)
-                    }.padding(.horizontal, 10).frame(height: 36).contentShape(Rectangle())
-                }.help("资料来源").accessibilityIdentifier("profile.toolbar.sources")
-                toolbarButton("搜索资料", symbol: "magnifyingglass") {
-                    if workspace.route.space == .library { workspace.shelfSearchRequest += 1 }
-                    else { showSearch = true }
-                }
-                    .keyboardShortcut("k")
-                if workspace.isLocal {
-                    Button(workspace.jobs?.busy == true ? "更新中…" : "订阅与任务") { workspace.tools("订阅") }
-                    toolbarButton("收录", symbol:"plus") { workspace.tools("收录") }
-                    Menu {
-                        refreshActions
-                    } label:{ToolbarIcon(symbol:"arrow.clockwise").frame(width:36,height:36)}
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("刷新").help("刷新订阅或重新扫描本机文件")
-                } else { toolbarButton("收录", symbol: "plus") { showCapture = true } }
-                }
+                pageTools(width - (sidebarVisible ? 212 : 0))
             }
         }
         .font(.system(size: 14))
@@ -441,6 +405,84 @@ struct WorkspaceView: View {
                 Button("搜索", action: { showSearch = true }).keyboardShortcut("k").hidden()
             }
         }
+    }
+
+    /// The search field, collecting, settings and the right column of a page.
+    @ViewBuilder private func pageTools(_ width: CGFloat) -> some View {
+        if workspace.jobs?.busy == true { Button("更新中…") { workspace.tools("订阅") }.foregroundStyle(prefs.accent) }
+        if !workspace.selection.isEmpty, workspace.route.space != .review {
+            Button { workspace.askAboutSelection() } label: {
+                Text("本次复盘 \(workspace.selection.count)").foregroundStyle(prefs.accent).padding(.horizontal, 8).frame(height: 36).contentShape(Rectangle())
+            }
+        }
+        if hasPageSearch { searchField.frame(width: min(280, width * 0.34)) }
+        Menu {
+            if workspace.isLocal {
+                ForEach(LibraryTools.panes, id: \.self) { pane in Button(pane + "…") { workspace.tools(pane) } }
+            } else { Button("链接…") { showCapture = true } }
+        } label: { ToolbarIcon(symbol: "plus").frame(width: 36, height: 36).contentShape(Rectangle()) }
+        .menuStyle(.button).menuIndicator(.hidden).fixedSize().accessibilityLabel("收录").help("收录")
+        Menu {
+            if workspace.isLocal {
+                Button("订阅与任务") { workspace.tools("订阅") }
+                refreshActions
+                Divider()
+            }
+            Button("资料来源…") { profilePanel = .sources }
+            if workspace.isLocal { Button("资料与服务…") { profilePanel = .connection } }
+            Button("外观设置…") { profilePanel = .appearance }
+            if let session { Button("打开资料库…") { session.choose() } }
+        } label: { ToolbarIcon(symbol: "ellipsis").frame(width: 36, height: 36).contentShape(Rectangle()) }
+        .menuStyle(.button).menuIndicator(.hidden).fixedSize().accessibilityLabel("设置与任务").help("设置与任务")
+        if hasPageColumn, width >= PageShape.minimum {
+            let isOpen = prefs.layout.column != false
+            toolbarButton(isOpen ? "收起右栏" : "显示右栏", symbol: "右栏") { prefs.layout.column = !isOpen }
+                .accessibilityIdentifier("page.column")
+        }
+    }
+
+    /// On the shelf the words narrow the open list. Elsewhere the results take the place of the page.
+    private var searchesShelf: Bool { workspace.route.space == .library && workspace.route.project == nil && managementPath.isEmpty }
+    /// The vault has a search of its own, and its words must not reach the library.
+    private var hasPageSearch: Bool { workspace.selected == nil && workspace.route.project != VaultPanel.route }
+
+    private var searchesSources: Bool { workspace.route.project == SourcesPage.route && managementPath.isEmpty }
+
+    private var hasPageColumn: Bool {
+        guard workspace.search.isEmpty || searchesShelf else { return false }
+        if workspace.route.space == .library, managementPath.isEmpty, let project = workspace.route.project {
+            return ![VaultPanel.route, InvestmentPortfolioPage.route].contains(project)
+        }
+        return workspace.route.space == .today || workspace.route.space == .review ||
+            searchesShelf && !workspace.showsGroups && workspace.shelfServiceLocation == .local && !(workspace.isLocal && workspace.libraryScope == "与我共享")
+    }
+
+    private var searchField: some View {
+        let words = searchesShelf ? $workspace.shelfQuery : searchesSources ? $workspace.sourceQuery : $workspace.search
+        let prompt = searchesShelf ? ShelfPage.prompt(workspace.libraryScope) : searchesSources ? "搜索来源" : "搜索资料"
+        return HStack(spacing: 7) {
+            ToolbarIcon(symbol: "magnifyingglass").foregroundStyle(Theme.muted)
+            TextField(prompt, text: words, prompt: Text(prompt).foregroundColor(Theme.muted))
+                .textFieldStyle(.plain).focused($searching)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(prompt)
+                .accessibilityIdentifier("library.search")
+                .accessibilityHint("按 Command K 搜索，按 Escape 清除或离开搜索")
+                .onExitCommand {
+                    if words.wrappedValue.isEmpty { searching = false } else { words.wrappedValue = "" }
+                }
+            if !words.wrappedValue.isEmpty {
+                Button("清空搜索", systemImage: "xmark.circle.fill") {
+                    words.wrappedValue = ""
+                    searching = true
+                }.labelStyle(.iconOnly).foregroundStyle(Theme.muted)
+            }
+        }
+        .padding(.horizontal, 11).frame(height: 34)
+        .background(Theme.soft, in: Capsule())
+        .overlay { Capsule().stroke(searching ? prefs.signal : .clear, lineWidth: 1.5) }
+        .background { Button("搜索资料") { workspace.shelfSearchRequest += 1 }.keyboardShortcut("k").hidden().accessibilityHidden(true) }
+        .onChange(of: workspace.shelfSearchRequest) { searching = true }
     }
 
     private func readerMenu(_ article: Article) -> some View {
@@ -540,75 +582,52 @@ struct WorkspaceView: View {
             .padding(.bottom, 25)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 0) {
                     ForEach([Space.today, .library, .review], id: \.self) { space in
                         navigation(space.rawValue, systemImage: space.symbol,
                                    selected: workspace.route.space == space && workspace.route.project == nil &&
-                                       (space != .library || Article.categories.contains(workspace.libraryScope) && workspace.libraryScope != "报告"),
+                                       (space != .library || Article.categories.contains(workspace.libraryScope)) &&
+                                       (space != .review || !showsNotes && !showsReports),
                                    status: space == .review ? reviewStatus : nil) {
                             if space == .library { workspace.resetFilters(); workspace.libraryScope = "全部" }
                             workspace.go(space)
                         }
                     }
 
-                    sidebarHeading("个人收藏")
-                    collection("稍后再读", symbol: "bookmark")
+                    sidebarHeading("收藏")
                     collection("星标", symbol: "star")
+                    collection("稍后再读", symbol: "bookmark")
+                    navigation("读书笔记", systemImage: "note.text", selected: showsNotes) { workspace.show(.page(.notes), fresh: true) }
+                    if !workspace.isLocal || !workspace.services.isEmpty { collection("与我共享", symbol: "与我共享") }
+                    if workspace.isLocal { collection("最近阅读", symbol: "最近阅读") }
+                    if !workspace.isLocal { collection("主题", symbol: "number") }
+                    navigation("报告", systemImage: "doc.text", selected: showsReports) { workspace.show(.page(.reports), fresh: true) }
                     if let vault = workspace.vault, vault.box != nil {
-                        navigation("保险箱", systemImage: vault.unlocked ? "lock.open" : "lock",
+                        navigation("保险箱", systemImage: vault.unlocked ? "保险箱已打开" : "保险箱",
                                    selected: workspace.route.project == VaultPanel.route,
                                    spoken: vault.unlocked ? "已解锁" : "已锁定") {
                             workspace.open(project: VaultPanel.route, fresh: true)
                         }
                     }
-                    collection("我的笔记", symbol: "note.text")
-                    if workspace.isLocal { collection("最近阅读", symbol: "clock") }
-                    if !workspace.isLocal { collection("主题", symbol: "number") }
-                    collection("报告", symbol: "doc.text")
 
-                    InvestmentSidebar(workspace: workspace, heading: {
-                        sidebarHeading("研究项目")
-                        navigation("组合与复盘", systemImage: "chart.pie", selected: workspace.route.project == InvestmentPortfolioPage.route) {
-                            workspace.open(project: InvestmentPortfolioPage.route, fresh: true)
+                    if workspace.research.available || !workspace.research.entries.isEmpty || !workspace.research.unreadable.isEmpty {
+                        sidebarHeading("研究")
+                        let alerts = workspace.research.active.reduce(0) { $0 + $1.project.openSignals.count }
+                        let project = workspace.route.project
+                        navigation("研究项目", systemImage: "研究项目", selected: project == ProjectsPage.route || project != nil && !Self.pages.contains(project),
+                                   status: alerts == 0 ? nil : "\(alerts) 条提醒") {
+                            workspace.open(project: ProjectsPage.route, fresh: true)
                         }
-                    }) { entry in
-                        navigation(entry.project.info.name, systemImage: "scope", selected: workspace.route.project == entry.id,
-                                   status: entry.project.openSignals.isEmpty ? nil : "\(entry.project.openSignals.count) 条提醒") {
-                            workspace.open(project: entry.id, fresh: true)
+                        navigation("组合与复盘", systemImage: "chart.pie", selected: project == InvestmentPortfolioPage.route) {
+                            workspace.open(project: InvestmentPortfolioPage.route, fresh: true)
                         }
                     }
 
                     if workspace.isLocal {
-                        sidebarHeading("资料来源")
-                        navigation(workspace.scopedFolder ?? "浏览来源", systemImage: "folder", selected: workspace.scopedFolder != nil && workspace.route.space == .library && workspace.route.project == nil) {
-                            sourceQuery = ""
-                            showSources = true
-                        }
-                        .popover(isPresented: $showSources, arrowEdge: .trailing) {
-                            let folders = Set(workspace.articles.map(\.source)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-                            let matches = folders.filter { sourceQuery.isEmpty || $0.localizedCaseInsensitiveContains(sourceQuery) }
-                            VStack(alignment: .leading, spacing: 10) {
-                                TextField("搜索 \(folders.count) 个来源", text: $sourceQuery)
-                                if matches.isEmpty { Text("没有匹配的来源").foregroundStyle(.secondary) }
-                                ScrollView {
-                                    LazyVStack(alignment: .leading, spacing: 2) {
-                                        ForEach(matches, id: \.self) { name in
-                                            Button {
-                                                showSources = false
-                                                workspace.resetFilters()
-                                                workspace.libraryScope = "folder:" + name
-                                                workspace.go(.library)
-                                            } label: {
-                                                HStack {
-                                                    Text(name).lineLimit(1).truncationMode(.middle)
-                                                    Spacer()
-                                                    if workspace.scopedFolder == name { Image(systemName: "checkmark") }
-                                                }.padding(6).contentShape(Rectangle())
-                                            }.buttonStyle(.plain).help(name)
-                                        }
-                                    }
-                                }
-                            }.padding(14).frame(width: 310, height: 365)
+                        sidebarHeading("来源")
+                        navigation("浏览来源", systemImage: "来源", selected: workspace.route.project == SourcesPage.route ||
+                                   workspace.scopedFolder != nil && workspace.route.space == .library && workspace.route.project == nil) {
+                            workspace.open(project: SourcesPage.route, fresh: true)
                         }
                     } else { sidebarHeading("固定来源") }
                     ForEach(workspace.isLocal ? [] : [Article.samples[2], workspace.evidence, Article.podcast]) { article in
@@ -641,20 +660,26 @@ struct WorkspaceView: View {
         .background(Theme.sidebar)
     }
 
+    /// Pages of the library that are opened like a project.
+    private static let pages: Set<String?> = [ProjectsPage.route, InvestmentPortfolioPage.route, SourcesPage.route, VaultPanel.route]
+
     private func sidebarHeading(_ title: String) -> some View {
         Text(title).font(.system(size: 12)).foregroundStyle(Theme.muted)
-            .padding(.top, 25).padding(.leading, 10).padding(.bottom, 9)
+            .padding(.top, 16).padding(.leading, 10).padding(.bottom, 5)
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func collection(_ title: String, symbol: String) -> some View {
-        navigation(title, systemImage: symbol,
-                   selected: workspace.route.space == .library && workspace.route.project == nil && workspace.libraryScope == title) {
+    private func collection(_ scope: String, title: String? = nil, symbol: String) -> some View {
+        navigation(title ?? scope, systemImage: symbol,
+                   selected: workspace.route.space == .library && workspace.route.project == nil && workspace.libraryScope == scope) {
             workspace.resetFilters()
-            workspace.libraryScope = title
+            workspace.libraryScope = scope
             workspace.go(.library)
         }
     }
+
+    private var showsNotes: Bool { workspace.route.space == .review && workspace.reviewPlace == .page(.notes) }
+    private var showsReports: Bool { workspace.route.space == .review && workspace.reviewPlace == .page(.reports) }
 
     private var reviewStatus: String? {
         guard let review = workspace.jobs?.review else { return nil }
@@ -678,9 +703,9 @@ struct WorkspaceView: View {
                 }
             }
                 .font(.system(size: 14, weight: selected ? .semibold : .regular))
-                .frame(maxWidth: .infinity, minHeight: 37, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
                 .padding(.horizontal, 10)
-                .background(selected ? Theme.selection : Color.clear, in: .rect(cornerRadius: 7))
+                .background(selected ? Theme.selection : Color.clear, in: .rect(cornerRadius: 9))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -691,7 +716,7 @@ struct WorkspaceView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    @ViewBuilder private func page(wide: Bool) -> some View {
+    @ViewBuilder private var page: some View {
         switch workspace.route.space {
         case .library:
             if let route = managementPath.last {
@@ -701,29 +726,25 @@ struct WorkspaceView: View {
             } else if workspace.route.project == VaultPanel.route, let vault = workspace.vault {
                 VaultPanel(library: workspace.local?.location.folder, session: vault)
                     .id(ObjectIdentifier(workspace))
+            } else if workspace.route.project == ProjectsPage.route {
+                ProjectsPage(workspace: workspace)
+            } else if workspace.route.project == SourcesPage.route {
+                SourcesPage(workspace: workspace)
             } else if let project = workspace.route.project {
                 InvestmentPage(workspace: workspace, id: project).id(project)
             } else {
-                LibraryList(workspace: workspace, position: $listPosition, compact: false, discover: navigateManagement)
+                ShelfView(workspace: workspace, position: $listPosition, discover: navigateManagement)
             }
         case .today:
-            TodayView(workspace: workspace, wide: wide)
+            TodayView(workspace: workspace)
         case .review:
-            if workspace.isLocal, let jobs=workspace.jobs {
-                ResearchDesk(workspace:workspace,jobs:jobs,name:displayName,page:$reviewPage,relationIndex:relationIndex)
-            } else {
-                let continuing = workspace.continuing
-                SampleReviewDesk(workspace: workspace, name: displayName,
-                                 answer: Binding(get: { sampleReviewAnswers[continuing] },
-                                                 set: { sampleReviewAnswers[continuing] = $0 }),
-                                 showsReports: $showSampleReviewReports)
-            }
+            ReviewDesk(workspace: workspace, relationIndex: relationIndex)
         case .profile:
             if let route = managementPath.last {
                 management(route).id(route.isPublic ? .subscriptions : route)
             } else {
                 ProfilePage(workspace: workspace, session: session, assistantName: displayName,
-                            path: $profilePath, navigate: navigateManagement) { profilePanel = $0 }
+                            path: $profilePath, tab: $workspace.profileTab, navigate: navigateManagement) { profilePanel = $0 }
             }
         }
     }
@@ -788,7 +809,17 @@ struct WorkspaceView: View {
         }
     }
 
+    /// The vault, while one of its articles is open.
+    private var openVaultItem: VaultSession? {
+        guard workspace.route.project == VaultPanel.route, let vault = workspace.vault, vault.item != nil else { return nil }
+        return vault
+    }
+
     private func goBack() {
+        if let openVaultItem {
+            openVaultItem.close()
+            return
+        }
         if workspace.selected == nil, !managementPath.isEmpty {
             managementPath.removeLast()
         } else if workspace.route.space == .profile, workspace.selected == nil, !profilePath.isEmpty {
@@ -913,7 +944,6 @@ struct WorkspaceView: View {
                 Text(article.title).font(.subheadline).foregroundStyle(Theme.muted)
                 if inspector == .assistant {
                     AssistantBox(workspace: workspace, displayName: displayName) { question, article in
-                        reviewPage = "问答"
                         workspace.askInReview(question, about: article)
                     }
                 } else if workspace.isLocal {
@@ -952,10 +982,10 @@ struct WorkspaceView: View {
                 Spacer()
                 Button("关闭") { showSearch = false }.keyboardShortcut(.cancelAction)
             }
-            TextField("标题、来源或关键词", text: $workspace.search)
+            TextField("标题、来源或关键词", text: $sheetWords)
                 .textFieldStyle(.roundedBorder)
             ScrollView {
-                LibraryResults(workspace: workspace, query: workspace.search) { matches in
+                LibraryResults(workspace: workspace, query: sheetWords) { matches in
                     LazyVStack(alignment: .leading) {
                         if matches.isEmpty { Text("没有匹配的资料。").foregroundStyle(Theme.muted) }
                         ForEach(matches) { article in

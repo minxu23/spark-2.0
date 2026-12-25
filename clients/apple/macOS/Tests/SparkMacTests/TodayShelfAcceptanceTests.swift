@@ -6,8 +6,8 @@ import Testing
 struct TodayShelfAcceptanceTests {
     private let now = Date(timeIntervalSince1970: 1_800_043_200)
 
-    private func article(_ id: String, kind: String, date: Date, text: String = "合成正文") -> Article {
-        Article(id: "local:" + id, kind: kind, source: "合成资料", title: id,
+    private func article(_ id: String, kind: String, date: Date, text: String = "合成正文", source: String = "合成资料") -> Article {
+        Article(id: "local:" + id, kind: kind, source: source, title: id,
                 summary: "合成摘要", sections: [text], modified: date)
     }
 
@@ -32,7 +32,7 @@ struct TodayShelfAcceptanceTests {
         workspace.back()
         #expect(workspace.selected?.id == brief.id)
         workspace.back()
-        #expect(!TodayEdition(workspace, now: now).leadRead)
+        #expect(!TodayEdition(workspace, now: now).briefRead)
 
         workspace.markTodayBriefRead(brief)
         workspace.openTodayBrief(brief, fromStart: true)
@@ -42,12 +42,10 @@ struct TodayShelfAcceptanceTests {
         workspace.restoreReading()
 
         let read = TodayEdition(workspace, now: now)
-        #expect(read.lead?.id == brief.id)
-        #expect(read.leadRead)
-        #expect(read.resumeID == source.id)
-        #expect(read.list(workspace).isEmpty)
-        workspace.todayCategory = "简报"
-        #expect(read.list(workspace).isEmpty)
+        #expect(read.brief?.id == brief.id)
+        #expect(read.briefRead)
+        #expect(read.resume?.id == source.id)
+        #expect(read.days(excluding: []).isEmpty)
     }
 
     @Test func quietAndOldBriefUseRealDatesAndKeepDistinctIssues() throws {
@@ -58,17 +56,62 @@ struct TodayShelfAcceptanceTests {
         let earlier = article("旧随手记", kind: "随手记", date: yesterday)
         let workspace = Workspace(local: LocalLibrary(location: loc, articles: [old, earlier], skipped: 0), defaults: nil)
         let quiet = TodayEdition(workspace, now: now)
-        #expect(quiet.lead == nil)
-        #expect(quiet.freshCount == 0)
-        #expect(quiet.resumeID == nil)
-        #expect(quiet.list(workspace).map(\.id) == [old.id, earlier.id])
+        #expect(quiet.brief == nil)
+        #expect(quiet.resume == nil)
+        #expect(quiet.days(excluding: []).isEmpty)
+        workspace.libraryScope = "简报"
+        #expect(workspace.filteredShelf(workspace.articles).map(\.id) == [old.id])
 
         let current = article("本期简报", kind: "简报", date: now)
         workspace.reload(LocalLibrary(location: loc, articles: [current, old, earlier], skipped: 0))
+        #expect(TodayEdition(workspace, now: now).brief?.id == current.id)
+        #expect(workspace.filteredShelf(workspace.articles).map(\.id) == [current.id, old.id])
+    }
+
+    @Test func daysStandInOrderAndLeaveOutWhatIsShownAbove() throws {
+        let loc = try LibraryLocation(WorkflowTests().root())
+        func day(_ back: Int) -> Date { now.addingTimeInterval(-Double(back) * 86_400) }
+        let articles = [article("前天", kind: "论文", date: day(2)), article("今天一", kind: "信息", date: now), article("昨天", kind: "剪藏", date: day(1)),
+                        article("今天二", kind: "播客", date: now.addingTimeInterval(-60)), article("随手记", kind: "随手记", date: now), article("报告", kind: "报告", date: now)]
+        let workspace = Workspace(local: LocalLibrary(location: loc, articles: articles, skipped: 0), defaults: nil)
         let edition = TodayEdition(workspace, now: now)
-        workspace.todayCategory = "简报"
-        #expect(edition.lead?.id == current.id)
-        #expect(edition.list(workspace).map(\.id) == [old.id])
+        let days = edition.days(excluding: ["local:今天二"])
+        #expect(days.map { $0.articles.map(\.title) } == [["今天一"], ["昨天"], ["前天"]])
+        #expect(Array(days.map(\.title).prefix(2)) == ["最新", "昨天"])
+        #expect(Set(edition.days(excluding: []).flatMap { $0.articles.map(\.title) }) == ["今天一", "今天二", "昨天", "前天"])
+    }
+
+    @Test func picksStayUntilOthersAreAskedFor() throws {
+        let loc = try LibraryLocation(WorkflowTests().root())
+        var articles = (1...7).map { article("文章\($0)", kind: "信息", date: now.addingTimeInterval(-Double($0)), source: "来源\($0)") }
+        articles.append(article("随手记", kind: "随手记", date: now))
+        let workspace = Workspace(local: LocalLibrary(location: loc, articles: articles, skipped: 0), defaults: nil)
+        workspace.pick()
+        let first = workspace.picks.map(\.id)
+        #expect(first.count == 3 && workspace.canPickOthers)
+        #expect(!first.contains("local:随手记"))
+        workspace.catalog.mark([articles[0]])
+        workspace.pick()
+        #expect(workspace.picks.map(\.id) == first)
+        workspace.pick(others: true)
+        #expect(workspace.picks.count == 3 && Set(workspace.picks.map(\.id)).isDisjoint(with: first))
+        #expect(workspace.unreadByKind["信息"] == 6 && workspace.unreadByKind["随手记"] == nil)
+    }
+
+    @Test func categoriesRememberTheirDisplay() throws {
+        let loc = try LibraryLocation(WorkflowTests().root())
+        let defaults = try #require(UserDefaults(suiteName: testSuite("ShelfDisplay")))
+        let library = LocalLibrary(location: loc, articles: [article("会议", kind: "会议", date: now)], skipped: 0)
+        let workspace = Workspace(local: library, defaults: defaults)
+        workspace.libraryScope = "会议"
+        #expect(!workspace.showsGroups)
+        workspace.catalog.group("会议", true)
+        #expect(workspace.showsGroups)
+        workspace.libraryScope = "全部"
+        #expect(!workspace.showsGroups)
+        let reopened = Workspace(local: library, defaults: defaults)
+        reopened.libraryScope = "会议"
+        #expect(reopened.showsGroups)
     }
 
     @Test func oldChineseAndISOBriefStampsAgree() throws {
@@ -81,7 +124,7 @@ struct TodayShelfAcceptanceTests {
     }
 
     @Test func categorySearchAndStagedFiltersKeepTheSelection() async throws {
-        #expect(Article.shelfTabs == ["全部", "剪藏", "随手记", "播客", "会议", "论文", "信息", "简报"])
+        #expect(Article.shelfTabs == ["全部", "随手记", "剪藏", "论文", "会议", "播客", "信息", "报告", "简报"])
         let loc = try LibraryLocation(WorkflowTests().root())
         let conference = article("会议材料", kind: "会议", date: now, text: "合成电力数据")
         let clipping = article("收录材料", kind: "剪藏", date: now, text: "合成电力假设")

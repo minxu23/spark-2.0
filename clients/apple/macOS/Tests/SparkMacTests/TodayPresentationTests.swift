@@ -3,24 +3,11 @@ import Testing
 @testable import SparkMac
 
 @MainActor struct TodayPresentationTests {
-    @Test func explicitRisksOnly() {
-        #expect(!TodayLine(id: "a", topic: "会议", text: "无新增风险").isRisk)
-        #expect(TodayLine(id: "b", topic: "项目", text: "风险预警：交付延期").isRisk)
-        #expect(TodayLine(id: "c", topic: "提醒", text: "延期", flagged: true).isRisk)
-    }
-
-    @Test func compactCategoryRowsPreserveShelfOrder() {
-        let rows = TodayFilters.compactRows
-        #expect(rows.map(\.count) == [4, 4])
-        #expect(rows.flatMap { $0 } == Article.shelfTabs)
-    }
-
-    @Test func categoriesHaveStableAccessibilityIdentifiers() {
-        let identifiers = Article.shelfTabs.map { TodayFilters.categoryIdentifier($0) }
-        #expect(identifiers == [
-            "today.category.全部", "today.category.剪藏", "today.category.随手记", "today.category.播客",
-            "today.category.会议", "today.category.论文", "today.category.信息", "today.category.简报",
-        ])
+    @Test func columnNeedsRoom() {
+        #expect(!PageShape(width: 899, open: true).hasColumn)
+        #expect(!PageShape(width: 1400, open: false).hasColumn)
+        #expect(PageShape(width: 900, open: true).column == 272)
+        #expect(PageShape(width: 2200, open: true).column == 320)
     }
 
     @Test func onlyExplicitEventsFromTodayForward() throws {

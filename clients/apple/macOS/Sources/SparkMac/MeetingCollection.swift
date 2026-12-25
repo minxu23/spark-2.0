@@ -38,16 +38,17 @@ extension MeetingCollection {
 extension LibraryJobs {
     /// Collects the chosen sessions of one meeting. `approval` is the model the person agreed to send the texts to.
     func collectMeeting(_ topics: [MeetingTopic], name: String, year known: String = "", source: URL, mode: EpisodeMode, workspace: Workspace, approval: ModelConnection?,
+                        feed given: Subscription? = nil, summarizes: Bool = true,
                         done: @escaping @MainActor (_ failures: [String: String], _ collected: Set<String>) -> Void = { _, _ in },
                         subtitles: @escaping @Sendable (URL) async throws -> CaptionTimeline = OfflineCapture.timedSubtitles,
                         video: @escaping @Sendable (URL) async throws -> OfflineCapture.Asset = OfflineCapture.video) {
         guard let library = workspace.local, accepts(library.location), !topics.isEmpty else { return }
         let episode = target(.episode), root = translationRoot
-        let cloud = mode != .link && episode.provider != .local ? episode : nil
+        let cloud = summarizes && mode != .link && episode.provider != .local ? episode : nil
         guard cloud == approval else { importSummary = "模型已变化，请重新确认。"; return }
         guard cloud?.model.isEmpty != true else { importSummary = "请在「我的 → 助手与模型」填写节目整理的模型名称。"; return }
-        let feed = Subscription.meeting(name, source: source)
-        let year = MeetingCollection.year(topics, name: name, known: known), dated = year.isEmpty ? "" : "year: \(year)\n"
+        let feed = given ?? .meeting(name, source: source)
+        let year = feed.kind == "会议" ? MeetingCollection.year(topics, name: name, known: known) : "", dated = year.isEmpty ? "" : "year: \(year)\n"
         busy = true
         importSummary = ""
         importProgress = "正在核对资料库…"
@@ -77,7 +78,7 @@ extension LibraryJobs {
                     var reason: String?
                     do {
                         let complete = try await EpisodeWriter.save(row, feed: feed, library: fresh, mode: mode, extraFields: dated + (topic.place?.fields ?? ""),
-                            localModel: episode.provider == .local ? episode.model : "", translationRoot: root, approvedCloud: cloud,
+                            localModel: summarizes && episode.provider == .local ? episode.model : "", translationRoot: root, approvedCloud: cloud,
                             checkPodcastWrite: {
                                 guard self.target(.episode) == episode else { throw LibraryIssue.changed }
                                 try self.checkPodcastWrite(workspace, location: fresh.location, path: row.path)
@@ -105,7 +106,7 @@ extension LibraryJobs {
                 let latest = try await Task { try await LocalLibrary.load(LocalLibrary.scan(fresh.location), replacing: fresh) }.value
                 if workspace.jobs === self { workspace.reload(latest) }
             } catch {
-                importSummary = (error as? LibraryWriter.Failure)?.errorDescription ?? "会议没有收录完成，请刷新书架后重试。"
+                importSummary = (error as? LibraryWriter.Failure)?.errorDescription ?? (feed.kind + "没有收录完成，请刷新书架后重试。")
             }
         }
     }

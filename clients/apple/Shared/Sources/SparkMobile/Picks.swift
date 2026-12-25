@@ -76,3 +76,29 @@ struct Picks {
         return result
     }
 }
+
+/// An article of a client that keeps its own library, such as the Mac, as 「推荐」 sees it.
+public struct PickCandidate: Sendable {
+    let id, category, source: String
+    let updated: Date
+    let isReady: Bool
+    let state: LocalLibrary.State
+
+    public init(id: String, category: String, source: String, updated: Date, isReady: Bool, read: Bool, starred: Bool, marks: Int, opened: Date?) {
+        self.id = id
+        self.category = category
+        self.source = source
+        self.updated = updated
+        self.isReady = isReady
+        // Only how many there are counts here.
+        state = LocalLibrary.State(read: read, starred: starred, opened: opened, more: marks)
+    }
+
+    /// Up to three articles, chosen like those on the phone.
+    public static func choose(from all: [PickCandidate]) -> [String] {
+        Picks(all.map {
+            Picks.Article(id: $0.id, category: $0.category, source: $0.source, updated: Int(max(0, $0.updated.timeIntervalSince1970)),
+                          isReady: $0.isReady, state: $0.state)
+        }).choose().map(\.id)
+    }
+}
