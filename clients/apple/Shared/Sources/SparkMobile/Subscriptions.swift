@@ -148,7 +148,7 @@ import SparkCore
         return order == .orderedSame ? first.id.uuidString < second.id.uuidString : order == .orderedAscending
     }
 
-    @discardableResult private func save(_ feed: Feed) -> Bool {
+    @discardableResult func save(_ feed: Feed) -> Bool {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try JSONEncoder().encode(feed).write(to: file(feed.id), options: LocalLibrary.options)
