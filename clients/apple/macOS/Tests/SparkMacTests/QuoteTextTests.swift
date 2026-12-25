@@ -36,4 +36,24 @@ import Testing
         #expect(!ReaderPreferences.hasNoBold("PingFangSC-Regular"))
         #expect(!ReaderPreferences.hasNoBold("system"))
     }
+
+    @MainActor @Test func boldWordsKeepTheLinesApartAsBefore() throws {
+        let prefs = ReaderPreferences(defaults: nil), plain = "合成的字，用来看行距。再接一句，凑够三行的长度。"
+        func quote(_ text: String) -> CGFloat {
+            NSHostingView(rootView: QuoteWords(blocks: QuoteMarkup.blocks(text)).environment(prefs)
+                .fixedSize(horizontal: false, vertical: true).frame(width: 190)).fittingSize.height
+        }
+        if #available(macOS 26, *) { #expect(quote("**合成**" + plain.dropFirst(2)) == quote(plain)) }
+
+        func marked(_ text: String) -> NSAttributedString {
+            MarkedDrawing(source: text, role: .body, quoted: false, face: prefs.layout.body, size: 17, line: 1.88,
+                          palette: .cloud, marks: []).draw().text
+        }
+        func height(_ text: NSAttributedString) -> CGFloat {
+            text.boundingRect(with: CGSize(width: 208, height: 9999), options: .usesLineFragmentOrigin).height
+        }
+        let bold = marked("**合成**" + plain.dropFirst(2))
+        #expect((bold.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.fontName == "PingFangSC-Semibold")
+        #expect(abs(height(bold) - height(marked(plain))) < 0.5)
+    }
 }
