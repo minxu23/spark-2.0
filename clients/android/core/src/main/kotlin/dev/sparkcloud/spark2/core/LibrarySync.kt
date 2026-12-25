@@ -882,7 +882,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
                         listOfNotNull(mine.moved, theirs.moved).maxOrNull())
     }
 
-    internal companion object {
+    companion object {
         /** The latest articles of the service that come to this phone. */
         const val LIMIT = 1000
         private const val FULL = "你的存储空间已满，请联系管理员提高上限。"
