@@ -155,8 +155,8 @@ class Workspace:
             with closing(sqlite3.connect(path, timeout=10)) as c:
                 c.execute("PRAGMA journal_mode=WAL")
         with self.transaction() as c:
-            from . import articles, continuity, investment, library, member_models, reading, relays, reports, subscription_history, tasks
-            c.executescript(subscription_history.SCHEMA + """
+            from . import articles, continuity, investment, library, member_models, reading, relays, reports, subscription_history, subscription_sources, tasks
+            c.executescript(subscription_sources.SCHEMA + subscription_history.SCHEMA + """
             CREATE TABLE IF NOT EXISTS subscription_sources(
                 id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
                 url TEXT NOT NULL, group_name TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
@@ -606,7 +606,7 @@ class Workspace:
                         reviewChoice=review_answers.shown(self, c, me, role, paired) if available else "",
                         memberModels=available and self.own_models and role != "guest" and not paired,
                         articleEdition=available and self.own_models and self.enabled and role != "guest", subscriptionSources=can_manage_sources,
-                        subscriptionAutomation=can_manage_sources, jobBatch=available and role != "guest", jobPause=available and self.enabled and role != "guest", service=self.mode, member=me, role=role, paired=paired,
+                        subscriptionAutomation=can_manage_sources, subscriptionMeetings=can_manage_sources, jobBatch=available and role != "guest", jobPause=available and self.enabled and role != "guest", service=self.mode, member=me, role=role, paired=paired,
                         workspace=c.execute("SELECT id FROM identity").fetchone()[0],
                         episode=available and self.enabled and role != "guest", quota=self.quota,
                         remaining=self.remaining(c, me, now))

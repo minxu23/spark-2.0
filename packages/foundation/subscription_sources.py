@@ -12,6 +12,14 @@ UNREADABLE = ("skyfall.dev", "chadnauseam.com", "danielwirtz.com", "venturebeat.
 # These feeds open, but the sites often refuse to serve the articles.
 LIMITED = ("fastcompany.com", "towardsai.net")
 FIELDS = 'id, revision, name, kind, url, group_name AS "group"'
+# A meeting is a podcast whose talks belong together. Clients that do not know it keep showing a podcast.
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meetings(source TEXT PRIMARY KEY);
+-- Where a talk stands in the agenda of its meeting.
+CREATE TABLE IF NOT EXISTS meeting_talks(
+    source TEXT NOT NULL, video TEXT NOT NULL, track TEXT NOT NULL, number INTEGER NOT NULL, PRIMARY KEY(source,video));
+CREATE INDEX IF NOT EXISTS talk_places ON meeting_talks(video);
+"""
 
 
 def address(data):
@@ -60,17 +68,40 @@ def limited(url):
     return _belongs(url, LIMITED)
 
 
+def is_meeting(c, key):
+    return c.execute("SELECT 1 FROM meetings WHERE source=?", (key,)).fetchone() is not None
+
+
+def shown(c, row):
+    return dict(row, meeting=is_meeting(c, row["id"]))
+
+
+def _mark(c, owner, key, meeting):
+    """Gather the talks of this source as a meeting, or as episodes again. Those already here follow."""
+    if meeting:
+        c.execute("INSERT OR IGNORE INTO meetings VALUES(?)", (key,))
+    else:
+        c.execute("DELETE FROM meetings WHERE source=?", (key,))
+        c.execute("DELETE FROM meeting_talks WHERE source=?", (key,))
+    c.execute("""UPDATE material_labels SET category=? WHERE kind='job' AND category=?
+                 AND source=(SELECT name FROM subscription_sources WHERE id=?)
+                 AND id IN (SELECT j.id FROM jobs j JOIN feed_items i ON i.source=? AND i.video<>''
+                            AND i.video=CASE WHEN json_valid(j.payload) THEN json_extract(j.payload,'$.video') END
+                            WHERE j.owner=?)""",
+              (*(("会议", "播客") if meeting else ("播客", "会议")), key, key, owner))
+
+
 def manage(c, op, owner, data):
     if op == "subscription_sources":
         require(not data)
         rows = c.execute(f"SELECT {FIELDS} FROM subscription_sources WHERE owner=? AND active "
                          "ORDER BY group_name, name, id", (owner,))
-        return {"sources": [dict(row) for row in rows]}
+        return {"sources": [shown(c, row) for row in rows.fetchall()]}
 
     editing = "id" in data or op == "subscription_unsubscribe"
     if editing:
         key = string(data, "id")
-        row = c.execute("SELECT revision FROM subscription_sources WHERE owner=? AND id=? AND active",
+        row = c.execute("SELECT revision,kind FROM subscription_sources WHERE owner=? AND id=? AND active",
                         (owner, key)).fetchone()
         require(row, 404, "source_not_found")
         revision = data.get("revision")
@@ -85,18 +116,26 @@ def manage(c, op, owner, data):
     group = data.get("group", "")
     require(name.isprintable() and isinstance(group, str) and len(group) <= 128 and group.isprintable())
     if editing:
-        require(set(data) == {"id", "revision", "name", "group"})
+        require(set(data) - {"meeting"} == {"id", "revision", "name", "group"})
+        if "meeting" in data:
+            require(type(data["meeting"]) is bool and (row["kind"] == "podcast" or not data["meeting"]))
+            if data["meeting"] != is_meeting(c, key):
+                _mark(c, owner, key, data["meeting"])
         c.execute("UPDATE subscription_sources SET name=?,group_name=?,revision=revision+1 WHERE owner=? AND id=?",
                   (name, group.strip(), owner, key))
     else:
-        require(data.keys() <= {"name", "kind", "url", "group"})
+        require(data.keys() <= {"name", "kind", "url", "group", "meeting"})
         kind = data.get("kind")
         require(kind in ("podcast", "info"))
+        meeting = data.get("meeting", False)
+        require(type(meeting) is bool and (kind == "podcast" or not meeting))
         url = readable(address(data))
         key = uid()
         saved = c.execute("INSERT INTO subscription_sources(id,owner,name,kind,url,group_name) "
                           "VALUES(?,?,?,?,?,?) ON CONFLICT(owner,kind,url) WHERE active DO NOTHING",
                           (key, owner, name, kind, url, group.strip()))
         require(saved.rowcount == 1, 409, "duplicate_source")
-    return dict(c.execute(f"SELECT {FIELDS} FROM subscription_sources WHERE owner=? AND id=?",
-                          (owner, key)).fetchone())
+        if meeting:
+            c.execute("INSERT INTO meetings VALUES(?)", (key,))
+    return shown(c, c.execute(f"SELECT {FIELDS} FROM subscription_sources WHERE owner=? AND id=?",
+                              (owner, key)).fetchone())

@@ -7,7 +7,10 @@ const states = {
   ignored: "已忽略", collected: "已收录", processing: "处理中"
 };
 const runnable = new Set(["new", "backlog", "unknown", "failed"]);
-const kindName = kind => ({ info: "信息", podcast: "播客" })[kind] ?? kind;
+const kindName = kind => ({ info: "信息", podcast: "播客", meeting: "会议" })[kind] ?? kind;
+// A meeting is a podcast whose talks belong together.
+const sourceKind = source => source.meeting ? "meeting" : source.kind;
+const asKind = kind => kind === "meeting" ? { kind: "podcast", meeting: true } : { kind };
 const serviceName = service => ({ team: "Team · 团队服务", cloud: "Cloud · 云端服务" })[service] ?? "订阅服务";
 const executionLocations = new Map([["team", "Team · 团队服务"], ["cloud", "Cloud · 云端服务"], ["local", "本机"]]);
 const waitReasons = new Map([
@@ -226,6 +229,7 @@ let canRetry = false;
 let jobs = null;
 let canBatch = false;
 let canSchedule = false;
+let canGather = false; // Whether the service knows meetings.
 let canProcessEpisodes = false;
 let pendingBatch = null;
 let pendingSchedule = null;
@@ -345,7 +349,7 @@ function disconnect(message = "", error = false, keep = error) {
   canPause = false;
   canRetry = false;
   jobs = null;
-  canBatch = canSchedule = canProcessEpisodes = false;
+  canBatch = canSchedule = canGather = canProcessEpisodes = false;
   articles = pendingArticle = null;
   pendingBatch = pendingSchedule = null;
   pairedDevices = noDevices;
@@ -538,7 +542,7 @@ const matches = (text, query) => String(text ?? "").toLocaleLowerCase().includes
 
 function filteredSources() {
   return inbox.sources.filter(source =>
-    (!$("kind").value || source.kind === $("kind").value) &&
+    (!$("kind").value || sourceKind(source) === $("kind").value) &&
     (!$("group").value || groupKey(source) === $("group").value));
 }
 
@@ -819,13 +823,13 @@ function renderSources() {
 function sourceStatus(source) {
   const trouble = source.error ? sourceError(source.error) :
     ["quota", "disabled", "storage_limit"].includes(source.lastRun) ? runStates[source.lastRun] : "";
-  return [kindName(source.kind), source.checked > 0 ? `上次检查 ${date(source.checked)}` : "还没有检查过",
+  return [kindName(sourceKind(source)), source.checked > 0 ? `上次检查 ${date(source.checked)}` : "还没有检查过",
     source.interval && source.autoCollect ? "自动加工" : "",
     source.interval && source.nextCheck > 0 ? `下次 ${date(source.nextCheck)}` : "", trouble].filter(Boolean).join(" · ");
 }
 
 function sourceMenu(source) {
-  modal(source.name, `<p>${esc(kindName(source.kind))} · ${esc(source.group || "未分组")}</p>
+  modal(source.name, `<p>${esc(kindName(sourceKind(source)))} · ${esc(source.group || "未分组")}</p>
     <p class="muted">${esc(source.url)}</p>
     ${canAutomate(source) ? `<p>${esc(scheduleSummary(source))}</p>` : ""}
     <div class="actions">${button("查看条目", "source-items", source.id)}${button("编辑名称和分组", "edit", source.id)}
@@ -4119,9 +4123,14 @@ function askIntervals(all, interval, back) {
     button("取消", "close") + button("确认修改", "confirm-schedule", "", "primary"));
 }
 
+const kindOptions = () => `<option value="info">信息</option><option value="podcast">播客</option>${canGather ? '<option value="meeting">会议</option>' : ""}`;
+const meetingHelp = "会议填列出全部录像的议程网页，会自动读出分会。也可以填 YouTube 播放列表，但没有分会，而且每次只能读到最新的 15 个视频。";
+
 function sourceForm(source) {
-  const fields = source ? "" : `<label>类别<select name="kind"><option value="info">信息</option>
-    <option value="podcast">播客</option></select></label>
+  const fields = source ? canGather && source.kind === "podcast" ?
+    `<label><input name="meeting" type="checkbox" ${source.meeting ? "checked" : ""}> 这是一场会议</label>` : "" :
+    `<label>类别<select name="kind">${kindOptions()}</select></label>
+    ${canGather ? `<p class="muted">${meetingHelp}</p>` : ""}
     <label>订阅地址<input name="url" type="url" placeholder="https://" maxlength="2048" required></label>`;
   modal(source ? "编辑来源" : "新增来源", `<form id="source-form">
     <label>名称<input name="name" value="${esc(source?.name)}" maxlength="128" required></label>
@@ -4131,8 +4140,9 @@ function sourceForm(source) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const fields = { name: data.get("name").trim(), group: data.get("group").trim() };
-    if (source) Object.assign(fields, { id: source.id, revision: source.revision });
-    else Object.assign(fields, { kind: data.get("kind"), url: data.get("url").trim() });
+    if (source) Object.assign(fields, { id: source.id, revision: source.revision },
+      canGather && source.kind === "podcast" ? { meeting: data.has("meeting") } : {});
+    else Object.assign(fields, { ...asKind(data.get("kind")), url: data.get("url").trim() });
     run(async () => {
       await post("subscription_save", fields);
       $("dialog").close();
@@ -4251,7 +4261,7 @@ function addedToShelf(id = "") {
 
 function importForm() {
   modal("批量导入", `<form id="source-import-form">
-    <label>类别<select name="kind"><option value="info">信息</option><option value="podcast">播客</option></select></label>
+    <label>类别<select name="kind">${kindOptions()}</select></label>
     <label>分组<input name="group" maxlength="128"></label>
     <label>订阅地址<textarea name="urls" rows="6" placeholder="每行一个 HTTPS 地址" required></textarea></label>
     </form>`, button("取消", "close") + '<button class="primary" form="source-import-form">导入来源</button>');
@@ -4266,7 +4276,7 @@ function importForm() {
       entries = lines.map(url => {
         const address = new URL(url);
         if (address.protocol !== "https:" || address.username || address.password || address.hash || url.length > 2048) throw new Error();
-        return { name: address.hostname, url, kind: data.get("kind"), group: data.get("group").trim() };
+        return { name: address.hostname, url, ...asKind(data.get("kind")), group: data.get("group").trim() };
       });
     } catch {
       notify("请逐行输入有效的 HTTPS 订阅地址。", true);
@@ -4601,6 +4611,7 @@ function adoptCapabilities(caps) {
   }
   canBatch = caps.jobBatch === true && caps.taskExecution === true;
   canSchedule = caps.subscriptionAutomation === true;
+  canGather = caps.subscriptionMeetings === true;
   if (!canBatch) {
     jobSelection.clear();
   }

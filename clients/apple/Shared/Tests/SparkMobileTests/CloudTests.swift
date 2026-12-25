@@ -134,6 +134,29 @@ import Testing
         #expect(try await library.all().count == 3)
     }
 
+    /// The service read the agenda of the meeting.
+    @Test func someTracksOfAMeeting() async throws {
+        await service.set {
+            for (place, track) in ["电网", "电网", "排水", ""].enumerated() {
+                $0.articles["talk-\(place)"] = .init(title: "议题\(place)", body: "整理稿\(place)", category: "会议", source: "示例大会", updated: 200 + place,
+                                                     isEpisode: true, page: "https://example.invalid/\(place)", notes: "小结", track: track, number: 4 - place)
+            }
+        }
+        let (local, sync, library) = try await connect()
+        func meeting() async throws -> Gathering { try #require(try await local.gathered("会议")?.first) }
+        let before = try await meeting()
+        #expect(before.tracks.map(\.name) == ["电网", "排水"] && before.talks.map(\.number) == [1, 2, 3, 4])
+        #expect(try await local.cloud()?.earlier.first?.about == "排水、电网")
+        sync.take(before.tracks[0].talks.map(\.item))
+        #expect(await until { sync.download?.isOver == true })
+        #expect(try await library.all().count == 2)
+        // Those that are here now stay in their track.
+        #expect(try await library.entry("episode-talk-0")?.track == "电网")
+        let after = try await meeting()
+        #expect(after.tracks.map(\.name) == ["电网", "排水"] && after.tracks.map(\.talks.count) == [2, 1] && after.talks.count == 4)
+        #expect(!after.tracks[0].talks.contains { LibrarySync.canTake($0.item) } && LibrarySync.canTake(after.tracks[1].talks[0].item))
+    }
+
     @Test func itGoesOnWhenTheServiceAnswersAgain() async throws {
         await fill()
         let (local, sync, library) = try await connect()
