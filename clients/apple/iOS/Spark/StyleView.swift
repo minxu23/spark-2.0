@@ -53,6 +53,7 @@ struct StyleView: View {
                 slider("行距", $appearance.style.line, ReadingStyle.lines, step: 0.05) { $0.formatted(.number.precision(.fractionLength(2))) }
                 slider("页边距", $appearance.style.margin, ReadingStyle.margins, step: 1) { "\(Int($0)) 点" }
                 slider("最大栏宽", $appearance.style.width, ReadingStyle.widths, step: 2) { "\(Int($0)) 点" }
+                    .listRowSeparator(.hidden, edges: .bottom)
                 levels("标题大小", $appearance.style.headings)
                 levels("段落间距", $appearance.style.gaps)
                 Toggle("两端对齐", isOn: $appearance.style.justified).toggleStyle(.palette)
@@ -127,9 +128,12 @@ struct StyleView: View {
                 Text(text(value.wrappedValue)).foregroundStyle(Color.tone(.muted)).monospacedDigit()
             }
             .accessibilityHidden(true)
-            Slider(value: value, in: range, step: step) { Text(title) }
+            // With a step of its own the system would draw a dot for every one.
+            Slider(value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = range.lowerBound + (($0 - range.lowerBound) / step).rounded() * step }), in: range) { Text(title) }
                 .tint(Color.tone(.signal)).frame(minHeight: 44)
                 .accessibilityValue(text(value.wrappedValue))
+                // Without a step the system would move by a tenth.
+                .accessibilityAdjustableAction { value.wrappedValue = min(max(value.wrappedValue + ($0 == .increment ? step : -step), range.lowerBound), range.upperBound) }
         }
     }
 }

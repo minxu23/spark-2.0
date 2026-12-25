@@ -323,6 +323,8 @@ private struct LicensesView: View {
             .task {
                 let all = Bundle.main.url(forResource: "LICENSES", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
                 text = all.range(of: "\nKaTeX").map { String(all[$0.lowerBound...].dropFirst()) } ?? all
+                let fonts = Bundle.main.url(forResource: "OFL", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+                if !fonts.isEmpty { text += "\n\n" + fonts }
             }
     }
 }

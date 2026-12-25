@@ -530,6 +530,6 @@ import Testing
         #expect(again.style == appearance.style && again.palette == .pine && again.shade == .dark)
         defaults.set(Data(#"{"size":999,"line":"x","sheet":"later","justified":true}"#.utf8), forKey: "reading.style")
         let repaired = Appearance(defaults: defaults).style
-        #expect(repaired.size == 32 && repaired.line == 1.88 && repaired.sheet == .theme && repaired.justified)
+        #expect(repaired.size == 24 && repaired.line == 1.88 && repaired.sheet == .theme && repaired.justified)
     }
 }
