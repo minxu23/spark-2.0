@@ -169,9 +169,7 @@ private const val ARTICLE = "根据这一篇的内容回答。每个问题都会
 @Composable
 private fun TurnView(turn: Discussion.Turn, open: (String) -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
     SelectionContainer { Text(turn.question, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold) }
-    val blocks = remember(turn.answer) { ArticleBlock.parse(turn.answer) }
-    // It is no article, so nothing in it can be marked, and no picture is loaded.
-    SelectionContainer { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { blocks.forEach { AnswerBlock(it.kind) } } }
+    PlainArticle(turn.answer)
     if (turn.remark.isNotEmpty()) Meta(turn.remark)
     if (turn.sources.isNotEmpty()) Column {
         Text("出处", color = Spark.colors.muted, style = Spark.meta, fontWeight = FontWeight.SemiBold)
@@ -183,6 +181,13 @@ private fun TurnView(turn: Discussion.Turn, open: (String) -> Unit) = Column(Mod
         }
     }
     HorizontalDivider(color = Spark.colors.rule)
+}
+
+/** A text that is no article of the person, so nothing in it can be marked, and no picture is loaded. */
+@Composable
+fun PlainArticle(text: String) {
+    val blocks = remember(text) { ArticleBlock.parse(text) }
+    SelectionContainer { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { blocks.forEach { AnswerBlock(it.kind) } } }
 }
 
 @Composable

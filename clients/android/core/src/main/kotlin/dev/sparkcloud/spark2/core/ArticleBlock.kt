@@ -68,7 +68,7 @@ data class ArticleBlock(val paragraph: Int, val kind: Kind) {
         fun host(address: String): String? = address.toHttpUrlOrNull()?.host
 
         /** `URLDecoder` would also turn a plus sign into a space. */
-        private fun percentDecoded(text: String): String {
+        internal fun percentDecoded(text: String): String {
             if ('%' !in text) return text
             val source = text.toByteArray()
             val bytes = ByteArrayOutputStream()

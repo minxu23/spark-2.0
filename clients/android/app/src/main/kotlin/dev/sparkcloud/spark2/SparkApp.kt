@@ -18,6 +18,7 @@ import dev.sparkcloud.spark2.core.ModelKeys
 import dev.sparkcloud.spark2.core.NoteDraft
 import dev.sparkcloud.spark2.core.Standalone
 import dev.sparkcloud.spark2.core.Transport
+import dev.sparkcloud.spark2.core.Vault
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +70,9 @@ open class SparkApp : Application() {
     }
 
     val note by lazy { NoteDraft(root) }
+    /** It has nothing to do with the library, and a backup or another phone never gets it. */
+    val vault by lazy { Vault(File(noBackupFilesDir, "Vault"), scope) }
+    val vaultKey by lazy { VaultKey(this) }
 }
 
 class MainActivity : ComponentActivity() {
@@ -93,6 +97,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.shown(true)
+        app.vault.back()
         session.resume()
         WorkService.start(app)
     }
@@ -100,6 +105,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         app.shown(false)
+        app.vault.leave()
         session.flush()
         // What the reader did last goes to the service while the system still lets Spark run.
         session.work { session.leave() }

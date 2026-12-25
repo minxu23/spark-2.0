@@ -318,6 +318,20 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         _state.update { it.copy(section = section, jump = Jump(section, row, isAsked = true)) }
     }
 
+    /** Goes to the paragraph with these words, which another copy of the article may count differently. False when it is not here. */
+    fun goTo(words: String): Boolean {
+        val now = state.value
+        val paragraph = now.paragraphs[ReadingSection.BODY].orEmpty().indexOfFirst { ArticleText.plain(it) == words }
+        val block = now.blocks[ReadingSection.BODY].orEmpty().indexOfFirst { it.paragraph == paragraph }
+        if (paragraph < 0 || block < 0) return false
+        go(ReadingSection.BODY, block)
+        return true
+    }
+
+    /** The source of the paragraph that holds a highlight. Only the text itself can be shared with others. */
+    fun paragraph(highlight: Highlight): String? =
+        if (highlight.section != ReadingSection.BODY || highlight.id !in state.value.spots) null else state.value.paragraphs[ReadingSection.BODY]?.getOrNull(highlight.paragraph)
+
     /** The screen went there. Coming back to the page must not lead there again. */
     fun followed(jump: Jump) = _state.update { if (it.jump === jump) it.copy(jump = null) else it }
 

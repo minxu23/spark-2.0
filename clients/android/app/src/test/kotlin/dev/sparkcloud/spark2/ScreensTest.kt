@@ -905,6 +905,129 @@ let x = 1
         wait { app.session.connection.value != null }
     }
 
+    private fun click(text: String) = screen.onAllNodesWithText(text).onLast().performClick()
+
+    @Test fun aCloudHasASquare() {
+        val service = (app as TrialApp).service
+        service.isCloud = true
+        TrialService.PICTURE = java.util.Base64.getEncoder().encodeToString(ByteArrayOutputStream().also { Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff4477aa.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray())
+        service.put("far", "服务上的文章", "第一段，说说同步。\n\n第二段。")
+        start()
+        click("书架")
+        assertEquals(0, screen.onAllNodesWithText("公共订阅与广场").fetchSemanticsNodes().size)
+        pair()
+        waitFor("分类")
+        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("公共订阅与广场"))
+        shot("a0-shelf")
+        screen.onNodeWithText("公共订阅与广场").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("先在「来源」里关注")
+        click("来源")
+        waitFor("合成日报")
+        screen.onNodeWithContentDescription("关注：合成日报").performClick()
+        waitFor("取消关注")
+        shot("a1-sources")
+        click("最新")
+        waitFor("三种做法的比较")
+        screen.onNodeWithContentDescription("收录：三种做法的比较").performClick()
+        waitFor("阅读")
+        shot("a2-latest")
+        click("广场")
+        waitFor("周末读到的一篇好文章")
+        shot("a3-square")
+        click("全文")
+        wait { screen.onAllNodesWithContentDescription("图片 1").fetchSemanticsNodes().isNotEmpty() }
+        shot("a4-post")
+        // An own article on the service can be recommended.
+        click("今天")
+        waitFor("服务上的文章")
+        screen.onAllNodesWithText("服务上的文章")[0].performClick()
+        wait { texts().any { "说说同步" in it.text } }
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        waitFor("推荐到广场…")
+        click("公开划线")
+        waitFor("4 人划过")
+        shot("a5-marks")
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        click("推荐到广场…")
+        waitFor("公开昵称")
+        shot("a6-write")
+        screen.onNodeWithText("预览").performScrollTo().performClick()
+        waitFor("请填写公开昵称")
+        screen.onNode(hasSetTextAction() and androidx.compose.ui.test.hasContentDescription("公开昵称")).performTextInput("合成读者")
+        screen.onNodeWithText("预览").performScrollTo().performClick()
+        waitFor("我有权公开这些内容")
+        shot("a7-preview")
+        screen.onNodeWithText("我有权公开这些内容").performScrollTo().performClick()
+        screen.onNodeWithText("发布").performScrollTo().performClick()
+        waitFor("撤回")
+        shot("a8-own")
+    }
+
+    @Test fun theVaultOpensWithItsPassword() {
+        val encoder = java.util.Base64.getEncoder()
+        fun seal(key: ByteArray, plain: ByteArray, more: ByteArray) = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(javax.crypto.Cipher.ENCRYPT_MODE, javax.crypto.spec.SecretKeySpec(key, "AES"), javax.crypto.spec.GCMParameterSpec(128, ByteArray(12)))
+            updateAAD(more)
+            doFinal(plain)
+        }
+        val outer = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(javax.crypto.spec.PBEKeySpec("trial".toCharArray(), ByteArray(16), 100_000, 256)).encoded
+        val key = ByteArray(32) { it.toByte() }
+        val wrapped = seal(outer, key, "SPKVAULT1".toByteArray())
+        val header = """{"version":1,"kdf":{"algorithm":"pbkdf2-sha256","iterations":100000,"salt":"${encoder.encodeToString(ByteArray(16))}"},"wrapped_key":{"nonce":"${encoder.encodeToString(ByteArray(12))}","ciphertext":"${encoder.encodeToString(wrapped.copyOf(32))}","tag":"${encoder.encodeToString(wrapped.copyOfRange(32, 48))}"}}"""
+        val picture = ByteArrayOutputStream().also { Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff4477aa.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        fun file(name: String, data: ByteArray) = JSONObject().put("path", name).put("data", encoder.encodeToString(data))
+        fun pack(id: String, title: String, body: String) = "$id.spark-enc" to "SPKENC1".toByteArray() + ByteArray(12) + seal(key, JSONObject().put("format", "spark-vault-item").put("version", 1).put("kind", "clip").put("title", title).put("source", "合成来源").put("date", "2026-01-02").put("added_at", id)
+            .put("files", JSONArray(listOf(file("a.md", body.toByteArray()), file("附件/a.png", picture), file("附件/材料.pdf", byteArrayOf(1)))))
+            .put("records", JSONObject().put("excerpts", JSONArray(listOf("一句摘录"))).put("remark", JSONObject().put("note", "一段感想"))).toString().toByteArray(), "SPKENC1".toByteArray() + id.toByteArray())
+        val files = listOf(".vault.json" to header.toByteArray(), pack("00000000000000a1", "锁起来的一篇", "## 小标题\n\n正文，**重点**。\n\n![](附件/a.png)"), pack("00000000000000b2", "另一篇", "正文"))
+        start()
+        click("我的")
+        waitFor("保险箱")
+        click("保险箱")
+        waitFor("选择压缩包")
+        shot("b0-vault-empty")
+        screen.runOnUiThread { app.session.work { app.vault.bring(object : dev.sparkcloud.spark2.core.Vault.Source { override fun entries() = files.asSequence().map { (name, data) -> dev.sparkcloud.spark2.core.Vault.Source.Entry(name) { data.inputStream() } } }) } }
+        waitFor("2 篇，已锁上")
+        assertTrue(screen.activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+        screen.onNode(hasSetTextAction()).performTextInput("wrong")
+        click("解锁")
+        waitFor("密码不对")
+        shot("b1-vault-locked")
+        screen.onNode(hasSetTextAction()).performTextInput("trial")
+        click("解锁")
+        waitFor("锁起来的一篇")
+        shot("b2-vault-list")
+        click("锁起来的一篇")
+        wait { screen.onAllNodesWithContentDescription("图片").fetchSemanticsNodes().isNotEmpty() }
+        shot("b3-vault-article")
+        click("锁上")
+        waitFor("已锁上")
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.waitForIdle()
+        assertEquals(0, screen.activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    @Test fun onlyWhatThePersonChoseIsTidiedAway() {
+        val picture = ByteArrayOutputStream().also { Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff4477aa.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        start()
+        val id = collect("有多余图片的文章", "看图 ![](attachments/used.png)", listOf(NamedFile("used.png", picture), NamedFile("spare.png", picture + 0)))
+        runBlocking { app.session.openLibrary()!!.editor(id)!!.let { editor -> editor.open(); editor.change(body = "看图 ![](attachments/used.png)"); editor.save() } }
+        click("我的")
+        waitFor("清理没有用到的文件")
+        screen.onNodeWithText("清理没有用到的文件").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("spare.png")
+        // It was collected only now.
+        waitFor("清理（0 KB）")
+        screen.onNodeWithText("有多余图片的文章").performClick()
+        shot("c0-cleanup")
+        screen.onNodeWithText("清理（", substring = true).performClick()
+        waitFor("删除 1 张图片？")
+        shot("c1-ask")
+        click("删除")
+        waitFor("没有可以清理的内容")
+    }
+
     @Test fun aServiceIsAskedAboutBeforeAnythingIsSent() {
         val service = (app as TrialApp).service
         service.put("far", "服务上的文章", "第一段，说说同步。\n\n第二段。")

@@ -172,6 +172,8 @@ class PublicList<T> internal constructor(private val connection: Connection, pri
  */
 class Square internal constructor(private val connection: Connection) {
     private val session get() = connection.session
+    /** This Cloud counts highlights and shows public remarks beside articles. */
+    val hasMarks get() = connection.info.publicMarks
     val directory = Remote(connection) { it.publicSources() }
     private val latest = mutableMapOf<String, PublicList<PublicDirectory.Item>>()
     /** What all members made public. */

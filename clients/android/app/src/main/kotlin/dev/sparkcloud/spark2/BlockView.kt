@@ -54,6 +54,7 @@ import dev.sparkcloud.spark2.core.ArticleBlock.Kind
 import dev.sparkcloud.spark2.core.ArticleText
 import dev.sparkcloud.spark2.core.ReaderPage
 import dev.sparkcloud.spark2.core.ReadingRow
+import dev.sparkcloud.spark2.core.Unused
 import dev.sparkcloud.spark2.core.ReadingStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -214,7 +215,7 @@ private fun PictureView(image: Kind.Image, page: ReaderPage, state: ReaderPage.S
         }
         state.pictures == ReaderPage.Pictures.FAILED -> Note("图片没有取到。", "重试") { scope.launch { page.loadPictures() } }
         // An attachment that is no picture opens in the app for it.
-        damaged && name != null && data != null && !looksLikePicture(name) -> PlainButton("附件：${image.alt.ifEmpty { name }}") { touch.openFile(name) }
+        damaged && name != null && data != null && !Unused.isPicture(name) -> PlainButton("附件：${image.alt.ifEmpty { name }}") { touch.openFile(name) }
         damaged || state.pictures == ReaderPage.Pictures.READY && data == null ->
             Note("这张图片缺失或已损坏" + if (image.alt.isEmpty()) "。" else "：${image.alt}")
         else -> Box(Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(6.dp)).background(Spark.colors.side)
@@ -222,4 +223,4 @@ private fun PictureView(image: Kind.Image, page: ReaderPage, state: ReaderPage.S
     }
 }
 
-private fun looksLikePicture(name: String) = name.substringAfterLast('.', "").lowercase() in listOf("jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "bmp", "svg")
+

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -19,12 +20,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -38,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -88,26 +93,27 @@ fun WebScreen(page: ReaderPage, /** Always an encrypted one. The browser gets th
             val read = text
             if (isWhole) SitePage(address)
             else if (read == null) Page { why?.let { Note(it, "重试") { tries += 1 } } ?: Working("正在提取正文…") }
-            else CompositionLocalProvider(LocalReadingLook provides ReadingLook(appearance.style)) { Extracted(page, address, read.first, read.second) }
+            else CompositionLocalProvider(LocalReadingLook provides ReadingLook(appearance.style)) { Extracted(page, ArticleBlock.host(address) ?: address, read.first, read.second) }
         }
     }
 }
 
 @Composable
-private fun Extracted(page: ReaderPage, address: String, title: String, state: ReaderPage.State) {
+internal fun Extracted(page: ReaderPage, /** Where it comes from. */ about: String, title: String, state: ReaderPage.State, openFile: (String) -> Unit = {}, foot: @Composable () -> Unit = {}) {
     val context = LocalContext.current
     val look = LocalReadingLook.current
     val rows = remember(state) { state.shown(Bilingual.Language.BOTH, null, isApart = false) }
-    val touch = remember(page) { BlockTouch(TextTouch({ _, _ -> }, {}, { context.browse(it) }, {}), { context.browse(it) }) {} }
+    val touch = remember(page) { BlockTouch(TextTouch({ _, _ -> }, {}, { context.browse(it) }, {}), { context.browse(it) }, openFile) }
     val column = Modifier.widthIn(max = look.style.width.dp).fillMaxWidth()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = look.style.margin.dp, end = look.style.margin.dp, top = 20.dp, bottom = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         item {
             Column(column.padding(bottom = 24.dp), Arrangement.spacedBy(16.dp)) {
-                Meta(ArticleBlock.host(address) ?: address)
+                Meta(about)
                 SelectionContainer { Heading(title.ifEmpty { page.item.title }, Spark.article.copy(fontSize = look.title(1.42f).size.sp, lineHeight = (look.title(1.42f).size * 1.4f).sp)) }
             }
         }
         items(rows) { Box(column) { RowView(it, state, page, Bilingual.Language.BOTH, touch) {} } }
+        item { Box(column) { foot() } }
     }
 }
 
@@ -119,7 +125,10 @@ internal fun SitePage(address: String, /** The page asks for a proof, so it keep
     if (isBroken) return Page { Note("这个网页在这里打不开。可以重试，或用右上角的按钮在浏览器中打开。", "重试") { isBroken = false } }
     var view by remember { mutableStateOf<WebView?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
+    /** In hundredths. Such a page can stay white for half a minute. */
+    var progress by remember { mutableIntStateOf(0) }
     BackHandler(canGoBack && !isProof) { view?.goBack() }
+    if (progress < 100) LinearProgressIndicator({ progress / 100f }, Modifier.fillMaxWidth().height(2.dp).semantics { contentDescription = "正在打开网页" }, color = Spark.colors.accent, trackColor = Spark.colors.rule, drawStopIndicator = {})
     AndroidView({ context ->
         try {
             WebView(context).apply {
@@ -137,6 +146,7 @@ internal fun SitePage(address: String, /** The page asks for a proof, so it keep
                     mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     setGeolocationEnabled(false)
                 }
+                webChromeClient = object : WebChromeClient() { override fun onProgressChanged(view: WebView, value: Int) { progress = value } }
                 webViewClient = object : WebViewClient() {
                     // Only pages. An address of another kind would open an app that nobody asked for.
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {

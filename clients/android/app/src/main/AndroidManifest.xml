@@ -4,6 +4,8 @@
     <!-- To tell a missing network from a page that does not answer. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Opens the vault with a finger or a face, when the person wants that. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Android asks for this before it writes down what is said in an audio file. Spark never opens the microphone. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />

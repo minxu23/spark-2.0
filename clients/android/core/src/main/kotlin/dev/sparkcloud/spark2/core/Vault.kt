@@ -159,6 +159,18 @@ class VaultArticle internal constructor(val title: String, val source: String, v
         }
 }
 
+/** The article on the page that all others are read on. It is known to nobody else, so nothing about the reading is kept. */
+class VaultPage internal constructor(val page: ReaderPage, val state: ReaderPage.State, /** Files that the text does not show. */ val files: List<NamedFile>)
+
+/** Only [Vault.article] opens one. */
+suspend fun VaultArticle.on(connection: Connection): VaultPage {
+    val found = page
+    val shown = ReaderPage(ShelfItem(ResourceKind.DOC, "vault", title, 1, 0), connection)
+    // 1.0 names a file in many ways, and only the last part is the same in all of them.
+    val state = shown.glance(found).run { copy(files = object : Map<String, ByteArray> by files { override fun get(key: String) = files[key] ?: files[key.substringAfterLast('/')] }) }
+    return VaultPage(shown, state, found.files.filter { !Unused.isPicture(it.name) || it.name !in found.text })
+}
+
 /**
  * 「保险箱」: articles that the person locked away in Spark 1.0, on this phone for reading only.
  *

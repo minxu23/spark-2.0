@@ -356,6 +356,20 @@ class Connection internal constructor(
         null
     }
 
+    /** Looks for what takes room without any use. Null when the library cannot be read. */
+    suspend fun unused(): Unused? = try { library?.unused() } catch (_: LocalLibrary.Problem) { null }
+
+    /** Takes that away for good. Returns what to say about it. */
+    suspend fun clean(chosen: List<Unused.Picture>, remains: Boolean): Pair<Long, String?> = whole {
+        val (freed, kept) = try { library?.clean(chosen, remains) ?: (0L to 0) } catch (problem: LocalLibrary.Problem) { return@whole 0L to problem.words }
+        for (id in chosen.map { it.article }.toSet()) changed(id)
+        refreshLists()
+        freed to if (kept > 0) "$kept 张图片刚刚又被用到，没有删除。" else null
+    }
+
+    /** One of these pictures, to look at. */
+    suspend fun picture(of: Unused.Picture): ByteArray? = try { library?.file(of.article, of.name) } catch (_: LocalLibrary.Problem) { null }
+
     /** Moves several articles into the trash and then reads the lists once. Returns what stayed and why. */
     suspend fun archive(items: List<ShelfItem>): String? = whole {
         val library = library ?: return@whole "这里不能移到废纸篓。"

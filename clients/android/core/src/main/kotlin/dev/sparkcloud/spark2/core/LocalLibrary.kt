@@ -539,6 +539,57 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     suspend fun size(): Size = work { Size(entries.values.count { !it.archived }, documents.walkBottomUp().filter { it.isFile }.sumOf { it.length() }, damaged) }
 
+    // Making room
+
+    /** What nothing in the library uses any more. Looking changes nothing. */
+    suspend fun unused(): Unused = work {
+        val pictures = mutableListOf<Unused.Picture>()
+        for (entry in entries.values) if (!entry.archived && entry.page == null && !draft(entry.id).exists()) {
+            val spare = spare(entry) ?: continue
+            pictures += spare.map { Unused.Picture(entry.id, entry.title, it.name, it.digest, it.size.toLong(), isRecent = clock() - entry.updated < 86_400) }
+        }
+        val remains = entries.values.flatMap(::remains)
+        Unused(pictures.sortedByDescending { it.bytes }, remains.size, remains.sumOf { it.length() })
+    }
+
+    /** The pictures that the text does not name in any form. Null when the text cannot be read. Other files, such as the PDF of a paper, belong to the article without being named. */
+    private fun spare(entry: Entry): List<Entry.Attached>? {
+        val pictures = entry.files.filter { Unused.isPicture(it.name) }
+        if (pictures.isEmpty()) return emptyList()
+        val body = try { text(entry) + "\n" + given(entry).orEmpty() } catch (_: Problem) { return null }
+        // The name alone is enough, also inside of a code block or of words that Spark does not understand.
+        val words = SparkText.nfc(body + "\n" + ArticleBlock.percentDecoded(body)).lowercase()
+        return pictures.filter { SparkText.nfc(it.name.substringAfterLast('/')).lowercase() !in words }
+    }
+
+    /** Left when Spark was ended in the middle of a change. No text and no list names them. */
+    private fun remains(entry: Entry): List<File> {
+        val names = entry.files.map { it.digest }.toSet()
+        return folder(entry.id).listFiles().orEmpty().filter { it.isFile && (BODY.matches(it.name) && it.name != file(entry).name || it.name.startsWith(".") && it.name.endsWith(".new")) } +
+            File(folder(entry.id), "files").listFiles().orEmpty().filter { it.isFile && it.name !in names }
+    }
+
+    /** Takes away the pictures that the person chose, as long as they are still unused, and the remains. Returns how many bytes came free and how many pictures had to stay. */
+    suspend fun clean(chosen: List<Unused.Picture>, remains: Boolean): Pair<Long, Int> = work {
+        var freed = 0L
+        var kept = 0
+        for ((id, pictures) in chosen.groupBy { it.article }) {
+            val entry = entries[id]?.takeIf { !it.archived && it.page == null && !draft(id).exists() }
+            val gone = entry?.let(::spare).orEmpty().filter { file -> pictures.any { it.name == file.name && it.digest == file.digest } }
+            kept += pictures.size - gone.size
+            if (entry == null || gone.isEmpty()) continue
+            // With a new version, so that a service hears of it.
+            val new = replace(entry, entry.title, text(entry)) { it.copy(files = entry.files - gone.toSet(), updated = entry.updated, summary = entry.summary) }
+            for (digest in gone.map { it.digest }.toSet()) if (new.files.none { it.digest == digest }) {
+                val file = File(File(folder(id), "files"), digest)
+                val size = file.length()
+                if (file.delete()) freed += size
+            }
+        }
+        if (remains) for (file in entries.values.flatMap(::remains)) { val size = file.length(); if (file.delete()) freed += size }
+        freed to kept
+    }
+
     // The other side of a synchronization
 
     /** One article as the service has it. */
@@ -1157,6 +1208,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         const val MOST_BYTES = 10 * 1024 * 1024
         const val MOST_FILES = 32
         private const val GIVEN = "given.md"
+        private val BODY = Regex("body-\\d+\\.md")
         private const val WORDS = "words.json"
         /** The second one is there when Spark was ended while it wrote. */
         private val MADE = listOf("made.md", "made-next.md")

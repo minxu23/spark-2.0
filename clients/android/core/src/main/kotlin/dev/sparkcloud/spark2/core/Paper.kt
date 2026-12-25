@@ -2,6 +2,7 @@ package dev.sparkcloud.spark2.core
 
 import java.io.Closeable
 import java.io.IOException
+import java.text.Normalizer
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -252,11 +253,24 @@ internal object Paper {
             var size = 0
             val pages = List(file.count) { number ->
                 if (isOver()) throw PageReader.Refused(TOO_SLOW)
-                SparkText.normalizeLineEndings(file.words(number)).trim().also { size += it.length; if (size > MOST_LETTERS) throw PageReader.Refused("这份 PDF 的文字太多，没有收下。") }
+                letters(SparkText.normalizeLineEndings(file.words(number))).trim().also { size += it.length; if (size > MOST_LETTERS) throw PageReader.Refused("这份 PDF 的文字太多，没有收下。") }
             }
             if (pages.sumOf { page -> page.count { !it.isWhitespace() } } < 20 * pages.size) throw PageReader.Refused(SCANNED)
             Words(squash(file.title), SitePages.words(paragraphs(clean(pages))), stamp(pages.first()))
         } ?: throw PageReader.Refused(LOCKED)
+    }
+
+    // The parts of Chinese signs that have a place of their own in Unicode and look like a whole one.
+    private const val PARTS = "⺠⻄⻅⻆⻉⻋⻓⻔⻘⻙⻚⻛⻜⻝⻢⻣⻤⻥⻦⻧⻨⻩⻬⻮⻰"
+    private const val WHOLE = "民西见角贝车长门青韦页风飞食马骨鬼鱼鸟卤麦黄齐齿龙"
+
+    /** Some files name these parts where they mean the sign, and then nobody finds the word. */
+    fun letters(text: String): String = if (text.none { it in '\u2E80'..'\u2FDF' }) text else buildString(text.length) {
+        for (letter in text) append(when (letter) {
+            in PARTS -> WHOLE[PARTS.indexOf(letter)]
+            in '\u2E80'..'\u2FDF' -> Normalizer.normalize(letter.toString(), Normalizer.Form.NFKC)
+            else -> letter
+        })
     }
 
     fun titleOfFile(name: String) = squash((if (name.endsWith(".pdf", ignoreCase = true)) name.dropLast(4) else name).replace('_', ' ').replace('-', ' '))
