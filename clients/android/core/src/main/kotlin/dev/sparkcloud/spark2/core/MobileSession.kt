@@ -213,12 +213,23 @@ class Connection internal constructor(
 }
 
 /** What the phone needs to be useful without any service. */
-class Standalone internal constructor(val library: LocalLibrary, val reader: PageReader, val loader: WebLoader, val fitter: PictureFitter, internal val feeds: FeedSource.Load) {
+class Standalone internal constructor(val library: LocalLibrary, val reader: PageReader, val loader: WebLoader, val fitter: PictureFitter, internal val feeds: FeedSource.Load,
+                                      internal val keys: ModelKeys = NoKeys, internal val models: ModelClient.Load = ModelClient.Load { throw PageReader.Offline() },
+                                      /** Null when this device cannot write down what is said. */ internal val listener: Listener? = null) {
     /** [isOffline] tells a missing network from a site that does not answer. */
-    constructor(library: LocalLibrary, reader: PageReader, fitter: PictureFitter, isOffline: () -> Boolean) :
-        this(library, reader, WebLoader.network, fitter, { address, body, mark ->
-            try { WebLoader.ask(address, body, mark = mark) } catch (problem: java.io.IOException) { throw if (problem !is WebLoader.Refused && isOffline()) PageReader.Offline() else problem }
-        })
+    constructor(library: LocalLibrary, reader: PageReader, fitter: PictureFitter, keys: ModelKeys, listener: Listener?, isOffline: () -> Boolean) :
+        this(library, reader, WebLoader.network, fitter, Web(isOffline), keys, ModelClient.network(isOffline), listener)
+
+    private class Web(private val isOffline: () -> Boolean) : FeedSource.Load {
+        override suspend fun load(address: String, body: String?, mark: String?) = load(address, body, mark, emptyMap())
+        override suspend fun load(address: String, body: String?, mark: String?, headers: Map<String, String>) =
+            try { WebLoader.ask(address, body, mark = mark, headers = headers) } catch (problem: java.io.IOException) { throw if (problem !is WebLoader.Refused && isOffline()) PageReader.Offline() else problem }
+    }
+
+    private object NoKeys : ModelKeys {
+        override fun key(name: String): String? = null
+        override fun set(name: String, key: String) = false
+    }
 }
 
 /** Pairing and the connection that comes out of it. Use it from the main thread only; [scope] has to run there. */
@@ -280,6 +291,8 @@ class MobileSession(
     private var local: Connection? = null
     /** The subscriptions of this phone. */
     val subscriptions: Subscriptions? = standalone?.let { Subscriptions(it.library, it.feeds, this) }
+    /** The summaries that this phone writes, and the model that the person chose for them. */
+    val episodes: Episodes? = standalone?.let { Episodes(it.library, Assistant(it.library.root, it.keys, it.models), it.feeds, it.listener, this) }
     private var showsLocal = false
 
     private fun choose() { _current.value = if (showsLocal) local else _connection.value }
@@ -303,7 +316,12 @@ class MobileSession(
         library?.wasOpen = true
         choose()
         local.clipper?.run()
+        begin()
+    }
+
+    private fun begin() {
         work { subscriptions?.checkIfDue() }
+        work { episodes?.resume() }
     }
 
     /** Something was stored from another app. Whoever has no service finds it when Spark opens. */
@@ -323,7 +341,7 @@ class MobileSession(
     fun resume() {
         if (!showsLocal && library?.wasOpen == true) showLibrary() else if (showsLocal) {
             local?.clipper?.run()
-            work { subscriptions?.checkIfDue() }
+            begin()
         }
     }
 

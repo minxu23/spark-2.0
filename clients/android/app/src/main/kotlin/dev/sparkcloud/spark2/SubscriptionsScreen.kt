@@ -78,12 +78,7 @@ fun FeedStatus(subscriptions: Subscriptions, open: () -> Unit) {
     val state by subscriptions.state.collectAsStateWithLifecycle()
     LaunchedEffect(subscriptions) { subscriptions.open() }
     if (state.feeds.isEmpty() && state.problem == null) return
-    Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().clickable(onClickLabel = "打开订阅", role = Role.Button, onClick = open).heightIn(min = 48.dp).padding(horizontal = 21.dp, vertical = 6.dp),
-        Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        if (state.progress != null) CircularProgressIndicator(Modifier.size(16.dp), color = Spark.colors.control, strokeWidth = 2.dp)
-        Text(state.problem ?: state.status, Modifier.weight(1f), color = if (state.problem == null) Spark.colors.muted else Spark.colors.warm, style = Spark.meta)
-        Icon(painterResource(R.drawable.chevron), null, Modifier.size(18.dp), Spark.colors.muted)
-    }
+    StatusLine(state.problem ?: state.status, state.progress != null, state.problem != null, "打开订阅", open)
 }
 
 private val Subscriptions.State.status: String
@@ -180,8 +175,13 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
                     Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(end = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                         val unread = state.unread(feeds)
                         FoldingTitle(name, if (unread > 0) "$unread 篇没读" else "${feeds.size} 个", isOpen, Modifier.weight(1f)) { if (wanted.isEmpty()) turned = if (name in turned) turned - name else turned + name }
-                        IconButton({ check(feeds.map { it.id }.toSet()) }, Modifier.size(48.dp), enabled = state.progress == null) {
-                            Icon(painterResource(R.drawable.refresh), "只检查「$name」这一组", Modifier.size(20.dp), if (state.progress == null) Spark.colors.accent else Spark.colors.muted)
+                        var more by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton({ more = true }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.more), "「$name」这一组", tint = Spark.colors.accent) }
+                            DropdownMenu(more, { more = false }, containerColor = Spark.colors.soft) {
+                                DropdownMenuItem({ Text("只检查这一组") }, { more = false; check(feeds.map { it.id }.toSet()) }, enabled = state.progress == null)
+                                DropdownMenuItem({ Text("整理没读过的…") }, { more = false; place.wish.ask(session, place) { subscriptions.unread(feeds.mapTo(HashSet()) { it.title }) } })
+                            }
                         }
                     }
                 }
@@ -232,11 +232,12 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
             close()
         }
     })) {
-        Meta(feed.failure ?: feed.checked?.let { agoText(it) + "检查过。" } ?: "还没有检查。")
+        Meta((feed.attempted ?: feed.checked)?.let { agoText(it) + "检查过。" + feed.failure.orEmpty() } ?: "还没有检查。")
         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             PlainButton("看它的文章", if (isSame) Spark.colors.accent else Spark.colors.muted) { if (isSame) open(feed) }
             PlainButton("现在检查", if (state.progress == null) Spark.colors.accent else Spark.colors.muted) { if (state.progress == null) session.work { subscriptions.check(setOf(feed.id)) } }
         }
+        PlainButton("整理没读过的…", if (isSame) Spark.colors.accent else Spark.colors.muted) { if (isSame) place.wish.ask(session, place) { subscriptions.unread(setOf(feed.title)) } }
         Field(title, { title = it }, "名称", hint = "名称")
         FeedPlace(state, kind, { kind = it }, group) { group = it }
         Meta("改类型只影响以后收到的内容。")

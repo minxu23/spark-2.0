@@ -689,8 +689,8 @@ struct WorkspaceView: View {
                 management(route).id(route.isPublic ? .subscriptions : route)
             } else if workspace.route.project == InvestmentPortfolioPage.route {
                 InvestmentPortfolioPage(workspace: workspace)
-            } else if workspace.route.project == VaultPanel.route {
-                VaultPanel(library: workspace.local?.location.folder, session: workspace.vault, isPage: true)
+            } else if workspace.route.project == VaultPanel.route, let vault = workspace.vault {
+                VaultPanel(library: workspace.local?.location.folder, session: vault)
                     .id(ObjectIdentifier(workspace))
             } else if let project = workspace.route.project {
                 InvestmentPage(workspace: workspace, id: project).id(project)

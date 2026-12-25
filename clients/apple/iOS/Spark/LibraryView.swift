@@ -139,7 +139,7 @@ struct ReadingColumn: View {
                 .id(selection)
                 .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
         } else {
-            ContentUnavailableView("选一篇开始读", image: "TabShelf")
+            ContentUnavailableView("选一篇开始读", systemImage: Place.Tab.shelf.symbol)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.tone(.paper))
                 .paperBehindTabs()

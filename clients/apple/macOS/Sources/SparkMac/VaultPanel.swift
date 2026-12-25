@@ -3,13 +3,12 @@ import PDFKit
 import SparkMobile
 import SwiftUI
 
-/// Reads the vault of Spark 1.0 after the password is entered. It never changes the vault.
+/// Reads the vault of Spark 1.0 after the password is entered. It never changes the vault. The page can be left and found
+/// again while the vault stays open; `VaultGuard` locks it.
 struct VaultPanel: View {
     /// The page behind the entry in the sidebar. Can't be the id of a project.
     static let route = "#vault"
     let library: URL?
-    /// A page in the window can be left and found again while the vault stays open. A sheet locks it when it closes.
-    let isPage: Bool
     @State private var session: VaultSession
     @State private var password = ""
     @State private var isShown = false
@@ -20,13 +19,13 @@ struct VaultPanel: View {
     @State private var host = HostWindow()
     @State private var picker: NSOpenPanel?
     @State private var focus: VaultPasswordField.Focus? = .end
-    @Environment(\.dismiss) private var dismiss
+    @AppStorage("spark2.vault.list.width") private var listWidth = 270.0
+    /// The width while the line is dragged, kept when it is let go.
+    @State private var dragged: Double?
     @Environment(ReaderPreferences.self) private var prefs
 
-    init(library: URL?, session: VaultSession? = nil, isPage: Bool = false) {
+    init(library: URL?, session: VaultSession) {
         self.library = library
-        self.isPage = isPage
-        let session = session ?? VaultSession(near: library)
         _session = State(initialValue: session)
         _selection = State(initialValue: session.item?.id)
     }
@@ -40,14 +39,10 @@ struct VaultPanel: View {
                 if session.unlocked {
                     Button("锁定", systemImage: "lock") { session.lock() }.accessibilityIdentifier("vault.lock")
                 }
-                if !isPage {
-                    Button("完成") { dismiss() }.keyboardShortcut(.cancelAction).accessibilityIdentifier("vault.close")
-                }
             }.padding(18)
             Divider()
             if session.unlocked { reading } else { door }
         }
-        .frame(width: isPage ? nil : 860, height: isPage ? nil : 600)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.paper).foregroundStyle(Theme.ink).tint(prefs.control)
         .background(host)
@@ -62,7 +57,7 @@ struct VaultPanel: View {
         .onDisappear {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
-            if isPage { password = "" } else { close() }
+            password = ""
         }
         .task {
             while !Task.isCancelled {
@@ -142,28 +137,48 @@ struct VaultPanel: View {
     }
 
     private var reading: some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                List(session.items, selection: $selection) { item in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: item.title).lineLimit(2)
-                        Text(verbatim: [item.kind, item.source, item.date].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
-                    }.padding(.vertical, 3).tag(item.id)
+        GeometryReader { space in
+            let widest = max(180, min(480, space.size.width - 300))
+            let width = min(max(dragged ?? listWidth, 180), widest)
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    List(session.items, selection: $selection) { item in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: item.title).lineLimit(2)
+                            Text(verbatim: [item.kind, item.source, item.date].filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                        }.padding(.vertical, 3).tag(item.id)
+                    }
+                    .scrollContentBackground(.hidden)
+                    VStack(alignment: .leading, spacing: 4) {
+                        if session.busy { Label("正在读取标题…", systemImage: "ellipsis") }
+                        if session.damaged > 0 { Text("\(session.damaged) 篇打不开，文件可能已损坏或来自更新版本。") }
+                        if session.waiting > 0 { Text("\(session.waiting) 篇还没从 iCloud 下载到这台 Mac。") }
+                    }.font(.caption).foregroundStyle(Theme.muted).padding(10)
                 }
-                .scrollContentBackground(.hidden)
-                VStack(alignment: .leading, spacing: 4) {
-                    if session.busy { Label("正在读取标题…", systemImage: "ellipsis") }
-                    if session.damaged > 0 { Text("\(session.damaged) 篇打不开，文件可能已损坏或来自更新版本。") }
-                    if session.waiting > 0 { Text("\(session.waiting) 篇还没从 iCloud 下载到这台 Mac。") }
-                }.font(.caption).foregroundStyle(Theme.muted).padding(10)
+                .frame(width: width).background(Theme.sidebar)
+                Divider()
+                    .overlay {
+                        Color.clear.frame(width: 9).contentShape(Rectangle())
+                            .onHover { ($0 ? NSCursor.resizeLeftRight : .arrow).set() }
+                            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("vault.reading"))
+                                .onChanged { dragged = min(max($0.location.x, 180), widest) }
+                                .onEnded { _ in
+                                    if let dragged { listWidth = dragged }
+                                    dragged = nil
+                                })
+                            .accessibilityElement()
+                            .accessibilityLabel("列表宽度")
+                            .accessibilityValue("\(Int(width))")
+                            .accessibilityAdjustableAction { listWidth = min(max(width + ($0 == .increment ? 20 : -20), 180), widest) }
+                    }
+                    .zIndex(1)
+                if let item = session.item, item.id == selection { article(item) } else {
+                    Text(session.message.isEmpty ? (session.items.isEmpty && !session.busy ? "保险箱是空的" : "选择一篇阅读") : session.message)
+                        .foregroundStyle(Theme.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
-            .frame(width: 270).background(Theme.sidebar)
-            Divider()
-            if let item = session.item, item.id == selection { article(item) } else {
-                Text(session.message.isEmpty ? (session.items.isEmpty && !session.busy ? "保险箱是空的" : "选择一篇阅读") : session.message)
-                    .foregroundStyle(Theme.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            .coordinateSpace(.named("vault.reading"))
         }
     }
 
@@ -250,51 +265,64 @@ private struct VaultPDF: NSViewRepresentable {
 /// The text with its own pictures. Pictures on the web stay unloaded.
 private struct VaultArticle: View {
     let item: VaultItem
+    @Environment(ReaderPreferences.self) private var prefs
     @State private var blocks = [ArticleBlock]()
+    @State private var excerpts = [[ArticleBlock]]()
+    private var size: Double { prefs.layout.size }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                Text(verbatim: item.summary.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                Text(verbatim: item.summary.title).font(.system(size: size * 1.5, weight: .bold)).accessibilityAddTraits(.isHeader)
                 Text(verbatim: [item.summary.source, item.summary.date].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .foregroundStyle(Theme.muted)
+                    .font(.system(size: size * 0.75)).foregroundStyle(Theme.muted)
                 if let url = item.url { Link("查看原文", destination: url) }
                 ForEach(blocks) { VaultBlock(block: $0, item: item) }
                 if let remark = item.remark {
-                    Text("备注").font(.headline).padding(.top, 10)
+                    Text("备注").font(.system(size: size * 1.1, weight: .bold)).padding(.top, 10)
                     LongText(text: remark)
                 }
                 if !item.excerpts.isEmpty {
-                    Text("摘录").font(.headline).padding(.top, 10)
-                    ForEach(Array(item.excerpts.enumerated()), id: \.offset) { LongText(text: $0.element) }
+                    Text("摘录").font(.system(size: size * 1.1, weight: .bold)).padding(.top, 10)
+                    ForEach(Array(excerpts.enumerated()), id: \.offset) { _, excerpt in
+                        VStack(alignment: .leading, spacing: 12) { ForEach(excerpt) { VaultBlock(block: $0, item: item) } }
+                    }
                 }
             }
-            .frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity).padding(24)
+            // Size, spacing, width and font as set for other articles.
+            .font(prefs.layout.body == "system" ? .system(size: prefs.layout.size) : .custom(prefs.layout.body, size: prefs.layout.size))
+            .lineSpacing(max(0, (prefs.layout.line - 1.4) * prefs.layout.size))
+            .frame(maxWidth: prefs.layout.width, alignment: .leading).frame(maxWidth: .infinity).padding(24)
         }
         .textSelection(.enabled)
-        .task { blocks = ArticleBlock.parse(item.body, title: item.summary.title) }
+        .task {
+            blocks = ArticleBlock.parse(item.body, title: item.summary.title)
+            excerpts = item.excerpts.map { ArticleBlock.parse($0) }
+        }
     }
 }
 
 private struct VaultBlock: View {
     let block: ArticleBlock
     let item: VaultItem
+    @Environment(ReaderPreferences.self) private var prefs
+    private var size: Double { prefs.layout.size }
 
     var body: some View {
         switch block.kind {
-        case .heading(let level, let text): Text(ArticleText.inline(text)).font(level <= 2 ? .title2.bold() : .headline)
-        case .paragraph(let text): Text(ArticleText.inline(text)).lineSpacing(5)
+        case .heading(let level, let text): Text(ArticleText.inline(text)).font(.system(size: size * (level <= 2 ? 1.3 : 1.1), weight: .bold))
+        case .paragraph(let text): Text(ArticleText.inline(text))
         case .item(let text, let marker, let depth):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(verbatim: marker).foregroundStyle(Theme.muted)
-                Text(ArticleText.inline(text)).lineSpacing(5)
+                Text(ArticleText.inline(text))
             }.padding(.leading, Double(depth) * 18)
         case .quote(let blocks):
             VStack(alignment: .leading, spacing: 8) { ForEach(blocks) { AnyView(VaultBlock(block: $0, item: item)) } }
                 .foregroundStyle(Theme.muted).padding(.leading, 12)
                 .overlay(alignment: .leading) { Rectangle().fill(Theme.rule).frame(width: 2) }
         case .code(let text), .formula(let text):
-            Text(verbatim: text).font(.system(size: 13, design: .monospaced)).padding(10)
+            Text(verbatim: text).font(.system(size: size * 0.8, design: .monospaced)).padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading).background(Theme.sidebar, in: .rect(cornerRadius: 6))
         case .table(let header, let rows):
             Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 8) {
@@ -306,11 +334,11 @@ private struct VaultBlock: View {
                         }
                     }
                 }
-            }.font(.callout).padding(10).background(Theme.sidebar, in: .rect(cornerRadius: 6))
+            }.font(.system(size: size * 0.85)).padding(10).background(Theme.sidebar, in: .rect(cornerRadius: 6))
         case .image(let alt, let source):
             if let file = item.attachment(source), let image = NSImage(data: file.bytes) {
                 Image(nsImage: image).resizable().scaledToFit()
-                    .frame(maxWidth: min(image.size.width, 640), maxHeight: 560, alignment: .leading)
+                    .frame(maxWidth: min(image.size.width, 920), maxHeight: 560, alignment: .leading)
                     .accessibilityLabel(alt.isEmpty ? "图片" : alt)
             } else {
                 Text(verbatim: "［图片：\(alt.isEmpty ? "未随文章保存" : alt)］").foregroundStyle(Theme.muted)
@@ -318,8 +346,8 @@ private struct VaultBlock: View {
         case .rule: Divider()
         case .footnote(let label, let text):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(verbatim: label).font(.caption).foregroundStyle(Theme.accent)
-                Text(ArticleText.inline(text)).font(.callout)
+                Text(verbatim: label).font(.system(size: size * 0.7)).foregroundStyle(Theme.accent)
+                Text(ArticleText.inline(text)).font(.system(size: size * 0.85))
             }
         }
     }
@@ -366,10 +394,15 @@ struct VaultPasswordField: NSViewRepresentable {
         field.isEnabled = context.environment.isEnabled
         // While an input method is composing, the field is ahead of the text.
         if field.stringValue != text, (field.currentEditor() as? NSTextView)?.hasMarkedText() != true { field.stringValue = text }
-        guard let place = focus, field.isEnabled else { return }
-        // The field may not be in its window yet.
+        (field as? VaultField)?.arrived = { [weak field] in if let field { takeFocus(field) } }
+        takeFocus(field)
+    }
+
+    /// Without a window yet, the field asks again when it gets one.
+    private func takeFocus(_ field: NSTextField) {
+        guard focus != nil, field.isEnabled else { return }
         DispatchQueue.main.async {
-            guard focus != nil, let window = field.window, field.isEnabled, window.makeFirstResponder(field) else { return }
+            guard let place = focus, let window = field.window, field.isEnabled, window.makeFirstResponder(field) else { return }
             focus = nil
             guard let editor = field.currentEditor() as? NSTextView else { return }
             Self.quiet(editor)
@@ -388,7 +421,14 @@ struct VaultPasswordField: NSViewRepresentable {
     }
 
     /// The system resets the limit whenever the field takes the focus, also by a click.
-    private final class RomanSecureField: NSSecureTextField {
+    private final class RomanSecureField: NSSecureTextField, VaultField {
+        var arrived: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { arrived?() }
+        }
+
         override func becomeFirstResponder() -> Bool {
             let accepted = super.becomeFirstResponder()
             if accepted, let editor = currentEditor() as? NSTextView { VaultPasswordField.quiet(editor) }
@@ -396,7 +436,14 @@ struct VaultPasswordField: NSViewRepresentable {
         }
     }
 
-    private final class RomanTextField: NSTextField {
+    private final class RomanTextField: NSTextField, VaultField {
+        var arrived: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { arrived?() }
+        }
+
         override class var cellClass: AnyClass? {
             get { OwnEditorCell.self }
             set {}
@@ -450,4 +497,8 @@ struct VaultPasswordField: NSViewRepresentable {
             return true
         }
     }
+}
+
+@MainActor private protocol VaultField: NSTextField {
+    var arrived: (() -> Void)? { get set }
 }

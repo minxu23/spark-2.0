@@ -46,6 +46,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -90,6 +91,7 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
     // The editor may have stored a new text while it covered this page.
     LaunchedEffect(covered) { if (!covered) page.open() }
     LaunchedEffect(state.asksNotes, covered) { if (state.asksNotes && !covered) { page.openedNotes(); place.over = Place.Over.Notes(page) } }
+    LaunchedEffect(state.asksWords, covered) { state.asksWords?.let { if (!covered) { page.openedWords(); place.over = Place.Over.Words(page, it) } } }
     Column(Modifier.fillMaxSize().background(Spark.colors.paper).statusBarsPadding()) {
         Box(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 9.dp), Alignment.Center) {
             Box(Modifier.align(Alignment.CenterStart)) { BackButton(back) }
@@ -101,7 +103,7 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
         }
         val problem = state.problem
         when {
-            state.document != null -> key(state.section) { Article(connection, page, state, { id, isNew -> place.over = Place.Over.Mark(page, id, isNew) }, open) }
+            state.document != null -> key(state.section) { Article(connection, page, state, place, { id, isNew -> place.over = Place.Over.Mark(page, id, isNew) }, open) }
             problem != null -> Page { Note(problem, "重试", open) }
             else -> Box(Modifier.fillMaxSize(), Alignment.Center) { Working("正在读取…") }
         }
@@ -121,6 +123,7 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
     val context = LocalContext.current
     val session = (context.applicationContext as SparkApp).session
     var menu by remember { mutableStateOf(false) }
+    var listening by rememberSaveable { mutableStateOf(false) }
     val clipper = connection.clipper?.takeIf { connection.isLocal && page.item.kind == ResourceKind.DOC }
     Box {
         IconButton({ menu = true }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.more), "更多操作", tint = Spark.colors.accent) }
@@ -133,6 +136,7 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
                 if (page.hasWebPictures) entry("把图片存到手机") { session.work { clipper.fetchPictures(page.item.id); page.open() } }
                 entry("编辑") { place.over = Place.Over.Edit(page.item.id) }
             }
+            if (clipper != null) session.episodes?.let { EpisodeActions(page, it, place, { listening = true }) { menu = false } }
             // What others own is not handed on from here.
             if (connection.isLocal) {
                 entry("分享文章") { state.document?.let { context.share(it.title, state.original?.let { link -> "${it.title}\n$link" } ?: "${it.title}\n\n${it.body}") } }
@@ -141,6 +145,7 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
                 ItemActions(connection, connection.merged(page.item), archived = back) { menu = false }
             }
         }
+        if (listening) session.episodes?.let { episodes -> ListenQuestion(episodes.state.collectAsStateWithLifecycle().value.offers[page.item.id], { listening = false }) { language -> session.work { episodes.start(page.item.id, state.document?.title ?: page.item.title, language) } } }
     }
 }
 
@@ -162,9 +167,10 @@ private fun Drafts(state: ReaderPage.State, page: ReaderPage) =
     }
 
 @Composable
-private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.State, mark: (String, Boolean) -> Unit, open: () -> Unit) {
+private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.State, place: Place, mark: (String, Boolean) -> Unit, open: () -> Unit) {
     val section = state.section
     val context = LocalContext.current
+    val session = (context.applicationContext as SparkApp).session
     // The title is the first row, so every block sits one further down.
     val rows = rememberLazyListState((page.place(section) ?: -1) + 1)
     var footnote by remember { mutableStateOf<String?>(null) }
@@ -199,7 +205,10 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
                                    facts.published?.let(::dayText) ?: ("更新于 " + dayText(document?.updated ?: page.item.updated)), facts.seconds?.let(ArticleFacts::duration)).joinToString(" · "))
                 state.problem?.let { Note(it, "重试", open) }
                 Trouble(page)
-                if (connection.isLocal && page.item.kind == ResourceKind.DOC) Clipping(connection, page)
+                if (connection.isLocal && page.item.kind == ResourceKind.DOC) {
+                    Clipping(connection, page)
+                    session.episodes?.let { EpisodeBar(page, it, place) }
+                }
                 if (state.current.isEmpty()) Note("这份资料没有可读的文字。")
             }
         }

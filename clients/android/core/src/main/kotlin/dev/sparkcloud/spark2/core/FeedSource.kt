@@ -36,7 +36,7 @@ data class Feed internal constructor(
     internal val start: Int,
     /** Unix seconds, as all moments here. */
     val checked: Long? = null,
-    internal val attempted: Long? = null,
+    val attempted: Long? = null,
     val failure: String? = null,
     /** When something new came last. */
     val arrived: Long? = null,
@@ -59,6 +59,9 @@ internal class FeedSource(private val load: Load) {
     fun interface Load {
         /** With a [body] of JSON it is sent there. The [mark] of an earlier answer is refused with 304 when there is nothing newer. */
         suspend fun load(address: String, body: String?, mark: String?): WebLoader.Answer
+
+        /** With headers that the server wants to see. */
+        suspend fun load(address: String, body: String?, mark: String?, headers: Map<String, String>): WebLoader.Answer = load(address, body, mark)
     }
 
     /** The words are shown to the person. */
@@ -143,7 +146,7 @@ internal class FeedSource(private val load: Load) {
 
     // YouTube without a feed
 
-    private fun tree(data: ByteArray): JsonObject = try { json.parseToJsonElement(String(data)) as? JsonObject } catch (_: SerializationException) { null } ?: throw Failure("网站的回答读不出来。")
+    private fun tree(data: ByteArray): JsonObject = elementOrNull(String(data)) as? JsonObject ?: throw Failure("网站的回答读不出来。")
     private fun JsonObject.word(name: String) = (this[name] as? JsonPrimitive)?.contentOrNull
 
     private suspend fun ask(operation: String, fields: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): JsonObject {
@@ -212,7 +215,7 @@ internal class FeedSource(private val load: Load) {
             var left = 0
             val text = XmlText.decoded(data) ?: return null
             if (text.startsWith("{") || text.startsWith("[")) {
-                val value = try { json.parseToJsonElement(text) } catch (_: SerializationException) { return null }
+                val value = elementOrNull(text) ?: return null
                 val list = value as? JsonArray ?: (value as? JsonObject)?.get("subscriptions") as? JsonArray ?: return null
                 for (row in list) {
                     if (row !is JsonObject) return null

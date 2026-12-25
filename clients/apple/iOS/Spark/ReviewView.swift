@@ -39,7 +39,7 @@ struct ReviewView: View {
                         .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
                 }
             case nil:
-                ContentUnavailableView(connection.isLocal ? "选一篇复盘，或开始讨论" : "选一次讨论或一篇报告", image: "TabReview")
+                ContentUnavailableView(connection.isLocal ? "选一篇复盘，或开始讨论" : "选一次讨论或一篇报告", systemImage: Place.Tab.review.symbol)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.tone(.paper))
                     .besideFold()
             }

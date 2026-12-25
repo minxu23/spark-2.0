@@ -109,6 +109,8 @@ internal class FeedReader private constructor(private val source: HttpUrl) : Xml
     private fun keep(name: String, text: String) { text.trim().let { if (it.isNotEmpty()) fields.putIfAbsent(name, it) } }
 
     private fun finish() {
+        // Nobody writes that many. A long list of nothing would keep the phone busy at every check.
+        if (items.size >= MOST_ITEMS) return
         fun first(vararg names: String) = names.firstNotNullOfOrNull { fields[it] }.orEmpty()
         val key = first("guid", "id")
         val link = address(first("link").ifEmpty { if (ArticleBlock.webAddress(key) == null) "" else key })
@@ -158,6 +160,7 @@ internal class FeedReader private constructor(private val source: HttpUrl) : Xml
 
     companion object {
         private const val MOST = 16_000_000
+        private const val MOST_ITEMS = 20_000
         private val LINK = listOf("href")
         private val PICTURE = listOf("src", "alt", "width", "height", "class")
         private val SOUND = Regex("\\.(?:mp3|m4a)(?:\\?|$)")

@@ -26,7 +26,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 
 
 # How long one step may take. Recognition runs at about the speed of speech.
-LIMITS = {"collect": 3600, "transcribe": 14 * 3600, "summarize": 4 * 3600, "test": 55, "answer": 900}
+LIMITS = {"collect": 3600, "transcribe": 14 * 3600, "summarize": 4 * 3600, "article": 2 * 3600, "test": 55, "answer": 900}
 
 
 class ProcessWorker:

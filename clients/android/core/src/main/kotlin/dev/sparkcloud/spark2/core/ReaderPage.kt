@@ -44,6 +44,8 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
         val facts: ArticleFacts = ArticleFacts(),
         /** A search led to the thoughts or to a note that is not in the text any more. The screen opens the notes once. */
         val asksNotes: Boolean = false,
+        /** A search led to this part of the transcript. */
+        val asksWords: Int? = null,
     ) {
         /** The drafts that have text, in reading order. */
         val sections get() = ReadingSection.entries.filter { !blocks[it].isNullOrEmpty() }
@@ -97,8 +99,8 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
         internal fun copy(
             document: ReaderDocument? = this.document, loading: Boolean = this.loading, problem: String? = this.problem,
             section: ReadingSection = this.section, pictures: Pictures = this.pictures, files: Map<String, ByteArray> = this.files,
-            record: ReadingRecord = this.record, spots: Map<String, Spot> = this.spots, jump: Jump? = this.jump, asksNotes: Boolean = this.asksNotes,
-        ) = State(document, loading, problem, section, blocks, rows, outlines, paragraphs, pictures, files, record, spots, jump, original, facts, asksNotes)
+            record: ReadingRecord = this.record, spots: Map<String, Spot> = this.spots, jump: Jump? = this.jump, asksNotes: Boolean = this.asksNotes, asksWords: Int? = this.asksWords,
+        ) = State(document, loading, problem, section, blocks, rows, outlines, paragraphs, pictures, files, record, spots, jump, original, facts, asksNotes, asksWords)
     }
 
     private val store get() = connection.store
@@ -151,6 +153,7 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
     }
 
     fun openedNotes() = _state.update { it.copy(asksNotes = false) }
+    fun openedWords() = _state.update { it.copy(asksWords = null) }
 
     private suspend fun followSought() {
         val (words, hit) = sought ?: return
@@ -159,6 +162,7 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
         val now = state.value
         when (hit?.place) {
             ShelfHit.Place.REFLECTION -> _state.update { it.copy(asksNotes = true) }
+            ShelfHit.Place.TRANSCRIPT -> _state.update { it.copy(asksWords = hit.part) }
             ShelfHit.Place.NOTE, ShelfHit.Place.QUOTE -> {
                 val highlight = now.record.highlights.firstOrNull { it.id == hit.mark }
                 val spot = now.spots[hit.mark]

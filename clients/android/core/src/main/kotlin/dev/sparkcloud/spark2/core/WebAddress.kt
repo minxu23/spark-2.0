@@ -40,11 +40,22 @@ object WebAddress {
     fun host(address: String): String? = address.toHttpUrlOrNull()?.host
 
     /** The part of a host that belongs to one owner. */
-    fun site(address: String): String? = address.toHttpUrlOrNull()?.let { it.topPrivateDomain() ?: it.host }
+    private fun site(url: HttpUrl) = url.topPrivateDomain() ?: url.host
+
+    /** Where every author has a part of the path or a name before the host. */
+    private val SHARED = listOf("medium.com", "github.com", "gitlab.com", "substack.com")
+
+    /** Who speaks at this address, as far as it can tell. */
+    fun owner(address: String): String? {
+        val url = address.toHttpUrlOrNull() ?: return null
+        val site = site(url)
+        if (site !in SHARED) return site
+        if (url.host.removePrefix("www.") != site) return url.host
+        return site + "/" + (url.pathSegments.firstOrNull { it.startsWith("@") } ?: url.pathSegments.first())
+    }
 
     /** Whether a page may load this script or style: only from its own site and never from the network at home. */
     fun isOwnPart(page: String, part: String): Boolean {
-        fun site(url: okhttp3.HttpUrl) = url.topPrivateDomain() ?: url.host
         val from = page.toHttpUrlOrNull() ?: return false
         val url = part.toHttpUrlOrNull() ?: return false
         return url.isHttps && !isPrivate(url.host) && site(url) == site(from)

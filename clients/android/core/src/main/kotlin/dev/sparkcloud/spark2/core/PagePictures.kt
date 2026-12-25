@@ -1,5 +1,6 @@
 package dev.sparkcloud.spark2.core
 
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -21,10 +22,12 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.Buffer
+import okio.sink
 
 /** Loads one file from the web, without cookies. */
 fun interface WebLoader {
     class TooLarge : IOException("too large")
+    class NoRoom : IOException("no space")
 
     /** [site] is the page that shows the file, told only when a server refuses without it, and then only its host. */
     suspend fun load(address: String, site: String?): ByteArray
@@ -92,17 +95,45 @@ fun interface WebLoader {
             }
         }
 
-        /**
-         * Every step of a redirect is asked for with encryption. With a [body] of JSON it is sent there, and not followed.
-         * A server that knows the [mark] of the file and has nothing newer refuses with 304.
-         */
-        suspend fun ask(address: String, body: String? = null, referer: String? = null, mark: String? = null): Answer {
+        private class Step<T>(val next: String?, val answer: T?)
+
+        /** Every step of a redirect is asked for with encryption. [read] gets the file and the address to look for it the next time. */
+        private suspend fun <T : Any> follow(client: OkHttpClient, address: String, follows: Boolean = true, prepare: (Request.Builder, String) -> Unit = { _, _ -> }, read: (Response, String) -> T): T {
             var next = address
             var lasting: String? = null
-            val first = WebAddress.host(address)
             repeat(8) {
                 val url = WebAddress.encrypted(next) ?: throw IOException("refused address")
-                val request = Request.Builder().url(url).header("User-Agent", "Spark/1.0")
+                val call = client.newCall(Request.Builder().url(url).header("User-Agent", "Spark/1.0").also { prepare(it, url) }.build())
+                val step = suspendCancellableCoroutine { done ->
+                    done.invokeOnCancellation { call.cancel() }
+                    call.enqueue(object : Callback {
+                        override fun onFailure(call: Call, e: IOException) = done.resumeWith(Result.failure(e))
+
+                        override fun onResponse(call: Call, response: Response) = done.resumeWith(runCatching {
+                            response.use {
+                                val target = it.header("Location")?.takeIf { _ -> follows && it.isRedirect }?.let(it.request.url::resolve)
+                                if (target != null) {
+                                    if (it.code !in listOf(301, 308) && lasting == null) lasting = url
+                                    Step<T>(target.toString(), null)
+                                } else if (it.code != 200) throw Refused(it.code) else Step(null, read(it, lasting ?: it.request.url.toString()))
+                            }
+                        })
+                    })
+                }
+                step.answer?.let { return it }
+                next = step.next.orEmpty()
+            }
+            throw IOException("too many steps")
+        }
+
+        /**
+         * With a [body] of JSON it is sent there, and not followed.
+         * A server that knows the [mark] of the file and has nothing newer refuses with 304.
+         */
+        suspend fun ask(address: String, body: String? = null, referer: String? = null, mark: String? = null, headers: Map<String, String> = emptyMap()): Answer {
+            val first = WebAddress.host(address)
+            return follow(steps, address, follows = body == null, prepare = { request, url ->
+                headers.forEach(request::header)
                 // Not to another server that the picture was moved to.
                 if (referer != null && url.toHttpUrlOrNull()?.host == first) request.header("Referer", referer)
                 mark?.split('\n')?.let { (tag, date) ->
@@ -110,34 +141,42 @@ fun interface WebLoader {
                     if (date.isNotEmpty()) request.header("If-Modified-Since", date)
                 }
                 if (body != null) request.post(body.toRequestBody("application/json".toMediaType()))
-                val call = steps.newCall(request.build())
-                val answer = suspendCancellableCoroutine { done ->
-                    done.invokeOnCancellation { call.cancel() }
-                    call.enqueue(object : Callback {
-                        override fun onFailure(call: Call, e: IOException) = done.resumeWith(Result.failure(e))
-
-                        override fun onResponse(call: Call, response: Response) = done.resumeWith(runCatching {
-                            response.use {
-                                val target = it.header("Location")?.takeIf { _ -> body == null && it.isRedirect }?.let(it.request.url::resolve)
-                                if (target != null) {
-                                    if (it.code !in listOf(301, 308) && lasting == null) lasting = url
-                                    Answer(ByteArray(0), target.toString()) to true
-                                }
-                                else if (it.code != 200) throw Refused(it.code)
-                                else {
-                                    fun header(name: String) = it.header(name)?.takeIf { value -> value.length <= 300 && value.all { char -> char in ' '..'~' } }.orEmpty()
-                                    val new = header("ETag") + "\n" + header("Last-Modified")
-                                    Answer(contents(it), it.request.url.toString(), lasting ?: it.request.url.toString(), new.takeIf { it.length > 1 }) to false
-                                }
-                            }
-                        })
-                    })
-                }
-                if (!answer.second) return answer.first
-                next = answer.first.address
+            }) { response, lasting ->
+                fun header(name: String) = response.header(name)?.takeIf { value -> value.length <= 300 && value.all { char -> char in ' '..'~' } }.orEmpty()
+                val new = header("ETag") + "\n" + header("Last-Modified")
+                Answer(contents(response), response.request.url.toString(), lasting, new.takeIf { it.length > 1 })
             }
-            throw IOException("too many steps")
         }
+
+        private val patient by lazy { steps.newBuilder().readTimeout(60, TimeUnit.SECONDS).callTimeout(1, TimeUnit.HOURS).build() }
+
+        /** Loads a long file, such as the audio of an episode, without holding it in memory. [tell] hears how many percent are there. */
+        suspend fun save(address: String, file: File, tell: (Int) -> Unit) = follow(patient, address) { response, _ ->
+            val whole = response.body.contentLength()
+            // Some space stays for the rest of the phone.
+            fun room() = file.absoluteFile.parentFile!!.usableSpace - 100_000_000
+            if (whole > MOST_AUDIO) throw TooLarge()
+            if (whole > room()) throw NoRoom()
+            var told = 0
+            file.sink().use { sink ->
+                val part = Buffer()
+                var count = 0L
+                var left = room()
+                while (true) {
+                    val new = response.body.source().read(part, 65_536)
+                    if (new < 0) break
+                    count += new
+                    left -= new
+                    if (count > MOST_AUDIO) throw TooLarge()
+                    if (left < 0) throw NoRoom()
+                    sink.write(part, new)
+                    val share = if (whole > 0) (count * 100 / whole).toInt().coerceAtMost(100) else 0
+                    if (share > told) { told = share; tell(share) }
+                }
+            }
+        }
+
+        private const val MOST_AUDIO = 2_000_000_000L
     }
 }
 

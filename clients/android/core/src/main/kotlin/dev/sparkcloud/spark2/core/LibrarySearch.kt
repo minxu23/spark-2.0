@@ -6,13 +6,15 @@ import kotlinx.serialization.Serializable
 
 /** Where the words of a search stand. The names are those of the other clients. */
 @Serializable
-data class ShelfHit(val id: String, val place: Place, val excerpt: String, /** The highlight whose words or note were found. */ val mark: String? = null) {
+data class ShelfHit(val id: String, val place: Place, val excerpt: String, /** The highlight whose words or note were found. */ val mark: String? = null,
+                    /** The part of the transcript that holds them. */ val part: Int? = null) {
     @Serializable
     enum class Place {
         @SerialName("body") BODY,
         @SerialName("note") NOTE,
         @SerialName("quote") QUOTE,
         @SerialName("reflection") REFLECTION,
+        @SerialName("transcript") TRANSCRIPT,
     }
 }
 
@@ -37,6 +39,9 @@ class SearchWords(text: String) {
     private fun mayStand(body: String): Boolean =
         // A link may begin or end inside the words, and then its address stands between them.
         bare in bare(body) || "](" in body && bare in bare(body, skipsLinks = true)
+
+    /** The same for a transcript as it lies in its file, where some marks are written in another way. */
+    internal fun mayStandInFile(data: String) = bare.any { it == '"' || it == '\\' } || bare in bare(data)
 
     /** The words with some of what stands around them, as in Spark 1.0. Null when they are not in the text as it is read. */
     fun excerpt(whole: String): String? {

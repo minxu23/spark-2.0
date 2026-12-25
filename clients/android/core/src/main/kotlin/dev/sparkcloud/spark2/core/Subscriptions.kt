@@ -180,6 +180,12 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         }
     }
 
+    /** The articles of these sources that were not read, for writing summaries of them. */
+    suspend fun unread(sources: Set<String>): List<String> {
+        val local = session.openLibrary() ?: return emptyList()
+        return try { library.unread(sources, local.store.states()) } catch (_: LocalLibrary.Problem) { emptyList() }
+    }
+
     fun forgetProblem() = _state.update { it.copy(problem = null) }
 
     /** Counts the articles again. */
@@ -261,8 +267,12 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
                 disk { java.nio.file.Files.deleteIfExists(file(id).toPath()) }
                 stored -= id
                 _state.update { now -> now.copy(feeds = now.feeds.filter { it.id != id }) }
-            } catch (_: IOException) { _state.update { it.copy(problem = "没有退订成功，请再试一次。") } }
+            } catch (_: IOException) {
+                _state.update { it.copy(problem = "没有退订成功，请再试一次。") }
+                return
+            }
         }
+        session.episodes?.dropAutomatic(id)
     }
 
     // Checking
@@ -388,13 +398,13 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
             problem?.let { words -> _state.update { it.copy(problem = words) } }
             val begin = if (isStopped) "已停止。" else if (isOffline) "没有网络，连上后再检查。" else if (problem != null) "空间不足，新内容没有存完。" else ""
             val name = if (asked.size == 1 && state.value.feeds.size > 1) "「${asked[0].title}」" else ""
-            tell(begin + if ((isOffline || isStopped || problem != null) && new == 0) "" else name + summary(new, left, failed, asked.size))
+            tell(begin + if ((isOffline || isStopped || problem != null) && new == 0) "" else if (failed.size == asked.size && asked.size == 1) "没有打开「${asked[0].title}」。" else name + summary(new, left, failed, asked.size))
             if (new > 0) finish()
         }
     }
 
     private class Taken(val count: Int, val left: Int, val problem: String? = null)
-    private class Plan(val wanted: List<FeedItem>, val rest: List<FeedItem>, val passed: List<String>)
+    private class Plan(val wanted: List<FeedItem>, val rest: List<FeedItem>, val passed: List<String>, /** Something stands there that was seen before. */ val isAnchored: Boolean)
 
     /** What of this is new. A long feed takes a while. */
     private fun plan(found: FeedSource.Found, feed: Feed): Plan {
@@ -415,7 +425,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         // Items without a date stand where the source put them.
         if (new.all { it.published != null }) new.sortByDescending { it.published }
         val count = if (isFirst) feed.start else MOST
-        return Plan(new.take(count), new.drop(count), passed)
+        return Plan(new.take(count), new.drop(count), passed, found.items.any { it.stamps.any(old::contains) })
     }
 
     /** Puts what is new into the library and then remembers it. If the app ends in between, the library knows the articles by their names. */
@@ -432,7 +442,12 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
             try {
                 // What was there before the subscription is not new today.
                 val at = session.now() - place
-                if (library.take(item, feed, if (isFirst) minOf(item.published ?: at, at) else at) != null) count += 1
+                val new = library.take(item, feed, if (isFirst) minOf(item.published ?: at, at) else at)
+                if (new != null) {
+                    count += 1
+                    // What a source shows of its past is not worth money that nobody was asked for.
+                    if (feed(id) != null && !isFirst && item.isEpisode && (item.published?.let { it > (old.latest ?: 0) } ?: plan.isAnchored)) session.episodes?.arrived(new, item.title)
+                }
             } catch (problem: LocalLibrary.Problem) {
                 return Taken(count, 0, problem.words)
             }
@@ -465,6 +480,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         val local = session.openLibrary() ?: return
         local.refreshLists()
         local.clipper?.run()
+        session.episodes?.resume()
     }
 
     private companion object {

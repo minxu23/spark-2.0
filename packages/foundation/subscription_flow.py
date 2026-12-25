@@ -13,8 +13,9 @@ import time
 from . import storage, tasks
 from . import subscription_fetch as fetch
 from . import subscription_history as history
+from .articles import agreed, collected
 from .library import label_feed
-from .workspace import GROWING, Problem, Unsettled, require, string, uid
+from .workspace import GROWING, Problem, Unsettled, fingerprint, require, string, uid
 
 OPERATIONS = {"subscription_" + op for op in ("inbox","schedule","clip","check","plan","confirm","start")}
 ACTIONABLE = {"new", "backlog", "unknown", "failed"}
@@ -141,14 +142,17 @@ def check(space, token, data):
 
 def _changes(data, items):
     # `podcasts` says that the client counts the episodes of ordinary podcasts as tasks too.
-    require(set(data) - {"podcasts"} == {"version", "selected", "ignore", "restore", "allowAudio"})
-    require(type(data["allowAudio"]) is bool and type(data.get("podcasts", False)) is bool)
+    # `organize` asks for a summary and a translation of the articles, by the model that the preview names.
+    require(set(data) - {"podcasts", "organize"} == {"version", "selected", "ignore", "restore", "allowAudio"})
+    require(type(data["allowAudio"]) is bool and type(data.get("podcasts", False)) is bool and type(data.get("organize", False)) is bool)
     seen = set()
     for field in ("selected", "ignore", "restore"):
         values = data[field]
         require(type(values) is list)
         for key in values:
-            require(isinstance(key, str) and key in items and key not in seen)
+            require(isinstance(key, str) and key not in seen)
+            # The list was read a while ago. An entry can leave it with its source.
+            require(key in items, 409, "inbox_changed")
             # A failed video already has a durable task. Retry that task with its saved draft.
             if field == "selected":
                 require(not items[key]["job"], 409, "item_changed")
@@ -159,26 +163,39 @@ def _changes(data, items):
     return [items[key] for key in data["selected"]]
 
 
+def _state(changes, items):
+    """What a plan relies on: the entries it names, and nothing else that happens in the list meanwhile."""
+    keys = [key for field in ("selected", "ignore", "restore") for key in changes[field]]
+    require(all(key in items for key in keys), 409, "inbox_changed")
+    return fingerprint(json.dumps([
+        [key, "open" if items[key]["state"] in ACTIONABLE else items[key]["state"],
+         *(items[key].get(name) for name in ("source", "url", "video", "job", "document", "audio", "captions"))]
+        for key in keys]))
+
+
 def preview(space, c, owner, now, data, snapshot):
-    require(string(data, "version") == snapshot["version"], 409, "inbox_changed")
-    chosen = _changes(data, {item["id"]:item for item in snapshot["items"]})
+    # The version of the whole list is no reason to refuse: checks and tasks change it all the time.
+    string(data, "version")
+    items = {item["id"]:item for item in snapshot["items"]}
+    chosen = _changes(data, items)
     videos = sum(history.is_episode(item, data) for item in chosen)
     require(not videos or space.enabled, 503, "worker_disabled")
     if videos:
         tasks.require_local_terms()
     # The plan runs with the model that this preview names, or not at all.
-    terms = tasks.episode_terms(space, c, owner) if videos else {}
+    organize = data.get("organize", False) and len(chosen) > videos and tasks.episode_terms(space, c, owner)["paidModel"]
+    terms = tasks.episode_terms(space, c, owner) if videos or organize else {}
     remaining = space.remaining(c, owner, now)
     require(videos <= remaining, 429, "quota_exceeded")
     groups = Counter(item["source"] for item in chosen)
     key = uid()
     c.execute("DELETE FROM feed_plans WHERE owner=? AND created<? AND receipt IS NULL", (owner, now-3600))
     c.execute("INSERT INTO feed_plans(owner,id,created,version,changes) VALUES(?,?,?,?,?)",
-              (owner, key, now, snapshot["version"], json.dumps(dict(data, model=terms.get("model")))))
-    model = terms.pop("model", "只存文字稿，不写小结" if space.own_models else "服务端本地整理") if videos else "仅抓取正文"
+              (owner, key, now, _state(data, items), json.dumps(dict(data, model=terms.get("model"), organize=organize))))
+    model = terms.pop("model", "只存文字稿，不写小结" if space.own_models else "服务端本地整理") if terms else "仅抓取正文"
     return dict(plan=key, count=len(chosen), groups=[dict(source=k,count=v) for k,v in groups.items()],
                 **terms, service=space.mode, model=model,
-                allowAudio=data["allowAudio"], remaining=remaining, expectedCalls=videos)
+                allowAudio=data["allowAudio"], remaining=remaining, expectedCalls=videos, organizing=len(chosen) - videos if organize else 0)
 
 
 def load(c, owner, data, now):
@@ -190,10 +207,9 @@ def load(c, owner, data, now):
 
 
 def unchanged(space, c, owner, row):
-    current = history.inbox(c, owner, space)
-    require(current["version"] == row["version"], 409, "inbox_changed")
-    items = {item["id"]:item for item in current["items"]}
+    items = {item["id"]:item for item in history.inbox(c, owner, space)["items"]}
     changes = json.loads(row["changes"])
+    require(_state(changes, items) == row["version"], 409, "inbox_changed")
     if any(history.is_episode(items[key], changes) for key in changes["selected"]):
         tasks.require_local_terms()
     return items
@@ -207,13 +223,16 @@ def confirm(space, c, owner, row):
             c.executemany("""INSERT INTO feed_history(owner,id,ignored) VALUES(?,?,?)
                              ON CONFLICT(owner,id) DO UPDATE SET ignored=excluded.ignored""",
                           [(owner, key, ignored) for key in changes[field]])
-        version = history.inbox(c, owner, space)["version"]
-        c.execute("UPDATE feed_plans SET confirmed=1,version=? WHERE id=?", (version, row["id"]))
+        items = {item["id"]:item for item in history.inbox(c, owner, space)["items"]}
+        c.execute("UPDATE feed_plans SET confirmed=1,version=? WHERE id=?", (_state(changes, items), row["id"]))
     return {"plan":row["id"]}
 
 
 def _publish(space, c, owner, now, key, changes, chosen, articles):
-    jobs, docs, failures = [], [], []
+    jobs, docs, failures, organizing = [], [], [], 0
+    if changes.get("organize"):
+        require(space.enabled, 503, "worker_disabled")
+        agreed(space, c, owner, changes["model"])
     room, left_out = storage.room(c, owner), 0
     if room is not None:
         # The result of the plan and a row for each entry are stored in any case.
@@ -249,13 +268,15 @@ def _publish(space, c, owner, now, key, changes, chosen, articles):
                             dict(request=request,id=document,title=title,body=body,base=0), now)
             label_feed(c, "doc", document, item["source"])
             docs.append(document)
+            if changes.get("organize"):
+                organizing += collected(space, c, owner, document, body, changes["model"], now)
         else:
             failures.append(item["id"])
         c.execute("""INSERT INTO feed_history(owner,id,document,failed) VALUES(?,?,?,?)
                      ON CONFLICT(owner,id) DO UPDATE SET document=excluded.document,failed=excluded.failed""",
                   (owner,item["id"],document,int(not document)))
     require(docs or jobs or not left_out, 413, "storage_limit")
-    result = dict(jobs=jobs,documents=docs,failed=failures,**({"leftOut": left_out} if left_out else {}))
+    result = dict(jobs=jobs,documents=docs,failed=failures,**({"leftOut": left_out} if left_out else {}), **({"organizing": organizing} if organizing else {}))
     c.execute("UPDATE feed_plans SET receipt=? WHERE id=?", (json.dumps(result),key))
     return result
 

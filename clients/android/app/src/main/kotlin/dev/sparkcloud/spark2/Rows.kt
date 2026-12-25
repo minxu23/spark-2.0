@@ -7,14 +7,18 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -45,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -58,6 +63,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Connection
@@ -101,7 +107,8 @@ class RowWork {
 @Composable
 fun ListMenu(connection: Connection, list: ShelfList, place: Place, work: RowWork, today: Boolean) {
     val state by list.state.collectAsStateWithLifecycle()
-    val look = (LocalContext.current.applicationContext as SparkApp).look
+    val app = LocalContext.current.applicationContext as SparkApp
+    val look = app.look
     var open by remember { mutableStateOf(false) }
     val sorts = !today && connection.isLocal
     if (!connection.isLocal) return
@@ -116,6 +123,8 @@ fun ListMenu(connection: Connection, list: ShelfList, place: Place, work: RowWor
             DropdownMenuItem({ Text("选择多篇") }, { open = false; work.picked = emptySet() }, enabled = state.items.isNotEmpty())
             val source = state.filter.source
             val folded = connection.folded
+            if (source.isNotEmpty() && app.session.subscriptions != null)
+                DropdownMenuItem({ Text("整理没读过的…") }, { open = false; place.wish.ask(app.session, place) { app.session.subscriptions?.unread(setOf(source)).orEmpty() } })
             if (source.isNotEmpty() && folded != null) {
                 val names by folded.names.collectAsStateWithLifecycle()
                 DropdownMenuItem({ Text(if (source in names) "不再折成一行" else "在「今天」和「全部资料」里折成一行") }, { open = false; folded.set(source, source !in names) })
@@ -208,6 +217,8 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
             scope.launch { try { reload() } finally { pulled = false } }
         }, Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), rows, horizontalAlignment = Alignment.CenterHorizontally) {
+                // Whoever stands at the top stays there when something new appears above the articles.
+                item("top") { Box(Modifier.size(1.dp)) }
                 if (picked == null) above()
                 state.problem?.let { problem ->
                     item("problem") {
@@ -251,6 +262,20 @@ fun FoldingTitle(title: String, detail: String, isOpen: Boolean, modifier: Modif
         Icon(painterResource(R.drawable.chevron), null, Modifier.size(18.dp).rotate(if (isOpen) 90f else 0f), Spark.colors.muted)
     }
 
+/** Tells where the finger went down. */
+private fun Modifier.finger(tell: (DpOffset) -> Unit) = pointerInput(Unit) {
+    awaitEachGesture {
+        val place = awaitFirstDown(requireUnconsumed = false).position
+        tell(DpOffset(place.x.toDp(), place.y.toDp()))
+    }
+}
+
+/** A menu that opens beside the finger, below it or above it. */
+@Composable
+private fun FingerMenu(open: Boolean, finger: DpOffset, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
+    // The menu stands at the edges of its parent, so that is a point.
+    Box(Modifier.offset(finger.x, finger.y).size(0.dp)) { DropdownMenu(open, close, containerColor = Spark.colors.soft, content = content) }
+
 /** How a row stands in its list. */
 class Listed(/** Its day stands above it already. */ val isUnderDay: Boolean = false, val order: ShelfOrder = ShelfOrder.NEWEST, val words: SearchWords? = null, val hit: ShelfHit? = null)
 
@@ -275,7 +300,8 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
     val picked = work?.picked
     val isPicked = picked?.contains(item.key) == true
     val press = if (picked == null && connection.isLocal && item.kind == ResourceKind.DOC) ({ menu = true }) else null
-    Box(Modifier.widthIn(max = 708.dp).fillMaxWidth()) {
+    var finger by remember { mutableStateOf(DpOffset.Zero) }
+    Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().finger { finger = it }) {
         Column(Modifier.combinedClickable(role = if (picked == null) Role.Button else Role.Checkbox, onLongClickLabel = press?.let { "更多操作" }, onLongClick = press,
                                           onClick = { if (picked == null) show() else work.toggle(item.key) })
                    .semantics { if (picked != null) selected = isPicked }.padding(horizontal = 21.dp)) {
@@ -305,7 +331,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
             }
             HorizontalDivider(color = Spark.colors.rule)
         }
-        DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.soft) { ItemActions(connection, item, work) { menu = false } }
+        FingerMenu(menu, finger, { menu = false }) { ItemActions(connection, item, work) { menu = false } }
     }
 }
 
@@ -322,6 +348,7 @@ private val ShelfHit.Place.label get() = when (this) {
     ShelfHit.Place.NOTE -> "笔记："
     ShelfHit.Place.QUOTE -> "划线："
     ShelfHit.Place.REFLECTION -> "读后感："
+    ShelfHit.Place.TRANSCRIPT -> "文字记录："
 }
 
 /** All articles of a source as one row, which opens them. */
@@ -332,7 +359,8 @@ private fun FoldedRow(connection: Connection, item: ShelfItem, open: () -> Unit)
     val source = item.source.orEmpty()
     val tally = subscriptions?.state?.collectAsStateWithLifecycle()?.value?.tallies?.get(source)
     var menu by remember { mutableStateOf(false) }
-    Box(Modifier.widthIn(max = 708.dp).fillMaxWidth()) {
+    var finger by remember { mutableStateOf(DpOffset.Zero) }
+    Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().finger { finger = it }) {
         Column(Modifier.combinedClickable(role = Role.Button, onClickLabel = "打开这个来源的全部文章", onLongClickLabel = "更多操作", onLongClick = { menu = true }, onClick = open).padding(horizontal = 21.dp)) {
             Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 12.dp), Arrangement.spacedBy(5.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -343,7 +371,7 @@ private fun FoldedRow(connection: Connection, item: ShelfItem, open: () -> Unit)
             }
             HorizontalDivider(color = Spark.colors.rule)
         }
-        DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.soft) { DropdownMenuItem({ Text("不再折成一行") }, { menu = false; connection.folded?.set(source, false) }) }
+        FingerMenu(menu, finger, { menu = false }) { DropdownMenuItem({ Text("不再折成一行") }, { menu = false; connection.folded?.set(source, false) }) }
     }
 }
 
@@ -405,6 +433,9 @@ private fun PickedBar(connection: Connection, items: List<ShelfItem>, work: RowW
             DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.soft) {
                 for ((name, flag, on) in listOf(Triple("加星标", ReadingFlag.STARRED, true), Triple("稍后再读", ReadingFlag.LATER, true), Triple("标为已读", ReadingFlag.READ, true), Triple("标为未读", ReadingFlag.READ, false)))
                     DropdownMenuItem({ Text(name) }, { menu = false; chosen.forEach { connection.set(flag, on, it.key) }; work.picked = null })
+                if (session.episodes != null) {
+                    DropdownMenuItem({ Text("整理…") }, { menu = false; val ids = chosen.map { it.id }; place.wish.ask(session, place, { work.picked = null }) { ids } })
+                }
                 DropdownMenuItem({ Text("移到废纸篓", color = Spark.colors.warm) }, { menu = false; leaving = chosen })
             }
         }

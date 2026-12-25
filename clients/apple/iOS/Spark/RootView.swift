@@ -20,7 +20,7 @@ struct RootView: View {
             if let connection = session.current {
                 TabView(selection: $place.tab) {
                     LibraryView(connection: connection, list: connection.today, selection: $place.today)
-                        .tabItem { Label("今天", image: "TabToday") }.tag(Place.Tab.today)
+                        .tab(.today, chosen: place.tab)
                     Group {
                         if connection.hasFilters {
                             ShelfView(connection: connection)
@@ -28,13 +28,13 @@ struct RootView: View {
                             LibraryView(connection: connection, list: connection.shelf, selection: $place.shelf)
                         }
                     }
-                    .tabItem { Label("书架", image: "TabShelf") }.tag(Place.Tab.shelf)
+                    .tab(.shelf, chosen: place.tab)
                     if connection.hasReviews || connection.hasFilters {
                         ReviewView(connection: connection)
-                            .tabItem { Label("复盘", image: "TabReview") }.tag(Place.Tab.review)
+                            .tab(.review, chosen: place.tab)
                     }
                     MineView(connection: connection)
-                        .tabItem { Label("我的", image: "TabMine") }.tag(Place.Tab.mine)
+                        .tab(.mine, chosen: place.tab)
                 }
                 // Another account gets new screens, so nothing of the earlier one can stay on them.
                 .id(connection.id)

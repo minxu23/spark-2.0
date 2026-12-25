@@ -36,6 +36,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -100,7 +103,7 @@ private fun Confirmation(session: MobileSession, link: PairingLink, label: Strin
         Field(label, rename, "设备名")
         Meta("电脑上会显示这个名字。")
     }
-    Toggle("在这台设备上保持连接", "凭据加密后存在这台设备上，30 天内有效。不打开时，退出 App 后需要重新配对。", remember, keep)
+    Toggle("在这台设备上保持连接", "凭据加密后存在这台设备上，30 天内有效。不打开时，退出 App 后需要重新配对。", remember, change = keep)
     connection?.let { Note("配对成功后，会断开现在的 ${it.service.title}。") }
 }
 
@@ -111,22 +114,23 @@ fun Fact(name: String, value: String) = Column(Modifier.semantics(mergeDescendan
 }
 
 @Composable
-fun Toggle(title: String, detail: String, on: Boolean, change: (Boolean) -> Unit) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Switch, onValueChange = change),
+fun Toggle(title: String, detail: String, on: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, enabled, Role.Switch, onValueChange = change),
     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
     Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
         Text(title)
         if (detail.isNotEmpty()) Meta(detail)
     }
-    Switch(on, null)
+    Switch(on, null, enabled = enabled)
 }
 
 @Composable
 fun Field(text: String, change: (String) -> Unit, name: String, modifier: Modifier = Modifier, hint: String? = null,
-          style: TextStyle = Spark.body, keyboard: KeyboardOptions = KeyboardOptions.Default, lines: Int = 1, locked: Boolean = false, actions: KeyboardActions = KeyboardActions.Default, trailing: (@Composable () -> Unit)? = null) =
+          style: TextStyle = Spark.body, keyboard: KeyboardOptions = KeyboardOptions.Default, lines: Int = 1, locked: Boolean = false, isSecret: Boolean = false, actions: KeyboardActions = KeyboardActions.Default, trailing: (@Composable () -> Unit)? = null) =
     TextField(text, change, modifier.fillMaxWidth().semantics { contentDescription = name }, singleLine = lines == 1, maxLines = lines, textStyle = style,
-              placeholder = hint?.let { { Text(it, color = Spark.colors.muted) } }, trailingIcon = trailing, keyboardOptions = keyboard, keyboardActions = actions, readOnly = locked,
+              placeholder = hint?.let { { Text(it, color = Spark.colors.muted) } }, trailingIcon = trailing, visualTransformation = if (isSecret) PasswordVisualTransformation() else VisualTransformation.None,
+              keyboardOptions = if (isSecret) KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password) else keyboard, keyboardActions = actions, readOnly = locked,
               shape = RoundedCornerShape(14.dp),
               colors = TextFieldDefaults.colors(
                   focusedContainerColor = Spark.colors.soft, unfocusedContainerColor = Spark.colors.soft,
