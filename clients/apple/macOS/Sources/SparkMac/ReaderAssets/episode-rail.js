@@ -33,8 +33,8 @@ function episodeRail(row, meta, topics) {
     document.documentElement.classList.toggle('episode-wide',side)
     if(side) rail.append(meta)
     else row.append(meta)
-    overlay.close()
     journal.place(side ? rail : null)
+    overlay.placed(!wide.matches)
     opener.placed()
   }
   wide.addEventListener('change',place)
@@ -68,8 +68,9 @@ function episodeRail(row, meta, topics) {
     place,update,active,refreshNotes:journal.refresh,showNote:opener.open,
     related() { related.hidden=!relatedArticles(); place() },
     toggle(open=false) {
-      if(!wide.matches) open ? overlay.open() : overlay.toggle()
-      else if(!open) bridge({type:'column'})
+      if(open) overlay.request(!wide.matches)
+      else if(!wide.matches) overlay.toggle()
+      else bridge({type:'column'})
     }
   }
 }

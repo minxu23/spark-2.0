@@ -60,7 +60,7 @@ struct ReaderColumnTests {
               if (document.documentElement.scrollWidth > document.documentElement.clientWidth) return 'sideways'
               if (notes.querySelectorAll('.reader-note').length !== 3) return 'folded'
               notes.querySelector('.note-more').click()
-              if (notes.querySelectorAll('.reader-note').length !== 6) return 'unfolded'
+              if (notes.querySelectorAll('.reader-note').length !== 7) return 'unfolded'
               rail.querySelector('[data-toc=related]').click()
               const related = document.getElementById('reader-related')
               if (related !== document.querySelector('main').lastElementChild) return 'related place'
@@ -70,7 +70,8 @@ struct ReaderColumnTests {
             })()
             """) as? String
             #expect(result == "ok")
-            #expect(workspace.readerNotes.count == 6)
+            // 六条划线，加上读后感。
+            #expect(workspace.readerNotes.count == 7)
         }
     }
 

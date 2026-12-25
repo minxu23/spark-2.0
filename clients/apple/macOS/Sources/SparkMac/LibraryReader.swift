@@ -325,7 +325,7 @@ struct RichArticle: NSViewRepresentable {
     // 只在正文之外渲染推荐。分稿、双语配对和已有标注节点继续由原阅读脚本管理。
     private static let layoutScript = """
     const installedTrialFaces = new Set()
-    let readerLayoutChange = 0
+    let readerLayoutChange = 0, readerPlace = null
     function installTrialFaces(names) {
       for (const name of names) {
         if (installedTrialFaces.has(name)) continue
@@ -355,6 +355,7 @@ struct RichArticle: NSViewRepresentable {
       }
       if (mode) setLanguage(mode)
       if (target) {
+        readerPlace = null
         document.getElementById('reader-jump-status')?.remove()
         if (document.getElementById(target)) {
           jump(target)
@@ -407,8 +408,13 @@ struct RichArticle: NSViewRepresentable {
           if (width <= 0 || width === lastWidth) return
           lastWidth = width
           bridge({type:'readerTextWidth',width}).catch(() => {})
+          // The text was reflowed, by the window, the sidebar or focus. Stay at the same sentence.
+          if (ready && readerPlace && readerPlace.edition === (episode?.current || null)) restore(readerPlace)
         })
         observer.observe(main)
+        window.addEventListener('scroll', () => {
+          if (ready && Math.abs(main.getBoundingClientRect().width - lastWidth) < 1) readerPlace = scrollY > 0 ? spot() : null
+        }, {passive:true})
       }
       if (model.kind === '简报' && model.docs.length) {
         const main = document.querySelector('main')

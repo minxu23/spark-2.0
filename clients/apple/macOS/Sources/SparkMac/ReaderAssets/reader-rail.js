@@ -88,6 +88,7 @@ function noteOpener(wide,journal,overlay) {
 // In a narrow window the contents open over the text. The notes are then below the article.
 function railOverlay(rail,journal) {
   const shown=()=>rail.classList.contains('open')
+  let due=0
   function close() {
     if(!shown()) return
     rail.classList.remove('open')
@@ -106,7 +107,12 @@ function railOverlay(rail,journal) {
     close()
   },true)
   rail.addEventListener('click',e=>{ if(e.target.closest('.toc-link,.chapter-link,.reader-note button')) close() })
-  return {close,open,toggle:()=>shown() ? close() : open()}
+  return {
+    open,toggle:()=>shown() ? close() : open(),
+    // Leaving focus or the assistant changes the width a moment later. The contents then still open.
+    request(narrow) { due=Date.now()+1000; if(narrow) open() },
+    placed(narrow) { close(); if(narrow && Date.now()<due) open() }
+  }
 }
 
 function relatedLink() {
@@ -187,8 +193,8 @@ function readerColumn(model) {
   function place() {
     const side=wide.matches && !columnHidden()
     root.classList.toggle('column-wide',side)
-    overlay.close()
     journal.place(side ? rail : null)
+    overlay.placed(!wide.matches)
     opener.placed()
     spy()
   }
@@ -203,8 +209,9 @@ function readerColumn(model) {
     place,refresh,refreshNotes:journal.refresh,showNote:opener.open,
     related() { place(); refresh() },
     toggle(open=false) {
-      if(!wide.matches) open ? overlay.open() : overlay.toggle()
-      else if(!open) bridge({type:'column'})
+      if(open) overlay.request(!wide.matches)
+      else if(!wide.matches) overlay.toggle()
+      else bridge({type:'column'})
     }
   }
 }

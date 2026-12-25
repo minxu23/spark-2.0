@@ -464,7 +464,7 @@ struct WorkspaceView: View {
                 editingLayout = false
                 workspace.focus.toggle()
             }
-            if workspace.isLocal {
+            if article.kind == "播客" || !episodeMenu.actions(for: article, in: workspace).isEmpty, workspace.isLocal {
                 Divider()
                 if article.kind == "播客" {
                     Button("节目资料", systemImage: "info.circle") { workspace.episodeInfoRequest = UUID() }
@@ -476,7 +476,8 @@ struct WorkspaceView: View {
                 .frame(width: 36, height: 36)
                 .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
+        // A borderless menu shrinks to its icon and ignores the frame above.
+        .menuStyle(.button).buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .tint(nil)
