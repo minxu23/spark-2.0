@@ -961,7 +961,7 @@ async function rereadShelf() {
   const page = shelfPage, { generation } = documentAccess;
   if (!page || page.loading || !isShelf()) return;
   try {
-    const response = await post("shelf", { query: page.query, after: page.cursors.at(-1), today: page.today, ...shelf.filters() });
+    const response = await post("shelf", { query: page.query, after: page.cursors.at(-1), today: page.today, ...shelf.filters(page.query) });
     if (shelfPage !== page || !isShelf()) return;
     fillShelf(page, response, generation);
     renderShelf();
@@ -994,7 +994,7 @@ async function loadShelf(cursors = [""], query = $("shelf-query").value.trim(), 
   }
   if (cursors.length === 1) { shelf.loadFacets(); shelf.loadPins(); if (!query) shelf.loadHome(); }
   try {
-    const response = await post("shelf", { query, after: cursors.at(-1), today, ...shelf.filters() });
+    const response = await post("shelf", { query, after: cursors.at(-1), today, ...shelf.filters(query) });
     if (shelfPage !== page) return;
     fillShelf(page, response, generation);
   } catch (error) {
@@ -4667,7 +4667,7 @@ exact = globalThis.createExactMarks({
 });
 
 shelf = globalThis.createShelf({
-  $, esc, button, option, post, notify, errorText,
+  $, esc, button, option, post, notify, errorText, modal, close: () => $("dialog").close(), subscribed: () => inbox?.sources.map(source => source.name) ?? [],
   // A late reply must not redraw a page on which something is being typed.
   rerender: () => { if (inbox) isShelf() || ["brief", "browse", "lookback"].includes(view) ? render() : renderSide(); },
   fillColumn,
