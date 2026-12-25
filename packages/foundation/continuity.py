@@ -58,7 +58,8 @@ CREATE INDEX IF NOT EXISTS handoff_by_member ON handoff_refs(member, expires);
 _RESOURCE_FIELDS = frozenset({"read", "starred", "later", "tags", "remark", "positions"})
 # `pins` are the names of the sources that a member keeps in the side bar.
 # `topics` holds what a member said about tags: the kind of some, and pairs that do not mean the same.
-_PREFERENCE_FIELDS = frozenset({"appearance", "pins", "topics"})
+# `folding` is what a member said about short videos and recurring columns.
+_PREFERENCE_FIELDS = frozenset({"appearance", "pins", "topics", "folding"})
 _APPEARANCE_KEYS = frozenset({"theme", "language", "titleFont", "bodyFont"})
 _POSITION_KEYS = frozenset({"rev", "section", "paragraph", "page", "ms"})
 _HANDOFF_TTL = 300
@@ -162,6 +163,9 @@ def _validate_field_value(key, value):
     elif key == "pins":
         require(type(value) is list and len(value) <= 50 and all(isinstance(name, str) and name.strip() and len(name) <= 200 for name in value))
         require(len(set(value)) == len(value))
+    elif key == "folding":
+        from .folding import valid
+        require(valid(value))
     elif key == "topics":
         from .lookback import KINDS
         require(type(value) is dict and set(value) <= {"kinds", "apart"})
