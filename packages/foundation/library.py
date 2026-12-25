@@ -4,10 +4,10 @@ import math
 import re
 from urllib.parse import parse_qsl, urlsplit
 
-from . import reading
+from . import folding, reading
 from .workspace import require
 
-OPERATIONS = ("shelf_facets", "brief", "label", "related", "mark_read", "home") + ("look_back", "noted", "topics", "topic_merge", "topic_restore", "review_find", "sources")
+OPERATIONS = ("shelf_facets", "brief", "label", "related", "mark_read", "home") + ("look_back", "noted", "topics", "topic_merge", "topic_restore", "review_find", "sources", "folds")
 CATEGORIES = ("播客", "会议", "信息", "论文", "剪藏", "简报", "随手记", "报告")
 LISTS = ("starred", "later", "unread", "notes", "recent")
 SORTS = ("", "title", "unread")
@@ -137,7 +137,7 @@ def relabel(db, data, args):
 def capabilities(available, mode, role):
     enabled = bool(available and mode in ("team", "cloud"))
     return dict(version=1, labels=enabled and role != "guest", filters=enabled,
-                lists=enabled and role != "guest", brief=enabled, related=enabled, series=enabled, pins=enabled and role != "guest",
+                lists=enabled and role != "guest", brief=enabled, related=enabled, series=enabled, folding=enabled and role != "guest", pins=enabled and role != "guest",
                 markRead=enabled and role != "guest", sources=enabled and role != "guest", home=enabled and role != "guest", lookBack=enabled and role != "guest")
 
 
@@ -217,7 +217,26 @@ def may_be_told(link):
     return "@" not in parts.netloc and not any(map(_SECRET.search, names))
 
 
-def _finish(db, args, rows):
+def _marks(db, args, asked):
+    """What the member's own materials are gathered into, for a client that asks and can show it."""
+    require(type(asked) is bool)
+    if not asked or args["guest"]:
+        return {}
+    rows = db.execute(f"""SELECT kind,id,title,category,source FROM ({_ROWS}) x WHERE owner=:me
+                          ORDER BY updated DESC,kind,id""", dict(args, query="")).fetchall()
+    shorts = {("doc", key) for key, start in db.execute(
+        """SELECT id,substr(body,1,6000) FROM docs WHERE owner=? AND instr(substr(body,1,600),'youtube.com/shorts/')>0""",
+        (args["me"],)) if "youtube.com/shorts/" in _link(start)}
+    shorts |= {("job", key) for key, in db.execute(
+        """SELECT j.id FROM jobs j LEFT JOIN job_media m ON m.job=j.id
+           WHERE j.owner=:me AND CASE WHEN json_valid(j.payload) THEN json_extract(j.payload,'$.video') END IS NOT NULL
+           AND (m.duration BETWEEN 1 AND :longest OR json_extract(j.payload,'$.video') IN
+                (SELECT video FROM feed_items WHERE video<>'' AND instr(url,'youtube.com/shorts/')>0))""",
+        dict(me=args["me"], longest=folding.SHORT_SECONDS))}
+    return folding.marks(rows, shorts, folding.chosen(db, args["me"]))
+
+
+def _finish(db, args, rows, marks=None):
     """Texts are read only for the rows that are sent."""
     items = []
     for row in rows:
@@ -242,6 +261,8 @@ def _finish(db, args, rows):
         state = db.execute("SELECT version FROM personal_state WHERE member=? AND kind=? AND resource=?",
                            (args["me"], item["kind"], item["id"])).fetchone()
         item["personal"] = state["version"] if state else 0
+        if marks and (fold := marks.get((item["kind"], item["id"]))):
+            item["fold"] = fold
         items.append(item)
     return items
 
@@ -287,7 +308,14 @@ def shelf(db, data, args):
     order = sort or ("recent" if chosen == "recent" else "")
     cursor = _cursor(after, order)
     _prepare(db, args, query)
-    args.update(today=today, category=category, source=source, owned=owned, tag=tag)
+    # `part` opens one side of a source: what is not gathered, its short videos, or one column by its opening words.
+    part = data.get("part", "")
+    require(isinstance(part, str) and len(part) <= 210 and (part in ("", "main", "short") or part.startswith("column:")))
+    require(not part or data.get("folded") is True)
+    marks = _marks(db, args, data.get("folded", False))
+    db.create_function("part_of", 2, lambda kind, key: "main" if (fold := marks.get((kind, key))) is None else
+                       fold["kind"] if fold["kind"] == "short" else "column:" + fold["title"])
+    args.update(today=today, category=category, source=source, owned=owned, tag=tag, part=part)
     args.update(zip(("major", "minor", "kind", "key"), cursor or ()))
     major, minor = _ORDER[order]
     rows = db.execute(f"""SELECT * FROM (SELECT x.*,{major} major,{minor} minor FROM ({_ROWS}) x) x WHERE updated>=:today
@@ -297,10 +325,11 @@ def shelf(db, data, args):
         AND (:owned='' OR (owner=:me)=(:owned='mine')) AND {_LIST[chosen]}
         AND (:tag='' OR EXISTS (SELECT 1 FROM personal_state t,json_each(t.fields,'$.tags') e
              WHERE t.member=:me AND t.kind=x.kind AND t.resource=x.id AND e.value=:tag))
+        AND (:part='' OR part_of(kind,id)=:part)
         ORDER BY major,minor,kind,id LIMIT 101""", args).fetchall()
     last = rows[99] if len(rows) > 100 else None
     begin = last and ([last["major"], last["minor"]] if order else [last["updated"]])
-    return dict(items=_finish(db, args, rows[:100]),
+    return dict(items=_finish(db, args, rows[:100], marks),
                 next=json.dumps([*begin, last["kind"], last["id"]], ensure_ascii=False) if last else None)
 
 
@@ -323,10 +352,13 @@ def _series(rows):
 
 
 def _facets(db, data, args):
-    require(not data)
+    require(set(data) <= {"folded"})
     _prepare(db, args)
-    rows = db.execute(f"""SELECT category,source,updated,read,starred,later,owner=:me mine,({_NOTES})>0 notes
+    marks = _marks(db, args, data.get("folded", False))
+    rows = db.execute(f"""SELECT kind,id,category,source,updated,read,starred,later,owner=:me mine,({_NOTES})>0 notes
                           FROM ({_ROWS}) x""", args).fetchall()
+    # What is gathered into one line does not add to the unread numbers.
+    loose = [row for row in rows if (row["kind"], row["id"]) not in marks]
 
     def count(name):
         totals = {}
@@ -341,9 +373,9 @@ def _facets(db, data, args):
                   series=_series(rows))
     if not args["guest"]:
         for entry in result["categories"]:
-            entry["unread"] = sum(row["category"] == entry["name"] and not row["read"] for row in rows)
+            entry["unread"] = sum(row["category"] == entry["name"] and not row["read"] for row in loose)
         result["lists"] = dict(starred=sum(row["starred"] for row in rows), later=sum(row["later"] for row in rows),
-                               unread=sum(not row["read"] for row in rows), notes=sum(row["notes"] for row in rows))
+                               unread=sum(not row["read"] for row in loose), notes=sum(row["notes"] for row in rows))
     return result
 
 
@@ -379,6 +411,26 @@ def _sources(db, data, args):
         entry["count"] += 1
         entry["unread"] += not row["read"]
     return dict(items=list(found.values())[:SOURCES])
+
+
+def _folds(db, data, args):
+    """The sides of one source: how many short videos it has, and its columns, the largest first."""
+    require(not args["guest"], 403, "read_only")
+    require(set(data) == {"source"} and isinstance(data["source"], str) and 0 < len(data["source"]) <= 200)
+    _prepare(db, args)
+    marks = _marks(db, args, True)
+    keys = db.execute(f"SELECT kind,id FROM ({_ROWS}) x WHERE owner=:me AND source=:source",
+                      dict(args, source=data["source"])).fetchall()
+    short, main, found = 0, 0, {}
+    for row in keys:
+        fold = marks.get((row["kind"], row["id"]))
+        if fold is None:
+            main += 1
+        elif fold["kind"] == "short":
+            short += 1
+        else:
+            found.setdefault(fold["title"], dict(fold, count=0))["count"] += 1
+    return dict(main=main, short=short, columns=sorted(found.values(), key=lambda entry: (-entry["count"], entry["title"])))
 
 
 def _brief(db, data, args):
@@ -482,7 +534,7 @@ def _resumed(db, args, rows):
 def _home(db, data, args):
     """What the first pages show besides the list: where the member left off, what was opened last, and three to read next."""
     require(not args["guest"], 403, "read_only")
-    require(set(data) <= {"passed"})
+    require(set(data) <= {"passed", "folded"})
     passed = data.get("passed", [])
     require(type(passed) is list and len(passed) <= 1000)
     for item in passed:
@@ -490,9 +542,11 @@ def _home(db, data, args):
                 and isinstance(item["id"], str) and 0 < len(item["id"]) <= 128)
     _prepare(db, args)
     rows = db.execute(f"""SELECT x.*,owner=:me mine,({_NOTES}) notes,{_OPENED} opened FROM ({_ROWS}) x""", args).fetchall()
+    marks = _marks(db, args, data.get("folded", False))
     left = _resumed(db, args, rows)
     without = {(item["kind"], item["id"]) for item in passed} | ({(left[0]["kind"], left[0]["id"])} if left else set())
-    chosen = _choose([row for row in rows if row["category"] not in ("简报", "报告")], without, args["now"])
+    chosen = _choose([row for row in rows if row["category"] not in ("简报", "报告") and (row["kind"], row["id"]) not in marks],
+                     without, args["now"])
 
     def finish(row):
         item, = _finish(db, args, [{name: row[name] for name in row.keys() if name not in ("mine", "opened")}])
@@ -650,6 +704,8 @@ def call(db, op, data, args):
         return _home(db, data, args)
     if op == "sources":
         return _sources(db, data, args)
+    if op == "folds":
+        return _folds(db, data, args)
     if op == "label":
         return relabel(db, data, args)
     return _facets(db, data, args) if op == "shelf_facets" else _brief(db, data, args)
