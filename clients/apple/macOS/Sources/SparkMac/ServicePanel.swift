@@ -2303,7 +2303,8 @@ private struct ServiceTaskRow: View {
             Text(job.progressLabel).font(.caption).foregroundStyle(Theme.muted)
             if let receipt = job.executionReceipt(for: info) {
                 let location = receipt.location == "team" ? "Team 执行" : "Cloud 执行"
-                let reason = ["worker_disabled": "执行器未启用", "quota_exhausted": "额度已用完"][receipt.waitReason]
+                let reason = ["worker_disabled": "执行器未启用", "quota_exhausted": "额度已用完",
+                              "relay": "等待 Mac 代取字幕", "relay_offline": "代取的 Mac 不在线，等它连上"][receipt.waitReason]
                 Text(reason.map { location + " · " + $0 } ?? location)
                     .font(.caption).foregroundStyle(Theme.muted)
             }

@@ -1,12 +1,12 @@
 import Foundation
 
 /// JSON that somebody else wrote: a feed, a file of captions, an answer of a model.
-enum ForeignJSON {
+public enum ForeignJSON {
     /// What is refused is as good as unreadable. The system reads objects inside of objects until its stack ends, which ends the app:
     /// a few hundred of them are enough away from the main thread. No real file comes near this limit.
     static let deepest = 200
 
-    static func object(_ data: Data) throws -> Any {
+    public static func object(_ data: Data) throws -> Any {
         guard isShallow(data) else { throw CocoaError(.propertyListReadCorrupt) }
         return try JSONSerialization.jsonObject(with: data)
     }
