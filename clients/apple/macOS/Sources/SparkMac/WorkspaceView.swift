@@ -39,9 +39,6 @@ struct WorkspaceView: View {
     @State private var editingLayout = false
     @State private var textWidth: CGFloat = 840
     @State private var profileTrial = false
-    @State private var sampleReviewAnswers: [Bool: SampleReviewAnswer] = [:]
-    @State private var reviewPage = "问答"
-    @State private var showSampleReviewReports = false
 
     private func finishLayout() {
         editingLayout = false
@@ -414,7 +411,7 @@ struct WorkspaceView: View {
     @ViewBuilder private func pageTools(_ width: CGFloat) -> some View {
         if workspace.jobs?.busy == true { Button("更新中…") { workspace.tools("订阅") }.foregroundStyle(prefs.accent) }
         if !workspace.selection.isEmpty, workspace.route.space != .review {
-            Button { workspace.go(.review) } label: {
+            Button { workspace.askAboutSelection() } label: {
                 Text("本次复盘 \(workspace.selection.count)").foregroundStyle(prefs.accent).padding(.horizontal, 8).frame(height: 36).contentShape(Rectangle())
             }
         }
@@ -452,7 +449,7 @@ struct WorkspaceView: View {
 
     private var hasPageColumn: Bool {
         guard workspace.search.isEmpty || searchesShelf else { return false }
-        return workspace.route.space == .today ||
+        return workspace.route.space == .today || workspace.route.space == .review ||
             searchesShelf && !workspace.showsGroups && workspace.shelfServiceLocation == .local && !(workspace.isLocal && workspace.libraryScope == "与我共享")
     }
 
@@ -585,7 +582,8 @@ struct WorkspaceView: View {
                     ForEach([Space.today, .library, .review], id: \.self) { space in
                         navigation(space.rawValue, systemImage: space.symbol,
                                    selected: workspace.route.space == space && workspace.route.project == nil &&
-                                       (space != .library || Article.categories.contains(workspace.libraryScope) && workspace.libraryScope != "报告"),
+                                       (space != .library || Article.categories.contains(workspace.libraryScope)) &&
+                                       (space != .review || !showsNotes && !showsReports),
                                    status: space == .review ? reviewStatus : nil) {
                             if space == .library { workspace.resetFilters(); workspace.libraryScope = "全部" }
                             workspace.go(space)
@@ -595,11 +593,11 @@ struct WorkspaceView: View {
                     sidebarHeading("收藏")
                     collection("星标", symbol: "star")
                     collection("稍后再读", symbol: "bookmark")
-                    collection("我的笔记", title: "读书笔记", symbol: "note.text")
+                    navigation("读书笔记", systemImage: "note.text", selected: showsNotes) { workspace.show(.page(.notes), fresh: true) }
                     if !workspace.isLocal || !workspace.services.isEmpty { collection("与我共享", symbol: "与我共享") }
                     if workspace.isLocal { collection("最近阅读", symbol: "最近阅读") }
                     if !workspace.isLocal { collection("主题", symbol: "number") }
-                    collection("报告", symbol: "doc.text")
+                    navigation("报告", systemImage: "doc.text", selected: showsReports) { workspace.show(.page(.reports), fresh: true) }
                     if let vault = workspace.vault, vault.box != nil {
                         navigation("保险箱", systemImage: vault.unlocked ? "保险箱已打开" : "保险箱",
                                    selected: workspace.route.project == VaultPanel.route,
@@ -698,6 +696,9 @@ struct WorkspaceView: View {
         }
     }
 
+    private var showsNotes: Bool { workspace.route.space == .review && workspace.reviewPlace == .page(.notes) }
+    private var showsReports: Bool { workspace.route.space == .review && workspace.reviewPlace == .page(.reports) }
+
     private var reviewStatus: String? {
         guard let review = workspace.jobs?.review else { return nil }
         return review.pending ? "正在处理" : (review.unseen ? "有新结果" : nil)
@@ -751,15 +752,7 @@ struct WorkspaceView: View {
         case .today:
             TodayView(workspace: workspace)
         case .review:
-            if workspace.isLocal, let jobs=workspace.jobs {
-                ResearchDesk(workspace:workspace,jobs:jobs,name:displayName,page:$reviewPage,relationIndex:relationIndex)
-            } else {
-                let continuing = workspace.continuing
-                SampleReviewDesk(workspace: workspace, name: displayName,
-                                 answer: Binding(get: { sampleReviewAnswers[continuing] },
-                                                 set: { sampleReviewAnswers[continuing] = $0 }),
-                                 showsReports: $showSampleReviewReports)
-            }
+            ReviewDesk(workspace: workspace, relationIndex: relationIndex)
         case .profile:
             if let route = managementPath.last {
                 management(route).id(route.isPublic ? .subscriptions : route)
@@ -955,7 +948,6 @@ struct WorkspaceView: View {
                 Text(article.title).font(.subheadline).foregroundStyle(Theme.muted)
                 if inspector == .assistant {
                     AssistantBox(workspace: workspace, displayName: displayName) { question, article in
-                        reviewPage = "问答"
                         workspace.askInReview(question, about: article)
                     }
                 } else if workspace.isLocal {

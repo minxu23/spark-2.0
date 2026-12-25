@@ -6,6 +6,8 @@ struct ArticleLine: View {
     @Environment(EpisodeSupplementMenu.self) private var episodeMenu: EpisodeSupplementMenu?
     let workspace: Workspace
     let article: Article
+    /// One more action of the page that shows the article.
+    var extra: (title: String, symbol: String, action: () -> Void)?
     @State private var hovered = false
     @FocusState private var focused: Bool
 
@@ -41,6 +43,7 @@ struct ArticleLine: View {
             HStack(spacing: 0) {
                 let starred = workspace.stars.contains(article.id), later = workspace.later.contains(article.id)
                 let added = workspace.selection.contains(article.id)
+                if let extra { tool(extra.title, symbol: extra.symbol, isOn: false, action: extra.action) }
                 tool(starred ? "取消星标" : "加星标", symbol: starred ? "star.fill" : "star", isOn: starred) { workspace.toggleFlag(article, star: true) }
                 tool(later ? "移出稍后再读" : "稍后再读", symbol: later ? "bookmark.fill" : "bookmark", isOn: later) { workspace.toggleFlag(article, star: false) }
                 tool(added ? "从本次复盘移除" : "加入本次复盘", symbol: added ? "checkmark" : "plus", isOn: added) { workspace.toggleMaterial(article) }
@@ -51,6 +54,7 @@ struct ArticleLine: View {
         .contextMenu {
             ShelfFlags(ws: workspace, x: article)
             Button(workspace.selection.contains(article.id) ? "从本次复盘移除" : "加入本次复盘") { workspace.toggleMaterial(article) }
+            if let extra { Button(extra.title, action: extra.action) }
             if let episodeMenu, !episodeMenu.actions(for: article, in: workspace).isEmpty {
                 Divider()
                 episodeMenu.buttons(for: article, in: workspace)

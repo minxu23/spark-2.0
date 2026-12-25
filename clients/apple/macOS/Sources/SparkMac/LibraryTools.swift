@@ -313,7 +313,8 @@ struct LibraryTools:View {
                     jobs.reportTarget=nil
                 }
                 if !jobs.report.isEmpty && tab == "收录" {
-                    drafts.capture.title = "阅读复盘 " + Date().formatted(date:.numeric,time:.shortened)
+                    drafts.capture.title = jobs.reportTitle.isEmpty ? "阅读复盘 " + Date().formatted(date:.numeric,time:.shortened) : jobs.reportTitle
+                    jobs.reportTitle = ""
                     kind = "报告"; draft = jobs.report; jobs.report = ""
                 }
             }

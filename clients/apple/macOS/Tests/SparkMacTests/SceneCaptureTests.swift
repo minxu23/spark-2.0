@@ -284,6 +284,7 @@ import WebKit
         jobs.episodeProvider = .claude
         jobs.episodeCloudModels["Anthropic"] = "fixture-episode"
         ws.go(.review)
+        if id == "answer" { ws.show(.ask) }
         ws.selection = materialIDs
         jobs.question = "如何核对两个时段的用电？"
 
@@ -332,41 +333,28 @@ import WebKit
         defer { window.close() }
         switch id {
         case "ai":
-            try await press("云端提问", in: window)
-            let panel = try await sheet(of: window)
-            try await eventually("云端提问应挂载确认复盘范围，不能只出现空面板") {
-                panel.displayIfNeeded()
-                return (panel.contentView?.bounds.width ?? 0) >= 350 ? true : nil
-            }
-            try await requireVisible("确认复盘范围", in: panel)
-            try await requireVisible("处理位置", in: panel, scrollIfNeeded: true)
-            // The button asks the cloud model, so the sheet starts there. Only 发送并问答 sends.
-            try await requireVisible("确认模型与发送范围", in: panel, scrollIfNeeded: true)
-            try await requireVisible("发送并问答", in: panel)
-            try #require(try !visible("在本机检索", in: panel))
-            try await run.capture(id, panel, "确认模型与发送范围", "云端提问直接核对两篇合成资料的发送范围和费用。只取消。")
-            // Text recognition drops 的 from the full title.
-            try await chooseMenuItem("本机检索", from: "使用已配置", identifier: "处理位置", in: panel)
-            try await requireVisible("在本机检索", in: panel)
-            try #require(try !visible("发送并问答", in: panel))
-            try await run.capture(id, panel, "确认复盘范围", "也可改为本机检索。", variant: "local")
-            // The menu uses a nested tracking loop. Cancel through the sheet's
-            // bound Escape shortcut after that loop returns.
-            let escape = try keyEvent("\u{1b}", code: 53, modifiers: [], in: panel)
-            if !panel.performKeyEquivalent(with: escape) { panel.sendEvent(escape) }
-            try await eventually("取消后应关闭复盘范围") { window.attachedSheet == nil ? true : nil }
+            ws.askAboutSelection()
+            try await requireVisible("将发送的资料", in: window)
+            for title in articles.map(\.title) { try await requireVisible(title, in: window, scrollIfNeeded: true) }
+            try await requireVisible("可能产生费用", in: window, scrollIfNeeded: true)
+            try #require(Self.element("review.send", in: window, role: .button, searchScrollContents: true)?.isAccessibilityEnabled?() == true)
+            try await run.capture(id, window, "将发送的资料", "发送前逐篇列出两篇合成资料、模型和费用。没有按发送。")
+            // An article that is taken out here stays chosen on the shelf.
+            jobs.review.ask.excluded = [note.id]
+            try await requireVisible("1 篇", in: window)
+            try await run.capture(id, window, "将发送的资料", "去掉其中一篇。", variant: "excluded")
+            try #require(ws.askSelection.count == 1 && ws.selection == Set(articles.map(\.id)))
             try #require(jobs.answer.isEmpty && jobs.question == "如何核对两个时段的用电？")
-            try #require(ws.selection == Set(articles.map(\.id)))
         case "answer":
             try await requireVisible("原资料已不在当前库中", in: window)
-            try await run.capture(id, window, "引用资料", "注入合成回答，展示正常引用和缺失来源。")
-            try await press("[1]  " + note.title + "　·　本机", in: window, matchingText: "打开原文核验")
+            try await run.capture(id, window, "出处", "注入合成回答，展示正常引用和缺失来源。")
+            try await press("出处 1，" + note.title, in: window)
             try #require(ws.selected?.id == note.id)
             try await run.capture(id, window, "核对两个负载时段", "从回答打开原文。没有预置段落锚点。", variant: "source", web: true)
             try await press("返回", in: window)
             try #require(ws.route.space == .review && ws.selected == nil)
             try #require(jobs.question == "如何核对两个时段的用电？" && ws.selection == Set(articles.map(\.id)))
-            try await run.capture(id, window, "引用资料", "从原文返回后保留问题、回答和选材。", variant: "return")
+            try await run.capture(id, window, "出处", "从原文返回后保留问题、回答和选材。", variant: "return")
         case "assistant":
             let selectedBefore = ws.selection
             let keyboardOpened = try await shortcut("j", code: 38, in: window) { ws.route.inspector == .assistant }
@@ -381,12 +369,16 @@ import WebKit
         default:
             try #require(ws.selectedMaterials.count == 2)
             try #require(jobs.question == "如何核对两个时段的用电？")
-            try await run.capture(id, window, "从这里开始", "两篇同库材料的原生复盘问答。")
-            try await requireVisible("复盘材料", in: window, scrollIfNeeded: true)
-            try await requireVisible(note.title, in: window, scrollIfNeeded: true)
-            try await run.capture(id, window, "复盘材料", "滚动到新版复盘材料区。", variant: "materials")
-            try await press("阅读摘录", in: window)
-            try await run.capture(id, window, "复制 Markdown", "切换到阅读摘录，合成材料保留。", variant: "excerpts")
+            try await run.capture(id, window, "复盘", "复盘概览，问题和选材保留。")
+            try await press("读书笔记", in: window, identifier: "page.tab.读书笔记")
+            try await run.capture(id, window, "有批注", "读书笔记。", variant: "notes")
+            try await press("复盘报告", in: window, identifier: "page.tab.复盘报告")
+            try await run.capture(id, window, "历史报告", "四种报告和历史报告。", variant: "reports")
+            try await press("阅读复盘", in: window, identifier: "review.make.阅读复盘")
+            try await run.capture(id, window, "将使用的资料", "生成报告前的选材。没有生成。", variant: "making")
+            try await press("返回", in: window)
+            try await press("主题", in: window, identifier: "page.tab.主题")
+            try await run.capture(id, window, "全部主题", "主题。", variant: "topics")
             try #require(ws.selection == materialIDs && ws.selectedMaterials.count == 2)
             try await press("整理资料", in: window)
             let panel = try await sheet(of: window)

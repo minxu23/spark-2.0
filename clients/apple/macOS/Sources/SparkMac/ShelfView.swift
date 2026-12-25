@@ -209,7 +209,7 @@ struct ShelfView: View {
 
     @ViewBuilder private var materials: some View {
         ColumnHeading(text: "本次复盘 \(workspace.selection.count)") {
-            PageLink("开始复盘") { workspace.go(.review) }
+            PageLink("开始复盘") { workspace.askAboutSelection() }
         }
         ForEach(workspace.selectedMaterials) { article in
             HStack(spacing: 8) {

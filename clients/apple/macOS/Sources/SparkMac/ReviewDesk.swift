@@ -1,0 +1,489 @@
+import AppKit
+import SwiftUI
+
+/// The pages under 「复盘」.
+struct ReviewDesk: View {
+    @Bindable var workspace: Workspace
+    let relationIndex: ContentRelationIndex
+    @State private var facts = ReviewFacts()
+    @State private var organizing = false
+
+    private struct FactsKey: Equatable {
+        let generation: UUID?
+        let changes: Int
+        let merged: [String: String]?
+        let place: ReviewPlace
+    }
+
+    var body: some View {
+        let place = workspace.reviewPlace
+        let position = Binding { workspace.reviewPositions[place] } set: { workspace.reviewPositions[place] = $0 }
+        Group {
+            switch place {
+            case .page(let page): ReviewPages(workspace: workspace, facts: facts, page: page, relationIndex: relationIndex, position: position) { organizing = true }
+            case .ask:
+                if let jobs = workspace.jobs, workspace.isLocal {
+                    AskPage(workspace: workspace, jobs: jobs, relationIndex: relationIndex, position: position)
+                } else { SampleAskPage(workspace: workspace, position: position) }
+            case .topic(let name): TopicPage(workspace: workspace, name: name, position: position)
+            case .marks(let name): MarksPage(workspace: workspace, facts: facts, name: name, position: position)
+            case .report(let id):
+                if let jobs = workspace.jobs, let draft = jobs.review.reports.first(where: { $0.id == id }) {
+                    ReportPage(workspace: workspace, jobs: jobs, draft: draft, facts: facts, position: position)
+                } else { ReviewPages(workspace: workspace, facts: facts, page: .reports, relationIndex: relationIndex, position: position) { organizing = true } }
+            }
+        }
+        .id(place)
+        .task(id: FactsKey(generation: workspace.local?.generation, changes: workspace.jobs?.organization.history.count ?? 0,
+                           merged: workspace.jobs?.organization.merged, place: place)) { facts = ReviewFacts(workspace) }
+        .onAppear { workspace.jobs?.review.visible = true }
+        .onDisappear { workspace.jobs?.review.visible = false }
+        .sheet(isPresented: $organizing) {
+            if let jobs = workspace.jobs { OrganizationSheet(ws: workspace, jobs: jobs) }
+        }
+    }
+}
+
+/// 「概览」, 「读书笔记」, 「复盘报告」 and 「主题」.
+private struct ReviewPages: View {
+    @Environment(ReaderPreferences.self) private var prefs
+    let workspace: Workspace
+    let facts: ReviewFacts
+    let page: ReviewPage
+    let relationIndex: ContentRelationIndex
+    @Binding var position: String?
+    let organize: () -> Void
+    @State private var passage = Int(Date.now.timeIntervalSince1970 / 86_400)
+    @State private var filter = "全部"
+    @State private var shown = 40
+    @State private var words = ""
+    @State private var copied = false
+    @State private var exporter = NotesExporter()
+
+    var body: some View {
+        PageFrame(position: $position) { shape in
+            PageTitle("复盘")
+            Section {
+                switch page {
+                case .overview: overview
+                case .notes: notes
+                case .reports: reports
+                case .topics: topics
+                }
+                if !shape.hasColumn { VStack(alignment: .leading, spacing: 0) { side }.padding(.top, 44) }
+            } header: {
+                PageTabs(names: ReviewPage.allCases.map(\.rawValue),
+                         choice: Binding { page.rawValue } set: { workspace.show(.page(ReviewPage(rawValue: $0) ?? .overview)) })
+            }
+        } side: { side }
+        .notesExport(exporter)
+    }
+
+    // MARK: 概览
+
+    @ViewBuilder private var overview: some View {
+        if let week = facts.week {
+            PageStatus(text: "近 7 天，阅读 \(week.articleIDs.count) 篇，划线 \(facts.weekMarks) 处") {}
+        }
+        if let jobs = workspace.jobs {
+            AskBox(workspace: workspace, jobs: jobs, relationIndex: relationIndex).padding(.top, 14)
+        } else { SampleAskBox(workspace: workspace).padding(.top, 14) }
+        if let topic = facts.marked.first {
+            PageHeading(text: topic.name) { PageLink("查看划线") { workspace.show(.marks(topic.name)) } }
+            Text("划线最多的主题，共 \(topic.count) 处").font(.system(size: 14.5)).foregroundStyle(Theme.muted)
+        }
+        if !facts.marks.isEmpty {
+            let shown = facts.marks[abs(passage) % facts.marks.count]
+            PageHeading(text: "往期划线") { if facts.marks.count > 1 { PageLink("换一条") { passage = nextPassage() } } }
+            PassageLine(workspace: workspace, article: shown.article, extract: shown.extract, large: true)
+            Text(shown.article.title + "，" + shown.article.dateLabel).font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 4)
+        }
+        let reports = history
+        if !reports.isEmpty {
+            PageHeading(text: "最近报告") { PageLink("全部") { workspace.show(.page(.reports)) } }
+            ForEach(reports.prefix(3)) { ArticleLine(workspace: workspace, article: $0).id($0.id) }
+        }
+    }
+
+    private func nextPassage() -> Int {
+        let count = facts.marks.count, now = abs(passage) % count
+        let next = Int.random(in: 0..<count - 1)
+        return next >= now ? next + 1 : next
+    }
+
+    // MARK: 读书笔记
+
+    private var rows: [ReviewFacts.Noted] {
+        switch filter {
+        case "有批注": facts.noted.filter(\.hasComment)
+        case "本次复盘": facts.noted.filter { workspace.selection.contains($0.id) }
+        default: facts.noted
+        }
+    }
+
+    @ViewBuilder private var notes: some View {
+        let rows = rows
+        PageStatus(text: "\(rows.count) 篇，\(rows.reduce(0) { $0 + $1.marks.count }) 处划线") {
+            PageChoice(names: ["全部", "有批注"] + (workspace.selection.isEmpty ? [] : ["本次复盘"]), choice: $filter)
+            if !rows.isEmpty {
+                PageLink(copied ? "已复制" : "复制 Markdown") { copied = NotesExporter.copy(rows) }
+            }
+        }
+        .onChange(of: filter) { copied = false }
+        if filter == "本次复盘" {
+            let common = ReviewFacts.ranked(rows.map { ($0.article.tags, 1) }).filter { $0.count > 1 }.prefix(6)
+            if !common.isEmpty {
+                Text("共同主题：" + common.map { "\($0.name) \($0.count) 篇" }.joined(separator: "，")).font(.system(size: 14)).foregroundStyle(Theme.muted).padding(.top, 8)
+            }
+        }
+        ForEach(rows) { NotedArticle(workspace: workspace, row: $0, commentsOnly: filter == "有批注", exporter: exporter).id($0.id) }
+        if rows.isEmpty { Text(filter == "全部" ? "阅读时划线、写批注或读后感，会列在这里。" : "没有符合条件的笔记").foregroundStyle(Theme.muted).padding(.vertical, 18) }
+    }
+
+    // MARK: 复盘报告
+
+    private var history: [Article] {
+        workspace.articles.filter { $0.kind == "报告" }.sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }
+    }
+
+    @ViewBuilder private var reports: some View {
+        let kinds = ReportDraft.Kind.offered
+        Grid(horizontalSpacing: 14, verticalSpacing: 14) {
+            ForEach([0, 2], id: \.self) { row in
+                GridRow {
+                    ForEach(kinds[row..<row + 2], id: \.self) { kind in
+                        ReportKindButton(kind: kind) {
+                            if workspace.isLocal { workspace.makeReport(ReportDraft(kind, topic: kind == .topic ? facts.recent.first?.name ?? facts.topics.first?.name ?? "" : "")) }
+                            else { workspace.previewTitle = kind.rawValue }
+                        }
+                    }
+                }
+            }
+        }.padding(.top, 10)
+        if workspace.isLocal, !workspace.selection.isEmpty {
+            PageStatus(text: "本次复盘选了 \(workspace.selection.count) 篇资料") {
+                PageLink("整理成报告") { workspace.makeReport(ReportDraft(.picked, picked: workspace.selectedMaterials.map(\.id))) }
+            }.padding(.top, 10)
+        }
+        let open = (workspace.jobs?.review.reports ?? []).filter { $0.stage != .choosing }
+        if !open.isEmpty {
+            PageHeading("草稿")
+            ForEach(open) { draft in
+                ReportDraftLine(draft: draft) { workspace.show(.report(draft.id)) }
+            }
+        }
+        let history = history
+        PageHeading(text: "历史报告") { Text("\(history.count) 篇").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+        ForEach(history) { report in
+            ArticleLine(workspace: workspace, article: report, extra: append(to: report)).id(report.id)
+        }
+        if history.isEmpty { Text("还没有报告").foregroundStyle(Theme.muted).padding(.vertical, 18) }
+    }
+
+    /// Adds the articles chosen on the shelf to a report of one file.
+    private func append(to report: Article) -> (title: String, symbol: String, action: () -> Void)? {
+        guard workspace.isLocal, !workspace.selection.isEmpty, report.documents.count == 1,
+              ReviewPermission.forArticle(report, localLibrary: true) != .readOnly else { return nil }
+        return ("追加本次复盘的资料", "text.append", {
+            workspace.makeReport(ReportDraft(.picked, picked: workspace.selectedMaterials.map(\.id), target: report))
+        })
+    }
+
+    // MARK: 主题
+
+    @ViewBuilder private var topics: some View {
+        let grid = [GridItem(.adaptive(minimum: 220), spacing: 28)]
+        PageStatus(text: "\(facts.topics.count) 个主题") {
+            if workspace.jobs != nil { PageLink("整理资料", action: organize) }
+        }
+        if !facts.recent.isEmpty {
+            PageHeading("近 30 天")
+            LazyVGrid(columns: grid, alignment: .leading, spacing: 0) {
+                ForEach(facts.recent) { topic in ColumnLine(title: topic.name, detail: "新增 \(topic.count) 篇") { workspace.show(.topic(topic.name)) }.padding(.horizontal, 10) }
+            }.padding(.horizontal, -10)
+        }
+        let query = words.trimmingCharacters(in: .whitespaces)
+        let several = facts.topics.filter { query.isEmpty ? $0.count > 1 : $0.name.localizedCaseInsensitiveContains(query) }
+        PageHeading(text: "全部主题") {
+            TextField("搜索主题", text: $words).textFieldStyle(.roundedBorder).frame(width: 200).accessibilityIdentifier("review.topics.search")
+        }
+        LazyVGrid(columns: grid, alignment: .leading, spacing: 0) {
+            ForEach(several.prefix(shown)) { topic in ColumnLine(title: topic.name, detail: "\(topic.count) 篇") { workspace.show(.topic(topic.name)) }.padding(.horizontal, 10) }
+        }.padding(.horizontal, -10)
+        if several.isEmpty { Text(query.isEmpty ? "还没有主题" : "没有找到").foregroundStyle(Theme.muted).padding(.vertical, 18) }
+        let single = query.isEmpty ? facts.topics.filter { $0.count == 1 }.count : 0
+        if several.count > shown || single > 0 {
+            HStack(spacing: 16) {
+                if several.count > shown { PageLink("继续显示，还有 \(several.count - shown) 个") { shown += 80 } }
+                Spacer(minLength: 0)
+                if single > 0 { Text("另有 \(single) 个主题只有 1 篇，可以搜索").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+            }.padding(.top, 12)
+        }
+    }
+
+    // MARK: The right column
+
+    @ViewBuilder private var side: some View {
+        switch page {
+        case .topics: alike
+        case .overview:
+            InvestmentDue(workspace: workspace)
+            marked
+            if let week = facts.week, !week.articleIDs.isEmpty {
+                ColumnRule()
+                ColumnHeading("近 7 天阅读")
+                ReviewReadingChart(activity: week, calendar: .autoupdatingCurrent).padding(.top, 8)
+            }
+        default: marked
+        }
+    }
+
+    @ViewBuilder private var marked: some View {
+        ColumnHeading("划线最多的主题")
+        ForEach(facts.marked.prefix(6)) { topic in ColumnLine(title: topic.name, detail: "\(topic.count) 处") { workspace.show(.marks(topic.name)) } }
+        if facts.marked.isEmpty { Text("暂无").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+    }
+
+    @ViewBuilder private var alike: some View {
+        ColumnHeading("相近主题")
+        ForEach(facts.alike.prefix(12), id: \.other) { pair in
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(pair.name).font(.system(size: 14)).lineLimit(1)
+                    Text(pair.other).font(.system(size: 12.5)).foregroundStyle(Theme.muted).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if let jobs = workspace.jobs {
+                    PageLink("合并") { change(jobs) { $0.merge(pair.other, into: pair.name) } }.accessibilityLabel("把\(pair.other)合并到\(pair.name)")
+                }
+            }.frame(minHeight: 44)
+        }
+        if facts.alike.isEmpty { Text("暂无").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+        if let jobs = workspace.jobs, let merged = jobs.organization.merged, !merged.isEmpty {
+            ColumnRule()
+            ColumnHeading("已合并")
+            ForEach(merged.sorted { $0.key < $1.key }, id: \.key) { old, now in
+                HStack(spacing: 8) {
+                    Text("\(old)，归入\(now)").font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(2)
+                    Spacer(minLength: 0)
+                    PageLink("分开") { change(jobs) { $0.separate(old) } }.accessibilityLabel("把\(old)和\(now)分开")
+                }.frame(minHeight: 34)
+            }
+        }
+    }
+
+    private func change(_ jobs: LibraryJobs, _ work: (inout Organization) -> Void) {
+        // Another window of the same library may have changed it since.
+        var state = jobs.latestOrganization()
+        work(&state)
+        jobs.organization = state
+    }
+}
+
+/// A few names of which one is chosen, in the line under the title.
+struct PageChoice: View {
+    @Environment(ReaderPreferences.self) private var prefs
+    let names: [String]
+    @Binding var choice: String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(names, id: \.self) { name in
+                Button { choice = name } label: {
+                    Text(name).font(.system(size: 13.5, weight: name == choice ? .semibold : .regular))
+                        .foregroundStyle(name == choice ? prefs.accent : Theme.muted)
+                        .lineLimit(1).fixedSize().padding(.horizontal, 10).frame(height: 28)
+                        .background(name == choice ? Theme.soft : .clear, in: Capsule()).contentShape(Capsule())
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(name == choice ? .isSelected : [])
+                .accessibilityIdentifier("page.choice." + name)
+            }
+        }
+    }
+}
+
+/// The button of a page: light grey with the words in the accent colour.
+struct PageButton: View {
+    @Environment(ReaderPreferences.self) private var prefs
+    @Environment(\.isEnabled) private var enabled
+    let title: String
+    let action: () -> Void
+
+    init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(enabled ? prefs.accent : Theme.muted)
+                .lineLimit(1).fixedSize().padding(.horizontal, 16).frame(height: 34)
+                .background(Theme.soft, in: .rect(cornerRadius: 9)).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+}
+
+private struct ReportKindButton: View {
+    @Environment(ReaderPreferences.self) private var prefs
+    let kind: ReportDraft.Kind
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(kind.rawValue).font(.system(size: 16, weight: .semibold)).foregroundStyle(hovered ? prefs.accent : Theme.ink)
+                Text(kind.detail).font(.system(size: 13)).foregroundStyle(Theme.muted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 14)
+            .background(Theme.soft, in: .rect(cornerRadius: 12)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hovered = $0 }.accessibilityIdentifier("review.make." + kind.rawValue)
+    }
+}
+
+private struct ReportDraftLine: View {
+    let draft: ReportDraft
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(draft.stage == .running ? draft.heading : draft.title).font(.system(size: 17, weight: .semibold))
+                Text("\(draft.used.count) 篇资料，" + (draft.stage == .running ? "正在生成" : "未保存")).font(.system(size: 13)).foregroundStyle(Theme.muted)
+            }
+            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 14).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).overlay(alignment: .bottom) { Theme.rule.frame(height: 1) }
+        .accessibilityIdentifier("review.report.ready")
+    }
+}
+
+/// The projects with something to look at again.
+private struct InvestmentDue: View {
+    let workspace: Workspace
+
+    var body: some View {
+        let rows = workspace.research.active.compactMap { entry -> (id: String, name: String, count: Int)? in
+            let review = entry.project.review(on: InvestmentClock.day(InvestmentStore.today, in: entry.project.info.zone), viewer: entry.me)
+            let count = review.signals.count + review.due.count
+            return count == 0 ? nil : (entry.id, entry.project.info.name, count)
+        }
+        if !rows.isEmpty {
+            ColumnHeading("待复核")
+            ForEach(rows, id: \.id) { row in ColumnLine(title: row.name, detail: "\(row.count) 项") { workspace.open(project: row.id) } }
+            ColumnRule()
+        }
+        Color.clear.frame(height: 0).task { await workspace.research.reloadIfOld() }
+    }
+}
+
+// MARK: Notes
+
+/// One highlight, comment or reflection. It opens the article at its place.
+struct PassageLine: View {
+    @Environment(ReaderPreferences.self) private var prefs
+    let workspace: Workspace
+    let article: Article
+    let extract: ReviewExtract
+    var large = false
+    @State private var hovered = false
+
+    var body: some View {
+        Button { workspace.cite(article, extract) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                if extract.label == "读后感" { Text("读后感").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+                Text(extract.text).font(.system(size: large ? 19 : 15.5)).lineSpacing(large ? 9 : 6).lineLimit(large ? 8 : 12)
+                    .foregroundStyle(hovered ? prefs.accent : Theme.ink)
+                if !extract.comment.isEmpty {
+                    Text("批注：" + extract.comment).font(.system(size: 14.5)).lineSpacing(5).foregroundStyle(Theme.muted)
+                }
+            }
+            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hovered = $0 }.help("返回原文")
+    }
+}
+
+private struct NotedArticle: View {
+    @Environment(ReaderPreferences.self) private var prefs
+    let workspace: Workspace
+    let row: ReviewFacts.Noted
+    var commentsOnly = false
+    var exporter: NotesExporter?
+
+    var body: some View {
+        let article = row.article
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Button { workspace.open(article) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(article.title).font(.system(size: 17, weight: .semibold))
+                        Text(ArticleLine.facts(article)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                Menu {
+                    Button(workspace.selection.contains(article.id) ? "从本次复盘移除" : "加入本次复盘") { workspace.toggleMaterial(article) }
+                    if let exporter, !article.documents.isEmpty {
+                        Button("导出含批注的 Markdown…") { exporter.export(article, workspace) }.disabled(exporter.running)
+                    }
+                } label: { ToolbarIcon(symbol: "ellipsis").foregroundStyle(Theme.muted).frame(width: 30, height: 30).contentShape(Rectangle()) }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("更多，" + article.title)
+            }
+            let extracts = commentsOnly ? row.extracts.filter { !$0.comment.isEmpty || $0.label == "读后感" } : row.extracts
+            ForEach(extracts.indices, id: \.self) { PassageLine(workspace: workspace, article: article, extract: extracts[$0]) }
+            if !article.remark.isEmpty { Text("备注：" + article.remark).font(.system(size: 14.5)).foregroundStyle(Theme.muted).padding(.vertical, 8) }
+        }
+        .padding(.top, 18).padding(.bottom, 12)
+        .overlay(alignment: .bottom) { Theme.rule.frame(height: 1) }
+    }
+}
+
+/// The highlights in the articles of one topic.
+private struct MarksPage: View {
+    let workspace: Workspace
+    let facts: ReviewFacts
+    let name: String
+    @Binding var position: String?
+
+    var body: some View {
+        let rows = facts.noted.filter { $0.article.tags.contains(name) && !$0.marks.isEmpty }
+        PageFrame(position: $position) { shape in
+            PageTitle(name)
+            PageStatus(text: "\(rows.reduce(0) { $0 + $1.marks.count }) 处划线") { PageLink("全部文章") { workspace.show(.topic(name)) } }
+            ForEach(rows) { NotedArticle(workspace: workspace, row: $0).id($0.id) }
+            if !shape.hasColumn { VStack(alignment: .leading, spacing: 0) { side }.padding(.top, 44) }
+        } side: { side }
+    }
+
+    @ViewBuilder private var side: some View {
+        ColumnHeading("划线最多的主题")
+        ForEach(facts.marked.prefix(8)) { topic in ColumnLine(title: topic.name, detail: "\(topic.count) 处") { workspace.show(.marks(topic.name)) } }
+    }
+}
+
+private struct TopicPage: View {
+    let workspace: Workspace
+    let name: String
+    @Binding var position: String?
+
+    var body: some View {
+        let articles = workspace.articles.filter { $0.tags.contains(name) }.sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }
+        let related = ReviewFacts.ranked(articles.lazy.map { ($0.tags.filter { $0 != name }, 1) }).prefix(12)
+        PageFrame(position: $position) { shape in
+            PageTitle(name)
+            PageStatus(text: "\(articles.count) 篇") {
+                if workspace.isLocal, !articles.isEmpty { PageLink("生成来龙去脉") { workspace.makeReport(ReportDraft(.topic, topic: name)) } }
+            }
+            ForEach(articles) { ArticleLine(workspace: workspace, article: $0).id($0.id) }
+            if articles.isEmpty { Text("没有这个主题的文章").foregroundStyle(Theme.muted).padding(.vertical, 18) }
+            if !shape.hasColumn { VStack(alignment: .leading, spacing: 0) { side(Array(related)) }.padding(.top, 44) }
+        } side: { side(Array(related)) }
+    }
+
+    @ViewBuilder private func side(_ related: [ReviewFacts.Topic]) -> some View {
+        ColumnHeading("相关主题")
+        ForEach(related) { topic in ColumnLine(title: topic.name, detail: "\(topic.count) 篇") { workspace.show(.topic(topic.name)) } }
+        if related.isEmpty { Text("暂无").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+    }
+}

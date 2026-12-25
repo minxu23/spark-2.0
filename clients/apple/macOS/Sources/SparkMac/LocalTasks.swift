@@ -665,6 +665,7 @@ enum LocalTasks {
     var organization=Organization() {didSet {defaults?.set(try? JSONEncoder().encode(organization),forKey:key+".organization")}}
     var sources:[Article] = []
     var report = ""
+    var reportTitle = ""
     var reportTarget:Article?
     init(_ location:LibraryLocation, defaults:UserDefaults?) {
         service = LocalService(location)

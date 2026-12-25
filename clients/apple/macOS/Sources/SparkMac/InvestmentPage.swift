@@ -221,7 +221,7 @@ struct InvestmentPage: View {
             guard !chosen.isEmpty else { message = "这些材料的原文都不在资料库里，不能带入复盘。"; return }
             store.reviewing = id
             workspace.selection = chosen
-            workspace.go(.review)
+            workspace.askAboutSelection()
         }
     }
 }
