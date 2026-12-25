@@ -159,11 +159,15 @@ private struct SceneView: View {
 
     /// The articles on the screen. Under 「我的」 no selection tells of them.
     var readers = 0
+    /// Articles that a page of 「会议」 or 「播客」 pushed over itself.
+    var pushed = 0
+    /// The last of them, which stays open beside the list when the window widens.
+    var talk: ShelfItem.Key?
     /// The lists of which several rows are being chosen. Their bar takes the place of the tabs.
     var pickers = Set<ObjectIdentifier>()
     var isPicking: Bool { !pickers.isEmpty }
     /// Whether a phone shows something that needs the whole screen.
-    var isFull: Bool { isPicking || (tab == .shelf && visit != nil) || (tab == .mine ? readers > 0 : tab == .review ? review?.isReading == true || readers > 0 : reads(on: tab)) }
+    var isFull: Bool { isPicking || (tab == .shelf && (visit != nil || pushed > 0)) || (tab == .mine ? readers > 0 : tab == .review ? review?.isReading == true || readers > 0 : reads(on: tab)) }
 
     private func reads(on tab: Tab) -> Bool {
         switch tab {
@@ -185,7 +189,7 @@ private struct SceneView: View {
 
     func reset() {
         (tab, today, shelf, visit, search, searching) = (.today, nil, nil, nil, "", false)
-        (base, review, finding, undo, sidebar) = (nil, nil, nil, nil, false)
+        (base, review, finding, undo, sidebar, talk) = (nil, nil, nil, nil, false, nil)
     }
 
     /// The service was left. What came from it closes, and so does a step that only it could take back.

@@ -180,6 +180,21 @@ struct ShelfListing: View {
 
     private var order: ShelfOrder { orders[list.base] }
 
+    /// 「会议」 and 「播客」 show meetings and programmes, not their texts one by one. A search and a filter list the texts.
+    private var gathered: String? {
+        let part = list.base
+        guard connection.isLocal, part.list == .all, part.source.isEmpty, ["会议", "播客"].contains(part.category),
+              list.filter == part, list.query.isEmpty, place.search.isEmpty else { return nil }
+        return part.category
+    }
+
+    /// Whether this part is one of those two, also while a search stands in its place.
+    private var gathers: Bool { connection.isLocal && ["会议", "播客"].contains(list.base.category) }
+
+    @ViewBuilder private var part: some View {
+        if let gathered { GatheredListing(connection: connection, list: list, category: gathered, marks: marks, selection: $selection) } else { rows }
+    }
+
     @ViewBuilder var body: some View {
         if search != nil { rows } else if list.onlyToday {
             // Holding a row down leads to choosing several, so a phone needs no third button.
@@ -197,7 +212,7 @@ struct ShelfListing: View {
                     ToolbarItem(placement: .topBarTrailing) { Menu("更多", systemImage: "ellipsis.circle") { choosing } }
                 }
         } else if isPhone {
-            rows
+            part
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     if let pages = connection.siblings(of: list.base) {
@@ -208,22 +223,30 @@ struct ShelfListing: View {
                     ToolbarItem(placement: .topBarTrailing) { Button("搜索\(title)", image: .search) { place.search(list.base, isPhone: true) }.tint(Color.tone(.ink)) }
                 }
                 .subPage()
+        } else if gathers {
+            // The pages of a meeting and of a programme open within this column, beside the article.
+            NavigationStack { wide }
         } else {
-            @Bindable var place = place
-            rows
-                .navigationTitle(title)
-                // Beside the overview a large title would run under the button that shows it.
-                .navigationBarTitleDisplayMode(marks ? .inline : .automatic)
-                .searchable(text: $place.search, isPresented: $place.searching,
-                            placement: .navigationBarDrawer(displayMode: .always), prompt: list.base == ShelfFilter() ? "搜索标题、正文和笔记" : "在「\(title)」里搜索")
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .toolbar {
-                    if marks { SmallTitle(title: title) }
-                    ToolbarItem(placement: .topBarTrailing) { Menu("更多", systemImage: "ellipsis.circle") { arranging } }
-                }
-                .subPage()
+            wide
         }
+    }
+
+    @ViewBuilder private var wide: some View {
+        @Bindable var place = place
+        part
+            .navigationTitle(title)
+            // Beside the overview a large title would run under the button that shows it.
+            .navigationBarTitleDisplayMode(marks ? .inline : .automatic)
+            .searchable(text: $place.search, isPresented: $place.searching,
+                        placement: .navigationBarDrawer(displayMode: .always), prompt: list.base == ShelfFilter() ? "搜索标题、正文和笔记" : "在「\(title)」里搜索")
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .toolbar {
+                if marks { SmallTitle(title: title) }
+                // Meetings and programmes are sorted below their card.
+                if gathered == nil { ToolbarItem(placement: .topBarTrailing) { Menu("更多", systemImage: "ellipsis.circle") { arranging } } }
+            }
+            .subPage()
     }
 
     /// Everything that changes how a part of the shelf is shown.

@@ -1,0 +1,78 @@
+import Foundation
+import SparkCore
+import Testing
+@testable import SparkMobile
+
+/// What the pages 「会议」 and 「播客」 make of the articles of a category. All material here is made up.
+@Suite struct MeetingsTests {
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }
+
+    private func moment(_ year: Int, _ month: Int, _ day: Int) -> Int {
+        Int(calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))!.timeIntervalSince1970)
+    }
+
+    private func piece(_ id: String, _ title: String, of source: String, at moment: Int = 1000, seconds: Int = 0, link: String? = nil,
+                       track: String? = nil, number: Int? = nil, role: String? = nil) -> Gatherings.Piece {
+        let item = try! JSONDecoder().decode(ShelfItem.self, from: JSONSerialization.data(withJSONObject: ["kind": "doc", "id": id, "title": title, "rev": 1, "updated": moment, "source": source]))
+        return Gatherings.Piece(item: item, link: link, seconds: seconds, published: moment, updated: moment, track: track, number: number, role: role)
+    }
+
+    @Test func meetingsKeepTheirListsAndPages() throws {
+        let groups = Gatherings.make([
+            piece("b", "Cooling the rack | Example Summit 2026", of: "示例大会", at: 2000, track: "Cooling", number: 9),
+            piece("a", "Power at scale presented by Acme | Example Summit 2026", of: "示例大会", at: 3000, track: "Power", number: 4),
+            piece("c", "Closing", of: "示例大会", track: "Cooling", number: 12),
+            piece("s", "大会总结", of: "示例大会"),
+            piece("i", "目录", of: "示例大会", role: "index"),
+            piece("x", "较早的会", of: "另一场会", at: 500),
+            piece("n", "没有会议名", of: "", at: 9000),
+        ], category: "会议")
+        #expect(groups.map(\.name) == ["示例大会", "另一场会", ""])
+        let first = try #require(groups.first)
+        #expect(first.talks.map(\.item.id) == ["a", "b", "c"])
+        #expect(first.talks.map(\.title) == ["Power at scale", "Cooling the rack", "Closing"])
+        #expect(first.talks[0].by == "presented by Acme")
+        #expect(first.tracks.map(\.name) == ["Cooling", "Power"])
+        #expect(first.overview?.item.id == "s")
+        #expect(first.pages.map(\.item.id) == ["i"])
+        #expect(first.found("acme").map(\.item.id) == ["a"])
+        #expect(first.found("cool").map(\.item.id) == ["b", "c"])
+        #expect(groups[2].title == "未归类")
+    }
+
+    @Test func shortVideosStandApartInAProgramme() throws {
+        let watch = "https://www.youtube.com/watch?v=abcdefghijk"
+        let groups = Gatherings.make([
+            piece("long", "一期", of: "节目", at: 3000, seconds: 2400, link: watch),
+            piece("brief", "短的", of: "节目", at: 4000, seconds: 90, link: watch),
+            piece("short", "更短", of: "节目", at: 2000, link: "https://www.youtube.com/shorts/abcdefghijk"),
+            piece("audio", "只有声音", of: "节目", at: 1000, seconds: 90, link: "https://example.org/episode"),
+        ], category: "播客")
+        let show = try #require(groups.first)
+        #expect(show.talks.map(\.item.id) == ["long", "audio"])
+        #expect(show.shorts.map(\.item.id) == ["brief", "short"])
+        #expect(show.latest?.item.id == "long")
+    }
+
+    @Test func datesAndLengthsAreSaidShortly() {
+        #expect(Gatherings.span(moment(2026, 10, 12), moment(2026, 10, 12), calendar: calendar) == "2026 年 10 月 12 日")
+        #expect(Gatherings.span(moment(2026, 10, 12), moment(2026, 10, 15), calendar: calendar) == "2026 年 10 月 12 日至 15 日")
+        #expect(Gatherings.span(moment(2026, 4, 28), moment(2026, 5, 27), calendar: calendar) == "2026 年 4 月 28 日至 5 月 27 日")
+        #expect(Gatherings.span(moment(2026, 12, 30), moment(2027, 1, 2), calendar: calendar) == "2026 年 12 月 30 日至 2027 年 1 月 2 日")
+        #expect(Gatherings.length(0) == "" && Gatherings.length(45) == "45 秒" && Gatherings.length(2374) == "40 分钟")
+    }
+
+    @Test func aNameKeepsItsPattern() {
+        #expect(Gatherings.pattern("示例大会", of: 12) == Gatherings.pattern("示例大会", of: 12))
+        #expect((0..<12).contains(Gatherings.pattern("Example Summit", of: 12)))
+    }
+
+    @Test func theOverviewBeginsWithItsWords() {
+        let body = "# 大会总结\n\n原网页：https://example.org\n\n## 概览\n\n- **电力**成为[主要限制](a.md)。\n\n第二段。"
+        #expect(Gatherings.opening(body) == "电力成为主要限制。\n第二段。")
+    }
+}

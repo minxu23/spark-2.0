@@ -1,0 +1,510 @@
+import SparkCore
+import SparkMobile
+import SwiftUI
+
+/// The pages 「会议」 and 「播客」: one card, and below it the meetings or the programmes instead of every text by itself.
+struct GatheredListing: View {
+    let connection: Connection
+    let list: ShelfList
+    let category: String
+    /// The article stands beside the list, so choosing one selects it there.
+    let marks: Bool
+    @Binding var selection: ShelfItem.Key?
+    @State private var model = GatheredModel()
+    @State private var opening = Opening()
+    @State private var meeting: String?
+    @State private var show: String?
+    @State private var shown = Gathered.page
+    @AppStorage("shelf.meetings.order") private var byUpdate = false
+    @AppStorage("shelf.podcasts.order") private var byTime = false
+    @State private var work = RowWork()
+
+    private var isMeetings: Bool { category == "会议" }
+
+    private var groups: [Gathering] {
+        guard isMeetings, byUpdate else { return model.groups ?? [] }
+        return (model.groups ?? []).sorted { ($0.name.isEmpty ? 1 : 0, -$0.updated, $0.name) < ($1.name.isEmpty ? 1 : 0, -$1.updated, $1.name) }
+    }
+
+    var body: some View {
+        List {
+            if let groups = model.groups {
+                if groups.isEmpty { Note(text: "这里还没有资料。").plainRow() } else if isMeetings { meetings } else { podcasts }
+            }
+        }
+        .pageList()
+        .overlay { if model.groups == nil { ProgressView("正在读取…") } }
+        .refreshable {
+            if connection.isLocal { await connection.refreshGuests() }
+            await list.reload()
+            await model.load(category, of: connection)
+        }
+        .modifier(RowQuestions(connection: connection, work: work, items: []))
+        .gathers(model, category, of: connection, rows: list.items.count)
+        .navigationDestination(item: $meeting) { MeetingPage(connection: connection, model: model, name: $0, marks: marks, selection: $selection) }
+        .navigationDestination(item: $show) { ShowPage(connection: connection, model: model, name: $0, marks: marks, selection: $selection) }
+        .opensTalks(opening, connection: connection, model: model)
+    }
+
+    private func open(_ talk: Talk) { opening.open(talk, of: connection, beside: marks ? $selection : nil) }
+
+    // MARK: Meetings
+
+    @ViewBuilder private var meetings: some View {
+        if let first = groups.first {
+            Button { meeting = first.name } label: { MeetingCard(gathering: first) }
+                .buttonStyle(.plain).cardRow()
+            figures("\(groups.count) 场，\(groups.reduce(0) { $0 + $1.talks.count }) 个议题",
+                    choice: $byUpdate, off: "按会议时间", on: "最近更新")
+            ForEach(groups.dropFirst()) { group in
+                Button { meeting = group.name } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(simplified: group.title).lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(2)
+                        Text("\(Gatherings.span(group.first, group.last))，\(group.talks.count) 个议题").lettered(.meta).foregroundStyle(Color.tone(.muted))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                }
+                .buttonStyle(.plain).linedRow(isLast: group.id == groups.last?.id)
+            }
+        }
+    }
+
+    // MARK: Podcasts
+
+    /// The newest episode of all, and its programme.
+    private var newest: (show: Gathering, talk: Talk)? {
+        groups.compactMap { group in group.latest.map { (group, $0) } }.max { $0.1.moment < $1.1.moment }
+    }
+
+    private var count: Int { groups.reduce(0) { $0 + $1.talks.count + $1.shorts.count } }
+
+    @ViewBuilder private var podcasts: some View {
+        let first = newest
+        if let first {
+            ShowCard(show: first.show, talk: first.talk) { show = first.show.name } read: { open(first.talk) }.cardRow()
+        }
+        figures("\(groups.count) 个节目，\(count) 期", choice: $byTime, off: "按节目", on: "按时间")
+        if byTime { times(without: first?.talk.id) } else {
+            let others = groups.filter { $0.name != first?.show.name }
+            ForEach(others) { group in
+                Button { show = group.name } label: {
+                    let latest = group.latest ?? group.shorts.first
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(simplified: group.title).lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(1)
+                            Spacer(minLength: 8)
+                            Text("\(group.talks.count + group.shorts.count) 期").lettered(.meta).foregroundStyle(Color.tone(.muted)).layoutPriority(1)
+                        }
+                        if let latest {
+                            Text(simplified: latest.title).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(2)
+                            Text([Gatherings.day(latest.moment), Gatherings.length(latest.seconds)].filter { !$0.isEmpty }.joined(separator: "，"))
+                                .lettered(.meta).foregroundStyle(Color.tone(.muted))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                }
+                .buttonStyle(.plain).linedRow(isLast: group.id == others.last?.id)
+            }
+        }
+    }
+
+    /// Every episode by itself, under its month.
+    @ViewBuilder private func times(without card: ShelfItem.Key?) -> some View {
+        let all = groups.flatMap { group in group.talks.map { (talk: $0, show: group.title) } }
+            .filter { $0.talk.id != card }.sorted { ($0.talk.moment, $1.talk.item.id) > ($1.talk.moment, $0.talk.item.id) }
+        let names = Dictionary(all.map { ($0.talk.id, $0.show) }) { first, _ in first }
+        ForEach(Gathered.months(all.prefix(shown).map(\.talk)), id: \.title) { month in
+            Gathered.heading(month.title)
+            ForEach(month.talks) { talk in
+                TalkRow(connection: connection, talk: talk, work: work, extra: [names[talk.id] ?? "", Gatherings.day(talk.moment)], isLast: talk.id == month.talks.last?.id,
+                        chosen: marks && selection == talk.id) { open(talk) }
+            }
+        }
+        if all.count > shown { MoreRow(left: all.count - shown, unit: "期") { shown += Gathered.page } }
+    }
+
+    /// How much there is, and how it is sorted, between the card and the list.
+    private func figures(_ words: String, choice: Binding<Bool>, off: String, on: String) -> some View {
+        HStack(spacing: 14) {
+            Text(words)
+            Spacer(minLength: 0)
+            Menu {
+                Picker("排序", selection: choice) { Text(off).tag(false); Text(on).tag(true) }.pickerStyle(.inline)
+            } label: {
+                HStack(spacing: 4) { Text(choice.wrappedValue ? on : off); Image(systemName: "chevron.down").imageScale(.small).accessibilityHidden(true) }
+                    .fontWeight(.semibold).foregroundStyle(Color.tone(.accent)).frame(minHeight: 44).contentShape(.rect)
+            }
+            .accessibilityLabel("排序：\(choice.wrappedValue ? on : off)")
+        }
+        .lettered(.status).foregroundStyle(Color.tone(.muted))
+        .plainRow().listRowInsets(EdgeInsets(top: 0, leading: 21, bottom: 0, trailing: 21))
+    }
+}
+
+/// What both pages and the pages behind them read from. One for all, so that what was read shows on each.
+@MainActor @Observable final class GatheredModel {
+    private(set) var groups: [Gathering]?
+
+    func load(_ category: String, of connection: Connection) async {
+        guard let new = await connection.gathered(category), !Task.isCancelled else { return }
+        groups = new
+    }
+
+    func group(_ name: String) -> Gathering? { groups?.first { $0.name == name } }
+
+    func item(_ key: ShelfItem.Key) -> ShelfItem? {
+        for group in groups ?? [] {
+            if let talk = (group.talks + group.shorts + group.pages + (group.overview.map { [$0] } ?? [])).first(where: { $0.id == key }) { return talk.item }
+        }
+        return nil
+    }
+}
+
+/// The article that a page of its own shows, where there is no room beside the list.
+@MainActor @Observable final class Opening {
+    var key: ShelfItem.Key?
+
+    func open(_ talk: Talk, of connection: Connection, beside selection: Binding<ShelfItem.Key?>?) {
+        // No list of articles may have come to it, so its page is made here.
+        _ = connection.page(connection.merged(talk.item))
+        if let selection { selection.wrappedValue = talk.id } else { key = talk.id }
+    }
+}
+
+private struct OpensTalks: ViewModifier {
+    @Bindable var opening: Opening
+    let connection: Connection
+    let model: GatheredModel
+    @Environment(Place.self) private var place
+
+    func body(content: Content) -> some View {
+        content.onChange(of: opening.key) { place.talk = $1 }.navigationDestination(item: $opening.key) { key in
+            if let page = connection.page(key) ?? model.item(key).map({ connection.page(connection.merged($0)) }) {
+                // The tabs make room for the article, as for one that was chosen in a list.
+                ReaderView(page: page).id(key).onAppear { place.pushed += 1 }.onDisappear { place.pushed -= 1 }
+            }
+        }
+    }
+}
+
+private struct Gathers: ViewModifier {
+    let model: GatheredModel
+    let category: String
+    let connection: Connection
+    let rows: Int
+
+    private struct Counted: Equatable { let stamp, rows: Int; let total: Int? }
+
+    func body(content: Content) -> some View {
+        content.task(id: Counted(stamp: connection.stamp, rows: rows, total: connection.facets.value?.total)) {
+            // Every letter of a note counts as a change.
+            if model.groups != nil, (try? await Task.sleep(for: .milliseconds(400))) == nil { return }
+            await model.load(category, of: connection)
+        }
+    }
+}
+
+private extension View {
+    func gathers(_ model: GatheredModel, _ category: String, of connection: Connection, rows: Int) -> some View {
+        modifier(Gathers(model: model, category: category, connection: connection, rows: rows))
+    }
+
+    func opensTalks(_ opening: Opening, connection: Connection, model: GatheredModel) -> some View {
+        modifier(OpensTalks(opening: opening, connection: connection, model: model))
+    }
+
+    func cardRow() -> some View {
+        selectionDisabled().listRowBackground(Color.tone(.paper)).listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 6, leading: 21, bottom: 4, trailing: 21))
+    }
+
+    /// A page behind one of the two, which names itself on its card.
+    func gatheredPage(_ title: String) -> some View {
+        navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) } }
+            .subPage()
+    }
+}
+
+private enum Gathered {
+    /// A long list shows so many at first.
+    static let page = 40
+
+    /// By day, and on one day in the order of the list.
+    static func byDay(_ talks: [Talk]) -> [Talk] {
+        let calendar = Calendar.current
+        let dated = talks.enumerated().map { place, talk in (day: calendar.startOfDay(for: Date(timeIntervalSince1970: Double(talk.moment))), place: place, talk: talk) }
+        return dated.sorted { one, other in one.day == other.day ? one.place < other.place : one.day < other.day }.map(\.talk)
+    }
+
+    static func months(_ talks: [Talk]) -> [(title: String, talks: [Talk])] { runs(talks) { Gatherings.month($0.moment) } }
+
+    static func runs(_ talks: [Talk], by name: (Talk) -> String) -> [(title: String, talks: [Talk])] {
+        talks.reduce(into: []) { result, talk in
+            let title = name(talk)
+            if result.last?.title == title { result[result.count - 1].talks.append(talk) } else { result.append((title, [talk])) }
+        }
+    }
+
+    @MainActor static func heading(_ title: String) -> some View {
+        Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.muted)).accessibilityAddTraits(.isHeader)
+            .selectionDisabled().listRowBackground(Color.tone(.paper)).listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 20, leading: 21, bottom: 2, trailing: 21))
+    }
+}
+
+/// One talk or episode: its number, its title, who presents it, and what is known of when and how long.
+private struct TalkRow: View {
+    let connection: Connection
+    let talk: Talk
+    let work: RowWork
+    var number: Int?
+    var extra = [String]()
+    var isLast = false
+    var chosen = false
+    let open: () -> Void
+
+    var body: some View {
+        let item = connection.merged(talk.item), isRead = item.read == true
+        let facts = (extra + [Gatherings.length(talk.seconds)]).filter { !$0.isEmpty }.joined(separator: "，")
+        Button(action: open) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                if let number { Text("\(number)").font(.subheadline).monospacedDigit().foregroundStyle(Color.tone(.muted)).frame(minWidth: 22, alignment: .leading) }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(simplified: talk.title).lettered(isRead ? .readTitle : .title).fontWeight(chosen ? .bold : nil)
+                        .foregroundStyle(Color.tone(isRead ? .muted : .ink)).lineLimit(3)
+                    if !talk.by.isEmpty { Text(simplified: talk.by).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(1) }
+                    if !facts.isEmpty { Text(simplified: facts).lettered(.meta).foregroundStyle(Color.tone(.muted)) }
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(isRead ? "已读" : "未读")
+        .modifier(ItemActions(connection: connection, item: item, work: work, choosesMany: false))
+        .selectionDisabled().listRowBackground(RowBackground(selected: chosen, isLast: isLast)).listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 13, leading: 21, bottom: 14, trailing: 21))
+    }
+}
+
+private struct MoreRow: View {
+    let left: Int
+    let unit: String
+    let more: () -> Void
+
+    var body: some View {
+        Button("再显示 \(min(Gathered.page, left)) \(unit)", action: more).buttonStyle(RoomyButton()).plainRow()
+    }
+}
+
+// MARK: One meeting
+
+private struct MeetingPage: View {
+    let connection: Connection
+    let model: GatheredModel
+    let name: String
+    let marks: Bool
+    @Binding var selection: ShelfItem.Key?
+    @State private var opening = Opening()
+    @State private var work = RowWork()
+    @State private var track: String?
+    @State private var words = ""
+    @State private var byDate = false
+    @State private var isOpen = false
+    @State private var shown = Gathered.page
+
+    private func open(_ talk: Talk) { opening.open(talk, of: connection, beside: marks ? $selection : nil) }
+
+    var body: some View {
+        List {
+            if let group = model.group(name) {
+                MeetingCard(gathering: group).cardRow()
+                summary(group)
+                ForEach(group.pages.filter { $0.track == nil }) { page in pageRow(page) }
+                field
+                if !words.trimmingCharacters(in: .whitespaces).isEmpty { results(group) } else { talks(group) }
+            } else if model.groups != nil {
+                Note(text: "这场会议已经不在资料库里。").plainRow()
+            }
+        }
+        .pageList()
+        .scrollDismissesKeyboard(.immediately)
+        .navigationDestination(item: $track) { TrackPage(connection: connection, model: model, meeting: name, track: $0, marks: marks, selection: $selection) }
+        .modifier(RowQuestions(connection: connection, work: work, items: []))
+        .opensTalks(opening, connection: connection, model: model)
+        .gatheredPage(model.group(name)?.title ?? "会议")
+    }
+
+    @ViewBuilder private func summary(_ group: Gathering) -> some View {
+        if let overview = group.overview {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("大会总结").font(.subheadline.weight(.bold)).foregroundStyle(Color.tone(.ink)).accessibilityAddTraits(.isHeader)
+                if !group.about.isEmpty {
+                    Text(simplified: group.about).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(isOpen ? nil : 2)
+                }
+                HStack(spacing: 20) {
+                    if !group.about.isEmpty { Button(isOpen ? "收起" : "展开") { isOpen.toggle() } }
+                    Button("阅读全文") { open(overview) }
+                }
+                .buttonStyle(RoomyButton()).font(.subheadline.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .linedRow(top: 12, bottom: 4)
+        }
+    }
+
+    private func pageRow(_ page: Talk) -> some View {
+        Button { open(page) } label: {
+            HStack {
+                Text(simplified: page.title).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(2)
+                Spacer(minLength: 8)
+                Chevron()
+            }
+            .frame(minHeight: 30).contentShape(.rect)
+        }
+        .buttonStyle(.plain).linedRow(top: 8, bottom: 8)
+    }
+
+    private var field: some View {
+        HStack(spacing: 8) {
+            Image(.search).accessibilityHidden(true).foregroundStyle(Color.tone(.muted))
+            TextField("搜索这场会议", text: $words).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search)
+            if !words.isEmpty { Button("清除", systemImage: "xmark.circle.fill") { words = "" }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.tone(.muted)) }
+        }
+        .padding(.horizontal, 16).frame(minHeight: 44)
+        .background(Color.tone(.side), in: Capsule())
+        .plainRow().listRowInsets(EdgeInsets(top: 14, leading: 21, bottom: 0, trailing: 21))
+    }
+
+    @ViewBuilder private func results(_ group: Gathering) -> some View {
+        let found = group.found(words)
+        Gathered.heading("\(found.count) 个结果")
+        ForEach(found.prefix(100)) { talk in
+            TalkRow(connection: connection, talk: talk, work: work, extra: [talk.track ?? ""], isLast: talk.id == found.prefix(100).last?.id, chosen: marks && selection == talk.id) { open(talk) }
+        }
+        if found.count > 100 { Text("只列前 100 个，多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
+    }
+
+    @ViewBuilder private func talks(_ group: Gathering) -> some View {
+        let tracks = group.tracks
+        if tracks.isEmpty {
+            numbered(group.talks)
+        } else {
+            Picker("查看方式", selection: $byDate) { Text("分会").tag(false); Text("按日期").tag(true) }
+                .pickerStyle(.segmented).plainRow().listRowInsets(EdgeInsets(top: 14, leading: 21, bottom: 6, trailing: 21))
+            if byDate { days(group) } else {
+                ForEach(tracks, id: \.name) { one in
+                    Button { track = one.name } label: {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(simplified: one.name).lettered(.title).foregroundStyle(Color.tone(.ink))
+                            Spacer(minLength: 8)
+                            Text("\(one.talks.count)").lettered(.meta).monospacedDigit().foregroundStyle(Color.tone(.muted))
+                            Chevron()
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).linedRow(isLast: one.name == tracks.last?.name)
+                }
+                // Talks of no track still stand somewhere.
+                let others = group.talks.filter { $0.track == nil }
+                if !others.isEmpty { Gathered.heading("未分会"); numbered(others) }
+            }
+        }
+    }
+
+    /// In the order of the list of the meeting.
+    @ViewBuilder private func numbered(_ talks: [Talk]) -> some View {
+        ForEach(Array(talks.prefix(shown).enumerated()), id: \.element.id) { place, talk in
+            TalkRow(connection: connection, talk: talk, work: work, number: place + 1, isLast: talk.id == talks.last?.id, chosen: marks && selection == talk.id) { open(talk) }
+        }
+        if talks.count > shown { MoreRow(left: talks.count - shown, unit: "个") { shown += Gathered.page } }
+    }
+
+    @ViewBuilder private func days(_ group: Gathering) -> some View {
+        let all = Gathered.byDay(group.talks)
+        ForEach(Gathered.runs(Array(all.prefix(shown))) { Gatherings.day($0.moment) }, id: \.title) { day in
+            Gathered.heading(day.title)
+            ForEach(day.talks) { talk in
+                TalkRow(connection: connection, talk: talk, work: work, extra: [talk.track ?? ""], isLast: talk.id == day.talks.last?.id, chosen: marks && selection == talk.id) { open(talk) }
+            }
+        }
+        if all.count > shown { MoreRow(left: all.count - shown, unit: "个") { shown += Gathered.page } }
+    }
+}
+
+private struct TrackPage: View {
+    let connection: Connection
+    let model: GatheredModel
+    let meeting, track: String
+    let marks: Bool
+    @Binding var selection: ShelfItem.Key?
+    @State private var opening = Opening()
+    @State private var work = RowWork()
+
+    private func open(_ talk: Talk) { opening.open(talk, of: connection, beside: marks ? $selection : nil) }
+
+    var body: some View {
+        let group = model.group(meeting), talks = group?.talks.filter { $0.track == track } ?? []
+        List {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(simplified: track).font(.title2.weight(.bold)).foregroundStyle(Color.tone(.ink)).accessibilityAddTraits(.isHeader)
+                Text(simplified: "\(group?.title ?? "")，\(talks.count) 个议题").lettered(.meta).foregroundStyle(Color.tone(.muted))
+            }
+            .plainRow()
+            ForEach(group?.pages.filter { $0.track == track } ?? []) { page in
+                Button { open(page) } label: { HStack { Text(simplified: page.title).lettered(.summary).foregroundStyle(Color.tone(.ink)); Spacer(); Chevron() }.contentShape(.rect) }
+                    .buttonStyle(.plain).linedRow(top: 8, bottom: 8)
+            }
+            ForEach(Array(talks.enumerated()), id: \.element.id) { place, talk in
+                TalkRow(connection: connection, talk: talk, work: work, number: place + 1, isLast: talk.id == talks.last?.id, chosen: marks && selection == talk.id) { open(talk) }
+            }
+        }
+        .pageList()
+        .modifier(RowQuestions(connection: connection, work: work, items: []))
+        .opensTalks(opening, connection: connection, model: model)
+        .gatheredPage(track)
+    }
+}
+
+// MARK: One programme
+
+private struct ShowPage: View {
+    let connection: Connection
+    let model: GatheredModel
+    let name: String
+    let marks: Bool
+    @Binding var selection: ShelfItem.Key?
+    @State private var opening = Opening()
+    @State private var work = RowWork()
+    @State private var isShort = false
+    @State private var shown = Gathered.page
+
+    private func open(_ talk: Talk) { opening.open(talk, of: connection, beside: marks ? $selection : nil) }
+
+    var body: some View {
+        List {
+            if let group = model.group(name) {
+                ProgrammeCard(show: group).cardRow()
+                if !group.shorts.isEmpty, !group.talks.isEmpty {
+                    Chips(choices: [("全部", false), ("简讯", true)], chosen: [isShort]) { isShort = $0; shown = Gathered.page }.plainRow()
+                }
+                let talks = isShort || group.talks.isEmpty ? group.shorts : group.talks
+                ForEach(Gathered.months(Array(talks.prefix(shown))), id: \.title) { month in
+                    Gathered.heading(month.title)
+                    ForEach(month.talks) { talk in
+                        TalkRow(connection: connection, talk: talk, work: work, extra: [Gatherings.day(talk.moment)], isLast: talk.id == month.talks.last?.id,
+                                chosen: marks && selection == talk.id) { open(talk) }
+                    }
+                }
+                if talks.count > shown { MoreRow(left: talks.count - shown, unit: "期") { shown += Gathered.page } }
+            } else if model.groups != nil {
+                Note(text: "这个节目已经不在资料库里。").plainRow()
+            }
+        }
+        .pageList()
+        .modifier(RowQuestions(connection: connection, work: work, items: []))
+        .opensTalks(opening, connection: connection, model: model)
+        .gatheredPage(model.group(name)?.title ?? "节目")
+    }
+}

@@ -222,7 +222,7 @@ public actor LocalLibrary {
         (entries, damaged, loaded) = (found, broken, true)
     }
 
-    private func text(_ entry: Entry) throws -> String {
+    func text(_ entry: Entry) throws -> String {
         do { return try String(contentsOf: folder(entry.id).appending(path: Self.body(entry.rev)), encoding: .utf8) } catch CocoaError.fileReadNoSuchFile { throw Problem.missing } catch { throw Problem.closed }
     }
 
