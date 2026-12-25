@@ -9540,7 +9540,24 @@
        "data": {
         "kind": "resolution",
         "conclusion": "approved",
-        "reason": "当时的理由"
+        "reason": "当时的理由",
+        "date": "2027-08-01"
+       }
+      }
+     ],
+     "passed": null
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d6",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "rejected",
+        "reason": "补录以前的决议",
+        "date": "2020-01-01"
        }
       }
      ],

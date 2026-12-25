@@ -4230,12 +4230,13 @@ test("重新论证：先写自己的看法，再看上次的理由和变化", as
 
 test("回看：先显示当时的理由，再次回看仍指向原来的决议", async () => {
   const looked = noted("decision", "d2", { kind: "outcome", about: "d1", reason: "还是一家", stands: "yes", process: "sound", nextReview: "2026-12-01" });
-  const app = await renewalPage([resolved("d1"), looked], { due: [{ key: "due:decision:d2:2026-12-01", date: "2026-12-01", type: "decision", id: "d2" }] });
+  const corrected = noted("decision", "d3", { kind: "correction", about: "d1", reason: "其实有两家" });
+  const app = await renewalPage([resolved("d1"), looked, corrected], { due: [{ key: "due:decision:d2:2026-12-01", date: "2026-12-01", type: "decision", id: "d2" }] });
   await app.click("inv-tab", "reports");
   assert.match(content(app), /当时的理由：仍然成立 当时的过程：到位 下次回看：2026-12-01/);
   await app.click("inv-tab", "overview");
   await app.click("inv-new", "decision|outcome:d1");
-  assert.match(app.$("dialog").textContent, /2026-06-30　否决\n当时的理由：客户<b>太少<\/b>/);
+  assert.match(app.$("dialog").textContent, /2026-06-30　否决\n当时的理由：客户<b>太少<\/b>[\s\S]*后来更正：其实有两家/);
   fill(app, "reason", "来了三家");
   fill(app, "stands", "no");
   fill(app, "process", "flawed");

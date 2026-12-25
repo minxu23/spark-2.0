@@ -384,7 +384,12 @@ extension InvestmentProject {
 
     public var passed: Passed? {
         let decisions = current("decision")
-        guard let last = decisions.last(where: { $0.text("kind") == "resolution" }), ["rejected", "deferred"].contains(last.text("conclusion")) else { return nil }
+        // Older resolutions may be entered after newer ones.
+        func order(_ item: InvestmentRecord) -> (String, Int) {
+            let date = item.text("date")
+            return (date.isEmpty ? InvestmentClock.day(item.at, in: info.zone) : date, item.seq)
+        }
+        guard let last = decisions.filter({ $0.text("kind") == "resolution" }).max(by: { order($0) < order($1) }), ["rejected", "deferred"].contains(last.text("conclusion")) else { return nil }
         let outcome = decisions.last { $0.text("kind") == "outcome" && $0.text("about") == last.id }
         return Passed(decision: last, outcome: outcome, next: (outcome ?? last).text("nextReview"))
     }

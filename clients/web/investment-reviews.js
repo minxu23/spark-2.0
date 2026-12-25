@@ -345,8 +345,8 @@ globalThis.createInvestmentReviews = page => {
 
   /** Shown before the result is written, so that it is judged by what was known then. */
   function reasoned(id) {
-    const { data } = record("decision", id);
-    return `<blockquote class="review-quote inv-prose">${esc(`${dated(record("decision", id))}　${data.conclusion ? word("conclusion", data.conclusion) : word("action", data.action)}\n当时的理由：${data.reason}`)}</blockquote>
+    const { data } = record("decision", id), corrections = current("decision").filter(item => item.data.kind === "correction" && item.data.about === id);
+    return `<blockquote class="review-quote inv-prose">${esc(`${dated(record("decision", id))}　${data.conclusion ? word("conclusion", data.conclusion) : data.action ? word("action", data.action) : word("decision", data.kind)}\n当时的理由：${data.reason}`)}</blockquote>${corrections.map(item => `<p class="inv-prose"><span class="muted">后来更正：</span>${esc(item.data.reason)}</p>`).join("")}
       ${data.memo && record("memo", data.memo) ? `<p class="muted">${esc("依据的决策材料：" + record("memo", data.memo).data.title)}</p>` : ""}`;
   }
 

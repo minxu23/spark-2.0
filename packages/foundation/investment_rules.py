@@ -1321,7 +1321,9 @@ class Project:
     def passed(self):
         """The last resolution when it was a no or not yet, with the last look back and the day of the next one."""
         decisions = self.current("decision")
-        last = next((item for item in reversed(decisions) if item["data"]["kind"] == "resolution"), None)
+        # Older resolutions may be entered after newer ones.
+        last = max((item for item in decisions if item["data"]["kind"] == "resolution"),
+                   key=lambda item: (item["data"].get("date") or day(item["at"], self.zone), item["seq"]), default=None)
         if last is None or last["data"]["conclusion"] not in ("rejected", "deferred"):
             return None
         outcome = next((item for item in reversed(decisions) if item["data"]["kind"] == "outcome" and item["data"]["about"] == last["id"]), None)
