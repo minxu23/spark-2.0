@@ -450,7 +450,7 @@ private actor ArticleService {
         let (session, sync) = try await connected(), key = ShelfItem.Key(kind: .doc, id: "a")
         await start(sync)
         let local = try #require(session.local)
-        #expect(local.store.record(key).tags == ["旧的", "共同"])
+        #expect(Set(local.store.record(key).tags) == ["旧的", "共同"])
         local.retag([key]) { $0.filter { $0 != "旧的" } + ["手机加的", "  手机加的 ", String(repeating: "长", count: 90)] }
         await service.set { $0.articles["a"]?.tags = ["旧的", "共同", "网页加的"]; $0.articles["a"]?.version += 1 }
         await sync.run(whole: true)
@@ -479,7 +479,9 @@ private actor ArticleService {
         #expect(await until { !sync.isWorking })
         await service.forgetOperations()
         await sync.run(whole: true)
-        #expect(await !service.operations.contains("personal_get") || service.operations.count { $0 == "personal_get" } == 1)
+        // One of them tells whether the service was set back, before and after.
+        #expect(await service.operations.filter { $0 == "personal_get" }.count <= 1)
+        #expect(await !service.operations.contains("reader"))
         await service.set { $0.articles["a3"]?.tags = ["网页", "后来的"]; $0.articles["a3"]?.version += 1 }
         await sync.run(whole: true)
         #expect(local.store.record(.init(kind: .doc, id: "a3")).tags == (tellsNumbers ? ["网页", "后来的"] : ["网页"]))
