@@ -299,6 +299,23 @@ private actor PersonalService {
         #expect(await service.get { $0.fields["remark"] as? String } == "新")
     }
 
+    /// The screen closes while its look at the service is still under way.
+    @Test func whatWasWrittenGoesOutAlthoughTheScreenCloses() async throws {
+        let service = PersonalService(), page = try await phone(service).page(.sample("a")), sync = try #require(page.connection?.sync)
+        await open(page)
+        sync.pauses = (60, 60, 60, 60)
+        await service.set { $0.slow = true }
+        let asked = await service.asked, look = Task { await sync.settle(page.item.key, on: page) }
+        #expect(await until { await service.asked > asked })
+        page.setReflection("关闭前写的")
+        look.cancel()
+        let leaving = Task { await page.leave() }
+        try await Task.sleep(for: .milliseconds(20))
+        await service.set { $0.slow = false }
+        await leaving.value
+        #expect(await service.get { $0.fields["remark"] as? String } == "关闭前写的")
+    }
+
     @Test func aLookLeavesAChangedTextForTheNextOpening() async throws {
         let service = PersonalService(), page = try await phone(service).page(.sample("a"))
         await open(page)

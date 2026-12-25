@@ -32,10 +32,18 @@ private actor ArticleService {
     var isWeak = false, uploads = 0
     /// These are too long for the network.
     var endless = Set<String>()
+    /// The service answers with an error to everything about these, or to these operations.
+    var failing = Set<String>(), broken = [String: Int]()
+    /// The list never ends.
+    var isEndless = false
     private(set) var operations = [String]()
 
     func set(_ change: @Sendable (isolated ArticleService) -> Void) { change(self) }
     func forgetOperations() { operations = [] }
+    func rewrite(_ id: String, _ body: String) {
+        articles[id]!.body = body
+        articles[id]!.rev += 1
+    }
 
     nonisolated var send: SparkTransport.Send { { request, certificate, limits in try await self.answer(request, certificate, limits) } }
 
@@ -51,7 +59,9 @@ private actor ArticleService {
         }
         func conflict() throws -> (Data, HTTPURLResponse) { try reply(409, ["error": "revision_conflict"]) }
         let id = input["id"] as? String ?? (input["target"] as? [String: Any])?["id"] as? String ?? "", article = articles[id]
+        if let status = broken[operation] ?? (failing.contains(id) ? 503 : nil) { return try reply(status, ["error": status == 507 ? "storage_full" : "unavailable"]) }
         switch operation {
+        case "shelf" where isEndless: return try reply(200, ["items": [Any](), "next": "page-\(operations.count)"])
         case "shelf":
             return try reply(200, ["items": articles.filter { !$0.value.archived }.sorted { $0.key < $1.key }.map { id, article in
                 ["kind": "doc", "id": id, "title": article.title, "rev": article.rev, "updated": 100, "owner": "owner", "shared": article.shared, "category": article.category,
@@ -1021,5 +1031,84 @@ private actor ArticleService {
             #expect(try await library.whole(id)?.body == service.articles[id]?.body)
             await session.disconnect()
         }
+    }
+
+    @Test(arguments: ["a", "z"]) func notesOfTheOthersArriveWhenTheServiceFailsForOne(bad: String) async throws {
+        for id in ["a", "m", "z"] { await service.set { $0.articles[id] = .init(title: id, body: "正文" + id) } }
+        let (session, sync) = try await connected(), store = try #require(session.local?.store)
+        await start(sync)
+        session.connection?.sync.turn(true)
+        for id in ["a", "m", "z"] { store.change(.init(kind: .doc, id: id)) { $0.reflection = "手机写的" + id } }
+        await service.set { $0.failing = [bad] }
+        await sync.run(whole: false)
+        #expect(await service.articles["m"]?.remark == "手机写的m")
+        #expect(await service.articles[bad]?.remark == "")
+        #expect(sync.problem != nil)
+        await service.set { $0.failing = [] }
+        await session.connection?.sync.resume()
+        await sync.run(whole: true)
+        #expect(await service.articles[bad]?.remark == "手机写的" + bad)
+        #expect(sync.problem == nil)
+    }
+
+    /// More articles fail than a round puts up with. The healthy ones come first in the next one.
+    @Test func manyFailingArticlesDoNotHideTheRest() async throws {
+        let bad = ["a", "b", "c", "d"]
+        for id in bad + ["y", "z"] { await service.set { $0.articles[id] = .init(title: id, body: "旧" + id) } }
+        let (session, sync) = try await connected(), store = try #require(session.local?.store)
+        await start(sync)
+        session.connection?.sync.turn(true)
+        await service.set {
+            $0.failing = Set(bad)
+            for id in bad + ["z"] { $0.rewrite(id, "新") }
+        }
+        for id in bad { store.change(.init(kind: .doc, id: id)) { $0.reflection = "想法" + id } }
+        try await edit(session, "y", "手机改的")
+        store.change(.init(kind: .doc, id: "y")) { $0.reflection = "想法y" }
+        for _ in 0..<6 {
+            await session.connection?.sync.resume()
+            await sync.run(whole: true)
+        }
+        #expect(try await session.library?.whole("z")?.body == "新")
+        #expect(await service.articles["y"]?.body == "手机改的")
+        #expect(await service.articles["y"]?.remark == "想法y")
+        #expect(try await session.library?.whole("a")?.body == "旧a")
+    }
+
+    @Test func aServiceInTroubleIsAskedAgainLessAndLess() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "旧") }
+        let (session, sync) = try await connected()
+        await start(sync)
+        sync.pauses.retry = 0.02
+        await service.set { $0.broken = ["shelf": 503]; $0.rewrite("a", "新") }
+        await sync.run(whole: true)
+        #expect(sync.problem != nil)
+        #expect(await until { await service.operations.filter { $0 == "shelf" }.count > 4 })
+        await service.set { $0.broken = [:] }
+        #expect(await until { try! await session.library?.whole("a")?.body == "新" })
+        #expect(await until { sync.problem == nil })
+    }
+
+    @Test func aFullDiskIsNotSentTheSameAgainAndAgain() async throws {
+        let (session, sync) = try await connected()
+        await start(sync)
+        sync.pauses.retry = 0.01
+        for title in ["甲", "乙"] { _ = try await collect(session, title, "正文" + title) }
+        await service.set { $0.broken = ["put": 507] }
+        await service.forgetOperations()
+        await sync.run(whole: false)
+        #expect(sync.problem?.contains("存储空间已满") == true)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(await service.operations.filter { $0 == "put" }.count == 1)
+        await service.set { $0.broken = [:] }
+        await sync.run(whole: false)
+        #expect(await service.articles.count == 2)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aListWithoutAnEndEndsTheRound() async throws {
+        let (_, sync) = try await connected()
+        await service.set { $0.isEndless = true }
+        await start(sync)
+        #expect(sync.problem == nil)
     }
 }

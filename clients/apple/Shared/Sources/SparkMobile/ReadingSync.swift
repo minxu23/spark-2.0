@@ -14,15 +14,21 @@ import SparkCore
     @ObservationIgnored weak var connection: Connection?
     @ObservationIgnored private let store: ReadingStore
     @ObservationIgnored private var timers = [ShelfItem.Key: Task<Void, Never>]()
-    @ObservationIgnored private var running = Set<ShelfItem.Key>()
+    @ObservationIgnored private var running = [ShelfItem.Key: Task<Bool, Never>]()
     @ObservationIgnored private var again = Set<ShelfItem.Key>()
     @ObservationIgnored private var retry: Task<Void, Never>?
     @ObservationIgnored private var drains = 0
     /// Many articles change at once and go to the service one after the other.
     @ObservationIgnored private var isGathering = false
     @ObservationIgnored private var gathered: Task<Void, Never>?
-    /// The service did not answer the last time.
+    /// The service did not answer the last time, or failed for one article after the other.
     @ObservationIgnored private(set) var cutOff = false
+    /// The service answers, but not about these. They wait for the next try, and the others go on.
+    @ObservationIgnored private(set) var tired = Set<ShelfItem.Key>()
+    /// The same from earlier tries. They come last, so that a few of them do not keep the others waiting for ever.
+    @ObservationIgnored private(set) var troubled = Set<ShelfItem.Key>()
+    /// How many failed that way without one in between that worked.
+    @ObservationIgnored private var misses = 0
     /// Gone, or refused for a reason that asking again does not change. They wait until the app comes back to the front.
     @ObservationIgnored private var skipped = Set<ShelfItem.Key>()
     @ObservationIgnored private var leaving = Set<ShelfItem.Key>()
@@ -96,8 +102,9 @@ import SparkCore
             drains -= 1
             rest()
         }
-        for key in store.all.filter({ $0.value.waits && !skipped.contains($0.key) }).keys.sorted(by: { $0.name < $1.name }) {
+        for key in store.all.filter({ $0.value.waits && !skipped.contains($0.key) }).keys.sorted(by: { comesFirst($0, $1) }) {
             guard isOn, !Task.isCancelled else { return }
+            guard !tired.contains(key) else { continue }
             await settle(key)
             // Without a network the others would only wait as well.
             if cutOff { return }
@@ -105,9 +112,14 @@ import SparkCore
         await sendPlaces()
     }
 
+    func comesFirst(_ one: ShelfItem.Key, _ other: ShelfItem.Key) -> Bool {
+        let (late, later) = (troubled.contains(one), troubled.contains(other))
+        return late == later ? one.name < other.name : later
+    }
+
     /// Where the person read on without a network. A device that read later wins, as it does when the article is opened.
     private func sendPlaces() async {
-        let left = store.all.filter { $0.value.unsent == true && !skipped.contains($0.key) }.sorted { ($0.value.moved ?? .distantPast) > ($1.value.moved ?? .distantPast) }
+        let left = store.all.filter { $0.value.unsent == true && !skipped.contains($0.key) && !tired.contains($0.key) }.sorted { ($0.value.moved ?? .distantPast) > ($1.value.moved ?? .distantPast) }
         for (key, _) in left.prefix(10) {
             guard isOn, !Task.isCancelled, !cutOff, let connection else { return }
             if let page = connection.pages[key], page.isOpen {
@@ -121,30 +133,38 @@ import SparkCore
                 if page.place == nil { store.change(key, shows: false) { $0.unsent = nil } }
                 await page.report()
                 await settle(key, on: page, leaving: true)
-            } else if unreadable(page, key) { return }
+            } else {
+                await unreadable(page, key)
+            }
         }
     }
 
-    /// `leaving` also files the places of the other drafts and of the PDFs.
-    func settle(_ key: ShelfItem.Key, on page: ReaderPage? = nil, leaving: Bool = false) async {
-        guard isOn else { return }
+    /// `leaving` also files the places of the other drafts and of the PDFs. Whoever goes on with what the service has `waits`.
+    /// True when both sides were read and joined just now.
+    @discardableResult func settle(_ key: ShelfItem.Key, on page: ReaderPage? = nil, leaving: Bool = false, waits: Bool = false) async -> Bool {
+        guard isOn else { return false }
         if leaving { self.leaving.insert(key) }
-        guard running.insert(key).inserted else {
+        if let task = running[key] {
             again.insert(key)
             // The app may sleep as soon as this returns.
-            while leaving, isOn, running.contains(key) { try? await Task.sleep(for: .milliseconds(20)) }
-            return
+            return leaving || waits ? await task.value : false
         }
         isWorking = true
-        defer {
-            running.remove(key)
-            rest()
+        // A task of its own, because the one that asked ends with its screen, and what was written there still has to go.
+        let task = Task {
+            defer {
+                running[key] = nil
+                rest()
+            }
+            var done: Bool
+            repeat {
+                again.remove(key)
+                done = await round(key, page, leaving: self.leaving.remove(key) != nil)
+            } while done && again.contains(key) && isOn
+            return done
         }
-        var done: Bool
-        repeat {
-            again.remove(key)
-            done = await round(key, page, leaving: self.leaving.remove(key) != nil)
-        } while done && again.contains(key) && isOn
+        running[key] = task
+        return await task.value
     }
 
     /// Shows what another device changes in an article while it stays on the screen. Ends with the task that called it.
@@ -156,14 +176,14 @@ import SparkCore
     func glance(_ page: ReaderPage) async {
         let key = page.item.key
         // Words on the way go through `settle`, which reads the other side as well. Nobody wants a text to change under the cursor.
-        guard isOn, !skipped.contains(key), !page.isWriting, timers[key] == nil, !running.contains(key),
+        guard isOn, !skipped.contains(key), !page.isWriting, timers[key] == nil, running[key] == nil,
               let connection, let document = page.document, page.offlineSince == nil else { return }
         let version = page.record.version, restored = page.record.restored, erasures = store.erasures
         do {
             let state = try await connection.client.personal(kind: key.kind, id: key.id)
             // `settle` may have come and gone meanwhile. Then this answer is older than what is known, and would bring back what the person changed.
             guard page.record.version == version, page.record.restored == restored, store.erasures == erasures, state.version != version || state.restored != restored,
-                  isOn, !Task.isCancelled, !page.isWriting, timers[key] == nil, !running.contains(key),
+                  isOn, !Task.isCancelled, !page.isWriting, timers[key] == nil, running[key] == nil,
                   page.document?.rev == document.rev, state.rev ?? document.rev == document.rev, await page.join(state) else { return }
             if page.record.waits { await settle(key, on: page) }
         } catch {
@@ -196,7 +216,7 @@ import SparkCore
             if page.document == nil || attempt > 0 { await page.read() }
             guard isOn else { return false }
             guard let document = page.document else {
-                _ = unreadable(page, key)
+                await unreadable(page, key)
                 return false
             }
             do {
@@ -206,8 +226,10 @@ import SparkCore
                 guard page.document?.rev == document.rev, state.rev ?? document.rev == document.rev, await page.join(state) else { continue }
                 if skipped.subtracting([key]).isEmpty { problem = nil }
                 try await send(page, document, version: state.version, leaving: leaving)
-                cutOff = false
+                (cutOff, misses) = (false, 0)
                 skipped.remove(key)
+                tired.remove(key)
+                troubled.remove(key)
                 if !connection.unconfirmed, !store.all.contains(where: { $0.value.isPending && $0.key != key }) {
                     retry?.cancel()
                     retry = nil
@@ -225,18 +247,38 @@ import SparkCore
         return false
     }
 
-    /// True when the service cannot be reached at all.
-    private func unreadable(_ page: ReaderPage, _ key: ShelfItem.Key) -> Bool {
+    private func unreadable(_ page: ReaderPage, _ key: ShelfItem.Key) async {
         switch page.failure {
-        case .unreachable, .lost, .refused(429, _), .refused(500..., _):
-            cutOff = true
-            later(after: nil)
-            return true
+        case let failure? where Self.passes(failure): await missed(key, failure)
         // Somebody else is reading it right now.
         case nil: later(after: nil)
         default: skipped.insert(key)
         }
-        return false
+    }
+
+    /// Whether the same may work later.
+    private static func passes(_ problem: ReadingProblem) -> Bool {
+        switch problem {
+        case .unreachable, .lost, .refused(429, _), .refused(500..., _): true
+        default: false
+        }
+    }
+
+    /// Finds out whether the service fails for this article alone.
+    private func missed(_ key: ShelfItem.Key, _ problem: ReadingProblem) async {
+        let isAlone = switch problem {
+        // A full disk fails for all of them.
+        case .unreachable, .refused(429, _), .refused(507, _): false
+        default: (try? await connection?.client.status()) != nil
+        }
+        guard !stopped else { return }
+        if isAlone {
+            misses += 1
+            tired.insert(key)
+            troubled.insert(key)
+        }
+        cutOff = !isAlone || misses >= 3
+        later(after: nil)
     }
 
     private func send(_ page: ReaderPage, _ document: ReaderDocument, version: Int, leaving: Bool) async throws {
@@ -305,9 +347,7 @@ import SparkCore
             skipped.insert(page.item.key)
             await page.failed(error, connection)
         case let reading? where reading.endsSession: await connection.session?.check(error, from: connection)
-        case .unreachable, .lost, .refused(429, _), .refused(500..., _):
-            cutOff = true
-            later(after: nil)
+        case let reading? where Self.passes(reading): await missed(page.item.key, reading)
         default:
             skipped.insert(page.item.key)
             later(after: "有些笔记或进度还没有同步。" + MobileSession.message(error))
@@ -321,7 +361,7 @@ import SparkCore
         retry = Task { [weak self, pauses] in
             guard (try? await Task.sleep(for: .seconds(pauses.retry))) != nil else { return }
             self?.retry = nil
-            self?.cutOff = false
+            self?.tryAgain()
             if let connection = self?.connection, connection.unconfirmed {
                 await connection.session?.recheck()
                 // A confirmed connection has gone on with the rest already.
@@ -333,10 +373,13 @@ import SparkCore
         }
     }
 
+    private func tryAgain() { (cutOff, misses, tired) = (false, 0, []) }
+
     /// Back in front, where the network may have returned.
     public func resume() async {
         retry?.cancel()
-        (retry, cutOff, skipped) = (nil, false, [])
+        (retry, skipped) = (nil, [])
+        tryAgain()
         await connection?.checkOffline()
         await drain()
     }

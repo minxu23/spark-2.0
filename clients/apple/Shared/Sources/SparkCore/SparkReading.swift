@@ -25,6 +25,9 @@ public enum ReadingProblem: Error, Equatable, Sendable {
         }
     }
 
+    /// The computer of the service has no room left, for anybody.
+    public var isFullDisk: Bool { if case .refused(507, _) = self { true } else { false } }
+
     /// The credential itself no longer works, as opposed to one document or one operation.
     public var endsSession: Bool {
         switch self {
