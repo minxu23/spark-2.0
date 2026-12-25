@@ -1502,7 +1502,154 @@ private actor ArticleService {
         #expect(await service.articles["a"]?.body == "手机改的")
     }
 
+    // MARK: What the second review found
+
+    /// The app comes to the front while a change is on its way.
+    @Test func aFullRoundAskedForDuringAShortOneFollows() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "旧"); $0.articles["b"] = .init(title: "乙", body: "旧") }
+        let (session, sync) = try await connected()
+        await start(sync)
+        try await edit(session, "b", "手机改的")
+        await service.set {
+            $0.rewrite("a", "电脑改的")
+            $0.gate = { await sync.run(whole: true) }
+        }
+        await sync.run(whole: false)
+        #expect(try await session.library?.whole("a")?.body == "电脑改的")
+        #expect(await service.articles["b"]?.body == "手机改的")
+    }
+
+    /// The backup has the first text. The one in the trash of this phone is newer and is taken out again before the service knows of the trash.
+    @Test func aTextTakenOutOfTheTrashAfterABackupGoesThere() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "第二稿", rev: 5) }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        try await library.setArchived("a", true)
+        await service.set { $0.restored = "r1"; $0.articles["a"]?.body = "第一稿"; $0.articles["a"]?.rev = 2; $0.broken = ["archive": 503] }
+        await sync.run(whole: true)
+        try await library.setArchived("a", false)
+        await service.set { $0.broken = [:] }
+        await sync.run(whole: false)
+        await service.set { $0.articles["a"]?.body += "，电脑又改"; $0.articles["a"]?.rev += 1 }
+        await sync.run(whole: true)
+        var texts = await service.articles.values.map(\.body)
+        for entry in try await library.all() { texts.append(try await library.whole(entry.id)?.body ?? "") }
+        #expect(texts.contains { $0.contains("第二稿") }, "\(texts)")
+    }
+
+    @Test func theTrashIsLeftAgainAlthoughTheReplyWasLost() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "正文") }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        try await library.setArchived("a", true)
+        await service.set { $0.losing = ["archive"] }
+        await sync.run(whole: false)
+        #expect(await service.articles["a"]?.archived == true)
+        try await library.setArchived("a", false)
+        for _ in 0..<2 { await sync.run(whole: true) }
+        #expect(try await library.entry("a")?.archived == false)
+        #expect(await service.articles["a"]?.archived == false)
+    }
+
+    /// The service was set back and still has the text that both sides knew.
+    @Test func onlyAChangeOfThisPhoneMakesNoCopyAfterABackup() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "旧", rev: 3) }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        try await edit(session, "a", "手机改的")
+        await service.set { $0.restored = "r1" }
+        for _ in 0..<2 { await sync.run(whole: true) }
+        #expect(await service.articles["a"]?.body == "手机改的")
+        #expect(try await library.all().count == 1)
+    }
+
+    /// The next round finds everything in order and says so, although it did not read the list.
+    @Test func oneFaultIsForgottenOnceItWorks() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "旧") }
+        let (session, sync) = try await connected()
+        await start(sync)
+        try await edit(session, "a", "手机改的")
+        await service.set { $0.failing = ["a"] }
+        await sync.run(whole: false)
+        #expect(sync.problem != nil)
+        await service.set { $0.failing = [] }
+        await sync.run(whole: false)
+        #expect(await service.articles["a"]?.body == "手机改的")
+        #expect(sync.problem == nil)
+    }
+
+    /// The disk of the service is full, or it fails for what this phone sends. What others wrote still comes.
+    @Test(arguments: [507, 500]) func notesArriveAlthoughNothingCanGoThere(status: Int) async throws {
+        await service.set { $0.tellsNumbers = true }
+        for id in ["a", "b"] { await service.set { $0.articles[id] = .init(title: id, body: "正文" + id) } }
+        let (session, sync) = try await connected(), store = try #require(session.local?.store)
+        session.connection?.sync.turn(true)
+        await start(sync)
+        store.change(.init(kind: .doc, id: "a")) { $0.reflection = "手机写的" }
+        await service.set { $0.broken = ["personal_patch": status] }
+        await sync.run(whole: true)
+        for id in ["a", "b"] { await service.set { $0.articles[id]?.remark = "别处写的"; $0.articles[id]?.version += 1 } }
+        await sync.run(whole: true)
+        #expect(store.record(.init(kind: .doc, id: "b")).reflection == "别处写的")
+        let both = store.record(.init(kind: .doc, id: "a")).reflection
+        #expect(both.contains("别处写的") && both.contains("手机写的"), "\(both)")
+        if status == 507 { #expect(sync.problem?.contains("存储空间已满") == true) }
+    }
+
+    /// The place of a highlight is unknown on the side of the service.
+    @Test func aHighlightWithoutAPlaceKeepsBothNotesAndCanBeDeleted() async throws {
+        let (session, _) = try await connected(), here = try #require(session.local?.store), there = try #require(session.connection?.store)
+        let key = ShelfItem.Key(kind: .doc, id: "a"), id = UUID(), now = Date()
+        func mark(_ words: String, _ note: String) -> Highlight {
+            Highlight(id: id, section: .body, paragraph: 0, leaf: 0, start: 0, seal: PassageSeal(words), quote: nil, note: note, created: now, updated: now, agreed: note)
+        }
+        here.change(key) { $0.highlights = [mark("正文", "手机上的")] }
+        there.change(key) { $0.highlights = [mark("", "电脑改的")] }
+        guard case .joined(let both) = LibrarySync.join(here, key, there, key, nil, nil, "x") else { return #expect(Bool(false)) }
+        for store in [here, there] {
+            let note = try #require(store.record(key).highlights.first).note
+            #expect(note.contains("手机上的") && note.contains("电脑改的"), "\(note)")
+        }
+        // Deleted here since, it leaves the service as well.
+        here.change(key) { $0.highlights = [] }
+        _ = LibrarySync.join(here, key, there, key, nil, both, "x")
+        #expect(there.record(key).highlights.isEmpty && there.record(key).removed?[id.uuidString] != nil)
+        #expect(here.record(key).highlights.isEmpty)
+    }
+
     // MARK: While the person writes
+
+    /// The cursor stays in the note, perhaps for hours. Nothing changes under it, so its words may go.
+    @Test func ownWordsGoOutWhileThePersonWrites() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "正文") }
+        let (session, sync) = try await connected(), local = try #require(session.local)
+        session.connection?.sync.turn(true)
+        await start(sync)
+        let page = local.page(kind: .doc, id: "a", title: "甲", updated: 0)
+        page.setWriting(true, in: UUID())
+        page.setReflection("正在写的")
+        await sync.run(whole: false)
+        #expect(await service.articles["a"]?.remark == "正在写的")
+    }
+
+    /// The same in an article of the service.
+    @Test func wordsBeingWrittenThereAreNotReplaced() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "正文", version: 1, remark: "先前的") }
+        let (session, _) = try await connected(), connection = try #require(session.connection), editor = UUID()
+        connection.sync.turn(true)
+        let page = connection.page(ShelfItem(kind: .doc, id: "a", title: "甲", rev: 1, updated: 0))
+        await page.open()
+        #expect(await until { page.record.reflection == "先前的" })
+        page.setWriting(true, in: editor)
+        page.setReflection("先前的，手机接着写")
+        await service.set { $0.articles["a"]?.remark = "别处改的"; $0.articles["a"]?.version = 2 }
+        await connection.sync.settle(page.item.key, on: page)
+        #expect(page.record.reflection == "先前的，手机接着写")
+        #expect(await service.articles["a"]?.remark == "别处改的")
+        page.setWriting(false, in: editor)
+        #expect(await until { await service.articles["a"]?.remark.contains("手机接着写") == true })
+        #expect(page.record.reflection.contains("别处改的"))
+    }
 
     /// The words of the other device wait until the person has finished.
     @Test func wordsBeingWrittenAreNotReplaced() async throws {

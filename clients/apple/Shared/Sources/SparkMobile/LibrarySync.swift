@@ -131,6 +131,8 @@ import SparkCore
     /// What the person reads until that one.
     @ObservationIgnored private var delay: String?
     @ObservationIgnored private var retry: Task<Void, Never>?
+    /// Somebody asked for the list while a round was running.
+    @ObservationIgnored private var wantsWhole = false
     /// The list of the service has to be read again, whatever is sent before.
     @ObservationIgnored private var owesWhole = false
     /// The person was writing in one of these, so their notes were not joined.
@@ -307,7 +309,10 @@ import SparkCore
 
     private func run(whole: Bool, isRetry: Bool) async {
         guard isPossible, isOn, !stopped, connection?.unconfirmed == false else { return }
-        guard !isWorking else { again = true; return }
+        guard !isWorking else {
+            (again, wantsWhole) = (true, wantsWhole || whole)
+            return
+        }
         isWorking = true
         defer { (isWorking, progress) = (false, nil) }
         var whole = whole || last == nil
@@ -317,7 +322,7 @@ import SparkCore
         // What still moves after that many passes waits for the next round.
         var passes = 5
         repeat {
-            again = false
+            (again, wantsWhole) = (false, false)
             passes -= 1
             do {
                 if try await noticeRestore() { whole = true }
@@ -333,7 +338,7 @@ import SparkCore
                     if isSlow || isFlawed {
                         slow += 1
                         delay = isFlawed ? "服务处理有些文章时出错，别的已经同步，过一会儿再试这些。" : "网络太慢，有文章没有传完，过一会儿再试。"
-                    } else if isFetched { (slow, faults, owesWhole, delay) = (0, 0, false, nil) }
+                    } else if isFetched || !owesWhole { (slow, faults, owesWhole, delay) = (0, 0, false, nil) }
                     // A round that only sends says nothing about what did not arrive here, and does not end the wait for that.
                     if slow > 0 {
                         waitForService(times: min(60, 1 << min(slow, 6)), isNew: isFetched)
@@ -364,7 +369,8 @@ import SparkCore
                 await connection.session?.check(error, from: connection)
                 return
             }
-            whole = false
+            // Who asked for the list meanwhile gets it, unless this round has read it.
+            whole = wantsWhole && !isFetched
         } while again && passes > 0 && isOn && !stopped
     }
 
@@ -687,8 +693,8 @@ import SparkCore
             again = true
             return false
         }
-        // Only its number moved on, such as by sharing it. What changed here goes there afterwards.
-        let isOnlyHere = known.map { !$0.value.unsure && $0.value.digest == there.digest && $0.value.fileDigest == there.fileDigest } == true
+        // The text there is the one that both had, and at most its number moved on, such as by sharing it or by a backup. What changed here goes there afterwards.
+        let isOnlyHere = known.map { $0.value.digest == there.digest && $0.value.fileDigest == there.fileDigest } == true
         if isSame || isOnlyHere {
             // Taken out of the trash on the service. An article that was put into the trash here still has to go there.
             let isRestored = known?.value.archived == true && entry.archived && !isFromBackup
@@ -697,7 +703,8 @@ import SparkCore
             return isRestored
         }
         if isFromBackup, entry.archived {
-            agreeOnOld(id, entry.rev)
+            // What is here never went there, and that is not forgotten when it is taken out of the trash.
+            agreeOnOld(id, 0)
             again = true
             return false
         }
@@ -967,6 +974,10 @@ import SparkCore
             try await compare(id)
         } catch ReadingProblem.refused(404, _) {
             note(id) { $0.archived = true }
+        } catch ReadingProblem.lost {
+            // Otherwise an article that is taken out again here would follow the trash of the service.
+            try await compare(id)
+            if contents.pairs[id]?.archived == false { (isSlow, tired) = (true, tired.union([id])) }
         }
         try save()
     }
@@ -1006,7 +1017,7 @@ import SparkCore
         let order = contents.pairs.map { id, pair in
             (id: id, rank: (sync.troubled[.init(kind: .doc, id: pair.remote)] ?? 0, -(rows[pair.remote]?.updated ?? 0), id))
         }.sorted { $0.rank < $1.rank }
-        for id in order.map(\.id) {
+        articles: for id in order.map(\.id) {
             // Highlights only fit the same text.
             guard let pair = contents.pairs[id], !pair.archived, !pair.gone, let entry = entries[id], !entry.archived, isOurs(entry), entry.rev == pair.local else { continue }
             let own = ShelfItem.Key(kind: .doc, id: id), far = ShelfItem.Key(kind: .doc, id: pair.remote), row = rows[pair.remote]
@@ -1025,53 +1036,66 @@ import SparkCore
                     questions += 1
                 }
             }
-            func goesOn(_ outcome: ReadingSync.Outcome) throws -> Bool {
+            /// Whether the others make sense after this one.
+            func goesOn(_ end: ReadingSync.Outcome.End) throws -> Bool {
                 try check()
-                switch outcome {
-                case .done, .joined: return true
+                guard sync.isOn else { return false }
+                switch end {
+                case .done: return true
+                case .postponed: written.insert(far.id)
+                // Nothing goes there now. What the service has still comes here.
                 case .down(let problem) where problem.isFullDisk: full = problem
                 case .down(let problem): throw problem
-                case .failed: if sync.isWorthTrying(far) { isFlawed = true }
+                case .failed:
+                    if sync.isWorthTrying(far) { isFlawed = true }
+                    return !sync.cutOff
                 }
-                return false
+                return true
             }
-            guard try goesOn(await sync.settle(far, waits: true)) else {
-                if sync.cutOff { break }
-                continue
-            }
+            let first = await sync.settle(far, waits: true), isLast = try !goesOn(first.end)
+            guard first.isRead else { if isLast { break } else { continue } }
             // Only a reading of this article tells what the service has.
             guard there.record(far).version != nil else { continue }
             // Deleted for good meanwhile, its notes are gone here too. That must not reach those of the service.
             guard let still = try await library.entry(id), !still.archived, still.rev == entry.rev else { again = true; continue }
             try check()
             guard let now = contents.pairs[id], now.local == entry.rev, !now.archived else { continue }
-            // Words of another device would take the place of those under the cursor.
-            if let key = [own, far].first(where: { local.pages[$0]?.isWriting == true && $0 == own || connection.pages[$0]?.isWriting == true && $0 == far }) {
-                written.insert(key.id)
-                continue
-            }
-            guard let state = Self.join(here, own, there, far, row, now.state, account) else {
+            let isWriting = (here: local.pages[own]?.isWriting == true, there: connection.pages[far]?.isWriting == true), state: Personal
+            switch Self.join(here, own, there, far, row, now.state, account, isWriting) {
+            case .joined(let both): state = both
+            case .postponed:
+                written.formUnion([own.id, far.id])
+                if isLast { break articles } else { continue }
+            case .tooLong:
                 unjoined.append(Held(id: id, title: entry.title, reason: .notes, rev: entry.rev))
                 note(id) { $0.asked = true }
-                continue
+                if isLast { break articles } else { continue }
             }
             note(id) { pair in
                 (pair.state, pair.asked) = (state, true)
                 if let listed { pair.listed = listed }
             }
             try save()
-            guard there.record(far).waits else { continue }
-            let isSent = try goesOn(await sync.settle(far, waits: true))
+            if isLast { break }
+            guard first.end == .done, there.record(far).waits else { continue }
+            let goesOnAfter = try goesOn(await sync.settle(far, waits: true).end)
             // The list was made before this went there, so it does not show when another device takes it away again.
-            if isSent, !there.record(far).waits { note(id) { $0.asked = nil } }
+            if !there.record(far).waits { note(id) { $0.asked = nil } }
             try save()
-            if sync.cutOff { break }
+            if !goesOnAfter { break }
         }
         await local.refreshLists()
     }
 
-    /// Joins the two records and returns what both have now. Nil, and nothing changed, when a note would be too long.
-    private static func join(_ here: ReadingStore, _ own: ShelfItem.Key, _ there: ReadingStore, _ far: ShelfItem.Key, _ row: ShelfItem?, _ base: Personal?, _ account: String) -> Personal? {
+    enum Joining {
+        /// What both have now.
+        case joined(Personal)
+        /// Nothing changed, because a note would be too long, or because the person is writing where words would change.
+        case tooLong, postponed
+    }
+
+    /// Joins the two records.
+    static func join(_ here: ReadingStore, _ own: ShelfItem.Key, _ there: ReadingStore, _ far: ShelfItem.Key, _ row: ShelfItem?, _ base: Personal?, _ account: String, _ isWriting: (here: Bool, there: Bool) = (false, false)) -> Joining {
         let one = here.record(own), other = there.record(far)
         // What came from another account stays as it is on both sides.
         let foreign = one.foreign(to: account), mine = one.personal(nil).without(foreign), theirs = other.personal(row, base).without(foreign), known = base, base = base?.without(foreign)
@@ -1082,26 +1106,43 @@ import SparkCore
             return mine[keyPath: path] != base[keyPath: path] ? mine[keyPath: path] : theirs[keyPath: path]
         }
         (result.read, result.starred, result.later) = (flag(\.read), flag(\.starred), flag(\.later))
-        guard let reflection = words(mine.reflection, theirs.reflection, base?.reflection ?? "", ReaderPage.reflectionLimit) else { return nil }
+        guard let reflection = words(mine.reflection, theirs.reflection, base?.reflection ?? "", ReaderPage.reflectionLimit) else { return .tooLong }
         result.reflection = reflection
 
         var highlights = [String: Highlight]()
         for highlight in other.highlights + one.highlights where highlight.seal.length > 0 && !foreign.notes.contains(highlight.key) { highlights[highlight.key] = highlight }
+        /// The notes whose place in the text is unknown.
+        func lost(_ record: ReadingRecord) -> [String: String] {
+            Dictionary(record.highlights.filter { $0.seal.length == 0 && !foreign.notes.contains($0.key) }.map { ($0.key, $0.note) }) { first, _ in first }
+        }
+        // Both had it, and one side took it away since.
+        let gone = Set(lost(one).merging(lost(other)) { first, _ in first }.filter { name, note in
+            base?.notes[name] == note && !(one.highlights.contains { $0.key == name } && other.highlights.contains { $0.key == name })
+        }.keys)
         for name in highlights.keys {
             let known = base?.notes[name]
             switch (mine.notes[name], theirs.notes[name]) {
             case (let a?, let b?):
-                guard let note = words(a, b, known ?? "", Highlight.noteLimit) else { return nil }
+                guard let note = words(a, b, known ?? "", Highlight.noteLimit) else { return .tooLong }
                 result.notes[name] = note
             // It is there, and only its place in the text is unknown.
-            case (let a?, nil) where other.highlights.contains { $0.key == name }: result.notes[name] = a
-            case (nil, let b?) where one.highlights.contains { $0.key == name }: result.notes[name] = b
+            case (let a?, nil) where lost(other)[name] != nil:
+                guard let note = words(a, lost(other)[name]!, known ?? "", Highlight.noteLimit) else { return .tooLong }
+                result.notes[name] = note
+            case (nil, let b?) where lost(one)[name] != nil:
+                guard let note = words(lost(one)[name]!, b, known ?? "", Highlight.noteLimit) else { return .tooLong }
+                result.notes[name] = note
             // Taken away on the other side, unless its note changed on this one.
             case (let a?, nil) where known != a: result.notes[name] = a
             case (nil, let b?) where known != b: result.notes[name] = b
             default: break
             }
         }
+        func changesWords(_ record: ReadingRecord) -> Bool {
+            !foreign.reflection && record.reflection != result.reflection
+                || record.highlights.contains { ($0.seal.length > 0 || gone.contains($0.key)) && !foreign.notes.contains($0.key) && result.notes[$0.key] != $0.note }
+        }
+        if isWriting.here && changesWords(one) || isWriting.there && changesWords(other) { return .postponed }
         result.moved = [mine.moved, theirs.moved].compactMap { $0 }.max()
 
         func write(_ store: ReadingStore, _ key: ShelfItem.Key, _ now: Personal, _ source: ReadingRecord, origin: String?) {
@@ -1114,7 +1155,7 @@ import SparkCore
                 if !foreign.reflection, record.reflection != result.reflection {
                     (record.reflection, record.reflectionOrigin) = (result.reflection, result.reflection.isEmpty ? nil : origin)
                 }
-                for old in record.highlights where old.seal.length > 0 && !foreign.notes.contains(old.key) && result.notes[old.key] == nil {
+                for old in record.highlights where (old.seal.length > 0 || gone.contains(old.key)) && !foreign.notes.contains(old.key) && result.notes[old.key] == nil {
                     let notes = [old.agreed, old.sent].compactMap { $0 }
                     if !notes.isEmpty { record.removed = (record.removed ?? [:]).merging([old.key: notes]) { $1 } }
                     record.highlights.removeAll { $0.id == old.id }
@@ -1143,7 +1184,7 @@ import SparkCore
         // What stayed out of this was still agreed once.
         for name in foreign.notes { result.notes[name] = known?.notes[name] }
         if foreign.reflection { result.reflection = known?.reflection ?? "" }
-        return result
+        return .joined(result)
     }
 
     /// Where both wrote, both are kept, those of the service first.

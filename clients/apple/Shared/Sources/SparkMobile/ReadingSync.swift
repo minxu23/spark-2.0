@@ -28,6 +28,8 @@ import SparkCore
     /// The same from earlier tries, and in which order. The one that failed last comes last, so that a few of them do not keep the others waiting for ever.
     @ObservationIgnored private(set) var troubled = [ShelfItem.Key: Int]()
     @ObservationIgnored private var failures = 0
+    /// The words of another device wait until the person has finished writing in these.
+    @ObservationIgnored private var postponed = Set<ShelfItem.Key>()
     /// Those that failed that way without one in between that worked.
     @ObservationIgnored private var misses = Set<ShelfItem.Key>()
     /// After so many different articles in a row nobody asks for the rest now.
@@ -43,15 +45,21 @@ import SparkCore
     init(store: ReadingStore) { self.store = store }
 
     /// What became of one article.
-    enum Outcome: Sendable, Equatable {
-        /// Both sides are alike.
-        case done
-        /// What the service has is here, and it did not take everything from here.
-        case joined
-        /// It could not be read. Nil when asking again right away would not help.
-        case failed(ReadingProblem?)
-        /// The service is out of reach or has no room, which concerns all of them.
-        case down(ReadingProblem)
+    struct Outcome: Sendable, Equatable {
+        enum End: Sendable, Equatable {
+            /// Both sides are alike.
+            case done
+            /// The person is writing where the words of another device would go.
+            case postponed
+            /// Nil when asking again right away would not help.
+            case failed(ReadingProblem?)
+            /// The service is out of reach or has no room, which concerns all of them.
+            case down(ReadingProblem)
+        }
+        var end: End
+        /// What the service has is here now, whether or not it took what is from here.
+        var isRead = false
+        static let nothing = Outcome(end: .failed(nil))
     }
 
     /// Whether this service and this person can sync at all.
@@ -155,12 +163,12 @@ import SparkCore
 
     /// `leaving` also files the places of the other drafts and of the PDFs. Whoever goes on with what the service has `waits`.
     @discardableResult func settle(_ key: ShelfItem.Key, on page: ReaderPage? = nil, leaving: Bool = false, waits: Bool = false) async -> Outcome {
-        guard isOn else { return .failed(nil) }
+        guard isOn else { return .nothing }
         if leaving { self.leaving.insert(key) }
         if let task = running[key] {
             again.insert(key)
             // The app may sleep as soon as this returns.
-            return leaving || waits ? await task.value : .failed(nil)
+            return leaving || waits ? await task.value : .nothing
         }
         isWorking = true
         // A task of its own, because the one that asked ends with its screen, and what was written there still has to go.
@@ -173,11 +181,16 @@ import SparkCore
             repeat {
                 again.remove(key)
                 outcome = await round(key, page, leaving: self.leaving.remove(key) != nil)
-            } while outcome == .done && again.contains(key) && isOn
+            } while outcome.end == .done && again.contains(key) && isOn
             return outcome
         }
         running[key] = task
         return await task.value
+    }
+
+    /// The person has finished writing in this one.
+    func wrote(_ key: ShelfItem.Key) {
+        if postponed.remove(key) != nil { Task { await settle(key) } }
     }
 
     /// Shows what another device changes in an article while it stays on the screen. Ends with the task that called it.
@@ -218,26 +231,31 @@ import SparkCore
     }
 
     private func round(_ key: ShelfItem.Key, _ shown: ReaderPage?, leaving: Bool) async -> Outcome {
-        guard let connection else { return .failed(nil) }
-        var isJoined = false
+        guard let connection else { return .nothing }
+        var isRead = false
         var page = shown ?? connection.pages[key]
         if page == nil {
             // Nobody looks at this one, so it does not join the open pages.
             page = ReaderPage(item: connection.listed(ShelfItem(kind: key.kind, id: key.id, title: "", rev: 0, updated: 0)), connection: connection)
         }
-        guard let page else { return .failed(nil) }
+        guard let page else { return .nothing }
         for attempt in 0..<3 {
             if page.document == nil || attempt > 0 { await page.read() }
-            guard isOn else { return .failed(nil) }
+            guard isOn else { return .nothing }
             guard let document = page.document else {
-                return await unreadable(page, key)
+                return Outcome(end: await unreadable(page, key))
             }
             do {
                 let state = try await connection.client.personal(kind: key.kind, id: key.id)
-                guard isOn else { return .failed(nil) }
+                guard isOn else { return .nothing }
                 // The places of the marks belong to the present text, not to the one that is open here.
-                guard page.document?.rev == document.rev, state.rev ?? document.rev == document.rev, await page.join(state) else { continue }
-                isJoined = true
+                guard page.document?.rev == document.rev, state.rev ?? document.rev == document.rev, !page.isBusy(with: state) || leaving else {
+                    guard page.document?.rev == document.rev, state.rev ?? document.rev == document.rev else { continue }
+                    postponed.insert(key)
+                    return Outcome(end: .postponed)
+                }
+                guard await page.join(state) else { continue }
+                isRead = true
                 if skipped.subtracting([key]).isEmpty { problem = nil }
                 try await send(page, document, version: state.version, leaving: leaving)
                 (cutOff, misses) = (false, [])
@@ -248,20 +266,19 @@ import SparkCore
                     retry?.cancel()
                     retry = nil
                 }
-                return .done
+                return Outcome(end: .done, isRead: true)
             } catch ReadingProblem.refused(409, _) {
                 // The article or another device moved on. Read both again.
                 continue
             } catch {
-                let outcome = await failed(error, page, connection)
-                return isJoined && outcome == .failed(nil) ? .joined : outcome
+                return Outcome(end: await failed(error, page, connection), isRead: isRead)
             }
         }
         later(after: nil)
-        return isJoined ? .joined : .failed(nil)
+        return Outcome(end: .failed(nil), isRead: isRead)
     }
 
-    @discardableResult private func unreadable(_ page: ReaderPage, _ key: ShelfItem.Key) async -> Outcome {
+    @discardableResult private func unreadable(_ page: ReaderPage, _ key: ShelfItem.Key) async -> Outcome.End {
         switch page.failure {
         case let failure? where Self.passes(failure): return await missed(key, failure)
         // Somebody else is reading it right now.
@@ -283,7 +300,7 @@ import SparkCore
     }
 
     /// Finds out whether the service fails for this article alone.
-    private func missed(_ key: ShelfItem.Key, _ problem: ReadingProblem) async -> Outcome {
+    private func missed(_ key: ShelfItem.Key, _ problem: ReadingProblem) async -> Outcome.End {
         let isAlone = switch problem {
         // A full disk fails for all of them.
         case .unreachable, .refused(429, _), .refused(507, _): false
@@ -360,7 +377,7 @@ import SparkCore
         }
     }
 
-    @discardableResult func failed(_ error: Error, _ page: ReaderPage, _ connection: Connection) async -> Outcome {
+    @discardableResult func failed(_ error: Error, _ page: ReaderPage, _ connection: Connection) async -> Outcome.End {
         guard !connection.ended, !(error is CancellationError) else { return .failed(nil) }
         switch error as? ReadingProblem {
         case .refused(404, "not_found"):

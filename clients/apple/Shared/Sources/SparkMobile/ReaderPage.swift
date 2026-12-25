@@ -76,7 +76,10 @@ import SparkCore
     @ObservationIgnored private var editors = Set<UUID>()
 
     public func setWriting(_ isWriting: Bool, in editor: UUID) {
-        if isWriting { editors.insert(editor) } else if editors.remove(editor) != nil, editors.isEmpty { connection?.session?.librarySync?.wrote(item) }
+        if isWriting { editors.insert(editor) } else if editors.remove(editor) != nil, editors.isEmpty {
+            connection?.sync.wrote(item.key)
+            connection?.session?.librarySync?.wrote(item)
+        }
     }
     public func show(_ on: Bool) { openings = max(0, openings + (on ? 1 : -1)) }
 
