@@ -317,14 +317,22 @@ struct ReaderView: View {
     }
 
     @ToolbarContentBuilder private var tools: some ToolbarContent {
-        ToolbarItem(placement: .principal) { VersionCapsule { texts }.disabled(styling) }
+        // An article with versions has their capsule there, and its languages are in the menu.
+        // Not from `texts`, which reads where the person is, so that every new chapter would draw the page again.
+        let languageInBar = page.document != nil && !saying && !hasSaid && page.paper == nil && versions.count < 2 && page.bilingual(in: page.text) != nil
+        ToolbarItem(placement: .principal) {
+            Group {
+                if languageInBar { LanguageCapsule(choice: languageChoice) } else { VersionCapsule { texts } }
+            }
+            .disabled(styling)
+        }
         if page.document != nil {
             let state = page.state
             ToolbarItemGroup(placement: .topBarTrailing) {
                 // Beside the text there is room for them. On a phone they are in the menu.
                 if roomy { Button("笔记", image: .notes) { panel.toggle() }.disabled(styling) }
                 Menu("更多", systemImage: "ellipsis.circle") {
-                    if page.bilingual(in: page.text) != nil, !saying { languages.pickerStyle(.inline) }
+                    if page.bilingual(in: page.text) != nil, !saying, !languageInBar { languages.pickerStyle(.inline) }
                     if !roomy { Button("笔记") { panel = true } }
                     if page.canTag { Button("标签") { tagging = true } }
                     if canAsk { Button("追问…") { asking = true } }
@@ -505,8 +513,10 @@ struct ReaderView: View {
         .background(Color.tone(.soft))
     }
 
+    private var languageChoice: Binding<Bilingual.Language> { Binding(get: { language }, set: { (chosen, showsBoth) = ($0, false) }) }
+
     private var languages: some View {
-        Picker("语言", selection: Binding(get: { language }, set: { (chosen, showsBoth) = ($0, false) })) { ForEach(Bilingual.Language.allCases, id: \.self) { Text($0.title).tag($0) } }
+        Picker("语言", selection: languageChoice) { ForEach(Bilingual.Language.allCases, id: \.self) { Text($0.title).tag($0) } }
     }
 
     /// What makes the page go somewhere, as opposed to its own scrolling.
@@ -664,7 +674,6 @@ struct ReaderView: View {
             Text(simplified: page.facts.joined(separator: "，")).font(.meta).foregroundStyle(Color.tone(.muted)).padding(.bottom, 16)
             ArticleTitle(text: page.document?.title ?? page.item.title)
             Group {
-                if page.bilingual(in: page.text) != nil { languages.pickerStyle(.segmented).controlSize(.large).fixedSize() }
                 if let origin = page.origin, !origin.sources.isEmpty || origin.previous != nil {
                     Button(origin.sources.isEmpty ? "上一版" : "引用的原文 \(origin.sources.count) 处") { citing = true }.buttonStyle(RoomyButton()).font(.callout)
                 }

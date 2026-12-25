@@ -39,6 +39,34 @@ struct VersionCapsule: View {
     }
 }
 
+/// The language of a translated article, in the middle of the bar where the text cannot scroll it away.
+struct LanguageCapsule: View {
+    let choice: Binding<Bilingual.Language>
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach([Bilingual.Language.chinese, .original, .both], id: \.self) { one in
+                let isChosen = one == choice.wrappedValue
+                Button { choice.wrappedValue = one } label: {
+                    Text(one.title).lineLimit(1)
+                        // Like every title of a bar it does not grow. A long press shows it large.
+                        .font(.system(size: 13, weight: isChosen ? .semibold : .regular)).foregroundStyle(Color.tone(isChosen ? .ink : .muted))
+                        .padding(.horizontal, 8).frame(minWidth: 68).frame(height: 30)
+                        .background { if isChosen { Capsule().fill(Color.chosen) } }
+                        .frame(minHeight: 44).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+                .accessibilityShowsLargeContentViewer { Text(one.title) }
+            }
+        }
+        .padding(.horizontal, 3)
+        .background { Capsule().fill(Color.tone(.soft)).frame(height: 36) }
+        .fixedSize()
+        .accessibilityElement(children: .contain).accessibilityLabel("语言")
+    }
+}
+
 /// Where the person reads, for the button in the middle below. The page itself does not observe it, or every new chapter would stop the text under the finger.
 @Observable final class Whereabouts {
     private(set) var words = "目录"
