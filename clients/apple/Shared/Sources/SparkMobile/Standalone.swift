@@ -19,7 +19,7 @@ extension MobileSession {
             store.standsAlone = true
             let send = library.send(there: { [weak self] in self?.local?.guests?.snapshot }) { [weak store] in store?.states ?? [:] }
             let clipper = Clipper(library: library, read: readPage, load: loadFeed)
-            let new = Connection(client: ReadingClient(route: LocalLibrary.route, token: "local", isLibrary: true, send: send), token: "local", info: LocalLibrary.info,
+            let new = Connection(client: ReadingClient(route: LocalLibrary.route, token: "local", isLibrary: true, files: { try await library.files(of: $0, revision: $1) }, send: send), token: "local", info: LocalLibrary.info,
                                  service: .team, expires: .max, notes: library.notes, earlier: store, clipper: clipper, send: send)
             new.session = self
             clipper.connection = new

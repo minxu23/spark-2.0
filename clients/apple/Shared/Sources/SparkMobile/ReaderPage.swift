@@ -485,7 +485,7 @@ import SparkCore
             self.spots = changed || first ? spots : spots.merging(known) { $1 }
             if changed { (moved, stuck, confirming, earlier) = ([], [], [], nil) }
             original = Self.original(of: new)
-            (self.facts, self.summary, self.said, paper) = (facts, summary, said, Self.paper(parsed[.body] ?? [], hasSummary: summary != nil))
+            (self.facts, self.summary, self.said, paper) = (facts, summary, said, Self.paper(parsed[.body] ?? [], hasSummary: summary != nil) ?? new.paper)
             // One that was made while the text was being read again.
             if record.highlights != highlights { self.spots.merge(Self.locate(record.highlights, in: parsed)) { old, _ in old } }
             if changed { files = [:]; pictures = .none }

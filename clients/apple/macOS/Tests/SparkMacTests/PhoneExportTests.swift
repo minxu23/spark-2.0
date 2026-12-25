@@ -124,6 +124,10 @@ import SparkMobile
         let kept = try String(contentsOf: #require(FileManager.default.contentsOfDirectory(at: target.appendingPathComponent("Reading"), includingPropertiesForKeys: nil).first), encoding: .utf8)
         #expect(["我的批注", "很好。", "我的备注", "标签一"].allSatisfy(kept.contains))
 
+        // An iPad or a Duo may have the large file too.
+        let wide = root.appendingPathComponent("wide/Local")
+        #expect(try await PhoneExport.copy(library, to: wide, limit: PhoneExport.largestThere, load: Self.offline).0.tooLarge == 0)
+
         // What the web no longer has stays on the phone.
         #expect(try await PhoneExport.copy(library, to: target, repairs: true, load: Self.offline).1.repaired == 0)
 
