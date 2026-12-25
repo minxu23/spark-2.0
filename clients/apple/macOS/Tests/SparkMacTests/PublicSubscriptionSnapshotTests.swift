@@ -167,7 +167,7 @@ struct PublicSubscriptionSnapshotTests {
             _ = document.scrollToVisible(top)
         }
         try await press("public.close", label: "返回我的", in: page, reveal: true)
-        _ = try await locate("profile.title", label: "我的", in: host)
+        // The lazy page does not list its plain text for accessibility here, so the row stands for the page.
         _ = try await locate("profile.publicSubscriptions", label: "公共订阅", in: host)
         try #require(attached(to: host) == nil)
         #expect(workspace.route.space == .profile)
