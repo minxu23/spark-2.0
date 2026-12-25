@@ -7,6 +7,20 @@ struct EvidencePicture: View {
     let evidence: [Bool]
     var seed = 2.0
 
+    /// A pale tint of the accent on the blue, the accent itself in the dark.
+    private static var colour: Color {
+        let palette = appearance.palette, accent = UIColor.tone(.accent, of: palette)
+        return Color(UIColor { traits in
+            let accent = accent.resolvedColor(with: traits)
+            guard traits.userInterfaceStyle != .dark else { return accent }
+            let pale: (CGFloat, CGFloat, CGFloat) = palette == .forest ? (0xD3, 0xEF, 0xE2) : (0xCF, 0xE0, 0xFF)
+            var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+            accent.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+            func mix(_ one: CGFloat, _ other: CGFloat) -> CGFloat { one * 0.26 + other / 255 * 0.74 }
+            return UIColor(red: mix(red, pale.0), green: mix(green, pale.1), blue: mix(blue, pale.2), alpha: 1)
+        })
+    }
+
     var body: some View {
         Canvas { canvas, size in
             let picture = EvidenceThreads(evidence, width: size.width, height: size.height, seed: seed)
@@ -14,7 +28,8 @@ struct EvidencePicture: View {
                 var path = Path()
                 path.addLines(thread.map { CGPoint(x: $0.x, y: $0.y) })
                 var lines = canvas
-                lines.opacity = picture.strength(of: index)
+                // Quieter than the words around it.
+                lines.opacity = picture.strength(of: index) / 2
                 lines.stroke(path, with: .foreground, lineWidth: 1)
             }
             for knot in picture.knots {
@@ -30,6 +45,7 @@ struct EvidencePicture: View {
         }
         // The hole goes through the threads only, not through what lies below them.
         .compositingGroup()
+        .foregroundStyle(Self.colour)
         .accessibilityHidden(true).allowsHitTesting(false)
     }
 }
