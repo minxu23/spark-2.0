@@ -227,7 +227,7 @@ const jobSelection = new Map();
 let view = "inbox";
 let focused = "";
 let staged = null;
-let results = { jobs: [], documents: [], failed: [] };
+let results = { jobs: [], documents: [], failed: [], titles: new Map() };
 let selected = new Set();
 let ignored = new Set();
 let restored = new Set();
@@ -357,7 +357,7 @@ function disconnect(message = "", error = false, keep = error) {
   expandedHistory.clear();
   sectionChoices.clear();
   clearReadingViews();
-  results = { jobs: [], documents: [], failed: [] };
+  results = { jobs: [], documents: [], failed: [], titles: new Map() };
   clearDraft();
   if ($("dialog").open) $("dialog").close();
   $("dialog").replaceChildren();
@@ -461,13 +461,15 @@ function adopt(snapshot) {
   if (previous && previous.service !== snapshot.service) {
     clearReadingViews();
     clearDraft();
-    results = { jobs: [], documents: [], failed: [] };
+    results = { jobs: [], documents: [], failed: [], titles: new Map() };
     jobs = null;
     activeJob = null;
     jobSelection.clear();
     focused = "";
   }
   inbox = snapshot;
+  // An article keeps its title in the results after its source is gone.
+  for (const item of snapshot.items) if (item.document) results.titles.set(item.document, item.title);
   const available = new Map(snapshot.items.map(item => [item.id, item]));
   for (const id of selected) if (!selectable(available.get(id))) selected.delete(id);
   for (const id of ignored) if (!runnable.has(available.get(id)?.state)) ignored.delete(id);
@@ -710,7 +712,7 @@ function renderSources() {
 }
 
 function outputEntries() {
-  const documents = new Map(results.documents.map(id => [id, "私人文档"]));
+  const documents = new Map(results.documents.map(id => [id, results.titles.get(id) ?? "私人文档"]));
   const entries = new Map(results.jobs.map(job => [job.id, job]));
   for (const job of jobs ?? []) if (job.state === "done") entries.set(job.id, job);
   for (const item of inbox.items) {
@@ -732,10 +734,10 @@ function renderResults() {
       <ul>${results.failed.map(item => `<li>${esc(item.title)}</li>`).join("")}</ul>
       ${button("重试失败条目", "failed-items")}</div>` : ""}
     ${[...entries.values()].map(job => `<div class="row"><div class="title"><strong>${esc(jobTitle(job))}</strong>
-      <small>${esc(taskState(job.state))} · ${esc(job.id)}</small></div><div class="actions">
+      <small>${esc(taskState(job.state))}</small></div><div class="actions">
       ${canJobAction("reader", job) ? readingButton("job", job.id) : ""}
       ${button("查看任务", "job", job.id)}</div></div>`).join("")}
-    ${[...documents].map(([id, title]) => `<div class="row"><div class="title"><strong>${esc(title)}</strong><small>${esc(id)}</small></div>
+    ${[...documents].map(([id, title]) => `<div class="row"><div class="title"><strong>${esc(title)}</strong><small>已收录</small></div>
       ${readingButton("doc", id)}</div>`).join("")}</section>`;
 }
 
