@@ -46,12 +46,12 @@ struct VersionCapsule: View {
     @ObservationIgnored var isAtEnd = false { didSet { if isAtEnd != oldValue { move(to: part) } } }
     @ObservationIgnored private var part = Part.head
 
-    enum Part { case head, summary, text(Int), end }
+    enum Part: Equatable { case head, summary, text(Int), end }
 
     func move(to part: Part) {
         self.part = part
         var found: Int?, words = "目录"
-        switch isAtEnd ? .end : part {
+        switch isAtEnd && part != .head ? .end : part {
         case .head: break
         case .summary: words = "摘要"
         case .end: (found, words) = (chapters.last?.id, "文末")
