@@ -149,10 +149,12 @@ struct BlueTileLabel: View {
     let title: String
     let image: Image
     var words: String?
+    /// The icon says something that nothing else in the button says, so it stays in a narrow column.
+    var keepsIcon = false
     @Environment(\.tileIcon) private var icon
 
-    init(_ title: String, image: Image, words: String? = nil) {
-        (self.title, self.image, self.words) = (title, image, words)
+    init(_ title: String, image: Image, words: String? = nil, keepsIcon: Bool = false) {
+        (self.title, self.image, self.words, self.keepsIcon) = (title, image, words, keepsIcon)
     }
 
     var body: some View {
@@ -165,6 +167,7 @@ struct BlueTileLabel: View {
                 count
             }
             HStack(spacing: 4) {
+                if keepsIcon { image.foregroundStyle(icon).accessibilityHidden(true) }
                 name.minimumScaleFactor(0.75)
                 Spacer(minLength: 0)
                 count.layoutPriority(1)

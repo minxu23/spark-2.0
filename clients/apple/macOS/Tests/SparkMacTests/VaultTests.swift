@@ -1,6 +1,8 @@
 import AppKit
 import CryptoKit
 import Foundation
+import enum SparkMobile.VaultIssue
+import struct SparkMobile.VaultItem
 import SwiftUI
 import Testing
 import WebKit
