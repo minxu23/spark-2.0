@@ -244,23 +244,45 @@ private struct Limited: ViewModifier {
     let kept: String
     /// The text before the last letters.
     @State private var last = ""
+    @State private var place = OwnWindow.Spot()
 
     func body(content: Content) -> some View {
         content
+            .background(OwnWindow(spot: place))
             .onChange(of: kept, initial: true) { last = kept }
             .onChange(of: text) { if text.unicodeScalars.count <= Highlight.noteLimit { last = text } }
             // SwiftUI does not tell whether an input method still puts a word together. To cut then would end it.
             .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidChangeNotification)) { note in
-                guard let view = note.object as? UITextView, view.isFirstResponder, view.markedTextRange == nil else { return }
+                guard let view = note.object as? UITextView, view.isFirstResponder, view.markedTextRange == nil,
+                      let window = place.view?.window, view.window === window else { return }
                 let new = view.text ?? "", fit = Highlight.fitting(new, after: last)
                 last = fit
                 guard fit != new else { return }
                 // The view takes them out itself, so the cursor stays where the person writes.
                 let same = String(String.UnicodeScalarView(zip(fit.unicodeScalars, new.unicodeScalars).prefix { $0 == $1 }.map(\.0))).utf16.count
                 if let start = view.position(from: view.beginningOfDocument, offset: same), let end = view.position(from: start, offset: new.utf16.count - fit.utf16.count),
-                   let more = view.textRange(from: start, to: end) { view.replace(more, withText: "") }
+                   let more = view.textRange(from: start, to: end) {
+                    view.replace(more, withText: "")
+                    // After a paste the system moves the cursor once more, past letters that are gone.
+                    let left = view.text
+                    DispatchQueue.main.async { if view.text == left, view.markedTextRange == nil { view.selectedRange = NSRange(location: same, length: 0) } }
+                }
             }
     }
+}
+
+/// Tells which window this is. Every window has a text view of its own that is being written in, and only the note may be cut.
+private struct OwnWindow: UIViewRepresentable {
+    final class Spot { weak var view: UIView? }
+    let spot: Spot
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        spot.view = view
+        return view
+    }
+    func updateUIView(_ view: UIView, context: Context) { spot.view = view }
 }
 
 /// A note for a whole paragraph. It lives on the service, so it is saved with a tap, and the words stay here until that worked.
