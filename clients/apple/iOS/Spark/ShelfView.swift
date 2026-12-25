@@ -72,7 +72,8 @@ struct ShelfView: View {
         // 「全部文章」 among the highlights of the week leads to the notes.
         .onChange(of: place.review) { if place.tab == .shelf, place.review == .notes { place.tab = .review } }
         .onChange(of: place.base) {
-            place.steps = GatheredSteps()
+            if place.keptSteps == nil || place.keptSteps != place.base { place.steps = GatheredSteps() }
+            place.keptSteps = nil
             if place.base != nil { place.topics = false }
             // Every part of the shelf keeps its own search words.
             (place.shelf, place.search) = (nil, connection.list(place.base ?? ShelfFilter()).query)

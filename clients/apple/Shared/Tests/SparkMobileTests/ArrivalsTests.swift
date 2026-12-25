@@ -1,0 +1,52 @@
+import Foundation
+import Testing
+@testable import SparkMobile
+
+/// What 「新到」 and the card of 「今天」 are made of. All material here is made up.
+@Suite struct ArrivalsTests {
+    private let root = FileManager.default.temporaryDirectory.appending(path: "spark-arrivals-" + UUID().uuidString)
+
+    private func put(_ library: LocalLibrary, _ id: String, _ category: String, _ source: String, at updated: Int, body: String = "正文", archived: Bool = false) async throws {
+        var entry = LocalLibrary.Entry(id: id, title: id, rev: 1, created: updated, updated: updated)
+        (entry.category, entry.source, entry.archived) = (category, source, archived)
+        let folder = await library.folder(id)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(body.utf8).write(to: folder.appending(path: LocalLibrary.body(1)))
+        try await library.save(entry)
+    }
+
+    @Test func oneMeetingThatCameAtOnceStandsAsOne() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LocalLibrary(root)
+        try await library.load()
+        try await put(library, "news", "信息", "某来源", at: 500)
+        for (number, time) in [400, 450, 300].enumerated() { try await put(library, "talk\(number)", "会议", "示例大会", at: time) }
+        try await put(library, "one", "播客", "只来了一期的节目", at: 420)
+        try await put(library, "early", "会议", "示例大会", at: 50)
+        try await put(library, "gone", "播客", "只来了一期的节目", at: 430, archived: true)
+        try await put(library, "loose", "会议", "", at: 200)
+        try await put(library, "also", "会议", "", at: 210)
+        let all = try await library.arrivals(since: 100, limit: 20, [:], nil)
+        #expect(all.count == 6)
+        guard case .article(let first) = all[0], case .batch(let category, let name, let count, let updated) = all[1] else {
+            Issue.record("\(all)")
+            return
+        }
+        #expect(first.id == "news" && category == "会议" && name == "示例大会" && count == 3 && updated == 450)
+        // One alone, those that name no meeting, and what came before the days counted stand by themselves.
+        #expect(all.dropFirst(2).map { if case .article(let item) = $0 { item.id } else { "" } } == ["one", "also", "loose", "early"])
+        #expect(try await library.arrivals(since: 100, limit: 2, [:], nil).count == 2)
+    }
+
+    @Test func theEditionIsTodaysAndKeepsItsNumbers() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LocalLibrary(root)
+        try await library.load()
+        try await put(library, "old", "简报", "", at: 50, body: "昨天的")
+        #expect(try await library.edition(since: 100, [:], nil) == nil)
+        try await put(library, "today", "简报", "", at: 200, body: "# 简报\n\n电网排队变长[1](https://example.org/a)，储能补位[[2]](spark:doc/x)。")
+        let edition = try #require(try await library.edition(since: 100, [:], nil))
+        #expect(edition.item.id == "today" && edition.words == "电网排队变长[1]，储能补位[2]。")
+        #expect(try await library.arrivals(since: 0, limit: 5, [:], nil).isEmpty)
+    }
+}

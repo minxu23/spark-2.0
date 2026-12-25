@@ -51,6 +51,30 @@ import Testing
         #expect(session.connection == nil)
     }
 
+    @Test func threeArticlesLeftInTheMiddleAreOffered() async throws {
+        let session = session(), inbox = inbox, library = try await opened(session)
+        for title in ["甲", "乙", "丙", "丁", "戊"] {
+            let id = try #require(inbox.store(title: title, text: "一\n\n二\n\n三"))
+            #expect(await session.collect(id, from: inbox))
+        }
+        await library.shelf.reload()
+        for title in ["甲", "乙", "丙", "丁"] {
+            let page = library.page(try #require(library.shelf.items.first { $0.title == title }))
+            await page.open()
+            page.place = 1
+            // Each was left a moment after the one before.
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await library.refreshResumed()
+        #expect(library.begun.map(\.item.title) == ["丁", "丙", "乙"] && library.resumed == library.begun.first)
+        // None of them is recommended as well.
+        await library.pick(others: true)
+        #expect(library.picks?.contains { ["丁", "丙", "乙"].contains($0.item.title) } == false)
+        library.page(try #require(library.begun.first).item).set(.read, true)
+        await library.refreshResumed()
+        #expect(library.begun.map(\.item.title) == ["丙", "乙", "甲"])
+    }
+
     @Test func theNotesOfEveryArticleAreGathered() async throws {
         let session = session(), inbox = inbox, library = try await opened(session)
         for (title, text) in [("甲", "第一段文字\n\n第二段文字"), ("乙", "另一篇的文字"), ("丙", "什么也没有记")] {

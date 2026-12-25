@@ -114,6 +114,8 @@ private struct SceneView: View {
     var review: ReviewChoice?
     /// The topics are open on the shelf.
     var topics = false
+    /// The part of the shelf that keeps the meeting or programme chosen for it.
+    var keptSteps: ShelfFilter?
     var search = ""
     var searching = false
     /// The search of a phone, which lies over everything.
@@ -123,6 +125,15 @@ private struct SceneView: View {
     /// All articles of one source, on the shelf.
     func open(source: String) { open(ShelfFilter(source: source)) }
     func open(_ part: ShelfFilter) { (tab, shelf, visit, base, finding) = (.shelf, nil, nil, part, nil); topics = false }
+
+    /// One meeting or one programme, on the shelf.
+    func openGathering(_ category: String, _ name: String) {
+        let part = ShelfFilter(category: category)
+        open(part)
+        steps = GatheredSteps()
+        if category == "会议" { steps.meeting = name } else { steps.show = name }
+        keptSteps = part
+    }
 
     /// Room for three columns: the overview, the list and an article, or the list, an article and its notes.
     var wide = false
