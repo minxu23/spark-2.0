@@ -24,6 +24,8 @@ private actor ArticleService {
     var losing = Set<String>()
     /// After such a loss nothing answers any more.
     var breaksOff = false
+    /// Nothing answers any more once this one was done.
+    var endsAfter: String?
     /// Another member of the workspace has these.
     var taken = Set<String>()
     /// Texts do not get through, and everything small does.
@@ -44,6 +46,7 @@ private actor ArticleService {
         operations.append(operation)
         func reply(_ status: Int, _ value: [String: Any]) throws -> (Data, HTTPURLResponse) {
             if losing.remove(operation) != nil { away = breaksOff; throw ReadingProblem.lost }
+            if endsAfter == operation { (endsAfter, away) = (nil, true) }
             return (try JSONSerialization.data(withJSONObject: value), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
         func conflict() throws -> (Data, HTTPURLResponse) { try reply(409, ["error": "revision_conflict"]) }
@@ -974,5 +977,49 @@ private actor ArticleService {
         await round.value
         #expect(try await library.entry("a")?.archived == true)
         #expect(try await library.all().contains { !$0.archived && $0.title == "甲（手机上的改动）" })
+    }
+
+    // MARK: Words that must not get lost
+
+    /// Changed on the service, put into the trash there, and taken out again here while the network ends.
+    @Test func aTextTakenOutOfTheTrashIsComparedBeforeItIsOverwritten() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "旧") }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        await service.set { $0.articles["a"]?.body = "电脑改的"; $0.articles["a"]?.archived = true; $0.articles["a"]?.rev = 3 }
+        await sync.run(whole: true)
+        #expect(try await library.entry("a")?.archived == true)
+        try await library.setArchived("a", false)
+        await service.set { $0.endsAfter = "restore" }
+        await sync.run(whole: false)
+        #expect(await service.articles["a"]?.archived == false)
+        await service.set { $0.away = false }
+        try await edit(session, "a", "手机改的")
+        await sync.run(whole: false)
+        await sync.run(whole: true)
+        let texts = await service.articles.values.map(\.body)
+        #expect(texts.contains("电脑改的") && texts.contains("手机改的"), "\(texts)")
+        #expect(try await library.whole("a")?.body == service.articles["a"]?.body)
+    }
+
+    /// Changed here, and put into the trash on the service before that arrived.
+    @Test func aTextThatFollowedIntoTheTrashIsTheSameOnBothSidesAfterwards() async throws {
+        for isTakenOutHere in [true, false] {
+            let id = isTakenOutHere ? "a" : "b"
+            await service.set { $0.articles[id] = .init(title: "甲", body: "旧") }
+            let (session, sync) = try await connected(isTakenOutHere ? "One" : "Two"), library = try #require(session.library)
+            await start(sync)
+            try await edit(session, id, "手机改的")
+            await service.set { $0.articles[id]?.archived = true; $0.articles[id]?.rev = 2 }
+            await sync.run(whole: true)
+            #expect(try await library.entry(id)?.archived == true)
+            if isTakenOutHere { try await library.setArchived(id, false) } else { await service.set { $0.articles[id]?.archived = false; $0.articles[id]?.rev = 3 } }
+            await sync.run(whole: true)
+            let texts = await service.articles.values.map(\.body)
+            #expect(texts.contains("手机改的"), "\(texts)")
+            #expect(try await library.entry(id)?.archived == false)
+            #expect(try await library.whole(id)?.body == service.articles[id]?.body)
+            await session.disconnect()
+        }
     }
 }
