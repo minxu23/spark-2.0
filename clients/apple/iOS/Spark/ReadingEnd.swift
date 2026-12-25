@@ -11,6 +11,7 @@ struct ReadingEnd: View {
     let ask: (() -> Void)?
     @State private var writing = false
     @Environment(\.dynamicTypeSize) private var size
+    @ScaledMetric(relativeTo: .subheadline) private var quoteSize: CGFloat = 14.5
 
     /// More of them would push away what follows.
     private static let shown = 6
@@ -41,7 +42,7 @@ struct ReadingEnd: View {
                     ForEach(all.prefix(Self.shown)) { one in
                         Button { if let spot = page.spots[one.id] { page.go(to: one.last.section, block: spot.path[0]) } else { openNotes() } } label: {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(simplified: one.quote ?? "找不到这处原文").lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(4)
+                                Text(simplified: one.quote ?? "找不到这处原文").font(one.quote == nil ? nil : .passage(quoteSize)).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(4)
                                 if !one.note.isEmpty { Text(simplified: one.note).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(3) }
                             }
                             .multilineTextAlignment(.leading).padding(.vertical, 10)

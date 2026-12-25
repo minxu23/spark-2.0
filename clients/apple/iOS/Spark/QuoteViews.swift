@@ -39,7 +39,7 @@ struct QuoteRecord: View {
                 VStack(alignment: .leading, spacing: size * 0.4) {
                     ForEach(blocks.indices, id: \.self) { line(blocks[$0], marked) }
                 }
-                .font(.system(size: size)).lineSpacing(size * 0.35).foregroundStyle(Color.tone(.ink))
+                .font(.passage(size)).lineSpacing(size * 0.35).foregroundStyle(Color.tone(.ink))
                 if !note.isEmpty { CommentBox(text: note, size: size - 1.5) }
             }
         }
@@ -79,6 +79,11 @@ struct CommentBox: View {
         .padding(.horizontal, 12).padding(.vertical, 9)
         .background(Color.tone(.ink).opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
     }
+}
+
+extension Font {
+    /// The face of the article's text, for words quoted from it. `size` is already scaled with the text size of the system.
+    static func passage(_ size: CGFloat) -> Font { Font(FontShelf.shared.font(appearance.style.body, size: size, weight: .regular)) }
 }
 
 private extension Color {

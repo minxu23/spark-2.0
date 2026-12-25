@@ -34,7 +34,7 @@ struct WelcomeView: View {
                         Text("Spark").font(.custom("Georgia-Bold",size:23))
                     }
                     Text("从你的资料，\n开始阅读。")
-                        .font(.custom("Songti SC Bold",size:min(52,size.size.width * 0.032,size.size.height * 0.05)))
+                        .font(.system(size:min(52,size.size.width * 0.032,size.size.height * 0.05),weight:.bold))
                         .lineSpacing(8).fixedSize()
                     Spacer()
                 }

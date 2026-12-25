@@ -25,6 +25,7 @@ main > #reader-notes{margin-top:44px;padding-top:18px;border-top:1px solid var(-
 .reader-note .note-comment{margin-top:6px;padding:7px 10px;border-radius:8px;background:color-mix(in srgb,var(--ink) 6%,transparent);font-size:13px;line-height:21px}
 .note-comment small{margin-inline-end:8px;color:var(--muted)}
 .reader-note > small{display:block;font-size:13px;line-height:21px;color:var(--muted);margin-top:3px}
+.reader-note .note-quote{font-family:var(--body),system-ui}
 #reader-rail .reader-note button > .note-quote{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
 #reader-notes :is(.note-edit,.note-more){color:var(--accent);font-weight:600;font-size:13px;line-height:26px}
 #reader-notes .note-more{display:block;margin-top:10px}
