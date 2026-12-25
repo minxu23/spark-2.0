@@ -83,9 +83,9 @@ struct ReaderView: View {
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { panel = false } } }
                 }
                 .presentationDetents([.medium, .large])
-                .sheet(item: Binding(get: { roomy ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id, marking: marking) }
+                .sheet(item: Binding(get: { roomy ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id, made: $0.made, marking: marking) }
             }
-            .sheet(item: Binding(get: { panel && !roomy ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id, marking: marking) }
+            .sheet(item: Binding(get: { panel && !roomy ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id, made: $0.made, marking: marking) }
             .sheet(isPresented: $styling) {
                 NavigationStack {
                     StyleView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { styling = false } } }

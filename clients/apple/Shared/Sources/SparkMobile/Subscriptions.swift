@@ -240,8 +240,8 @@ import SparkCore
 
     /// Asks the sources that were not asked for an hour, when the person wants that.
     public func checkIfDue(now: Date = .now) async {
-        // A round that is going on asks them, or was stopped on purpose.
-        guard isAutomatic, round == nil, open() else { return }
+        // Read in any case, because 「今天」 tells when they were checked. A round that is going on asks them, or was stopped on purpose.
+        guard open(), isAutomatic, round == nil else { return }
         let due = feeds.filter { feed in feed.attempted.map { abs(now.timeIntervalSince($0)) >= Self.hour } ?? true }.map(\.id)
         if !due.isEmpty { await check(Set(due)) }
     }
