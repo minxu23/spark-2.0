@@ -176,6 +176,8 @@ struct NoteEditor: View {
     let id: UUID
     let made: [UUID]
     let marking: Marking
+    /// Not where an earlier highlight is shown again, which stays as it is.
+    var removable = true
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     /// What the page made of it. Letters that an input method still puts together may be more than fit.
@@ -212,8 +214,10 @@ struct NoteEditor: View {
             .background(Color.tone(.paper))
             .smallTitle("笔记")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(marked?.note.isEmpty == false ? "取消划线和批注" : "取消划线", role: .destructive) { marking.remove(marked?.ids ?? [id], from: page); dismiss() }.foregroundStyle(Color.tone(.warm))
+                if removable {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(marked?.note.isEmpty == false ? "取消划线和批注" : "取消划线", role: .destructive) { marking.remove(marked?.ids ?? [id], from: page); dismiss() }.foregroundStyle(Color.tone(.warm))
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }

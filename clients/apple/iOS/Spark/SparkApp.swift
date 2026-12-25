@@ -147,7 +147,7 @@ private struct SceneView: View {
     var pickers = Set<ObjectIdentifier>()
     var isPicking: Bool { !pickers.isEmpty }
     /// Whether a phone shows something that needs the whole screen.
-    var isFull: Bool { isPicking || (tab == .mine ? readers > 0 : reads(on: tab)) }
+    var isFull: Bool { isPicking || (tab == .mine ? readers > 0 : tab == .review ? review?.isReading == true || readers > 0 : reads(on: tab)) }
 
     private func reads(on tab: Tab) -> Bool {
         switch tab {
