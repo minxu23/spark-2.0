@@ -13,7 +13,7 @@ main{width:min(calc(100% - 70px),var(--width));margin:0 auto;padding:48px 0 22vh
 main:has(.translated-zh){padding-bottom:max(22vh,calc(100vh - 1lh))}
 header,nav,.meta,.message,.attachment,.part,.footnotes{font:13px/1.65 system-ui;color:var(--muted)}
 header{padding-bottom:27px;margin-bottom:30px;border-bottom:1px solid var(--rule)}
-article :is(strong,b){font-family:var(--bold,var(--body)),system-ui;font-weight:600}
+article :is(strong,b){font-family:var(--bold,var(--body)),system-ui;font-weight:600;line-height:1}
 article :is(h1,h2,h3,h4,h5,h6) :is(strong,b){font-family:inherit}
 .meta{margin:14px 0}.source{color:var(--accent);font-weight:600;letter-spacing:.07em}
 header>p.meta{white-space:pre-line}.tags{line-height:1.85}.part{margin:46px 0 16px;font-weight:600;color:var(--accent)}

@@ -9,13 +9,24 @@ struct QuoteWords: View {
     /// A quote is set in the face of the article it comes from.
     private var face: String { prefs?.layout.body ?? ReaderPreferences.Layout().body }
 
-    private func words(_ text: String) -> AttributedString {
-        var value = QuoteMarkup.inline(text)
-        guard ReaderPreferences.hasNoBold(face, imported: prefs?.trialFonts[face] != nil) else { return value }
+    private var noBold: Bool { ReaderPreferences.hasNoBold(face, imported: prefs?.trialFonts[face] != nil) }
+
+    private func words(_ block: QuoteMarkup.Block) -> AttributedString {
+        var value = QuoteMarkup.inline(block.text)
+        guard noBold else { return value }
+        // The text around it goes without the language of the app, and 苹方 would centre 「，」 and 「。」.
+        if block.kind == .heading {
+            value.font = .system(size: size, weight: .semibold)
+            value.languageIdentifier = "zh-Hans"
+        }
         for run in value.runs where run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
             value[run.range].inlinePresentationIntent = nil
             value[run.range].font = .system(size: size, weight: .semibold)
+            value[run.range].languageIdentifier = "zh-Hans"
         }
+        // SwiftUI spaces the signs of a whole line by the language of its first character. A quote that opens
+        // with bold words gets an invisible one in front that has none.
+        if block.kind != .heading, value.runs.first?.languageIdentifier != nil { value = AttributedString("\u{2060}") + value }
         return value
     }
 
@@ -26,15 +37,27 @@ struct QuoteWords: View {
                 if case .item(let marker) = block.kind {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(marker).frame(minWidth: 12, alignment: .trailing)
-                        Text(words(block.text))
+                        Text(words(block))
                     }
                 } else {
-                    Text(words(block.text)).fontWeight(block.kind == .heading ? .semibold : .regular)
+                    Text(words(block)).fontWeight(block.kind == .heading ? .semibold : nil)
                 }
             }
         }
         .font(face == "system" ? .system(size: size) : .custom(face, fixedSize: size))
+        .evenLines(noBold ? NSFont(name: face, size: size) : nil)
         .chineseSigns(face).lineSpacing(size * 0.4)
+    }
+}
+
+private extension View {
+    /// 苹方 is taller than the face around it, and a line with bold words would stand further from the next.
+    @ViewBuilder func evenLines(_ font: NSFont?) -> some View {
+        if #available(macOS 26, *), let font {
+            lineHeight(.exact(points: NSLayoutManager().defaultLineHeight(for: font)))
+        } else {
+            self
+        }
     }
 }
 
