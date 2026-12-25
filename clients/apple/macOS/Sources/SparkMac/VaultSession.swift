@@ -44,16 +44,22 @@ final class VaultSession {
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private let now: () -> ContinuousClock.Instant
     @ObservationIgnored private let weakest: Int
+    /// Where the folder chosen for a library without a vault of its own is remembered. Only its path, nothing of the vault.
+    @ObservationIgnored private let memory: (defaults: UserDefaults, key: String)?
 
-    init(near folder: URL?, weakest: Int = 100_000, now: @escaping () -> ContinuousClock.Instant = { .now }) {
+    init(near folder: URL?, weakest: Int = 100_000, memory: (defaults: UserDefaults, key: String)? = nil,
+         now: @escaping () -> ContinuousClock.Instant = { .now }) {
         self.now = now
         self.weakest = weakest
-        box = folder.flatMap(VaultBox.init)
+        self.memory = memory
+        look(near: folder)
     }
 
     /// The vault may come later than the library, from iCloud or because 1.0 has just made it.
     func look(near folder: URL?) {
-        if box == nil { box = folder.flatMap(VaultBox.init) }
+        guard box == nil else { return }
+        box = folder.flatMap(VaultBox.init) ??
+            memory.flatMap { $0.defaults.string(forKey: $0.key) }.flatMap { VaultBox(near: URL(fileURLWithPath: $0, isDirectory: true)) }
     }
 
     func choose(_ folder: URL) {
@@ -64,6 +70,7 @@ final class VaultSession {
         }
         message = ""
         box = found
+        if let memory { memory.defaults.set(found.folder.path, forKey: memory.key) }
     }
 
     func unlock(_ password: String) async {

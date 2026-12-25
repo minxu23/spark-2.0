@@ -151,6 +151,20 @@ struct VaultTests {
         #expect(workspace.route.space == .library && workspace.route.project == VaultPanel.route)
     }
 
+    @Test func theFolderChosenForALibraryIsRemembered() throws {
+        let root = try WorkflowTests().root(), other = try WorkflowTests().root()
+        let folder = try VaultFixture.make(root)
+        let defaults = try #require(UserDefaults(suiteName: testSuite("vault-chosen")))
+        let session = VaultSession(near: other, memory: (defaults, "a"))
+        #expect(session.box == nil)
+        session.choose(other)
+        #expect(session.box == nil && defaults.string(forKey: "a") == nil)
+        session.choose(root)
+        #expect(session.box != nil)
+        #expect(VaultSession(near: other, memory: (defaults, "a")).box?.folder.lastPathComponent == folder.lastPathComponent)
+        #expect(VaultSession(near: other, memory: (defaults, "b")).box == nil)
+    }
+
     @Test func aHiddenPasswordIsDescribedWithoutShowingIt() {
         #expect(VaultSession.describe("sample-Pass 1") == "已输入 13 个字符")
         #expect(VaultSession.describe("pass ").hasSuffix("开头或结尾有空格"))
