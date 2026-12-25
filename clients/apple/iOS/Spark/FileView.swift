@@ -6,6 +6,8 @@ import SwiftUI
 struct FilesView: View {
     let page: ReaderPage
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.isPhone) private var isPhone
+    @State private var shown: Marking.File?
 
     var body: some View {
         NavigationStack {
@@ -16,17 +18,18 @@ struct FilesView: View {
                 case .ready where page.files.isEmpty: Note(text: "这篇没有附件。").plainRow()
                 case .ready:
                     ForEach(page.files.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }, id: \.self) { name in
-                        NavigationLink {
-                            FileContent(page: page, name: name)
+                        let line = LabeledContent {
+                            Text(Int64(page.files[name]?.count ?? 0), format: .byteCount(style: .file)).font(.meta)
                         } label: {
-                            LabeledContent {
-                                Text(Int64(page.files[name]?.count ?? 0), format: .byteCount(style: .file)).font(.meta)
-                            } label: {
-                                Text(verbatim: name)
-                            }
-                            .frame(minHeight: 44)
+                            Text(verbatim: name)
                         }
-                        .plainRow()
+                        .frame(minHeight: 44)
+                        // This list is a small window in the middle of a large screen, too small for a page of a paper.
+                        if isPhone {
+                            NavigationLink { FileContent(page: page, name: name) } label: { line }.plainRow()
+                        } else {
+                            Button { shown = .init(name: name) } label: { line.contentShape(Rectangle()) }.buttonStyle(.plain).plainRow()
+                        }
                     }
                 }
             }
@@ -35,6 +38,7 @@ struct FilesView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
         .task(id: page.document?.rev) { await page.loadFiles() }
+        .fullScreenCover(item: $shown) { FileCover(page: page, name: $0.name) }
     }
 }
 
