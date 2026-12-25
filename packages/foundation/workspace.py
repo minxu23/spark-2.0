@@ -504,16 +504,18 @@ class Workspace:
             require(eligible and (op == "capabilities" or
                     (state == "pending" and op == "account_delete_cancel")), 403, "account_" + state)
         from . import public_marks, public_sources, publications
-        can_publish = state == "active" and self.mode == "cloud" and role in ("owner", "member") and not paired
+        # A paired phone reads, follows and publishes for its member. It never holds the rights of an owner here.
+        can_publish = state == "active" and self.mode == "cloud" and role in ("owner", "member")
+        public_user = dict(user, role="member") if paired else user
         if op in publications.OPERATIONS:
             require(can_publish, 403, "access_denied")
-            return publications.call(c, op, user, data, now)
+            return publications.call(c, op, public_user, data, now)
         if op in public_sources.OPERATIONS:
             require(can_publish, 403, "access_denied")
-            return public_sources.call(c, op, user, data, now)
+            return public_sources.call(c, op, public_user, data, now)
         if op in public_marks.OPERATIONS:
             require(can_publish, 403, "access_denied")
-            return public_marks.call(c, op, user, data, now)
+            return public_marks.call(c, op, public_user, data, now)
         if op in account.OPERATIONS:
             require(eligible, 403, "access_denied")
             return account.call(self, c, op, user, data, now, state)
@@ -536,7 +538,11 @@ class Workspace:
             require(self.mode in ("team", "cloud"), 403, "local_only")
             require(role != "guest", 403, "read_only")
             workspace_id = c.execute("SELECT id FROM identity").fetchone()[0]
-            return continuity.call(c, op, user, data, now, workspace_id, device_label=device_label)
+            result = continuity.call(c, op, user, data, now, workspace_id, device_label=device_label)
+            # Exact marks count like marks on whole paragraphs.
+            if op == "personal_patch" and self.mode == "cloud":
+                public_marks.sync(c, user, data["target"], now)
+            return result
         if paired:
             require(op in ("capabilities", "read", "search", "versions", "pull", "put", "archive", "restore",
                            "preview", "submit", "jobs", "status", "cancel", "retry", "recollect", "pause", "resume", "job_batch"), 403, "primary_only")
@@ -582,7 +588,7 @@ class Workspace:
             return dict(version=1, publicationHistory=can_publish, publicSources=can_publish,
                         publicMarks=can_publish, publicationPictures=can_publish,
                         publicationLayout=can_publish, attachmentBytes=assets.MAX_BYTES,
-                        publicManage=can_publish and role == "owner", memberStorage=can_publish, accountSelfService=eligible, **info,
+                        publicManage=can_publish and role == "owner" and not paired, memberStorage=can_publish and not paired, accountSelfService=eligible, **info,
                         continuity=continuity.capabilities(available, self.mode, role),
                         library=library.capabilities(available, self.mode, role),
                         reports=reports.capabilities(available, self.mode, role), readingEarlier=available,

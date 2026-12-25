@@ -468,7 +468,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     /** The text of the original page as it stands on the web now. */
     suspend fun glance(page: PageReader.Page): State = withContext(connection.session.background) {
         val blocks = mapOf(ReadingSection.BODY to ArticleBlock.parse(page.text, page.title))
-        State(blocks = blocks, rows = blocks.mapValues { rows(it.value) }, facts = page.facts, isGlance = true)
+        State(blocks = blocks, rows = blocks.mapValues { rows(it.value) }, outlines = blocks.mapValues { headings(it.value) }, facts = page.facts, files = page.files.associate { it.name to it.data }, pictures = Pictures.READY, isGlance = true)
     }
 
     internal fun located(highlights: List<Highlight>, blocks: Map<ReadingSection, List<ArticleBlock>>) =

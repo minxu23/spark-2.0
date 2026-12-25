@@ -41,6 +41,8 @@ class Connection internal constructor(
     internal val writer = WritingClient(client.route, token, client.transport, session.background)
     /** Brings the notes and choices of a service here and back. */
     val sync = ReadingSync(this)
+    /** The public directory and the square, on a Cloud that opens them to phones. */
+    val square: Square? = if (isLocal || !info.publicSources) null else Square(this)
     /** The items as the service listed them last. */
     private val known = mutableMapOf<ShelfItem.Key, ShelfItem>()
     internal val pages = mutableMapOf<ShelfItem.Key, ReaderPage>()
