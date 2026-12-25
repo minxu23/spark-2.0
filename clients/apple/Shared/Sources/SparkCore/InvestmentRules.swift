@@ -359,6 +359,41 @@ extension InvestmentProject {
         return host.lowercased() + path + (query.isEmpty ? "" : "?" + query.joined(separator: "&"))
     }
 
+    // MARK: Looking back
+
+    /// The last resolution of a project that ended in a no or not yet.
+    public struct Passed: Equatable, Sendable {
+        public let decision: InvestmentRecord
+        /// The last look back.
+        public let outcome: InvestmentRecord?
+        /// The day of the next look back, empty when none is set.
+        public let next: String
+    }
+
+    /// Decisions that were looked back on. An outcome can set another day, which ends when the next one is written.
+    /// Correcting a decision isn't looking back on it.
+    private var settled: Set<String> {
+        var found: Set<String> = [], latest: [String: String] = [:]
+        for item in current("decision") where item.text("kind") == "outcome" {
+            let about = item.text("about")
+            found.insert(about)
+            if let earlier = latest.updateValue(item.id, forKey: about) { found.insert(earlier) }
+        }
+        return found
+    }
+
+    public var passed: Passed? {
+        let decisions = current("decision")
+        // Older resolutions may be entered after newer ones.
+        func order(_ item: InvestmentRecord) -> (String, Int) {
+            let date = item.text("date")
+            return (date.isEmpty ? InvestmentClock.day(item.at, in: info.zone) : date, item.seq)
+        }
+        guard let last = decisions.filter({ $0.text("kind") == "resolution" }).max(by: { order($0) < order($1) }), ["rejected", "deferred"].contains(last.text("conclusion")) else { return nil }
+        let outcome = decisions.last { $0.text("kind") == "outcome" && $0.text("about") == last.id }
+        return Passed(decision: last, outcome: outcome, next: (outcome ?? last).text("nextReview"))
+    }
+
     // MARK: Due items
 
     public struct Due: Equatable, Identifiable, Sendable {
@@ -385,8 +420,8 @@ extension InvestmentProject {
             if item.data?["reviewers"]?.array.contains(where: { $0.text("member") == viewer }) == true,
                !submitted(item.id).contains(where: { $0.author == viewer }) { result.append(Due(record: item, date: item.text("due"))) }
         }
-        let reviewed = Set(current("decision").map { $0.text("about") })
-        for item in current("decision") where !reviewed.contains(item.id) { add(item, "nextReview") }
+        let settled = settled
+        for item in current("decision") where !settled.contains(item.id) { add(item, "nextReview") }
         return result.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
     }
 

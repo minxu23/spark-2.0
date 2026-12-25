@@ -138,7 +138,7 @@ struct ReadingColumn: View {
             NavigationStack { ReaderView(page: page) }
                 .id(selection)
         } else {
-            ContentUnavailableView("选一篇开始读", systemImage: Place.Tab.shelf.symbol)
+            ContentUnavailableView("选一篇开始读", systemImage: Place.Tab.shelf.symbol).foregroundStyle(Color.tone(.muted))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.tone(.paper))
                 .paperBehindTabs()
@@ -197,6 +197,8 @@ struct ShelfListing: View {
                 .toolbar {
                     if let pages = connection.siblings(of: list.base) {
                         ToolbarItem(placement: .principal) { Siblings(pages: pages.map { ($0.title, $0) }, current: list.base) { place.base = $0 } }
+                    } else {
+                        SmallTitle(title: title)
                     }
                     ToolbarItem(placement: .topBarTrailing) { Button("搜索\(title)", image: .search) { place.search(list.base, isPhone: true) }.tint(Color.tone(.ink)) }
                 }
@@ -211,7 +213,10 @@ struct ShelfListing: View {
                             placement: .navigationBarDrawer(displayMode: .always), prompt: list.base == ShelfFilter() ? "搜索标题、正文和笔记" : "在「\(title)」里搜索")
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { Menu("更多", systemImage: "ellipsis.circle") { arranging } } }
+                .toolbar {
+                    if marks { SmallTitle(title: title) }
+                    ToolbarItem(placement: .topBarTrailing) { Menu("更多", systemImage: "ellipsis.circle") { arranging } }
+                }
                 .subPage()
         }
     }
@@ -656,7 +661,7 @@ struct RowBackground: View {
         Color.tone(.paper)
             .overlay {
                 if selected {
-                    RoundedRectangle(cornerRadius: 4).fill(Color.tone(.soft))
+                    RoundedRectangle(cornerRadius: 4).fill(Color.chosen)
                         .overlay(alignment: .leading) { Color.tone(.signal).frame(width: 3).padding(.vertical, 12) }
                         .padding(.horizontal, 9)
                 }

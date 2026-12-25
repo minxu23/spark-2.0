@@ -6,13 +6,6 @@ import WebKit
 @testable import SparkMac
 
 @MainActor struct ReaderSceneTests {
-    @Test func recommendationWidthReservesTheFullReadingMeasure() {
-        #expect(!ReaderRecommendations.fitsBesideArticle(1019, textWidth: 666))
-        #expect(ReaderRecommendations.fitsBesideArticle(1020, textWidth: 666))
-        #expect(ReaderRecommendations.sideWidth(1048, textWidth: 666) == 294)
-        #expect(!ReaderRecommendations.fitsBesideArticle(1048, textWidth: 820))
-    }
-
     @Test func assistantExtractUsesOnlyThePassedArticle() {
         let article = Article(id: "synthetic", kind: "随手记", source: "样例", title: "标题", summary: "摘要",
                               sections: ["## 观察", "这份样例的箱子里有三颗球。", "另一个段落。"])

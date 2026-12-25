@@ -150,7 +150,7 @@ struct WordsOfEpisode: View {
                     } else if isMissing { Note(text: "文字记录没有读出来。").plainRow() } else { ProgressView().frame(maxWidth: .infinity).plainRow() }
                 }
                 .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
-                .navigationTitle("文字记录").navigationBarTitleDisplayMode(.inline)
+                .smallTitle("文字记录")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
                 .task {
                     words = await episodes.words(of: id)
@@ -206,7 +206,7 @@ struct JobsView: View {
         }
         .pageList()
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
-        .navigationTitle("整理任务").navigationBarTitleDisplayMode(.inline)
+        .smallTitle("整理任务")
         .toolbar {
             if episodes.jobs.contains(where: { !$0.isOpen }) { ToolbarItem(placement: .topBarTrailing) { Button("清除已结束的", action: episodes.clearDone) } }
         }

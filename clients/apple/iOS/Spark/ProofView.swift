@@ -23,7 +23,7 @@ struct ProofView: View {
                 if let view { Web(view: view).ignoresSafeArea(edges: .bottom) } else { Spacer() }
             }
             .background(Color.tone(.paper))
-            .navigationTitle("打开网页").navigationBarTitleDisplayMode(.inline)
+            .smallTitle("打开网页")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {

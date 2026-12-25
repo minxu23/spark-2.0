@@ -194,6 +194,9 @@ final class Workspace {
     var recentlyRead: [String] = []
     var episodeLanguageID: String?
     var episodeInfoRequest: UUID?
+    /// Asks the open article for its right column. A narrow window shows the contents over the text instead.
+    struct ColumnRequest: Equatable { let id = UUID(); var open = false }
+    var columnRequest: ColumnRequest?
     var bilingualArticleID: String?
     private var languageDefaults: UserDefaults?
     var readingLanguage = "zh" {
@@ -491,6 +494,15 @@ final class Workspace {
             route = previous
             location = previous.paragraph
         }
+    }
+
+    /// The right column of the reading page, with the contents and the notes.
+    func showColumn(_ open: Bool, _ prefs: ReaderPreferences) {
+        if open {
+            focus = false
+            route.inspector = nil
+        }
+        prefs.layout.column = open
     }
 
     func toggleInspector(_ inspector: Inspector) {

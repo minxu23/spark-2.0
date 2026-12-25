@@ -15,8 +15,6 @@ public enum Palette: String, Codable, Sendable, CaseIterable, Identifiable {
         case .forest: "雨过山林"
         }
     }
-
-    public var isGreen: Bool { self == .pine || self == .forest }
 }
 
 /// How articles look on this device. The ranges and defaults are those of the Mac and the Web, which starts with the system type.

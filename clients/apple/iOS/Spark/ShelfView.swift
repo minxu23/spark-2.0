@@ -208,6 +208,7 @@ private struct OpenedListing: View {
         .refreshable { await connection.loadOpened() }
         .navigationTitle("最近打开")
         .navigationBarTitleDisplayMode(marks || isPhone ? .inline : .automatic)
+        .toolbar { if marks || isPhone { SmallTitle(title: "最近打开") } }
         .subPage()
     }
 }

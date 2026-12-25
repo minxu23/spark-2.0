@@ -38,7 +38,7 @@ struct EditorView: View {
                 }
             }
             .background(Color.tone(.paper))
-            .navigationTitle("编辑").navigationBarTitleDisplayMode(.inline)
+            .smallTitle("编辑")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { if editor.isChanged { discarding = true } else { dismiss() } }.disabled(editor.saving) }
                 ToolbarItem(placement: .confirmationAction) {
@@ -82,7 +82,7 @@ struct EditorView: View {
                     .foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading).padding(21)
                 }
                 .background(Color.tone(.paper))
-                .navigationTitle(editor.isLocal ? "更新后的版本" : "服务上的版本").navigationBarTitleDisplayMode(.inline)
+                .smallTitle(editor.isLocal ? "更新后的版本" : "服务上的版本")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { comparing = false } } }
             }
         }
@@ -230,7 +230,7 @@ struct TrashView: View {
             } message: { Text("「\($0.title)」和它的划线、笔记会从这台设备上删掉，不能恢复。") }
             .overlay { if connection.trash.loading, connection.trash.value == nil { ProgressView("正在读取…") } }
             .refreshable { await connection.loadTrash() }
-            .navigationTitle("废纸篓").navigationBarTitleDisplayMode(.inline)
+            .smallTitle("废纸篓")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
         .task(id: showsOther) {

@@ -262,17 +262,19 @@ struct ArticleShareTests {
         #expect(!Workspace().canShare(Article.samples[1]))
     }
 
-    @Test func openArticleShowsTheShareButton() async throws {
+    @Test func openArticleShowsTheMenuWithSharing() async throws {
         let workspace = try await workspace()
         let article = try #require(workspace.articles.first { $0.title == "想分享的文章" })
         workspace.open(article)
         for width in [1260.0, 1024.0, 800.0] {
             let page = PublicSceneWindow(WorkspaceView(workspace: workspace), size: CGSize(width: width, height: 760))
             defer { page.close() }
-            try await page.wait("分享按钮") { page.anchor("reader.share") != nil }
-            let button = try #require(page.anchor("reader.share"))
-            let frame = button.convert(button.bounds, to: nil)
-            #expect(frame.minX >= 0 && frame.maxX <= width && frame.width > 20)
+            try await page.wait("更多和右栏按钮") { page.anchor("reader.more") != nil && page.anchor("reader.column") != nil }
+            for name in ["reader.more", "reader.column"] {
+                let button = try #require(page.anchor(name))
+                let frame = button.convert(button.bounds, to: nil)
+                #expect(frame.minX >= 0 && frame.maxX <= width && frame.width > 20)
+            }
             try await Task.sleep(for: .seconds(1))
             try await snapshot(page, "文章页-\(Int(width))")
         }

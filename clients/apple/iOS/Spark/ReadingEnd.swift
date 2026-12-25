@@ -84,7 +84,7 @@ private struct ReflectionEditor: View {
             .foregroundStyle(Color.tone(.ink))
             .padding(21)
             .background(Color.tone(.paper))
-            .navigationTitle("读后感").navigationBarTitleDisplayMode(.inline)
+            .smallTitle("读后感")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])

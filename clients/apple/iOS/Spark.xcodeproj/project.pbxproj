@@ -18,6 +18,7 @@
 		5A20A0000000000000000034 /* ShareExtension */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ShareExtension; sourceTree = "<group>"; };
 		5A20A0000000000000000003 /* Spark.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Spark.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5A20A0000000000000000004 /* Spark */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Spark; sourceTree = "<group>"; };
+		5A20A0000000000000000050 /* Look */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Look; sourceTree = "<group>"; };
 		5A20A0000000000000000005 /* Config */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Config; sourceTree = "<group>"; };
 		5A20A0000000000000000006 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
@@ -32,6 +33,7 @@
 			children = (
 				5A20A0000000000000000005 /* Config */,
 				5A20A0000000000000000004 /* Spark */,
+				5A20A0000000000000000050 /* Look */,
 				5A20A0000000000000000034 /* ShareExtension */,
 				5A20A0000000000000000026 /* Shared with the Mac */,
 				5A20A0000000000000000008 /* Products */,
@@ -73,6 +75,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				5A20A0000000000000000004 /* Spark */,
+				5A20A0000000000000000050 /* Look */,
 			);
 			name = Spark;
 			packageProductDependencies = (
@@ -96,6 +99,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				5A20A0000000000000000034 /* ShareExtension */,
+				5A20A0000000000000000050 /* Look */,
 			);
 			name = SparkShare;
 			packageProductDependencies = (

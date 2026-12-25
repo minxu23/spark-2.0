@@ -53,6 +53,7 @@ struct ReviewView: View {
                 }
             case nil:
                 ContentUnavailableView(connection.isLocal ? "选一篇复盘，或开始讨论" : "选一次讨论或一篇报告", systemImage: Place.Tab.review.symbol)
+                    .foregroundStyle(Color.tone(.muted))
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.tone(.paper))
                     .besideFold()
             }

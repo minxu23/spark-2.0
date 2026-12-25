@@ -92,7 +92,7 @@ class TeamProjects(Base, unittest.TestCase):
         guest, _ = self.join("guest")
         device = Session(self.space, self.space.call("redeem", self.lead("pair")["pairing"], {"label": "平板"})["token"])
         for session, reason in ((guest, "access_denied"), (device, "primary_only")):
-            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, outlook=False, analysis=False, review=False, excerpts=False, categories=False, competition=False, participants=False, tracking=False))
+            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, outlook=False, renewal=False, analysis=False, review=False, excerpts=False, categories=False, competition=False, participants=False, tracking=False))
             self.reject(reason, session, "list")
         self.assertTrue(self.peer("capabilities")["investment"]["participants"])
         for session in (self.owner, self.peer):
@@ -1034,6 +1034,32 @@ class Reviews(Base, unittest.TestCase):
         found = self.lead("investment_lessons")["items"][0]["found"]
         self.assertEqual([(entry["record"]["id"], [item["reason"] for item in entry["corrections"]]) for entry in found], [("d2", ["其实是判断有误"])])
         self.assertEqual(self.peer("investment_lessons")["items"], [])
+
+    def test_a_project_that_was_turned_down_is_looked_back_on(self):
+        project = self.create()
+        self.team(project, (self.peer_id, "read", []))
+        self.write(self.lead, project, ("memo", "w1", 0, dict(title="第一版", request="批准投入")))
+        self.write(self.lead, project, ("decision", "d1", 0, dict(kind="resolution", conclusion="rejected", reason="客户太少", memo="w1",
+                                                                   owner=self.peer_id, nextReview="2020-01-01")))
+        self.write(self.lead, project, ("decision", "d2", 0, dict(kind="correction", about="d1", reason="客户只有一家")))
+        seq = self.lead("investment_get", id=project)["project"]["seq"]
+        self.lead("investment_project_save", id=project, rev=seq, request=self.request(), state="archived")
+        # Nothing else reminds of an archived project. Whoever takes part sees the same.
+        for session in (self.lead, self.peer):
+            item = session("investment_lessons")["items"][0]
+            self.assertEqual((item["found"], item["state"]), ([], "archived"))
+            passed = item["passed"]
+            self.assertEqual((passed["record"]["id"], passed["memo"], passed["outcome"], passed["next"], passed["due"]), ("d1", "第一版", None, "2020-01-01", True))
+            self.assertEqual([entry["reason"] for entry in passed["corrections"]], ["客户只有一家"])
+            self.assertNotIn("snapshot", json.dumps(passed))
+        seq = self.lead("investment_get", id=project)["project"]["seq"]
+        self.lead("investment_project_save", id=project, rev=seq, request=self.request(), state="active")
+        self.write(self.lead, project, ("decision", "d3", 0, dict(kind="outcome", about="d1", reason="仍然只有一家", stands="yes", process="sound")))
+        item = self.lead("investment_lessons")["items"][0]
+        self.assertEqual((item["passed"]["outcome"]["data"]["stands"], item["passed"]["next"], item["passed"]["due"], len(item["found"])), ("yes", "", False, 1))
+        self.assertEqual(self.lead("investment_get", id=project)["due"], [])
+        self.write(self.lead, project, ("decision", "d4", 0, dict(kind="resolution", conclusion="approved", reason="来了三家", renews="d1", afresh="会投入")))
+        self.assertNotIn("passed", self.lead("investment_lessons")["items"][0])
 
     def test_databases_of_19a_gain_the_column(self):
         with self.space.transaction() as c:

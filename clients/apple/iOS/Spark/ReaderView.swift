@@ -81,7 +81,7 @@ struct ReaderView: View {
                     NotesPanel(page: page) { panel = false }.environment(marking)
                         .modifier(UndoBar(page: page, marking: marking))
                         // Beside the text it would name the article's own bar.
-                        .navigationTitle("笔记").navigationBarTitleDisplayMode(.inline)
+                        .smallTitle("笔记")
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { panel = false } } }
                 }
                 .presentationDetents([.medium, .large])
@@ -376,7 +376,7 @@ struct ReaderView: View {
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             Button("重试") { Task { await page.open() } }.buttonStyle(RoomyButton()).fontWeight(.medium).disabled(page.loading)
         }
-        .font(.callout).foregroundStyle(Color.tone(.ink))
+        .font(.callout).foregroundStyle(Color.tone(.warm))
         .padding(.horizontal, 21).padding(.vertical, 6)
         .background(Color.tone(.soft))
     }
@@ -562,7 +562,7 @@ private struct OriginView: View {
                 }
             }
             .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
-            .navigationTitle("引用的原文").navigationBarTitleDisplayMode(.inline)
+            .smallTitle("引用的原文")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
@@ -613,7 +613,7 @@ private struct FootnoteView: View {
                     .foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading).padding(21)
             }
             .background(Color.tone(.paper))
-            .navigationTitle("脚注 \(label)").navigationBarTitleDisplayMode(.inline)
+            .smallTitle("脚注 \(label)")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
         .presentationDetents([.medium])
@@ -654,7 +654,7 @@ private struct OutlineView: View {
                 .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
                 .onAppear { if let here { reader.scrollTo(here, anchor: .center) } }
             }
-            .navigationTitle("目录").navigationBarTitleDisplayMode(.inline)
+            .smallTitle("目录")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
     }

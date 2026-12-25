@@ -92,8 +92,8 @@ struct ReviewSheet: View {
                 .listRowBackground(Color.tone(.soft))
             }
             .foregroundStyle(Color.tone(.ink))
-            .scrollContentBackground(.hidden).background(Color.tone(.paper))
-            .navigationTitle(wish.kind.name).navigationBarTitleDisplayMode(.inline)
+            .formPage(appearance.palette)
+            .smallTitle(wish.kind.name)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {

@@ -58,7 +58,7 @@ struct DiscussionView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(Color.tone(.paper).ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { entry }
-        .navigationTitle(topic.map { "讨论：" + $0 } ?? (isLibrary ? "讨论" : "追问")).navigationBarTitleDisplayMode(.inline).solidTop()
+        .smallTitle(topic.map { "讨论：" + $0 } ?? (isLibrary ? "讨论" : "追问")).solidTop()
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if !discussion.turns.isEmpty {
@@ -102,7 +102,7 @@ struct DiscussionView: View {
         }
         .foregroundStyle(Color.tone(.ink))
         .frame(maxWidth: 666).padding(.horizontal, 21).padding(.vertical, 10).frame(maxWidth: .infinity)
-        .background(Color.tone(.soft).ignoresSafeArea())
+        .background(Color.tone(.bar).ignoresSafeArea())
     }
 
     private func send() {

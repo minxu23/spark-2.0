@@ -43,6 +43,8 @@ struct InvestmentSheetView: View {
             case .reply(let opinion, let point): InvestmentReplyForm(store: store, project: project, opinion: opinion, point: point)
             case .writeMemo: InvestmentMemoForm(store: store, entry: entry)
             case .memo(let memo): InvestmentMemoSheet(entry: entry, memo: memo)
+            case .renew(let decision): InvestmentRenewForm(store: store, project: project, decision: decision)
+            case .renewed(let decision): InvestmentRenewedSheet(entry: entry, decision: decision)
             }
         } else { InvestmentFrame("项目不可用") { Text(project.contains("/") ? "你已不在这个项目里，或者项目已被移除。" : "项目文件已被移动或删除。") } }
     }
@@ -419,7 +421,7 @@ private struct InvestmentSnapshotSheet: View {
                 column("后来的结果") {
                     let results = later.filter { $0.text("kind") == "outcome" }
                     if results.isEmpty { Text("尚未记录").foregroundStyle(Theme.muted) }
-                    ForEach(results) { Text(InvestmentClock.day($0.at, in: project.info.zone) + "　" + $0.text("reason")) }
+                    ForEach(results) { Text(([InvestmentClock.day($0.at, in: project.info.zone) + "　" + $0.text("reason")] + $0.lookedBack()).joined(separator: "\n")) }
                 }
             }
             Theme.rule.frame(height: 1)

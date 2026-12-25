@@ -4,7 +4,7 @@ import test from 'node:test'
 import {createContext, runInContext} from 'node:vm'
 
 const assets = new URL('../../clients/apple/macOS/Sources/SparkMac/ReaderAssets/', import.meta.url)
-const sources = ['reader.js', 'episode.js', 'episode-rail.js'].map(name => readFileSync(new URL(name, assets), 'utf8'))
+const sources = ['reader.js', 'reader-rail.js', 'episode.js', 'episode-rail.js'].map(name => readFileSync(new URL(name, assets), 'utf8'))
 
 function element(tag, text = '', className = '') {
   const attributes = new Map()
@@ -14,6 +14,8 @@ function element(tag, text = '', className = '') {
     firstChild: {textContent: text},
     classList: {
       add(name) { this.toggle(name, true) },
+      remove(name) { this.toggle(name, false) },
+      contains(name) { return node.className.split(' ').includes(name) },
       toggle(name, enabled) {
         const names = new Set(node.className.split(' ').filter(Boolean))
         if (enabled) names.add(name)
@@ -42,16 +44,18 @@ function element(tag, text = '', className = '') {
         ? this.className.split(' ').includes(selector.slice(1))
         : selector === 'h2:not(.part)' ? tag === 'h2' && !this.matches('.part') : selector === tag)
     },
+    addEventListener() {},
     scrollIntoView() { this.jumped = true }
   }
   return node
 }
 
 function render(nodes, {wide = true, chapterLabels, language = 'both', tab = 'article'} = {}) {
-  const body = element('body'), root = element('article')
+  const body = element('body'), root = element('article'), main = element('main')
   root.append(...nodes)
   const document = {
-    body, documentElement: element('html'), createElement: element, getElementById() {}, querySelector() {}
+    body, documentElement: element('html'), createElement: element, getElementById() {}, addEventListener() {},
+    querySelector: selector => selector === 'main' ? main : undefined
   }
   document.documentElement.style.getPropertyValue = () => ''
   const context = createContext({

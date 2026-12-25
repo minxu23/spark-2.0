@@ -57,8 +57,7 @@ struct TasksView: View {
         .overlay { if tasks.loading, tasks.value == nil { ProgressView("正在读取…") } }
         .refreshable { await tasks.load() }
         .task { await tasks.load() }
-        .navigationTitle("任务中心")
-        .navigationBarTitleDisplayMode(.inline)
+        .smallTitle("任务中心")
         .confirmationDialog("取消这个任务？", isPresented: Binding(get: { cancelling != nil }, set: { if !$0 { cancelling = nil } }), titleVisibility: .visible,
                             presenting: cancelling) { task in
             Button("取消任务", role: .destructive) { act(.cancel, task) }

@@ -158,7 +158,7 @@ h2{text-wrap:balance}
 .demo{display:none}
 @media(max-width:600px){#panel{display:none}#wrap,#phone{width:100%!important;height:100%!important}#phone{padding:0!important;border-radius:0!important;transform:none!important}#scr{border-radius:0!important}#stat,#home{display:none}:root{--top:calc(env(safe-area-inset-top) + 8px);--bot:calc(env(safe-area-inset-bottom) + 12px)}.demo{display:block}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-.dk .menu{background:#2a2b27}.dk .sg2 [aria-pressed=true]{background:var(--on)}.dk .sheet{background:#22231f;--soft:#31322d;--side:#31322d;--bg0:rgba(34,35,31,0)}.dk .acts .a1{background:#33507f}.dk .acts .a2{background:#55564f}.dk .acts .rm{background:#8f3a2c}.dk .tiles button{background:var(--soft)}
+.dk .sg2 [aria-pressed=true]{background:var(--on)}.dk .acts .a2{background:#55564f}.dk .acts .rm{background:#8f3a2c}.dk .tiles button{background:var(--soft)}
 
 /* larger devices */
 .bk #view{overflow-x:auto;overflow-y:hidden;padding:0;scroll-snap-type:x mandatory}:is(#x,.bk) .art{max-width:none;margin:88px 0 0;padding:0 0 0 80px;height:520px;width:860px;columns:2;column-width:340px;column-gap:100px;column-fill:auto}
@@ -212,6 +212,17 @@ h2{text-wrap:balance}
 .ph0 .none{height:70%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:var(--mut);font-size:16px}
 .nt{margin:0 0 20px}.nt .q{display:block;width:100%;padding:1px 0}.nt .q span{display:block;font-size:14px;line-height:23px;color:var(--mut)}.nt .q b{display:block;font-size:16px;line-height:26px;font-weight:500;margin-bottom:3px}.nt.on .q span{color:var(--ink)}.nt .lk{min-height:40px}
 .s.fl2{animation:fl 1.4s}@keyframes fl{30%{background:var(--hit)}}
+#scr.p-cloud{--bg:#f0eee9;--side:#e2e0d9;--soft:#fbfaf6;--gl:#fbfaf6;--sheet:#f0eee9;--ink:#292a28;--mut:#64635e;--rule:#d9d7d2;--t:#1a4394;--prog:#155bd7;--track:#c6c3bb;--mark:#f4dfad;--hit:#d5dff0;--warm:#914b29;--swp:#1a4394;--bg0:rgba(240,238,233,0);--on:#fff}
+#scr.p-cloud.dk{--bg:#202227;--side:#363a40;--soft:#2b2e34;--gl:#363a40;--sheet:#2b2e34;--ink:#ebebee;--mut:#b6bac2;--rule:#40444b;--t:#8daef0;--prog:#779ce0;--track:#50545c;--mark:#63512d;--hit:#2f3f5e;--warm:#f3b48c;--swp:#33507f;--bg0:rgba(32,34,39,0);--on:#4a4e56}
+#scr.p-pine{--bg:#f0eee9;--side:#e2e0d9;--soft:#fbfaf6;--gl:#fbfaf6;--sheet:#f0eee9;--ink:#292a28;--mut:#64635e;--rule:#d9d7d2;--t:#006e48;--prog:#006e48;--track:#c6c3bb;--mark:#f4dfad;--hit:#d0e4d9;--warm:#914b29;--swp:#006e48;--bg0:rgba(240,238,233,0);--on:#fff}
+#scr.p-pine.dk{--bg:#202227;--side:#363a40;--soft:#2b2e34;--gl:#363a40;--sheet:#2b2e34;--ink:#ebebee;--mut:#b6bac2;--rule:#40444b;--t:#74deb1;--prog:#4fae88;--track:#50545c;--mark:#63512d;--hit:#2a4a3d;--warm:#f3b48c;--swp:#2c6650;--bg0:rgba(32,34,39,0);--on:#4a4e56}
+#scr.p-ocean{--bg:#edf1f8;--side:#dde5f1;--soft:#ffffff;--gl:#ffffff;--sheet:#edf1f8;--ink:#172842;--mut:#53657d;--rule:#d3dcea;--t:#184a9d;--prog:#155bd7;--track:#b9c5d8;--mark:#f4dfad;--hit:#cfddf6;--warm:#914b29;--swp:#184a9d;--bg0:rgba(237,241,248,0);--on:#fff}
+#scr.p-ocean.dk{--bg:#111a2b;--side:#293754;--soft:#1c2740;--gl:#293754;--sheet:#1a253c;--ink:#e6ecf6;--mut:#a8b5ca;--rule:#303e5a;--t:#8daef0;--prog:#779ce0;--track:#485875;--mark:#63512d;--hit:#2f4675;--warm:#f3b48c;--swp:#33507f;--bg0:rgba(17,26,43,0);--on:#3a4b6d}
+#scr.p-forest{--bg:#eff3f3;--side:#dee8e6;--soft:#ffffff;--gl:#ffffff;--sheet:#eff3f3;--ink:#18292c;--mut:#536a66;--rule:#d3dfdc;--t:#155b4e;--prog:#006e48;--track:#b9c8c4;--mark:#f4dfad;--hit:#cde6dc;--warm:#914b29;--swp:#155b4e;--bg0:rgba(239,243,243,0);--on:#fff}
+#scr.p-forest.dk{--bg:#13201f;--side:#2a3e3a;--soft:#1d2d2b;--gl:#2a3e3a;--sheet:#1b2a28;--ink:#e5eeeb;--mut:#a6b9b4;--rule:#30443f;--t:#74deb1;--prog:#4fae88;--track:#465c56;--mark:#63512d;--hit:#285043;--warm:#f3b48c;--swp:#2c6650;--bg0:rgba(19,32,31,0);--on:#3b534d}
+.sheet,.dk .sheet{background:var(--sheet)}
+.dk .menu{background:var(--gl)}.acts .a1,.dk .acts .a1{background:var(--swp)}
+.pals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px;margin-bottom:14px}.pals button{display:flex;align-items:center;gap:10px;height:46px;font-size:15.5px}.pals i{width:26px;height:26px;border-radius:50%;border:1px solid var(--rule);background:linear-gradient(90deg,var(--a) 50%,var(--b) 50%);flex:none}.pals [aria-pressed=true]{font-weight:600;color:var(--t)}.pals svg{margin-left:auto}
 </style></head><body>
 <div id="stage">
 <aside id="panel"><h1>Spark 2.0</h1><p>可以操作的原型，内容都是示例。点文章阅读，点正文里的一句话划线，长按文章打开菜单。</p><div id="modes"></div></aside>

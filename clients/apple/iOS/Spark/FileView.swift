@@ -31,7 +31,7 @@ struct FilesView: View {
                 }
             }
             .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
-            .navigationTitle("附件").navigationBarTitleDisplayMode(.inline)
+            .smallTitle("附件")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
         .task(id: page.document?.rev) { await page.loadFiles() }
@@ -81,7 +81,7 @@ private struct FileContent: View {
             }
         }
         .background(Color.tone(.side))
-        .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
+        .smallTitle(name)
     }
 
     private func message(_ text: String) -> some View {

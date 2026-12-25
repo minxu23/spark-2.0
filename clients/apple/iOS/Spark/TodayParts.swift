@@ -149,11 +149,11 @@ struct UndoToast: View {
     var body: some View {
         HStack(spacing: 14) {
             Text(text)
-            Button("撤销", action: undo).fontWeight(.semibold).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+            Button("撤销", action: undo).fontWeight(.semibold).foregroundStyle(Color.tone(.accent)).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
         }
-        .font(.callout).foregroundStyle(Color.tone(.onControl))
+        .font(.callout).foregroundStyle(Color.tone(.ink))
         .padding(.horizontal, 18)
-        .background(Color.tone(.control), in: Capsule())
+        .floating()
         .padding(.bottom, 12)
     }
 }

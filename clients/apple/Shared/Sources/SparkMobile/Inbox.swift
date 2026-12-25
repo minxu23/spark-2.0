@@ -130,6 +130,19 @@ public struct InboxFolder: Sendable {
         }
     }
 
+    /// The colours that the person chose in Spark. It notes them for the share sheet, which cannot read its settings.
+    public var look: (palette: Palette, shade: Appearance.Shade) {
+        get {
+            let words = (try? String(contentsOf: colours, encoding: .utf8))?.split(separator: " ").map(String.init) ?? []
+            return (words.first.flatMap(Palette.init) ?? .cloud, words.last.flatMap(Appearance.Shade.init) ?? .system)
+        }
+        nonmutating set {
+            guard newValue != look else { return }
+            try? "\(newValue.palette.rawValue) \(newValue.shade.rawValue)".write(to: colours, atomically: true, encoding: .utf8)
+        }
+    }
+
+    private var colours: URL { root.deletingLastPathComponent().appending(path: "look") }
     private var mark: URL { root.deletingLastPathComponent().appending(path: "library-only") }
 
     private static var options: Data.WritingOptions {

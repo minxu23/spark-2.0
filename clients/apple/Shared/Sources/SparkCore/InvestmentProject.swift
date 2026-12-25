@@ -538,6 +538,11 @@ public struct InvestmentProject: Sendable {
                 throw InvestmentSchema.bad("kind")
             }
             if let action = data["action"]?.string, !info.actions.contains(action) { throw InvestmentSchema.bad("action") }
+            if let renewed = data["renews"]?.string {
+                guard let earlier = self.record("decision", renewed), earlier.text("kind") == "resolution", earlier.seq < record.seq else {
+                    throw InvestmentSchema.bad("renews")
+                }
+            }
             if data.text("conclusion") == "approved" {
                 let blockers = blocking
                 guard blockers.isEmpty else { throw InvestmentProblem(409, "blocking_open", records: blockers.map(\.key)) }

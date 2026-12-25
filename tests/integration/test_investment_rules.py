@@ -130,6 +130,11 @@ class InvestmentRules(unittest.TestCase):
             self.assertEqual(target.record("calculation", key)["data"]["result"], result)
         if "hidden" in step:
             self.assertEqual([item["id"] for item in target.current("finding") if target.hidden(item)], step["hidden"])
+        if "due" in step:
+            self.assertEqual([item["key"] for item in target.due(step["due"]["day"], "m1")], step["due"]["keys"])
+        if "passed" in step:
+            found = target.passed()
+            self.assertEqual(found and dict(decision=found["decision"]["id"], outcome=(found["outcome"] or {"id": ""})["id"], next=found["next"]), step["passed"])
         for name in ("sealed", "outdated"):
             if name in step:
                 found = [item["id"] for item in target.current("calculation") if getattr(target, name)(item)]

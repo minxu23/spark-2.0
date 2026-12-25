@@ -1826,6 +1826,257 @@
    },
    "ok": false,
    "field": "informant"
+  },
+  {
+   "name": "决议写明提出人和担责人",
+   "type": "decision",
+   "data": {
+    "kind": "resolution",
+    "conclusion": "deferred",
+    "reason": "先等验收结果",
+    "proposer": "m1",
+    "owner": "m2"
+   },
+   "ok": true
+  },
+  {
+   "name": "日记没有担责人",
+   "type": "decision",
+   "data": {
+    "kind": "diary",
+    "action": "track",
+    "reason": "继续看",
+    "owner": "m1"
+   },
+   "ok": false,
+   "field": "owner"
+  },
+  {
+   "name": "日记没有提出人",
+   "type": "decision",
+   "data": {
+    "kind": "diary",
+    "action": "track",
+    "reason": "继续看",
+    "proposer": "m1"
+   },
+   "ok": false,
+   "field": "proposer"
+  },
+  {
+   "name": "重新论证完整",
+   "type": "decision",
+   "data": {
+    "kind": "resolution",
+    "conclusion": "deferred",
+    "reason": "先等验收结果",
+    "renews": "d1",
+    "afresh": "今天第一次看，也会先做一期"
+   },
+   "ok": true
+  },
+  {
+   "name": "重新论证必须先写自己的看法",
+   "type": "decision",
+   "data": {
+    "kind": "resolution",
+    "conclusion": "deferred",
+    "reason": "先等验收结果",
+    "renews": "d1"
+   },
+   "ok": false,
+   "field": "afresh"
+  },
+  {
+   "name": "没有上一次决议时不写重新论证",
+   "type": "decision",
+   "data": {
+    "kind": "resolution",
+    "conclusion": "deferred",
+    "reason": "先等验收结果",
+    "afresh": "会"
+   },
+   "ok": false,
+   "field": "afresh"
+  },
+  {
+   "name": "结果不能重新论证",
+   "type": "decision",
+   "data": {
+    "kind": "outcome",
+    "about": "d1",
+    "reason": "客户验收了",
+    "renews": "d1",
+    "afresh": "会"
+   },
+   "ok": false,
+   "field": "renews"
+  },
+  {
+   "name": "回看写明理由是否成立和过程是否到位",
+   "type": "decision",
+   "data": {
+    "kind": "outcome",
+    "about": "d1",
+    "reason": "客户验收了",
+    "stands": "partly",
+    "process": "sound",
+    "nextReview": "2027-06-30"
+   },
+   "ok": true
+  },
+  {
+   "name": "决议不能评价自己的过程",
+   "type": "decision",
+   "data": {
+    "kind": "resolution",
+    "conclusion": "deferred",
+    "reason": "先等验收结果",
+    "process": "sound"
+   },
+   "ok": false,
+   "field": "process"
+  },
+  {
+   "name": "决议不能写理由是否仍成立",
+   "type": "decision",
+   "data": {
+    "kind": "resolution",
+    "conclusion": "deferred",
+    "reason": "先等验收结果",
+    "stands": "yes"
+   },
+   "ok": false,
+   "field": "stands"
+  },
+  {
+   "name": "评审可以指定反方",
+   "type": "round",
+   "data": {
+    "question": "是否投产？",
+    "materials": [],
+    "reviewers": [
+     {
+      "member": "m1",
+      "role": "finance"
+     },
+     {
+      "member": "m2",
+      "role": "challenger"
+     }
+    ],
+    "due": "2027-01-31",
+    "timezone": "Asia/Shanghai"
+   },
+   "ok": true
+  },
+  {
+   "name": "不能只有反方",
+   "type": "round",
+   "data": {
+    "question": "是否投产？",
+    "materials": [],
+    "reviewers": [
+     {
+      "member": "m1",
+      "role": "challenger"
+     }
+    ],
+    "due": "2027-01-31",
+    "timezone": "Asia/Shanghai"
+   },
+   "ok": false,
+   "field": "reviewers"
+  },
+  {
+   "name": "反方不写结论",
+   "type": "opinion",
+   "data": {
+    "round": "r1",
+    "state": "submitted",
+    "role": "challenger",
+    "points": [
+     {
+      "kind": "failure",
+      "text": "客户可能不续约"
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "反方写了结论",
+   "type": "opinion",
+   "data": {
+    "round": "r1",
+    "state": "submitted",
+    "role": "challenger",
+    "points": [
+     {
+      "kind": "failure",
+      "text": "客户可能不续约"
+     }
+    ],
+    "stance": "oppose"
+   },
+   "ok": false,
+   "field": "stance"
+  },
+  {
+   "name": "反方的草稿也不写结论",
+   "type": "opinion",
+   "data": {
+    "round": "r1",
+    "state": "draft",
+    "role": "challenger",
+    "points": [
+     {
+      "kind": "failure",
+      "text": "客户可能不续约"
+     }
+    ],
+    "stance": "oppose"
+   },
+   "ok": false,
+   "field": "stance"
+  },
+  {
+   "name": "其他评审人仍要写结论",
+   "type": "opinion",
+   "data": {
+    "round": "r1",
+    "state": "submitted",
+    "role": "risk",
+    "points": [
+     {
+      "kind": "failure",
+      "text": "客户可能不续约"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "stance"
+  },
+  {
+   "name": "模型不当反方",
+   "type": "opinion",
+   "data": {
+    "round": "r1",
+    "state": "submitted",
+    "role": "challenger",
+    "points": [
+     {
+      "kind": "failure",
+      "text": "客户可能不续约"
+     }
+    ],
+    "model": "示例模型",
+    "materials": [
+     "a1"
+    ]
+   },
+   "ok": false,
+   "field": "role"
   }
  ]
 }
