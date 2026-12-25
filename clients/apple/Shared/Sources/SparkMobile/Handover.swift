@@ -59,12 +59,10 @@ extension MobileSession {
                 guard await connection.item(key) != nil, connection === self.connection else { throw ReadingProblem.unreachable }
                 connection.page(key)?.followOtherDevice()
                 destination = .article(await shown(key, of: connection))
-            // These belong to the service.
+            // These belong to the service, and open from wherever the screens are.
             case (.review, let id?):
-                showService()
                 destination = .review(id)
             case (.task, _):
-                showService()
                 destination = .tasks
             default: throw ReadingProblem.unreadable
             }
