@@ -1,5 +1,6 @@
 import SparkIngestion
 import Foundation
+import SparkMobile
 import NaturalLanguage
 
 /// 保留原文，按语句和说话人分段。未启用云端发送时也能离线摘录。
@@ -123,7 +124,7 @@ extension EpisodeNotes {
             }
             let (bytes,response)=try await session.data(for:req)
             guard (response as? HTTPURLResponse)?.statusCode==200,
-                  let json=try JSONSerialization.jsonObject(with:bytes) as? [String:Any] else {throw URLError(.badServerResponse)}
+                  let json=try ForeignJSON.object(bytes) as? [String:Any] else {throw URLError(.badServerResponse)}
             return json
         }
         guard let installed=try await request("tags")["models"] as? [[String:Any]],

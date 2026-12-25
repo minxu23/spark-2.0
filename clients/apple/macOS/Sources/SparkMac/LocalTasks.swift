@@ -1,4 +1,5 @@
 import Foundation
+import SparkMobile
 import NaturalLanguage
 import Observation
 
@@ -445,7 +446,7 @@ enum LocalTasks {
         ModelUsage.recordLocal(model)
         let (bytes,response) = try await session.data(for:request)
         guard (response as? HTTPURLResponse)?.statusCode == 200,
-              let json = try JSONSerialization.jsonObject(with:bytes) as? [String:Any],
+              let json = try ForeignJSON.object(bytes) as? [String:Any],
               let answer = json["response"] as? String, !answer.isEmpty else { throw LibraryWriter.Failure("请检查本机 Ollama 和模型名称。") }
         return answer
     }

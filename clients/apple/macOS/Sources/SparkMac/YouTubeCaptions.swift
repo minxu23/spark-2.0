@@ -1,5 +1,6 @@
 import SparkIngestion
 import Foundation
+import SparkMobile
 
 enum YouTubeCaptions {
     typealias NoTracks = NoCaptionTracks
@@ -41,7 +42,7 @@ enum YouTubeCaptions {
         var format = "vtt"
     }
     static func select(_ data:Data) throws -> Track {
-        guard let info=try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+        guard let info=try? ForeignJSON.object(data) as? [String:Any],
               let manual=info["subtitles"] as? [String:Any],
               let automatic=info["automatic_captions"] as? [String:Any] else {
             throw LibraryWriter.Failure("字幕列表不完整，请重试。")
@@ -138,13 +139,13 @@ enum YouTubeCaptions {
     }
 
     static func duration(_ data:Data) -> Int? {
-        guard let obj = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+        guard let obj = try? ForeignJSON.object(data) as? [String:Any],
               let duration = obj["duration"] as? Double, (1...864000).contains(duration) else {return nil}
         return Int(duration.rounded())
     }
 
     private static func captionsPending(_ data: Data, url: URL, now: Date) -> Bool {
-        guard let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let info = try? ForeignJSON.object(data) as? [String: Any],
               let uploaded = info["upload_date"] as? String else { return false }
         let page = (info["webpage_url"] as? String).flatMap { URL(string: $0) }
         let duration = info["duration"] as? Double ?? 0
