@@ -162,10 +162,14 @@ public actor ReadingClient {
     private var preferred = 0
     /// Answers come from the library of this phone, which says more about its rows than a service may.
     private let isLibrary: Bool
+    public typealias Files = @Sendable (_ id: String, _ revision: Int) async throws -> (files: [String: Data], damaged: Int)
+    /// Straight from that library. A paper can be too large to pass through an answer.
+    private let files: Files?
 
-    public init(route: ServiceRoute, token: String, isLibrary: Bool = false, send: @escaping SparkTransport.Send = SparkTransport.send) {
+    public init(route: ServiceRoute, token: String, isLibrary: Bool = false, files: Files? = nil, send: @escaping SparkTransport.Send = SparkTransport.send) {
         self.route = route
         self.isLibrary = isLibrary
+        self.files = files
         self.token = token
         self.send = send
     }
@@ -191,7 +195,7 @@ public actor ReadingClient {
         let changed, expired: Bool?
     }
 
-    static func decode<T: Decodable>(_ data: Data, _ response: HTTPURLResponse) throws -> T {
+    static func decode<T: Decodable>(_ data: Data, _ response: HTTPURLResponse, limit: Int64 = SparkTransport.maxResponseBytes) throws -> T {
         guard response.statusCode == 200 else {
             let refusal = data.count <= 4096 ? try? JSONDecoder().decode(Refusal.self, from: data) : nil
             switch (response.statusCode, refusal?.error) {
@@ -200,7 +204,7 @@ public actor ReadingClient {
             default: throw ReadingProblem.refused(status: response.statusCode, reason: refusal?.error)
             }
         }
-        guard data.count < SparkTransport.maxResponseBytes, let value = try? JSONDecoder().decode(T.self, from: data) else {
+        guard data.count < limit, let value = try? JSONDecoder().decode(T.self, from: data) else {
             throw ReadingProblem.unreadable
         }
         return value
@@ -217,7 +221,7 @@ public actor ReadingClient {
                                                       Self.limits(operation.rawValue, tried: count == 1 || index == answered))
                 try Task.checkCancellation()
                 (preferred, answered) = (index, index)
-                return try Self.decode(data, response)
+                return try Self.decode(data, response, limit: isLibrary ? .max : SparkTransport.maxResponseBytes)
             } catch let failure as ReadingProblem {
                 switch failure {
                 case .unreachable: if index == answered { answered = nil }
@@ -442,6 +446,7 @@ public actor ReadingClient {
 
     /// Attachments whose content matches the digest the service names. Others are left out and counted.
     public func attachments(of id: String, revision: Int) async throws -> (files: [String: Data], damaged: Int) {
+        if let files { return try await files(id, revision) }
         let document: DocumentContent = try await call(.read, ["id": id])
         guard document.id == id, document.rev == revision, !document.archived else {
             throw ReadingProblem.refused(status: 409, reason: "revision_conflict")

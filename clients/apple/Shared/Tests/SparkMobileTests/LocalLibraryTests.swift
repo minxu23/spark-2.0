@@ -51,6 +51,22 @@ import Testing
         #expect(session.connection == nil)
     }
 
+    /// Larger than what an answer of a service may hold.
+    @Test func aLargePaperOpensFromTheLibrary() async throws {
+        let session = session(), inbox = inbox, library = try await opened(session), store = try #require(session.library)
+        let id = try #require(inbox.store(title: "论文", text: "正文")).uuidString.lowercased(), paper = Data(count: 50 * 1024 * 1024)
+        #expect(await session.collect(try #require(UUID(uuidString: id)), from: inbox))
+        var entry = try #require(try await store.entry(id))
+        entry.files = try await store.add([("大.pdf", paper)], to: id)
+        entry.category = Paper.category
+        try await store.save(entry)
+        let page = library.page(kind: .doc, id: id, title: "", updated: 0)
+        await page.open()
+        await page.loadFiles()
+        #expect(page.pictures == .ready && page.files["大.pdf"] == paper && page.paper == "大.pdf")
+        #expect(try await library.client.content(id).body == "正文")
+    }
+
     @Test func aRestartOpensTheLibraryAgain() async throws {
         let first = session(), inbox = inbox, library = try await opened(first)
         let id = try #require(inbox.store(title: "一", text: "正文"))

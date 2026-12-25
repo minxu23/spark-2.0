@@ -438,6 +438,18 @@ public actor LocalLibrary {
     }
 
     /// The content of one of its files, as it was stored.
+    func files(of id: String, revision: Int) throws -> (files: [String: Data], damaged: Int) {
+        try load()
+        guard let entry = entries[id], entry.rev == revision, !entry.archived else { throw ReadingProblem.refused(status: 409, reason: "revision_conflict") }
+        var files = [String: Data](), damaged = 0
+        for file in entry.files {
+            if let data = try? Data(contentsOf: folder(id).appending(path: "files").appending(path: file.digest)), SparkTransport.fingerprint(data) == file.digest {
+                files[file.name] = data
+            } else { damaged += 1 }
+        }
+        return (files, damaged)
+    }
+
     func data(of name: String, in id: String) throws -> Data? {
         try load()
         guard let file = entries[id]?.files.first(where: { $0.name == name }) else { return nil }
@@ -935,7 +947,9 @@ public actor LocalLibrary {
         case "reader":
             let entry = try named(input["id"], present: true)
             guard input["kind"] as? String == ResourceKind.doc.rawValue else { throw Refused(status: 404, reason: "not_found") }
-            let facts: [String: Any?] = ["author": entry.author, "published": entry.published, "seconds": entry.seconds]
+            // The text does not always show it, such as in a paper that came from the Mac.
+            let papers = entry.category == Paper.category ? entry.files.map(\.name).filter { $0.lowercased().hasSuffix(".pdf") } : []
+            let facts: [String: Any?] = ["author": entry.author, "published": entry.published, "seconds": entry.seconds, "paper": papers.count == 1 ? papers[0] : nil]
             return ["kind": "doc", "id": entry.id, "title": entry.title, "rev": entry.rev, "updated": entry.updated, "body": try text(entry), "summary": "",
                     "section": "body", "paragraph": 0, "marks": [Any](), "version": 0, "owner": Self.member, "shared": false]
                 .merging(facts.compactMapValues { $0 }) { $1 }

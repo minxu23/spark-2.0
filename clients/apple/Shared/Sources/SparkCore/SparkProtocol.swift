@@ -247,6 +247,8 @@ public struct ReaderDocument: Codable, Sendable, Equatable, Identifiable {
     public private(set) var author: String?
     public private(set) var published: Int?
     public private(set) var seconds: Int?
+    /// The PDF that a paper was taken from.
+    public private(set) var paper: String?
 
     public var sourceRevision: SourceRevision { SourceRevision(rawValue: rev) }
     public var readingVersion: ReadingStateVersion { ReadingStateVersion(rawValue: version) }
@@ -255,7 +257,7 @@ public struct ReaderDocument: Codable, Sendable, Equatable, Identifiable {
     public func saved(version: Int, section: ReadingSection, paragraph: Int, marks: [ReadingMark]) -> ReaderDocument {
         ReaderDocument(kind: kind, id: id, title: title, rev: rev, updated: updated, body: body, summary: summary, section: section,
                        paragraph: paragraph, marks: marks, version: version, owner: owner, shared: shared, video: video, author: author, published: published,
-                       seconds: seconds)
+                       seconds: seconds, paper: paper)
     }
 }
 
