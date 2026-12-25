@@ -211,16 +211,12 @@ struct ShelfListing: View {
                     ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding) }
                     ToolbarItem(placement: .topBarTrailing) { Menu("更多", systemImage: "ellipsis.circle") { choosing } }
                 }
-        } else if isPhone {
-            if gathers {
-                // Without a stack of their own, the pages behind a meeting would make the split view update itself without end.
-                NavigationStack { onPhone }
-            } else {
-                onPhone
-            }
         } else if gathers {
-            // The pages of a meeting and of a programme open within this column, beside the article.
-            NavigationStack { wide }
+            // The pages of a meeting and of a programme open within this column. Without a stack of their own they would
+            // make the split view of a phone update itself without end. One stack for both, so a narrowed window keeps it.
+            NavigationStack { if isPhone { onPhone } else { wide } }
+        } else if isPhone {
+            onPhone
         } else {
             wide
         }
