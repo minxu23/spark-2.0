@@ -33,13 +33,13 @@ extension Connection {
     private func moveAll(_ item: ShelfItem) async -> String? {
         if item.away == nil { return await move(true, id: item.id, rev: listed(item).rev) }
         let id = localID(of: item)
-        if let id {
-            // It may have been changed since the row was drawn.
-            guard let rev = try? await session?.library?.entry(id)?.rev else { return "本机资料库暂时读不出来。解锁后再试。" }
-            if let problem = await move(true, id: id, rev: rev) { return problem }
-        }
-        guard let service = guests?.service, service.canArchive(item.there) else { return id == nil ? "连接已经断开。" : nil }
-        return await service.move(true, id: item.id, rev: service.listed(item.there).rev)
+        guard let service = guests?.service else { return "连接已经断开。" }
+        // First there. If only the older one of this phone were gone, no list would show the other any more.
+        if service.canArchive(item.there), let problem = await service.move(true, id: item.id, rev: service.listed(item.there).rev) { return problem }
+        guard let id else { return nil }
+        // It may have been changed since the row was drawn.
+        guard let entry = try? await session?.library?.entry(id) else { return "本机资料库暂时读不出来。解锁后再试。" }
+        return entry.archived ? nil : await move(true, id: id, rev: entry.rev)
     }
 
     /// What went into the trash, on this phone and on the service.
@@ -89,6 +89,7 @@ extension Connection {
         if let url = item.link.flatMap(ArticleBlock.webAddress) { return .page(url) }
         do {
             let document = try await client.reader(kind: item.kind, id: item.id)
+            guard !ended else { return .problem("连接已经断开。") }
             if let url = ReaderPage.original(of: document) { return .page(url) }
             // The words of a publisher are not the person's own either.
             guard isLocal, try await session?.library?.isPublished(item.id) == false else { return .problem("这篇没有原网页，不能分享。") }

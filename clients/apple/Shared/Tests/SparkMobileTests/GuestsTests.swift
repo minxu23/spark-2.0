@@ -340,6 +340,71 @@ import Testing
         #expect(await titles(local).count == 5)
     }
 
+    /// The friend takes it back while it is open and stands in a search.
+    @Test func aRefreshNoticesWhatWasTakenBack() async throws {
+        await service.set { $0.articles["given"] = .init(title: "别人的望远镜", body: "正文", shared: true, owner: "friend") }
+        let session = session(), local = try await connect(session), row = try await one(local, "别人的望远镜")
+        let search = local.search(ShelfFilter(), on: "shelf"), page = try #require(local.page(row.key))
+        await search.reload(query: "望远镜")
+        await page.open()
+        await local.loadOpened()
+        try #require(search.items.count == 1 && page.document != nil)
+        await service.set { $0.articles["given"] = nil }
+        await local.refreshGuests()
+        #expect(search.items.isEmpty && page.document == nil)
+    }
+
+    @Test func aTrashThatFailsThereLeavesBoth() async throws {
+        await service.set { [now] in $0.articles["a"] = .init(title: "两份", body: "服务上的", link: "https://example.com/x", updated: now + 100, summary: "服务上的") }
+        let session = session(), id = try await collect(session, "两份", "手机上的", "https://example.com/x")
+        let local = try await connect(session), row = try await one(local, "两份")
+        await service.set { $0.away = true }
+        #expect(await local.archive([row]) != nil)
+        #expect(try await session.library?.entry(id)?.archived == false)
+        await service.set { $0.away = false }
+        await local.refreshGuests()
+        #expect(await titles(local) == ["两份"])
+    }
+
+    @Test func addressesThatOnlyLookAlikeAreNotOne() async throws {
+        await service.set {
+            $0.articles["a"] = .init(title: "首页上的乙", body: "乙", link: "https://blog.example/?utm_source=rss")
+            $0.articles["b"] = .init(title: "周刊第二条", body: "二", link: "https://example.com/weekly#b")
+            $0.articles["c"] = .init(title: "改过的标题", body: "三", link: "https://example.com/post#comments")
+        }
+        let session = session()
+        try await collect(session, "首页上的甲", "甲", "https://blog.example/?utm_source=rss")
+        try await collect(session, "周刊第一条", "一", "https://example.com/weekly#a")
+        try await collect(session, "标题", "三", "https://example.com/post")
+        let local = try await connect(session)
+        #expect(await rows(local).count == 5)
+    }
+
+    @Test func aStarStaysOnThisPhone() async throws {
+        await service.set { $0.articles["a"] = .init(title: "两份", body: "同样", starred: true, link: "https://example.com/x", summary: "同样") }
+        let session = session()
+        try await collect(session, "两份", "同样", "https://example.com/x")
+        let local = try await connect(session), row = try await one(local, "两份")
+        try #require(row.starred == true)
+        local.set(.starred, false, of: row)
+        #expect(local.merged(row).starred == false)
+        local.set(.starred, true, of: row)
+        await session.disconnect()
+        #expect(try await one(local, "两份").starred == true)
+    }
+
+    /// The words of a note that belongs to the account there.
+    @Test func aSearchKeepsNothingOfTheEarlierAccount() async throws {
+        await service.set { $0.articles["given"] = .init(title: "望远镜", body: "正文", shared: true, owner: "friend") }
+        let session = session()
+        try await collect(session, "手机上的望远镜", "正文")
+        let local = try await connect(session), search = local.search(ShelfFilter(), on: "shelf")
+        await search.reload(query: "望远镜")
+        try #require(search.items.count == 2)
+        await session.disconnect()
+        #expect(await until { search.items.map(\.title) == ["手机上的望远镜"] })
+    }
+
     @Test func withoutANetworkTheKeptArticlesCanBeOpened() async throws {
         await service.set {
             $0.articles["own"] = .init(title: "自己的", body: "离线也要能读")

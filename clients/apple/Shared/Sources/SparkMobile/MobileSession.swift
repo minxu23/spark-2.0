@@ -356,7 +356,8 @@ import SparkCore
 
     func setAlone(_ flag: ReadingFlag, _ on: Bool, of item: ShelfItem) {
         guard !ended else { return }
-        store.set(flag, on, of: listed(item))
+        // The rows of this phone also count what was chosen on the service, which its own record must not take for granted.
+        store.set(flag, on, of: isLocal ? Self.bare(item.key) : listed(item))
     }
 
     public func set(_ flag: ReadingFlag, _ on: Bool, of items: [ShelfItem]) {

@@ -48,7 +48,7 @@ extension Connection {
     }
 
     /// The lists that this service stands in.
-    var joint: Connection? {
+    public var joint: Connection? {
         guard !isLocal, let local = session?.local, local.guests?.service === self else { return nil }
         return local
     }
@@ -67,7 +67,7 @@ extension Connection {
 
     // MARK: Choices
 
-    private static func bare(_ key: ShelfItem.Key) -> ShelfItem { ShelfItem(kind: key.kind, id: key.id, title: "", rev: 0, updated: 0) }
+    static func bare(_ key: ShelfItem.Key) -> ShelfItem { ShelfItem(kind: key.kind, id: key.id, title: "", rev: 0, updated: 0) }
 
     func joined(_ item: ShelfItem) -> ShelfItem {
         guard guests != nil else { return item }
@@ -157,13 +157,15 @@ extension Connection {
         await pick()
     }
 
+    /// Nothing of a service comes back after its end, nor what it took back meanwhile.
+    func stays(_ item: ShelfItem) -> Bool { item.away == nil || guests?.row(item.key) != nil }
+
     /// An article as the lists show it now. Nothing of a service comes back after its end.
     private func rows(_ keys: [ShelfItem.Key]) async -> [ShelfItem.Key: ShelfItem] {
         guard let library = session?.library, !keys.isEmpty else { return [:] }
-        let there = guests
-        let found = (try? await library.listed(keys, store.states, there?.snapshot)) ?? [:]
+        let found = (try? await library.listed(keys, store.states, guests?.snapshot)) ?? [:]
         know(Array(found.values))
-        return there === guests ? found : found.filter { $0.value.away == nil }
+        return found.filter { stays($0.value) }
     }
 
     /// How much of the article was read where it was left last. Nil when nobody knows.
@@ -209,10 +211,10 @@ extension Connection {
     /// Chooses three to begin with. With `others` the present ones go back to the rest, still unread.
     public func pick(others: Bool = false) async {
         guard let library = session?.library else { return }
-        let there = guests, now = picks ?? [], open = now.filter { merged($0.item).read != true }
+        let now = picks ?? [], open = now.filter { merged($0.item).read != true }
         if others { passed.formUnion(now.map(\.item.key)) } else if now.count == 3, !open.isEmpty { return await renewPicks() }
         let resumed = resumed.map { [$0.item.key] } ?? []
-        func choose() async -> [Pick] { (try? await library.picks(store.states, without: passed.union(resumed), there?.snapshot)) ?? [] }
+        func choose() async -> [Pick] { (try? await library.picks(store.states, without: passed.union(resumed), guests?.snapshot)) ?? [] }
         var new = await choose()
         // With so few articles there may be room for one that came since.
         if !others, !open.isEmpty { new = Array((open + new.filter { one in !open.contains { $0.item.key == one.item.key } }).prefix(3)) }
@@ -224,7 +226,7 @@ extension Connection {
         // Others were asked for meanwhile, or one of these went to the trash.
         guard others || (picks ?? []) == now else { return }
         know(new.map(\.item))
-        picks = there === guests ? new : new.filter { $0.item.away == nil }
+        picks = new.filter { stays($0.item) }
     }
 
     /// The articles of the choice may have other words by now. One that is gone leaves it, and the others stay where they are.
@@ -256,12 +258,15 @@ extension Connection {
     }
 
     public func setFolded(_ source: String, _ on: Bool) async {
+        let guests = guests
         guard on else {
             folded.set(source, false)
             guests?.service.folded.set(source, false)
             return
         }
         let isHere = (try? await session?.library?.tallies([:])[source]) != nil
+        // The connection may have ended meanwhile, and its name must not come here.
+        guard isHere || guests == nil || guests === self.guests else { return }
         if isHere || guests == nil { folded.set(source, true) } else { guests?.service.folded.set(source, true) }
     }
 }

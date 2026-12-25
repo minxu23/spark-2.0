@@ -94,11 +94,19 @@ import SparkCore
 
     func remove(_ key: ShelfItem.Key) {
         items.removeAll { $0.key == key }
+        hits[key] = nil
         noted.removeAll { $0.key == key }
     }
 
     /// Nothing of a service may stay on the screen when its connection ended.
     func removeAway() {
+        guard wanted.query.isEmpty else {
+            // Also a row of this phone may show words from a note that belongs to the account there.
+            round += 1
+            (items, noted, hits, next, loaded, loading, searching) = ([], [], [:], nil, false, false, false)
+            Task { await reload() }
+            return
+        }
         items.removeAll { $0.away != nil }
         hits = hits.filter { !$0.key.isAway }
     }
@@ -147,7 +155,7 @@ import SparkCore
             guard round == self.round else { return }
             guard !connection.ended else { return loading = false }
             // The service may have gone since. Nothing of it may come back.
-            if connection.guests !== guests { rows.removeAll { $0.away != nil } }
+            rows.removeAll { !connection.stays($0) }
             // Whoever asked for it does not want it any more.
             if after.isEmpty { try Task.checkCancellation() }
             if after.isEmpty {
@@ -202,7 +210,7 @@ import SparkCore
             let page = try await connection.client.shelf(query: query, filter: filter, order: order, also: found.names)
             guard round == self.round, connection.guests === guests else { return }
             var seen = Set<ShelfItem.Key>()
-            items = page.items.filter { seen.insert($0.key).inserted }
+            items = page.items.filter { connection.stays($0) && seen.insert($0.key).inserted }
             connection.know(items)
             (hits, isCut) = (places(page, isWhole: true), page.isCut == true || found.isCut)
         } catch {

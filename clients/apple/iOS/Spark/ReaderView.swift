@@ -199,9 +199,10 @@ struct ReaderView: View {
     }
 
     private func archive() {
-        let name = name, current = session.current
+        // Its other one on this phone goes too, also when the pages of the service are shown.
+        let name = name, joint = page.connection?.joint, current = joint ?? session.current
         var row = page.item
-        if name.isAway { row.away = .own }
+        if joint != nil { row.away = .own }
         let discarded = current?.discarding([row])
         Task {
             archiveProblem = await page.archive()
@@ -215,8 +216,11 @@ struct ReaderView: View {
         guard let connection = page.connection else { return "" }
         var row = page.item
         row.shared = page.isShared
-        if name.isAway { row.away = session.local?.localID(of: { var away = row; away.away = .own; return away }()) == nil ? .own : .version }
-        return (name.isAway ? session.local ?? connection : connection).trashWords([row], syncs: session.librarySync?.isOn == true)
+        if let joint = connection.joint {
+            row.away = .own
+            if joint.localID(of: row) != nil { row.away = .version }
+        }
+        return (connection.joint ?? connection).trashWords([row], syncs: session.librarySync?.isOn == true)
     }
 
     private func takeRoom(_ take: Bool) {

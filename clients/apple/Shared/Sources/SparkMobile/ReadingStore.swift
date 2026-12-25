@@ -147,6 +147,8 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     /// Told after the person erased everything here.
     @ObservationIgnored var erased: (() -> Void)?
 
+    /// The library of this phone reads its marks here and has no others, so none may go because a service says the same.
+    @ObservationIgnored var standsAlone = false
     @ObservationIgnored private var records = [ShelfItem.Key: ReadingRecord]()
     /// Counts erasures. An answer that was asked for before one must not bring anything back or take anything away.
     @ObservationIgnored private(set) var erasures = 0
@@ -273,7 +275,7 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
             // Taking back 已读 is remembered, or the end of the text would set it again.
             // So is what may have reached the service.
             let tried = $0[flag]?.agreed == nil ? $0[flag]?.tried : nil
-            $0[flag] = on == was && flag != .read && tried != true ? nil : LocalFlag(value: on, was: was, tried: tried)
+            $0[flag] = on == was && flag != .read && tried != true && !(standsAlone && on) ? nil : LocalFlag(value: on, was: was, tried: tried)
         }
     }
 

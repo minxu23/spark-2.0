@@ -135,7 +135,8 @@ import SparkCore
     private func load() async {
         loading = true
         // A search that began before may still bring them.
-        let earlier = withdrawn
+        let earlier = withdrawn, before = Set(rows.keys)
+        var isWhole = false
         let asked = Date()
         var found = [ShelfItem.Key: ShelfItem](), cursors = Set<String>(), after = ""
         func read() async throws -> String? {
@@ -154,6 +155,7 @@ import SparkCore
                     await local?.refreshLists()
                     guard !isGone else { return }
                 }
+                isWhole = next == nil
                 guard let next, found.count < Self.most, cursors.insert(next).inserted else { break }
                 after = next
             }
@@ -166,6 +168,8 @@ import SparkCore
             withdrawn.subtract(earlier)
             await join()
             guard !isGone else { return }
+            // What is not listed any more was taken back or trashed. It leaves the searches and the open pages too.
+            if isWhole { for key in before.subtracting(rows.keys) { withdraw(key) } }
             (loading, problem, last) = (false, nil, Date())
             // 「今天」 tells how many episodes are being worked on.
             if service.hasTasks { Task { await service.tasks.load() } }
@@ -208,14 +212,22 @@ import SparkCore
         await local?.refreshLists()
     }
 
+    private func withdraw(_ key: ShelfItem.Key) {
+        local?.withdraw(key)
+        guard let page = service.pages[key.there] else { return }
+        // Whoever reads it now gets the answer of the service.
+        if page.isOpen { Task { await page.open() } } else { page.hide() }
+    }
+
     /// The service does not let the person read it any more.
     func forget(_ key: ShelfItem.Key) {
         let away = key.away
         withdrawn.insert(away)
+        // Also when the list lost it before, as a search may still show it.
+        local?.withdraw(away)
         guard rows.removeValue(forKey: away) != nil else { return }
         // Until the lists are read again.
         meld = meld.without(away)
-        local?.withdraw(away)
         // It left the screen already. When many go, the lists are not read again for each.
         guard settling == nil else { return }
         settling = Task {
@@ -395,16 +407,21 @@ extension LocalLibrary {
     private func address(_ link: String?, _ category: String?, _ title: String) -> String? {
         // What the person or a model wrote only mentions pages.
         guard let link, !link.isEmpty, !["随手记", "报告", "简报"].contains(category) else { return nil }
-        let isSite = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)).map {
-            ["", "/"].contains($0.percentEncodedPath) && ($0.percentEncodedQuery ?? "").isEmpty && ($0.percentEncodedFragment ?? "").isEmpty
+        let identity = identities[link] ?? LinkText.identity(link)
+        identities[link] = identity
+        // Asked of the bare address, as many feeds add marks of advertising or a place to the one of their site.
+        let isSite = URLComponents(string: identity).map {
+            $0.host != nil && ["", "/"].contains($0.percentEncodedPath) && ($0.percentEncodedQuery ?? "").isEmpty && ($0.percentEncodedFragment ?? "").isEmpty
         } == true
-        let identity: String
-        if let known = identities[link] { identity = known } else {
-            identity = isSite && link.last != "/" ? LinkText.identity(link + "/") : LinkText.identity(link)
-            identities[link] = identity
-        }
         // Some feeds name only their site, whatever the article.
-        return !identity.hasPrefix("video:") && (["播客", "会议"].contains(category) || isSite) ? identity + "\n" + title : identity
+        return !identity.hasPrefix("video:") && (["播客", "会议"].contains(category) || isSite) ? (isSite && identity.last == "/" ? String(identity.dropLast()) : identity) + "\n" + title : identity
+    }
+
+    /// Two places of one page may hold two articles, such as the parts of a weekly.
+    private static func areParts(_ one: (link: String?, title: String), _ other: (link: String?, title: String)) -> Bool {
+        func place(_ link: String?) -> String? { link.flatMap { $0.split(separator: "#", maxSplits: 1).dropFirst().first.map(String.init) } }
+        guard one.title != other.title, let first = place(one.link), let second = place(other.link) else { return false }
+        return first != second
     }
 
     /// When an article went to the trash. Its entry was written then, and hardly ever since.
@@ -443,10 +460,11 @@ extension LocalLibrary {
                 continue
             }
             let address = addresses[row.key].flatMap { counts[owned(row, $0)] == 1 ? $0 : nil }
+            func isPart(_ entry: Entry) -> Bool { Self.areParts((row.link, row.title), (entry.link, entry.title)) }
             if let address, let same = places[address] {
-                if same.count == 1 { twins[same[0], default: []].append(row); continue }
-            } else if let address, let gone = trash[address], isMine(row), row.updated <= gone.map(buried).max() ?? 0 { continue }
-            if let address, let name = leading[address] { guests[name]!.others.append(row); continue }
+                if same.count == 1, !isPart(entries[same[0]]!) { twins[same[0], default: []].append(row); continue }
+            } else if let address, let gone = trash[address]?.filter({ !isPart(entries[$0]!) }), isMine(row), row.updated <= gone.map(buried).max() ?? 0 { continue }
+            if let address, let name = leading[address], case let first = guests[name]!.row, !Self.areParts((row.link, row.title), (first.link, first.title)) { guests[name]!.others.append(row); continue }
             guests[row.key.name] = .init(row: row)
             if let address { leading[address] = row.key.name }
         }
