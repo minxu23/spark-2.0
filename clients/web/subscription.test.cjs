@@ -871,6 +871,39 @@ test("检查更新只查设了自动更新的来源，其余按组检查，范�
   assert.deepEqual(checked(), ["auto"]);
 });
 
+test("一条节目单独允许转写，不带到别的条目；停用节目处理时整组只改其余来源", async () => {
+  const snapshot = automated();
+  Object.assign(snapshot.items[0], { audio: true });
+  snapshot.items.push({ ...snapshot.items[0], id: "second", title: "另一期" });
+  let episode = true;
+  const app = automatedPage(snapshot, (op, body) => {
+    if (op === "capabilities") return { subscriptionSources: true, subscriptionAutomation: true, episode };
+    if (op === "subscription_plan") return { ...freeTerms, plan: "p", service: "team", count: 1, groups: [], allowAudio: body.allowAudio, model: "",
+      remaining: 5, expectedCalls: body.allowAudio ? 1 : 0 };
+  });
+  await app.connect();
+  await app.click("collect", "text");
+  assert.equal(callsFor(app, "subscription_start").length, 0);
+  app.$("allow-audio").checked = true;
+  await app.fire(app.$("allow-audio"), "change");
+  assert.deepEqual(callsFor(app, "subscription_plan").at(-1).selected, ["text"]);
+  assert.equal(callsFor(app, "subscription_plan").at(-1).allowAudio, true);
+  await app.click("close");
+  const box = app.$("main-list").querySelector('[data-select="second"]');
+  box.checked = true;
+  await app.fire(box, "change");
+  await app.click("preview");
+  assert.equal(callsFor(app, "subscription_plan").at(-1).allowAudio, false);
+  await app.click("close");
+  episode = false;
+  await app.fire(app.document, "visibilitychange");
+  await app.click("view", "sources");
+  await pick(app, groupInterval(app, "甲组"), "1440");
+  assert.match(app.$("dialog").textContent, /把 2 个来源改为每天[\s\S]*另有 1 个开着自动加工/);
+  await app.click("confirm-schedule");
+  assert.deepEqual(callsFor(app, "subscription_schedule").map(body => body.ids), [["off", "page"]]);
+});
+
 test("一篇网页点一下就收录，已选的条目不受影响，启动失败会重新读取", async () => {
   for (const fails of [false, true]) {
     const snapshot = automated();
@@ -6775,13 +6808,17 @@ test("固定的来源排在侧栏，别的设备刚固定的也保留", async ()
 });
 
 test("本周复盘摘录自己的资料，每周一篇，原文里的符号不当作格式", async () => {
-  let written = [], elsewhere = false;
+  let written = [], elsewhere = false, held = null, release = () => {};
+  const hold = () => { held = new Promise(resolve => { release = resolve; }); };
   const { app } = comfortable((op, body) => {
     if (op === "capabilities") return { ...shelfCaps, documentImport: true, library: shelfCaps.library };
     if (op === "shelf" && body.query) return { items: written, next: null };
     if (op === "shelf" && body.owned) return body.after ? { items: [labelled("b", { category: "播客", title: "第二篇" })], next: null } :
       { items: [labelled("a", { category: "信息", title: "# [标题]", summary: "1. <b>摘要" }), labelled("r", { category: "报告", title: "旧报告" })], next: "more" };
-    if (op === "versions" && body.ids[0].startsWith("week-")) return { [body.ids[0]]: elsewhere ? 1 : null };
+    if (op === "versions" && body.ids[0].startsWith("week-")) {
+      const answer = { [body.ids[0]]: elsewhere ? 1 : null };
+      return held ? held.then(() => answer) : answer;
+    }
     if (op === "put") return body.id.length < 80 ? { status: 409, body: { error: "revision_conflict" } } : { id: body.id, rev: 1 };
   });
   await app.connect({ stay: true });
@@ -6810,9 +6847,12 @@ test("本周复盘摘录自己的资料，每周一篇，原文里的符号不�
   written = [];
   elsewhere = true;
   app.document.querySelector("[data-action=shelf-week]").focus();
+  // The answer is held back, because a fast computer would finish the report before the next press.
+  hold();
   await app.click("shelf-week");
   // An article opened in the meantime stays.
   await app.click("document", "a");
+  release();
   for (let i = 0; i < 20 && callsFor(app, "put").length < 3; i++) await new Promise(resolve => setTimeout(resolve, 10));
   await app.settle();
   assert.equal(callsFor(app, "put").length, 3);
@@ -6822,10 +6862,13 @@ test("本周复盘摘录自己的资料，每周一篇，原文里的符号不�
   await app.click("close");
   // Somebody who searches meanwhile keeps the results.
   const opened = callsFor(app, "reader").length;
+  hold();
   await app.click("shelf-week");
   await searchShelf(app, "别的");
+  assert.equal(callsFor(app, "reader").length, opened);
+  release();
   for (let i = 0; i < 20 && callsFor(app, "put").length < 4; i++) await new Promise(resolve => setTimeout(resolve, 10));
-  await app.settle();
+  for (let i = 0; i < 3; i++) await app.settle();
   assert.equal(callsFor(app, "put").length, 4);
   assert.equal(callsFor(app, "reader").length, opened);
   assert.equal(callsFor(app, "shelf").at(-1).query, "别的");
