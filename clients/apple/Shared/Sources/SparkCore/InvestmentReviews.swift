@@ -85,7 +85,7 @@ public struct InvestmentMemoChanges: Codable, Equatable, Sendable {
 
 /// The parts of a memo that come from records, in the versions of the moment it was submitted.
 public struct InvestmentMemoParts: Equatable, Sendable {
-    public let options, outlooks, valuations, assumptions, prerequisites, gaps, dissent, replies: [InvestmentRecord]
+    public let options, outlooks, valuations, assumptions, prerequisites, tranches, gaps, dissent, replies: [InvestmentRecord]
     /// Rounds that had not opened yet.
     public let waiting: [InvestmentRecord]
     /// Rounds that were cancelled. Their opinions stay closed, but that some were submitted is told.
@@ -232,7 +232,7 @@ extension InvestmentProject {
     // MARK: Memos
 
     /// What a reader of two versions of a memo wants to know about. The rest is noise there.
-    private static let compared: Set = ["option", "calculation", "thesis", "condition", "task", "round", "opinion", "observation", "promise", "outlook"]
+    private static let compared: Set = ["option", "calculation", "thesis", "condition", "task", "round", "opinion", "observation", "promise", "outlook", "tranche"]
     static let written = ["title", "request", "amount", "option", "strategy", "worst", "plan", "summary"]
 
     public func parts(of memo: InvestmentRecord) -> InvestmentMemoParts {
@@ -249,6 +249,7 @@ extension InvestmentProject {
             options: pointed["option"] ?? [], outlooks: pointed["outlook"] ?? [], valuations: pointed["calculation"] ?? [],
             assumptions: (pointed["thesis"] ?? []).filter { $0.text("status") != "retired" },
             prerequisites: (pointed["condition"] ?? []).filter { $0.text("purpose") == "prerequisite" || $0.data?["blocking"]?.flag == true },
+            tranches: (pointed["tranche"] ?? []).filter { $0.text("status") != "cancelled" },
             gaps: (pointed["task"] ?? []).filter { $0.text("state") == "open" },
             dissent: dissent, replies: opinions.filter { heard.contains($0.text("to")) },
             waiting: (pointed["round"] ?? []).filter { $0.data?["cancelled"] == nil && isWaiting($0, for: memo) },

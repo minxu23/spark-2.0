@@ -17,6 +17,8 @@ struct InvestmentCapability: Decodable, Sendable {
     var outlook: Bool?
     /// Who answers for a resolution, who argues against it, looking back on a no, and deciding afresh.
     var renewal: Bool?
+    /// The money of a proposal in stages.
+    var funding: Bool?
 }
 
 struct InvestmentParticipant: Decodable, Equatable, Identifiable, Sendable {
@@ -177,6 +179,20 @@ extension ServiceConnection {
             let page: ListPage<InvestmentLessons> = try await research("lessons", ["after": .text(after)])
             result += page.items
             guard let next = page.next, next > after else { return result }
+            after = next
+        }
+    }
+
+    /// Only what this person takes part in, archived projects as well.
+    func researchFunding() async throws -> [InvestmentFundingAnswer] {
+        var result: [InvestmentFundingAnswer] = []
+        var after = ""
+        while true {
+            let page: ListPage<InvestmentFundingAnswer> = try await research("funding", ["after": .text(after)])
+            result += page.items
+            guard let next = page.next else { return result }
+            // Stopping here would leave projects out of the total without a word.
+            guard next > after else { throw LibraryIssue.changed }
             after = next
         }
     }

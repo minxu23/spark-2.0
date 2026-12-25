@@ -11,10 +11,13 @@ enum InvestmentLabel {
         "thesis": "判断", "condition": "条件", "metric": "指标", "observation": "数值", "evidence": "证据", "link": "关联",
         "option": "方案", "task": "待办", "event": "事件", "decision": "决策", "signal": "提醒", "suggestion": "模型建议", "report": "报告",
         "preview": "发布前预期", "promise": "管理层承诺", "variance": "偏差说明", "calculation": "测算", "investigation": "调查", "finding": "调查结果",
-        "project": "项目信息", "round": "评审轮次", "opinion": "评审意见", "memo": "决策材料", "outlook": "成败设想"
+        "project": "项目信息", "round": "评审轮次", "opinion": "评审意见", "memo": "决策材料", "outlook": "成败设想", "tranche": "投入计划"
     ]
     static let unseen = "存在你无权查看的材料"
     static func type(_ value: String) -> String { types[value] ?? value }
+
+    /// An amount as typed or pasted, without separators and spaces.
+    static func digits(_ text: String) -> String { text.filter { !$0.isWhitespace && !",，".contains($0) } }
 
     /// Keyed by field, then by stored value.
     private static let values: [String: [String: String]] = [
@@ -50,6 +53,7 @@ enum InvestmentLabel {
         "promise": ["open": "跟踪中", "kept": "已兑现", "missed": "未兑现", "revised": "已调整", "dropped": "已放弃"],
         "cause": ["information": "信息不足", "judgement": "判断有误", "execution": "执行偏差", "external": "外部变化"],
         "method": ["cashflow": "项目现金流", "dcf": "现金流折现", "multiple": "可比倍数"],
+        "valuation": ["market": "市场价格", "round": "最近一轮价格", "comparable": "可比公司", "cashflow": "现金流测算", "cost": "成本", "other": "其他"],
         "terminal": ["growth": "永续增长", "multiple": "退出倍数"],
         "basis": ["equity": "扣除净负债后价值的倍数", "enterprise": "企业价值倍数"],
         "investigation": ["draft": "草稿", "approved": "已批准", "running": "运行中", "paused": "已暂停", "completed": "已完成", "stopped": "已停止"],
@@ -61,7 +65,8 @@ enum InvestmentLabel {
         "stance": ["support": "支持", "conditional": "附条件支持", "oppose": "反对", "undecided": "暂不能判断"],
         "point": ["reason": "理由", "failure": "失败路径", "indicator": "预警指标", "mitigation": "缓释措施", "residual": "剩余风险", "question": "无法回答的问题"],
         "reply": ["accept": "接受", "partly": "部分接受", "reject": "不接受"],
-        "opinion": ["draft": "草稿", "submitted": "已提交"]
+        "opinion": ["draft": "草稿", "submitted": "已提交"],
+        "tranche": ["planned": "计划中", "reserved": "已预留", "committed": "已承诺", "paid": "已投出", "cancelled": "已取消"]
     ]
 
     /// Offered when a project is made. Any other name can be typed.
@@ -76,7 +81,7 @@ enum InvestmentLabel {
 
     /// Some records use a field name of their own for other words, such as the status of a promise.
     static func value(_ field: String, _ value: String, of type: String) -> String {
-        let own = [["promise", "status"], ["investigation", "state"], ["finding", "kind"], ["opinion", "state"]].contains([type, field])
+        let own = [["promise", "status"], ["investigation", "state"], ["finding", "kind"], ["opinion", "state"], ["tranche", "status"]].contains([type, field])
         return self.value(own ? type : field, value)
     }
 

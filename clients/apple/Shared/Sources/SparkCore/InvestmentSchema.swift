@@ -202,6 +202,13 @@ public enum InvestmentSchema {
             if let value = decimal(data.text("value")) { try need(isInRange(key, value), "value") }
         case "calculation": try calculation(data, path: path)
         case "peer": try need(decimal(data.text("multiple")) ?? 0 > 0, "multiple")
+        case "tranche":
+            // Small enough that every client adds it up exactly.
+            let amount = decimal(data.text("amount")) ?? 0, places = data.text("amount").split(separator: ".").dropFirst().first?.count ?? 0
+            try need(amount > 0 && amount < 1_000_000_000_000_000 && places <= 4, "amount")
+            try need(data.text("currency").utf8.count == 3 && data.text("currency").utf8.allSatisfy { (65...90).contains($0) }, "currency")
+            try need((data.text("status") == "paid") == (data["paidOn"] != nil), "paidOn")
+            try need(data.text("status") == "paid" || data["override"] == nil, "override")
         case "limits": try need(isNotNegative(data, "cost"), "cost")
         case "step":
             let kind = data.text("kind")
@@ -371,7 +378,8 @@ public enum InvestmentSchema {
         "round": {"question": "text:2000", "materials": "materials", "reviewers": "objects:reviewer:20", "due": "date", "timezone": "zone", "cancelled": "text:1000?"},
         "opinion": {"round": "ref:round", "state": "enum:draft|submitted", "role": "enum:industry|technology|customer|finance|strategy|risk|challenger?", "stance": "enum:support|conditional|oppose|undecided?", "points": "objects:point:20", "model": "line:120?", "materials": "materials?", "cost": "line:40?", "to": "ref:opinion?", "point": "int:0:19?", "reply": "enum:accept|partly|reject?"},
         "memo": {"title": "line:200", "request": "text:4000", "amount": "text:2000?", "option": "ref:option?", "strategy": "text:4000?", "worst": "text:4000?", "plan": "text:4000?", "summary": "text:4000?"},
-        "outlook": {"title": "line:120", "subject": "id?", "option": "ref:option?", "strength": "text:2000?", "upside": "text:4000", "premises": "refs:thesis?", "downside": "text:4000", "calculation": "ref:calculation?", "note": "text:2000?"}
+        "outlook": {"title": "line:120", "subject": "id?", "option": "ref:option?", "strength": "text:2000?", "upside": "text:4000", "premises": "refs:thesis?", "downside": "text:4000", "calculation": "ref:calculation?", "note": "text:2000?"},
+        "tranche": {"name": "line:120", "amount": "decimal", "currency": "line:3", "status": "enum:planned|reserved|committed|paid|cancelled", "due": "date?", "paidOn": "date?", "conditions": "refs:condition?", "override": "text:2000?", "correction": "text:2000?", "note": "text:2000?"}
       }
     }
     """#

@@ -38,6 +38,9 @@ FINAL = ("decision", "preview", "memo")
 RESPONSES = ("track", "adjust", "respond")
 # The terms of these sites forbid use with a model. The same list is in contracts/schemas/investment/sources.json.
 CLOSED_HOSTS = ("hkexnews.hk", "hkex.com.hk")
+# Money of a proposal by how certain it is. What was cancelled counts nowhere.
+FUNDED = ("planned", "reserved", "committed", "paid")
+PAID_FIELDS = ("amount", "currency", "status", "paidOn")
 # A reviewer who was asked to argue against the proposal. Counted apart from the others.
 CHALLENGER = "challenger"
 STEP_PLAN = ("key", "question", "kind", "materials", "query", "round")
@@ -220,6 +223,13 @@ def _relations(kind, data, path=""):
         need(("renews" in data) == ("afresh" in data), path + "afresh")
         for key in ("stands", "process"):
             need(data["kind"] == "outcome" or key not in data, path + key)
+    elif kind == "tranche":
+        # Small enough that every client adds it up exactly.
+        amount = decimal(data["amount"])
+        need(0 < amount < 10 ** 15 and amount.as_tuple().exponent >= -4, path + "amount")
+        need(re.fullmatch("[A-Z]{3}", data["currency"]), path + "currency")
+        need((data["status"] == "paid") == ("paidOn" in data), path + "paidOn")
+        need(data["status"] == "paid" or "override" not in data, path + "override")
     elif kind == "expectation":
         need("low" not in data or "high" not in data or decimal(data["low"]) <= decimal(data["high"]), path + "high")
     elif kind == "preview":
@@ -836,6 +846,8 @@ class Project:
                 raise Refused(409, "still_referenced", records=users)
             if kind == "option" and old.get("baseline"):
                 self._require_baseline()
+            if kind == "tranche" and old["status"] == "paid":
+                raise Refused(409, "tranche_paid", records=[_key(record)])
             return
         lead = author == self.lead
         if kind in ("metric", "outlook"):
@@ -900,6 +912,8 @@ class Project:
                 self._require_baseline()
         elif kind == "memo":
             need(self.kind == "enterprise", "type")
+        elif kind == "tranche":
+            self._verify_tranche(record, old, data)
         elif kind == "decision":
             need(data["kind"] != "resolution" or self.kind == "enterprise", "kind")
             need(data["kind"] != "diary" or self.kind != "enterprise", "kind")
@@ -916,6 +930,24 @@ class Project:
             material = self.materials.get(data["material"])
             body = text(material) if material and self.readable(data["material"]) else None
             need(body is not None and quote(body, data["position"]) is not None, "position")
+
+    def _verify_tranche(self, record, old, data):
+        """Records money and moves none. Whoever pays before the conditions are met says why."""
+        need(self.kind == "enterprise", "type")
+        # A condition of another purpose, once met, speaks against the plan.
+        for key in set(data.get("conditions", ())) - set((old or {}).get("conditions", ())):
+            need(self.record("condition", key)["data"]["purpose"] == "prerequisite", "conditions")
+        paid = old is not None and old["status"] == "paid"
+        if paid and "correction" not in data and any(old.get(key) != data.get(key) for key in PAID_FIELDS):
+            raise Refused(400, "correction_required", "correction")
+        if data["status"] != "paid":
+            return
+        need(data["paidOn"] <= day(record["at"], self.zone), "paidOn")
+        if "override" in data or paid and old.get("conditions") == data.get("conditions"):
+            return
+        unmet = [item for item in (self.record("condition", key) for key in data.get("conditions", ())) if not self.fulfilled(item)]
+        if unmet:
+            raise Refused(409, "conditions_open", "override", [_key(item) for item in unmet])
 
     def _verify_round(self, record, before, author):
         """A round fixes the question, the materials, the reviewers and the deadline. It can only be cancelled."""
@@ -1329,6 +1361,27 @@ class Project:
         outcome = next((item for item in reversed(decisions) if item["data"]["kind"] == "outcome" and item["data"]["about"] == last["id"]), None)
         return dict(decision=last, outcome=outcome, next=(outcome or last)["data"].get("nextReview", ""))
 
+    # Money
+
+    def funding(self):
+        """Totals per currency, never converted. Everyone in the project sees them, as they see its other figures.
+        This and the records are the places to change if that should ever differ."""
+        totals = {}
+        for item in self.current("tranche"):
+            data = item["data"]
+            if data["status"] in FUNDED:
+                row = totals.setdefault(data["currency"], dict.fromkeys(FUNDED, Decimal(0)))
+                row[data["status"]] += decimal(data["amount"])
+        return [dict(currency=currency, **{name: _plain(value) for name, value in row.items()}) for currency, row in sorted(totals.items())]
+
+    def ready(self, tranche):
+        """The day the last condition was confirmed, when that happened after the tranche was last written."""
+        found = [self.record("condition", key) for key in tranche["data"].get("conditions", ())]
+        if not found or not all(item["data"].get("met") for item in found):
+            return None
+        last = max(found, key=lambda item: item["seq"])
+        return day(last["at"], self.zone) if last["seq"] > tranche["seq"] else None
+
     # Due items
 
     def due(self, today, viewer=None):
@@ -1359,11 +1412,24 @@ class Project:
                     and any(other["member"] == viewer for other in item["data"]["reviewers"])
                     and all(other["author"] != viewer for other in self.submitted(item))):
                 found.append(dict(record=item, date=item["data"]["due"], key=f"due:{_key(item)}:{item['data']['due']}"))
+        for item in self.current("tranche"):
+            if item["data"]["status"] in ("planned", "reserved", "committed"):
+                ready = self.ready(item)
+                if ready and item["data"].get("due", "9999") > today:
+                    found.append(dict(record=item, date=ready, key=f"due:{_key(item)}:{ready}"))
+                else:
+                    add(item, "due")
         settled = self._settled()
         for item in self.current("decision"):
             if item["id"] not in settled:
                 add(item, "nextReview")
         return sorted(found, key=lambda item: (item["date"], item["key"]))
+
+
+def _plain(value):
+    """Without an exponent or trailing zeros."""
+    text = format(value, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 def _key(record):
