@@ -1,7 +1,9 @@
 import Foundation
 import SparkMobile
 
-/// Makes a phone library of a library of this Mac: `Spark --copy-for-phone <library> <folder> [reading log] [subscriptions]`.
+/// Makes a phone library of a library of this Mac: `Spark --copy-for-phone <library> <folder> [reading log] [subscriptions] [--some <n>]`.
+/// With `--some`, only articles with something of the person's own on them and the newest n of each category.
+/// Beside the folder, `phone-ledger.json` says what was written for which article.
 /// A cable then brings the folder onto the phone. The library is only read, and only counts are printed.
 /// A folder that already holds a phone library keeps what it has, so the same command can run again.
 enum PhoneExport {
@@ -12,11 +14,31 @@ enum PhoneExport {
         var articles = 0, files = 0, missingPictures = 0, webPictures = 0, tooLarge = 0, read = 0, readUnknown = 0
     }
 
+    static let ledger = "phone-ledger.json"
+
+    struct Row: Codable, Equatable {
+        struct Left: Codable, Equatable {
+            let name, path, why: String
+            var size: Int64?
+        }
+        let id, key: String
+        let documents: [String]
+        let content, files: String
+        let exported: Int
+        let left: [Left]
+    }
+
     @MainActor static func run(_ arguments: [String]) async -> Int32 {
+        var arguments = arguments, some: Int?
+        if let place = arguments.firstIndex(of: "--some") {
+            guard arguments.count > place + 1, let number = Int(arguments[place + 1]), number >= 0 else { return usage() }
+            some = number
+            arguments.removeSubrange(place...(place + 1))
+        }
         guard let place = arguments.firstIndex(of: argument), arguments.count > place + 2 else { return usage() }
         let rest = arguments.dropFirst(place + 1).map { URL(fileURLWithPath: $0) }
         do {
-            let (report, tally) = try await copy(rest[0], to: rest[1], log: rest.count > 2 ? Data(contentsOf: rest[2]) : nil, subscriptions: rest.count > 3 ? Data(contentsOf: rest[3]) : nil)
+            let (report, tally) = try await copy(rest[0], to: rest[1], log: rest.count > 2 ? Data(contentsOf: rest[2]) : nil, subscriptions: rest.count > 3 ? Data(contentsOf: rest[3]) : nil, some: some)
             print("articles \(report.articles), added \(tally.added), known \(tally.known), marks \(tally.marks), marks kept as text \(tally.unplaced), read \(report.read), log lines without article \(report.readUnknown)")
             print("files \(report.files), pictures on the web \(report.webPictures), pictures missing \(report.missingPictures), files too large \(report.tooLarge)")
             print("subscriptions \(tally.feeds), without a feed \(tally.leftFeeds)")
@@ -28,26 +50,63 @@ enum PhoneExport {
     }
 
     private static func usage() -> Int32 {
-        print("\(argument) <library> <folder> [reading log] [subscriptions]")
+        print("\(argument) <library> <folder> [reading log] [subscriptions] [--some <n>]")
         return 2
     }
 
-    @MainActor static func copy(_ source: URL, to target: URL, log: Data? = nil, subscriptions: Data? = nil) async throws -> (Report, PhoneCopy.Tally) {
+    @MainActor static func copy(_ source: URL, to target: URL, log: Data? = nil, subscriptions: Data? = nil, some: Int? = nil) async throws -> (Report, PhoneCopy.Tally) {
         let location = try LibraryLocation(source)
-        let inside = target.standardizedFileURL.resolvingSymlinksInPath().path + "/"
-        guard !inside.hasPrefix(location.folder.path + "/") else { throw LibraryIssue.protected }
+        guard !(real(target) + "/").hasPrefix(location.folder.path + "/") else { throw LibraryIssue.protected }
         let library = try await LocalLibrary.load(LocalLibrary.scan(location), indexing: false)
         var report = Report(), phone = PhoneCopy(root: target)
         let opened = try log.map { try dates($0, in: library, &report) } ?? [:]
-        for article in library.articles {
-            var copy = Self.article(article, in: library, &report)
-            copy.opened = opened[article.id]
-            try await phone.add(copy)
-            report.articles += 1
+        // In the order of their ids, so that of two files with the same number the same one keeps it every time.
+        let all = library.articles.sorted { $0.id < $1.id }
+        var keys = [String: String](), numbers = Set<String>()
+        for article in all {
+            if let number = article.sparkID, !number.isEmpty, numbers.insert(number).inserted { keys[article.id] = number } else { keys[article.id] = article.id }
         }
+        let place = target.standardizedFileURL.deletingLastPathComponent().appendingPathComponent(ledger)
+        var rows = [Row]()
+        do { rows = try JSONDecoder().decode([Row].self, from: Data(contentsOf: place)) } catch CocoaError.fileReadNoSuchFile {}
+        var listed = Set(rows.map(\.id))
+        let chosen = some.map { choose($0, of: all, in: library) }
+        func keep() throws {
+            try FileManager.default.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(rows).write(to: place, options: .atomic)
+        }
+        do {
+            for article in all where chosen?.contains(article.id) != false {
+                var left = [Row.Left]()
+                var copy = Self.article(article, in: library, &report, &left)
+                copy.key = keys[article.id] ?? article.id
+                copy.opened = opened[article.id]
+                if let written = try await phone.add(copy), listed.insert(written.id).inserted {
+                    rows.append(Row(id: written.id, key: copy.key, documents: article.documents.map(\.path), content: written.content,
+                                    files: written.files, exported: Int(Date().timeIntervalSince1970), left: left))
+                }
+                report.articles += 1
+            }
+        } catch {
+            try? keep()
+            throw error
+        }
+        try keep()
         if let subscriptions { try phone.add(subscriptions: subscriptions) }
         try phone.finish()
         return (report, phone.tally)
+    }
+
+    /// The path as the location of a library has it, also for a folder that is not there yet. Foundation leaves out `/private`.
+    private static func real(_ url: URL) -> String {
+        var url = url.standardizedFileURL, rest = [String]()
+        while url.path != "/", !FileManager.default.fileExists(atPath: url.path) {
+            rest.insert(url.lastPathComponent, at: 0)
+            url.deleteLastPathComponent()
+        }
+        guard let found = realpath(url.path, nil) else { return url.path }
+        defer { free(found) }
+        return rest.reduce(URL(fileURLWithPath: String(cString: found))) { $0.appendingPathComponent($1) }.path
     }
 
     /// The journal keeps 300 articles, so the log goes through it in pieces.
@@ -65,9 +124,26 @@ enum PhoneExport {
         return dates
     }
 
+    /// Those with marks, thoughts, a remark, a star or "later", and the newest of each category.
+    private static func choose(_ newest: Int, of all: [Article], in library: LocalLibrary) -> Set<String> {
+        var chosen = Set<String>()
+        for article in all {
+            let own = article.wasStarred || article.wasLater || !article.remark.isEmpty || article.documents.contains { document in
+                let text = PhoneText(document.markdown, title: article.title, link: nil) { _ in nil }
+                return !text.reflections.isEmpty || !text.notes.isEmpty || text.body.contains(PhoneCopy.opens)
+            }
+            if own { chosen.insert(article.id) }
+        }
+        func date(_ article: Article) -> Date { article.meta.collected ?? article.meta.published ?? article.modified ?? .distantPast }
+        for group in Dictionary(grouping: all, by: \.kind).values {
+            chosen.formUnion(group.sorted { (date($0), $0.id) > (date($1), $1.id) }.prefix(newest).map(\.id))
+        }
+        return chosen
+    }
+
     // MARK: One article
 
-    static func article(_ article: Article, in library: LocalLibrary, _ report: inout Report) -> PhoneCopy.Article {
+    static func article(_ article: Article, in library: LocalLibrary, _ report: inout Report, _ left: inout [Row.Left]) -> PhoneCopy.Article {
         var copy = PhoneCopy.Article(), files = Files(library: library)
         copy.key = article.id
         (copy.title, copy.category, copy.source, copy.tags) = (article.title, article.kind, article.source, article.tags)
@@ -95,7 +171,7 @@ enum PhoneExport {
             return text.body
         }
         for document in article.documents {
-            for path in [document.pdf, document.video].compactMap({ $0 }) { files.attach(path, from: document.path) }
+            for path in [document.pdf, document.video].compactMap({ $0 }) where files.attach(path, from: document.path) == nil { files.leftOut(path, from: document.path) }
             let isMarked = !ReviewExtract.parse(document.markdown).isEmpty
             switch document.label {
             case "小结":
@@ -133,6 +209,7 @@ enum PhoneExport {
         report.missingPictures += files.missing
         report.webPictures += files.web
         report.tooLarge += files.tooLarge
+        left = files.left
         return copy
     }
 
@@ -149,6 +226,16 @@ enum PhoneExport {
         private(set) var all = [PhoneCopy.Article.File]()
         private(set) var missing = 0, web = 0, tooLarge = 0
         private var names = [String: String?]()
+        private(set) var left = [Row.Left]()
+        private var sizes = [String: Int64]()
+
+        /// Notes, once, that a file of the article did not come along.
+        func leftOut(_ link: String, from document: String) {
+            guard !link.contains("://") else { return }
+            let path = LibraryAsset.resolve(link, from: document) ?? link
+            guard !left.contains(where: { $0.path == path }) else { return }
+            left.append(.init(name: (path as NSString).lastPathComponent, path: path, why: sizes[path] == nil ? "missing" : "too large", size: sizes[path]))
+        }
 
         init(library: LocalLibrary) { self.library = library }
 
@@ -175,7 +262,10 @@ enum PhoneExport {
             do {
                 let (file, size) = try asset.openVerified(limit: .max)
                 defer { try? file.close() }
-                if size > PhoneExport.largest { tooLarge += 1 } else { data = try file.readToEnd() }
+                if size > PhoneExport.largest {
+                    tooLarge += 1
+                    sizes[path] = Int64(size)
+                } else { data = try file.readToEnd() }
             } catch {}
             guard let data, !data.isEmpty else { names[path] = .some(nil); return nil }
             let name = free((path as NSString).lastPathComponent)
@@ -191,7 +281,8 @@ enum PhoneExport {
                 web += 1
                 return picture.address.absoluteString
             }
-            missing += 1
+            if LibraryAsset.resolve(link, from: document).flatMap({ sizes[$0] }) == nil { missing += 1 }
+            leftOut(link, from: document)
             return nil
         }
     }
@@ -205,7 +296,8 @@ private extension LocalLibrary {
 struct PhoneText {
     private(set) var body = "", notes = [String](), reflections = [String]()
 
-    private static let marks = /(?<!=)==([^=\n](?:=?[^=\n])*)==(?!=)((?:\[\^note-\d+\])*)/
+    // The signs in front are taken along, so that a longer run of them, such as a rule, is no mark.
+    private static var marks: Regex<(Substring, Substring, Substring, Substring)> { /(=*)==([^=\n](?:=?[^=\n])*)==(?:(?!=)|(?===(?!=)))((?:\[\^note-\d+\])*)/ }
 
     init(_ source: String, title: String, link: String?, told: Set<String> = [], file: (String) -> String?) {
         let source = source.replacing("\r\n", with: "\n").filter { $0 != PhoneCopy.opens && $0 != PhoneCopy.closes }
@@ -265,11 +357,11 @@ struct PhoneText {
             let code = lines[index].contains("`") ? lines[index].ranges(of: /(`+)[^\n]*?\1/) : []
             let line = lines[index]
             lines[index] = line.replacing(Self.marks) { match in
-                guard !code.contains(where: { $0.overlaps(match.range) }) else { return String(match.0) }
-                let numbers = match.2.matches(of: /note-(\d+)/).map { String($0.1) }
+                guard match.1.isEmpty, !code.contains(where: { $0.overlaps(match.range) }) else { return String(match.0) }
+                let numbers = match.3.matches(of: /note-(\d+)/).map { String($0.1) }
                 used.formUnion(numbers)
                 made.append(numbers.compactMap { definitions[$0] }.joined(separator: "\n"))
-                return "\(PhoneCopy.opens)\(match.1)\(PhoneCopy.closes)"
+                return "\(PhoneCopy.opens)\(match.2)\(PhoneCopy.closes)"
             }
             lines[index] = Self.linked(lines[index], file)
         }

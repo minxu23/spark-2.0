@@ -41,9 +41,11 @@ import SparkMobile
 
         - 条目==一==
 
+        ==甲句====乙句==
+
         **重要的**又来一次。
 
-        ![图](attachments/0123456789abcdef.png) ![](attachments/fedcba9876543210.png) [另一篇](乙.md)
+        ![图](attachments/0123456789abcdef.png) ![](attachments/fedcba9876543210.png) [另一篇](乙.md) ![](attachments/none.png)
 
         [阅读原文](http://example.com/a)
 
@@ -54,6 +56,11 @@ import SparkMobile
         [^note-1]: 我的批注
         """)
         try put("剪藏/attachments/0123456789abcdef.png", "图")
+        try put("剪藏/大.md", "---\ntitle: \"大\"\n---\n\n# 大\n\n![](attachments/big.png)\n")
+        try put("剪藏/attachments/big.png", "")
+        let big = try FileHandle(forWritingTo: root.appendingPathComponent("Spark/剪藏/attachments/big.png"))
+        try big.truncate(atOffset: UInt64(PhoneExport.largest) + 1)
+        try big.close()
         try put("剪藏/.image-sources.json", #"{"images":{"fedcba9876543210.png":"https://example.com/p.png"}}"#)
         try put("播客/节目/.manifest.json", #"{"content_type":"series","entries":{"e1":{"ok":true,"entry":{"id":"e1","title":"一期","url":"https://www.youtube.com/watch?v=abcdefghijk","publish_date":"20261003"},"summary":{"tldr":"节目一句话"},"note_relative_path":"notes/20261003 一期.md","speech_relative_path":"speech/20261003_一期.md","relative_path":"transcripts/20261003_一期.md"}}}"#)
         try put("播客/节目/notes/20261003 一期.md", "---\n链接: \"https://www.youtube.com/watch?v=abcdefghijk\"\n---\n\n# 一期\n\n> 节目一句话\n\n### 要点\n\n内容\n\n---\n[整理稿](<../speech/20261003_一期.md>) · [原链接](https://www.youtube.com/watch?v=abcdefghijk)\n")
@@ -64,9 +71,19 @@ import SparkMobile
         let target = root.appendingPathComponent("Local")
         let log = Data(#"{"path":"Spark/剪藏/甲.md","at":1790000000}"#.utf8 + [10])
         let list = Data(#"{"subscriptions":[{"name":"源","url":"https://example.com/feed","kind":"track","category":"组"}]}"#.utf8)
-        let (report, tally) = try await PhoneExport.copy(root, to: target, log: log, subscriptions: list)
-        #expect((tally.added, tally.known, tally.marks, tally.unplaced, tally.feeds) == (2, 0, 2, 0, 1))
-        #expect(report.files == 2 && report.webPictures == 1 && report.missingPictures == 0 && report.read == 1)
+        let library = root.appendingPathComponent("Spark")
+        let (report, tally) = try await PhoneExport.copy(library, to: target, log: log, subscriptions: list)
+        #expect((tally.added, tally.known, tally.marks, tally.unplaced, tally.feeds) == (3, 0, 4, 0, 1))
+        #expect(report.files == 2 && report.webPictures == 1 && report.missingPictures == 1 && report.tooLarge == 1 && report.read == 1)
+
+        // Beside the folder, a row for each article that says what was written and what did not come along.
+        let ledger = root.appendingPathComponent("phone-ledger.json")
+        let rows = try JSONDecoder().decode([PhoneExport.Row].self, from: Data(contentsOf: ledger))
+        let ids = try FileManager.default.contentsOfDirectory(atPath: target.appendingPathComponent("Documents").path)
+        #expect(Set(rows.map(\.id)) == Set(ids) && rows.count == 3 && rows.allSatisfy { !$0.documents.isEmpty && !$0.content.isEmpty })
+        let left = rows.flatMap(\.left)
+        #expect(Set(left.map { $0.name + " " + $0.why }) == ["none.png missing", "big.png too large"])
+        #expect(left.first { $0.name == "big.png" }?.size == PhoneExport.largest + 1)
 
         let folders = try FileManager.default.contentsOfDirectory(at: target.appendingPathComponent("Documents"), includingPropertiesForKeys: nil)
         let texts = try folders.map { try String(contentsOf: $0.appendingPathComponent("body-1.md"), encoding: .utf8) }
@@ -80,8 +97,16 @@ import SparkMobile
         #expect(["我的批注", "很好。", "我的备注", "标签一"].allSatisfy(state.contains))
         #expect(FileManager.default.fileExists(atPath: target.appendingPathComponent("Feeds/manual").path))
 
-        let again = try await PhoneExport.copy(root, to: target, log: log, subscriptions: list).1
-        #expect((again.added, again.known, again.feeds) == (0, 2, 0))
-        await #expect(throws: LibraryIssue.self) { try await PhoneExport.copy(root, to: root.appendingPathComponent("Spark/x")) }
+        let again = try await PhoneExport.copy(library, to: target, log: log, subscriptions: list).1
+        #expect((again.added, again.known, again.feeds) == (0, 3, 0))
+        #expect(try JSONDecoder().decode([PhoneExport.Row].self, from: Data(contentsOf: ledger)) == rows)
+
+        // A small batch has the same ids, so the whole export later adds only the rest.
+        let small = root.appendingPathComponent("small/Local")
+        let first = try await PhoneExport.copy(library, to: small, some: 0).1
+        #expect((first.added, first.known) == (1, 0))
+        let rest = try await PhoneExport.copy(library, to: small).1
+        #expect((rest.added, rest.known) == (2, 1))
+        await #expect(throws: LibraryIssue.self) { try await PhoneExport.copy(library, to: library.appendingPathComponent("x/y")) }
     }
 }

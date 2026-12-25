@@ -39,6 +39,11 @@ import SparkCore
         public var added = 0, known = 0, marks = 0, unplaced = 0, feeds = 0, leftFeeds = 0
     }
 
+    /// What the phone holds of an article as it came from here, for the Mac's own record of it.
+    public struct Written: Sendable {
+        public let id, content, files: String
+    }
+
     public private(set) var tally = Tally()
     private let library: LocalLibrary
     private let store: ReadingStore
@@ -52,11 +57,20 @@ import SparkCore
 
     public nonisolated static func name(_ key: String) -> String { "mac-" + SparkTransport.fingerprint(Data(key.utf8)).prefix(40) }
 
-    public mutating func add(_ article: Article) async throws {
+    /// Nil for one that is there already and was changed or thrown away there since.
+    @discardableResult public mutating func add(_ article: Article) async throws -> Written? {
         let id = Self.name(article.key)
+        if let there = try await library.entry(id) {
+            tally.known += 1
+            // Untouched since it was written, so what lies there is what was written, also after an export that stopped halfway.
+            guard there.rev == 1, there.origin == Self.origin, let body = try await library.whole(id)?.body else { return nil }
+            return Self.written(there, body)
+        }
         // Also one that the person has thrown away on the phone.
-        if try await library.entry(id) != nil { return tally.known += 1 }
-        if try await library.deleted(id) != nil { return tally.known += 1 }
+        if try await library.deleted(id) != nil {
+            tally.known += 1
+            return nil
+        }
         let title = article.title.short(300)
         let clean = String(article.body.filter { $0 != Self.opens && $0 != Self.closes })
         let (marks, lost) = Self.highlights(article.body, clean: clean, title: title, notes: article.notes, at: article.opened ?? article.updated)
@@ -82,6 +96,11 @@ import SparkCore
         tally.added += 1
         tally.marks += marks.count
         tally.unplaced += lost.count
+        return Self.written(entry, clean)
+    }
+
+    private static func written(_ entry: LocalLibrary.Entry, _ body: String) -> Written {
+        Written(id: entry.id, content: LocalLibrary.digest(entry.title, body), files: LocalLibrary.digest(of: entry.files.map { ($0.name, $0.digest) }))
     }
 
     /// Takes the list of Spark 1.0. The phone does not ask these sources by itself, because another place already does.
