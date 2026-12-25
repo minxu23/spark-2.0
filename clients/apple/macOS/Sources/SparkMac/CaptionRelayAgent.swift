@@ -78,7 +78,10 @@ import ServiceManagement
     static func renew() {
         guard CaptionRelayStore.own.settings != nil else { return }
         Task {
-            if let wanted = try? configuration(), (try? Data(contentsOf: job.file)) == wanted, await job.isLoaded { return }
+            func values(_ data: Data?) -> NSDictionary? {
+                data.flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? NSDictionary
+            }
+            if let wanted = values(try? configuration()), values(try? Data(contentsOf: job.file)) == wanted, await job.isLoaded { return }
             guard !needsApproval else { return }
             try? await register()
         }
