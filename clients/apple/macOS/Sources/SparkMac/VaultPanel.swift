@@ -19,6 +19,9 @@ struct VaultPanel: View {
     @State private var host = HostWindow()
     @State private var picker: NSOpenPanel?
     @State private var focus: VaultPasswordField.Focus? = .end
+    @AppStorage("spark2.vault.list.width") private var listWidth = 270.0
+    /// The width while the line is dragged, kept when it is let go.
+    @State private var dragged: Double?
     @Environment(ReaderPreferences.self) private var prefs
 
     init(library: URL?, session: VaultSession) {
@@ -134,31 +137,48 @@ struct VaultPanel: View {
     }
 
     private var reading: some View {
-        HSplitView {
-            VStack(alignment: .leading, spacing: 0) {
-                List(session.items, selection: $selection) { item in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: item.title).lineLimit(2)
-                        Text(verbatim: [item.kind, item.source, item.date].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
-                    }.padding(.vertical, 3).tag(item.id)
+        GeometryReader { space in
+            let widest = max(180, min(480, space.size.width - 300))
+            let width = min(max(dragged ?? listWidth, 180), widest)
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    List(session.items, selection: $selection) { item in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: item.title).lineLimit(2)
+                            Text(verbatim: [item.kind, item.source, item.date].filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                        }.padding(.vertical, 3).tag(item.id)
+                    }
+                    .scrollContentBackground(.hidden)
+                    VStack(alignment: .leading, spacing: 4) {
+                        if session.busy { Label("正在读取标题…", systemImage: "ellipsis") }
+                        if session.damaged > 0 { Text("\(session.damaged) 篇打不开，文件可能已损坏或来自更新版本。") }
+                        if session.waiting > 0 { Text("\(session.waiting) 篇还没从 iCloud 下载到这台 Mac。") }
+                    }.font(.caption).foregroundStyle(Theme.muted).padding(10)
                 }
-                .scrollContentBackground(.hidden)
-                VStack(alignment: .leading, spacing: 4) {
-                    if session.busy { Label("正在读取标题…", systemImage: "ellipsis") }
-                    if session.damaged > 0 { Text("\(session.damaged) 篇打不开，文件可能已损坏或来自更新版本。") }
-                    if session.waiting > 0 { Text("\(session.waiting) 篇还没从 iCloud 下载到这台 Mac。") }
-                }.font(.caption).foregroundStyle(Theme.muted).padding(10)
-            }
-            .frame(minWidth: 180, idealWidth: 270, maxWidth: 480, maxHeight: .infinity).background(Theme.sidebar)
-            // One view on this side, so that the split keeps its place when another article opens.
-            Group {
+                .frame(width: width).background(Theme.sidebar)
+                Divider()
+                    .overlay {
+                        Color.clear.frame(width: 9).contentShape(Rectangle())
+                            .onHover { ($0 ? NSCursor.resizeLeftRight : .arrow).set() }
+                            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("vault.reading"))
+                                .onChanged { dragged = min(max($0.location.x, 180), widest) }
+                                .onEnded { _ in
+                                    if let dragged { listWidth = dragged }
+                                    dragged = nil
+                                })
+                            .accessibilityElement()
+                            .accessibilityLabel("列表宽度")
+                            .accessibilityValue("\(Int(width))")
+                            .accessibilityAdjustableAction { listWidth = min(max(width + ($0 == .increment ? 20 : -20), 180), widest) }
+                    }
+                    .zIndex(1)
                 if let item = session.item, item.id == selection { article(item) } else {
                     Text(session.message.isEmpty ? (session.items.isEmpty && !session.busy ? "保险箱是空的" : "选择一篇阅读") : session.message)
                         .foregroundStyle(Theme.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity).layoutPriority(1)
+            .coordinateSpace(.named("vault.reading"))
         }
     }
 
@@ -247,6 +267,7 @@ private struct VaultArticle: View {
     let item: VaultItem
     @Environment(ReaderPreferences.self) private var prefs
     @State private var blocks = [ArticleBlock]()
+    @State private var excerpts = [[ArticleBlock]]()
     private var size: Double { prefs.layout.size }
 
     var body: some View {
@@ -263,7 +284,9 @@ private struct VaultArticle: View {
                 }
                 if !item.excerpts.isEmpty {
                     Text("摘录").font(.system(size: size * 1.1, weight: .bold)).padding(.top, 10)
-                    ForEach(Array(item.excerpts.enumerated()), id: \.offset) { LongText(text: $0.element) }
+                    ForEach(Array(excerpts.enumerated()), id: \.offset) { _, excerpt in
+                        VStack(alignment: .leading, spacing: 12) { ForEach(excerpt) { VaultBlock(block: $0, item: item) } }
+                    }
                 }
             }
             // Size, spacing, width and font as set for other articles.
@@ -272,7 +295,10 @@ private struct VaultArticle: View {
             .frame(maxWidth: prefs.layout.width, alignment: .leading).frame(maxWidth: .infinity).padding(24)
         }
         .textSelection(.enabled)
-        .task { blocks = ArticleBlock.parse(item.body, title: item.summary.title) }
+        .task {
+            blocks = ArticleBlock.parse(item.body, title: item.summary.title)
+            excerpts = item.excerpts.map { ArticleBlock.parse($0) }
+        }
     }
 }
 
