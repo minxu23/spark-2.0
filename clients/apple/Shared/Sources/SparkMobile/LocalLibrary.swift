@@ -95,6 +95,12 @@ public actor LocalLibrary {
         /// The text is that of a paper, although a subscription brought it and its category stays.
         var holdsPaper: Bool?
 
+        /// Of a talk at a meeting: the track it belongs to, and its number in the list of its meeting.
+        var track: String?
+        var number: Int?
+        /// A page about a meeting rather than a talk at it: `MeetingRole`.
+        var role: String?
+
         var isPaper: Bool { category == Paper.category || holdsPaper == true }
 
         var bytes: Int { files.reduce(0) { $0 + $1.size } }

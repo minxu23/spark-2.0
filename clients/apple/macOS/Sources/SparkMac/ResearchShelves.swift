@@ -1,4 +1,5 @@
 import SwiftUI
+import SparkMobile
 
 extension ShelfPage {
     func news(_ items:[Article],_ all:[Article])->some View {

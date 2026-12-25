@@ -30,6 +30,10 @@ import SparkCore
         public var updated = Date(), created = Date()
         public var published: Date?
         public var link: String?, author: String?
+        /// Of a talk at a meeting: its track, and its number in the list of the meeting.
+        public var track: String?, number: Int?
+        /// A page about a meeting rather than a talk at it.
+        public var role: MeetingRole?
         public var seconds = 0
         public var isSummarized = false
         public init() {}
@@ -95,6 +99,7 @@ import SparkCore
         (entry.link, entry.author, entry.origin) = (article.link, article.author, Self.origin)
         entry.published = article.published.map { Int($0.timeIntervalSince1970) }
         entry.seconds = article.seconds > 0 ? article.seconds : nil
+        (entry.track, entry.number, entry.role) = (article.track?.short(200), article.number, article.role?.rawValue)
         entry.writer = article.isSummarized ? "Spark 1.0" : nil
         try await library.create(entry, body: clean, files: article.files.map(\.data))
         // Words that have no place on the page any more stay with the thoughts about the article.

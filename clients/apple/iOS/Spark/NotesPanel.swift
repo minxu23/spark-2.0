@@ -118,9 +118,10 @@ struct NotesPanel: View {
     /// A note whose paragraph was edited. Nothing moves by itself: the person puts it back or lets it go.
     private func former(_ note: EarlierNotes.Item) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !note.note.isEmpty { Text(simplified: note.note).font(.noteText).foregroundStyle(Color.tone(.ink)).textSelection(.enabled) }
             if let quote = note.quote {
-                Text(simplified: ArticleText.plain(quote)).lineLimit(4).modifier(Quoted())
+                QuoteRecord(words: quote, note: note.note).textSelection(.enabled)
+            } else if !note.note.isEmpty {
+                CommentBox(text: note.note).textSelection(.enabled)
             }
             HStack(spacing: 24) {
                 if note.places.count == 1, let place = note.places.first {
@@ -155,30 +156,25 @@ struct NotesPanel: View {
     }
 
     private func row(quote: String?, note: String, remark: String?, open: @escaping () -> Void) -> some View {
-        Button(action: open) {
-            VStack(alignment: .leading, spacing: 6) {
-                // The person's own words first. The passage under them says what they are about.
-                if !note.isEmpty { Text(simplified: note).font(.noteText).foregroundStyle(Color.tone(.ink)) }
-                if let quote { Text(simplified: quote).lineLimit(4).modifier(Quoted()) }
+        VStack(alignment: .leading, spacing: 6) {
+            if let quote {
+                QuoteRecord(words: quote, note: note, open: open)
                 if let remark { Text(remark).font(.meta).foregroundStyle(Color.tone(.warm)) }
+            } else {
+                // The words were not found again. The row still opens what was written.
+                Button(action: open) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !note.isEmpty { CommentBox(text: note) }
+                        if let remark { Text(remark).font(.meta).foregroundStyle(Color.tone(.warm)) }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
             }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .plainRow()
     }
-}
-
-private extension Font {
-    /// 16 at the usual size, like the body of a list.
-    static let noteText = Font.system(.callout)
-}
-
-/// The passage under a note: 14 at the usual size.
-private struct Quoted: ViewModifier {
-    @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = 14
-    func body(content: Content) -> some View { content.font(.system(size: size)).foregroundStyle(Color.tone(.muted)) }
 }
 
 /// One note. Every change is kept at once, so closing the sheet loses nothing.

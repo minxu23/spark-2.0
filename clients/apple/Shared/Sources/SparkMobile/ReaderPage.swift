@@ -128,12 +128,30 @@ import SparkCore
         let section = asSummary ? summary?.section ?? text : text, all = blocks[section] ?? [], both = bilinguals[section]
         guard summary != nil || !asSummary else { return [] }
         let places = summary?.section == section ? summary?.places : nil, said = said, key = Showing(asSummary: asSummary, language: language)
-        if let known = showing[key] { return known }
+        let origin = asSummary ? [] : originLines?.hidden ?? []
+        if let known = showing[key] { return origin.isEmpty ? known : known.filter { !origin.contains($0.id) } }
         let found = all.enumerated().filter { place, block in
             (asSummary ? places?.contains(place) == true : places?.contains(place) != true && !(section == .body && said.contains(place))) && both?.shows(block.id, in: language) != false
         }.map(\.element)
         showing[key] = found
-        return found
+        return origin.isEmpty ? found : found.filter { !origin.contains($0.id) }
+    }
+
+    /// The list at the start of the text that the line below the title says instead. An episode keeps its text.
+    public var originLines: OriginLines? {
+        // A page that was only just read has no line below a title, and would lose what its list says.
+        guard item.kind != .job, document != nil, !["播客", "简报"].contains(item.category ?? "") else { return nil }
+        let marked = Set(record.highlights.compactMap { highlight in highlight.section == text ? spots[highlight.id]?.path.first : nil })
+        return OriginLines(blocks[text] ?? [], kept: marked)
+    }
+
+    /// The one line below the title: what it is, where it comes from, and when it came out and was saved.
+    public var line: [String] {
+        guard let origin = originLines, let document else { return facts }
+        let written = Self.written(document), kind = item.category.flatMap { $0.isEmpty ? nil : $0 } ?? "文章"
+        var seen = Set<String>()
+        return [kind, origin.source ?? item.source ?? "", written.author ?? "", origin.published ?? written.published.map { Self.day($0) + "发布" } ?? "", origin.collected ?? "", written.seconds.map(ArticleFacts.duration) ?? ""]
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
     public func bilingual(in section: ReadingSection) -> Bilingual? { bilinguals[section] }
@@ -265,7 +283,8 @@ import SparkCore
             go(to: highlight.section, block: spot.path[0])
         case .body, nil:
             // Only the title may have them, and then the article opens where it was left. To know that, all of it is read.
-            let parts = sections.map { ($0, blocks[$0] ?? []) }, rev = document?.rev, jumps = jumps, section = section
+            let hidden = originLines?.hidden ?? [], text = text
+            let parts = sections.map { part in (part, (blocks[part] ?? []).filter { part != text || !hidden.contains($0.id) }) }, rev = document?.rev, jumps = jumps, section = section
             seeking = Task {
                 let found = await Task.detached { parts.lazy.compactMap { part in part.1.first { $0.holds(words) }.map { (part.0, $0.id) } }.first }.value
                 // The person went elsewhere meanwhile, or the text is another one.

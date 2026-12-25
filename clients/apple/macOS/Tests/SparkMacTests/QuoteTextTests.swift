@@ -1,4 +1,5 @@
 import Testing
+import SparkMobile
 @testable import SparkMac
 
 @Suite struct QuoteTextTests {

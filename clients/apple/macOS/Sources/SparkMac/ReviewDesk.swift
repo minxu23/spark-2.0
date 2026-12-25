@@ -1,4 +1,5 @@
 import AppKit
+import SparkMobile
 import SparkCore
 import SwiftUI
 
