@@ -27,8 +27,10 @@ import SparkCore
         var listed: Listed?
         /// The notes there were read since this phone sent any, for a service whose list does not tell when they change.
         var asked: Bool?
+        /// Its tags were read. An earlier Spark knew nothing of them.
+        var tagged: Bool?
 
-        mutating func forgetNotes() { (state, listed, asked) = (nil, nil, nil) }
+        mutating func forgetNotes() { (state, listed, asked, tagged) = (nil, nil, nil, nil) }
     }
 
     /// What a person did with an article, in a form that both sides can be compared in.
@@ -38,6 +40,8 @@ import SparkCore
         /// The notes of the highlights, by their names.
         var notes = [String: String]()
         var moved: Date?
+        /// Sorted. Nil when there are none, as in the files of earlier versions.
+        var tags: [String]?
     }
 
     struct Listed: Codable, Sendable, Equatable {
@@ -739,7 +743,7 @@ import SparkCore
     private func isWanted(_ entry: LocalLibrary.Entry, _ state: LocalLibrary.State?) -> Bool {
         guard !entry.archived else { return false }
         if case .waiting = entry.page { return false }
-        return entry.feed == nil || entry.writer != nil || !entry.request.isEmpty || state.map { $0.starred || $0.later || $0.notes > 0 } == true
+        return entry.feed == nil || entry.writer != nil || !entry.request.isEmpty || state.map { $0.starred || $0.later || $0.notes > 0 || !$0.tags.isEmpty } == true
     }
 
     private func send() async throws {
@@ -792,7 +796,7 @@ import SparkCore
         }
         let present = Set(entries.map(\.id))
         misses = 0
-        for id in inOrder(contents.pairs.keys.sorted(), { contents.pairs[$0]?.remote ?? $0 }) where !present.contains(id) {
+        for id in inOrder(contents.pairs.keys.sorted(), { contents.pairs[$0]?.remote ?? $0 }) where !present.contains(id) && !tired.contains(id) {
             guard var pair = contents.pairs[id], !pair.gone, try await library.entry(id) == nil else { continue }
             guard let title = try await library.deleted(id) else {
                 // Nobody deleted it. One that cannot be read stays as it is, and one that is lost comes from the service again.
@@ -1022,7 +1026,9 @@ import SparkCore
         let order = contents.pairs.map { id, pair in
             (id: id, rank: (sync.troubled[.init(kind: .doc, id: pair.remote)] ?? 0, -(rows[pair.remote]?.updated ?? 0), id))
         }.sorted { $0.rank < $1.rank }
-        articles: for id in order.map(\.id) {
+        articles: for (index, id) in order.map(\.id).enumerated() {
+            // Thousands without a change must not hold up the screen.
+            if index > 0, index.isMultiple(of: 200) { await Task.yield(); try check() }
             // Highlights only fit the same text.
             guard let pair = contents.pairs[id], !pair.archived, !pair.gone, let entry = entries[id], !entry.archived, isOurs(entry), entry.rev == pair.local else { continue }
             let own = ShelfItem.Key(kind: .doc, id: id), far = ShelfItem.Key(kind: .doc, id: pair.remote), row = rows[pair.remote]
@@ -1033,11 +1039,11 @@ import SparkCore
             let isChangedThere = record != ReadingRecord() && record.personal(row, base).without(foreign) != base.without(foreign)
             if !isChangedHere, !isChangedThere, !isListed {
                 guard let row else { continue }
-                if let number = row.personal {
+                if let number = row.personal, number == 0 || pair.tagged == true {
                     guard number > (pair.state == nil ? 0 : record.version ?? 0) else { continue }
                 } else {
-                    // The counts of a service without that number leave out the thoughts about the whole article, so each one is read once.
-                    guard pair.asked != true, questions < Self.mostQuestions else { continue }
+                    // The counts of a service without that number leave out the thoughts about the whole article and the tags, so each one is read once.
+                    guard pair.asked != true || pair.tagged != true, questions < Self.mostQuestions else { continue }
                     questions += 1
                 }
             }
@@ -1073,11 +1079,11 @@ import SparkCore
                 if isLast { break articles } else { continue }
             case .tooLong:
                 unjoined.append(Held(id: id, title: entry.title, reason: .notes, rev: entry.rev))
-                note(id) { $0.asked = true }
+                note(id) { ($0.asked, $0.tagged) = (true, true) }
                 if isLast { break articles } else { continue }
             }
             note(id) { pair in
-                (pair.state, pair.asked) = (state, true)
+                (pair.state, pair.asked, pair.tagged) = (state, true, true)
                 if let listed { pair.listed = listed }
             }
             try save()
@@ -1143,6 +1149,8 @@ import SparkCore
             default: break
             }
         }
+        let tags = ArticleTags.joined(mine.tags ?? [], theirs.tags ?? [], base: Set(base?.tags ?? []))
+        result.tags = tags.isEmpty ? nil : tags.sorted()
         func changesWords(_ record: ReadingRecord) -> Bool {
             !foreign.reflection && record.reflection != result.reflection
                 || record.highlights.contains { ($0.seal.length > 0 || gone.contains($0.key)) && !foreign.notes.contains($0.key) && result.notes[$0.key] != $0.note }
@@ -1159,6 +1167,12 @@ import SparkCore
             store.change(key) { record in
                 if !foreign.reflection, record.reflection != result.reflection {
                     (record.reflection, record.reflectionOrigin) = (result.reflection, result.reflection.isEmpty ? nil : origin)
+                }
+                // In the order that this side has.
+                let own = Set(record.tags.filter { !foreign.tags.contains($0) }), wanted = Set(tags)
+                if own != wanted {
+                    let all = record.tags.filter { wanted.contains($0) || foreign.tags.contains($0) } + tags.filter { !own.contains($0) }
+                    record.edit(tags: { $0.set(all, origin: origin) })
                 }
                 for old in record.highlights where (old.seal.length > 0 || gone.contains(old.key)) && !foreign.notes.contains(old.key) && result.notes[old.key] == nil {
                     let notes = [old.agreed, old.sent].compactMap { $0 }
@@ -1186,9 +1200,14 @@ import SparkCore
         }
         write(here, own, mine, other, origin: account)
         write(there, far, theirs, one, origin: nil)
+        // With tags of another account an article may have no room for all of them. Those that found none were never here, so nobody took them away.
+        let kept = Set(here.record(own).tags), agreed = tags.filter(kept.contains)
+        result.tags = agreed.isEmpty ? nil : agreed.sorted()
         // What stayed out of this was still agreed once.
         for name in foreign.notes { result.notes[name] = known?.notes[name] }
         if foreign.reflection { result.reflection = known?.reflection ?? "" }
+        let apart = (known?.tags ?? []).filter(foreign.tags.contains)
+        if !apart.isEmpty { result.tags = Set(agreed + apart).sorted() }
         return .joined(result)
     }
 
@@ -1205,6 +1224,7 @@ import SparkCore
 private struct Foreign {
     var reflection = false
     var notes = Set<String>()
+    var tags = Set<String>()
 }
 
 private extension LibrarySync.Personal {
@@ -1212,6 +1232,7 @@ private extension LibrarySync.Personal {
         var new = self
         if foreign.reflection { new.reflection = "" }
         for name in foreign.notes { new.notes[name] = nil }
+        if let tags = tags?.filter({ !foreign.tags.contains($0) }) { new.tags = tags.isEmpty ? nil : tags }
         return new
     }
 }
@@ -1220,13 +1241,14 @@ private extension ReadingRecord {
     /// The words that came from an account other than this one.
     func foreign(to account: String) -> Foreign {
         .init(reflection: !reflection.isEmpty && reflectionOrigin.map { $0 != account } == true,
-              notes: Set(highlights.filter { $0.origin.map { $0 != account } == true }.map(\.key)))
+              notes: Set(highlights.filter { $0.origin.map { $0 != account } == true }.map(\.key)),
+              tags: Set((tagged?.sources ?? [:]).filter { $0.value != account }.keys))
     }
 
     /// `row` is what the service listed, for choices that this phone knows nothing about. Without it nothing says that they changed.
     func personal(_ row: ShelfItem?, _ base: LibrarySync.Personal? = nil) -> LibrarySync.Personal {
         .init(read: read?.value ?? row?.read ?? base?.read ?? false, starred: starred?.value ?? row?.starred ?? base?.starred ?? false,
               later: later?.value ?? row?.later ?? base?.later ?? false, reflection: reflection,
-              notes: Dictionary(highlights.filter { $0.seal.length > 0 }.map { ($0.key, $0.note) }) { first, _ in first }, moved: moved)
+              notes: Dictionary(highlights.filter { $0.seal.length > 0 }.map { ($0.key, $0.note) }) { first, _ in first }, moved: moved, tags: tags.isEmpty ? nil : tags.sorted())
     }
 }

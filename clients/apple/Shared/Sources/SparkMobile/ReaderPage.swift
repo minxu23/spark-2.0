@@ -183,6 +183,8 @@ import SparkCore
         switch hit?.place {
         case .transcript: aside = .words(hit?.part ?? 0)
         case .reflection: aside = .notes
+        // The tags stand below the text, and the article opens where it was left.
+        case .tag: break
         case .note, .quote:
             guard let id = hit?.mark, let highlight = record.highlights.first(where: { $0.id == id }), let spot = spots[id] else { return aside = .notes }
             go(to: highlight.section, block: spot.path[0])

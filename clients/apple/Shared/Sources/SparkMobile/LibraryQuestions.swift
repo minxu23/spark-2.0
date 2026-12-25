@@ -60,15 +60,26 @@ enum LibraryQuestions {
         return Array(ranked.sorted { $0.score > $1.score }.map(\.found).filter { $0.key.isEmpty || links.insert($0.key).inserted }.prefix(DiscussPrompt.maxDocs))
     }
 
-    /// 列全：任一检索词出现在标题、来源或一句话里的文章（不看正文），新的在前
-    static func list(_ texts: [LibraryText], _ terms: [String], _ span: Span?) -> (found: [Found], total: Int) {
+    /// 列全：任一检索词出现在标题、来源、标签或一句话里的文章（不看正文），新的在前
+    static func list(_ texts: [LibraryText], _ states: [String: LocalLibrary.State], _ terms: [String], _ span: Span?) -> (found: [Found], total: Int) {
         let low = terms.map { $0.lowercased() }
         var links = Set<String>()
         let all = texts.filter { text in
-            let hay = [text.title, text.source, text.tldr].joined(separator: "\n").lowercased()
+            let hay = ([text.title, text.source, text.tldr] + (states[text.id]?.tags ?? [])).joined(separator: "\n").lowercased()
             return isIn(text.day, span) && low.contains { hay.contains($0) }
         }.sorted { ($0.day, $1.id) > ($1.day, $0.id) }.map { Found($0, []) }.filter { $0.key.isEmpty || links.insert($0.key).inserted }
         return (Array(all.prefix(DiscussPrompt.listMax)), all.count)
+    }
+
+    /// 主题范围内命中太少时，用这个主题最近几篇的一句话补
+    static func filled(_ found: [Found], from texts: [LibraryText], _ span: Span?) -> [Found] {
+        var all = found, links = Set(found.map(\.key).filter { !$0.isEmpty })
+        let known = Set(found.map(\.source.path))
+        for text in texts.prefix(ReviewPrompt.maxTagItems) where all.count < DiscussPrompt.tagFillDocs && !known.contains(text.id) && !text.tldr.isEmpty && isIn(text.day, span) {
+            let new = Found(text, [])
+            if new.key.isEmpty || links.insert(new.key).inserted { all.append(new) }
+        }
+        return all
     }
 
     /// 回答里写到的 [n] → 出处

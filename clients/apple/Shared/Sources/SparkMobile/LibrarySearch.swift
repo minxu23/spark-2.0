@@ -111,6 +111,7 @@ extension LocalLibrary.State {
     func written(_ words: SearchWords, in id: String) -> ShelfHit? {
         if let excerpt = words.excerpt(of: reflection) { return ShelfHit(id: id, place: .reflection, excerpt: excerpt) }
         return marks.lazy.compactMap { mark in words.excerpt(of: mark.note).map { ShelfHit(id: id, place: .note, excerpt: $0, mark: mark.id) } }.first
+            ?? tags.first(where: words.stand(in:)).map { ShelfHit(id: id, place: .tag, excerpt: $0) }
     }
 
     func quote(_ words: SearchWords, in id: String) -> ShelfHit? {

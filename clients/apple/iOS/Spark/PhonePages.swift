@@ -1,0 +1,177 @@
+import SparkMobile
+import SwiftUI
+
+extension EnvironmentValues {
+    /// Whether the window shows one page at a time, with the new look of the phone. Said once for the window, because a column on an iPad is always compact.
+    @Entry var isPhone = false
+    /// How far the floating bar reaches above the safe edge, with some room over it. Zero without the bar.
+    @Entry var tabRoom = 0.0
+}
+
+/// The top of one of the four main pages: a large title and round buttons that stay where they are, while the page runs under them.
+private struct MainPage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
+    let title: String
+    @ViewBuilder let buttons: Buttons
+    @ToolbarContentBuilder let tools: Tools
+    @Environment(\.isPhone) private var isPhone
+    @State private var isScrolled = false
+
+    func body(content: Content) -> some View {
+        content
+            .navigationTitle(title)
+            .toolbar { if !isPhone { tools } }
+            .toolbar(isPhone ? .hidden : .automatic, for: .navigationBar)
+            .onScrolled { isScrolled = $0 }
+            .safeAreaInset(edge: .top, spacing: 0) { if isPhone { top } }
+            .aboveTabs()
+    }
+
+    private var top: some View {
+        HStack(spacing: 12) {
+            Text(title).lettered(.page).foregroundStyle(Color.tone(.ink)).lineLimit(1)
+                .padding(.top, 7).accessibilityAddTraits(.isHeader)
+                // The top takes its height from the page for as long as the page is open.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1).accessibilityShowsLargeContentViewer()
+            Spacer(minLength: 0)
+            HStack(spacing: 0) { buttons }.buttonStyle(RoundButton()).floating().fixedSize()
+        }
+        .padding(.horizontal, 21)
+        .frame(minHeight: 51)
+        .background(Color.tone(.paper).ignoresSafeArea())
+        .overlay(alignment: .bottom) { PaperFade(edge: .top).frame(height: 12).offset(y: 12).opacity(isScrolled ? 1 : 0) }
+    }
+}
+
+/// A section whose title goes away with its rows. The system would hold a header at the top, on glass that the rows shine through.
+struct TitledSection<Rows: View, Title: View>: View {
+    @ViewBuilder let rows: Rows
+    @ViewBuilder let header: Title
+
+    var body: some View {
+        Section {
+            header.selectionDisabled().listRowBackground(Color.tone(.paper)).listRowSeparator(.hidden)
+            rows
+        }
+    }
+}
+
+/// From the colour of the page to nothing, where words run under a bar.
+struct PaperFade: View {
+    /// Where the page is solid.
+    let edge: VerticalEdge
+
+    var body: some View {
+        let paper = Color.tone(.paper)
+        LinearGradient(colors: [paper, paper.opacity(0)], startPoint: edge == .top ? .top : .bottom, endPoint: edge == .top ? .bottom : .top)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// An icon in a bar that floats.
+struct RoundButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(.iconOnly).font(.system(size: 20))
+            .foregroundStyle(Color.tone(.ink))
+            .frame(width: 44, height: 44).contentShape(.rect)
+            .opacity(enabled ? (configuration.isPressed ? 0.5 : 1) : 0.4)
+    }
+}
+
+/// The pages beside this one, in a row that slides under the back button. `手机版新界面.md` calls it 丙.
+struct Siblings<Value: Hashable>: View {
+    let pages: [(title: String, value: Value)]
+    let current: Value
+    let open: (Value) -> Void
+
+    var body: some View {
+        ScrollViewReader { scroll in
+            ScrollView(.horizontal) {
+                HStack(spacing: 2) {
+                    ForEach(pages, id: \.value) { page in
+                        let isCurrent = page.value == current
+                        Button { if !isCurrent { open(page.value) } } label: {
+                            Text(page.title).font(.system(size: 15.5, weight: isCurrent ? .semibold : .regular))
+                                .foregroundStyle(Color.tone(isCurrent ? .accent : .muted))
+                                .padding(.horizontal, 12).frame(height: 36)
+                                .background(isCurrent ? Color.chosen : .clear, in: Capsule())
+                                .frame(height: 44).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                        .accessibilityShowsLargeContentViewer { Text(page.title) }
+                        .id(page.value)
+                    }
+                }
+                .padding(.horizontal, 14)
+            }
+            .scrollIndicators(.hidden)
+            .mask {
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 18)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 18)
+                }
+            }
+            .onAppear { scroll.scrollTo(current, anchor: .center) }
+        }
+        .accessibilityElement(children: .contain).accessibilityLabel("同级页面")
+    }
+}
+
+extension View {
+    /// `tools` are for the bar of the system, which the wider windows keep.
+    func mainPage(_ title: String, @ViewBuilder buttons: () -> some View = { EmptyView() }, @ToolbarContentBuilder tools: () -> some ToolbarContent) -> some View {
+        modifier(MainPage(title: title, buttons: buttons, tools: tools))
+    }
+
+    /// A list as a page of its own, which decides about every distance itself.
+    func pageList() -> some View {
+        listStyle(.plain).listSectionSpacing(0).environment(\.defaultMinListHeaderHeight, 0).environment(\.defaultMinListRowHeight, 0)
+            .scrollContentBackground(.hidden).contentMargins(.top, 0, for: .scrollContent)
+            // The keyboard has round corners, so the page colour reaches behind it.
+            .background(Color.tone(.paper).ignoresSafeArea())
+    }
+
+    /// Room for the bar that floats over the end of the page.
+    func aboveTabs() -> some View { modifier(AboveTabs()) }
+
+    /// A list or a form that is reached from another page, with the tabs still there.
+    func subPage() -> some View { solidTop().aboveTabs() }
+
+    /// The bar of a page that is reached from another one. Nothing shines through it.
+    func solidTop() -> some View { modifier(SolidTop()) }
+
+    fileprivate func onScrolled(_ action: @escaping (Bool) -> Void) -> some View { modifier(Scrolled(action: action)) }
+}
+
+private struct AboveTabs: ViewModifier {
+    @Environment(\.tabRoom) private var room
+    @Environment(Place.self) private var place
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: place.isPicking ? 0 : room).allowsHitTesting(false).accessibilityHidden(true) }
+    }
+}
+
+private struct SolidTop: ViewModifier {
+    @Environment(\.isPhone) private var isPhone
+
+    func body(content: Content) -> some View {
+        content.toolbarBackground(Color.tone(.paper), for: .navigationBar).toolbarBackground(isPhone ? .visible : .automatic, for: .navigationBar)
+    }
+}
+
+private struct Scrolled: ViewModifier {
+    let action: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 4 } action: { action($1) }
+        } else {
+            content.onAppear { action(true) }
+        }
+    }
+}

@@ -497,8 +497,10 @@ import Testing
         appearance.style.size = 24
         appearance.style.body = "已删除的字体"
         appearance.palette = .pine
+        #expect(appearance.shade == .system)
+        appearance.shade = .dark
         let again = Appearance(defaults: defaults)
-        #expect(again.style == appearance.style && again.palette == .pine)
+        #expect(again.style == appearance.style && again.palette == .pine && again.shade == .dark)
         defaults.set(Data(#"{"size":999,"line":"x","sheet":"later","justified":true}"#.utf8), forKey: "reading.style")
         let repaired = Appearance(defaults: defaults).style
         #expect(repaired.size == 32 && repaired.line == 1.88 && repaired.sheet == .theme && repaired.justified)

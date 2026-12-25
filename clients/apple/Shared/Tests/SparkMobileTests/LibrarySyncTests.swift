@@ -10,7 +10,7 @@ private actor ArticleService {
         var rev = 1, archived = false, shared = false
         var category = "", source = ""
         var files = [[String: String]]()
-        var version = 0, read = false, starred = false, remark = ""
+        var version = 0, read = false, starred = false, remark = "", tags = [String]()
     }
 
     let base = FakeService()
@@ -36,6 +36,8 @@ private actor ArticleService {
     var failing = Set<String>(), broken = [String: Int]()
     /// The list says how often the reading state of an article changed. Older services only count highlights and notes of passages.
     var tellsNumbers = false
+    /// Whose articles they are.
+    var owner = "owner"
     /// Runs before a text is stored.
     var gate: (@Sendable () async -> Void)?
     /// The list never ends.
@@ -68,7 +70,7 @@ private actor ArticleService {
         case "shelf" where isEndless: return try reply(200, ["items": [Any](), "next": "page-\(operations.count)"])
         case "shelf":
             return try reply(200, ["items": articles.filter { !$0.value.archived }.sorted { $0.key < $1.key }.map { id, article in
-                (["kind": "doc", "id": id, "title": article.title, "rev": article.rev, "updated": 100, "owner": "owner", "shared": article.shared, "category": article.category,
+                (["kind": "doc", "id": id, "title": article.title, "rev": article.rev, "updated": 100, "owner": owner, "shared": article.shared, "category": article.category,
                  "source": article.source, "summary": "", "read": article.read, "starred": article.starred, "later": false, "notes": 0] as [String: Any])
                     .merging(tellsNumbers ? ["personal": article.version] : [:]) { $1 }
             }])
@@ -112,7 +114,7 @@ private actor ArticleService {
             return try reply(200, ["id": id, "rev": new.rev, "archived": new.archived])
         case "personal_get":
             guard let article else { return try reply(404, ["error": "not_found"]) }
-            return try reply(200, ["version": article.version, "sourceRev": article.rev, "rev": article.rev, "fields": ["read": article.read, "starred": article.starred, "remark": article.remark] as [String: Any]]
+            return try reply(200, ["version": article.version, "sourceRev": article.rev, "rev": article.rev, "fields": ["read": article.read, "starred": article.starred, "remark": article.remark, "tags": article.tags] as [String: Any]]
                 .merging(restored.map { ["restored": $0] } ?? [:]) { $1 })
         case "personal_patch":
             guard var new = article, input["baseVersion"] as? Int == new.version, input["sourceRev"] as? Int == new.rev else { return try conflict() }
@@ -121,6 +123,12 @@ private actor ArticleService {
             if let starred = fields["starred"] as? Bool { new.starred = starred }
             if let remark = fields["remark"] as? String { new.remark = remark }
             if (input["remove"] as? [String])?.contains("remark") == true { new.remark = "" }
+            if let tags = fields["tags"] as? [String] {
+                // The rule of `continuity.py`. One bad tag refuses the whole patch.
+                guard tags.count <= 50, Set(tags).count == tags.count, tags.allSatisfy({ (1...64).contains($0.unicodeScalars.count) && !$0.allSatisfy(\.isWhitespace) }) else { return try reply(400, ["error": "invalid_request"]) }
+                new.tags = tags
+            }
+            if (input["remove"] as? [String])?.contains("tags") == true { new.tags = [] }
             new.version += 1
             articles[id] = new
             return try reply(200, ["version": new.version, "confirmedAt": 9])
@@ -436,6 +444,146 @@ private actor ArticleService {
         #expect(await service.articles[id]?.body == "自己的正文")
         #expect(await service.articles[id]?.remark == "")
         #expect(again.local?.store.record(key).reflection == "只给公司看")
+    }
+
+    /// Tags go both ways, and every side counts with what it added and what it took away.
+    @Test func tagsAreJoinedOneByOne() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "一", tags: ["旧的", "共同"]) }
+        let (session, sync) = try await connected(), key = ShelfItem.Key(kind: .doc, id: "a")
+        await start(sync)
+        let local = try #require(session.local)
+        #expect(Set(local.store.record(key).tags) == ["旧的", "共同"])
+        local.retag([key]) { $0.filter { $0 != "旧的" } + ["手机加的", "  手机加的 ", String(repeating: "长", count: 90)] }
+        await service.set { $0.articles["a"]?.tags = ["旧的", "共同", "网页加的"]; $0.articles["a"]?.version += 1 }
+        await sync.run(whole: true)
+        let long = String(repeating: "长", count: 64), all = Set(["共同", "手机加的", "网页加的", long])
+        #expect(await Set(service.articles["a"]?.tags ?? []) == all)
+        #expect(Set(local.store.record(key).tags) == all)
+        // Nothing is left to say.
+        await service.forgetOperations()
+        await sync.run(whole: true)
+        #expect(await !service.operations.contains("personal_patch"))
+        // All of them away.
+        local.retag([key]) { _ in [] }
+        await sync.run(whole: true)
+        #expect(await service.articles["a"]?.tags == [])
+        #expect(local.store.record(key).tags.isEmpty)
+    }
+
+    /// Tags of an article that nobody touched here. The number of its state tells when they change.
+    @Test(arguments: [true, false]) func tagsWrittenElsewhereArrive(tellsNumbers: Bool) async throws {
+        await service.set { $0.tellsNumbers = tellsNumbers; for index in 0..<60 { $0.articles["a\(index)"] = .init(title: "甲\(index)", body: "一", version: 1, tags: ["网页"]) } }
+        let (session, sync) = try await connected(), local = try #require(session.local)
+        session.connection?.sync.turn(true)
+        sync.pauses.retry = 0.02
+        await start(sync)
+        #expect(await until { local.store.all.values.count { $0.tags == ["网页"] } == 60 })
+        #expect(await until { !sync.isWorking })
+        await service.forgetOperations()
+        await sync.run(whole: true)
+        // One of them tells whether the service was set back, before and after.
+        #expect(await service.operations.filter { $0 == "personal_get" }.count <= 1)
+        #expect(await !service.operations.contains("reader"))
+        await service.set { $0.articles["a3"]?.tags = ["网页", "后来的"]; $0.articles["a3"]?.version += 1 }
+        await sync.run(whole: true)
+        #expect(local.store.record(.init(kind: .doc, id: "a3")).tags == (tellsNumbers ? ["网页", "后来的"] : ["网页"]))
+    }
+
+    /// The Spark before this one joined everything except the tags, and nothing changed since.
+    @Test func tagsArriveAfterAnUpdateOfSpark() async throws {
+        await service.set { $0.tellsNumbers = true; $0.articles["a"] = .init(title: "甲", body: "一", version: 1, remark: "想法", tags: ["网页"]) }
+        let key = ShelfItem.Key(kind: .doc, id: "a")
+        do {
+            let (session, sync) = try await connected()
+            session.connection?.sync.turn(true)
+            await start(sync)
+            for store in [session.local?.store, session.connection?.store] { store?.change(key, tells: false) { $0.tagged = nil }; store?.flush() }
+            sync.stop()
+        }
+        for file in try FileManager.default.subpathsOfDirectory(atPath: root.path) where file.contains("/Sync/") && file.hasSuffix(".json") {
+            let url = root.appending(path: file), text = try String(contentsOf: url, encoding: .utf8)
+            try text.replacingOccurrences(of: "\"tagged\":true", with: "\"tagged\":false").replacingOccurrences(of: "\"tags\":[\"网页\"]", with: "\"later\":false").write(to: url, atomically: true, encoding: .utf8)
+        }
+        let (session, sync) = try await connected()
+        await sync.run(whole: true)
+        #expect(session.local?.store.record(key).tags == ["网页"])
+    }
+
+    @Test func tooManyTagsDoNotHoldBackTheStar() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "一", tags: (0..<30).map { "网页\($0)" }) }
+        let (session, sync) = try await connected(), key = ShelfItem.Key(kind: .doc, id: "a"), local = try #require(session.local)
+        local.store.change(key) { $0.setTags((0..<30).map { "手机\($0)" }) }
+        await start(sync)
+        local.set(.starred, true, of: ShelfItem(kind: .doc, id: "a", title: "", rev: 1, updated: 0))
+        await sync.run(whole: true)
+        #expect(await service.articles["a"]?.starred == true)
+        #expect(await service.articles["a"]?.tags.count == 50)
+        #expect(local.store.record(key).tags.count == 50)
+    }
+
+    @Test func tagsOfOneAccountDoNotGoToAnother() async throws {
+        let (session, sync) = try await connected()
+        let id = try await collect(session, "甲", "自己的正文"), key = ShelfItem.Key(kind: .doc, id: id)
+        await start(sync)
+        await service.set { $0.articles[id]?.tags = ["公司的项目"]; $0.articles[id]?.version += 1; $0.articles[id]?.starred = true }
+        await sync.run(whole: true)
+        session.local?.retag([key]) { $0 + ["自己的"] }
+        await sync.run(whole: true)
+        #expect(await service.articles[id]?.tags == ["公司的项目", "自己的"])
+        #expect(session.local?.store.states[id]?.accounts.count == 1)
+        #expect(try await session.episodes?.ownTags() == ["自己的"])
+        // Taken away and put back, it is still theirs.
+        session.local?.retag([key]) { _ in ["自己的"] }
+        session.local?.retag([key]) { ["公司的项目"] + $0 }
+        #expect(try await session.episodes?.ownTags() == ["自己的"])
+        await sync.run(whole: true)
+        // What a model said about an article of that account is about that account, too.
+        await service.set { $0.articles["theirs"] = .init(title: "乙", body: "一") }
+        await sync.run(whole: true)
+        session.local?.retag([.init(kind: .doc, id: "theirs")]) { _ in ["并购项目"] }
+        #expect(try await session.episodes?.ownTags() == ["自己的"])
+        await session.disconnect()
+
+        await service.set { $0.articles = [:]; $0.forgetOperations() }
+        let (again, other) = try await connected(member: "someone")
+        await start(other)
+        await other.run(whole: true)
+        #expect(await service.articles[id]?.tags == ["自己的"])
+        #expect(again.local?.store.record(key).tags == ["公司的项目", "自己的"])
+    }
+
+    @Test func tagsWithoutRoomHereStayOnTheService() async throws {
+        let (session, sync) = try await connected()
+        let id = try await collect(session, "甲", "自己的正文"), key = ShelfItem.Key(kind: .doc, id: id)
+        await start(sync)
+        await service.set { $0.articles[id]?.tags = (0..<10).map { "甲方\($0)" }; $0.articles[id]?.version += 1; $0.articles[id]?.starred = true }
+        await sync.run(whole: true)
+        #expect(session.local?.store.record(key).tags.count == 10)
+        await session.disconnect()
+
+        await service.set { $0.articles = [:]; $0.forgetOperations(); $0.tellsNumbers = true; $0.owner = "someone" }
+        let (again, other) = try await connected(member: "someone"), all = (0..<50).map { "乙方\($0)" }
+        await start(other)
+        await other.run(whole: true)
+        await service.set { $0.articles[id]?.tags = all; $0.articles[id]?.version += 1 }
+        for _ in 0..<3 {
+            await other.run(whole: true)
+            await service.set { $0.articles[id]?.version += 1 }
+        }
+        #expect(again.local?.store.record(key).tags.count == 50, "\(again.local?.store.record(key).tags ?? [])")
+        #expect(await Set(service.articles[id]?.tags ?? []) == Set(all))
+    }
+
+    @Test func takingTheLastTagAwayStartsASync() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "一", tags: ["旧的"]) }
+        let (session, sync) = try await connected(), key = ShelfItem.Key(kind: .doc, id: "a"), local = try #require(session.local)
+        await start(sync)
+        #expect(local.store.record(key).tags == ["旧的"])
+        var told = 0
+        let earlier = local.store.changed
+        local.store.changed = { told += 1; earlier?($0) }
+        local.retag([key]) { _ in [] }
+        #expect(told == 1)
     }
 
     /// Deleting for good while the notes are being compared must not take them from the service.

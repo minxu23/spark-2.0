@@ -9,6 +9,7 @@ struct ReadingEnd: View {
     /// Only for the library of this phone, which has a model of its own.
     let ask: (() -> Void)?
     @State private var writing = false
+    @State private var tagging = false
 
     var body: some View {
         let record = page.record, all = record.highlights.isEmpty ? [] : page.marked, marks = all.count, notes = all.count { !$0.note.isEmpty }
@@ -30,6 +31,16 @@ struct ReadingEnd: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            if page.canTag {
+                Button { tagging = true } label: {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("标签").foregroundStyle(Color.tone(.ink))
+                        Spacer(minLength: 16)
+                        Text(verbatim: record.tags.isEmpty ? "加标签" : record.tags.joined(separator: "、")).foregroundStyle(Color.tone(record.tags.isEmpty ? .accent : .muted)).multilineTextAlignment(.trailing)
+                    }
+                }
+                .buttonStyle(RoomyButton()).accessibilityHint("改这一篇的标签")
+            }
             if let ask { Button("追问这一篇", action: ask).buttonStyle(RoomyButton()) }
             if marks > 0 {
                 Button(action: openNotes) {
@@ -45,6 +56,7 @@ struct ReadingEnd: View {
         .font(.callout)
         .padding(.top, 36)
         .sheet(isPresented: $writing) { ReflectionEditor(page: page) }
+        .sheet(isPresented: $tagging) { if let connection = page.library { TagSheet(connection: connection, article: page.item.key) } }
     }
 }
 

@@ -8,6 +8,7 @@ enum ReviewPrompt {
     static let maxOldItems = 25
     static let maxNewItems = 40
     static let maxClipItems = 60
+    static let maxRelatedItems = 20
     static let maxPicked = 20
     static let pickedBudget = 60_000      // 所有文章加起来给模型多少字
 
@@ -27,6 +28,8 @@ enum ReviewPrompt {
         var notes = ""
         /// Read to the end, or without a summary that could have been enough.
         var isRead = false
+        /// Nil in what an earlier version chose.
+        var tags: [String]?
     }
 
     static let style = """
@@ -183,15 +186,16 @@ enum ReviewPrompt {
 
     // MARK: 剪藏复盘
 
-    static func clips(_ clips: [Item], period: String, earlier count: Int) -> String {
+    static func clips(_ clips: [Item], period: String, earlier tags: [Topics.Topic], related: [Item]) -> String {
         let blocks = clips.enumerated().map { i, c in
             var part = ["[\(i + 1)] 《\(c.title)》（\(c.show.isEmpty ? "来源不详" : c.show)，\(c.collected) 存）"]
+            if let tags = c.tags, !tags.isEmpty { part.append("标签：" + tags.joined(separator: "、")) }
             if !c.notes.isEmpty { part.append(c.notes) }
             if !c.body.isEmpty { part.append(cut(c.body, 600)) }
             return part.joined(separator: "\n")
         }.joined(separator: "\n\n")
-        // Articles have no tags yet.
-        let earlier = count > 0 ? "（这段时间以前存过 \(count) 篇，都没有标签，分不出话题）" : "（这段时间以前没有剪藏）"
+        let earlier = tags.isEmpty ? "（这段时间以前没有剪藏，或者都没打标签）" : tags.prefix(30).map { "\($0.name)（\($0.count) 篇）" }.joined(separator: "、")
+        let more = related.map { "- \(source($0))：\($0.tldr.isEmpty ? "（没有一句话总结）" : $0.tldr)" }.joined(separator: "\n")
         return """
         你在帮我做一次剪藏复盘，时间范围是\(period)。剪藏是我在手机上看到觉得值得留下、主动存下来的文章，最能说明我这段时间在关注什么。有些篇后面带着「我的读后感」「我的划线和批注」，那是我读完自己留下的，比摘要更能说明我看重什么。
 
@@ -216,8 +220,47 @@ enum ReviewPrompt {
         ===== 这段时间以前的剪藏，各标签的篇数 =====
         \(earlier)
 
-        ===== 笔记库里相关的内容（这段时间进来的，按标签匹配，共 0 篇）=====
-        （无）
+        ===== 笔记库里相关的内容（这段时间进来的，按标签匹配，共 \(related.count) 篇）=====
+        \(more.isEmpty ? "（无）" : more)
+
+        """
+    }
+
+    // MARK: 主题综述
+
+    static let maxTagItems = 40
+    static func limitNote(_ total: Int) -> String { "这个主题共 \(total) 篇，这里只读了最近 \(maxTagItems) 篇" }
+
+    /// From the newest to the oldest. `kinds` says what each of them is.
+    static func tag(_ tag: String, _ items: [Item], kinds: [String], total: Int) -> String {
+        let blocks = zip(items, kinds).enumerated().map { i, each -> String in
+            let (item, kind) = each
+            var part = ["[\(i + 1)] \(kind)　\(source(item))"]
+            if !item.tldr.isEmpty { part.append("一句话：\(item.tldr)") }
+            let body = cut(item.body, 1000)
+            if !body.isEmpty { part.append(body) }
+            return part.joined(separator: "\n")
+        }
+        let isCut = total > items.count
+        let lead = isCut ? "第二行单独写一句：「\(limitNote(total))。」然后再写这几节：" : "从第二行开始写这几节："
+        return """
+        下面是我笔记库里带着「\(tag)」这个标签的内容，按日期从新到旧排列。请把它们放在一起，写一份主题综述。
+
+        第一行写：TITLE: <一个短语点出「\(tag)」这批内容合起来讲的是什么，必须带上「\(tag)」，不超过 24 字，比如「\(tag) 的几条主线和分歧」；不带书名号和句号>
+        \(lead)
+        ## 这些内容合起来在讲什么
+        两三段，说清这批内容围绕的是什么问题、各自从什么角度谈。
+        ## 互相印证的观点
+        几条，每条一两句，写明哪几篇都支持这个看法，注明出处。
+        ## 互相矛盾或有分歧的地方
+        各方在哪些问题上说法不同，各自的依据是什么，注明出处。材料里没有分歧就写「没有」，不要硬凑。
+        ## 值得接着追问的问题
+        两三个，每个一句话。
+
+        \(style)
+
+        ===== 材料（\(isCut ? limitNote(total) : "共 \(items.count) 篇")）=====
+        \(blocks.map { "\n" + $0 }.joined(separator: "\n"))
 
         """
     }

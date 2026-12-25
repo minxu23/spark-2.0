@@ -39,6 +39,10 @@ enum ReviewLead {
         "本复盘回顾 \(period)收录的剪藏：共 \(count) 篇。"
     }
 
+    static func tag(_ tag: String, count: Int, written: String, first: String, last: String) -> String {
+        "本综述的主题是「\(tag)」，依据 \(count) 篇材料\(!first.isEmpty && !last.isEmpty ? "（发表于 \(first) 至 \(last)）" : "")，写于 \(written)。"
+    }
+
     /// 「2026-06-05 到 2026-10-27」→「2026年6月5日 至 2026年10月27日」；不是这个样子的部分原样留着
     static func zhSpan(_ span: String) -> String {
         span.components(separatedBy: " 到 ").map { p in

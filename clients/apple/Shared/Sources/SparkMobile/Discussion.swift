@@ -4,7 +4,10 @@ import Observation
 /// Questions and answers about one article or about the whole library. Nothing is sent before the person presses 「发送」.
 /// Every answer was paid for, so all of them stay on this phone until the person clears them.
 @MainActor @Observable public final class Discussion {
-    public enum Subject: Hashable, Sendable { case library, article(String) }
+    public enum Subject: Hashable, Sendable { case library, article(String)
+        /// The articles with one tag.
+        case tag(String)
+    }
 
     public struct Source: Codable, Sendable, Equatable, Identifiable {
         public let id: String
@@ -62,6 +65,8 @@ import Observation
     @ObservationIgnored private var keptIn: String?
     private var library: LocalLibrary { episodes.library }
     private var desk: LocalLibrary.Desk { .questions(subject) }
+    /// The tag that the questions keep to, or nothing.
+    private var topic: String { if case .tag(let tag) = subject { tag } else { "" } }
 
     init(_ subject: Subject, _ episodes: Episodes) { (self.subject, self.episodes) = (subject, episodes) }
 
@@ -145,26 +150,34 @@ import Observation
             return Turn(question: question, answer: answer.isEmpty ? FollowUp.nothing : answer, sources: [], cited: [],
                         remark: part.count < text.count ? "这篇太长，只把前 \(max(1, part.count * 100 / text.count))% 交给了模型。" : isShortened ? "用到的原文里，太长的只把前面一部分交给了模型。" : "",
                         accounts: accounts, model: client.choice.model, writer: client.choice.title)
-        case .library:
+        case .library, .tag:
+            // Before anything is paid for.
+            let states = episodes.states, all = try await library.texts(), texts = topic.isEmpty ? all : Topics.on(topic, all, states)
+            guard topic.isEmpty || !texts.isEmpty else { throw ModelClient.Failure("「\(topic)」这个主题下已经没有文章。") }
             status = "正在想检索词…"
             let raw = try await complete(DiscussPrompt.queryPrompt(question: question, history: history, today: LibraryText.day(.now)), 300, 180)
-            let reply = DiscussPrompt.parseReply(raw, question: question), texts = try await library.texts(), states = episodes.states
+            let reply = DiscussPrompt.parseReply(raw, question: question)
             let span = reply.start.isEmpty ? nil : LibraryQuestions.Span(start: reply.start, end: reply.end)
             var found = [LibraryQuestions.Found](), total: Int?
             if reply.full {
-                let listed = await Task.detached { LibraryQuestions.list(texts, reply.terms, span) }.value
+                let listed = await Task.detached { LibraryQuestions.list(texts, states, reply.terms, span) }.value
                 if !listed.found.isEmpty { (found, total) = (listed.found, listed.total) }
             }
             if found.isEmpty {
                 status = "正在资料库里找相关内容\(DiscussPrompt.dateSpan(reply.start, reply.end))…"
                 found = try await LibraryQuestions.search(texts, states, reply.terms, span)
             }
+            if !topic.isEmpty, total == nil, found.count < DiscussPrompt.tagMinDocs {
+                // Few of them hold the words, but all are about the topic. The newest ones help out with their summaries.
+                let texts = texts, chosen = found
+                found = await Task.detached { LibraryQuestions.filled(chosen, from: texts, span) }.value
+            }
             try Task.checkCancellation()
             guard !found.isEmpty else { return Turn(question: question, answer: DiscussPrompt.notFound, sources: [], cited: [], remark: "找的是：" + reply.terms.joined(separator: "、")) }
             status = "正在用 \(found.count) 篇材料写回答…"
             let materials = found.map(\.material), accounts = try await library.accounts(of: found.map(\.source.path), states)
-            let prompt = if let total { DiscussPrompt.listPrompt(question: question, history: history, materials: materials, total: total, tag: "", style: ReviewPrompt.style) } else {
-                DiscussPrompt.answerPrompt(question: question, history: history, materials: materials, tag: "", style: ReviewPrompt.style)
+            let prompt = if let total { DiscussPrompt.listPrompt(question: question, history: history, materials: materials, total: total, tag: topic, style: ReviewPrompt.style) } else {
+                DiscussPrompt.answerPrompt(question: question, history: history, materials: materials, tag: topic, style: ReviewPrompt.style)
             }
             let answer = try await complete(prompt, total == nil ? 4000 : DiscussPrompt.listMaxTokens, 600)
             let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -187,10 +200,10 @@ import Observation
                 guard let new = try await library.append(turns[kept...].map { .init(q: $0.question, a: $0.answer) }, to: id, accounts: Set(turns[kept...].flatMap(\.accounts))) else { throw ModelClient.Failure("这篇已经不在资料库里。") }
                 await local?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
                 status = "已存进本文末尾的「追问」。"
-            case .library:
+            case .library, .tag:
                 var models = Set<String>()
                 let model = turns.map(\.model).filter { !$0.isEmpty && models.insert($0).inserted }.joined(separator: "、")
-                let made = DiscussPrompt.document(turns: turns.map { .init(q: $0.question, a: $0.answer, sources: $0.cited) }, tag: "",
+                let made = DiscussPrompt.document(turns: turns.map { .init(q: $0.question, a: $0.answer, sources: $0.cited) }, tag: topic,
                                                   generated: Review.stamp(model.isEmpty ? "模型" : model))
                 var known = Set<String>()
                 // The same conversation again is the same report, also when the app ended before it knew that it was kept.

@@ -10,12 +10,15 @@ import SwiftUI
     @State private var inbox = Inbox(folder: (Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String).flatMap(InboxFolder.shared(group:)))
     @Environment(\.scenePhase) private var phase
 
+    init() { UINavigationBar.appearance().titleTextAttributes = [.font: UIFont.systemFont(ofSize: 18, weight: .semibold)] }
+
     var body: some Scene {
         WindowGroup {
             SceneView()
                 .environment(session)
                 .environment(inbox)
                 .tint(Color.tone(.accent))
+                .background { Shading(shade: appearance.shade) }
                 .simplifiedChinese()
                 // The system camera opens the same link as the scanner inside Spark. It is read once and never stored.
                 .onOpenURL { session.open($0.absoluteString) }
@@ -126,6 +129,14 @@ private struct SceneView: View {
 
     /// Whether the article, or the article and its notes, leave no room for the list on this tab.
     func leavesList(on tab: Tab) -> Bool { notesOwners[tab] != nil && !wide || narrow && reads(on: tab) }
+
+    /// The articles on the screen. Under 「我的」 no selection tells of them.
+    var readers = 0
+    /// The lists of which several rows are being chosen. Their bar takes the place of the tabs.
+    var pickers = Set<ObjectIdentifier>()
+    var isPicking: Bool { !pickers.isEmpty }
+    /// Whether a phone shows something that needs the whole screen.
+    var isFull: Bool { isPicking || (tab == .mine ? readers > 0 : reads(on: tab)) }
 
     private func reads(on tab: Tab) -> Bool {
         switch tab {

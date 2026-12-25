@@ -214,26 +214,26 @@ struct JobsView: View {
             ForEach(episodes.jobs.filter(\.isOpen) + episodes.jobs.filter { !$0.isOpen }.reversed()) { job in
                 VStack(alignment: .leading, spacing: 5) {
                     Button { opened = episodes.page(of: job) } label: {
-                        Text(verbatim: job.title).font(.rowTitle).foregroundStyle(Color.tone(.ink)).multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                        Text(verbatim: job.title).lettered(.title).foregroundStyle(Color.tone(.ink)).multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
                     }
                     .disabled(!job.hasPage)
                     .buttonStyle(.plain).accessibilityHint("打开这一篇")
                     HStack(spacing: 8) {
                         if job.state == .running { ProgressView().controlSize(.small) }
                         Text(simplified: job.words + (job.isOpen ? "" : "，" + job.changed.formatted(.relative(presentation: .named))))
-                            .font(.meta).foregroundStyle(Color.tone(job.state == .failed ? .warm : .muted))
+                            .lettered(.meta).foregroundStyle(Color.tone(job.state == .failed ? .warm : .muted))
                     }
                     if job.state == .failed, job.isWordless, Listener.isPossible, episodes.offers[job.id]?.hasAudio == true {
                         Button("转写") { listening = job }.buttonStyle(RoomyButton()).font(.callout)
                     } else if job.state == .failed { Button("重试") { episodes.retry(job.id) }.buttonStyle(RoomyButton()).font(.callout) }
                 }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).plainRow()
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).linedRow(top: 4)
                 .swipeActions { Button(job.isOpen ? "停止" : "移除", role: .destructive) { episodes.remove(job.id) } }
                 .contextMenu { Button(job.isOpen ? "停止" : "移除", role: .destructive) { episodes.remove(job.id) } }
             }
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
+        .pageList()
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
         .navigationTitle("整理任务").navigationBarTitleDisplayMode(.inline)
         .toolbar {
