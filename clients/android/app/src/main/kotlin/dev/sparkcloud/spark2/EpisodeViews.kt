@@ -81,7 +81,8 @@ fun EpisodeBar(page: ReaderPage, episodes: Episodes, place: Place) {
     } else if (offer.writer == null && offer.kind == Episodes.Offer.Kind.AUDIO) {
         if (episodes.canListen) PlainButton("转写并整理") { listening = true } else Note(DEAF)
     }
-    val sums = offer.writer == null && offer.canSum && offer.kind != Episodes.Offer.Kind.AUDIO && (failed == null || failed.isTranslation)
+    // Another device may have brought the summary.
+    val sums = offer.writer == null && reading.digest == null && offer.canSum && offer.kind != Episodes.Offer.Kind.AUDIO && (failed == null || failed.isTranslation)
     val translates = offer.canTranslate && failed?.isTranslation != true
     if (sums || translates) FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         if (sums) PlainButton(if (offer.kind == Episodes.Offer.Kind.ARTICLE) "写小结" else "整理") { episodes.withModel(place) { session.work { episodes.start(id, title) } } }
@@ -126,14 +127,13 @@ fun ListenQuestion(offer: Episodes.Offer?, close: () -> Unit, start: (String) ->
 
 /** More to do with an article that has its summary, for the menu of the page. */
 @Composable
-fun EpisodeActions(page: ReaderPage, episodes: Episodes, place: Place, listen: () -> Unit, close: () -> Unit) {
+fun EpisodeActions(page: ReaderPage, episodes: Episodes, listen: () -> Unit, close: () -> Unit) {
     val session = session
     val state by episodes.state.collectAsStateWithLifecycle()
     val model by episodes.assistant.state.collectAsStateWithLifecycle()
     val id = page.item.id
     val offer = state.offers[id] ?: return
     val rests = state.job(id)?.isOpen != true
-    if (offer.hasWords) DropdownMenuItem({ Text("文字记录") }, { close(); place.over = Place.Over.Words(page) })
     // The words may be in the wrong language, or not those of the episode.
     if (offer.hasWords && offer.hasAudio && episodes.canListen && rests) DropdownMenuItem({ Text("重新转写…") }, { close(); listen() })
     if (offer.writer != null && offer.canSum && model.choice != null && rests) DropdownMenuItem({ Text(if (offer.kind == Episodes.Offer.Kind.ARTICLE) "重新写小结" else "重新整理") }, {
@@ -144,7 +144,7 @@ fun EpisodeActions(page: ReaderPage, episodes: Episodes, place: Place, listen: (
 
 /** What was said, with its times. */
 @Composable
-fun WordsScreen(page: ReaderPage, episodes: Episodes, start: Int?, close: () -> Unit) {
+fun WordsList(page: ReaderPage, episodes: Episodes, start: Int?) {
     val context = LocalContext.current
     val original = page.state.collectAsStateWithLifecycle().value.original
     var words by remember(page) { mutableStateOf<Transcript?>(null) }
@@ -155,13 +155,12 @@ fun WordsScreen(page: ReaderPage, episodes: Episodes, start: Int?, close: () -> 
         words = episodes.words(page.item.id)
         isMissing = words == null
     }
-    BackHandler(onBack = close)
-    SheetFrame("文字记录", "关闭", close) {
+    Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
         val found = words
-        if (found == null) return@SheetFrame Inset { if (isMissing) Note("文字记录没有读出来。") else Working("正在读取…") }
+        if (found == null) return@Box Inset { if (isMissing) Note("文字记录没有读出来。") else Working("正在读取…") }
         val hasTimes = remember(found) { found.parts.any { it.at > 0 } }
         val video = original?.takeIf { android.net.Uri.parse(it).run { host?.endsWith("youtube.com") == true && isHierarchical && getQueryParameter("v") != null } }
-        LazyColumn(Modifier.fillMaxSize(), rows, PaddingValues(bottom = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        LazyColumn(Modifier.fillMaxSize(), rows, PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
             item { Inset { Meta(found.origin.title + "。可能有识别错误。", Modifier.fillMaxWidth()) } }
             itemsIndexed(found.parts) { place, part ->
                 Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp, vertical = 8.dp), Arrangement.spacedBy(3.dp)) {

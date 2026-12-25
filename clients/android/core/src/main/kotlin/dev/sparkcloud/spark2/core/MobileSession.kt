@@ -129,6 +129,24 @@ class Connection internal constructor(
         if (key.isAway) guests?.let { all -> all.service.pages[key.there] ?: all.row(key)?.let(::page) }
         else pages[key] ?: (known(key) ?: if (isLocal) ShelfItem(key.kind, key.id, "", 0, 0) else null)?.let(::page)
 
+    /** Articles about the same thing as this page. Empty where nobody can say. */
+    suspend fun related(page: ReaderPage): List<Kin> {
+        val host = page.host
+        if (host.ended) return emptyList()
+        return try {
+            if (host.library != null) host.library.related(page.item.id)
+            else if (host.info.library?.related != true) emptyList()
+            else host.client.related(page.item.key).let { found -> if (this === host) found else found.mapNotNull { kin -> near(kin.item.key)?.let { kin.copy(item = it) } }.filter { it.item.key != page.key }.distinctBy { it.item.key } }
+        } catch (_: ReadingProblem) { emptyList() } catch (_: LocalLibrary.Problem) { emptyList() }
+    }
+
+    /** An article of the service as the lists of this phone have it. Null when they don't. */
+    private suspend fun near(there: ShelfItem.Key): ShelfItem? {
+        val key = there.copy(isAway = true)
+        val guests = guests ?: return null
+        return guests.others(key).firstOrNull { !it.isAway }?.let { row(it) } ?: guests.row(key)
+    }
+
     /** What the lists say about an article that was opened by its name alone, such as from a report. */
     suspend fun row(key: ShelfItem.Key): ShelfItem? = if (key.isAway) guests?.row(key) else known(key) ?: try { library?.item(key.id) } catch (_: LocalLibrary.Problem) { null }
 

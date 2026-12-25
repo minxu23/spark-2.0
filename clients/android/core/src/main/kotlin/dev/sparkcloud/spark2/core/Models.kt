@@ -33,7 +33,7 @@ data class Capabilities(val version: Int, val workspace: String, val service: St
                         val library: Lists? = null, val continuity: Continuity = Continuity(), val reports: Reports = Reports()) {
     /** What the lists of this service can do beyond showing everything. */
     @Serializable
-    data class Lists(val version: Int = 1, val labels: Boolean = false, val filters: Boolean = false, val lists: Boolean = false, val brief: Boolean = false)
+    data class Lists(val version: Int = 1, val labels: Boolean = false, val filters: Boolean = false, val lists: Boolean = false, val brief: Boolean = false, val related: Boolean = false)
 
     /** What the service keeps of the reading of one person. An older service names none of it. */
     @Serializable

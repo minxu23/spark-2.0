@@ -94,7 +94,7 @@ fun BlockView(block: ArticleBlock, path: List<Int>, page: ReaderPage, state: Rea
         val text = remember(source) { ArticleText.inline(source) }
         val marks = remember(state.record.highlights, state.spots, state.section, at) { state.marks(at) }
         val tone = if (quoted && look.tone == Look.Tone.INK) Look.Tone.MUTED else look.tone
-        SelectableText(remember(text, marks, look, tone, indent, marker) { listOf(TextPiece(at, text, marks, look.copy(tone = tone), indent = indent, marker = marker)) }, page.canNote, touch.words, modifier)
+        SelectableText(remember(text, marks, look, tone, indent, marker) { listOf(TextPiece(at, text, marks, look.copy(tone = tone), indent = indent, marker = marker)) }, page.canNote && !state.isGlance, touch.words, modifier)
     }
 
     when (val kind = block.kind) {
@@ -157,7 +157,7 @@ fun RunView(pieces: List<ReadingRow.Piece>, page: ReaderPage, state: ReaderPage.
             }
         }
     }
-    SelectableText(shown, page.canNote, touch.words, Modifier.padding(bottom = shown.last().gap.room()), tops)
+    SelectableText(shown, page.canNote && !state.isGlance, touch.words, Modifier.padding(bottom = shown.last().gap.room()), tops)
 }
 
 /** A part of a paragraph that is too long to be shown in one piece. */
@@ -166,7 +166,7 @@ fun PartView(part: ReaderPage.Part, path: List<Int>, page: ReaderPage, state: Re
     val look = LocalReadingLook.current
     val shown = remember(state.record.highlights, state.spots, state.section, path, part, look) { listOf(TextPiece(path, part.text, state.marks(path, part), look.body, from = part.start)) }
     // The room that a line has above the next one.
-    SelectableText(shown, page.canNote, touch.words, Modifier.padding(bottom = (if (part.isLast) look.gap else look.size * 0.68f).room()))
+    SelectableText(shown, page.canNote && !state.isGlance, touch.words, Modifier.padding(bottom = (if (part.isLast) look.gap else look.size * 0.68f).room()))
 }
 
 /** A formula on lines of its own. One that is wider than the page moves sideways. */

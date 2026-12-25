@@ -290,6 +290,8 @@ private val time = formatter("HH:mm")
 private val weekday = formatter("M月d日 EEEE")
 
 fun dayText(seconds: Long): String = moment(seconds).format(day)
+/** Without the year while it is this one. */
+fun plainDay(seconds: Long): String = moment(seconds).let { if (it.year == LocalDateTime.now().year) it.format(near) else it.format(day) }
 fun timeText(seconds: Long): String = moment(seconds).format(time)
 fun todayText(): String = LocalDateTime.now().format(weekday)
 private val near = formatter("M月d日")

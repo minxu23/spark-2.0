@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -107,6 +108,11 @@ class ScreensTest {
         waitFor("书架")
     }
 
+    private fun openNotes() {
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        screen.onAllNodesWithText("笔记").onLast().performClick()
+    }
+
     private fun collect(title: String, text: String, files: List<NamedFile> = emptyList(), link: String? = null): String {
         var id = ""
         var done = false
@@ -182,7 +188,7 @@ let x = 1
         val text = texts().first { it.text.startsWith("开头一段") }.text as Spanned
         assertTrue(text.getSpans(6, 8, Shade::class.java).isNotEmpty())
         shot("12-marked")
-        screen.onNodeWithContentDescription("笔记").performClick()
+        openNotes()
         waitFor("值得再看")
         shot("13-notes")
         screen.onNodeWithContentDescription("返回").performClick()
@@ -222,6 +228,91 @@ let x = 1
     private val both = "# Reading at the sea\n\n> 海边的阅读\n\nThe first paragraph tells of the sea and of a book.\n\n> 第一段讲海，也讲一本书。\n\n" +
         "The second one is a little longer, so that its lines break somewhere on the screen of a phone.\n\n> 第二段长一些，这样它在手机屏幕上会折行，看得出行距。\n\n- An item\n\n> 一项\n\n" +
         (3..30).joinToString("\n\n") { "Paragraph $it has a few words of its own.\n\n> 第 $it 段有几句自己的话。" }
+
+    private val made = "## 小结\n\n**先分级，再谈权限**\n\n嘉宾：小林\n\n### 要点\n\n" + (1..12).joinToString("\n") { "- 第 $it 点写得长一些，看看收起以后是不是正好四行，也看看展开以后的行距。" } +
+        "\n\n*由 某模型 根据原文写成，可能有误。*\n\n## 原文\n\n" + (1..5).joinToString("\n\n") { "### 第 $it 章\n\n" + "这是第 $it 章的正文，说的是智能体的权限。".repeat(12) }
+
+    @Test fun theSummaryStandsFoldedInFrontOfTheText() {
+        start()
+        val id = collect("智能体权限的设计方法", made)
+        collect("企业智能体权限管理", "另一篇。")
+        waitFor("智能体权限的设计方法")
+        screen.onAllNodesWithText("智能体权限的设计方法")[0].performClick()
+        waitFor("展开")
+        screen.onNodeWithText("可能有误", substring = true).assertDoesNotExist()
+        shot("20-folded")
+        screen.onNodeWithText("展开").performClick()
+        wait { texts().any { "第 12 点" in it.text } }
+        shot("21-unfolded")
+        val page = app.session.openLibrary()!!.page(ShelfItem.Key(ResourceKind.DOC, id))!!
+        // The line that folds it stays at the top.
+        screen.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.45f) }
+        shot("22-holds")
+        screen.onNodeWithText("收起").performClick()
+        waitFor("展开")
+        screen.onNodeWithText("第 1 节").performClick()
+        waitFor("笔记与相关推荐")
+        shot("23-contents")
+        screen.onNodeWithText("第 3 章").performClick()
+        waitFor("第 3 节")
+        val words = texts().first { it.text.startsWith("这是第 3 章") }
+        select(words, 2, 8, 0)
+        waitFor("撤销")
+        shot("24-undo")
+        screen.runOnUiThread { android.text.Selection.removeSelection(words.text as android.text.Spannable) }
+        assertEquals(1, page.state.value.highlights.size)
+        waitFor("撤销", gone = true)
+        val span = (texts().first { it.text.startsWith("这是第 3 章") }.text as Spanned)
+        assertTrue(span.getSpans(2, 8, Shade::class.java).isNotEmpty())
+        fun tap() = screen.runOnUiThread {
+            val view = texts().first { it.text.startsWith("这是第 3 章") }
+            val info = view.createAccessibilityNodeInfo()
+            view.performAccessibilityAction(info.actionList.first { it.label?.startsWith("打开划线") == true }.id, null)
+        }
+        tap()
+        waitFor("写批注")
+        shot("24b-mark")
+        screen.onNodeWithText("取消划线").performClick()
+        waitFor("已取消划线")
+        assertEquals(0, page.state.value.highlights.size)
+        screen.onNodeWithText("撤销").performClick()
+        wait { page.state.value.highlights.size == 1 }
+        screen.onNodeWithText("第 3 节").performClick()
+        screen.onNodeWithText("划线 1").performClick()
+        shot("25-marks")
+        screen.onNodeWithText("章节").performClick()
+        screen.onNodeWithText("笔记与相关推荐").performClick()
+        waitFor("已读完")
+        waitFor("同样涉及")
+        shot("26-end")
+        screen.onNodeWithText("企业智能体权限管理").performClick()
+        wait { texts().any { "另一篇" in it.text } }
+        screen.onNodeWithContentDescription("加星标").performClick()
+        waitFor("取消星标", gone = true)
+        screen.onNodeWithContentDescription("取消星标").assertExists()
+        screen.onNodeWithContentDescription("返回").performClick()
+        wait { texts().any { "第 5 章" in it.text } }
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h640dp-night-xhdpi") fun theReaderFitsWithLargeLettersAtNight() {
+        org.robolectric.RuntimeEnvironment.setFontScale(2f)
+        start()
+        collect("智能体权限的设计方法", "原网页：https://example.org/agents\n\n$made")
+        waitFor("智能体权限的设计方法")
+        screen.onAllNodesWithText("智能体权限的设计方法")[0].performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        wait { screen.onAllNodesWithContentDescription("阅读与外观").fetchSemanticsNodes().isNotEmpty() }
+        shot("27a-large")
+        screen.onRoot().performTouchInput { swipeUp() }
+        shot("27-large")
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        shot("28-large-menu")
+        screen.onNodeWithText("原网页").performClick()
+        waitFor("正文")
+        waitFor("没有网络")
+        shot("29-page")
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("节")
+    }
 
     @Test fun readsInTwoLanguagesAndMarksOverParagraphs() {
         start()
@@ -302,8 +393,8 @@ let x = 1
         // The list stays.
         screen.onNodeWithText("书架").assertExists()
         shot("71-wide-article")
-        screen.onNodeWithContentDescription("笔记").performClick()
-        waitFor("读后想法")
+        openNotes()
+        waitFor("还没有划线")
         shot("72-wide-notes")
     }
 
@@ -597,8 +688,7 @@ let x = 1
         waitFor("音频大约 30 MB")
         shot("58-listen")
         screen.onNodeWithText("取消").performClick()
-        screen.onNodeWithContentDescription("更多操作").performClick()
-        waitFor("文字记录")
+        screen.onNodeWithText("整理稿").performClick()
         screen.onNodeWithText("文字记录").performClick()
         waitFor("我们下期再见")
         waitFor("1:01:40")
@@ -794,7 +884,7 @@ let x = 1
         shot("73-service-page")
         screen.onNodeWithContentDescription("更多操作").performClick()
         screen.onNodeWithText("加星标").performClick()
-        screen.onNodeWithContentDescription("笔记").performClick()
+        openNotes()
         waitFor("原文改过，这一处的位置变了，请核对。")
         shot("74-service-notes")
         screen.onNodeWithText("位置对，就放在这里").performClick()
@@ -844,7 +934,7 @@ let x = 1
         waitFor("用到的原文 1 篇")
         shot("63-report")
         screen.onNodeWithText("用到的原文 1 篇").performClick()
-        screen.onNodeWithText("怎样过早晨").performClick()
+        screen.onAllNodesWithText("怎样过早晨").onLast().performClick()
         wait { texts().any { "早晨要留白" in it.text } }
         repeat(3) { screen.onNodeWithContentDescription("返回").performClick(); screen.waitForIdle() }
         waitFor("复盘和报告")

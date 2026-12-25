@@ -91,7 +91,8 @@ class Place {
         class Write(val wish: ReviewWish) : Over
         /** Questions about one article. */
         data class Ask(val id: String) : Over
-        class Words(val page: ReaderPage, val part: Int? = null) : Over
+        /** The page that an article was made of. */
+        class Web(val page: ReaderPage, val address: String) : Over
         data class Edit(val id: String) : Over
         class Mark(val page: ReaderPage, val id: String, /** What was marked only for this note. */ val made: List<String> = emptyList()) : Over
         class Notes(val page: ReaderPage) : Over
@@ -179,7 +180,7 @@ class Place {
             Over.Style -> box.putString("over", "style")
             is Over.Ask -> { box.putString("over", "ask"); box.putString("id", now.id) }
             is Over.Edit -> { box.putString("over", "edit"); box.putString("id", now.id) }
-            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Words, is Over.Write, null -> Unit
+            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Write, null -> Unit
         }
     }
 
@@ -250,7 +251,7 @@ class Place {
     /** The service is gone, and nothing that belongs to it may stay or be taken back. */
     fun forgetService() {
         when (val over = over) {
-            is Over.Words -> over.page
+            is Over.Web -> over.page
             is Over.Mark -> over.page
             is Over.Notes -> over.page
             is Over.Files -> over.page
@@ -379,7 +380,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
             }
             is Place.Over.Write -> session.episodes?.let { WriteScreen(over.wish, it, place) { place.over = null } }
             is Place.Over.Ask -> session.episodes?.let { DiscussionScreen(remember(over) { it.discussion(over.id) }, it, place, covered = false) { place.over = null } }
-            is Place.Over.Words -> session.episodes?.let { WordsScreen(over.page, it, over.part) { place.over = null } }
+            is Place.Over.Web -> WebScreen(over.page, over.address) { place.over = null }
             is Place.Over.Edit -> EditorScreen(connection, over.id, { saved ->
                 place.over = null
                 if (saved != over.id) {

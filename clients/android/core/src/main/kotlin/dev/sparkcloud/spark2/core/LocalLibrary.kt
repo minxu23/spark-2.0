@@ -851,6 +851,14 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     /** What reports and questions may use. Reports themselves are left out, or they would quote each other. */
     internal suspend fun texts(): List<LibraryText> = work { present().filter { it.page == null && it.category !in SUMMARIES }.map { LibraryText(it, folder(it.id)) } }
 
+    /** Articles about the same thing, by their titles and the first words the lists have of them. */
+    internal suspend fun related(id: String): List<Kin> {
+        val all = work { present().filter { it.category !in SUMMARIES }.take(Related.COMPARED).filter { it.id != id }.map { it to Related.Text(it.id, it.title, if (it.page == null) it.summary else "") } }
+        val focus = work { entries[id]?.let { Related.Text(it.id, it.title, if (it.page == null) it.summary else "") } } ?: return emptyList()
+        val rows = all.associate { (entry) -> entry.id to entry }
+        return withContext(context) { Related.find(focus, all.map { it.second }) }.mapNotNull { (other, words) -> rows[other]?.let { Kin(row(it, null), words) } }
+    }
+
     /** The accounts whose words a model saw: those of the articles, and those of the notes on them. */
     internal suspend fun accounts(articles: Collection<String>, states: Map<String, State>): Set<String> = work {
         (articles.mapNotNull { entries[it]?.origin } + articles.flatMap { states[it]?.accounts.orEmpty() }).toSet()
