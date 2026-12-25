@@ -51,6 +51,40 @@ import Testing
         #expect(session.connection == nil)
     }
 
+    @Test func theNotesOfEveryArticleAreGathered() async throws {
+        let session = session(), inbox = inbox, library = try await opened(session)
+        for (title, text) in [("甲", "第一段文字\n\n第二段文字"), ("乙", "另一篇的文字"), ("丙", "什么也没有记")] {
+            let id = try #require(inbox.store(title: title, text: text))
+            #expect(await session.collect(id, from: inbox))
+        }
+        await library.shelf.reload()
+        func page(_ title: String) async throws -> ReaderPage {
+            let page = library.page(try #require(library.shelf.items.first { $0.title == title }))
+            await page.open()
+            return page
+        }
+        let first = try await page("甲"), second = try await page("乙")
+        first.setReflection("读完的话")
+        let mark = try #require(second.highlight(0..<3, at: [second.current[0].id]))
+        second.setNote(mark, "想法")
+        let all = try #require(await library.articleNotes())
+        // The one with a highlight stands first, the one without any note not at all.
+        #expect(all.map(\.title) == ["乙", "甲"] && all.map(\.remarks) == [1, 0] && all[1].reflection == "读完的话" && all[1].quotes.isEmpty)
+        #expect(all.saying()?.mark == mark)
+        // One go over two paragraphs is one passage, with the note from its end.
+        let parts = first.highlight([.init(path: [first.current[0].id], range: 0..<5), .init(path: [first.current[1].id], range: 0..<5)], in: first.section)
+        #expect(parts.count == 2)
+        first.setNote(parts[1], "跨段的批注")
+        let both = library.notes(try #require(library.shelf.items.first { $0.title == "甲" }))
+        #expect(both.quotes.map(\.words) == ["第一段文字\n第二段文字"] && both.quotes[0].note == "跨段的批注" && both.remarks == 1)
+        // Two copies under two names of an article with different notes: both notes stay.
+        let one = ReadingRecord(highlights: second.record.highlights)
+        var other = one
+        other.highlights[0].note = "另一处写的"
+        let merged = ArticleNotes(second.item.key, "乙", [(second.item.key, one), (first.item.key, other)])
+        #expect(merged.quotes.map(\.note) == ["想法\n\n另一处写的"])
+    }
+
     @Test func talksOfSparkOneShowWhatTheySayInTheLists() async throws {
         let facts = "发表于：2026-01-02\n\n原网页：https://example.com/v\n\n- 时长：约 0:00\n- 播出时间：2026-01-02\n- 说明：本文由 AI 整理\n\n"
         #expect(LocalLibrary.excerpt(facts + "## 议题小结\n\n**一句话。**\n\n- 背景：别的\n\n## 整理稿\n\n正文") == "一句话。")

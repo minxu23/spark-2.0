@@ -28,12 +28,14 @@ public struct ReadingStyle: Codable, Sendable, Equatable {
     }
 
     public static let systemFont = "system"
+    /// 霞鹜文楷, which comes with the app. The face of the text until another one is chosen.
+    public static let textFont = "LXGWWenKai-Regular"
     public static let sizes = 10.0...24.0
     public static let lines = 1.35...2.5
     public static let widths = 480.0...920.0
     public static let margins = 12.0...48.0
 
-    public var body = Self.systemFont
+    public var body = Self.textFont
     public var heading = Self.systemFont
     public var size = 19.0
     public var line = 1.88
@@ -89,7 +91,17 @@ public struct ReadingStyle: Codable, Sendable, Equatable {
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        style = defaults.data(forKey: "reading.style").flatMap { try? JSONDecoder().decode(ReadingStyle.self, from: $0) } ?? ReadingStyle()
+        var kept = defaults.data(forKey: "reading.style").flatMap { try? JSONDecoder().decode(ReadingStyle.self, from: $0) } ?? ReadingStyle()
+        // Until 霞鹜文楷 became the face of the text, the system's was written down with any other change to the look, chosen or not.
+        // It is taken for unchosen once; whatever is chosen from then on stays.
+        if !defaults.bool(forKey: "reading.textFace") {
+            if kept.body == ReadingStyle.systemFont {
+                kept.body = ReadingStyle.textFont
+                if let data = try? JSONEncoder().encode(kept) { defaults.set(data, forKey: "reading.style") }
+            }
+            defaults.set(true, forKey: "reading.textFace")
+        }
+        style = kept
         palette = defaults.string(forKey: "appearance.palette").flatMap(Palette.init(rawValue:)) ?? .cloud
         shade = defaults.string(forKey: "appearance.shade").flatMap(Shade.init(rawValue:)) ?? .system
     }
