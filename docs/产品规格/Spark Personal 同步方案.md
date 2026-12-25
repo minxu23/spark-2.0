@@ -57,6 +57,8 @@
 
 **和 1.0 的搬运衔接**：手机上的文章编号由 `PhoneCopy.name` 算出，键是文件里的 Spark 编号，没有时用搬运当时的 `local:路径`。Mac 的服务要用同一个编号，手机就能认出是同一篇。搬运工具在 Mac 上留一份对照表 `phone-ledger.json`，不进仓库，第 1 批用它建立版本记录。搬来的文章 `origin` 为 `mac`，由 Personal 认领，不会传给 Cloud 或 Team。
 
+对照表是一个 JSON 数组，每篇一行，重跑只加新行，旧行不改：`id`（手机上的编号）、`key`（算编号用的键）、`documents`（Mac 上所有稿件的路径）、`content` 和 `files`（写到手机的第 1 版的标题正文摘要和附件摘要，算法见 `LocalLibrary.digest`）、`exported`（导出时间，1970 年起的秒数）、`left`（没带上的附件：`name`、`path`、`why` 为 `missing` 或 `too large`，超过 60 MB 的另有 `size`）。
+
 ## 5. 分批
 
 | 批次 | 内容 | 大小 | 审查 |

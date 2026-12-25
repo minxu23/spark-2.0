@@ -147,7 +147,7 @@ private struct SceneView: View {
     var pickers = Set<ObjectIdentifier>()
     var isPicking: Bool { !pickers.isEmpty }
     /// Whether a phone shows something that needs the whole screen.
-    var isFull: Bool { isPicking || (tab == .mine ? readers > 0 : reads(on: tab)) }
+    var isFull: Bool { isPicking || (tab == .mine ? readers > 0 : tab == .review ? review?.isReading == true || readers > 0 : reads(on: tab)) }
 
     private func reads(on tab: Tab) -> Bool {
         switch tab {
@@ -177,6 +177,7 @@ private struct SceneView: View {
         if today?.isAway == true { today = nil }
         if shelf?.isAway == true { shelf = nil }
         if case .report(let key) = review, key.isAway { review = nil }
+        if case .session = review { review = nil }
         if base?.list == .shared || base?.owned == .others || base?.source.isEmpty == false { base = nil }
         (finding, undo) = (nil, nil)
     }

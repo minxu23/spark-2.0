@@ -15,10 +15,10 @@ extension Review.Kind {
     }
     var about: String {
         switch self {
-        case .reading: "这段时间读了什么、收获"
-        case .clips: "存下来的文章讲了什么"
-        case .topic: "一个主题怎么演变"
-        case .claims: "当初的判断应验了没"
+        case .reading: "一段时间的阅读与收获"
+        case .clips: "剪藏文章的内容归纳"
+        case .topic: "主题的演变过程"
+        case .claims: "对过往判断的检验"
         case .picked: "几篇文章说的有什么异同"
         case .tag: "一个标签下的内容合起来讲了什么"
         }
@@ -144,57 +144,6 @@ struct ReviewSheet: View {
             : "在 \(outlook.articles) 篇里检索。先把提到这个主题的几段文字发给 \(model) 弄清含义，再请它判断最多 \(Review.mostScreened) 篇的标题和片段是否相关，最后用找到的小结写。最多问 \(outlook.questions) 次。"
         }
         return what + "可能产生费用。"
-    }
-}
-
-/// The ways to a report, as on the page of Spark 1.0.
-struct ReviewTiles: View {
-    let choose: (ReviewWish) -> Void
-    let discuss: () -> Void
-    @Environment(\.dynamicTypeSize) private var size
-
-    var body: some View {
-        VStack(spacing: 10) {
-            if size.isAccessibilitySize { tile(.reading); tile(.clips); tile(.topic); tile(.claims) } else {
-                Grid(horizontalSpacing: 10, verticalSpacing: 10) {
-                    GridRow { tile(.reading); tile(.clips) }
-                    GridRow { tile(.topic); tile(.claims) }
-                }
-            }
-            Button(action: discuss) {
-                HStack(spacing: 10) {
-                    Image(systemName: "bubble.left.and.bubble.right").foregroundStyle(Color.tone(.accent)).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("讨论").font(.rowTitle)
-                        Text("向整个资料库提问，回答注明出处").font(.meta).foregroundStyle(Color.tone(.muted))
-                    }
-                    Spacer(minLength: 0)
-                }
-                .modifier(Card())
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.vertical, 6)
-    }
-
-    private func tile(_ kind: Review.Kind) -> some View {
-        Button { choose(ReviewWish(kind: kind)) } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                Image(systemName: kind.icon).foregroundStyle(Color.tone(.accent)).frame(minHeight: 22).accessibilityHidden(true)
-                Text(kind.name).font(.rowTitle)
-                Text(kind.about).font(.meta).foregroundStyle(Color.tone(.muted)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxHeight: .infinity, alignment: .topLeading)
-            .modifier(Card())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private struct Card: ViewModifier {
-        func body(content: Content) -> some View {
-            content.foregroundStyle(Color.tone(.ink)).padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 12)).contentShape(.rect)
-        }
     }
 }
 

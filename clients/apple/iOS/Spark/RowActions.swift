@@ -120,7 +120,7 @@ struct RowQuestions: ViewModifier {
                     ReviewSheet(wish: wish, episodes: episodes) {
                         work.picked = nil
                         // An open report would hide the one that is being written.
-                        (place.tab, place.review) = (.review, nil)
+                        (place.tab, place.review) = (.review, connection.isLocal ? .reports : nil)
                     }
                 }
             }

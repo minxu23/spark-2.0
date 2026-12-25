@@ -117,6 +117,8 @@ import ServiceManagement
             await BackgroundRefresh.runUntilStopped { await BackgroundRefresh.run(.standard) }
         } else if CommandLine.arguments.contains(CaptionRelayAgent.argument) {
             await CaptionRelayAgent.run()
+        } else if CommandLine.arguments.contains(PhoneExport.argument) {
+            exit(await PhoneExport.run(CommandLine.arguments))
         } else { SparkMacApp.main() }
     }
 }

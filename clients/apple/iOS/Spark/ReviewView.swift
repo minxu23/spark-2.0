@@ -7,82 +7,101 @@ enum ReviewChoice: Hashable {
     case report(ShelfItem.Key)
     /// Questions to the library of this phone.
     case discussion
-    /// All tags, and the articles with one of them.
-    case topics
-    case topic(String)
+    /// The three pages that stand beside each other.
+    case notes, reports, topics
+    /// The highlights about the topic of the week.
+    case marks
+
+    /// Whether it takes the whole screen of a phone. The others are lists, with the bar of the tabs below.
+    var isReading: Bool {
+        switch self {
+        case .session, .report, .discussion: true
+        case .notes, .reports, .topics, .marks: false
+        }
+    }
 }
 
-/// Discussions and reports. The library of this phone makes its own; those of a service were made elsewhere, and asking there stays hidden until AI questions open on phones.
+/// What the person read and marked lately, an earlier highlight, and the ways to everything else. A service alone has its discussions and reports here.
 struct ReviewView: View {
     let connection: Connection
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
     @State private var columns = NavigationSplitViewVisibility.all
-    @State private var wish: ReviewWish?
-    @State private var work = RowWork()
-    @State private var topics: Topics?
+    /// The pages here are opened by buttons, not by a list's selection, so a phone is told which column to show.
+    @State private var front = NavigationSplitViewColumn.sidebar
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columns) {
-            listing
-                .paperBehindTabs()
-                .listWidth(upTo: place.fold)
-        } detail: {
-            switch place.review {
-            case .report(let key): ReadingColumn(connection: connection, selection: key)
-            case .session(let id):
-                NavigationStack { SessionView(connection: connection, id: id, review: connection.review(id)) }
-                    .besideFold()
-                    .id(id)
-            case .discussion:
-                if let episodes {
-                    NavigationStack { DiscussionView(discussion: episodes.discussion(.library)) }
-                        .besideFold()
-                }
-            case .topics:
-                if let episodes {
-                    NavigationStack { AllTopicsView(connection: connection, episodes: episodes) }
-                        .besideFold()
-                }
-            case .topic(let name):
-                if let episodes {
-                    NavigationStack { TopicView(name: name, connection: connection, episodes: episodes) }
-                        .besideFold()
-                        .id(name)
-                }
-            case nil:
-                ContentUnavailableView(connection.isLocal ? "选一篇复盘，或开始讨论" : "选一次讨论或一篇报告", systemImage: Place.Tab.review.symbol)
-                    .foregroundStyle(Color.tone(.muted))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.tone(.paper))
-                    .besideFold()
+        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $front) {
+            Group {
+                if connection.isLocal { ReviewOverview(connection: connection) } else { ServiceReview(connection: connection) }
             }
+            .paperBehindTabs()
+            .listWidth(upTo: place.fold)
+        } detail: {
+            detail
         }
         .navigationSplitViewStyle(.balanced)
+        .onChange(of: place.review, initial: true) { front = place.review == nil ? .sidebar : .detail }
+        // Going back on a phone closes what was open.
+        .onChange(of: front) { if front == .sidebar, width == .compact { place.review = nil } }
         .columns($columns, fitting: place.leavesList(on: .review) ? .detailOnly : .all, article: place.review)
         // What was interrupted goes on, as on the page of all tasks.
         .task { episodes?.resume() }
-        .task(id: TopicsKey(connection, session)) { if let new = await episodes?.topics() { topics = new } }
-        .task { if !connection.reports.loaded, connection.sessions.value == nil { await load() } }
     }
 
     private var episodes: Episodes? { connection.isLocal ? session.episodes : nil }
 
-    /// Reports of this phone that are not there yet.
-    private var writing: [Episodes.Job] { episodes?.jobs.filter { $0.isReview && $0.state != .done } ?? [] }
+    /// The service that was synced, whose discussions stand beside those of this phone.
+    private var service: Connection { connection.isLocal ? session.connection ?? connection : connection }
 
-    private var listing: some View {
+    @ViewBuilder private var detail: some View {
+        switch place.review {
+        case .report(let key): ReadingColumn(connection: connection, selection: key)
+        case .session(let id):
+            NavigationStack { SessionView(connection: service, id: id, review: service.review(id)) }
+                .besideFold()
+                .id(id)
+        case .discussion:
+            if let episodes {
+                NavigationStack { DiscussionView(discussion: episodes.discussion(.library)) }
+                    .besideFold()
+            }
+        case .notes, .reports, .topics, .marks:
+            if let episodes, let choice = place.review {
+                NavigationStack { side(choice, episodes) }
+                    .besideFold()
+                    .id(choice)
+            }
+        case nil:
+            ContentUnavailableView(connection.isLocal ? "选一项复盘内容" : "选一次讨论或一篇报告", systemImage: Place.Tab.review.symbol)
+                .foregroundStyle(Color.tone(.muted))
+                .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.tone(.paper))
+                .besideFold()
+        }
+    }
+
+    @ViewBuilder private func side(_ choice: ReviewChoice, _ episodes: Episodes) -> some View {
+        switch choice {
+        case .notes: NotedPage(connection: connection)
+        case .reports: ReportsPage(connection: connection, episodes: episodes)
+        case .topics: TopicsPage(connection: connection, episodes: episodes)
+        case .marks: WeekMarksPage(connection: connection)
+        case .session, .report, .discussion: EmptyView()
+        }
+    }
+}
+
+/// A service without the library of this phone, such as before one was opened.
+private struct ServiceReview: View {
+    let connection: Connection
+    @Environment(Place.self) private var place
+    @Environment(\.horizontalSizeClass) private var width
+
+    var body: some View {
         @Bindable var place = place
         let sessions = connection.sessions, reports = connection.reports
         return List(selection: $place.review) {
-            if let episodes {
-                ReviewTiles { wish = $0 } discuss: { place.review = .discussion }.plainRow()
-                if let halt = episodes.halt, !writing.isEmpty { Note(text: halt, action: ("继续", episodes.goOn)).plainRow() }
-                if !writing.isEmpty {
-                    TitledSection { ForEach(writing) { ReviewJobRow(job: $0, episodes: episodes).plainRow() } } header: { SectionTitle(writing.contains(where: \.isOpen) ? "正在写" : "没有写成") }
-                }
-            }
-            if episodes != nil, let topics { TopicsSection(topics: topics) { place.review = $0 } }
             if let problem = sessions.problem ?? reports.problem {
                 Note(text: problem, action: ("重试", { Task { await load() } })).plainRow()
             }
@@ -101,8 +120,7 @@ struct ReviewView: View {
             if !reports.items.isEmpty {
                 TitledSection {
                     ForEach(reports.items, id: \.key) { item in
-                        let row = ItemRow(item: item, style: .shelf, selected: chosen(.report(item.key))).itemRow(ReviewChoice.report(item.key), selected: chosen(.report(item.key)))
-                        if connection.isLocal { row.modifier(ItemActions(connection: connection, item: item, work: work, choosesMany: false)) } else { row }
+                        ItemRow(item: item, style: .shelf, selected: chosen(.report(item.key))).itemRow(ReviewChoice.report(item.key), selected: chosen(.report(item.key)))
                     }
                     if reports.hasMore, reports.problem == nil {
                         HStack { Spacer(); ProgressView(); Spacer() }
@@ -110,19 +128,18 @@ struct ReviewView: View {
                             .onAppear { Task { await reports.loadMore() } }
                     }
                 } header: {
-                    SectionTitle(connection.isLocal ? "复盘和报告" : "报告")
+                    SectionTitle("报告")
                 }
             }
             if !loading, sessions.problem == nil, reports.problem == nil, sessions.value?.isEmpty ?? true, reports.items.isEmpty {
-                Note(text: connection.isLocal ? "写好的复盘会列在这里。" : "还没有讨论和报告。在 Mac 上同步的讨论，以及传到 \(connection.service.title) 的报告，会显示在这里。").plainRow()
+                Note(text: "还没有讨论和报告。在 Mac 上同步的讨论，以及传到 \(connection.service.title) 的报告，会显示在这里。").plainRow()
             }
         }
         .pageList()
         .overlay { if loading, sessions.value == nil, reports.items.isEmpty { ProgressView("正在读取…") } }
         .refreshable { await load() }
+        .task { if !connection.reports.loaded, connection.sessions.value == nil { await load() } }
         .mainPage("复盘") { Button("搜索", image: .search, action: { place.search(ShelfFilter(), isPhone: width == .compact) }) } tools: { ToolbarItemGroup { } }
-        .modifier(RowQuestions(connection: connection, work: work, items: reports.items))
-        .sheet(item: $wish) { wish in if let episodes { ReviewSheet(wish: wish, episodes: episodes) } }
     }
 
     private var loading: Bool { connection.sessions.loading || connection.reports.loading }
@@ -137,7 +154,7 @@ struct ReviewView: View {
 }
 
 /// One discussion as it was synced, with the passages it quotes.
-private struct SessionView: View {
+struct SessionView: View {
     let connection: Connection
     let id: String
     let review: Remote<ReviewSession>
