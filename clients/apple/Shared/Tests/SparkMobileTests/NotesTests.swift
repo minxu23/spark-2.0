@@ -415,15 +415,15 @@ import Testing
         await service.set { $0.documents["a"] = Self.document("a", body: "# 甲\n\n正文[^1]\n\n## **乙**\n\n尾\n\n[^1]: 说明") }
         let page = try await connection(service).page(.sample("a"))
         await page.open()
-        #expect(page.outline.map(\.title) == ["甲", "乙"] && page.outline.map(\.level) == [1, 2])
+        #expect(page.chapters(in: .both).map(\.title) == ["甲", "乙"] && page.chapters(in: .both).map(\.level) == [1, 2])
         #expect(page.footnote("1") == "说明" && page.footnote("2") == nil)
         let before = page.jumps
-        page.go(to: .body, block: page.outline[1].id)
+        page.go(to: .body, block: page.chapters(in: .both)[1].id)
         #expect(page.place == 2 && page.jumps == before + 1)
         // Its headings leave with an article that was withdrawn.
         await service.set { $0.documents["a"] = nil }
         await page.open()
-        #expect(page.document == nil && page.outline.isEmpty)
+        #expect(page.document == nil && page.chapters(in: .both).isEmpty)
     }
 
     @Test func theOriginalPageIsNamedByTheText() async throws {

@@ -50,7 +50,7 @@ struct NotesPanel: View {
                 SectionTitle("读后感", detail: page.canSync ? "在 Mac 和网页版显示为备注" : page.record.isShared ? "同步已关闭" : "仅本机")
             }
             Section {
-                if own.isEmpty { Note(text: "在正文里选中文字，就能划线或写笔记。").plainRow() }
+                if own.isEmpty { Note(text: "在正文里选中文字，就能划线或写批注。").plainRow() }
                 ForEach(own) { marked in
                     let highlight = marked.last, spot = page.spots[marked.id]
                     row(quote: marked.quote, note: highlight.note,
@@ -63,7 +63,7 @@ struct NotesPanel: View {
                     }
                     .contextMenu {
                         if page.moved.contains(highlight.id) { Button("确认新位置") { page.confirmPlace(highlight.id) } }
-                        Button("编辑笔记") { marking.note = .init(id: highlight.id) }
+                        Button("编辑批注") { marking.note = .init(id: highlight.id) }
                         Button("删除", role: .destructive) { marking.remove(marked.ids, from: page) }
                     }
                     if page.moved.contains(highlight.id) {
@@ -211,7 +211,7 @@ struct NoteEditor: View {
             .smallTitle("笔记")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("删除划线", role: .destructive) { marking.remove(marked?.ids ?? [id], from: page); dismiss() }.foregroundStyle(Color.tone(.warm))
+                    Button(marked?.note.isEmpty == false ? "取消划线和批注" : "取消划线", role: .destructive) { marking.remove(marked?.ids ?? [id], from: page); dismiss() }.foregroundStyle(Color.tone(.warm))
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }

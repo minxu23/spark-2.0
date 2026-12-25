@@ -51,12 +51,24 @@ struct ProofView: View {
 
 /// Pages like to open their own apps, which would leave Spark.
 class WebGuide: NSObject, WKNavigationDelegate {
+    /// Loaded with encryption instead. A site that leads back from there would do so for ever.
+    private var secured = Set<URL>()
+    /// The page cannot be shown with encryption.
+    func refused() {}
+
+    func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) { secured = [] }
+
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
         if url.scheme?.lowercased() == "http", action.targetFrame?.isMainFrame == true, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             // The short addresses still lead to one without encryption.
             parts.scheme = "https"
-            if let safe = parts.url { view.load(URLRequest(url: safe)) }
+            if let safe = parts.url { if secured.insert(safe).inserted { view.load(URLRequest(url: safe)) } else { refused() } }
+            return .cancel
+        }
+        // One that asks for a window of its own opens here. So does one of another site, which the system might hand to an app.
+        if action.navigationType == .linkActivated, url.scheme?.lowercased() == "https", action.targetFrame.map({ $0.isMainFrame && url.host() != view.url?.host() }) ?? true {
+            view.load(URLRequest(url: url))
             return .cancel
         }
         return ["https", "about", "blob", "data"].contains(url.scheme?.lowercased() ?? "") ? .allow : .cancel

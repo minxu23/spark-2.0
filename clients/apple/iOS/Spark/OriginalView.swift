@@ -30,6 +30,7 @@ struct OriginalView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.look) private var look
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityVoiceOverEnabled) private var spoken
 
     private var paper: Color { appearance.style.sheet.color ?? Color.tone(.paper) }
 
@@ -67,14 +68,16 @@ struct OriginalView: View {
     }
 
     private func text(_ title: String, _ page: ReaderPage) -> some View {
-        ScrollView {
+        // VoiceOver reads one paragraph after the other.
+        let shown = page.shown(asSummary: false, in: .both), rows = spoken ? shown.map(ReadingRow.block) : ReadingRow.rows(shown, start: nil)
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(verbatim: address.inside.host() ?? address.inside.absoluteString).font(.meta).foregroundStyle(Color.tone(.muted))
                     ArticleTitle(text: title.isEmpty ? item.title : title)
                 }
                 .padding(.vertical, 24)
-                ForEach(ReadingRow.rows(page.shown(asSummary: false, in: .both), start: nil)) { row in
+                ForEach(rows) { row in
                     switch row {
                     case .block(let block): BlockView(block: block, page: page, section: .body)
                     case .run(let pieces): RunView(pieces: pieces, page: page, section: .body) { _ in }
@@ -117,6 +120,7 @@ private struct SitePage: View {
 
         func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { fail(error) }
         func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { fail(error) }
+        override func refused() { isBroken = true }
         func webViewWebContentProcessDidTerminate(_ view: WKWebView) { isBroken = true }
 
         private func fail(_ error: any Error) {

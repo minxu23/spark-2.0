@@ -12,17 +12,20 @@ struct VersionCapsule: View {
     }
 
     /// What Spark has of this article, and then what this phone and the service have of it.
-    let groups: [[Entry]]
+    /// Read here, so that a new chapter draws this one again and not the page.
+    let groups: () -> [[Entry]]
 
     var body: some View {
+        let groups = groups()
         if let first = groups.first(where: { !$0.isEmpty }) {
+            let title = first.first(where: \.isChosen)?.title ?? first[0].title
             Menu {
                 ForEach(Array(groups.enumerated()), id: \.offset) { _, entries in
                     Section { ForEach(entries) { one in Toggle(one.title, isOn: Binding(get: { one.isChosen }, set: { _ in if !one.isChosen { one.run() } })) } }
                 }
             } label: {
                 HStack(spacing: 5) {
-                    Text(first.first(where: \.isChosen)?.title ?? first[0].title).lineLimit(1)
+                    Text(title).lineLimit(1)
                     Image(systemName: "chevron.down").imageScale(.small).accessibilityHidden(true)
                 }
                 // Like every title of a bar it does not grow. A long press shows it large.
@@ -30,8 +33,8 @@ struct VersionCapsule: View {
                 .padding(.horizontal, 14).frame(height: 32).background(Color.chosen, in: Capsule())
                 .frame(minHeight: 44).contentShape(.rect)
             }
-            .accessibilityLabel("版本").accessibilityValue(first.first(where: \.isChosen)?.title ?? first[0].title).accessibilityHint("换一个版本")
-            .accessibilityShowsLargeContentViewer { Text(first.first(where: \.isChosen)?.title ?? first[0].title) }
+            .accessibilityLabel("版本").accessibilityValue(title).accessibilityHint("换一个版本")
+            .accessibilityShowsLargeContentViewer { Text(title) }
         }
     }
 }
@@ -41,6 +44,7 @@ struct VersionCapsule: View {
     private(set) var words = "目录"
     /// The chapter, by its block.
     private(set) var chapter: Int?
+    private(set) var isSummary = false
     @ObservationIgnored var chapters = [ReaderPage.Heading]()
     /// The end of the text stands in the upper half of the screen, where the last lines may still be the first ones in view.
     @ObservationIgnored var isAtEnd = false { didSet { if isAtEnd != oldValue { move(to: part) } } }
@@ -60,6 +64,7 @@ struct VersionCapsule: View {
         }
         if words != self.words { self.words = words }
         if found != chapter { chapter = found }
+        if isSummary != (part == .summary) { isSummary = part == .summary }
     }
 }
 
@@ -121,7 +126,7 @@ struct SummaryBar: View {
                 }
                 .foregroundStyle(Color.tone(.accent)).line(paper)
             }
-            .buttonStyle(.plain).accessibilityLabel(isOpen ? "收起摘要" : "展开摘要")
+            .buttonStyle(.plain).accessibilityLabel(isOpen ? "收起摘要" : "展开摘要").accessibilityAddTraits(.isHeader).accessibilityShowsLargeContentViewer { Text(isOpen ? "收起摘要" : "展开摘要") }
         } else { HStack { title; Spacer() }.line(paper).accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader) }
     }
 
@@ -148,7 +153,7 @@ struct FoldedSummary: View {
             if !summary.rest.isEmpty { words(summary.rest, .regular).lineLimit(4) }
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect).onTapGesture(perform: open)
-        .accessibilityElement(children: .combine).accessibilityAction(named: "展开摘要", open)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityHint("展开摘要")
     }
 
     private func words(_ text: String, _ weight: UIFont.Weight) -> some View {
@@ -244,7 +249,7 @@ struct ArticleTitle: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        Text(verbatim: text)
+        Text(simplified: text)
             .font(Font(FontShelf.shared.font(look.style.heading, size: look.size * 1.42 * look.style.headings.scale, weight: .semibold)))
             .lineSpacing(look.size * 0.28)
             .foregroundStyle(Color.tone(look.style.tinted ? .accent : .ink))

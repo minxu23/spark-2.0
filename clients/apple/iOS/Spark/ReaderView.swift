@@ -101,7 +101,7 @@ struct ReaderView: View {
             .sheet(isPresented: $outlining) {
                 ContentsView(page: page, chapters: page.chapters(in: language), here: whereabouts.chapter, hasRelated: !kin.isEmpty, go: go) { panel = true }
             }
-            .task(id: page.document?.rev) { if page.document != nil, let lists { kin = await lists.related(to: page) } }
+            .task(id: [page.document?.rev, page.offlineSince == nil ? 0 : 1]) { if page.document != nil, let lists { kin = await lists.related(to: page) } }
             .persistentSystemOverlays(.hidden)
             .sheet(isPresented: $tagging) { if let connection = page.library { TagSheet(connection: connection, article: page.item.key) } }
             .confirmationDialog("用模型重新写一次？", isPresented: $rewriting, titleVisibility: .visible) {
@@ -153,7 +153,10 @@ struct ReaderView: View {
                 Task { await page.leave() }
             }
             .sheet(isPresented: $listing) { FilesView(page: page) }
-            .fullScreenCover(item: $visiting) { OriginalView(item: page.item, address: $0) }
+            .fullScreenCover(item: $visiting) {
+                // It stands outside of what hands these on to the text.
+                OriginalView(item: page.item, address: $0).environment(\.look, look).environment(\.colorScheme, appearance.style.sheet.scheme(system))
+            }
             .sheet(isPresented: $asking) {
                 if let episodes = page.episodes {
                     NavigationStack {
@@ -235,8 +238,9 @@ struct ReaderView: View {
             if hasSaid || saying {
                 own = [.init(title: page.item.kind == .job || page.summary != nil ? "整理稿" : "正文", isChosen: !saying) { saying = false }, .init(title: "文字记录", isChosen: saying) { (part, saying) = (nil, true) }]
             } else if let paper = page.paper {
-                own = (page.summary == nil ? [] : [.init(title: "导读", isChosen: false) { go(.summary) }])
-                    + [.init(title: "原文", isChosen: true) {}, .init(title: "PDF", isChosen: false) { marking.file = .init(name: paper) }]
+                let isSummary = whereabouts.isSummary
+                own = (page.summary == nil ? [] : [.init(title: "导读", isChosen: isSummary) { unfolded = true; go(.summary) }])
+                    + [.init(title: "原文", isChosen: !isSummary) { go(.text) }, .init(title: "PDF", isChosen: false) { marking.file = .init(name: paper) }]
             }
         }
         let versions = versions
@@ -308,7 +312,7 @@ struct ReaderView: View {
     }
 
     @ToolbarContentBuilder private var tools: some ToolbarContent {
-        ToolbarItem(placement: .principal) { VersionCapsule(groups: texts).disabled(styling) }
+        ToolbarItem(placement: .principal) { VersionCapsule { texts }.disabled(styling) }
         if page.document != nil {
             let state = page.state
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -350,7 +354,15 @@ struct ReaderView: View {
     private func key(_ block: Int, in section: ReadingSection) -> Int { section == page.text ? block : Mark.summary - block }
 
     /// Nil without a summary. False for one that is so short that it always stands there whole.
-    private var folds: Bool? { page.summary.map { !look.isShort($0, width: column) } }
+    private var folds: Bool? {
+        guard let summary = page.summary else { return nil }
+        // Every row of the summary asks, and to measure it takes a while.
+        let asked = Position.Measure(summary: summary, look: look, width: column)
+        if let known = position.isShort, known.of == asked { return !known.isShort }
+        let isShort = look.isShort(summary, width: column)
+        position.isShort = (asked, isShort)
+        return !isShort
+    }
 
     private var article: some View {
         let summary = page.summary, folds = folds == true
@@ -375,8 +387,8 @@ struct ReaderView: View {
                 lines(asSummary: false)
                 Color.clear.frame(height: 1).id(Mark.last).onAppear { ending = true }.onDisappear { ending = false }.accessibilityHidden(true)
                     .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < ($0.bounds(of: .scrollView)?.height ?? 0) / 2 } action: { whereabouts.isAtEnd = $0 }
-                ReadingEnd(page: page, openNotes: { panel = true }, openTags: { tagging = true }, ask: canAsk ? { asking = true } : nil).modifier(reports(nil, as: .end)).modifier(measured(Mark.end)).id(Mark.end)
-                if !kin.isEmpty { RelatedRows(kin: kin) { cited = lists?.page($0) }.modifier(reports(nil, as: .end)).modifier(measured(Mark.related)).id(Mark.related) }
+                ReadingEnd(page: page, openNotes: { panel = true }, openTags: { tagging = true }, ask: canAsk ? { asking = true } : nil).modifier(reports(nil, as: .end, mark: Mark.end)).modifier(measured(Mark.end)).id(Mark.end)
+                if !kin.isEmpty { RelatedRows(kin: kin) { cited = lists?.page($0) }.modifier(reports(nil, as: .end, mark: Mark.related)).modifier(measured(Mark.related)).id(Mark.related) }
             }
             .scrollTargetLayout()
             .frame(maxWidth: appearance.style.width)
@@ -387,12 +399,17 @@ struct ReaderView: View {
         .scrollPosition(id: followed, anchor: anchor)
         .opacity(placed ? 1 : 0)
         .task(id: landing) { await land() }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in stay() }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            // The first one of a page that comes back from the transcript is no new one.
+            let isNew = position.width != 0 && position.width != width
+            position.width = width
+            if isNew { stay() }
+        }
         // The page holds the top of a row. Inside of one that has many paragraphs it would slip.
         .onChange(of: look) { if position.rested, let rest = position.rest, !rows(asSummary: page.isSummary(rest.block, in: rest.section)).contains(where: { $0.id == rest.block }) { stay() } }
         .onChange(of: spoken) { stay() }
         // On its way to its place a page may pass the end. Who only jumped there has not read what is above.
-        .onChange(of: placed && ending) { if $1 { if !position.skipped { page.reachedEnd() } } else if placed { position.skipped = false } }
+        .onChange(of: placed && ending) { if $1 { if !position.skipped { page.reachedEnd() } } else if placed, !whereabouts.isAtEnd { position.skipped = false } }
         .task(id: page.document?.rev) { await page.loadPictures() }
     }
 
@@ -400,7 +417,8 @@ struct ReaderView: View {
         // The page would stand somewhere in the text when the summary above it is gone.
         // Lines of the summary may still tell where they are while they leave.
         (position.target, position.landing) = (Mark.bar, nil)
-        unfolded = false
+        // On its way a page may pass the end.
+        (placed, unfolded) = (false, false)
         page.stands(at: nil)
         turns += 1
     }
@@ -417,6 +435,7 @@ struct ReaderView: View {
         // Blocks from far away pass by while the lines break anew.
         placed = false
         page.stands(at: position.rest)
+        position.again = position.rest
         turns += 1
     }
 
@@ -506,6 +525,13 @@ struct ReaderView: View {
         var rested = false
         /// Something other than a block of the text that was asked for.
         var target: Int?
+        /// The same place once more, also one that the page does not keep.
+        var again: ReaderPage.Stand?
+        /// What stands at the top when that is below the text.
+        var below: Int?
+        var width: CGFloat = 0
+        struct Measure: Equatable { let summary: ArticleSummary, look: Look, width: CGFloat }
+        var isShort: (of: Measure, isShort: Bool)?
         /// What the screen has beside the height of the block that the page is going to.
         var room: CGFloat = 0
         /// The page went to its end at once.
@@ -534,14 +560,15 @@ struct ReaderView: View {
         }
     }
 
-    private func reports(_ stand: ReaderPage.Stand?, as part: Whereabouts.Part, _ parts: [(block: Int, top: CGFloat)] = []) -> FirstVisible {
+    private func reports(_ stand: ReaderPage.Stand?, as part: Whereabouts.Part, _ parts: [(block: Int, top: CGFloat)] = [], mark: Int? = nil) -> FirstVisible {
         let landing = landing, isSummary = if case .summary = part { true } else { false }
         // The line that folds the summary covers what is under it.
         return FirstVisible(cover: isSummary && folds == true ? SummaryBar.height : 0, line: look.size * 1.5, block: stand?.block ?? 0, parts: parts) { block in
             guard placed, position.landing == landing else { return }
             let new = stand.map { ReaderPage.Stand($0.section, block) }
             if case .text = part { whereabouts.move(to: .text(block)) } else { whereabouts.move(to: part) }
-            // Below the text is no place to come back to.
+            position.below = mark
+            // The page comes back to it, but keeps the place in the text.
             if case .end = part { return }
             page.stands(at: new)
             position.resting?.cancel()
@@ -562,23 +589,26 @@ struct ReaderView: View {
     private func land() async {
         position.resting?.cancel()
         whereabouts.chapters = page.chapters(in: language)
-        let target = position.target, stand = page.takeGoal() ?? (target == nil ? page.stand : nil)
-        (position.target, position.landing, position.skipped) = (nil, landing, target == Mark.end || target == Mark.related)
+        let goal = page.takeGoal(), target = position.target ?? (goal == nil ? position.below : nil), stand = goal ?? (target == nil ? position.again ?? page.stand : nil)
+        (position.target, position.again, position.landing, position.skipped) = (nil, nil, landing, target == Mark.end || target == Mark.related)
+        // Until something else is seen at the top. A page that comes back from another one lands here again.
+        position.below = position.skipped ? target : nil
+        if !position.skipped { whereabouts.isAtEnd = false }
         if !position.skipped { (position.rest, position.rested) = (stand, true) }
-        var goal = target, part = target == Mark.bar && unfolded ? Whereabouts.Part.summary : target == Mark.end || target == Mark.related ? .end : .head, isCovered = false
+        var aimed = target, part = target == Mark.bar && unfolded ? Whereabouts.Part.summary : target == Mark.end || target == Mark.related ? .end : .head, isCovered = false
         if let stand {
             let isSummary = page.isSummary(stand.block, in: stand.section)
             // What is asked for may be left out here, such as the name of a part.
             let block = page.bilingual(in: stand.section)?.visible(stand.block, in: language) ?? stand.block, shown = page.shown(asSummary: isSummary, in: language)
             if let found = shown.first(where: { $0.id >= block }) ?? shown.last {
-                goal = key(found.id, in: stand.section)
+                aimed = key(found.id, in: stand.section)
                 part = isSummary ? .summary : .text(found.id)
                 start = .init(stand.section, found.id)
                 if isSummary, folds == true || column == 0 { (unfolded, isCovered) = (true, true) }
             }
         }
         defer { whereabouts.move(to: part) }
-        guard let goal else {
+        guard let goal = aimed else {
             move(to: nil)
             placed = true
             return

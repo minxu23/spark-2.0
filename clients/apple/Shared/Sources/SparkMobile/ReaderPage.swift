@@ -15,19 +15,20 @@ import SparkCore
     public private(set) var problem: String?
     /// The draft in which the person reads. Nothing observes it, because it changes while the page scrolls from the summary into the text.
     @ObservationIgnored public private(set) var section = ReadingSection.body
-    public private(set) var blocks = [ReadingSection: [ArticleBlock]]() { didSet { bilinguals = blocks.compactMapValues { Bilingual($0) } } }
+    public private(set) var blocks = [ReadingSection: [ArticleBlock]]() { didSet { (bilinguals, showing) = (blocks.compactMapValues { Bilingual($0) }, [:]) } }
     private var bilinguals = [ReadingSection: Bilingual]()
     /// Where translations stand below their paragraphs.
     public var bilingual: Bilingual? { bilinguals[section] }
     public func shows(_ block: Int, in language: Bilingual.Language) -> Bool { bilingual?.shows(block, in: language) ?? true }
-    /// The block to go to when this one is not on the screen.
-    public func visible(_ block: Int, in language: Bilingual.Language) -> Int { bilingual?.visible(block, in: language) ?? block }
     /// Read together with the blocks. A long text has too many headings to read them again on every update of a view.
     private var outlines = [ReadingSection: [Heading]]()
     /// The summary that stands folded in front of the text.
-    public private(set) var summary: ArticleSummary?
+    public private(set) var summary: ArticleSummary? { didSet { showing = [:] } }
     /// Blocks of the text that the page leaves out, because it says the same elsewhere.
-    private var said = Set<Int>()
+    private var said = Set<Int>() { didSet { showing = [:] } }
+    /// What `shown` found. The page asks for it several times in every update.
+    @ObservationIgnored private var showing = [Showing: [ArticleBlock]]()
+    private struct Showing: Hashable { let asSummary: Bool, language: Bilingual.Language }
     /// The PDF that this text was taken from.
     public private(set) var paper: String?
     public private(set) var pictures = Pictures.none
@@ -126,10 +127,13 @@ import SparkCore
     public func shown(asSummary: Bool, in language: Bilingual.Language) -> [ArticleBlock] {
         let section = asSummary ? summary?.section ?? text : text, all = blocks[section] ?? [], both = bilinguals[section]
         guard summary != nil || !asSummary else { return [] }
-        let places = summary?.section == section ? summary?.places : nil
-        return all.enumerated().filter { place, block in
+        let places = summary?.section == section ? summary?.places : nil, said = said, key = Showing(asSummary: asSummary, language: language)
+        if let known = showing[key] { return known }
+        let found = all.enumerated().filter { place, block in
             (asSummary ? places?.contains(place) == true : places?.contains(place) != true && !(section == .body && said.contains(place))) && both?.shows(block.id, in: language) != false
         }.map(\.element)
+        showing[key] = found
+        return found
     }
 
     public func bilingual(in section: ReadingSection) -> Bilingual? { bilinguals[section] }
@@ -159,8 +163,8 @@ import SparkCore
     @ObservationIgnored private var goal: Stand?
     public func takeGoal() -> Stand? { defer { goal = nil }; return goal }
 
-    /// Where the person stopped. Nil at the beginning, above the title.
-    public var stand: Stand? { place.flatMap { ($0 > 0 || section != text) && current.indices.contains($0) ? Stand(section, current[$0].id) : nil } }
+    /// Where the person stopped. Nil at the beginning, above the title. Other devices say the same with the first block of a summary.
+    public var stand: Stand? { place.flatMap { $0 > 0 && current.indices.contains($0) ? Stand(section, current[$0].id) : nil } }
 
     /// The screen shows this block at its top. Nil stands for what is above the text.
     public func stands(at spot: Stand?) {
@@ -210,14 +214,8 @@ import SparkCore
         return blocks.firstIndex { $0.paragraph >= paragraph } ?? (blocks.isEmpty ? nil : blocks.count - 1)
     }
 
-    /// The same place for a scroll view whose title comes before the first block.
-    public var placeID: Int? {
-        get { place.flatMap { current.indices.contains($0) ? current[$0].id : nil } }
-        set {
-            guard let newValue else { return }
-            place = current.firstIndex { $0.id == newValue } ?? 0
-        }
-    }
+    /// The same place, by its block.
+    public var placeID: Int? { place.flatMap { current.indices.contains($0) ? current[$0].id : nil } }
 
     @ObservationIgnored private var following = false
 
@@ -325,9 +323,6 @@ import SparkCore
         paragraphs[mark.section].flatMap { $0.indices.contains(mark.paragraph) ? ArticleText.plain($0[mark.paragraph]) : nil }
     }
 
-    /// The headings of the current draft.
-    public var outline: [Heading] { outlines[section] ?? [] }
-
     public struct Heading: Sendable, Identifiable {
         public let id: Int
         public let level: Int
@@ -359,13 +354,6 @@ import SparkCore
         return ArticleBlock.attachment(source).flatMap { $0.lowercased().hasSuffix(".pdf") ? $0 : nil }
     }
 
-    /// The heading above the place where the person reads.
-    public func currentHeading(in language: Bilingual.Language) -> Int? {
-        guard let place, section == text else { return nil }
-        let order = Dictionary(uniqueKeysWithValues: current.enumerated().map { ($1.id, $0) })
-        return chapters(in: language).last { order[$0.id].map { $0 <= place } == true }?.id
-    }
-
     /// The page or the video this text was made from, if it says so.
     public private(set) var original: URL?
     /// Where the article comes from, who wrote it, when it came out and how long it lasts.
@@ -395,7 +383,7 @@ import SparkCore
         return nil
     }
 
-    public func show(_ section: ReadingSection) {
+    func show(_ section: ReadingSection) {
         guard sections.contains(section) else { return }
         self.section = section
     }

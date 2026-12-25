@@ -10,6 +10,7 @@ struct ReadingEnd: View {
     /// Only for the library of this phone, which has a model of its own.
     let ask: (() -> Void)?
     @State private var writing = false
+    @Environment(\.dynamicTypeSize) private var size
 
     /// More of them would push away what follows.
     private static let shown = 6
@@ -30,9 +31,8 @@ struct ReadingEnd: View {
             if !all.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     Button(action: openNotes) {
-                        HStack(alignment: .firstTextBaseline) {
-                            title("笔记")
-                            Spacer()
+                        aside {
+                            title("笔记").frame(maxWidth: .infinity, alignment: .leading)
                             Text(notes > 0 ? "\(all.count) 处划线，\(notes) 条批注" : "\(all.count) 处划线").font(.meta).foregroundStyle(Color.tone(.muted))
                         }
                         .frame(minHeight: 44).contentShape(.rect)
@@ -61,14 +61,19 @@ struct ReadingEnd: View {
         .sheet(isPresented: $writing) { ReflectionEditor(page: page) }
     }
 
+    /// Large letters go below each other.
+    private var aside: AnyLayout { size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12)) }
+
     private func title(_ text: String) -> some View { Text(text).lettered(.section).foregroundStyle(Color.tone(.ink)).accessibilityAddTraits(.isHeader) }
 
     private func line(_ title: String, _ detail: String = "", run: @escaping () -> Void) -> some View {
         Button(action: run) {
             HStack(spacing: 12) {
-                Text(title).lettered(.readTitle).foregroundStyle(Color.tone(.ink))
-                Spacer(minLength: 0)
-                if !detail.isEmpty { Text(simplified: detail).lettered(.summary).foregroundStyle(Color.tone(.muted)).multilineTextAlignment(.trailing) }
+                aside {
+                    Text(title).lettered(.readTitle).foregroundStyle(Color.tone(.ink)).layoutPriority(1)
+                    if !detail.isEmpty { Text(simplified: detail).lettered(.summary).foregroundStyle(Color.tone(.muted)).multilineTextAlignment(size.isAccessibilitySize ? .leading : .trailing).frame(maxWidth: .infinity, alignment: size.isAccessibilitySize ? .leading : .trailing) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.muted)).accessibilityHidden(true)
             }
             .entry()
