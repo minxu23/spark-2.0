@@ -44,19 +44,21 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         val state: Personal? = null,
         /** What the list of the service said about the reading state. */
         val listed: Listed? = null,
+        /** Its tags were read. An earlier Spark knew nothing of them. */
+        val tagged: Boolean = false,
     )
 
     /** What a person did with an article, in a form that both sides can be compared in. */
     @Serializable
     internal data class Personal(val flags: Set<ReadingFlag> = emptySet(), val reflection: String = "", /** The notes of the highlights, by their names. */ val notes: Map<String, String> = emptyMap(),
-                                 val moved: Long? = null) {
-        fun without(foreign: Foreign) = copy(reflection = if (foreign.reflection) "" else reflection, notes = notes - foreign.notes)
+                                 val moved: Long? = null, val tags: Set<String> = emptySet()) {
+        fun without(foreign: Foreign) = copy(reflection = if (foreign.reflection) "" else reflection, notes = notes - foreign.notes, tags = tags - foreign.tags)
     }
 
     @Serializable
     private data class Listed(val flags: Set<ReadingFlag> = emptySet(), val notes: Int = 0)
 
-    internal class Foreign(val reflection: Boolean, val notes: Set<String>)
+    internal class Foreign(val reflection: Boolean, val notes: Set<String>, val tags: Set<String>)
 
     @Serializable
     private data class Contents(
@@ -396,8 +398,8 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         return true
     }
 
-    private fun forgetAgreement() { for (id in pairs.keys.toList()) note(id) { it.copy(state = null, listed = null, unsure = true) } }
-    private fun forgetStates() { for (id in pairs.keys.toList()) note(id) { it.copy(state = null, listed = null) } }
+    private fun forgetAgreement() { for (id in pairs.keys.toList()) note(id) { it.copy(state = null, listed = null, tagged = false, unsure = true) } }
+    private fun forgetStates() { for (id in pairs.keys.toList()) note(id) { it.copy(state = null, listed = null, tagged = false) } }
 
     // From the service
 
@@ -559,7 +561,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
             // Changed here a moment ago. The next round compares again.
             if (rev == null) { again = true; return false }
             // The notes here went away together with the article. Nobody took them off the text.
-            if (over == null) note(id) { it.copy(state = null, listed = null) }
+            if (over == null) note(id) { it.copy(state = null, listed = null, tagged = false) }
             agree(id, rev)
             local.pages[ShelfItem.Key(ResourceKind.DOC, id)]?.renew()
             return true
@@ -628,7 +630,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
 
     /** Everything that a person collected or worked on. What a subscription brought and nobody touched stays on this phone. */
     private fun isWanted(entry: Entry, state: LocalLibrary.State?) = !entry.archived && (entry.page == null || entry.page.reason != null) &&
-        (entry.feed == null || isWorked(entry) || state != null && (state.starred || state.later || state.notes > 0))
+        (entry.feed == null || isWorked(entry) || state != null && (state.starred || state.later || state.notes > 0 || state.tags.isNotEmpty()))
 
     private suspend fun send() {
         val states = local.store.states()
@@ -884,8 +886,8 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
             val foreign = foreign(here.record(own))
             val record = there.record(far)
             // An older service only tells the choices and the number of notes, so it is asked once about each article.
-            val isAsBefore = if (row == null) true else if (row.personal != null) row.personal <= (record.version ?: 0) && (pair.state != null || row.personal == 0)
-                else pair.state != null && listed == (pair.listed ?: Listed().takeIf { pair.state == Personal() })
+            val isAsBefore = if (row == null) true else if (row.personal != null) row.personal == 0 || row.personal <= (record.version ?: 0) && pair.state != null && pair.tagged
+                else pair.state != null && pair.tagged && listed == (pair.listed ?: Listed().takeIf { pair.state == Personal() })
             if (personal(here.record(own), null, null).without(foreign) == base.without(foreign) &&
                 (record == ReadingRecord() || personal(record, row, base).without(foreign) == base.without(foreign)) && isAsBefore) continue
             // Its pair says that it is no report.
@@ -911,7 +913,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
                 unjoined = unjoined + Held(id, entry.title, Held.Reason.NOTES, rev = entry.rev)
                 continue
             }
-            note(id) { it.copy(state = state, listed = listed ?: it.listed) }
+            note(id) { it.copy(state = state, listed = listed ?: it.listed, tagged = true) }
             local.pages[own]?.refresh()
             connection.pages[far]?.refresh()
             sync.settle(far)
@@ -922,12 +924,13 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
 
     /** The words that came from an account other than this one. */
     private fun foreign(record: ReadingRecord) = Foreign(record.reflection.isNotEmpty() && record.reflectionOrigin.let { it != null && it != account },
-                                                         record.highlights.filter { it.origin != null && it.origin != account }.map { it.key }.toSet())
+                                                         record.highlights.filter { it.origin != null && it.origin != account }.map { it.key }.toSet(),
+                                                         record.tagged?.sources.orEmpty().filterValues { it != account }.keys)
 
     /** [row] is what the service listed, for choices that this phone knows nothing about. Without it nothing says that they changed. */
     private fun personal(record: ReadingRecord, row: ShelfItem?, base: Personal?) = Personal(
         ReadingFlag.entries.filter { record[it]?.value ?: row?.get(it) ?: (base != null && it in base.flags) }.toSet(), record.reflection,
-        record.highlights.filter { it.seal.length > 0 }.associate { it.key to it.note }, record.moved)
+        record.highlights.filter { it.seal.length > 0 }.associate { it.key to it.note }, record.moved, record.tags.toSet())
 
     /** Joins the two records and returns what both have now. Null, and nothing changed, when a note would be too long. */
     private fun join(own: ShelfItem.Key, far: ShelfItem.Key, row: ShelfItem?, known: Personal?): Personal? {
@@ -956,19 +959,24 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
                 else (a ?: b)?.takeIf { it != before } ?: continue
         }
 
+        val tags = ArticleTags.joined(mine.tags.sorted(), theirs.tags.sorted(), base?.tags.orEmpty())
+
         fun write(store: ReadingStore, key: ShelfItem.Key, now: Personal, item: ShelfItem, source: ReadingRecord, origin: String?) {
             for (flag in ReadingFlag.entries) if (flag in flags != flag in now.flags) store.set(flag, flag in flags, item)
             store.change(key) { old ->
                 var new = old
                 if (!foreign.reflection && old.reflection != reflection) new = new.copy(reflection = reflection, reflectionOrigin = origin.takeIf { reflection.isNotEmpty() })
+                // In the order that this side has.
+                val present = old.tags.filter { it !in foreign.tags }
+                if (present.toSet() != tags.toSet()) new = new.tagging { with(old.tags.filter { it in tags || it in foreign.tags } + tags.filter { it !in present }, origin) }
                 val gone = old.highlights.filter { it.seal.length > 0 && it.key !in foreign.notes && it.key !in notes }
-                val present = (old.highlights - gone.toSet()).map { if (it.key in notes && it.note != notes[it.key]) it.copy(note = notes.getValue(it.key), updated = session.now(), origin = origin) else it }
-                val names = present.map { it.key }.toSet()
-                val ids = present.map { it.id }.toSet()
+                val marks = (old.highlights - gone.toSet()).map { if (it.key in notes && it.note != notes[it.key]) it.copy(note = notes.getValue(it.key), updated = session.now(), origin = origin) else it }
+                val names = marks.map { it.key }.toSet()
+                val ids = marks.map { it.id }.toSet()
                 val added = notes.filterKeys { it !in names }.toSortedMap().map { (name, note) ->
                     highlights.getValue(name).let { it.copy(id = if (it.id in ids) UUID.randomUUID().toString() else it.id, name = name.takeIf { key -> key != it.id || it.id in ids }, note = note, agreed = null, sent = null, origin = origin) }
                 }
-                new = new.copy(highlights = present + added, removed = new.removed + gone.mapNotNull { one -> listOfNotNull(one.agreed, one.sent).takeIf { it.isNotEmpty() }?.let { one.key to it } } - added.map { it.key }.toSet())
+                new = new.copy(highlights = marks + added, removed = new.removed + gone.mapNotNull { one -> listOfNotNull(one.agreed, one.sent).takeIf { it.isNotEmpty() }?.let { one.key to it } } - added.map { it.key }.toSet())
                 // Whoever read later knows where the reading goes on.
                 val moved = source.moved
                 if (moved == null || moved <= (old.moved ?: 0)) new
@@ -979,9 +987,11 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         fun item(key: ShelfItem.Key, now: Personal) = ShelfItem(ResourceKind.DOC, key.id, "", 0, 0, read = ReadingFlag.READ in now.flags, starred = ReadingFlag.STARRED in now.flags, later = ReadingFlag.LATER in now.flags)
         write(local.store, own, mine, item(own, mine), other, account)
         write(connection.store, far, theirs, row ?: item(far, theirs), one, null)
+        // With tags of another account an article may have no room for all of them. Those that found none were never here, so nobody took them away.
+        val kept = local.store.record(own).tags.filter { it in tags }
         // What stayed out of this was still agreed once.
         return Personal(flags, if (foreign.reflection) known?.reflection.orEmpty() else reflection, notes + foreign.notes.mapNotNull { name -> known?.notes?.get(name)?.let { name to it } },
-                        listOfNotNull(mine.moved, theirs.moved).maxOrNull())
+                        listOfNotNull(mine.moved, theirs.moved).maxOrNull(), (kept + known?.tags.orEmpty().filter { it in foreign.tags }).toSet())
     }
 
     companion object {

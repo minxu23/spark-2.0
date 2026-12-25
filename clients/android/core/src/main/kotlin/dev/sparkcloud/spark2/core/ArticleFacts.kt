@@ -20,6 +20,22 @@ data class ArticleFacts(val author: String? = null, /** Unix seconds. */ val pub
         /** Whether this phone wrote the line about the article, and not the author in it. */
         internal fun isFact(line: String) = listOf("原网页：", "发表于：", "时长：", "作者：").any(line::startsWith)
 
+        /** Whether a line tells nothing but what the page has from it: these facts and the address of the original. */
+        internal fun isKnown(line: String, facts: ArticleFacts, original: String?): Boolean {
+            if (line.length > 1000) return false
+            if (line.startsWith("原网页：")) return line.removePrefix("原网页：").trim().let { it == original }
+            return line.split(" · ").all { part ->
+                val found = FACT.matchAt(part, 0) ?: return false
+                val value = part.substring(found.value.length).trim().trim('"', '\'')
+                when (found.groupValues[1].lowercase()) {
+                    // A name that was shortened or put in order is not the same words.
+                    "作者", "author" -> value == facts.author
+                    "时长" -> facts.seconds != null && seconds(value) == facts.seconds
+                    else -> facts.published != null && DAY.matchEntire(value) != null && moment(value) == facts.published
+                }
+            }
+        }
+
         fun duration(seconds: Int): String {
             val rest = "%02d".format(java.util.Locale.ROOT, seconds % 60)
             return if (seconds < 3600) "${seconds / 60}:$rest" else "${seconds / 3600}:${"%02d".format(java.util.Locale.ROOT, seconds / 60 % 60)}:$rest"

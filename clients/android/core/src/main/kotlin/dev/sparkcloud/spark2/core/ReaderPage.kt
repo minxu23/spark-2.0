@@ -22,7 +22,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
 
     data class Heading(val block: Int, val level: Int, val title: String)
     /** The screen follows each of them once. */
-    class Jump(val section: ReadingSection, val row: Int)
+    class Jump(val section: ReadingSection, val row: Int, /** Somebody wants to see just this, and not only the text again. */ val isAsked: Boolean = false)
 
     /** What the screen shows as one: a block, or a part of a very long paragraph, which would be slow in one piece. */
     class Row(val block: Int, val part: Part? = null)
@@ -79,6 +79,12 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         /** Highlights that cannot be named in the Markdown, or that the service did not take. They stay on this phone. */
         val stuck: Set<String> = emptySet(),
         internal val bilinguals: Map<ReadingSection, Bilingual> = emptyMap(),
+        /** The summary that stands folded in front of the text. */
+        val digest: Digest? = null,
+        /** Blocks of the text that the page leaves out, because it says the same elsewhere. */
+        private val said: Set<Int> = emptySet(),
+        /** What was just read from the web. It is kept nowhere, so nothing can be marked in it. */
+        val isGlance: Boolean = false,
         private val known: Known = Known(blocks),
     ) {
         /** The drafts that have text, in reading order. */
@@ -89,14 +95,31 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         /** Null when the text has no translations below its paragraphs. */
         val bilingual get() = bilinguals[section]
 
-        /** What stands on the screen. [start] is a line that begins a row, and [isApart] gives every paragraph a view of its own. */
-        fun shown(language: Bilingual.Language, start: Int?, isApart: Boolean): List<ReadingRow> {
+        /** The draft that is read as the text. The summary in front of it is no draft of its own on the screen. */
+        val text: State get() = if (blocks[ReadingSection.BODY].isNullOrEmpty()) this else at(ReadingSection.BODY)
+        /** The same with the summary as the draft in question. */
+        val front: State? get() = digest?.let { at(it.section) }
+
+        private fun at(section: ReadingSection) = if (section == this.section) this else copy(section = section)
+
+        /** Whether this block belongs to the summary in front. */
+        fun isDigest(block: Int) = digest?.let { it.section == section && block in it.blocks } == true
+
+        /** Whether this block of the draft stands on the page, in its text or in the summary. */
+        private fun stands(block: Int, inDigest: Boolean) = if (inDigest) isDigest(block) else !isDigest(block) && (section != ReadingSection.BODY || block !in said)
+
+        /**
+         * What stands on the screen of the text, or of the summary in front of it. [start] is a line that begins a row,
+         * and [isApart] gives every paragraph a view of its own.
+         */
+        fun shown(language: Bilingual.Language, start: Int?, isApart: Boolean, inDigest: Boolean = false): List<ReadingRow> {
             val both = bilingual
-            return ReadingRow.rows(lines, current, start, isApart, { both?.shows(it, language) != false }) { if (language == Bilingual.Language.CHINESE) both?.body(it) else null }
+            return ReadingRow.rows(lines, current, start, isApart, { stands(it, inDigest) && both?.shows(it, language) != false }) { if (language == Bilingual.Language.CHINESE) both?.body(it) else null }
         }
 
-        /** The headings that this choice shows, in its words. */
+        /** The headings of the text that this choice shows, in its words. Those of the summary are left out. */
         fun outline(language: Bilingual.Language): List<Heading> {
+            val outline = outline.filter { stands(it.block, inDigest = false) }
             val both = bilingual ?: return outline
             return outline.mapNotNull { heading ->
                 if (both.shows(heading.block, language)) return@mapNotNull heading
@@ -206,7 +229,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
             section: ReadingSection = this.section, pictures: Pictures = this.pictures, files: Map<String, ByteArray> = this.files,
             record: ReadingRecord = this.record, spots: Map<String, Spot> = this.spots, jump: Jump? = this.jump, asksNotes: Boolean = this.asksNotes, asksWords: Int? = this.asksWords,
             moved: Set<String> = this.moved, stuck: Set<String> = this.stuck,
-        ) = State(document, loading, problem, section, blocks, rows, outlines, paragraphs, pictures, files, record, spots, jump, original, facts, asksNotes, asksWords, moved, stuck, bilinguals, known)
+        ) = State(document, loading, problem, section, blocks, rows, outlines, paragraphs, pictures, files, record, spots, jump, original, facts, asksNotes, asksWords, moved, stuck, bilinguals, digest, said, isGlance, known)
     }
 
     internal val store get() = connection.store
@@ -263,6 +286,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         val now = state.value
         if (now.document == null || places[section] == row) return
         places[section] = row
+        if (now.section != section) _state.update { it.copy(section = section) }
         val line = now.rows[section]?.getOrNull(row) ?: return
         val paragraph = now.blocks.getValue(section)[line.block].paragraph
         val text = now.paragraphs[section]?.getOrNull(paragraph) ?: return
@@ -283,7 +307,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         if (state.value.blocks[section]?.indices?.contains(block) != true) return
         val row = state.value.row(section, block, offset)
         places[section] = row
-        _state.update { it.copy(section = section, jump = Jump(section, row)) }
+        _state.update { it.copy(section = section, jump = Jump(section, row, isAsked = true)) }
     }
 
     /** The screen went there. Coming back to the page must not lead there again. */
@@ -308,6 +332,8 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         when (hit?.place) {
             ShelfHit.Place.REFLECTION -> _state.update { it.copy(asksNotes = true) }
             ShelfHit.Place.TRANSCRIPT -> _state.update { it.copy(asksWords = hit.part) }
+            // The article opens where it was left.
+            ShelfHit.Place.TAG -> Unit
             ShelfHit.Place.NOTE, ShelfHit.Place.QUOTE -> {
                 val highlight = now.record.highlights.firstOrNull { it.id == hit.mark }
                 val spot = now.spots[hit.mark]
@@ -422,9 +448,18 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     private fun parsed(new: ReaderDocument, record: ReadingRecord): State {
         val texts = mapOf(ReadingSection.SUMMARY to new.summary, ReadingSection.BODY to new.body)
         val blocks = texts.mapValues { ArticleBlock.parse(it.value, new.title) }
-        return State(new, blocks = blocks, rows = blocks.mapValues { rows(it.value) }, outlines = blocks.mapValues { headings(it.value) }, paragraphs = texts.mapValues { SparkText.paragraphs(it.value) },
+        val digest = Digest.of(blocks)
+        val original = original(new.body)
+        val facts = ArticleFacts.of(new.body).let { ArticleFacts(new.author ?: it.author, new.published ?: it.published, new.seconds ?: it.seconds) }
+        return State(new, digest = digest, said = Digest.said(blocks[ReadingSection.BODY].orEmpty(), digest, facts, original), blocks = blocks, rows = blocks.mapValues { rows(it.value) }, outlines = blocks.mapValues { headings(it.value) }, paragraphs = texts.mapValues { SparkText.paragraphs(it.value) },
                      bilinguals = blocks.mapNotNull { (section, all) -> Bilingual.of(all)?.let { section to it } }.toMap(),
-                     record = record, spots = located(record.highlights, blocks), original = original(new.body), facts = ArticleFacts.of(new.body).let { ArticleFacts(new.author ?: it.author, new.published ?: it.published, new.seconds ?: it.seconds) })
+                     record = record, spots = located(record.highlights, blocks), original = original, facts = facts)
+    }
+
+    /** The text of the original page as it stands on the web now. */
+    suspend fun glance(page: PageReader.Page): State = withContext(connection.session.background) {
+        val blocks = mapOf(ReadingSection.BODY to ArticleBlock.parse(page.text, page.title))
+        State(blocks = blocks, rows = blocks.mapValues { rows(it.value) }, facts = page.facts, isGlance = true)
     }
 
     internal fun located(highlights: List<Highlight>, blocks: Map<ReadingSection, List<ArticleBlock>>) =
@@ -481,9 +516,9 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
      * Marks words in several texts at once, one highlight for each of them, so other devices need to know nothing new.
      * Returns them in the order of the text. Empty when nothing was kept.
      */
-    fun highlight(ranges: List<Range>): List<String> {
+    fun highlight(ranges: List<Range>, section: ReadingSection = state.value.section): List<String> {
         if (!canNote) return emptyList()
-        val now = state.value
+        val now = state.value.copy(section = section)
         val passages = Passage.all(now.current).associateBy { it.path }
         val time = connection.session.now()
         val ids = mutableListOf<String>()
@@ -549,10 +584,9 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     /** It was in front of somebody for [ReadingRecord.STAY], which makes it one that was read, for a report on that. */
     fun stayed() { if (!connection.ended && state.value.document != null) store.change(item.key, shows = false) { it.copy(stayed = connection.session.now()) } }
 
-    /** The end of a draft came on the screen. The end of a summary says nothing about the text it sums up. */
+    /** The end of the text came on the screen. */
     fun reachedEnd() {
-        val now = state.value
-        if (canNote && now.document != null && now.section == now.sections.lastOrNull() && store.record(item.key).read == null && connection.merged(item).read != true) connection.set(ReadingFlag.READ, true, item.key)
+        if (canNote && state.value.document != null && store.record(item.key).read == null && connection.merged(item).read != true) connection.set(ReadingFlag.READ, true, item.key)
     }
 
     // Pictures

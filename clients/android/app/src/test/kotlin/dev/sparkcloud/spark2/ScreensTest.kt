@@ -18,10 +18,13 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -43,6 +46,8 @@ import dev.sparkcloud.spark2.core.ReadingStyle
 import dev.sparkcloud.spark2.core.ResourceKind
 import dev.sparkcloud.spark2.core.SavedDevice
 import dev.sparkcloud.spark2.core.ShelfItem
+import dev.sparkcloud.spark2.core.setTags
+import dev.sparkcloud.spark2.core.usedTags
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -105,6 +110,11 @@ class ScreensTest {
     private fun start() {
         screen.onNodeWithText("直接使用").performClick()
         waitFor("书架")
+    }
+
+    private fun openNotes() {
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        screen.onAllNodesWithText("笔记").onLast().performClick()
     }
 
     private fun collect(title: String, text: String, files: List<NamedFile> = emptyList(), link: String? = null): String {
@@ -182,7 +192,7 @@ let x = 1
         val text = texts().first { it.text.startsWith("开头一段") }.text as Spanned
         assertTrue(text.getSpans(6, 8, Shade::class.java).isNotEmpty())
         shot("12-marked")
-        screen.onNodeWithContentDescription("笔记").performClick()
+        openNotes()
         waitFor("值得再看")
         shot("13-notes")
         screen.onNodeWithContentDescription("返回").performClick()
@@ -222,6 +232,112 @@ let x = 1
     private val both = "# Reading at the sea\n\n> 海边的阅读\n\nThe first paragraph tells of the sea and of a book.\n\n> 第一段讲海，也讲一本书。\n\n" +
         "The second one is a little longer, so that its lines break somewhere on the screen of a phone.\n\n> 第二段长一些，这样它在手机屏幕上会折行，看得出行距。\n\n- An item\n\n> 一项\n\n" +
         (3..30).joinToString("\n\n") { "Paragraph $it has a few words of its own.\n\n> 第 $it 段有几句自己的话。" }
+
+    private val made = "## 小结\n\n**先分级，再谈权限**\n\n嘉宾：小林\n\n### 要点\n\n" + (1..12).joinToString("\n") { "- 第 $it 点写得长一些，看看收起以后是不是正好四行，也看看展开以后的行距。" } +
+        "\n\n*由 某模型 根据原文写成，可能有误。*\n\n## 原文\n\n" + (1..5).joinToString("\n\n") { "### 第 $it 章\n\n" + "这是第 $it 章的正文，说的是智能体的权限。".repeat(12) }
+
+    @Test fun theSummaryStandsFoldedInFrontOfTheText() {
+        start()
+        val id = collect("智能体权限的设计方法", made)
+        collect("企业智能体权限管理", "另一篇。")
+        waitFor("智能体权限的设计方法")
+        screen.onAllNodesWithText("智能体权限的设计方法")[0].performClick()
+        waitFor("展开")
+        screen.onNodeWithText("可能有误", substring = true).assertDoesNotExist()
+        shot("20-folded")
+        screen.onNodeWithText("展开").performClick()
+        wait { texts().any { "第 12 点" in it.text } }
+        shot("21-unfolded")
+        val page = app.session.openLibrary()!!.page(ShelfItem.Key(ResourceKind.DOC, id))!!
+        // The line that folds it stays at the top.
+        screen.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.45f) }
+        shot("22-holds")
+        screen.onNodeWithText("收起").performClick()
+        waitFor("展开")
+        screen.onNodeWithText("第 1 节").performClick()
+        waitFor("读后感和笔记")
+        shot("23-contents")
+        screen.onNodeWithText("第 3 章").performClick()
+        waitFor("第 3 节")
+        val words = texts().first { it.text.startsWith("这是第 3 章") }
+        select(words, 2, 8, 0)
+        waitFor("撤销")
+        shot("24-undo")
+        screen.runOnUiThread { android.text.Selection.removeSelection(words.text as android.text.Spannable) }
+        assertEquals(1, page.state.value.highlights.size)
+        waitFor("撤销", gone = true)
+        val span = (texts().first { it.text.startsWith("这是第 3 章") }.text as Spanned)
+        assertTrue(span.getSpans(2, 8, Shade::class.java).isNotEmpty())
+        fun tap() = screen.runOnUiThread {
+            val view = texts().first { it.text.startsWith("这是第 3 章") }
+            val info = view.createAccessibilityNodeInfo()
+            view.performAccessibilityAction(info.actionList.first { it.label?.startsWith("打开划线") == true }.id, null)
+        }
+        tap()
+        waitFor("写批注")
+        shot("24b-mark")
+        screen.onNodeWithText("取消划线").performClick()
+        waitFor("已取消划线")
+        assertEquals(0, page.state.value.highlights.size)
+        screen.onNodeWithText("撤销").performClick()
+        wait { page.state.value.highlights.size == 1 }
+        screen.onNodeWithText("第 3 节").performClick()
+        screen.onNodeWithText("划线 1").performClick()
+        shot("25-marks")
+        screen.onNodeWithText("章节").performClick()
+        screen.onNodeWithText("读后感和笔记").assertExists()
+        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction() and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("读后感和笔记"))).performScrollToNode(androidx.compose.ui.test.hasText("相关推荐"))
+        screen.onNodeWithText("相关推荐").performClick()
+        waitFor("文末")
+        waitFor("同样涉及")
+        shot("26-end")
+        screen.onNodeWithText("企业智能体权限管理").performClick()
+        wait { texts().any { "另一篇" in it.text } }
+        screen.onNodeWithContentDescription("加星标").performClick()
+        waitFor("取消星标", gone = true)
+        screen.onNodeWithContentDescription("取消星标").assertExists()
+        // From there on to the first one, and the way back goes over both.
+        screen.onNodeWithText("智能体权限的设计方法").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        screen.waitForIdle()
+        wait { texts().any { "第 5 章" in it.text } }
+        screen.onNodeWithContentDescription("返回").performClick()
+        wait { texts().any { "另一篇" in it.text } }
+        screen.onNodeWithContentDescription("返回").performClick()
+        wait { texts().any { "第 5 章" in it.text } }
+        // Looking at the notes is not reading. Somebody who stops in the summary comes back to it.
+        assertEquals(null, page.state.value.record.read)
+        screen.runOnUiThread { page.go(ReadingSection.BODY, 13) }
+        waitFor("收起")
+        wait { texts().any { "第 9 点" in it.text } }
+        shot("26b-in-summary")
+        val place = page.place(ReadingSection.BODY)!!
+        assertTrue("$place", place in 12..14)
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.onAllNodesWithText("智能体权限的设计方法")[0].performClick()
+        waitFor("收起")
+        screen.waitForIdle()
+        assertEquals(place, page.place(ReadingSection.BODY))
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h640dp-night-xhdpi") fun theReaderFitsWithLargeLettersAtNight() {
+        org.robolectric.RuntimeEnvironment.setFontScale(2f)
+        start()
+        collect("智能体权限的设计方法", "原网页：https://example.org/agents\n\n$made")
+        waitFor("智能体权限的设计方法")
+        screen.onAllNodesWithText("智能体权限的设计方法")[0].performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        wait { screen.onAllNodesWithContentDescription("阅读与外观").fetchSemanticsNodes().isNotEmpty() }
+        shot("27a-large")
+        screen.onRoot().performTouchInput { swipeUp() }
+        shot("27-large")
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        shot("28-large-menu")
+        screen.onNodeWithText("原网页").performClick()
+        waitFor("正文")
+        waitFor("没有网络")
+        shot("29-page")
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("节")
+    }
 
     @Test fun readsInTwoLanguagesAndMarksOverParagraphs() {
         start()
@@ -286,7 +402,7 @@ let x = 1
         shot("66-end")
         screen.onNodeWithContentDescription("返回").performClick()
         screen.onNodeWithText("我的").performClick()
-        screen.onNodeWithText("打开").performScrollTo().performClick()
+        screen.onNodeWithText("阅读与外观").performScrollTo().performClick()
         waitFor("恢复默认版式")
         screen.runOnUiThread { app.appearance.palette = Palette.FOREST }
         shot("67-settings")
@@ -302,8 +418,8 @@ let x = 1
         // The list stays.
         screen.onNodeWithText("书架").assertExists()
         shot("71-wide-article")
-        screen.onNodeWithContentDescription("笔记").performClick()
-        waitFor("读后想法")
+        openNotes()
+        waitFor("还没有划线")
         shot("72-wide-notes")
     }
 
@@ -597,8 +713,7 @@ let x = 1
         waitFor("音频大约 30 MB")
         shot("58-listen")
         screen.onNodeWithText("取消").performClick()
-        screen.onNodeWithContentDescription("更多操作").performClick()
-        waitFor("文字记录")
+        screen.onNodeWithText("整理稿").performClick()
         screen.onNodeWithText("文字记录").performClick()
         waitFor("我们下期再见")
         waitFor("1:01:40")
@@ -698,17 +813,17 @@ let x = 1
         start()
         waitFor("夜里读的文章")
         fun ground() = picture().getPixel(3, 300)
-        assertEquals(0xFFF7F6F2.toInt(), ground())
+        assertEquals(0xFFF0EEE9.toInt(), ground())
         screen.runOnUiThread { app.appearance.look = DayNight.DARK }
         screen.waitForIdle()
-        assertEquals(0xFF181916.toInt(), ground())
+        assertEquals(0xFF202227.toInt(), ground())
         shot("90-night-today")
         screen.onNodeWithText("书架").performClick()
         waitFor("稍后再读")
         shot("91-night-shelf")
         screen.onNodeWithText("我的").performClick()
         shot("92-night-mine")
-        screen.onAllNodesWithText("打开")[0].performClick()
+        screen.onNodeWithText("阅读与外观").performScrollTo().performClick()
         waitFor("版式只存在这台手机上")
         screen.onNodeWithText("外观").performScrollTo()
         shot("93-night-style")
@@ -717,6 +832,48 @@ let x = 1
         screen.onNodeWithText("浅色").performClick()
         screen.waitForIdle()
         assertEquals(DayNight.LIGHT, app.appearance.look)
+    }
+
+    @Test fun everyPaletteColoursAllOfSpark() {
+        start()
+        val id = collect("智能体权限的设计方法", made)
+        collect("企业智能体权限管理", "另一篇。")
+        val page = app.session.openLibrary()!!.page(ShelfItem.Key(ResourceKind.DOC, id))!!
+        fun everyLook(name: String) {
+            for (palette in dev.sparkcloud.spark2.core.Palette.entries) for (look in listOf(DayNight.LIGHT, DayNight.DARK)) {
+                screen.runOnUiThread { app.appearance.palette = palette; app.appearance.look = look }
+                screen.waitForIdle()
+                val colors = colors(palette, look == DayNight.DARK)
+                assertEquals("$palette $look", colors.paper.toArgb(), picture().getPixel(3, 300))
+                fun reads(words: androidx.compose.ui.graphics.Color, ground: androidx.compose.ui.graphics.Color) =
+                    assertTrue("$palette $look", androidx.core.graphics.ColorUtils.calculateContrast(words.toArgb(), ground.toArgb()) >= 4.5)
+                for (ground in listOf(colors.paper, colors.soft, colors.bar, colors.sheet)) for (words in listOf(colors.ink, colors.muted, colors.accent)) reads(words, ground)
+                for (ground in listOf(colors.side, colors.mark, colors.hit)) reads(colors.ink, ground)
+                for (ground in listOf(colors.swipe, colors.beside, colors.grave)) reads(androidx.compose.ui.graphics.Color.White, ground)
+                reads(colors.accent, colors.side)
+                shot("c-$name-${palette.ordinal}${if (look == DayNight.DARK) "n" else "d"}")
+            }
+        }
+        waitFor("智能体权限的设计方法")
+        screen.onAllNodesWithText("智能体权限的设计方法")[0].performTouchInput { down(center); repeat(8) { moveBy(androidx.compose.ui.geometry.Offset(50f, 0f)); advanceEventTime(40) }; up() }
+        everyLook("today")
+        screen.onNodeWithText("书架").performClick()
+        screen.onNodeWithText("搜索").performClick()
+        screen.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("权限")
+        waitFor("同样", gone = true)
+        waitFor("企业智能体权限管理")
+        everyLook("search")
+        screen.onNodeWithText("取消").performClick()
+        screen.onNodeWithText("今天").performClick()
+        screen.onAllNodesWithText("智能体权限的设计方法")[0].performClick()
+        waitFor("展开")
+        screen.runOnUiThread { page.go(ReadingSection.BODY, page.state.value.text.outline(dev.sparkcloud.spark2.core.Bilingual.Language.BOTH)[2].block) }
+        waitFor("第 3 节")
+        select(texts().first { it.text.startsWith("这是第 3 章") }, 2, 8, 0)
+        waitFor("撤销", gone = true)
+        everyLook("article")
+        screen.onNodeWithContentDescription("阅读与外观").performClick()
+        everyLook("style")
     }
 
     @Test fun severalArticlesArePlannedBeforeAnythingIsSent() {
@@ -794,7 +951,7 @@ let x = 1
         shot("73-service-page")
         screen.onNodeWithContentDescription("更多操作").performClick()
         screen.onNodeWithText("加星标").performClick()
-        screen.onNodeWithContentDescription("笔记").performClick()
+        openNotes()
         waitFor("原文改过，这一处的位置变了，请核对。")
         shot("74-service-notes")
         screen.onNodeWithText("位置对，就放在这里").performClick()
@@ -816,6 +973,9 @@ let x = 1
         collect("A quiet morning", "# A quiet morning\n\n" + "People plan a quiet morning and leave most things out of it, which surprised the author a lot.\n\n".repeat(6))
         File(folder, "turns").writeText("""{"turns":[{"question":"早晨怎么过比较好？","answer":"几篇都说要**留白** [1]：\n\n- 不要排满\n- 先喝茶，再看消息","cited":[{"number":1,"title":"怎样过早晨","id":"$id","kind":"剪藏","day":"2026-12-24","source":"剪藏"}],"model":"trial-model","writer":"试用"}],"kept":0}""")
         screen.onNodeWithText("复盘").performClick()
+        waitFor("读书笔记")
+        shot("60-look-back")
+        screen.onNodeWithText("复盘报告").performClick()
         waitFor("写好的复盘会列在这里")
         shot("60-review")
         screen.onNodeWithText("阅读复盘").performClick()
@@ -831,7 +991,9 @@ let x = 1
         waitFor("会把这 1 篇的标题")
         shot("61-write")
         screen.onNodeWithText("取消").performClick()
-        screen.onNodeWithText("讨论").performClick()
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("提问")
+        screen.onNodeWithText("提问").performClick()
         waitFor("几篇都说要留白")
         shot("62-discussion")
         screen.onNodeWithText("怎样过早晨").performClick()
@@ -844,10 +1006,12 @@ let x = 1
         waitFor("用到的原文 1 篇")
         shot("63-report")
         screen.onNodeWithText("用到的原文 1 篇").performClick()
-        screen.onNodeWithText("怎样过早晨").performClick()
+        screen.onAllNodesWithText("怎样过早晨").onLast().performClick()
         wait { texts().any { "早晨要留白" in it.text } }
         repeat(3) { screen.onNodeWithContentDescription("返回").performClick(); screen.waitForIdle() }
-        waitFor("复盘和报告")
+        waitFor("读书笔记")
+        screen.onNodeWithText("复盘报告").performClick()
+        waitFor("历史报告")
         waitFor("讨论：早晨怎么过比较好？")
         shot("64-reviews")
         screen.onNodeWithText("书架").performClick()
@@ -866,5 +1030,91 @@ let x = 1
         screen.onNode(hasSetTextAction() and hasText("输入问题")).performTextInput("作者为什么惊讶？")
         shot("67-follow-up")
         assertEquals("作者为什么惊讶？", app.session.episodes!!.discussion(app.session.openLibrary()!!.list(dev.sparkcloud.spark2.core.ShelfFilter()).state.value.items.first { it.title == "A quiet morning" }.id).draft)
+    }
+
+    @Test fun looksBackAtHighlightsAndTopics() {
+        start()
+        val texts = listOf("具身智能的一年", "机器人进工厂", "芯片的新工艺").map { it to collect(it, "$it。第一段写了四件事。\n\n第二段也值得划线。") }
+        val connection = app.session.openLibrary()!!
+        var isReady = false
+        screen.runOnUiThread { app.session.work {
+            for ((at, text) in texts.withIndex()) {
+                val page = connection.page(ShelfItem.Key(ResourceKind.DOC, text.second))!!
+                page.open()
+                page.setTags(listOf(listOf("具身智能", "OpenAI"), listOf("具身智能", "Open AI"), listOf("芯片"))[at])
+                if (at < 2) page.highlight(listOf(0, 1).map { dev.sparkcloud.spark2.core.ReaderPage.Range(listOf(it), 0, 5) })
+            }
+            isReady = true
+        } }
+        wait { isReady }
+        screen.onNodeWithText("复盘").performClick()
+        waitFor("划线最多的主题，共 4 处")
+        shot("100-look-back")
+        screen.onNodeWithText("写批注").performScrollTo().performClick()
+        screen.onAllNodes(hasSetTextAction()).onLast().performTextInput("以后再看")
+        shot("101-remark")
+        screen.onNodeWithText("完成").performClick()
+        waitFor("批注：以后再看")
+        screen.onNodeWithText("查看划线").performClick()
+        waitFor("近 7 天，4 处划线")
+        shot("102-marks")
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("提问")
+        screen.onNodeWithText("读书笔记").performScrollTo().performClick()
+        waitFor("2 篇，4 处划线")
+        waitFor("2 处划线，1 条批注")
+        shot("103-notes")
+        screen.onNodeWithText("有批注").performClick()
+        waitFor("2 处划线，1 条批注")
+        screen.onNodeWithText("主题").performClick()
+        waitFor("4 个")
+        shot("104-topics")
+        screen.onNodeWithText("相近主题").performClick()
+        waitFor("不是同一个")
+        shot("105-alike")
+        screen.onNodeWithText("合并").performClick()
+        waitFor("暂无相近主题")
+        screen.onNodeWithText("撤销").performClick()
+        waitFor("不是同一个")
+        screen.onNodeWithText("不是同一个").performClick()
+        waitFor("暂无相近主题")
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("相近主题", gone = true)
+        screen.onNodeWithContentDescription("搜索").performClick()
+        screen.onNode(hasSetTextAction()).performTextInput("具身")
+        waitFor("具身智能")
+        screen.onAllNodesWithText("具身智能").onLast().performClick()
+        waitFor("机器人进工厂")
+        waitFor("2 篇")
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        shot("106-topic")
+        screen.onNodeWithText("分类：机构").performClick()
+        screen.onNodeWithText("机器人进工厂").performClick()
+        wait { texts().any { "第一段写了四件事" in it.text } }
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        screen.onNodeWithText("标签").performScrollTo().performClick()
+        screen.onNode(hasSetTextAction()).performTextInput("工厂")
+        shot("107-tags")
+        screen.onNodeWithText("完成").performClick()
+        wait { "工厂" in connection.usedTags }
+        // It is all there again after the window was made anew.
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.activityRule.scenario.recreate()
+        waitFor("机器人进工厂")
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("5 个")
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("不准确")
+        shot("107b-again")
+        screen.onNodeWithText("不准确").performScrollTo().performClick()
+        waitFor("划线最多的主题", gone = true)
+        screen.onNodeWithText("我的").performClick()
+        shot("108-mine")
+        screen.onNodeWithText("不会随手机备份", substring = true).performScrollTo()
+        shot("108b-mine")
+        screen.onNodeWithText("开源许可").performClick()
+        screen.onNodeWithText("commonmark-java").performScrollTo().performClick()
+        waitFor("Redistribution")
+        shot("109-license")
     }
 }

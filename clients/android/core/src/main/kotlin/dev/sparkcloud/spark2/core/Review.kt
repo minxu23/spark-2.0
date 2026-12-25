@@ -29,6 +29,8 @@ data class Review(
         @SerialName("topic") TOPIC,
         @SerialName("claims") CLAIMS,
         @SerialName("picked") PICKED,
+        /** All articles with one tag. */
+        @SerialName("tag") TAG,
     }
 
     /** The name of its job until it has a title of its own. */
@@ -38,6 +40,7 @@ data class Review(
         Kind.TOPIC -> "主题来龙去脉：$topic"
         Kind.CLAIMS -> if (topic.isEmpty()) "观点检验：$months 个月前的判断" else "观点检验：$topic"
         Kind.PICKED -> "综合小结：${articles.size} 篇"
+        Kind.TAG -> "主题综述：$topic"
     }
 
     /** What would be sent. The person sees it before anything is. */
@@ -130,6 +133,7 @@ internal class ReviewDesk(private val review: Review, private val begun: Long, p
         Review.Kind.PICKED -> picked().size.let { count ->
             Review.Outlook(count, problem = if (count < 2) TOO_FEW else if (count > ReviewPrompt.MOST_PICKED) "一次最多选 ${ReviewPrompt.MOST_PICKED} 篇。" else null)
         }
+        Review.Kind.TAG -> Topics.on(topic, texts, states).size.let { count -> Review.Outlook(minOf(count, ReviewPrompt.MOST_WITH_TAG), count, problem = if (count < ArticleTags.LEAST) TOO_FEW_TAGGED else null) }
         Review.Kind.TOPIC -> Review.Outlook(texts.size, questions = 6, problem = if (topic.isEmpty()) "先写下一个主题。" else if (texts.isEmpty()) "资料库里还没有文章。" else null)
         // About a topic there cannot be more than about everything.
         Review.Kind.CLAIMS -> sides(texts).let { (old, new) ->
@@ -141,6 +145,7 @@ internal class ReviewDesk(private val review: Review, private val begun: Long, p
     // Writing
 
     private suspend fun items(texts: List<LibraryText>, withText: Boolean = false) = texts.mapNotNull { currentCoroutineContext().ensureActive(); it.item(states[it.id], withText) }
+    private fun span(items: List<ReviewPrompt.Item>) = listOf(items.minOf { it.day }, items.maxOf { it.day }).joinToString(" 至 ") { ReviewLead.date(LocalDate.parse(it)) }
     private fun used(count: Int, all: Int) = if (count < all) "，用了其中 $count 篇" else ""
 
     private fun draft(prompt: String, items: List<ReviewPrompt.Item>, prefix: String, title: String, titled: String?, facts: List<String>, lead: String, seen: List<String> = emptyList()) =
@@ -162,21 +167,33 @@ internal class ReviewDesk(private val review: Review, private val begun: Long, p
             Review.Kind.CLIPS -> {
                 val all = clipped()
                 val items = items(all.takeLast(ReviewPrompt.MOST_CLIPS))
-                val earlier = texts.count { it.category == "剪藏" } - all.size
-                draft(ReviewPrompt.clips(items, period, earlier), items, "剪藏复盘：", "剪藏复盘：$period", "时间范围：$period",
-                      listOf("这段时间存了 ${all.size} 篇${used(items.size, all.size)}，更早的 $earlier 篇"), ReviewLead.clips(period, all.size))
+                val known = all.map { it.id }.toSet()
+                val old = texts.filter { it.category == "剪藏" && it.id !in known }
+                // What else came in at that time and names one of the tags.
+                val tags = all.flatMap { states[it.id]?.tags.orEmpty() }.toSet().filter { it.length >= 2 }
+                val near = Topics.newest(texts.filter { text -> text.id !in known && text.collected >= first.toString() && tags.any { text.title.contains(it, true) || text.tldr.contains(it, true) } })
+                val related = items(near.take(ReviewPrompt.MOST_RELATED))
+                draft(ReviewPrompt.clips(items, period, Topics.ranked(old.map { states[it.id]?.tags.orEmpty() }), related), items, "剪藏复盘：", "剪藏复盘：$period", "时间范围：$period",
+                      listOf("这段时间存了 ${all.size} 篇${used(items.size, all.size)}，更早的 ${old.size} 篇；资料库里相关的新内容 ${related.size} 篇"), ReviewLead.clips(period, all.size), (related.map { it.id } + old.map { it.id }))
             }
             Review.Kind.PICKED -> {
                 val items = items(picked(), withText = true)
                 if (items.size < 2) throw Nothing(TOO_FEW)
                 draft(ReviewPrompt.picked(items), items, "综合小结：", ReviewPrompt.pickedTitle(items[0].title, items.size), null, listOf("选了 ${items.size} 篇"), ReviewLead.picked(items.size, written))
             }
+            Review.Kind.TAG -> {
+                val all = Topics.on(topic, texts, states)
+                val items = items(all.take(ReviewPrompt.MOST_WITH_TAG))
+                if (items.size < ArticleTags.LEAST) throw Nothing(TOO_FEW_TAGGED)
+                draft(ReviewPrompt.tag(topic, items, all.associate { it.id to it.kind }, all.size), items, "主题综述：", review.title, null,
+                      listOf("主题：$topic", "读了 ${items.size} 篇" + if (all.size > items.size) "（${ReviewPrompt.limit(all.size)}）" else ""), ReviewLead.tag(topic, items.size, span(items), written))
+            }
             Review.Kind.TOPIC -> {
                 val (found, sought) = search(texts, ask, keep, tell)
                 val items = items(found.take(ReviewPrompt.MOST_ON_TOPIC))
                 if (items.size < 3) throw Nothing(if (items.isEmpty()) "资料库里没有找到跟「$topic」相关的内容。" else "资料库里跟「$topic」相关的内容只有 ${items.size} 篇，不够复盘。")
                 tell("正在用 ${items.size} 篇写来龙去脉")
-                val span = listOf(items.minOf { it.day }, items.maxOf { it.day }).joinToString(" 至 ") { ReviewLead.date(LocalDate.parse(it)) }
+                val span = span(items)
                 draft(ReviewPrompt.topic(topic, items), items, "来龙去脉：", review.title, "检索的主题：$topic", listOf("材料 ${items.size} 篇，时间跨度 $span", sought.remark),
                       ReviewLead.topic(topic, items.size, span, written), sought.sampled)
             }
@@ -232,6 +249,7 @@ internal class ReviewDesk(private val review: Review, private val begun: Long, p
     private companion object {
         const val DAY = 86_400L
         const val SIDES = "sides"
+        const val TOO_FEW_TAGGED = "这个主题下不到 ${ArticleTags.LEAST} 篇，先不写综述。"
         const val TOO_FEW = "综合小结至少要选 2 篇有正文的文章，报告和简报不算。"
     }
 }

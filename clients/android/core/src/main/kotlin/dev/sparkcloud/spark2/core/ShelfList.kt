@@ -51,7 +51,7 @@ class ShelfList internal constructor(
     private var wantedOrder = ShelfOrder.NEWEST
 
     /** The person marked or read something since, which can bring articles into this list or take them out. */
-    val isStale get() = isSearch && connection.isLocal && state.value.loaded && state.value.change != connection.changes.value || state.value.loaded && state.value.filter.list != ShelfFilter.Collected.ALL && stamp != connection.store.stamp.value
+    val isStale get() = isSearch && connection.isLocal && state.value.loaded && state.value.change != connection.changes.value || state.value.loaded && (state.value.filter.list != ShelfFilter.Collected.ALL || state.value.filter.tag.isNotEmpty()) && stamp != connection.store.stamp.value
 
     /** The rows on screen answer an earlier search. */
     val isBehind get() = wanted != state.value.query

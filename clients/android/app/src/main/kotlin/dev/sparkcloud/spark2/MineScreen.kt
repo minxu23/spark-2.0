@@ -1,8 +1,19 @@
 package dev.sparkcloud.spark2
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -12,7 +23,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.LocalLibrary
@@ -32,14 +50,32 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
     val service by session.connection.collectAsStateWithLifecycle()
     val restoring by session.restoring.collectAsStateWithLifecycle()
     val problem by session.restoreProblem.collectAsStateWithLifecycle()
+    val total = connection.facets.state.collectAsStateWithLifecycle().value.value?.total
+    val sync = session.librarySync.collectAsStateWithLifecycle().value?.state?.collectAsStateWithLifecycle()?.value
+    LaunchedEffect(connection) { if (connection.hasFacets) connection.facets.load() }
+    Text(listOfNotNull("本机资料库", total?.let { "$it 篇" }, service?.service?.title?.let { if (sync?.isOn == true && sync.problem == null && sync.last != null) "已与 $it 同步" else "已连接 $it" }).joinToString("，"), color = Spark.colors.muted, style = Spark.status)
     notice?.let { Note(it) }
     LibrarySyncQuestion(session)
     service?.let { NoteSyncQuestion(it) }
-    LibraryPanel(connection, place)
-    Panel {
-        Text("阅读与外观", fontWeight = FontWeight.SemiBold)
-        Meta("字体、字号、行距和颜色。")
-        PlainButton("打开") { place.over = Place.Over.Style }
+    val stamp by connection.store.stamp.collectAsStateWithLifecycle()
+    val trouble by connection.store.problem.collectAsStateWithLifecycle()
+    var size by remember { mutableStateOf<LocalLibrary.Size?>(null) }
+    LaunchedEffect(connection, stamp) { size = connection.size() }
+    trouble?.let { Note(it) }
+    if ((size?.damaged ?: 0) > 0) Note("有 ${size?.damaged} 篇暂时读不出来，内容仍在这台手机上。")
+    val feeds = session.subscriptions?.state?.collectAsStateWithLifecycle()?.value?.feeds?.size
+    val jobs = session.episodes?.state?.collectAsStateWithLifecycle()?.value?.jobs?.count { it.isOpen }
+    // Changes to what the service has, which go there when it answers again.
+    val waiting = service?.let { now -> now.store.stamp.collectAsStateWithLifecycle().value; now.sync.waiting }
+    Group("内容") {
+        Line("订阅", feeds?.let { "$it 个" }.orEmpty()) { place.over = Place.Over.Feeds }
+        Line("整理任务", jobs?.let { if (it == 0) "无" else "$it 个" }.orEmpty()) { place.over = Place.Over.Jobs }
+        if (waiting != null) Line("待提交", if (waiting == 0) "无" else "$waiting 篇")
+        Line("废纸篓") { place.over = Place.Over.Trash }
+    }
+    Group("设置") {
+        Line("阅读与外观") { place.over = Place.Over.Style }
+        Line("助手与模型") { place.over = Place.Over.Assistant() }
     }
     LibrarySyncPanel(session)
     val now = service
@@ -59,27 +95,29 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
             PlainButton("扫码连接", run = add)
         }
     }
-    Meta("版本 ${BuildConfig.VERSION_NAME}")
+    Group("关于") {
+        Line("版本", BuildConfig.VERSION_NAME)
+        Line("占用空间", size?.let { bytesText(it.bytes) }.orEmpty())
+        Line("开源许可") { place.over = Place.Over.Licenses }
+    }
+    Meta("本机资料库存在这台手机上，不会随手机备份。卸载 Spark 会一起删除，已经同步到服务的仍在服务上。")
 }
 
+/** Lines that belong together, under a small title. */
 @Composable
-private fun LibraryPanel(connection: Connection, place: Place) {
-    val stamp by connection.store.stamp.collectAsStateWithLifecycle()
-    val trouble by connection.store.problem.collectAsStateWithLifecycle()
-    var size by remember { mutableStateOf<LocalLibrary.Size?>(null) }
-    LaunchedEffect(connection, stamp) { size = connection.size() }
-    trouble?.let { Note(it) }
-    Panel {
-        Text("本机资料库", fontWeight = FontWeight.SemiBold)
-        size?.let { Fact("资料", "${it.count} 篇，占用 ${bytesText(it.bytes)}") }
-        if ((size?.damaged ?: 0) > 0) Text("有 ${size?.damaged} 篇暂时读不出来，内容仍在这台手机上。")
-        Meta("存在这台手机上，不会随手机备份。卸载 Spark 会一起删除，已经同步到服务的仍在服务上。")
-        PlainButton("订阅") { place.over = Place.Over.Feeds }
-        PlainButton("助手与模型") { place.over = Place.Over.Assistant() }
-        PlainButton("整理任务") { place.over = Place.Over.Jobs }
-        PlainButton("废纸篓") { place.over = Place.Over.Trash }
-    }
+private fun Group(title: String, content: @Composable () -> Unit) = Column {
+    Text(title, Modifier.padding(start = 14.dp, bottom = 7.dp).semantics { heading() }, color = Spark.colors.muted, style = Spark.note)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Spark.colors.soft)) { content() }
 }
+
+/** Without [open] it only says something. */
+@Composable
+private fun Line(title: String, detail: String = "", open: (() -> Unit)? = null) =
+    Row((if (open == null) Modifier.semantics(mergeDescendants = true) {} else Modifier.clickable(role = Role.Button, onClick = open)).fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f))
+        if (detail.isNotEmpty()) Text(detail, color = Spark.colors.muted, style = Spark.status)
+        if (open != null) Icon(painterResource(R.drawable.chevron), null, Modifier.size(14.dp), Spark.colors.muted)
+    }
 
 fun bytesText(bytes: Long) = if (bytes < 1_048_576) "${(bytes + 1023) / 1024} KB" else "%.1f MB".format(java.util.Locale.CHINA, bytes / 1_048_576.0)
 
@@ -106,5 +144,31 @@ private fun ServicePanel(session: MobileSession, service: Connection, add: () ->
                     dismissButton = { PlainButton("取消") { leaving = false } },
                     title = { Text("断开 ${service.service.title}？") },
                     text = { Text("服务会解除这台设备的授权。再次使用时需要重新配对，服务上的资料不受影响。已经同步到本机资料库的文章会留在这台手机上。") })
+    }
+}
+
+private class Part(val name: String, val owner: String, val license: Int)
+
+private val PARTS = listOf(
+    Part("AndroidX、Jetpack Compose、CameraX", "The Android Open Source Project", R.raw.apache),
+    Part("Material Symbols", "Google", R.raw.apache),
+    Part("Kotlin、kotlinx.coroutines、kotlinx.serialization", "JetBrains s.r.o.", R.raw.apache),
+    Part("OkHttp、Okio", "Square, Inc.", R.raw.apache),
+    Part("ZXing", "ZXing authors", R.raw.apache),
+    Part("commonmark-java", "Atlassian Pty Ltd", R.raw.bsd))
+
+/** What others wrote that Spark is made of. */
+@Composable
+fun LicensesScreen(close: () -> Unit) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf<Part?>(null) }
+    val part = open
+    BackHandler { if (open == null) close() else open = null }
+    Sheet(part?.name ?: "开源许可", "返回", { if (open == null) close() else open = null }) {
+        if (part == null) Group("用到的开源软件") { PARTS.forEach { one -> Line(one.name) { open = one } } }
+        else {
+            Meta(part.owner)
+            Text(remember(part) { context.resources.openRawResource(part.license).bufferedReader().use { it.readText() } }, style = Spark.meta)
+        }
     }
 }

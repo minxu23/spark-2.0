@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -61,6 +62,7 @@ import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.ShelfFacets
 import dev.sparkcloud.spark2.core.ShelfFilter
 import dev.sparkcloud.spark2.core.ShelfItem
+import dev.sparkcloud.spark2.core.topicCount
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -73,7 +75,7 @@ fun TodayScreen(connection: Connection, place: Place, covered: Boolean) = Listin
 fun Listing(connection: Connection, place: Place, covered: Boolean, other: (@Composable () -> Unit)? = null, list: @Composable () -> Unit) =
     Panes(connection, place, place.open?.let(connection::page), covered, place::leave, other) {
         val find = place.find
-        if (find == null) list() else key(find) { SearchScreen(connection, place, find, covered) }
+        if (find == null) list() else key(find) { if (find.isForTopics) TopicSearch(connection, place, find, covered) else SearchScreen(connection, place, find, covered) }
     }
 
 @Composable
@@ -191,16 +193,17 @@ private fun Resumed(connection: Connection, item: ShelfItem, show: () -> Unit) {
                .semantics(mergeDescendants = true) { stateDescription = "已读 ${(part * 100).toInt()}%" }) {
         Text(item.title, style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 4, overflow = TextOverflow.Ellipsis)
         Box(Modifier.padding(top = 13.dp).fillMaxWidth().height(3.dp).clip(CircleShape).background(Spark.colors.rule)) {
-            Box(Modifier.fillMaxWidth(part.coerceIn(0f, 1f)).height(3.dp).background(Spark.colors.signal, CircleShape))
+            Box(Modifier.fillMaxWidth(part.coerceIn(0f, 1f)).height(3.dp).background(Spark.colors.control, CircleShape))
         }
     }
 }
 
 /** The overview of the shelf, one of its parts, and the article. */
 @Composable
-fun ShelfScreen(connection: Connection, place: Place, covered: Boolean) = Listing(connection, place, covered) {
+fun ShelfScreen(connection: Connection, place: Place, covered: Boolean) = Listing(connection, place, covered, talk(place, covered)) {
     val part = place.part
-    if (part == null && connection.hasFacets) Overview(connection, place) else Part(connection, place, part ?: ShelfFilter(), covered)
+    val look = place.look
+    if (look != null) SidePage(connection, place, look, covered) else if (part == null && connection.hasFacets) Overview(connection, place) else Part(connection, place, part ?: ShelfFilter(), covered)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -212,6 +215,8 @@ private fun Overview(connection: Connection, place: Place) {
     LaunchedEffect(connection, stamp) { connection.facets.load() }
     var pulled by remember { mutableStateOf(false) }
     val facets = state.value
+    var topics by remember { mutableStateOf(0) }
+    LaunchedEffect(connection, stamp) { topics = connection.topicCount() }
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         MainTop("书架") { PictureButton(R.drawable.add, "收录") { place.over = Place.Over.Add } }
         PullToRefreshBox(pulled, {
@@ -224,8 +229,10 @@ private fun Overview(connection: Connection, place: Place) {
                 if (facets != null) {
                     facets.lists?.takeIf { connection.hasLists }?.let { lists ->
                         item("tiles") {
-                            Tiles(listOfNotNull(Tile(R.drawable.star, ShelfFilter.Collected.STARRED, lists.starred), Tile(R.drawable.later, ShelfFilter.Collected.LATER, lists.later),
-                                                Tile(R.drawable.notes, ShelfFilter.Collected.NOTES, lists.notes), Tile(R.drawable.people, ShelfFilter.Collected.SHARED, lists.shared).takeIf { it.count > 0 })) { place.open(ShelfFilter(list = it)) }
+                            fun tile(icon: Int, list: ShelfFilter.Collected, count: Int) = Tile(icon, ShelfFilter(list = list).title, count) { place.open(ShelfFilter(list = list)) }
+                            Tiles(listOfNotNull(tile(R.drawable.star, ShelfFilter.Collected.STARRED, lists.starred), tile(R.drawable.later, ShelfFilter.Collected.LATER, lists.later),
+                                                Tile(R.drawable.notes, "读书笔记", lists.notes) { place.look(Side.Notes) }, tile(R.drawable.people, ShelfFilter.Collected.SHARED, lists.shared).takeIf { it.count > 0 },
+                                                Tile(R.drawable.review_topic, "主题", topics) { place.look(Side.Topics) }))
                         }
                     }
                     item("categories") { SectionTitle("分类") { Meta("共 ${facets.total} 篇") } }
@@ -249,26 +256,26 @@ private fun Overview(connection: Connection, place: Place) {
 
 /** Looks like the field that it opens. */
 @Composable
-fun SearchButton(open: () -> Unit) = Row(
+fun SearchButton(title: String = "搜索", icon: Int = R.drawable.search, open: () -> Unit) = Row(
     Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 9.dp).clip(CircleShape).background(Spark.colors.side).clickable(role = Role.Button, onClick = open).heightIn(min = 48.dp).padding(horizontal = 16.dp),
     Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-    Icon(painterResource(R.drawable.search), null, Modifier.size(19.dp), Spark.colors.muted)
-    Text("搜索", color = Spark.colors.muted)
+    Icon(painterResource(icon), null, Modifier.size(19.dp), Spark.colors.muted)
+    Text(title, color = Spark.colors.muted)
 }
 
-private class Tile(val icon: Int, val list: ShelfFilter.Collected, val count: Int)
+private class Tile(val icon: Int, val title: String, val count: Int, val open: () -> Unit)
 
 @Composable
-private fun Tiles(all: List<Tile>, open: (ShelfFilter.Collected) -> Unit) = Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 14.dp), Arrangement.spacedBy(10.dp)) {
+private fun Tiles(all: List<Tile>) = Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 14.dp), Arrangement.spacedBy(10.dp)) {
     // Large letters need the whole width.
     val columns = if (LocalDensity.current.fontScale > 1.3f) 1 else 2
     all.chunked(columns).forEach { row ->
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
             row.forEach { tile ->
-                Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(Spark.colors.soft).clickable(role = Role.Button) { open(tile.list) }.heightIn(min = 56.dp).padding(horizontal = 14.dp),
+                Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(Spark.colors.soft).clickable(role = Role.Button, onClick = tile.open).heightIn(min = 56.dp).padding(horizontal = 14.dp),
                     Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                     Icon(painterResource(tile.icon), null, Modifier.size(21.dp), Spark.colors.accent)
-                    Text(ShelfFilter(list = tile.list).title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                    Text(tile.title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                     Text("${tile.count}", color = Spark.colors.muted, style = Spark.status)
                 }
             }
@@ -279,11 +286,14 @@ private fun Tiles(all: List<Tile>, open: (ShelfFilter.Collected) -> Unit) = Colu
 
 /** One line that leads to another page. */
 @Composable
-fun Entry(title: String, icon: Int? = null, detail: String = "", open: () -> Unit) =
+fun Entry(title: String, icon: Int? = null, detail: String = "", /** What it is, below its name. */ about: String = "", open: () -> Unit) =
     Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(horizontal = 21.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
             if (icon != null) Icon(painterResource(icon), null, Modifier.size(20.dp), Spark.colors.accent)
-            Text(title, Modifier.weight(1f), style = Spark.row, fontWeight = FontWeight.Medium)
+            Column(Modifier.weight(1f).padding(vertical = if (about.isEmpty()) 0.dp else 9.dp), Arrangement.spacedBy(2.dp)) {
+                Text(title, style = Spark.row, fontWeight = FontWeight.Medium)
+                if (about.isNotEmpty()) Meta(about)
+            }
             if (detail.isNotEmpty()) Text(detail, color = Spark.colors.muted, style = Spark.status)
             Icon(painterResource(R.drawable.chevron), null, Modifier.size(14.dp), Spark.colors.muted)
         }
@@ -404,7 +414,7 @@ private fun SearchScreen(connection: Connection, place: Place, find: Place.Find,
 }
 
 @Composable
-private fun SearchField(find: Place.Find, end: () -> Unit) {
+fun SearchField(find: Place.Find, end: () -> Unit) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(find) {
@@ -413,7 +423,7 @@ private fun SearchField(find: Place.Find, end: () -> Unit) {
         focus.requestFocus()
         keyboard?.show()
     }
-    val hint = "搜索" + if (find.scope == ShelfFilter()) "" else find.scope.title.let { if (it[0] < '\u0080') " $it" else it }
+    val hint = if (find.isForTopics) "搜索主题" else "搜索" + if (find.scope == ShelfFilter(category = "报告")) "复盘报告" else if (find.scope == ShelfFilter()) "" else find.scope.title.let { if (it[0] < '\u0080') " $it" else it }
     Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp, vertical = 6.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
             Field(find.words, { find.words = it }, hint, Modifier.focusRequester(focus), hint, ground = Spark.colors.side, shape = CircleShape,
@@ -434,6 +444,13 @@ fun PlainLink(text: String, run: () -> Unit) =
 fun Choice(title: String, on: Boolean, choose: () -> Unit) =
     Box(Modifier.heightIn(min = 48.dp).selectable(on, role = Role.Tab, onClick = choose).padding(vertical = 5.dp).chip(on).heightIn(min = 38.dp).padding(horizontal = 14.dp), Alignment.Center) {
         Text(title, color = if (on) Spark.colors.accent else Spark.colors.ink, style = Spark.note, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+    }
+
+/** A small round button. */
+@Composable
+fun Pill(title: String, name: String = title, run: () -> Unit) =
+    Box(Modifier.clickable(role = Role.Button, onClick = run).heightIn(min = 48.dp).semantics { contentDescription = name }, Alignment.Center) {
+        Box(Modifier.chip(true).heightIn(min = 38.dp).padding(horizontal = 16.dp), Alignment.Center) { Text(title, color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.SemiBold) }
     }
 
 @Composable

@@ -66,7 +66,7 @@ internal class LibraryText(entry: LocalLibrary.Entry, private val folder: File) 
     fun item(state: LocalLibrary.State?, withText: Boolean = false): ReviewPrompt.Item? {
         val (summary, text) = parts() ?: return null
         return ReviewPrompt.Item(id, title, source.ifEmpty { category }, day, collected, tldr, (if (summary.isEmpty() && !withText) text else summary).firstPoints(6000),
-                                 if (withText) text.firstPoints(8000) else "", state?.lines.orEmpty(), state?.read == true || !isSummarized)
+                                 if (withText) text.firstPoints(8000) else "", state?.lines.orEmpty(), state?.read == true || !isSummarized, state?.tags.orEmpty())
     }
 
     private companion object {

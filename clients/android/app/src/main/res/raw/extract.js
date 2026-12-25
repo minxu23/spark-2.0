@@ -47,12 +47,14 @@
       (e.matches('[aria-busy="true"]') || placeholder.test(clean(e.textContent))) && visible(e))
   if (loading || placeholder.test(titleText)) return [titleText, '', '', '']
   const d = document.body.cloneNode(true)
-  d.querySelectorAll('style,script,noscript,template,nav,aside:not(:has(address)),footer,form,button,label[role="button"],[hidden],[inert],[aria-hidden="true"],[role="navigation"],[role="dialog"],.advertisement,.cookie-banner,.share,.mw-editsection,.mw-cite-backlink').forEach(e=>e.remove())
+  // Older web views know neither :has() nor at().
+  for (const e of d.querySelectorAll('aside')) if (!e.querySelector('address')) e.remove()
+  d.querySelectorAll('style,script,noscript,template,nav,footer,form,button,label[role="button"],[hidden],[inert],[aria-hidden="true"],[role="navigation"],[role="dialog"],.advertisement,.cookie-banner,.share,.mw-editsection,.mw-cite-backlink').forEach(e=>e.remove())
   const widest = d.querySelectorAll('article').length>1 ? (d.querySelector('main') || d)
     : [...d.querySelectorAll(candidates)].sort((a,b)=>b.textContent.length-a.textContent.length)[0] || d
   const teaser = /^(?:read more|continue reading(?: on .+)?|阅读原文|阅读全文|继续阅读|查看全文)[\s.。…»›!！]*$/i
   const teased = e => {
-    const tail = [...e.querySelectorAll('a[href]')].at(-1)
+    const tail = [...e.querySelectorAll('a[href]')].slice(-1)[0]
     return !!tail && teaser.test(clean(tail.textContent)) && clean(e.textContent).endsWith(clean(tail.textContent))
   }
   // A heading that leads to the front page is the name of the site.

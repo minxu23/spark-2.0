@@ -188,7 +188,7 @@ class Guests internal constructor(internal val service: Connection, private val 
         val item = service.merged(row.copy(away = null))
         val marks = record.highlights.map { LocalLibrary.State.Mark(it.id, it.quote.orEmpty(), it.note) }
         return LocalLibrary.State(item.read == true, item.starred == true, item.later == true, marks, record.reflection, listOfNotNull(record.stayed, record.moved).maxOrNull(),
-                                  more = maxOf(0, (item.notes ?: 0) - marks.size))
+                                  more = maxOf(0, (item.notes ?: 0) - marks.size), tags = record.tags)
     }
 
     internal companion object {

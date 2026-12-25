@@ -15,6 +15,7 @@ data class ShelfHit(val id: String, val place: Place, val excerpt: String, /** T
         @SerialName("quote") QUOTE,
         @SerialName("reflection") REFLECTION,
         @SerialName("transcript") TRANSCRIPT,
+        @SerialName("tag") TAG,
     }
 }
 
@@ -137,3 +138,5 @@ internal fun ArticleBlock.holds(words: SearchWords): Boolean = when (val kind = 
     else -> kind is ArticleBlock.Kind.Table && kind.header.any { words.excerpt(ArticleText.plain(it)) != null } ||
         Passage.all(listOf(this)).any { words.excerpt(ArticleText.plain(it.source)) != null }
 }
+
+internal fun LocalLibrary.State.tagged(words: SearchWords, id: String): ShelfHit? = tags.firstNotNullOfOrNull { tag -> words.excerpt(tag)?.let { ShelfHit(id, ShelfHit.Place.TAG, it) } }

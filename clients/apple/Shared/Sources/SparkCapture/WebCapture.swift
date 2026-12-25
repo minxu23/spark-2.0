@@ -229,7 +229,7 @@ public struct CaptureFailure: LocalizedError, Sendable {
                 if (/^(?:MAIN|PRE|H[1-6])$/.test(e.tagName) || !block.test(e.tagName) && !/^(?:LI|TR)$/.test(e.tagName) && !e.tagName.includes('-')) return false
                 if (attribute(e,'data-component-name') === 'DigestPostEmbed' || attribute(e,'data-spacefinder-role') === 'richLink') return small
                 // A preview of another article ends with a link to the rest of it.
-                if (e.tagName === 'BLOCKQUOTE') return prose*2 <= total && teaser.test(clean([...e.querySelectorAll('a')].at(-1)?.textContent || ''))
+                if (e.tagName === 'BLOCKQUOTE') return prose*2 <= total && teaser.test(clean([...e.querySelectorAll('a')].slice(-1)[0]?.textContent || ''))
                 if (/^(?:complementary|banner|contentinfo|search)$/.test(attribute(e,'role'))) return small
                 if (/display\s*:\s*none/.test(attribute(e,'style'))) return small
                 const own = names(attribute(e,'class')), all = [...own,...names(attribute(e,'id'))]
@@ -322,7 +322,7 @@ public struct CaptureFailure: LocalizedError, Sendable {
               const own = e => of(e).prose - [...e.children].reduce((sum,kid) => sum + of(kid).prose, 0)
               const texts = order.flatMap((e,i) => own(e) > 0 ? [i] : [])
               if (texts.length) order.forEach((e,i) => {
-                const {text,links,prose} = of(e), ended = i > texts.at(-1)
+                const {text,links,prose} = of(e), ended = i > texts.slice(-1)[0]
                 if (!main.contains(e) || prose || i >= texts[0] && !ended || e.querySelector('img')) return
                 if (ended && links*2 > text && e.classList.contains('not-prose')) return e.remove()
                 if (!/^(?:UL|DIV|SECTION|TABLE)$/.test(e.tagName) || links*10 < text*7 || e.querySelectorAll('a').length < 3) return
@@ -389,12 +389,14 @@ public struct CaptureFailure: LocalizedError, Sendable {
                   (e.matches('[aria-busy="true"]') || placeholder.test(clean(e.textContent))) && visible(e))
               if (loading || placeholder.test(titleText)) return [titleText, '', '', '']
               const d = document.body.cloneNode(true)
-              d.querySelectorAll('style,script,noscript,template,nav,aside:not(:has(address)),footer,form,button,label[role="button"],[hidden],[inert],[aria-hidden="true"],[role="navigation"],[role="dialog"],.advertisement,.cookie-banner,.share,.mw-editsection,.mw-cite-backlink').forEach(e=>e.remove())
+              // Older web views know neither :has() nor at().
+              for (const e of d.querySelectorAll('aside')) if (!e.querySelector('address')) e.remove()
+              d.querySelectorAll('style,script,noscript,template,nav,footer,form,button,label[role="button"],[hidden],[inert],[aria-hidden="true"],[role="navigation"],[role="dialog"],.advertisement,.cookie-banner,.share,.mw-editsection,.mw-cite-backlink').forEach(e=>e.remove())
               const widest = d.querySelectorAll('article').length>1 ? (d.querySelector('main') || d)
                 : [...d.querySelectorAll(candidates)].sort((a,b)=>b.textContent.length-a.textContent.length)[0] || d
               const teaser = /^(?:read more|continue reading(?: on .+)?|阅读原文|阅读全文|继续阅读|查看全文)[\s.。…»›!！]*$/i
               const teased = e => {
-                const tail = [...e.querySelectorAll('a[href]')].at(-1)
+                const tail = [...e.querySelectorAll('a[href]')].slice(-1)[0]
                 return !!tail && teaser.test(clean(tail.textContent)) && clean(e.textContent).endsWith(clean(tail.textContent))
               }
               // A heading that leads to the front page is the name of the site.
