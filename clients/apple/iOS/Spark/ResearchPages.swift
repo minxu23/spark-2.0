@@ -167,8 +167,34 @@ struct ResearchReviews: View {
 
 // MARK: Pages
 
+/// A project by its name, then what it is about and what waits in it.
+private struct ProjectRow: View {
+    let project: ResearchProject
+    let due: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(simplified: project.name).lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(3)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { topic; Spacer(minLength: 0); state }
+                VStack(alignment: .leading, spacing: 2) { topic; state }
+            }
+            .lettered(.meta)
+        }
+        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var topic: some View { Text(simplified: project.topic).foregroundStyle(Color.tone(.muted)) }
+    private var state: some View { Text(due > 0 ? "\(due) 项待复核" : shortDay(project.updated) + "更新").foregroundStyle(Color.tone(due > 0 ? .accent : .muted)).monospacedDigit() }
+}
+
 /// All projects, as a part of 「复盘」. Whoever shows it gives it a title and a `NavigationStack`, into which it opens the projects.
+/// The buttons for a new project and for the search are its own.
 struct ResearchProjects: View {
+    @State private var isSearching = false
+    @State private var typed = ""
+    @FocusState private var typing: Bool
     @State private var adding = false
     @State private var opened: String?
     @Environment(MobileSession.self) private var session
@@ -178,26 +204,49 @@ struct ResearchProjects: View {
             .pageList().centred().solidTop()
             .navigationDestination(item: $opened) { id in if let research = session.connection?.research { ProjectPage(file: research.file(id), part: .overview) } }
             // It belongs to the service that was left.
-            .onChange(of: session.connection?.id) { (opened, adding) = (nil, false) }
+            .onChange(of: session.connection?.id) { (opened, adding, isSearching, typed) = (nil, false, false, "") }
     }
 
     private func list(_ research: Research) -> some View {
-        List {
+        let words = typed.trimmingCharacters(in: .whitespaces)
+        let shown = research.projects?.filter { words.isEmpty || $0.name.localizedStandardContains(words) || $0.topic.localizedStandardContains(words) }
+        return List {
             if let problem = research.problem { Note(text: problem, action: ("重试", { Task { await research.load() } })).plainRow() }
-            if let projects = research.projects {
-                if projects.isEmpty { Note(text: "暂无项目。").plainRow() }
-                ForEach(projects) { project in
-                    let count = research.reviews.first { $0.id == project.id }?.count ?? 0
-                    ResearchRow(kind: project.topic, state: count > 0 ? "\(count) 项待复核" : shortDay(project.updated) + "更新", title: project.name)
-                        .leading(isLast: project.id == projects.last?.id) { opened = project.id }
+            if let shown {
+                if shown.isEmpty { Note(text: words.isEmpty ? "暂无项目。" : "没找到「\(words)」").plainRow() }
+                ForEach(shown) { project in
+                    Button { opened = project.id } label: { ProjectRow(project: project, due: research.reviews.first { $0.id == project.id }?.count ?? 0) }
+                        .buttonStyle(.plain).linedRow(isLast: project.id == shown.last?.id)
                 }
             }
         }
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("新建研究项目", systemImage: "plus") { adding = true }.tint(Color.tone(.ink)) } }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("新建研究项目", systemImage: "plus") { adding = true }.tint(Color.tone(.ink))
+                Button("搜索研究项目", image: .search) { (isSearching, typed) = (!isSearching, "") }.tint(Color.tone(.ink))
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) { if isSearching { field } }
         .overlay { if research.projects == nil, research.problem == nil { ProgressView("正在读取…") } }
         .refreshable { await research.load() }
         .task { await research.load() }
         .sheet(isPresented: $adding) { NewProjectForm(research: research) { opened = $0 } }
+    }
+
+    private var field: some View {
+        HStack(spacing: 10) {
+            Image(.search).accessibilityHidden(true)
+            TextField("搜索研究项目", text: $typed).focused($typing).autocorrectionDisabled().textInputAutocapitalization(.never)
+                .foregroundStyle(Color.tone(.ink)).frame(minHeight: 44)
+            if !typed.isEmpty {
+                Button("清空", systemImage: "xmark.circle.fill") { typed = ""; typing = true }.labelStyle(.iconOnly).buttonStyle(.plain).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+            }
+        }
+        .foregroundStyle(Color.tone(.muted))
+        .padding(.horizontal, 16).frame(minHeight: 46).background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23))
+        .padding(.horizontal, 21).padding(.vertical, 6).background(Color.tone(.paper))
+        // It has to be on the screen first.
+        .onAppear { typing = true }
     }
 }
 
