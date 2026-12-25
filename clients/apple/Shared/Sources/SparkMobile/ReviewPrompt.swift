@@ -146,7 +146,7 @@ enum ReviewPrompt {
         var out: [Claim] = []
         for line in raw.split(separator: "\n") {
             let l = line.trimmingCharacters(in: CharacterSet(charactersIn: " \t,"))
-            guard l.hasPrefix("{"), let o = try? JSONSerialization.jsonObject(with: Data(l.utf8)) as? [String: Any] else { continue }
+            guard l.hasPrefix("{"), let o = try? ForeignJSON.object(Data(l.utf8)) as? [String: Any] else { continue }
             let src = (o["source"] as? Int) ?? Int("\(o["source"] ?? "")") ?? 0
             guard src >= 1, src <= old.count, let claim = o["claim"].map({ "\($0)" }), !claim.isEmpty else { continue }
             out.append(Claim(claim: claim, who: o["who"].map { "\($0)" } ?? "", horizon: o["horizon"].map { "\($0)" } ?? "", source: old[src - 1]))

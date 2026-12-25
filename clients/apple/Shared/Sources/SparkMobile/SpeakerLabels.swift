@@ -28,6 +28,9 @@ enum SpeakerLabels {
     static let batchChars = 100000     // SPEAKER_LABEL_BATCH_CHARS（手机只接云端模型，没有本地 Ollama 那一档）
     static let batchParas = 200        // SPEAKER_LABEL_BATCH_PARAS
     static let unknown = "未知发言人"
+    static let mostNames = 40, longestName = 60
+
+    static func short(_ name: String) -> String { trim(String(String.UnicodeScalarView(name.split(whereSeparator: \.isNewline).joined(separator: " ").unicodeScalars.prefix(longestName)))) }
     static let multiTypes = ["panel", "fireside", "roundtable", "discussion", "qa"]
 
     // MARK: 提示词
@@ -217,7 +220,7 @@ enum SpeakerLabels {
             }
             for n in order {
                 let name = labels[n] ?? ""
-                if !name.isEmpty, name != unknown, !known.contains(name) { known.append(name) }
+                if !name.isEmpty, name != unknown, known.count < mostNames, !known.contains(name) { known.append(name) }
             }
         }
         return labels
@@ -229,7 +232,8 @@ enum SpeakerLabels {
         for line in raw.components(separatedBy: .newlines) {
             guard let m = first(parseLine, line), let a = Range(m.range(at: 1), in: line), let b = Range(m.range(at: 2), in: line),
                   let n = Int(line[a]) else { continue }
-            pairs.append((n, trim(String(line[b]))))
+            // 名字会写进后面的每一次提问
+            pairs.append((n, short(String(line[b]))))
         }
         var keep: [(Int, String)] = []
         func put(_ n: Int, _ name: String) {
@@ -280,7 +284,7 @@ enum SpeakerLabels {
 
     // MARK: 一期的流程
 
-    /// 这一期的发言人。出错、格式不对、全是未知都不抛错（照常存，不分人）；只有用户点了停止才抛
+    /// 这一期的发言人。模型不肯答、格式不对、全是未知都不抛错（照常存，不分人）；网络和服务的错误要抛出去，不能当成「没有名字」存下来
     static func label(title: String, paragraphs: [(Double, String)], description: String, showTitle: String, hostName: String,
                       dialogue: Bool, ask: @escaping Ask) async throws -> Outcome {
         if paragraphs.isEmpty { return .skipped }
@@ -295,9 +299,9 @@ enum SpeakerLabels {
                                          hostName: hostName, ask: ask)
             if labels.isEmpty { return .failed("模型回的格式认不出来") }
             speakers = (1...paragraphs.count).map { labels[$0] ?? unknown }
-        } catch {
-            if Task.isCancelled || error is CancellationError || error is ModelClient.Interrupted { throw error }
-            return .failed(error.localizedDescription)
+        } catch let problem as ModelClient.Failure where problem.isAboutText {
+            // The model does not want to. Anything else may pass, and says nothing about the speakers.
+            return .failed(problem.localizedDescription)
         }
         if !hostName.isEmpty {
             do {
@@ -317,7 +321,7 @@ enum SpeakerLabels {
     /// mode：zh（中文节目整理成中文）或 original（外语原文整理）
     static func instruction(mode: String, langName: String, names: [String]) -> String {
         var rule = (mode == "zh" ? ruleZh : ruleOriginal).replacingOccurrences(of: "{lang_name}", with: langName)
-        if names.count >= 2 {
+        if (2...mostNames).contains(names.count) {
             // 文字记录里的发言人是按大段推测的，一段里主持人的提问和嘉宾的回答常被算给同一个人；
             // 模型看出来以后不给名单就会自己起「发言人A」「提问者」这类名字，前后还不一致
             rule += "\n- 本期发言人只有：" + names.joined(separator: "、") + "。标签只用这几个名字，不要另起名单以外的称呼"

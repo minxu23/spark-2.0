@@ -39,6 +39,9 @@ public enum LinkText {
     static func identity(_ address: String) -> String {
         guard var parts = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)), let host = parts.host else { return address }
         if let video = InboxItem.video(in: address) { return "video:" + video }
+        // A paper has a page, a text and a PDF, and a post has the names of two sites.
+        if let url = parts.url, let paper = Paper.arxiv(url) { return "arxiv:" + paper }
+        if let url = parts.url, let post = XPost.id(in: url) { return "x:" + post }
         (parts.scheme, parts.host) = ("https", host.lowercased())
         if parts.port == 80 || parts.port == 443 { parts.port = nil }
         let kept = (parts.percentEncodedQuery ?? "").split(separator: "&").filter { item in

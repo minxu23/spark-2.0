@@ -87,18 +87,23 @@ struct FeedSource: Sendable {
     }
 
     /// Without cookies, saved passwords and a cache.
-    private static let session: URLSession = {
+    private static func session(_ longest: Double) -> URLSession {
         let settings = URLSessionConfiguration.ephemeral
         settings.httpCookieStorage = nil
         settings.httpShouldSetCookies = false
         settings.urlCredentialStorage = nil
         settings.urlCache = nil
         settings.timeoutIntervalForRequest = 20
-        settings.timeoutIntervalForResource = 50
+        settings.timeoutIntervalForResource = longest
         return URLSession(configuration: settings)
-    }()
+    }
+    private static let short = session(50), long = session(900)
 
-    static let network: Load = { request in
+    static let network: Load = { try await ask($0, limit: limit, in: short) }
+    /// For the PDF of a paper, which may take minutes in a weak network.
+    static let large: Load = { try await ask($0, limit: Paper.maxBytes, in: long) }
+
+    private static func ask(_ request: URLRequest, limit: Int, in session: URLSession) async throws -> Subscriptions.Answer {
         // Also for the addresses that a feed names inside.
         var request = request
         guard let address = request.url.flatMap(encrypted) else { throw URLError(.badURL) }
@@ -106,12 +111,15 @@ struct FeedSource: Sendable {
         let way = Redirects()
         let (bytes, response) = try await session.bytes(for: request, delegate: way)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        guard http.statusCode == 200 else { throw Refused(status: http.statusCode) }
+        // Asked for the beginning, some servers send all of it.
+        let part = request.value(forHTTPHeaderField: "Range") == Paper.beginning ? 1024 : nil
+        guard http.statusCode == 200 || part != nil && http.statusCode == 206 else { throw Refused(status: http.statusCode) }
         // Counted while it comes, because a packed answer can be a thousand times as large as it seems.
         var data = Data()
         for try await byte in bytes {
             guard data.count < limit else { throw URLError(.dataLengthExceedsMaximum) }
             data.append(byte)
+            if data.count == part { break }
         }
         return .init(data, http.url ?? address, lasting: way.lasting ?? address)
     }
@@ -214,7 +222,7 @@ struct FeedSource: Sendable {
         if host == "podcasts.apple.com" {
             guard let id = parts.last?.firstMatch(of: /^id([0-9]+)$/)?.1 else { throw Failure("请使用这个播客的节目页地址。") }
             let answer = try await get(URL(string: "https://itunes.apple.com/lookup?entity=podcast&id=\(id)")!)
-            let results = (try? JSONSerialization.jsonObject(with: answer.data) as? [String: Any])?["results"] as? [[String: Any]]
+            let results = (try? ForeignJSON.object(answer.data) as? [String: Any])?["results"] as? [[String: Any]]
             guard let feed = (results?.first?["feedUrl"] as? String).flatMap(URL.init) else { throw Failure("Apple 播客没有给出这个节目的订阅地址。") }
             return try await find(feed)
         }
@@ -266,7 +274,7 @@ struct FeedSource: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         body["context"] = ["client": ["clientName": "WEB", "clientVersion": "2.20260101.00.00", "hl": "en"]]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        guard let value = try JSONSerialization.jsonObject(with: try await load(request).data) as? [String: Any] else { throw Failure("YouTube 没有回应。") }
+        guard let value = try ForeignJSON.object(try await load(request).data) as? [String: Any] else { throw Failure("YouTube 没有回应。") }
         return value
     }
 
@@ -300,7 +308,7 @@ struct FeedSource: Sendable {
     static func list(_ data: Data) -> (feeds: [Listed], left: Int)? {
         guard data.count <= limit else { return nil }
         var rows = [Listed](), left = 0
-        if let value = try? JSONSerialization.jsonObject(with: data) {
+        if let value = try? ForeignJSON.object(data) {
             guard let list = value as? [[String: Any]] ?? (value as? [String: Any])?["subscriptions"] as? [[String: Any]] else { return nil }
             for row in list {
                 let kind = row["kind"] as? String ?? ""

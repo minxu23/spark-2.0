@@ -937,6 +937,7 @@ public extension ShelfItem {
 
     /// What the reader did last goes to the service before the app sleeps.
     public func leave() async {
+        await local?.clipper?.leave()
         saveNotes()
         await connection?.sync.leave()
         saveNotes()

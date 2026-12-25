@@ -32,14 +32,16 @@ extension EnvironmentValues {
 
     struct Undo: Identifiable {
         let id = UUID()
-        let highlight: UUID
-        /// Nil for one that was just made.
-        var removed: Highlight?
+        /// The highlights of what was marked in one go.
+        let highlights: [UUID]
+        /// Empty for what was just made.
+        var removed = [Highlight]()
     }
 
     /// Takes a highlight away and offers to bring it back.
-    @MainActor func remove(_ highlight: UUID, from page: ReaderPage) {
-        if let old = page.removeHighlight(highlight) { undo = Undo(highlight: highlight, removed: old) }
+    @MainActor func remove(_ highlights: [UUID], from page: ReaderPage) {
+        let old = page.removeHighlights(highlights)
+        if !old.isEmpty { undo = Undo(highlights: highlights, removed: old) }
     }
 
     var undo: Undo?
@@ -62,50 +64,91 @@ struct Words: View {
     var role = Role.body
     var tone = Tone.ink
     @Environment(\.look) private var look
+
+    var body: some View {
+        let drawing = Drawing(source, at: path, of: page, role: role, tone: tone, look: look)
+        let ascender = drawing.font.ascender
+        MarkedWords(texts: [.init(path: path, drawing: drawing)], page: page)
+            .alignmentGuide(.firstTextBaseline) { _ in ascender }
+    }
+}
+
+/// Paragraphs, items and quotes in one view, where a selection can go over several of them.
+struct RunView: View {
+    let pieces: [ReadingRow.Piece]
+    let page: ReaderPage
+    /// How far below the top each text begins, for the place of the reader.
+    let tops: ([CGFloat]) -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let gap = look.size * 1.2 * look.style.gaps.gap
+        let texts = pieces.map { piece in
+            var text = RunText(path: piece.path, drawing: Drawing(piece.text, at: piece.path, of: page, role: .body, tone: piece.style == .quote ? .muted : .ink, look: look), gap: gap)
+            switch piece.style {
+            case .body: break
+            case .quote: (text.indent, text.quote) = (14, piece.block)
+            case .item(let marker, let depth): (text.marker, text.indent, text.gap) = (marker, Double(depth) * look.size * 1.2, gap * 0.6)
+            }
+            return text
+        }
+        MarkedWords(texts: texts, page: page, tops: tops).padding(.bottom, texts.last?.gap ?? 0)
+    }
+}
+
+/// What a tap and a selection do is the same for one text and for several.
+private struct MarkedWords: View {
+    let texts: [RunText]
+    let page: ReaderPage
+    var tops: (([CGFloat]) -> Void)?
     @Environment(Marking.self) private var marking
 
     var body: some View {
-        let marks = page.highlights(at: path).map { Drawing.Mark(id: $0.highlight.id, range: $0.range, noted: !$0.highlight.note.isEmpty) }
-        let text = ArticleText.inline(source)
-        let formulas = text.runs[FormulaAttribute.self].compactMap { display, range -> Drawing.Formula? in
-            guard let display else { return nil }
-            let tex = String(text[range].characters)
-            return Formulas.shared.drawing(tex, display: display, size: look.size * scale, color: look.color(tone))
-                .map { Drawing.Formula(tex: tex, image: $0.image, depth: $0.depth) }
-        }
-        let drawing = Drawing(text: text, role: role, tone: tone, look: look, marks: marks, formulas: formulas)
-        let ascender = drawing.font.ascender
-        MarkableText(drawing: drawing, mark: mark, open: open, actions: actions)
-            .alignmentGuide(.firstTextBaseline) { _ in ascender }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        MarkableText(texts: texts, mark: mark, open: open, actions: actions, tops: tops).frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var scale: Double { Drawing.scale(role, look) }
-
-    private func mark(_ range: Range<Int>, _ note: Bool) -> Bool {
-        let known = Set(page.record.highlights.map(\.id))
-        guard let id = page.highlight(range, at: path) else {
+    private func mark(_ parts: [RunMap.Part], _ note: Bool) -> Bool {
+        let known = Set(page.record.highlights.map(\.id)), ids = page.highlight(parts)
+        guard let last = ids.last else {
             marking.failure = page.notesProblem ?? "这里没有可以划线的文字，请选中几个字再试。"
             return false
         }
-        if note { marking.note = .init(id: id) } else if !known.contains(id) { marking.undo = .init(highlight: id) }
+        let new = ids.filter { !known.contains($0) }
+        if note { marking.note = .init(id: last) } else if !new.isEmpty { marking.undo = .init(highlights: new) }
         return true
     }
 
     private func open(_ target: Drawing.Target) {
         switch target {
-        case .mark(let id): marking.note = .init(id: id)
+        case .mark(let id): marking.note = .init(id: page.marked(with: id)?.last.id ?? id)
         case .footnote(let label): marking.footnote = .init(id: label)
         }
     }
 
     /// What can be done with a highlight that was tapped.
     private func actions(_ id: UUID) -> [UIAction] {
-        guard let highlight = page.record.highlights.first(where: { $0.id == id }) else { return [] }
-        let words = page.spots[id]?.quote ?? highlight.quote
-        return [UIAction(title: highlight.note.isEmpty ? "写笔记" : "看笔记") { _ in marking.note = .init(id: id) }]
-            + (words.map { words in [UIAction(title: "复制文字") { _ in UIPasteboard.general.string = words }] } ?? [])
-            + [UIAction(title: highlight.note.isEmpty ? "删除划线" : "删除划线和笔记", attributes: .destructive) { _ in marking.remove(id, from: page) }]
+        guard let marked = page.marked(with: id) else { return [] }
+        return [UIAction(title: marked.note.isEmpty ? "写笔记" : "看笔记") { _ in marking.note = .init(id: marked.last.id) }]
+            + (marked.quote.map { words in [UIAction(title: "复制文字") { _ in UIPasteboard.general.string = words }] } ?? [])
+            + [UIAction(title: marked.note.isEmpty ? "删除划线" : "删除划线和笔记", attributes: .destructive) { _ in marking.remove(marked.ids, from: page) }]
+    }
+}
+
+/// One text among those of a view, with what stands around it.
+struct RunText: Equatable {
+    let path: [Int]
+    var drawing: Drawing
+    /// Below it, when another one follows.
+    var gap = 0.0
+    var indent = 0.0
+    var marker: String?
+    /// The block of the quote it belongs to.
+    var quote: Int?
+
+    var unmarked: RunText {
+        var text = self
+        text.drawing.marks = []
+        return text
     }
 }
 
@@ -119,8 +162,19 @@ struct Drawing: Equatable {
     let role: Words.Role
     let tone: Tone
     let look: Look
-    let marks: [Mark]
+    var marks: [Mark]
     let formulas: [Formula]
+
+    init(_ source: String, at path: [Int], of page: ReaderPage, role: Words.Role, tone: Tone, look: Look) {
+        let text = ArticleText.inline(source), size = look.size * Self.scale(role, look)
+        (self.text, self.role, self.tone, self.look) = (text, role, tone, look)
+        marks = page.highlights(at: path).map { Mark(id: $0.highlight.id, range: $0.range, noted: !$0.highlight.note.isEmpty) }
+        formulas = text.runs[FormulaAttribute.self].compactMap { display, range in
+            guard let display else { return nil }
+            let tex = String(text[range].characters)
+            return Formulas.shared.drawing(tex, display: display, size: size, color: look.color(tone)).map { Formula(tex: tex, image: $0.image, depth: $0.depth) }
+        }
+    }
 
     static func scale(_ role: Words.Role, _ look: Look) -> Double {
         switch role {
@@ -236,41 +290,132 @@ struct Drawing: Equatable {
     }
 }
 
-/// Keeps the colour behind words off the space between the lines, which TextKit counts to the line above it.
+extension NSAttributedString.Key {
+    /// The colour of the line beside a quote.
+    nonisolated static let quoteLine = NSAttributedString.Key("spark.quote")
+}
+
+extension [RunText] {
+    /// All the texts below each other, as they stand in one view.
+    @MainActor func draw() -> (text: NSAttributedString, map: RunMap, starts: [Int]) {
+        let result = NSMutableAttributedString()
+        var map = RunMap(), starts = [Int]()
+        for (place, text) in enumerated() {
+            let (words, own) = text.drawing.draw(), start = result.length, look = text.drawing.look
+            var hang = text.indent
+            if let marker = text.marker {
+                let style: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedDigitSystemFont(ofSize: look.size, weight: .regular), .foregroundColor: look.color(.muted)]
+                let drawn = NSMutableAttributedString(string: marker + "\t", attributes: style)
+                hang += (marker as NSString).size(withAttributes: style).width.rounded(.up) + 8
+                if let paragraph = words.length > 0 ? words.attribute(.paragraphStyle, at: 0, effectiveRange: nil) : nil { drawn.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: drawn.length)) }
+                result.append(drawn)
+            }
+            map.add(own, at: result.length, path: text.path)
+            starts.append(start)
+            result.append(words)
+            let isLast = place == count - 1
+            if !isLast { result.append(NSAttributedString(string: "\n", attributes: words.length > 0 ? words.attributes(at: words.length - 1, effectiveRange: nil).filter { [.font, .paragraphStyle].contains($0.key) } : [.font: text.drawing.font])) }
+            guard count > 1 || hang > 0 else { continue }
+            let all = NSRange(location: start, length: result.length - start), string = result.string as NSString
+            var line = start
+            while line < NSMaxRange(all) {
+                let range = string.paragraphRange(for: NSRange(location: line, length: 0))
+                let style = (result.attribute(.paragraphStyle, at: line, effectiveRange: nil) as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+                (style.firstLineHeadIndent, style.headIndent) = (line == start ? text.indent : hang, hang)
+                if text.marker != nil { (style.tabStops, style.defaultTabInterval) = ([NSTextTab(textAlignment: .natural, location: hang)], look.size * 2) }
+                // A text may break its lines itself. The gap comes below all of them, where a space between lines is already.
+                style.paragraphSpacing = NSMaxRange(range) >= NSMaxRange(all) && !isLast ? Swift.max(0, text.gap - style.lineSpacing) : 0
+                result.addAttribute(.paragraphStyle, value: style, range: NSIntersectionRange(range, all))
+                line = NSMaxRange(range)
+            }
+            if text.quote != nil {
+                // Two quotes that follow each other have two lines.
+                let goesOn = !isLast && self[place + 1].quote == text.quote
+                result.addAttribute(.quoteLine, value: look.color(.rule), range: NSRange(location: start, length: all.length - (isLast || goesOn ? 0 : 1)))
+            }
+        }
+        return (result, map, starts)
+    }
+}
+
+/// Keeps the colour behind words off the space between the lines, which TextKit counts to the line above it,
+/// and draws the line beside a quote.
 private nonisolated final class LineBackgrounds: NSLayoutManager {
-    var spacing = 0.0
+    /// The space below this line, which its own paragraph decides.
+    private func spacing(_ line: NSRange) -> Double {
+        guard NSMaxRange(line) < numberOfGlyphs, let storage = textStorage else { return 0 }
+        let place = characterIndexForGlyph(at: line.location)
+        return place < storage.length ? (storage.attribute(.paragraphStyle, at: place, effectiveRange: nil) as? NSParagraphStyle)?.lineSpacing ?? 0 : 0
+    }
 
     override func fillBackgroundRectArray(_ rectArray: UnsafePointer<CGRect>, count rectCount: Int, forCharacterRange charRange: NSRange, color: UIColor) {
         guard let container = textContainers.first else { return }
         color.setFill()
-        let glyphs = glyphRange(forCharacterRange: charRange, actualCharacterRange: nil), end = numberOfGlyphs
+        let glyphs = glyphRange(forCharacterRange: charRange, actualCharacterRange: nil)
         enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, line, _ in
             guard let part = line.intersection(glyphs) else { return }
             var area = self.boundingRect(forGlyphRange: part, in: container)
-            // The last line has no space below it.
-            if NSMaxRange(line) < end { area.size.height -= self.spacing }
+            area.size.height -= self.spacing(line)
             UIRectFillUsingBlendMode(area, .normal)
         }
+    }
+
+    override func drawBackground(forGlyphRange shown: NSRange, at origin: CGPoint) {
+        super.drawBackground(forGlyphRange: shown, at: origin)
+        guard let storage = textStorage, storage.length > 0 else { return }
+        storage.enumerateAttribute(.quoteLine, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let color = value as? UIColor else { return }
+            let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            guard glyphs.length > 0, NSIntersectionRange(glyphs, shown).length > 0 else { return }
+            let top = lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil).minY
+            var line = NSRange()
+            let end = lineFragmentUsedRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: &line).maxY - spacing(line)
+            color.setFill()
+            UIRectFill(CGRect(x: origin.x, y: origin.y + top, width: 2, height: end - top))
+        }
+    }
+}
+
+/// Says where its texts begin once it has laid them out.
+private final class RunTextView: UITextView {
+    var starts = [Int]()
+    var tops: (([CGFloat]) -> Void)?
+    private var told = [CGFloat]()
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let tops, starts.count > 1, textStorage.length > 0 else { return }
+        let new = starts.map { layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: min($0, textStorage.length - 1)), effectiveRange: nil).minY }
+        guard new != told else { return }
+        told = new
+        // SwiftUI is in the middle of its own layout.
+        DispatchQueue.main.async { tops(new) }
     }
 }
 
 /// The system text view, because SwiftUI does not tell which words are selected.
 private struct MarkableText: UIViewRepresentable {
-    let drawing: Drawing
-    let mark: (Range<Int>, _ note: Bool) -> Bool
+    let texts: [RunText]
+    let mark: ([RunMap.Part], _ note: Bool) -> Bool
     let open: (Drawing.Target) -> Void
     let actions: (UUID) -> [UIAction]
+    let tops: (([CGFloat]) -> Void)?
 
     final class Coordinator: NSObject, UITextViewDelegate {
         let storage = NSTextStorage(), layout = LineBackgrounds()
-        var drawing: Drawing?
-        var map = TextMap()
-        var mark: (Range<Int>, Bool) -> Bool = { _, _ in false }
+        var texts = [RunText]()
+        var map = RunMap()
+        /// Marks that came from another device while the person was selecting words.
+        var isHeld = false
+        /// Draws what the page last gave.
+        var show = {}
+        var mark: ([RunMap.Part], Bool) -> Bool = { _, _ in false }
         var open: (Drawing.Target) -> Void = { _ in }
         var actions: (UUID) -> [UIAction] = { _ in [] }
 
         func textView(_ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
-            guard let words = map.text(range) else { return UIMenu(children: suggestedActions) }
+            let words = map.parts(range)
+            guard !words.isEmpty else { return UIMenu(children: suggestedActions) }
             func action(_ title: String, note: Bool) -> UIAction {
                 UIAction(title: title) { [weak self, weak view] _ in
                     view?.selectedTextRange = nil
@@ -278,6 +423,14 @@ private struct MarkableText: UIViewRepresentable {
                 }
             }
             return UIMenu(children: [action("划线", note: false), action("写笔记", note: true)] + suggestedActions)
+        }
+
+        func textViewDidChangeSelection(_ view: UITextView) {
+            guard view.selectedRange.length == 0, isHeld else { return }
+            // The system is in the middle of its own change.
+            DispatchQueue.main.async {
+                if self.isHeld { self.show() }
+            }
         }
 
         func textView(_ view: UITextView, primaryActionFor item: UITextItem, defaultAction: UIAction) -> UIAction? {
@@ -299,12 +452,12 @@ private struct MarkableText: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeUIView(context: Context) -> UITextView {
+    func makeUIView(context: Context) -> RunTextView {
         let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
         context.coordinator.layout.addTextContainer(container)
         context.coordinator.storage.addLayoutManager(context.coordinator.layout)
-        let view = UITextView(frame: .zero, textContainer: container)
+        let view = RunTextView(frame: .zero, textContainer: container)
         view.isEditable = false
         view.isScrollEnabled = false
         view.backgroundColor = .clear
@@ -318,29 +471,42 @@ private struct MarkableText: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: UITextView, context: Context) {
+    func updateUIView(_ view: RunTextView, context: Context) {
         let coordinator = context.coordinator
         (coordinator.mark, coordinator.open, coordinator.actions) = (mark, open, actions)
-        guard coordinator.drawing != drawing else { return }
-        coordinator.drawing = drawing
-        let (text, map) = drawing.draw()
+        view.tops = tops
+        coordinator.show = { [weak view] in if let view { show(in: view, coordinator) } }
+        guard coordinator.texts != texts else { return coordinator.isHeld = false }
+        // New text would take the selection away. Other marks can wait for its end.
+        if view.selectedRange.length > 0, texts.map(\.unmarked) == coordinator.texts.map(\.unmarked) {
+            return coordinator.isHeld = true
+        }
+        show(in: view, coordinator)
+    }
+
+    private func show(in view: RunTextView, _ coordinator: Coordinator) {
+        coordinator.isHeld = false
+        guard let drawing = texts.first?.drawing else { return }
+        coordinator.texts = texts
+        let (text, map, starts) = texts.draw()
         coordinator.map = map
-        coordinator.layout.spacing = drawing.spacing
+        view.starts = starts
         view.attributedText = text
         view.tintColor = drawing.look.color(.accent)
         if case .heading = drawing.role { view.accessibilityTraits.insert(.header) }
-        // Selecting words is hard without seeing them, so VoiceOver can mark all of this text at once.
-        let whole = map.all
+        // Selecting words is hard without seeing them, so VoiceOver can mark all of this text at once. Several paragraphs are no single one.
+        let whole = texts.count == 1 ? map.all : []
         view.accessibilityCustomActions = whole.isEmpty ? nil : [("划线整段", false), ("给整段写笔记", true)].map { title, note in
             UIAccessibilityCustomAction(name: title) { [weak coordinator] _ in
                 coordinator?.mark(whole, note) ?? false
             }
         }
-        view.accessibilityHint = drawing.marks.isEmpty ? nil : drawing.marks.contains(where: \.noted) ? "有笔记" : "有划线"
+        let marks = texts.flatMap(\.drawing.marks)
+        view.accessibilityHint = marks.isEmpty ? nil : marks.contains(where: \.noted) ? "有笔记" : "有划线"
         view.invalidateIntrinsicContentSize()
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: RunTextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0, width.isFinite else { return nil }
         let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         return CGSize(width: width, height: height.rounded(.up))

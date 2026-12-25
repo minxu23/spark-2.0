@@ -2,13 +2,18 @@ import Foundation
 import Observation
 import SparkCapture
 import SparkCore
+import WebKit
 
-/// Reads the text of collected web pages into the library of this phone, one after the other.
+/// Reads the text of collected web pages and PDFs into the library of this phone, one after the other.
 /// Without a network they wait. A page that refuses says why, and the person may ask again.
 @MainActor @Observable public final class Clipper {
     public struct Page: Sendable {
         let title, text: String
         var facts = ArticleFacts()
+        /// For a paper, which is no ordinary collected page.
+        var category: String?
+        /// Files that belong to it, such as the PDF of a paper.
+        var files = [(name: String, data: Data)]()
     }
 
     public typealias Read = @MainActor (URL) async throws -> Page
@@ -18,8 +23,10 @@ import SparkCore
         case failed(String)
     }
 
-    public nonisolated static let page: Read = {
-        let page = try await WebCapture().capture($0, requiresBody: true)
+    public nonisolated static let page: Read = { url in
+        if let page = try await SitePages.read(url, load: FeedSource.network) { return page }
+        if let page = try await Paper.read(url, load: FeedSource.network, large: FeedSource.large, look: { try await WebCapture().capture($0, requiresBody: true).markdown }) { return page }
+        let page = try await WebCapture().capture(url, requiresBody: true)
         return Page(title: page.title, text: page.markdown, facts: ArticleFacts(author: ArticleFacts.name(page.author), published: ArticleFacts.moment(page.published)))
     }
 
@@ -28,6 +35,7 @@ import SparkCore
     @ObservationIgnored weak var connection: Connection?
     @ObservationIgnored private let library: LocalLibrary
     @ObservationIgnored private let read: Read
+    @ObservationIgnored private let load: Subscriptions.Load
     @ObservationIgnored private var running = false
     @ObservationIgnored private var again = false
     /// How often a page did not answer since Spark was opened.
@@ -38,10 +46,13 @@ import SparkCore
     public private(set) var fetching = Set<String>()
     public private(set) var notes = [String: String]()
     @ObservationIgnored private let pictures: PagePictures
-    /// The article that is open, which goes before the others.
-    @ObservationIgnored private var wanted: String?
+    /// What is being read now.
+    @ObservationIgnored private var current: String?
+    @ObservationIgnored private var isAway = false
+    /// The articles that the person opened or asked for. The last one goes before the others.
+    @ObservationIgnored private var wanted = [String]()
 
-    init(library: LocalLibrary, read: @escaping Read, load: @escaping Subscriptions.Load) { (self.library, self.read, pictures) = (library, read, PagePictures(load: load)) }
+    init(library: LocalLibrary, read: @escaping Read, load: @escaping Subscriptions.Load) { (self.library, self.read, self.load, pictures) = (library, read, load, PagePictures(load: load)) }
 
     /// Stores the pictures that an article still names on the web. Only the person asks for this,
     /// such as for an article of a subscription, whose pictures are not fetched on their own.
@@ -71,13 +82,55 @@ import SparkCore
         }
         guard states[id] != .reading else { return }
         states[id] = switch page { case .waiting: .waiting; case .failed(_, let reason): .failed(reason) }
-        if case .waiting = page {
-            wanted = id
+        if case .waiting(let address) = page {
+            // Whoever collects a post is told first who learns of it. One from a subscription waits until the person has read that.
+            if SitePages.notice(for: address) != nil, (try? await library.entry(id))?.feed != nil { return }
+            want(id)
             Task { await run() }
         }
     }
 
+    /// The page to open for the person, when its site wants a proof before it shows the text.
+    public func proof(for address: URL?) -> URL? { address.flatMap(FeedSource.encrypted).flatMap { SitePages.takesProof($0) ? $0 : nil } }
+
+    /// Reads the text out of a page that the person opened. Returns why it could not be read.
+    public func read(_ id: String, from view: WKWebView) async -> String? {
+        guard states[id] != .reading else { return "正在读取这一篇，请稍等。" }
+        do {
+            let (address, before) = switch try await library.page(id) {
+            case .waiting(let address): (address, State.waiting)
+            case .failed(let address, let reason): (address, State.failed(reason))
+            case nil: throw SitePages.Failure("这一篇不再等待正文，没有改动。")
+            }
+            guard let url = URL(string: address).flatMap(FeedSource.encrypted) else { throw SitePages.Failure("地址不对。") }
+            states[id] = .reading
+            do {
+                guard let page = try await SitePages.read(view, for: url) else { throw SitePages.Failure("这个网页不能这样读取。") }
+                try await store(page, in: id, from: address)
+            } catch {
+                states[id] = before
+                throw error
+            }
+            return nil
+        } catch { return (error as? SitePages.Failure)?.localizedDescription ?? "没有读到正文，等网页显示完再试。" }
+    }
+
+    /// Spark is no longer on the screen. The system ends such an app whenever it likes.
+    public func leave() async {
+        isAway = true
+        if let current { await library.settle(current) }
+    }
+
+    public func comeBack() async {
+        guard isAway else { return }
+        isAway = false
+        if let current { _ = await library.begin(current) }
+    }
+
+    private func want(_ id: String) { wanted = wanted.filter { $0 != id } + [id] }
+
     public func retry(_ id: String) async {
+        want(id)
         try? await library.tryAgain(id)
         states[id] = .waiting
         tries[id] = nil
@@ -90,32 +143,73 @@ import SparkCore
         defer { running = false }
         repeat {
             again = false
-            var rest = (try? await library.waiting()) ?? []
+            var rest = ((try? await library.waiting()) ?? []).filter { !$0.isFed || wanted.contains($0.id) || URL(string: $0.address).map(SitePages.isAskedFor) != true }.map { ($0.id, $0.address) }
             while !rest.isEmpty {
                 guard !Task.isCancelled else { return }
-                let (id, address) = rest.remove(at: rest.firstIndex { $0.id == wanted } ?? 0)
-                guard await clip(id, address) else { return }
+                let (id, address) = rest.remove(at: wanted.reversed().lazy.compactMap { id in rest.firstIndex { $0.0 == id } }.first ?? 0)
+                let mayRead = isAway ? true : await library.begin(id)
+                current = id
+                defer { current = nil }
+                guard mayRead else {
+                    await library.settle(id)
+                    await fail(id, "读取这一篇时 Spark 两次意外关闭，先不再试。")
+                    continue
+                }
+                let goesOn = await clip(id, address)
+                await library.settle(id)
+                if states[id] != .waiting { wanted.removeAll { $0 == id } }
+                guard goesOn else { return }
             }
         } while again
+    }
+
+    private func store(_ page: Page, in id: String, from address: String) async throws {
+        // A subscription brings many articles that nobody may open, so their pictures wait until the person asks.
+        let entry = try await library.entry(id), known = entry?.files ?? []
+        // A service takes no more than this for one article. The paper itself goes before the pictures of its web page.
+        let file = page.files.first.flatMap { file in known.contains { $0.name == file.name } || known.reduce(file.data.count) { $0 + $1.size } > InboxFolder.maxBytes ? nil : file }
+        let beside = known + (file.map { [.init(name: $0.name, digest: "", size: $0.data.count)] } ?? [])
+        var taken = if entry?.feed == nil { await pictures.take(page.text, of: address, beside: beside, isNew: true) } else { PagePictures.Taken(text: page.text) }
+        if let file {
+            taken.text = "![[\(file.name)]]\n\n" + taken.text
+            taken.files.append(file)
+        }
+        guard let new = try await library.arrived(id, title: page.title, text: taken.text, facts: page.facts, category: page.category, files: taken.files) else {
+            states[id] = nil
+            return
+        }
+        states[id] = nil
+        notes[id] = taken.note
+        await connection?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
+    }
+
+    /// The words of a PDF that the person collected.
+    private func words(of name: String, in id: String) async throws -> Page {
+        guard let data = try await library.data(of: name, in: id) else { throw SitePages.Failure(Paper.locked) }
+        let words = try await Paper.words(of: data)
+        var page = Page(title: words.title.isEmpty ? Paper.title(file: name) : words.title, text: words.text, facts: await Paper.stamped(words, load: load))
+        page.category = Paper.category
+        return page
     }
 
     /// False when there is no network, so the others would only wait as well.
     private func clip(_ id: String, _ address: String) async -> Bool {
         states[id] = .reading
         do {
-            // Nor does a feed send Spark into the network at home.
-            guard let url = URL(string: address).flatMap(FeedSource.encrypted) else { throw URLError(.badURL) }
-            let page = try await read(url)
-            // A subscription brings many articles that nobody may open, so their pictures wait until the person asks.
-            let entry = try await library.entry(id)
-            let taken = if let entry, entry.feed == nil { await pictures.take(page.text, of: address, beside: entry.files, isNew: true) } else { PagePictures.Taken(text: page.text) }
-            guard let new = try await library.arrived(id, title: page.title, text: taken.text, facts: page.facts, files: taken.files) else {
-                states[id] = nil
-                return true
+            let page: Page
+            if let name = LocalLibrary.file(in: address) {
+                page = try await words(of: name, in: id)
+            } else {
+                // Nor does a feed send Spark into the network at home.
+                guard let url = URL(string: address).flatMap(FeedSource.encrypted) else { throw URLError(.badURL) }
+                do { page = try await read(url) } catch let refused as CaptureFailure {
+                    // It may be a PDF that does not say so. A subscription alone is no reason to load a large file.
+                    let isFed = try await library.entry(id)?.feed != nil, isAsked = !isFed || wanted.contains(id)
+                    guard isAsked, let paper = try await Paper.hidden(at: url, load: load, large: FeedSource.large) else { throw refused }
+                    page = paper
+                }
             }
-            states[id] = nil
-            notes[id] = taken.note
-            await connection?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
+            try await store(page, in: id, from: address)
         } catch is LocalLibrary.Problem {
             states[id] = .waiting
             closed += 1
@@ -134,11 +228,21 @@ import SparkCore
                 states[id] = .waiting
                 return true
             }
-            let reason = (error as? CaptureFailure)?.localizedDescription ?? "网页没有打开，请检查网络和地址后重试。"
-            let new = try? await library.missed(id, reason)
-            states[id] = .failed(reason)
-            if let new { await connection?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev) }
+            // The same for a site that has too much to do.
+            if (error as? Paper.Refused)?.isPassing == true, tries[id, default: 0] < 2 {
+                tries[id, default: 0] += 1
+                states[id] = .waiting
+                return true
+            }
+            let reason = (error as? Paper.Refused)?.localizedDescription ?? (error as? CaptureFailure)?.localizedDescription ?? (error as? SitePages.Failure)?.localizedDescription ?? "网页没有打开，请检查网络和地址后重试。"
+            await fail(id, reason)
         }
         return true
+    }
+
+    private func fail(_ id: String, _ reason: String) async {
+        let new = try? await library.missed(id, reason)
+        states[id] = .failed(reason)
+        if let new { await connection?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev) }
     }
 }

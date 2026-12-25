@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SparkCore
 import Testing
 @testable import SparkMobile
@@ -98,8 +99,49 @@ import Testing
         // It is not asked for again by itself.
         #expect(clipper.states[name] != nil)
         await clipper.retry(name)
+        #expect(await until { clipper.states[name] == nil })
         await library.shelf.reload()
-        #expect(clipper.states[name] == nil && library.shelf.items.first?.title == "我的标题" && library.shelf.items.first?.rev == 2)
+        #expect(library.shelf.items.first?.title == "我的标题" && library.shelf.items.first?.rev == 2)
+    }
+
+    /// Such as a file that uses up the memory.
+    @Test func aPageThatEndsSparkTwiceIsLeftAlone() async throws {
+        let place = root.appending(path: "Ended"), earlier = LocalLibrary(place)
+        try await earlier.collect(InboxItem(title: "a", address: "https://example.org/a"), files: [])
+        let name = try #require(try await earlier.waiting().first?.id)
+        #expect(await earlier.begin(name))
+        #expect(await earlier.begin(name))
+        // It ended in the middle of both, and the next start knows.
+        let asked = OSAllocatedUnfairLock(initialState: 0), library = LocalLibrary(place)
+        let clipper = Clipper(library: library, read: { _ in asked.withLock { $0 += 1 }; throw URLError(.notConnectedToInternet) }, load: { _ in throw URLError(.badURL) })
+        await clipper.run()
+        #expect(clipper.states[name] == .failed("读取这一篇时 Spark 两次意外关闭，先不再试。") && asked.withLock { $0 } == 0)
+        // The person may still ask for it, and what ends in order counts nothing.
+        for _ in 0..<4 { await clipper.retry(name) }
+        #expect(asked.withLock { $0 } == 4 && clipper.states[name] == .waiting)
+    }
+
+    /// The system ends apps that nobody looks at.
+    @Test func whatEndsInTheBackgroundIsNotCounted() async throws {
+        let place = root.appending(path: "Away"), library = LocalLibrary(place), file = place.appending(path: "reading.json")
+        try await library.collect(InboxItem(title: "a", address: "https://example.org/a"), files: [])
+        let gate = AsyncStream<Void>.makeStream(), begun = OSAllocatedUnfairLock(initialState: false)
+        let clipper = Clipper(library: library, read: { _ in
+            begun.withLock { $0 = true }
+            for await _ in gate.stream { break }
+            throw URLError(.notConnectedToInternet)
+        }, load: { _ in throw URLError(.badURL) })
+        func count() -> Int { ((try? JSONDecoder().decode([String: Int].self, from: Data(contentsOf: file))) ?? [:]).values.reduce(0, +) }
+        let work = Task { await clipper.run() }
+        #expect(await until { begun.withLock { $0 } })
+        #expect(count() == 1)
+        await clipper.leave()
+        #expect(count() == 0)
+        await clipper.comeBack()
+        #expect(count() == 1)
+        gate.continuation.yield()
+        await work.value
+        #expect(count() == 0)
     }
 
     @Test func listsAndCountsFollowTheChoicesOfThisPhone() async throws {

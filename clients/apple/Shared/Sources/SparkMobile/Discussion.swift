@@ -135,10 +135,12 @@ import Observation
         switch subject {
         case .article(let id):
             guard let entry = try await library.entry(id), !entry.archived else { throw ModelClient.Failure("这篇已经不在资料库里。") }
-            let (text, isShortened) = try await library.readable(id)
+            var (text, isShortened) = try await library.readable(id)
+            let isPaper = entry.isPaper
+            if isPaper { text = Paper.beforeReferences(text) }
             guard !text.isEmpty else { throw ModelClient.Failure("这篇还没有正文，没法追问。") }
-            let part = String(text.prefix(EpisodePrompt.most)), accounts = try await library.accounts(of: [id] + (entry.sources ?? []), [:])
-            let answer = try await complete(FollowUp.prompt(title: entry.title, text: part, question: question, history: history, isPaper: entry.category == "论文"), 3000, 600)
+            let part = String(text.prefix(isPaper ? Paper.most : EpisodePrompt.most)), accounts = try await library.accounts(of: [id] + (entry.sources ?? []), [:])
+            let answer = try await complete(FollowUp.prompt(title: entry.title, text: part, question: question, history: history, isPaper: isPaper), 3000, 600)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return Turn(question: question, answer: answer.isEmpty ? FollowUp.nothing : answer, sources: [], cited: [],
                         remark: part.count < text.count ? "这篇太长，只把前 \(max(1, part.count * 100 / text.count))% 交给了模型。" : isShortened ? "用到的原文里，太长的只把前面一部分交给了模型。" : "",

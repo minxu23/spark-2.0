@@ -68,7 +68,7 @@ struct LibraryText: Sendable {
         var summary = made
         if let script = summary.range(of: "\n## 整理稿\n") { summary = String(summary[..<script.lowerBound]) }
         // Its first sentence stands in `tldr`, and nobody learns anything from who wrote it.
-        let lines = summary.components(separatedBy: "\n").filter { $0 != "## 小结" && !$0.hasPrefix("*由 ") && $0 != "**\(tldr)**" }
+        let lines = summary.components(separatedBy: "\n").filter { !["## 小结", "## 导读"].contains($0) && !$0.hasPrefix("*由 ") && $0 != "**\(tldr)**" }
         return (lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines),
                 Self.withoutPictures(ArticleTranslation.original(FollowUp.before(rest))).trimmingCharacters(in: .whitespacesAndNewlines))
     }
