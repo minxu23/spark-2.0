@@ -152,7 +152,7 @@ struct TopicView: View {
     @Environment(MobileSession.self) private var session
 
     var body: some View {
-        let writing = episodes.jobs.filter { if case .review(let review) = $0.work { review.kind == .tag && review.topic == name && $0.state != .done } else { false } }
+        let reports = episodes.jobs.filter { if case .review(let review) = $0.work { review.kind == .tag && review.topic == name } else { false } }
         List {
             if let count = articles?.count, count > 0 {
                 HStack(spacing: 24) {
@@ -161,7 +161,12 @@ struct TopicView: View {
                 }
                 .buttonStyle(RoomyButton()).font(.callout).plainRow()
             }
-            ForEach(writing) { ReviewJobRow(job: $0, episodes: episodes).plainRow() }
+            ForEach(reports.filter { $0.state != .done }) { ReviewJobRow(job: $0, episodes: episodes).plainRow() }
+            // The older ones are on the page of reports.
+            if let done = reports.last(where: { $0.state == .done }) {
+                Button { opened = connection.page(ShelfItem.Key(kind: .doc, id: done.id)) } label: { Text("综述写好了，打开看看").frame(maxWidth: .infinity, alignment: .leading) }
+                    .buttonStyle(RoomyButton()).font(.callout).plainRow()
+            }
             ForEach(articles ?? []) { article in
                 Button { opened = connection.page(ShelfItem.Key(kind: .doc, id: article.id)) } label: {
                     VStack(alignment: .leading, spacing: 5) {
