@@ -14,7 +14,7 @@ struct QuoteWords: View {
         guard ReaderPreferences.hasNoBold(face, imported: prefs?.trialFonts[face] != nil) else { return value }
         for run in value.runs where run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
             value[run.range].inlinePresentationIntent = nil
-            value[run.range].font = .custom(ReaderPreferences.boldStandIn, fixedSize: size)
+            value[run.range].font = .system(size: size, weight: .semibold)
         }
         return value
     }

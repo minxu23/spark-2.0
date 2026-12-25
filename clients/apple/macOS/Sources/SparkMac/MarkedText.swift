@@ -130,7 +130,7 @@ struct MarkedDrawing: Equatable {
                 // Many Chinese fonts have one weight only. A heading is drawn thicker, words in the text change face.
                 if heavy == base {
                     if isHeading { style[.strokeWidth] = -3 }
-                    else if let stand = NSFont(name: ReaderPreferences.boldStandIn, size: points) { style[.font] = stand }
+                    else { style[.font] = NSFont.systemFont(ofSize: points, weight: .semibold) }
                 }
             }
             if intent.contains(.emphasized) { style[.obliqueness] = 0.16 }

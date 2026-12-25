@@ -146,10 +146,8 @@ final class ReaderPreferences {
         faces = available + [("system", "系统字体")]
     }
 
-    /// Bold words in a face with no bold of its own are set in 苹方半粗, not drawn thicker.
-    static let boldStandIn = "PingFangSC-Semibold"
-
-    /// The bundled faces and an imported file have one weight each.
+    /// Bold words in a face with no bold of its own are set in the system's semibold (SF Pro and 苹方),
+    /// not drawn thicker. The bundled faces and an imported file have one weight each.
     static func hasNoBold(_ name: String, imported: Bool = false) -> Bool {
         if name == "system" { return false }
         if imported || name == Layout.podcastBody || name == "SourceHanSansCN-Medium" { return true }
