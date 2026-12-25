@@ -5260,14 +5260,14 @@ test("精确划线：显示手机的划线和笔记，列表能定位", async ()
   assert.equal(painted("m1"), "两项安排");
   // The column holds the words. The text shows the colour only.
   assert.equal(app.$("reader-side").contains(app.$("reader-marks")), true);
-  assert.match(app.$("reader-marks").textContent, /笔记 1\s*手机上写的\s*两项安排\s*改笔记/);
+  assert.match(app.$("reader-marks").textContent, /笔记 1\s*两项安排批注手机上写的\s*改笔记/);
   assert.equal(app.$("reader-p-0").querySelector("[data-exact-notes]").textContent, "");
   assert.equal(app.$("reader-marks-toggle").hidden, true);
   // Without the column they stand after the text, and beside the paragraph.
   await app.fire(app.$("reader-side-toggle"), "click");
   assert.equal(app.$("reader-side").hidden, true);
   assert.equal(app.$("reader-notes").contains(app.$("reader-marks")), true);
-  assert.match(app.$("reader-p-0").querySelector("[data-exact-notes]").textContent, /两项安排\s*手机上写的/);
+  assert.match(app.$("reader-p-0").querySelector("[data-exact-notes]").textContent, /两项安排批注手机上写的/);
   assert.equal(painted("m1"), "两项安排");
   assert.equal(app.$("reader-marks-toggle").textContent, "划线 1");
   await app.fire(app.$("reader-side-toggle"), "click");
@@ -7428,7 +7428,7 @@ test("复盘四页：概览、读书笔记、复盘报告和主题，划线能�
   assert.equal(app.$("main-list").querySelector(".old-quote b"), null);
   await app.click("lookback-tab", "notes");
   await settle();
-  assert.match(list(), /2 篇，2 处划线.*文章d1.*第一句划线.*批注：我的批注/);
+  assert.match(list(), /2 篇，2 处划线.*文章d1.*第一句划线批注我的批注/);
   await app.click("lookback-more");
   await settle();
   assert.match(list(), /文章d1.*文章d2.*整篇备注/);
@@ -7612,4 +7612,41 @@ test("浏览来源、我的分页、生成报告和收录里的订阅", async ()
   assert.deepEqual(panel(), ["sync"]);
   await app.click("profile-tab", "account");
   assert.deepEqual(panel(), ["account"]);
+});
+
+const layoutView = () => {
+  const context = vm.createContext({ window: {}, document: parseHTML("<body></body>").document });
+  context.window.window = context.window;
+  for (const name of ["markdown.js", "reader-text.js"]) vm.runInContext(fs.readFileSync(path.join(__dirname, name), "utf8"), context);
+  context.window.markdown ??= context.markdown;
+  return context.createReaderText();
+};
+
+test("划线排版：引文去掉 Markdown 符号，保留加粗和列表，小标题成一行加粗", () => {
+  const view = layoutView(), box = parseHTML("<body></body>").document.body;
+  box.innerHTML = view.quote({ words: "### 结论\n**组合优化**（如[芯片布局](https://example.com/a)）与==接入点==。[^note-1]", note: "对照<看>", go: ["exact-go", "m1"] });
+  const words = box.querySelector(".hl-words");
+  assert.equal(words.textContent.replace(/\s+/g, ""), "结论组合优化（如芯片布局）与接入点。");
+  assert.deepEqual([...words.querySelectorAll("strong")].map(entry => entry.textContent), ["结论", "组合优化"]);
+  assert.equal(words.querySelectorAll("a,mark,h3,button,sup").length, 0);
+  assert.equal(box.querySelector(".hl-note").textContent, "批注对照<看>");
+  assert.equal(box.querySelector(".hl-go").dataset.value, "m1");
+  box.innerHTML = view.quote({ words: "正则 `[^a-z]` 匹配" });
+  assert.equal(box.querySelector(".hl-words code").textContent, "[^a-z]");
+  box.innerHTML = view.quote({ words: "- 甲\n- 乙" });
+  assert.equal(box.querySelectorAll("li").length, 2);
+  assert.equal(box.querySelector(".hl-go, .hl-note, .hl-fold"), null);
+  box.innerHTML = view.quote({ words: "很长的话。".repeat(80) });
+  assert.equal(box.querySelector(".hl").classList.contains("folded"), true);
+  assert.equal(box.querySelector(".hl-fold").textContent, "展开");
+});
+
+test("划线排版：文章开头的来源和时间并进标题下面的一行", () => {
+  const view = layoutView();
+  assert.deepEqual({ ...view.sourceLines("- 来源：示例来源\n- 发布时间：2026年11月30日，19:14（UTC+1）\n- 收录时间：2025-12-02", 2026) },
+    { source: "示例来源", address: "", published: "11 月 30 日", collected: "2025 年 12 月 2 日" });
+  assert.equal(view.sourceLines("- 来源：[示例](https://example.com/a)", 2026).address, "https://example.com/a");
+  assert.equal(view.sourceLines("- 来源：样例\n- 作者：某人", 2026), null);
+  assert.deepEqual([view.sourceLines("- 来源：https://example.com/a", 2026).source, view.sourceLines("- 来源：某站 [原文](https://example.com/a)", 2026)], ["example.com", null]);
+  assert.equal(view.sourceLines("正文。", 2026), null);
 });

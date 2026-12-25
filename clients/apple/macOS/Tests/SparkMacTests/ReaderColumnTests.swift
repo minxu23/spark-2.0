@@ -8,14 +8,14 @@ import WebKit
 /// The right column with the contents and the notes, and the recommendations at the end of the article.
 @MainActor
 struct ReaderColumnTests {
-    private func withReader(width: CGFloat, _ check: (WKWebView, Workspace) async throws -> Void) async throws {
+    private func withReader(width: CGFloat, lead: String = "", _ check: (WKWebView, Workspace) async throws -> Void) async throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("reader-column-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         func body(_ name: String) -> String { (1...14).map { "\(name)合成段落第 \($0) 段，核对目录和笔记的位置。" }.joined(separator: "\n\n") }
         let marks = (1...6).map { "==合成划线\($0)==" }.joined(separator: "，")
-        let markdown = "## 摘要\n\n\(body("甲"))\n\n## 第一节\n\n\(marks)\n\n\(body("乙"))\n\n## 读后感\n\n合成感想。"
+        let markdown = lead + "## 摘要\n\n\(body("甲"))\n\n## 第一节\n\n\(marks)\n\n\(body("乙"))\n\n## 读后感\n\n合成感想。"
         var article = Article(id: "local:column", kind: "剪藏", source: "合成资料", title: "合成长文", summary: "", sections: [])
         article.documents = [.init(path: "剪藏/合成长文.md", markdown: markdown)]
         var other = Article(id: "local:other", kind: "剪藏", source: "合成来源", title: "合成相关文章", summary: "合成摘要。", sections: [])
@@ -91,6 +91,43 @@ struct ReaderColumnTests {
             })()
             """) as? String
             #expect(result == "ok")
+        }
+    }
+
+    @Test func sourceAndDatesBecomeOneLineAndMarksKeepTheirPlace() async throws {
+        let lead = "- 来源：合成作者\n- 发布时间：2019年11月30日，19:14（UTC+1）\n- 收录时间：2019-12-02 05:07\n\n"
+        try await withReader(width: 1400, lead: lead) { web, workspace in
+            let result = try await web.callAsyncJavaScript("""
+              const list = document.querySelector('article > ul'), header = document.querySelector('header')
+              if (list.getClientRects().length || list.children.length !== 3) return 'list'
+              if (header.querySelector('.source').getClientRects().length) return 'source'
+              const line = header.querySelector('div.meta')
+              if (line.textContent !== '合成作者，2019 年 11 月 30 日发布，2019 年 12 月 2 日收录') return line.textContent
+              if (header.querySelector('h1').nextElementSibling !== line) return 'line place'
+              if (spot().block >= 0) return 'top ' + spot().block
+              const mark = document.querySelector('mark')
+              jump(mark.id)
+              const box = mark.getBoundingClientRect()
+              if (mark.textContent !== '合成划线1' || box.top < 0 || box.bottom > innerHeight) return 'jump'
+              // A new mark counts the characters and blocks of the whole article, the hidden lines too.
+              const block = parts[0].blocks.findIndex(el => el.textContent.startsWith('乙合成段落第 2 段'))
+              const text = parts[0].blocks[block].textContent
+              applyMark({id:'own', quote:'第 2 段', block, start:text.indexOf('第 2 段'), total:1, comment:'',
+                         before:text.slice(0, text.indexOf('第 2 段')).slice(-24), after:text.slice(text.indexOf('第 2 段') + 5).slice(0, 24)}, 0)
+              const own = document.getElementById('own')
+              if (own?.textContent !== '第 2 段' || own.parentElement !== parts[0].blocks[block]) return 'own mark'
+              own.scrollIntoView()
+              const here = spot()
+              if (here.block !== block) return 'spot ' + here.block + ' ' + block
+              scrollTo(0, 0); restore(here)
+              return Math.abs(own.getBoundingClientRect().top) < 30 ? 'ok' : 'restore'
+            """, arguments: [:], in: nil, contentWorld: .page) as? String
+            #expect(result == "ok")
+        }
+        // Without a date the list stays as it was written.
+        try await withReader(width: 1400, lead: "- 来源：合成作者\n- 要点：合成\n\n") { web, _ in
+            let shown = try await web.evaluateJavaScript("document.querySelector('article > ul').innerText.includes('来源') && !document.querySelector('.folded')") as? Bool
+            #expect(shown == true)
         }
     }
 

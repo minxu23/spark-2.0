@@ -13,8 +13,12 @@ function noteList() {
     const target=document.getElementById(note.id)
     const row=make('div',null,'reader-note'), open=make('button')
     row.dataset.note=note.id
-    if(note.comment) open.append(make('span',note.comment))
-    open.append(make('small',note.quote))
+    open.append(make('span',note.quote,'note-quote'))
+    if(note.comment) {
+      const comment=make('span',null,'note-comment')
+      comment.append(make('small','批注'),note.comment)
+      open.append(comment)
+    }
     open.disabled=!target
     open.title=target ? '定位原文' : note.label
     open.onclick=()=>jump(note.id)

@@ -5,7 +5,7 @@ globalThis.createLookBack = host => {
   const tabs = { "": "概览", notes: "读书笔记", reports: "复盘报告", topics: "主题" };
   const scopes = { "": "全部资料", recent: "近 30 天", noted: "有笔记的文章" };
   const kinds = ["技术", "机构", "商业"];
-  const step = 40, latest = 6, few = 40, longest = 400;
+  const step = 40, latest = 6, few = 40;
   const blank = () => ({ tab: "", topic: "", marks: "" });
 
   // `topic` lists the articles of one topic, and `marks` the highlights in them. Both are pages of their own.
@@ -117,17 +117,14 @@ globalThis.createLookBack = host => {
   const line = (name, detail, action) => `<button type="button" class="side-line" data-action="${action}" data-value="${esc(name)}"><span>${esc(name)}</span><small>${detail}</small></button>`;
   const section = (name, body, tool = "") => body ? `<section><div class="side-head"><h2>${name}</h2>${tool}</div>${body}</section>` : "";
   const block = (name, body, tool = "") => `<section class="look-block"><div class="day-head"><h2>${name}</h2>${tool}</div>${body}</section>`;
-  const short = text => [...text].length > longest ? [...text].slice(0, longest).join("") + "…" : text;
 
   function mark(item, entry) {
     const at = Number.isInteger(entry.paragraph) ? JSON.stringify([item.kind, item.id, entry.section, entry.paragraph]) : "";
-    const text = entry.quote ? esc(short(host.plain(entry.quote))) : '<span class="muted">原文已不在文章里</span>';
-    return `<div class="quote">${at ? `<button type="button" class="open" data-action="lookback-quote" data-value="${esc(at)}">${text}</button>` : `<p>${text}</p>`}
-      ${entry.note.trim() ? `<p class="muted">批注：${esc(entry.note)}</p>` : ""}</div>`;
+    return host.quote({ words: entry.quote, note: entry.note, go: at ? ["lookback-quote", at] : null, missing: "原文已不在文章里" });
   }
 
   const noted = item => `<section class="noted"><h3>${host.opener(item)}</h3><small class="muted">${place(item)}</small>
-    ${item.marks.map(entry => mark(item, entry)).join("")}${item.remark ? `<div class="quote"><p class="muted">备注</p><p class="words">${esc(item.remark)}</p></div>` : ""}</section>`;
+    ${item.marks.map(entry => mark(item, entry)).join("")}${item.remark ? host.quote({ note: item.remark, label: "备注" }) : ""}</section>`;
 
   function listed(draw, none) {
     if (!list || list.key !== keyOf() || list.loading && !list.items.length) return wait;
