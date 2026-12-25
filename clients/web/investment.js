@@ -1379,7 +1379,8 @@ globalThis.createInvestment = host => {
       const title = forms[item.type]?.find(entry => entry[0] === field)?.[1] || fieldNames[field] || field;
       if (hides(item, field)) return [field, `${title}：${item.type === "observation" ? reviews.withheld : reviews.gone()}`];
       const text = version => field === "proposal" && version.data[field] ? suggested(version.data[field], !readable(version.data.material)) : describe(item.type, field, version.data[field], version.data);
-      return [field, before?.data ? `${title}：${text(before)} → ${text(item)}` : `${title}：${text(item)}`];
+      const now = text(item), then = before?.data ? text(before) : now;
+      return [field, `${title}：${then === now ? now : `${then} → ${now}`}`];
     });
   }
 
