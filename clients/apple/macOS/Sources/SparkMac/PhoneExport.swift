@@ -2,9 +2,10 @@ import AppKit
 import ImageIO
 import SparkMobile
 
-/// Makes a phone library of a library of this Mac: `Spark --copy-for-phone <library> <folder> [reading log] [subscriptions] [--some <n>] [--repair]`.
+/// Makes a phone library of a library of this Mac: `Spark --copy-for-phone <library> <folder> [reading log] [subscriptions] [--some <n>] [--repair] [--large]`.
 /// With `--some`, only articles with something of the person's own on them and the newest n of each category.
 /// With `--repair`, articles that nobody changed on the phone are written again, such as after pictures were missing. Notes stay.
+/// With `--large`, files up to 150 MB come along instead of 60 MB. That is for an iPad or a Duo, not for a phone.
 /// Pictures that lie only on the web are loaded, because the phone shows none from there.
 /// Beside the folder, `phone-ledger.json` says what was written for which article.
 /// A cable then brings the folder onto the phone. The library is only read, and only counts are printed.
@@ -14,8 +15,8 @@ import SparkMobile
 enum PhoneExport {
     static let argument = "--copy-for-phone"
     static let largest: Int64 = 60 * 1024 * 1024
-    /// The phone opens large papers as well.
-    static let largestPDF: Int64 = 150 * 1024 * 1024
+    /// With `--large`, for an iPad or a Duo.
+    static let largestThere: Int64 = 150 * 1024 * 1024
 
     struct Report: Equatable {
         var articles = 0, files = 0, missingPictures = 0, webPictures = 0, loaded = 0, tooLarge = 0, read = 0, readUnknown = 0, skipped = 0
@@ -38,7 +39,8 @@ enum PhoneExport {
     @MainActor static func run(_ arguments: [String]) async -> Int32 {
         var arguments = arguments, some: Int?
         let repairs = arguments.contains("--repair")
-        arguments.removeAll { $0 == "--repair" }
+        let limit = arguments.contains("--large") ? largestThere : largest
+        arguments.removeAll { ["--repair", "--large"].contains($0) }
         if let place = arguments.firstIndex(of: "--some") {
             guard arguments.count > place + 1, let number = Int(arguments[place + 1]), number >= 0 else { return usage() }
             some = number
@@ -47,7 +49,7 @@ enum PhoneExport {
         guard let place = arguments.firstIndex(of: argument), arguments.count > place + 2 else { return usage() }
         let rest = arguments.dropFirst(place + 1).map { URL(fileURLWithPath: $0) }
         do {
-            let (report, tally) = try await copy(rest[0], to: rest[1], log: rest.count > 2 ? Data(contentsOf: rest[2]) : nil, subscriptions: rest.count > 3 ? Data(contentsOf: rest[3]) : nil, some: some, repairs: repairs)
+            let (report, tally) = try await copy(rest[0], to: rest[1], log: rest.count > 2 ? Data(contentsOf: rest[2]) : nil, subscriptions: rest.count > 3 ? Data(contentsOf: rest[3]) : nil, some: some, repairs: repairs, limit: limit)
             print("articles \(report.articles), added \(tally.added), repaired \(tally.repaired), known \(tally.known), marks \(tally.marks), marks kept as text \(tally.unplaced), read \(report.read), log lines without article \(report.readUnknown)")
             print("files \(report.files), pictures loaded \(report.loaded), still only on the web \(report.webPictures), pictures missing \(report.missingPictures), files too large \(report.tooLarge), left out of the library \(report.skipped)")
             print("subscriptions \(tally.feeds), without a feed \(tally.leftFeeds)")
@@ -59,11 +61,11 @@ enum PhoneExport {
     }
 
     private static func usage() -> Int32 {
-        print("\(argument) <library> <folder> [reading log] [subscriptions] [--some <n>] [--repair]")
+        print("\(argument) <library> <folder> [reading log] [subscriptions] [--some <n>] [--repair] [--large]")
         return 2
     }
 
-    @MainActor static func copy(_ source: URL, to target: URL, log: Data? = nil, subscriptions: Data? = nil, some: Int? = nil, repairs: Bool = false,
+    @MainActor static func copy(_ source: URL, to target: URL, log: Data? = nil, subscriptions: Data? = nil, some: Int? = nil, repairs: Bool = false, limit: Int64 = largest,
                                 load: @escaping Subscriptions.Load = Subscriptions.network) async throws -> (Report, PhoneCopy.Tally) {
         // The loader takes no drawings, so they come to it as photos.
         let load: Subscriptions.Load = { [load] request in
@@ -101,7 +103,7 @@ enum PhoneExport {
                     // Loading the pictures of what stays as it is would be for nothing.
                     if !repairs, listed.contains(PhoneCopy.name(key)), try await phone.has(key) { phone.pass(); continue }
                     var left = [Row.Left]()
-                    var copy = Self.article(article, in: library, &report, &left)
+                    var copy = Self.article(article, in: library, limit: limit, &report, &left)
                     (copy.key, copy.opened) = (key, opened[article.id])
                     made.append((copy, article, left))
                 }
@@ -204,8 +206,8 @@ enum PhoneExport {
 
     // MARK: One article
 
-    static func article(_ article: Article, in library: LocalLibrary, _ report: inout Report, _ left: inout [Row.Left]) -> PhoneCopy.Article {
-        var copy = PhoneCopy.Article(), files = Files(library: library)
+    static func article(_ article: Article, in library: LocalLibrary, limit: Int64, _ report: inout Report, _ left: inout [Row.Left]) -> PhoneCopy.Article {
+        var copy = PhoneCopy.Article(), files = Files(library: library, limit: limit)
         copy.key = article.id
         (copy.title, copy.category, copy.source, copy.tags) = (article.title, article.kind, article.source, article.tags)
         (copy.starred, copy.later) = (article.wasStarred, article.wasLater)
@@ -283,6 +285,7 @@ enum PhoneExport {
     /// The files of one article under names that differ.
     private final class Files {
         let library: LocalLibrary
+        let limit: Int64
         private(set) var all = [PhoneCopy.Article.File]()
         private(set) var missing = 0, tooLarge = 0
         private var names = [String: String?]()
@@ -297,7 +300,7 @@ enum PhoneExport {
             left.append(.init(name: (path as NSString).lastPathComponent, path: path, why: sizes[path] == nil ? "missing" : "too large", size: sizes[path]))
         }
 
-        init(library: LocalLibrary) { self.library = library }
+        init(library: LocalLibrary, limit: Int64) { (self.library, self.limit) = (library, limit) }
 
         func add(_ name: String, _ data: Data) {
             guard !data.isEmpty else { return }
@@ -322,7 +325,7 @@ enum PhoneExport {
             do {
                 let (file, size) = try asset.openVerified(limit: .max)
                 defer { try? file.close() }
-                if size > (asset.mime == "application/pdf" ? PhoneExport.largestPDF : PhoneExport.largest) {
+                if size > limit {
                     tooLarge += 1
                     sizes[path] = Int64(size)
                 } else { data = try file.readToEnd() }
