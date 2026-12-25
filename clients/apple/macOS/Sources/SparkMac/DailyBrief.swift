@@ -88,7 +88,7 @@ struct BriefSection: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(String(format: "%02d　%@", index+1, story.topic))
                     .font(.system(size: 13, weight: .semibold)).tracking(0.52).foregroundStyle(prefs.accent)
-                Text(story.title).font(prefs.briefFont(22 * style.scale, .bold))
+                Text(story.title).font(prefs.briefFont(22 * style.scale, .bold)).chineseSigns(prefs.briefHeading)
                     .headingInk(prefs.briefHeading, color: style.tinted ? prefs.accent : Theme.ink)
                     .frame(minHeight: 33 * style.scale)
                     .accessibilityAddTraits(.isHeader)

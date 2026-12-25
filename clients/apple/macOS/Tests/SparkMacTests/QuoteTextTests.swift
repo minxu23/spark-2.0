@@ -1,5 +1,6 @@
-import Testing
 import SparkMobile
+import SwiftUI
+import Testing
 @testable import SparkMac
 
 @Suite struct QuoteTextTests {
@@ -17,5 +18,16 @@ import SparkMobile
         #expect(long.cut)
         #expect(String(QuoteMarkup.inline(long.blocks[0].text).characters) == String(repeating: "字", count: 238) + "…")
         #expect(QuoteMarkup.folded(QuoteMarkup.blocks(Array(repeating: "- 项", count: 9).joined(separator: "\n"))).blocks.count == 6)
+    }
+
+    /// With the language of the app, SwiftUI added half a character after each sign of a Chinese face.
+    @MainActor @Test func signsInAQuoteTakeOneCharacter() {
+        let prefs = ReaderPreferences(defaults: nil)
+        #expect(prefs.layout.body == "LXGWWenKai-Regular")
+        func width(_ text: String) -> CGFloat {
+            NSHostingView(rootView: QuoteWords(blocks: QuoteMarkup.blocks(text), size: 100).environment(prefs).fixedSize()
+                .typesettingLanguage(.init(languageCode: .chinese, script: .hanSimplified))).fittingSize.width
+        }
+        #expect(abs(width("两年，机房") - width("两年的机房")) < 1)
     }
 }

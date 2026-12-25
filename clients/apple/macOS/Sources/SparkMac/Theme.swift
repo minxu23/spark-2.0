@@ -37,6 +37,19 @@ enum Theme {
     @MainActor static var comment: Color { ink.opacity(0.06) }
 }
 
+extension NSFont {
+    /// Georgia for Latin letters and digits. On its own it would set Chinese in 宋体; the titles beside it are in 苹方.
+    static func latinSerif(_ name: String, _ size: CGFloat) -> NSFont {
+        let chinese = NSFontDescriptor(fontAttributes: [.name: name.hasSuffix("Bold") ? "PingFangSC-Semibold" : "PingFangSC-Regular"])
+        let face = NSFontDescriptor(fontAttributes: [.name: name, .cascadeList: [chinese]])
+        return NSFont(descriptor: face, size: size) ?? .systemFont(ofSize: size)
+    }
+}
+
+extension Font {
+    static func latinSerif(_ name: String, _ size: CGFloat) -> Font { Font(NSFont.latinSerif(name, size)) }
+}
+
 extension View {
     /// Keep the native keyboard, accessibility and disabled behavior of Picker.
     func secondaryPicker() -> some View {

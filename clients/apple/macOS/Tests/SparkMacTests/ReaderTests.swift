@@ -81,7 +81,7 @@ import SwiftUI
         #expect(!model.canGoBack)
         #expect(!Workspace(quietDay: true).shelfItems.contains { $0.id == "brief" })
         let prefs = ReaderPreferences(defaults: nil)
-        #expect(prefs.briefHeading == "PingFangSC-Regular")
+        #expect(prefs.briefHeading == "system")
         prefs.layout.heading = "SourceHanSansCN-Medium"
         #expect(prefs.briefHeading == prefs.layout.heading)
     }
