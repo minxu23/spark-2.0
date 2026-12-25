@@ -191,6 +191,8 @@ extension Connection {
         let latest = all.sorted { $0.moved > $1.moved }.prefix(20), found = await rows(latest.map(\.key))
         let first = latest.lazy.compactMap { one in found[one.key].map { Resumed(item: $0, moved: one.moved) } }.first { self.merged($0.item).read != true }
         if resumed != first { resumed = first }
+        // It does not stand among the recommended ones as well, and those that were read give way to others.
+        if picks != nil { await pick() }
     }
 
     /// Joins what was opened here with what was opened on the service, also from other devices.

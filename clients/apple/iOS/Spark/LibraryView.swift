@@ -162,6 +162,7 @@ struct ShelfListing: View {
     /// The last page brought only rows that a folded source or a closed day hides.
     @State private var hides = false
     /// Goes up at midnight, when the titles of the days change.
+    @State private var showsSaved = false
     @State private var midnights = 0
     @State private var work = RowWork()
     /// What the person looks into from the head of 「今天」. The page stays open when its line leaves the list.
@@ -272,6 +273,7 @@ struct ShelfListing: View {
                 LibrarySyncQuestion()
                 if connection.isLocal { head(picks) } else if connection.hasFilters { TodaySections(connection: connection, marks: marks, selection: selection) }
             }
+            savedThere
             TitledSection {
                 if connection.hasFilters, !list.onlyToday, !isPhone { ShelfChoices(connection: connection, list: list).plainRow() }
                 if isNotes { Button("写一条") { adding = .note }.buttonStyle(RoomyButton()).fontWeight(.medium).plainRow() }
@@ -308,17 +310,8 @@ struct ShelfListing: View {
                     if list.unlisted > 0 { Text("还有 \(list.unlisted) 篇的笔记里有这个词，没有列出。多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
                 } header: { SectionTitle("这台设备上的笔记里") }
             }
-            let isWhole = list.onlyToday || list.base == ShelfFilter(), saved = !list.query.isEmpty ? [] : list.problem != nil ? connection.offline.entries : isWhole ? connection.savedOfGuests : []
-            if !saved.isEmpty {
-                TitledSection {
-                    ForEach(saved, id: \.key) { entry in
-                        let key = connection.isLocal ? entry.key.away : entry.key, chosen = marks && selection == key
-                        PlainRow(entry.title, isBold: chosen)
-                            .accessibilityAddTraits(.isButton).itemRow(key, selected: chosen)
-                    }
-                } header: {
-                    SectionTitle(connection.guests.map { "\($0.name) 上离线可读的" } ?? "离线可读")
-                }
+            if list.problem != nil, list.query.isEmpty, !connection.offline.entries.isEmpty {
+                TitledSection { savedRows(connection.offline.entries) } header: { SectionTitle("离线可读") }
             }
             if !local.isEmpty {
                 TitledSection {
@@ -330,7 +323,7 @@ struct ShelfListing: View {
                 }
             }
         }
-        .modifier(RowQuestions(connection: connection, work: work, items: chosen(from: [connection.resumed?.item].compactMap { $0 } + picks.map(\.item) + (offersLater ? laters : []) + open + noted + local)))
+        .modifier(RowQuestions(connection: connection, work: work, items: onScreen(picks, [open, noted, local])))
         .task(id: Counted(stamp: connection.stamp, rows: list.items.count, folded: connection.foldedNames)) {
             guard connection.isLocal, !connection.foldedNames.isEmpty, let subscriptions = session.subscriptions else { return }
             // Every letter of a note counts as a change.
@@ -397,6 +390,25 @@ struct ShelfListing: View {
         let folded: Set<String>
     }
 
+    @ViewBuilder private var savedThere: some View {
+        // At the end of thousands of others nobody would find them.
+        if list.query.isEmpty, list.onlyToday || list.base == ShelfFilter(), let service = connection.guests, case let saved = connection.savedOfGuests, !saved.isEmpty {
+            TitledSection {
+                if showsSaved { savedRows(saved) }
+            } header: {
+                FoldingTitle("\(service.name) 上离线可读的", detail: "\(saved.count) 篇", isOpen: showsSaved) { showsSaved.toggle() }
+            }
+        }
+    }
+
+    /// What the service lets this phone keep for a time.
+    private func savedRows(_ entries: [OfflineShelf.Entry]) -> some View {
+        ForEach(entries, id: \.key) { entry in
+            let key = connection.isLocal ? entry.key.away : entry.key, chosen = marks && selection == key
+            PlainRow(entry.title, isBold: chosen).accessibilityAddTraits(.isButton).itemRow(key, selected: chosen, isLast: entry.key == entries.last?.key)
+        }
+    }
+
     @ViewBuilder private func line(_ item: ShelfItem, isUnderDay: Bool, isLast: Bool = false, reason: String? = nil) -> some View {
         if folds, connection.isFolded(item) { FoldedRow(connection: connection, item: item, isLast: isLast) } else {
             let actions = ItemActions(connection: connection, item: item, work: work, reason: reason)
@@ -433,8 +445,11 @@ struct ShelfListing: View {
     }
 
     /// One article may stand in several parts of the page.
-    private func chosen(from items: [ShelfItem]) -> [ShelfItem] {
-        var seen = Set<ShelfItem.Key>()
+    private func onScreen(_ picks: [Pick], _ parts: [[ShelfItem]]) -> [ShelfItem] {
+        var items = picks.map(\.item), seen = Set<ShelfItem.Key>()
+        if list.onlyToday, let resumed = connection.resumed { items.append(resumed.item) }
+        if offersLater { items += laters }
+        for part in parts { items += part }
         return items.filter { seen.insert($0.key).inserted }
     }
 

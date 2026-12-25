@@ -401,7 +401,9 @@ import Testing
         let local = try await connect(session), search = local.search(ShelfFilter(), on: "shelf")
         await search.reload(query: "望远镜")
         try #require(search.items.count == 2)
+        await local.shelf.choose(ShelfFilter(source: "别人的来源"))
         await session.disconnect()
+        #expect(local.shelf.filter == ShelfFilter())
         #expect(await until { search.items.map(\.title) == ["手机上的望远镜"] })
     }
 
@@ -714,15 +716,14 @@ await service.set { $0.articles = ["given": .init(title: "别人的", body: "正
         try #require(first.map(\.reason) == ["最近分享给你", "最近分享给你", "最近分享给你"])
         await local.pick(others: true)
         #expect(local.picks != first && local.picks?.isEmpty == false)
-        let row = first[0].item, page = try #require(local.page(row.key))
+        let row = try #require(local.picks?.first).item, page = try #require(local.page(row.key))
         await page.open()
         page.place = 1
         await local.refreshResumed()
+        #expect(local.picks?.isEmpty == false && local.picks?.contains { $0.item.key == row.key } == false)
         #expect(local.resumed?.item.key == row.key && local.progress(of: row).map { abs($0 - 2 / 3) < 0.01 } == true)
-        await local.pick()
-        #expect(local.picks?.contains { $0.item.key == row.key } == false)
         await local.loadOpened()
-        #expect(local.opened.map(\.key) == [row.key] && local.opened.first?.item?.title == "分享 1")
+        #expect(local.opened.map(\.key) == [row.key] && local.opened.first?.item?.title == row.title)
         await session.disconnect()
         #expect(local.picks?.isEmpty == true && local.resumed == nil)
     }

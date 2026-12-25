@@ -100,6 +100,8 @@ import SparkCore
 
     /// Nothing of a service may stay on the screen when its connection ended.
     func removeAway() {
+        // Its name may be known there only.
+        if filter.source != base.source { filter = base }
         guard wanted.query.isEmpty else {
             // Also a row of this phone may show words from a note that belongs to the account there.
             round += 1

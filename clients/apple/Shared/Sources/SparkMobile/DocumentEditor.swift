@@ -398,8 +398,8 @@ extension Connection {
         rename(key, title, rev)
         await pages[key]?.open()
         await refreshLists()
-        // The lists of this phone show it too.
-        await joint?.refreshGuests(anew: true)
+        // The lists of this phone show it too. The person who saves does not wait for the whole list.
+        if let joint { Task { await joint.refreshGuests(anew: true) } }
     }
 }
 

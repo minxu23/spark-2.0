@@ -48,7 +48,7 @@ struct TodayStatus: View {
         let mine = { place.tab = .mine }
         if session.isExpired { return Line(text: "服务的授权已到期", tone: .warm, hint: "打开「我的」", run: mine) }
         if session.connection == nil, session.restoreProblem != nil, !session.restoring { return Line(text: "连不上服务", tone: .warm, hint: "打开「我的」", run: mine) }
-        if guests?.problem != nil { return Line(text: "连不上 \(name)" + since, tone: .warm) }
+        if guests?.problem != nil || guests?.service.unconfirmed == true { return Line(text: "连不上 \(name)" + since, tone: .warm) }
         if let halt = episodes?.halt { return Line(text: halt, tone: .warm, hint: "打开整理任务") { open(.jobs) } }
         if let problem = feeds?.problem { return Line(text: problem, tone: .warm, hint: "打开订阅") { open(.feeds) } }
         if let progress = feeds?.progress { return Line(text: "正在检查订阅，\(progress.done)/\(progress.total)", hint: "打开订阅") { open(.feeds) } }
