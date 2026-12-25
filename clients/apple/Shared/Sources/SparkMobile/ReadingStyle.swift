@@ -28,7 +28,7 @@ public struct ReadingStyle: Codable, Sendable, Equatable {
     }
 
     public static let systemFont = "system"
-    public static let sizes = 14.0...32.0
+    public static let sizes = 10.0...24.0
     public static let lines = 1.35...2.5
     public static let widths = 480.0...920.0
     public static let margins = 12.0...48.0

@@ -136,6 +136,7 @@ private struct ServiceReview: View {
             }
         }
         .pageList()
+        .centred()
         .overlay { if loading, sessions.value == nil, reports.items.isEmpty { ProgressView("正在读取…") } }
         .refreshable { await load() }
         .task { if !connection.reports.loaded, connection.sessions.value == nil { await load() } }

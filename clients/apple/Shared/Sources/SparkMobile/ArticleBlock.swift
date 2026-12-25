@@ -60,8 +60,39 @@ public struct ArticleBlock: Sendable, Equatable, Identifiable {
         private var indents = [Int]()
         private var start = 0
 
+        /// A picture with a link around it or in the middle of a line is drawn below its words. They stay as they are,
+        /// because marks count paragraphs and their letters. Words that are nothing but pictures give way to them.
         private mutating func add(_ kind: Kind, at paragraph: Int) {
-            blocks.append(.init(id: blocks.count, paragraph: paragraph, kind: kind))
+            let texts: [String] = switch kind {
+            case .paragraph(let text), .item(let text, _, _), .heading(_, let text), .footnote(_, let text): [text]
+            case .table(let header, let rows): header + rows.flatMap { $0 }
+            default: []
+            }
+            var pictures = [(alt: String, source: String)](), isOnlyPictures = !texts.isEmpty
+            for text in texts {
+                let (found, rest) = Self.pictures(in: text)
+                pictures += found
+                if !rest.allSatisfy(\.isWhitespace) { isOnlyPictures = false }
+            }
+            let isReplaced = isOnlyPictures && !pictures.isEmpty && { if case .paragraph = kind { true } else { false } }()
+            if !isReplaced { blocks.append(.init(id: blocks.count, paragraph: paragraph, kind: kind)) }
+            for picture in pictures { blocks.append(.init(id: blocks.count, paragraph: paragraph, kind: .image(alt: picture.alt, source: picture.source))) }
+        }
+
+        /// The pictures that a line names, and what is left without them. Code only speaks of them.
+        private static func pictures(in text: String) -> (found: [(alt: String, source: String)], rest: String) {
+            guard text.contains("![") else { return ([], text) }
+            let shown = text.replacing(/`[^`\n]*`/, with: "code")
+            var found = [(alt: String, source: String)]()
+            let rest = shown.replacing(/\[?(?:!\[\[[^\[\]\n]{1,400}\]\]|!\[[^\[\]\n]{0,2000}\]\((?:<[^<>\n]{1,4000}>|[^)\s]{1,4000})(?:\s{1,8}"[^"\n]{0,1000}")?\))(?:\]\((?:<[^<>\n]{0,8000}>|[^)\s]{0,8000})\))?/) { match in
+                var picture = match.output[...]
+                if picture.first == "[" { picture = picture.dropFirst() }
+                if let end = picture.range(of: "](", options: .backwards), picture[..<end.lowerBound].contains(")") { picture = picture[..<end.lowerBound] }
+                guard let one = image(String(picture)) else { return String(match.output) }
+                found.append(one)
+                return ""
+            }
+            return (found, String(rest))
         }
 
         private mutating func flush() {

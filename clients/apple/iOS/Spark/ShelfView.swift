@@ -21,6 +21,10 @@ struct ShelfView: View {
         let base = place.base ?? ShelfFilter(), list = connection.list(base)
         NavigationSplitView(columnVisibility: $columns) {
             overview
+                .navigationDestination(item: $place.visit) { key in
+                    if let page = connection.page(key) { ReaderView(page: page).id(key) }
+                }
+                .columnButton()
                 .paperBehindTabs()
                 .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
         } content: {
@@ -33,12 +37,15 @@ struct ShelfView: View {
                 }
             }
                 .id(base)
+                .columnButton()
                 .paperBehindTabs()
                 .listWidth(upTo: place.fold)
         } detail: {
             ReadingColumn(connection: connection, selection: place.shelf)
         }
         .navigationSplitViewStyle(.balanced)
+        // Beside the bar as well, whose search field would run across it. An article has a column of its own.
+        .besideColumn(!place.isFull) { ShelfColumn(connection: connection) }
         // A phone keeps the list ready behind the overview. It reads only what was opened.
         .reads(place.base == nil && width == .compact || base.list == .recent ? nil : list, of: connection)
         .task(id: base) { if base.list == .recent { await connection.loadOpened() } }

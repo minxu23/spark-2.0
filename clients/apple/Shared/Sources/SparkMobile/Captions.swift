@@ -49,7 +49,7 @@ struct Captions: Sendable {
             let track = Self.choose((list?["captionTracks"] as? [[String: Any]] ?? []).compactMap {
                 guard let address = $0["baseUrl"] as? String, let language = $0["languageCode"] as? String else { return nil }
                 return Track(address: address, language: language, isAutomatic: $0["kind"] as? String == "asr")
-            })
+            }, spoken: Self.spoken(answer))
             // A client that stands in may only not show them.
             if track == nil, place > 0 { continue }
             var parts = [Transcript.Part]()
@@ -84,13 +84,38 @@ struct Captions: Sendable {
         return reason.contains("not a bot") || reason.contains("sign in to confirm") || state == "LOGIN_REQUIRED" && (reason.contains("sign in") || reason.contains("bot"))
     }
 
+    /// The language of the voice that YouTube marks as the original one among several.
+    static func spoken(_ answer: [String: Any]) -> String? {
+        let formats = (answer["streamingData"] as? [String: Any])?["adaptiveFormats"] as? [[String: Any]] ?? []
+        let marked = formats.compactMap { format -> String? in
+            guard let track = format["audioTrack"] as? [String: Any], let id = track["id"] as? String,
+                  (track["displayName"] as? String)?.lowercased().contains("original") == true || id.hasSuffix(".4") else { return nil }
+            return String(id.prefix { $0 != "." })
+        }
+        return Set(marked.map(family)).count == 1 ? marked.first : nil
+    }
+
+    private static func family(_ code: String) -> String {
+        let parts = code.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init)
+        guard parts.first == "zh" else { return parts.first ?? "" }
+        return parts.dropFirst().contains { ["hant", "tw", "hk", "mo"].contains($0) } ? "zh-hant" : "zh-hans"
+    }
+
+    /// What was said comes first, as on the server and the Mac: the publisher's captions in the language of the voice,
+    /// then the automatic ones in it, and only then translations. Where that language is not certain,
     /// English or Chinese of the publisher, then the automatic ones, then whatever there is.
     /// A dubbed video has automatic captions for every voice, and the first may be any language.
-    static func choose(_ tracks: [Track]) -> Track? {
+    static func choose(_ tracks: [Track], spoken: String? = nil) -> Track? {
         func preferred(_ tracks: [Track]) -> Track? {
             ["en", "zh-Hans", "zh-CN", "zh", "zh-Hant", "zh-TW"].lazy.compactMap { name in tracks.first { $0.language == name || $0.language.hasPrefix(name + "-") } }.first
         }
         let own = tracks.filter { !$0.isAutomatic }, automatic = tracks.filter(\.isAutomatic)
+        // Without a mark, automatic captions that are all of one language tell of it.
+        let heard = Set(automatic.map { family($0.language) })
+        if let source = spoken.map(family) ?? (heard.count == 1 ? heard.first : nil) {
+            func original(_ tracks: [Track]) -> Track? { tracks.first { $0.language == spoken } ?? tracks.first { family($0.language) == source } }
+            if let track = original(own) ?? original(automatic) { return track }
+        }
         return preferred(own) ?? preferred(automatic) ?? automatic.first ?? own.first
     }
 }

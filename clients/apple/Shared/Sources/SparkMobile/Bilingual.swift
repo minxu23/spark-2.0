@@ -21,7 +21,8 @@ public struct Bilingual: Sendable, Equatable {
         for (index, block) in blocks.enumerated() {
             // A translation has none of its own.
             guard originals[block.id] == nil, let words = Self.text(block) else { continue }
-            let next = index + 1 < blocks.count ? blocks[index + 1] : nil
+            // A picture inside the paragraph is drawn between it and its translation.
+            let next = blocks[(index + 1)...].first { if case .image = $0.kind { false } else { true } }
             if let next, Self.isForeign(words), case .quote(let inner) = next.kind, let translation = Self.text(next), Self.isTranslation(translation, of: words) {
                 (pairs[block.id], originals[next.id]) = (next.id, block)
                 // Several items of a list may have their translations in one quote.
