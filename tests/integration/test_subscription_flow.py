@@ -322,7 +322,7 @@ class SubscriptionFlowCases:
         self.assertEqual(len(self.start(plan)["documents"]), 1)
         # The entry itself has been collected by now.
         self.assert_problem(409, "item_changed", self.plan, snapshot, selected=[keys[ARTICLE]])
-        self.member("subscription_remove", id=source["id"], revision=source["revision"])
+        self.member("subscription_unsubscribe", id=source["id"], revision=source["revision"])
         self.assert_problem(409, "inbox_changed", self.plan, snapshot, ignore=[keys[other]])
 
     def test_partial_article_failure_is_retried_with_fresh_plan(self):

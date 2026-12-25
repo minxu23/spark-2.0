@@ -3773,6 +3773,7 @@ function clipLinks(lines, model = "") {
       resetFilters();
       if (!found.length) return notify(!clipped ? "已加入待处理，请选择后收录。" : unable || "这些链接已收录过或正在处理，沿用已有条目。", Boolean(unable));
       clearDraft(); // Only these links belong to the plan that opens now.
+      organize = Boolean(model);
       for (const item of found) changeSelection(item.id, true);
       episodes = true;
       return;

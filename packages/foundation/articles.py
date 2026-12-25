@@ -7,7 +7,7 @@ import json
 import re
 import time
 
-from . import reading, storage
+from . import reading, reports, storage
 from .member_models import chosen, name
 from .workspace import Problem, emit, fingerprint, require, string, uid
 
@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS article_steps(doc TEXT REFERENCES docs(id), key TEXT,
 SHORTEST, LONGEST = 200, 400_000
 MOST_OPEN = 300
 LISTED = 100
+_WRITER = re.compile(r"^\*由 [^\n]*\*$", re.M)
 _MADE = re.compile(r"^\*由 [^\n]*\*[ \t]*$.*?^## 原文[ \t]*$", re.M | re.S)
 
 
@@ -40,9 +41,11 @@ def shared(c, doc, now):
                              (SELECT 1 FROM grants g WHERE g.doc=d.id AND g.expires>?))""", (doc, now)).fetchone())
 
 
-def _own(c, member, doc):
-    return c.execute("""SELECT * FROM docs WHERE id=? AND owner=? AND NOT EXISTS (SELECT 1 FROM trash WHERE doc=docs.id)""",
-                     (doc, member)).fetchone()
+def _own(c, member, doc, now):
+    """The article, if its owner may read it. A report closes when others withdraw what it quotes."""
+    row = c.execute("""SELECT * FROM docs WHERE id=? AND owner=? AND NOT EXISTS (SELECT 1 FROM trash WHERE doc=docs.id)""",
+                    (doc, member)).fetchone()
+    return row if row and not reports.closed(c, doc, member, False, now) else None
 
 
 def _open(c, member):
@@ -86,7 +89,7 @@ def call(space, c, op, member, data, now):
     if op == "articles":
         require(not data)
         rows = c.execute(_LISTED + " ORDER BY t.state IN ('queued','running') DESC,t.updated DESC,t.rowid DESC LIMIT ?", (member, LISTED))
-        return dict(items=[_item(space, row) for row in rows], open=_open(c, member))
+        return dict(items=[_item(space, row) for row in rows.fetchall() if not reports.closed(c, row["doc"], member, False, now)], open=_open(c, member))
     require(set(data) == ({"id", "model"} if op == "article_organize" else {"id"}))
     key = string(data, "id")
     if op == "article_cancel":
@@ -94,7 +97,7 @@ def call(space, c, op, member, data, now):
         require(c.execute("DELETE FROM article_tasks WHERE doc=? AND owner=? AND state!='done'", (key, member)).rowcount, 404, "unknown_article")
         emit(c, member, op, fingerprint(key), at=now)
         return dict(id=key)
-    doc = _own(c, member, key)
+    doc = _own(c, member, key, now)
     require(doc, 404, "not_found")
     task = c.execute("SELECT state FROM article_tasks WHERE doc=?", (key,)).fetchone()
     if not (task and task["state"] in ("queued", "running")):
@@ -133,7 +136,7 @@ def _claim(space):
         if not row:
             return None, None
         key, owner = row["doc"], row["owner"]
-        doc, choice = _own(c, owner, key), chosen(space, c, owner)
+        doc, choice = _own(c, owner, key, now), chosen(space, c, owner)
         if not doc or not space.member(c, owner):
             c.execute("DELETE FROM article_tasks WHERE doc=?", (key,))
             return row, None
@@ -150,23 +153,48 @@ def _claim(space):
             steps={step["key"]: step["value"] for step in c.execute("SELECT key,value FROM article_steps WHERE doc=?", (key,))})
 
 
-def _places(before, after):
-    """Where each paragraph of the original stands in the new text. A worker may add to an article, but never change a word."""
-    # Splitting leaves an empty line at the very start or end with its paragraph.
-    before, after = ([part.strip() for part in parts] for parts in (before, after))
-    places, at = [], 0
-    for part in before:
-        while at < len(after) and after[at] != part:
-            at += 1
-        require(at < len(after))
-        places.append(at)
-        at += 1
-    return places
+def _spans(body):
+    """Where the paragraphs lie that `reading.paragraphs` counts, without the line breaks around them."""
+    at, spans = 0, []
+    for gap in [*re.finditer(r"\n[ \t]*\n+", body), None]:
+        part = body[at:gap.start() if gap else len(body)]
+        if reading.has_text(part):
+            start = at + len(part) - len(part.lstrip("\n"))
+            spans.append((start, at + len(part.rstrip("\n"))))
+        at = gap.end() if gap else at
+    return spans
 
 
-def _move_marks(c, member, key, before, after):
+def compose(body, result):
+    """The new text, and the new place of every paragraph. A worker only names what is added, so it cannot change a word."""
+    spans = _spans(body)
+    above, top, below = string(result, "above", 60000), result.get("top"), result.get("below")
+    require(type(top) is int and 0 <= top < len(spans) and type(below) is list and "## 原文" not in above and _WRITER.search(above))
+    quotes = {}
+    for index, quote in below:
+        require(type(index) is int and top <= index < len(spans) and index not in quotes)
+        require(isinstance(quote, str) and all(line.startswith("> ") and line[2:].strip() for line in quote.split("\n")))
+        quotes[index] = quote
+    first = spans[top][0]
+    titled = body[first:spans[top][1]].strip() == "## 原文"
+    text = [body[:first], above, "\n\n"] + ([] if titled else ["## 原文\n\n"])
+    places, at, number = list(range(top)), first, top + len(reading.paragraphs(above)) + (not titled)
+    for index in range(top, len(spans)):
+        end = spans[index][1]
+        text.append(body[at:end])
+        places.append(number)
+        number, at = number + 1, end
+        if index in quotes:
+            text.append("\n\n" + quotes[index])
+            number += 1
+    new = "".join([*text, body[at:]])
+    old, after = reading.paragraphs(body), reading.paragraphs(new)
+    require(len(after) == number and all(after[place].strip() == part.strip() for place, part in zip(places, old, strict=True)))
+    return new, places
+
+
+def _move_marks(c, member, key, before, after, places):
     """Marks and the reading place follow their paragraph. Called before the new text is stored."""
-    places = _places(reading.paragraphs(before), reading.paragraphs(after))
     old, new = reading.content_key(before, ""), reading.content_key(after, "")
     for row in c.execute("SELECT version,state FROM reading_state WHERE member=? AND kind='doc' AND resource=? AND content=?",
                          (member, key, old)).fetchall():
@@ -180,13 +208,13 @@ def _move_marks(c, member, key, before, after):
 def _store(space, c, row, task, result, now):
     """Put the finished text in the place of the original, if that is still what it was made from."""
     key, owner = row["doc"], row["owner"]
-    doc = _own(c, owner, key)
+    doc = _own(c, owner, key, now)
     require(doc and reading.normalized(doc["body"]) == task["body"], 409, "article_changed")
     require(not shared(c, key, now), 409, "article_shared")
     require(not storage.full(c, owner), 413, "storage_limit")
     before = storage.measure(c, owner, "put")
-    body = string(result, "body", 7_900_000)
-    _move_marks(c, owner, key, task["body"], body)
+    body, places = compose(task["body"], result)
+    _move_marks(c, owner, key, task["body"], body, places)
     user = space.member(c, owner)
     space.write(c, owner, doc, dict(id=key, title=doc["title"], body=body, base=doc["rev"]), now)
     if space.mode == "cloud":
@@ -245,14 +273,18 @@ def step(space, execute, claimed=None):
         with space.transaction() as c:
             if not current(c):
                 return
+            if not space.member(c, owner):
+                c.execute("DELETE FROM article_tasks WHERE doc=?", (key,))
+                return
             reason = error
             if not reason:
                 c.execute("SAVEPOINT article")
                 try:
                     _store(space, c, row, task, result, now)
-                except Problem as problem:
+                except (Problem, ValueError, TypeError, KeyError) as problem:
                     c.execute("ROLLBACK TO article")
-                    reason = problem.reason if problem.reason in ("article_changed", "article_shared", "storage_limit") else "stage_failed"
+                    reason = getattr(problem, "reason", "")
+                    reason = reason if reason in ("article_changed", "article_shared", "storage_limit") else "stage_failed"
                 c.execute("RELEASE article")
             if reason:
                 _fail(c, row, reason, now)

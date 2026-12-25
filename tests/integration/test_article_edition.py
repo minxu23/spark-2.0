@@ -44,22 +44,25 @@ def model(prompt, limit=0):
 
 
 def written(task, note=None):
-    return dict(body=writer.write(task["body"], model, "m", "some/model"))
+    return writer.write(task["body"], model, "m", "some/model")
+
+
+def whole(body, ask=model, **more):
+    return articles.compose(body, writer.write(body, ask, "m", "some/model", **more))[0]
 
 
 class Writer(unittest.TestCase):
     def test_original_stays_and_translations_stand_below(self):
-        result = writer.write(BODY, model, "m", "some/model")
+        result = whole(BODY)
         self.assertTrue(result.startswith("链接: https://x.example/a\n\n**一句结论**\n\n- 要点一\n- 要点二\n\n*由 some/model 根据原文整理，可能有误。*\n\n## 原文\n\n# A heading"))
         self.assertIn("# A heading in English\n\n> 译文：A heading in English\n\nDwarkesh Patel\n\nFirst", result)
         self.assertIn("2. the third item text\n\n> - 译文：one item of a list\n>   - 译文：a nested item of it\n> 2. 译文：the third item text\n\n> Somebody said this\n\n> 译文：Somebody", result)
         self.assertIn("```py\ncode = 1\n\nprint(code)\n```\n\n0:00\n\n", result)
-        articles._places(reading.paragraphs(BODY), reading.paragraphs(result))
         self.assertEqual(articles.unfit(result), "already_organized")
 
     def test_chinese_article_gets_a_summary_only(self):
         text = "这是一篇中文文章，讲 Spark 的用法。" * 20
-        self.assertEqual(writer.write(text, model, "m", "w").split("## 原文\n\n")[1], text)
+        self.assertEqual(whole(text).split("## 原文\n\n")[1], text)
 
     def test_long_article_is_condensed_first(self):
         asked = []
@@ -84,8 +87,36 @@ class Writer(unittest.TestCase):
             self.assertEqual(caught.exception.reason, "model_answer")
         # One paragraph that the model never manages costs only its own translation.
         text = "\n\n".join([LONG + str(number) for number in range(8)])
-        result = writer.write(text, ask(lambda part: part if part.endswith("3") else "译文：" + part), "m", "w")
+        result = whole(text, ask(lambda part: "no" * 40 if part.endswith("3") else "译文：" + part))
         self.assertEqual(result.count("\n> 译文"), 7)
+
+    def test_blank_lines_and_code_stay_as_they_are(self):
+        body = "\n\n" + LONG + "\n\n\n```\na\n\n\nb\n```\n  \n" + LONG + "\n"
+        result = whole(body)
+        self.assertEqual(result.split("## 原文\n\n")[1].replace("\n\n> 译文：" + LONG.strip(), ""), body.strip("\n").replace(LONG, LONG) + "\n")
+
+    def test_one_long_paragraph_goes_out_in_pieces(self):
+        asked = []
+
+        def ask(prompt, limit):
+            asked.append(len(prompt))
+            return '{"brief":"归纳"}' if "600 字" in prompt else model(prompt)
+        result = whole((LONG.strip() + "\n") * 900, ask)
+        self.assertLess(max(asked), 26000)
+        self.assertEqual(result.count("\n> 译文"), 1)
+
+    def test_names_addresses_and_other_scripts(self):
+        reference = "Dwarkesh Patel, Sergey Levine and others. Journal of Robotics and Machine Learning 12"
+        text = "\n\n".join([LONG + "(see https://x.example/a)"] * 3 + ["- " + reference] * 5)
+
+        def ask(prompt, limit):
+            if '"tldr"' in prompt:
+                return model(prompt)
+            return json.dumps({key: part if part == reference else "译文（见 https://x.example/a）、完" for key, part in
+                               json.loads(prompt.split(JSON_ONLY, 1)[1]).items()}, ensure_ascii=False)
+        self.assertEqual(whole(text, ask).count("\n> 译文"), 3)
+        for foreign in ("Это длинное предложение о продукте.", "これは製品についての長い文章です。", "이것은 제품에 관한 긴 문장입니다."):
+            self.assertIn("\n> 译文：", whole(foreign * 9))
 
     def test_saved_steps_are_not_paid_again(self):
         saved, asked = {}, []
@@ -179,7 +210,7 @@ class Articles(Server):
     def test_worker_cannot_change_the_original(self):
         self.put()
         self.organize()
-        self.step(lambda task, note: dict(body=written(task)["body"].replace("First", "Last")))
+        self.step(lambda task, note: dict(written(task), below=[[4, "> 译\n\nLast words"]]))
         self.assertEqual((self.items(), self.body()), ([("a", "failed", "stage_failed")], BODY))
 
     def test_cancel_interruption_and_failure(self):
@@ -201,6 +232,22 @@ class Articles(Server):
             c.execute("UPDATE article_tasks SET state='running',run='x'")
         self.space.recover()
         self.assertEqual(self.items(), [("a", "queued", "")])
+
+    def test_removed_member_and_closed_report(self):
+        self.put()
+        self.organize()
+
+        def removed(task, note):
+            with self.space.transaction() as c:
+                c.execute("UPDATE members SET active=0 WHERE id=(SELECT owner FROM docs WHERE id='a')")
+            return written(task)
+        self.step(removed)
+        with self.space.transaction() as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM article_tasks").fetchone()[0], 0)
+            self.assertEqual(c.execute("SELECT body FROM docs WHERE id='a'").fetchone()[0], BODY)
+            c.execute("UPDATE members SET active=1")
+            c.execute("INSERT INTO report_access VALUES('a','gone')")
+        self.refused("not_found", self.alice, "article_organize", id="a", model="some/model")
 
     def test_episodes_and_articles_take_turns(self):
         for key in "ab":

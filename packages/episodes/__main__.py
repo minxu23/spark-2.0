@@ -134,10 +134,10 @@ def article(task):
     choice = task.get("model")
     if not choice:
         raise Failure("model_unavailable")
-    return dict(body=articles.write(
+    return articles.write(
         task["body"], lambda prompt, limit: models.complete(choice, prompt, limit),
         "\n".join((choice["provider"], choice.get("base", ""), choice["model"])), writer=choice["model"],
-        saved=task.get("steps"), keep=lambda key, value: say(step=key, value=value), progress=progress, title=task.get("title", "")))
+        saved=task.get("steps"), keep=lambda key, value: say(step=key, value=value), progress=progress, title=task.get("title", ""))
 
 
 def test(task):
