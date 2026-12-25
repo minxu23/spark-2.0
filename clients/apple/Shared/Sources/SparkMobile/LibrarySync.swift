@@ -193,6 +193,9 @@ import SparkCore
             }
         }
         outgoing = (try? JSONDecoder().decode([String: Outgoing].self, from: Data(contentsOf: way))) ?? [:]
+        if let kept = try? JSONDecoder().decode(Download.self, from: Data(contentsOf: queue)) {
+            if kept.place == present.place { download = kept } else { try? FileManager.default.removeItem(at: queue) }
+        }
         (loaded, isOn, isAnswered, last) = (true, contents.on == true, contents.on != nil, contents.last)
         return true
     }
@@ -258,6 +261,8 @@ import SparkCore
     /// Back in front, or newly connected.
     public func resume() async {
         load()
+        (triesDone, downloadProblem) = (0, nil)
+        pump()
         guard isOn, last.map({ Date().timeIntervalSince($0) > pauses.whole }) ?? true else { return soon() }
         await run(whole: true)
     }
@@ -281,6 +286,8 @@ import SparkCore
     func stop() {
         stopped = true
         stopWaiting()
+        nextTry?.cancel()
+        try? keepDownload()
         if unsaved > 0 { try? save(always: true) }
     }
 
@@ -347,7 +354,7 @@ import SparkCore
     }
 
     private func check() throws {
-        guard isOn, !stopped, let connection, !connection.ended, !connection.unconfirmed else { throw CancellationError() }
+        guard isOn || isTaking, !stopped, let connection, !connection.ended, !connection.unconfirmed else { throw CancellationError() }
     }
 
     private func stopWaiting() {
@@ -362,12 +369,15 @@ import SparkCore
         guard isPossible, isOn, !stopped, connection?.unconfirmed == false else { return }
         // Remembered until the list was read, whatever ends this round.
         if whole { owesWhole = true }
-        guard !isWorking else {
+        guard !isWorking, !isTaking else {
             (again, wantsWhole) = (true, wantsWhole || whole)
             return
         }
         isWorking = true
-        defer { (isWorking, progress) = (false, nil) }
+        defer {
+            (isWorking, progress) = (false, nil)
+            pump()
+        }
         var whole = whole || last == nil
         (full, isSlow, isFlawed, tired, questions) = (isRetry && full?.isFullDisk == true ? full : nil, false, false, [], 0)
         var isFetched = false
@@ -560,6 +570,9 @@ import SparkCore
         misses = 0
         var changed = false
         for (place, remote) in wanted.enumerated() {
+            // A round may take long, and what the person asked for comes first.
+            await serve()
+            try check()
             progress = wanted.count > 5 ? (place, wanted.count) : nil
             do {
                 changed = try await take(remote) || changed
@@ -783,6 +796,227 @@ import SparkCore
         let key = ShelfItem.Key(kind: .doc, id: id)
         local.rename(key, title, rev)
         await local.pages[key]?.open()
+    }
+
+    // MARK: What the person chose to download
+
+    /// Articles and episodes on their way to this phone. It lies in a file, so that it goes on after Spark was ended.
+    public struct Download: Codable, Sendable, Equatable {
+        fileprivate let place: String
+        /// Still to come, as the list of the service had them.
+        fileprivate(set) var left = [ShelfItem]()
+        /// How many it was in all.
+        public fileprivate(set) var all = 0
+        /// The names on the service and on this phone of those that came.
+        fileprivate var came = Set<String>()
+        /// Those that the service does not give, or that are damaged.
+        public fileprivate(set) var failed = [String]()
+
+        public var done: Int { all - left.count - failed.count }
+        public var isOver: Bool { left.isEmpty }
+        fileprivate func has(_ item: ShelfItem) -> Bool { came.contains(item.there.key.name) || failed.contains(item.there.key.name) }
+    }
+
+    public private(set) var download: Download?
+    /// Why it stands still.
+    public private(set) var downloadProblem: String?
+    @ObservationIgnored private var isTaking = false
+    @ObservationIgnored private var nextTry: Task<Void, Never>?
+    @ObservationIgnored private var triesDone = 0
+    /// How often each of them did not get through.
+    @ObservationIgnored private var tries = [String: Int]()
+    private var queue: URL { file.appendingPathExtension("downloads") }
+
+    /// Episodes of the service that lie here as articles. They have no counterpart that could be written there, so they never go back.
+    nonisolated static let episodes = "episode"
+    nonisolated static func name(ofEpisode id: String) -> String { "episode-" + id }
+
+    /// Whether the person can bring this to the phone. Reports and what others share stay on the service.
+    public nonisolated static func canTake(_ item: ShelfItem) -> Bool { item.away == .own }
+
+    /// Without any audio. What is here already, or on its way, is left out.
+    public func take(_ items: [ShelfItem]) {
+        guard isPossible, load() else { return downloadProblem = "同步记录暂时读不出来。解锁手机后再试。" }
+        var new = download.flatMap { $0.isOver ? nil : $0 } ?? Download(place: present.place)
+        var seen = Set(new.left.map(\.key))
+        let items = items.filter(Self.canTake).map(\.there).filter { seen.insert($0.key).inserted }
+        guard !items.isEmpty else { return }
+        let names = Set(items.map(\.key.name)), failed = new.failed.count
+        new.failed.removeAll(where: names.contains)
+        new.all -= failed - new.failed.count
+        new.left += items
+        new.all += items.count
+        (download, downloadProblem, tries, triesDone) = (new, nil, [:], 0)
+        do { try keepDownload() } catch { return stand(still: MobileSession.message(error)) }
+        pump()
+    }
+
+    /// What came stays.
+    public func cancelDownload() {
+        nextTry?.cancel()
+        (download, downloadProblem) = (nil, nil)
+        try? keepDownload()
+    }
+
+    /// Puts away what it says after its end.
+    public func closeDownload() { if download?.isOver == true { cancelDownload() } }
+
+    public func retryDownload() {
+        (triesDone, downloadProblem) = (0, nil)
+        pump()
+    }
+
+    /// How far these rows are. Nil when none of them is on its way.
+    public func progress(of items: [ShelfItem]) -> (done: Int, all: Int)? {
+        guard let download, !download.isOver else { return nil }
+        let waiting = Set(download.left.map(\.key)), left = items.count { waiting.contains($0.there.key) }
+        guard left > 0 else { return nil }
+        let done = items.count { !waiting.contains($0.there.key) && download.has($0) }
+        return (done, done + left)
+    }
+
+    private func keepDownload() throws {
+        guard let download, !download.isOver else {
+            try? FileManager.default.removeItem(at: queue)
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(at: queue.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(download).write(to: queue, options: LocalLibrary.options)
+        } catch { throw LocalLibrary.Problem.disk }
+    }
+
+    private var canServe: Bool { download?.isOver == false && downloadProblem == nil && !stopped && isPossible && connection?.ended == false && connection?.unconfirmed == false }
+
+    /// Goes on with the download, unless a round is running, which does that itself.
+    private func pump() {
+        guard canServe, !isWorking, !isTaking else { return }
+        isTaking = true
+        Task {
+            await serve(untilAsked: true)
+            isTaking = false
+            // Somebody wanted to compare both sides meanwhile. That goes on with the download as well.
+            let whole = wantsWhole
+            if isOn, again { await run(whole: whole) } else { again = false; pump() }
+        }
+    }
+
+    private func serve(untilAsked: Bool = false) async {
+        guard canServe else { return }
+        var fresh = 0
+        while canServe, let next = download?.left.first {
+            do {
+                let id = next.kind == .job ? try await takeEpisode(next) : try await takeArticle(next)
+                try check()
+                settle(next, as: id)
+                if id != nil { fresh += 1 }
+                triesDone = 0
+            } catch is CancellationError {
+                // The service left, or comparing was switched off during a round. Then it goes on by itself after that round.
+                break
+            } catch { await miss(next, error) }
+            // What was not written is found again by comparing, so not every one needs a writing.
+            if fresh >= 20 {
+                do { try keepDownload(); try save(always: true) } catch { stand(still: MobileSession.message(error)) }
+                await connection?.session?.local?.refreshLists()
+                fresh = 0
+            }
+            if untilAsked, isOn, again { break }
+        }
+        if !stopped { do { try keepDownload(); try save(always: true) } catch { stand(still: MobileSession.message(error)) } }
+        await connection?.session?.local?.refreshLists()
+    }
+
+    /// Nil stands for one that does not come.
+    private func settle(_ item: ShelfItem, as id: String?) {
+        // The person may have ended it meanwhile.
+        guard let place = download?.left.firstIndex(where: { $0.key == item.key }) else { return }
+        download?.left.remove(at: place)
+        guard let id else { return download!.failed.append(item.key.name) }
+        download?.came.formUnion([item.key.name, ShelfItem.Key(kind: .doc, id: id).name])
+    }
+
+    private func stand(still words: String) { if download?.isOver == false { downloadProblem = words } }
+
+    private func miss(_ item: ShelfItem, _ error: Error) async {
+        guard let connection, !connection.ended, !stopped else { return }
+        func wait(_ words: String) {
+            stand(still: words)
+            nextTry?.cancel()
+            nextTry = Task { [weak self, pauses, triesDone] in
+                guard (try? await Task.sleep(for: .seconds(pauses.retry * Double(min(60, 1 << min(triesDone, 6)))))) != nil, let self, downloadProblem != nil else { return }
+                downloadProblem = nil
+                pump()
+            }
+            triesDone += 1
+        }
+        if Self.isAboutOne(error) { return settle(item, as: nil) }
+        guard let problem = error as? ReadingProblem else { return stand(still: MobileSession.message(error)) }
+        switch problem {
+        case .unreachable: return wait("连不上服务，连上后接着下载。")
+        case .refused(400..<429, _), .refused(500..., _), .lost:
+            // It concerns this one alone only while the service answers otherwise.
+            do { _ = try await connection.client.status() } catch {
+                await connection.session?.check(error, from: connection)
+                return wait("连不上服务，连上后接着下载。")
+            }
+            tries[item.key.name, default: 0] += 1
+            if case .refused(400..<429, _) = problem { return settle(item, as: nil) }
+            if tries[item.key.name]! >= 3 { return settle(item, as: nil) }
+            // The others go first.
+            if let place = download?.left.firstIndex(where: { $0.key == item.key }), let item = download?.left.remove(at: place) { download?.left.append(item) }
+            if tries[item.key.name]! > 1 { wait("服务暂时没有答复，过一会儿接着下载。") }
+        case .refused(429, _): wait("服务正忙，过一会儿接着下载。")
+        default:
+            wait(MobileSession.message(error))
+            await connection.session?.check(error, from: connection)
+        }
+    }
+
+    /// The name on this phone of an article that both sides have.
+    private func here(_ remote: String) async throws -> String? {
+        guard let id = contents.pairs.first(where: { $0.value.remote == remote })?.key, try await library.entry(id)?.archived == false else { return nil }
+        return id
+    }
+
+    /// By the same rules as every other article that both sides have. Nil when the service does not give it.
+    private func takeArticle(_ row: ShelfItem) async throws -> String? {
+        if let id = try await here(row.id) { return id }
+        // One that was changed here at the same moment is compared again.
+        for _ in 0..<2 {
+            rows[row.id] = row
+            _ = try await take(row.id)
+            if let id = try await here(row.id) { return id }
+            if contents.reports.contains(row.id) { return nil }
+        }
+        return nil
+    }
+
+    private func takeEpisode(_ row: ShelfItem) async throws -> String? {
+        let id = Self.name(ofEpisode: row.id)
+        guard let connection, LocalLibrary.isName(id), try await !library.isBroken(id) else { return nil }
+        let episode = try await connection.client.reader(kind: .job, id: row.id)
+        try check()
+        let link = episode.video.map { "https://www.youtube.com/watch?v=" + $0 } ?? episode.page.flatMap { page in ["https://", "http://"].contains(where: page.hasPrefix) ? page : nil }
+        let (body, digest) = await Self.written(episode, link)
+        guard episode.owner == nil || episode.owner == connection.info.member, !body.isEmpty else { return nil }
+        let old = try await library.entry(id), own = try await library.whole(id)
+        if let old, !old.archived, own?.digest == digest { return id }
+        let new = LocalLibrary.Brought(title: episode.title, body: body, category: row.category.flatMap { $0.isEmpty ? nil : $0 } ?? "播客", source: row.source ?? "",
+                                       updated: episode.updated, link: link, files: [], origin: Self.episodes)
+        try check()
+        // Only the first text is surely the one of the service. What was written here since stays beside the new one.
+        guard let rev = try await library.bring(new, as: id, over: old?.rev, copy: old.flatMap { $0.rev > 1 && !$0.archived ? Self.copied($0.title) : nil }, if: old?.archived) else { return nil }
+        await show(id, episode.title, rev)
+        return id
+    }
+
+    /// An episode as the phone writes its own.
+    private nonisolated static func written(_ episode: ReaderDocument, _ link: String?) async -> (body: String, digest: String) {
+        let parts = [("小结", episode.summary), ("整理稿", episode.body)].map { ($0, $1.trimmingCharacters(in: .whitespacesAndNewlines)) }.filter { !$0.1.isEmpty }
+        guard !parts.isEmpty else { return ("", "") }
+        let body = ((link.map { ["原网页：" + $0] } ?? []) + parts.map { "## \($0.0)\n\n" + EpisodePrompt.contained($0.1) }).joined(separator: "\n\n")
+        return (body, LocalLibrary.digest(episode.title, body))
     }
 
     // MARK: To the service

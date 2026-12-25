@@ -35,6 +35,8 @@ struct ShelfView: View {
             Group {
                 if base.list == .recent {
                     OpenedListing(connection: connection, marks: width != .compact, selection: $place.shelf)
+                } else if base.list == .cloud, place.search.isEmpty, !place.searching {
+                    CloudListing(connection: connection, marks: width != .compact, selection: $place.shelf)
                 } else {
                     ShelfListing(connection: connection, list: list, title: base.title, marks: width != .compact,
                                  selection: $place.shelf)
@@ -169,7 +171,10 @@ struct ShelfView: View {
         // Where only a service is shown, 「复盘」 has no notes, so they stay here.
         if !connection.isLocal, connection.hasLists { all.append(part(.notes, Image(.notes), lists?.notes)) }
         let fixed = all.count
-        // 「云端」 stands here, before what was shared, once the service says how much is new there.
+        if let words = connection.cloudWords {
+            let filter = ShelfFilter(list: .cloud)
+            all.append(Tile(title: filter.title, icon: Image(.cloud), count: words, isOpen: place.base == filter && width != .compact) { place.base = filter })
+        }
         if connection.guests != nil || !connection.isLocal, connection.hasLists { all.append(part(.shared, Image(systemName: "person.2"), lists?.shared ?? 0)) }
         let columns = textSize.isAccessibilitySize ? 1 : 2, isOffline = connection.guests?.problem != nil
         return VStack(spacing: 10) {
@@ -227,6 +232,7 @@ extension ShelfFilter {
         case .unread: "未读"
         case .recent: "最近打开"
         case .shared: "与我分享"
+        case .cloud: "云端"
         case .all: !source.isEmpty ? source : category.isEmpty ? "全部资料" : category == Self.uncategorized ? "未分类" : category
         }
     }
@@ -378,7 +384,7 @@ extension Connection {
 
     /// The parts of the shelf that stand beside this one. Nil when it stands alone.
     func siblings(of filter: ShelfFilter) -> [ShelfFilter]? {
-        let lists = [ShelfFilter.Collected.starred, .later] + (guests != nil || facets.value?.lists?.shared ?? 0 > 0 || filter.list == .shared ? [.shared] : [])
+        let lists = [ShelfFilter.Collected.starred, .later] + (cloudWords == nil ? [] : [.cloud]) + (guests != nil || facets.value?.lists?.shared ?? 0 > 0 || filter.list == .shared ? [.shared] : [])
         let all = lists.contains(filter.list) ? lists.map { ShelfFilter(list: $0) } : shelves
         return all.count > 1 && all.contains(filter) ? all : nil
     }
