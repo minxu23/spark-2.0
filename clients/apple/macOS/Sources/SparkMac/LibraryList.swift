@@ -127,12 +127,15 @@ struct LibrarySearch<Content: View>: View {
         let text: String
         let change: UUID?
         let attempt: Int
+        /// A category is also searched by its shows and speakers, so another one is another search.
+        let scope: [String]
     }
 
     var body: some View {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = workspace.local.map {
-            Key(generation: $0.generation, text: text, change: workspace.jobs?.organization.history.first?.id, attempt: attempt)
+            Key(generation: $0.generation, text: text, change: workspace.jobs?.organization.history.first?.id, attempt: attempt,
+                scope: [workspace.libraryScope, workspace.place, workspace.ownership])
         }
         content(phase(text, key))
             .task(id: key) {

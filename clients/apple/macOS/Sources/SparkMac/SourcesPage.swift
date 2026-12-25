@@ -11,9 +11,16 @@ extension LibraryJobs {
         subscriptions[i] = next
     }
 
-    /// Switching a source on again checks it once a day.
+    /// A source that was paused goes on as often as before, or once a day. Captions count from now on.
     func setAutomatic(_ feed: Subscription, _ isOn: Bool) {
-        schedule(feed, minutes: isOn ? 1440 : 0, captions: false)
+        guard canEditSources, service.permits(service.location), let i = subscriptions.firstIndex(where: { $0.id == feed.id }) else { return }
+        var next = subscriptions[i]
+        next.automatic = isOn
+        if isOn {
+            if (next.interval ?? 0) <= 0 { next.interval = 1440 }
+            if next.captionsSince != nil { next.captionsSince = Date() }
+        }
+        subscriptions[i] = next
     }
 }
 

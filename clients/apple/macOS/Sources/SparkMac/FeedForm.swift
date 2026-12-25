@@ -50,7 +50,7 @@ struct FeedCheck: Equatable, Sendable {
         let text = String(decoding: data.prefix(60_000), as: UTF8.self)
         let head = text.firstMatch(of: /<(?:item|entry)[\s>]/).map { String(text[..<$0.range.lowerBound]) } ?? text
         return FeedCheck(url: url, format: format, title: title(head), latest: entries.first?.title ?? "", published: entries.first?.published ?? "",
-                         count: entries.count, hasAudio: entries.contains { !$0.enclosure.isEmpty })
+                         count: entries.count, hasAudio: entries.contains { !$0.enclosure.isEmpty && !$0.enclosureType.hasPrefix("image/") })
     }
 
     /// The feed that a page names in its head.

@@ -61,6 +61,8 @@ extension Workspace {
         guard let jobs else { return show(.ask) }
         if !jobs.review.pending {
             jobs.review.ask.open(.chosen)
+            jobs.review.ask.continues = false
+            jobs.activeTurn = nil
             jobs.answer = ""
         }
         show(.ask)

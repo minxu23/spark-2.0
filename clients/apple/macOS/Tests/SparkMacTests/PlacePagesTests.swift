@@ -32,7 +32,7 @@ struct PlacePagesTests {
         #expect(workspace.route.project == SourcesPage.route)
     }
 
-    @Test func pausingASourceKeepsItAndDropsThePermissionForCaptions() throws {
+    @Test func pausingASourceKeepsItsSettings() throws {
         let folder = try WorkflowTests().root()
         let workspace = Workspace(local: LocalLibrary(location: try LibraryLocation(folder), articles: [], skipped: 0), defaults: nil)
         let jobs = try #require(workspace.jobs)
@@ -40,9 +40,12 @@ struct PlacePagesTests {
         (feed.automatic, feed.interval, feed.captionsSince) = (true, 360, Date())
         jobs.subscriptions = [feed]
         jobs.setAutomatic(feed, false)
-        #expect(jobs.subscriptions.map(\.automatic) == [false] && jobs.subscriptions[0].captionsSince == nil)
+        #expect(jobs.subscriptions.map(\.automatic) == [false] && jobs.subscriptions[0].minutes == 0)
+        let paused = Date()
         jobs.setAutomatic(jobs.subscriptions[0], true)
-        #expect(jobs.subscriptions[0].minutes == 1440)
+        #expect(jobs.subscriptions[0].minutes == 360)
+        // Captions count from the moment it is switched on again.
+        #expect(try #require(jobs.subscriptions[0].captionsSince) >= paused)
         #expect(workspace.subscription(of: "来源甲")?.id == feed.id)
         // Two of the same name can't be told apart.
         jobs.subscriptions.append(Subscription(title: "来源甲", kind: "信息", url: try #require(URL(string: "https://example.com/feed"))))

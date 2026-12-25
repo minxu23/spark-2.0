@@ -141,25 +141,27 @@ extension Workspace {
         return count == 0 ? "请至少保留一篇资料。" : nil
     }
 
-    private func source(_ article: Article, withText: Bool) -> ReviewWriting.Source {
+    /// `share` shortens every article alike, so that all of them fit the model.
+    private func source(_ article: Article, withText: Bool, share: Double = 1) -> ReviewWriting.Source {
+        func room(_ most: Int) -> Int { max(80, Int(Double(most) * share)) }
         var source = ReviewWriting.Source(id: article.id, title: article.title, source: article.source)
         source.day = article.modified ?? article.meta.collected
         source.collected = article.meta.collected
-        source.summary = String(article.summary.prefix(800))
+        source.summary = String(article.summary.prefix(room(800)))
         let text = article.sections.filter { Article.localHeading($0) == nil }
         func start(_ most: Int) -> String {
             var body = ""
             for paragraph in text where body.count < most { body += (body.isEmpty ? "" : "\n") + paragraph.prefix(most - body.count) }
             return body
         }
-        source.body = withText ? "" : start(1500)
-        source.text = withText ? start(6000) : ""
+        source.body = withText ? "" : start(room(1500))
+        source.text = withText ? start(room(6000)) : ""
         let notes = extracts(article)
         let thoughts = notes.filter { $0.label == "读后感" }.map(\.text), marks = notes.filter { $0.label != "读后感" }
         source.notes = [thoughts.isEmpty ? "" : "我的读后感：" + thoughts.joined(separator: "\n"),
                         marks.isEmpty ? "" : "我的划线和批注：\n" + marks.map { "- " + $0.text + ($0.comment.isEmpty ? "" : "（批注：\($0.comment)）") }.joined(separator: "\n"),
                         article.remark.isEmpty ? "" : "备注：" + article.remark]
-            .filter { !$0.isEmpty }.joined(separator: "\n").prefix(1200).description
+            .filter { !$0.isEmpty }.joined(separator: "\n").prefix(room(1200)).description
         source.isRead = (progress[article.id] ?? 0) >= 90
         source.tags = article.tags
         return source
@@ -205,16 +207,33 @@ extension Workspace {
         let old = draft.kind != .claims ? [] : chosen.filter { article in (article.modified ?? article.meta.collected ?? .distantPast) < Date.now.addingTimeInterval(-Double(draft.months) * 30 * 86_400) }
         let new = draft.kind != .claims ? [] : chosen.filter { article in !old.contains { $0.id == article.id } }
         let order = draft.kind == .claims ? old + new : chosen, orderIDs = order.map(\.id)
-        let sources = order.map { source($0, withText: draft.kind == .picked) }
-        let first: String
-        switch draft.kind {
-        case .reading: first = ReviewWriting.reading(sources, days: draft.days, now: .now)
-        case .clips:
-            let used = Set(ids)
-            first = ReviewWriting.clips(sources, days: draft.days, now: .now, earlier: articles.filter { $0.kind == "剪藏" && !used.contains($0.id) }.map(\.tags))
-        case .topic: first = ReviewWriting.topic(draft.topic, sources)
-        case .claims: first = ReviewWriting.claims(Array(sources.prefix(old.count)))
-        case .picked: first = (draft.turn?.dialogue.question.map { "我想弄清楚的问题：\($0)\n\n" } ?? "") + ReviewWriting.picked(sources)
+        let used = Set(ids), now = Date.now
+        func sources(_ share: Double) -> [ReviewWriting.Source] { order.map { source($0, withText: draft.kind == .picked, share: share) } }
+        func question(_ sources: [ReviewWriting.Source]) -> String {
+            switch draft.kind {
+            case .reading: return ReviewWriting.reading(sources, days: draft.days, now: now)
+            case .clips:
+                return ReviewWriting.clips(sources, days: draft.days, now: now, earlier: articles.filter { $0.kind == "剪藏" && !used.contains($0.id) }.map(\.tags))
+            case .topic: return ReviewWriting.topic(draft.topic, sources)
+            case .claims: return ReviewWriting.claims(Array(sources.prefix(old.count)))
+            case .picked: return (draft.turn?.dialogue.question.map { "我想弄清楚的问题：\($0)\n\n" } ?? "") + ReviewWriting.picked(sources)
+            }
+        }
+        /// The longer of the questions. Earlier claims are asked about twice, the second time with the newer articles.
+        func length(_ sources: [ReviewWriting.Source], _ first: String) -> Int {
+            draft.kind == .claims ? max(first.count, ReviewWriting.claims(Array(sources.dropFirst(old.count))).count + 4000) : first.count
+        }
+        // The model reads only so much: each article gets shorter until all of them fit.
+        var share = 1.0, fitted = sources(share)
+        var first = question(fitted)
+        for _ in 0..<8 where length(fitted, first) > target.reportRoom {
+            share *= Double(target.reportRoom) / Double(length(fitted, first)) * 0.9
+            fitted = sources(share)
+            first = question(fitted)
+        }
+        guard length(fitted, first) <= target.reportRoom else {
+            draft.error = "资料太多，模型读不完。请去掉几篇，或缩短时间范围。"
+            return
         }
         guard let approved = reportApproval(draft, orderIDs, first), !route.usesCloud || approved.canSend else {
             draft.error = "资料、权限或模型已变化，请重新选择。"
@@ -228,7 +247,7 @@ extension Workspace {
         review.start("生成报告") { [weak self] in
             @MainActor func ask(_ prompt: String) async throws -> String {
                 let current: @MainActor () -> ReviewScope.Confirmation? = { self?.reportApproval(draft, orderIDs, first) }
-                let request: @MainActor () async throws -> String = { try await target.research(prompt, "", most: 8000) }
+                let request: @MainActor () async throws -> String = { try await target.research(prompt, "", most: 8000, report: true) }
                 if route.usesCloud { return try await ReviewScope.send(approved, current: current, request: request) }
                 try Task.checkCancellation()
                 guard current() == approved else { throw LibraryIssue.changed }
@@ -238,7 +257,7 @@ extension Workspace {
                 draft.step = 1
                 var answer = "", claims = [Int]()
                 if draft.kind == .claims {
-                    guard let next = ReviewWriting.verdict(try await ask(first), old: Array(sources.prefix(old.count)), new: Array(sources.dropFirst(old.count))) else {
+                    guard let next = ReviewWriting.verdict(try await ask(first), old: Array(fitted.prefix(old.count)), new: Array(fitted.dropFirst(old.count))) else {
                         throw LibraryWriter.Failure("较早的资料里没有能检验的判断。")
                     }
                     claims = next.sources
