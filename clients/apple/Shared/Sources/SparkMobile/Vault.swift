@@ -41,6 +41,8 @@ import SparkCore
     public private(set) var progress = (done: 0, all: 0)
     public private(set) var isBringing = false
     public private(set) var isUnlocking = false
+    public private(set) var isRemoving = false
+    public var isBusy: Bool { isBringing || isUnlocking || isRemoving }
     /// Why the last step did not work.
     public private(set) var problem: String?
     /// Spark is not in front, so its pages hide what they show.
@@ -58,8 +60,8 @@ import SparkCore
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var mending: Task<Void, Never>?
     @ObservationIgnored private var source: (any VaultSource)?
-    /// The pages that show it.
-    @ObservationIgnored private var viewers = 0
+    /// The pages in front that show it.
+    @ObservationIgnored private var viewers = Set<UUID>()
     /// Counts how often it was locked, so that an answer from before cannot open it again.
     @ObservationIgnored private var round = 0
 
@@ -84,13 +86,14 @@ import SparkCore
         await mend()
         let found = try? await Self.disk { [folder] in folder.names()?.count }
         (count, isLoaded) = (found ?? nil, true)
+        if count == nil, isOpen { lock() }
     }
 
     // MARK: Bringing it here
 
     /// Copies the encrypted files. What was there before is replaced only when all of the new ones are here.
     @discardableResult public func bring(_ source: any VaultSource) async -> Bool {
-        guard !isBringing, !isUnlocking, !isOpen else { return false }
+        guard !isBusy, !isOpen else { return false }
         (isBringing, self.source, problem, progress) = (true, source, nil, (0, 0))
         defer { (isBringing, self.source) = (false, nil) }
         await mend()
@@ -121,7 +124,7 @@ import SparkCore
             problem = switch error {
             case let known as Problem: known.words
             case let known as VaultIssue: known == .newer ? "这个保险箱由更新版本的 Spark 写入，当前版本打不开，没有放进来。" : "保险箱的 .vault.json 已损坏，没有放进来。"
-            default: "没有放进来。请检查剩余空间；文件在 iCloud 里的，请联网后再试一次。"
+            default: "没有放进来。放的时候请不要锁屏，并检查剩余空间；文件在 iCloud 里的，请联网后再试一次。"
             }
             return false
         }
@@ -139,8 +142,10 @@ import SparkCore
 
     /// Takes the copy from this device. The vault of 1.0 stays as it is.
     public func remove() async {
-        guard !isBringing, !isUnlocking else { return }
+        guard !isBusy else { return }
         lock()
+        isRemoving = true
+        defer { isRemoving = false }
         await mend()
         do { try await Self.disk { [folder] in try folder.remove() } } catch { problem = "没有移除，请再试一次。" }
         await look()
@@ -157,7 +162,7 @@ import SparkCore
 
     @discardableResult public func unlock(_ password: String) async -> Bool {
         // Set before anything waits, so that two taps are one try.
-        guard count != nil, !isOpen, !isBringing, !isUnlocking, !password.isEmpty else { return false }
+        guard count != nil, !isOpen, !isBusy, !password.isEmpty else { return false }
         (isUnlocking, problem) = (true, nil)
         defer { isUnlocking = false }
         let mine = round, folder = folder, weakest = weakest
@@ -184,16 +189,18 @@ import SparkCore
         return false
     }
 
-    /// Opens it with the key that the device kept behind a face or a finger. False when it does not fit any more.
-    @discardableResult public func unlock(key data: Data) async -> Bool {
-        guard count != nil, !isOpen, !isBringing, !isUnlocking, data.count == 32 else { return false }
+    public enum Fit: Sendable { case opened, wrong, untried }
+
+    /// Opens it with the key that the device kept behind a face or a finger.
+    @discardableResult public func unlock(key data: Data) async -> Fit {
+        guard count != nil, !isOpen, !isBusy else { return .untried }
         (isUnlocking, problem) = (true, nil)
         defer { isUnlocking = false }
         let mine = round, folder = folder, key = SymmetricKey(data: data)
-        let fits = (try? await Self.disk { folder.names()?.contains { (try? folder.decrypt($0, key: key)) != nil } }) ?? false
-        guard fits == true, mine == round else { return false }
-        open(key)
-        return true
+        let fit = (try? await Self.disk { folder.fit(key) }) ?? .untried
+        guard mine == round else { return .untried }
+        if fit == .opened { open(key) }
+        return fit
     }
 
     /// For keeping behind a face or a finger. Nil while it is locked.
@@ -265,16 +272,16 @@ import SparkCore
         (left, isCovered) = (nil, false)
     }
 
-    /// A page of the vault came to the screen, or left it.
-    public func show(_ on: Bool) {
-        viewers = max(0, viewers + (on ? 1 : -1))
+    /// A page of the vault came to the front, or left it. Each has a name, because the system may say either twice.
+    public func show(_ page: UUID, _ on: Bool) {
+        if on { viewers.insert(page) } else { viewers.remove(page) }
         rest()
     }
 
     /// It may stay open while the person reads something else, but not for long.
     private func rest() {
         resting?.cancel()
-        guard isOpen, viewers == 0 else { return }
+        guard isOpen, viewers.isEmpty else { return }
         resting = Task {
             guard (try? await Task.sleep(for: Self.idle, clock: .continuous)) != nil else { return }
             lock()
@@ -294,15 +301,17 @@ struct VaultFolder: Sendable {
     var files: URL { root.appending(path: "Files", directoryHint: .isDirectory) }
     private var record: URL { root.appending(path: "tries.json") }
     private var manager: FileManager { .default }
+    private var hasFiles: Bool { manager.fileExists(atPath: files.path(percentEncoded: false)) }
 
     /// What was left when Spark was ended while it brought files in.
     func mend() {
         let left = ((try? manager.contentsOfDirectory(atPath: root.path(percentEncoded: false))) ?? []).map { root.appending(path: $0) }
+        for place in left where place.lastPathComponent.hasPrefix(".new-") { try? manager.removeItem(at: place) }
+        let olds = left.filter { $0.lastPathComponent.hasPrefix(".old-") }
         // The old files had made room for the new ones, which did not come.
-        if !manager.fileExists(atPath: files.path(percentEncoded: false)), let old = left.first(where: { $0.lastPathComponent.hasPrefix(".old-") }) {
-            try? manager.moveItem(at: old, to: files)
-        }
-        for place in left where place.lastPathComponent.hasPrefix(".new-") || place.lastPathComponent.hasPrefix(".old-") { try? manager.removeItem(at: place) }
+        if !hasFiles, let old = olds.first { try? manager.moveItem(at: old, to: files) }
+        // While they are not back in their place, they may be the only ones.
+        if hasFiles { for old in olds { try? manager.removeItem(at: old) } }
     }
 
     /// The files of articles. Nil without a vault.
@@ -331,7 +340,7 @@ struct VaultFolder: Sendable {
 
     func take(_ making: URL) throws {
         let old = root.appending(path: ".old-" + UUID().uuidString, directoryHint: .isDirectory)
-        let hadFiles = manager.fileExists(atPath: files.path(percentEncoded: false))
+        let hadFiles = hasFiles
         if hadFiles { try manager.moveItem(at: files, to: old) }
         do { try manager.moveItem(at: making, to: files) } catch {
             if hadFiles { try? manager.moveItem(at: old, to: files) }
@@ -343,7 +352,7 @@ struct VaultFolder: Sendable {
     func drop(_ making: URL) { try? manager.removeItem(at: making) }
 
     func remove() throws {
-        if manager.fileExists(atPath: files.path(percentEncoded: false)) { try manager.removeItem(at: files) }
+        if hasFiles { try manager.removeItem(at: files) }
     }
 
     func tries() -> Tries { (try? JSONDecoder().decode(Tries.self, from: Data(contentsOf: record))) ?? .init() }
@@ -367,6 +376,18 @@ struct VaultFolder: Sendable {
         return try VaultFormat.decrypt(Data(contentsOf: files.appending(path: name)), id: id, key: key)
     }
 
+    /// Wrong only when files were read and none of them takes the key.
+    func fit(_ key: SymmetricKey) -> Vault.Fit {
+        var wasRead = false
+        for name in names() ?? [] {
+            do {
+                _ = try decrypt(name, key: key)
+                return .opened
+            } catch { if error is VaultIssue { wasRead = true } }
+        }
+        return wasRead ? .wrong : .untried
+    }
+
     func article(_ name: String, key: SymmetricKey) throws -> VaultItem {
         try VaultItem(id: VaultFormat.id(of: name) ?? "", package: decrypt(name, key: key))
     }
@@ -375,7 +396,8 @@ struct VaultFolder: Sendable {
         let isCopy = VaultFormat.isConflict(name)
         do {
             let found = try article(name, key: key).summary
-            return .init(id: name, title: found.title, source: found.source, date: found.date, kind: found.kind, isCopy: isCopy, problem: nil, added: found.added)
+            // A line of a list has no room for more, and a damaged package may bring any length.
+            return .init(id: name, title: String(found.title.prefix(500)), source: String(found.source.prefix(200)), date: String(found.date.prefix(40)), kind: found.kind, isCopy: isCopy, problem: nil, added: found.added)
         } catch {
             return .init(id: name, title: VaultFormat.id(of: name) ?? name, source: "", date: "", kind: "", isCopy: isCopy,
                          problem: (error as? VaultIssue)?.localizedDescription ?? "文件读不出来。", added: "")

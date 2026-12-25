@@ -42,7 +42,8 @@ import SwiftUI
                     }
                 }
                 .onChange(of: session.episodes?.isWorking) { if let episodes = session.episodes { LongWork.follow(episodes) } }
-                .onChange(of: session.episodes?.isAwaited) { UIApplication.shared.isIdleTimerDisabled = $1 == true }
+                .onChange(of: session.episodes?.isAwaited == true || vault.isBringing) { UIApplication.shared.isIdleTimerDisabled = $1 }
+                .onChange(of: vault.isOpen) { if !$1 { Formulas.shared.forget() } }
                 .onChange(of: phase) {
                     switch phase {
                     case .active:

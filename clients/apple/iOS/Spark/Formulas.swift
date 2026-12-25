@@ -24,6 +24,8 @@ import WebKit
     @ObservationIgnored private var waiting = [Key]()
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var page: WKWebView?
+    /// Counts how often everything was forgotten.
+    @ObservationIgnored private var round = 0
     /// The system blurs a page along the edges of the screen, so the formula stands away from them.
     private static let inset = 160.0
 
@@ -36,6 +38,14 @@ import WebKit
             if work == nil { work = Task { await draw() } }
         }
         return nil
+    }
+
+    /// Drops every formula, also the last one that stands in the hidden page. What is still on the screen asks again.
+    func forget() {
+        round += 1
+        (drawn, asked, waiting) = ([:], [], [])
+        page?.removeFromSuperview()
+        page = nil
     }
 
     private func draw() async {
@@ -51,8 +61,10 @@ import WebKit
             // Every arrival lays the article out again, so several come together.
             let some = waiting.prefix(24)
             waiting.removeFirst(some.count)
+            let mine = round
             var new = [Key: Drawn]()
             for key in some { new[key] = await draw(key, on: page) }
+            guard mine == round else { continue }
             drawn.merge(new) { $1 }
             // The system may end the page's process to win memory. Its formulas then need a new page.
             if new.count < some.count, (try? await page.evaluateJavaScript("1")) == nil {

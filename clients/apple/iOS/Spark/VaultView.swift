@@ -101,14 +101,14 @@ struct VaultPage: View {
                 .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.tone(.muted)).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
         }
         .padding(.leading, 16).padding(.trailing, 4).background(Color.tone(.side), in: .rect(cornerRadius: 24)).plainRow()
-        Button(vault.isUnlocking ? "正在解锁…" : "解锁", action: unlock).buttonStyle(PrimaryButton()).disabled(vault.isUnlocking || password.isEmpty).plainRow()
-        if isKept, let quick { Button("用\(quick)解锁", action: unlockQuickly).buttonStyle(RoomyButton()).disabled(vault.isUnlocking).plainRow() }
+        Button(vault.isUnlocking ? "正在解锁…" : "解锁", action: unlock).buttonStyle(PrimaryButton()).disabled(vault.isBusy || password.isEmpty).plainRow()
+        if isKept, let quick { Button("用\(quick)解锁", action: unlockQuickly).buttonStyle(RoomyButton()).disabled(vault.isBusy).plainRow() }
         line("只能阅读。解密后的内容只在内存里，不进搜索、同步和模型。离开 Spark 一分钟后会自动锁上。")
         if changing {
             line("重新选择会换掉这台设备上的一份。")
             bring
-        } else { Button("更换保险箱") { changing = true }.buttonStyle(RoomyButton()).disabled(vault.isUnlocking).plainRow() }
-        Button("从这台设备上移除", role: .destructive) { removing = true }.buttonStyle(RoomyButton()).disabled(vault.isUnlocking).plainRow()
+        } else { Button("更换保险箱") { changing = true }.buttonStyle(RoomyButton()).disabled(vault.isBusy).plainRow() }
+        Button("从这台设备上移除", role: .destructive) { removing = true }.buttonStyle(RoomyButton()).disabled(vault.isBusy).plainRow()
     }
 
     private func unlock() {
@@ -119,7 +119,7 @@ struct VaultPage: View {
     private func unlockQuickly() {
         note = nil
         Task {
-            if let key = await VaultKey.read(), !(await vault.unlock(key: key)), !vault.isOpen {
+            if let key = await VaultKey.read(), await vault.unlock(key: key) == .wrong {
                 VaultKey.forget()
                 note = "\(quick ?? "")对不上这个保险箱，请用密码。"
             }
@@ -154,12 +154,16 @@ struct VaultPage: View {
     }
 
     private func keep(_ on: Bool) {
-        guard on, let key = vault.copyOfKey else {
+        guard on else {
             VaultKey.forget()
             isKept = false
             return
         }
-        Task { isKept = await VaultKey.keep(key) }
+        Task {
+            // Only the key of what is open after the question. Another window may have locked or changed it meanwhile.
+            guard await VaultKey.confirm(), let key = vault.copyOfKey else { return }
+            isKept = VaultKey.keep(key)
+        }
     }
 }
 
@@ -167,6 +171,7 @@ struct VaultPage: View {
 private struct VaultReader: View {
     let item: Vault.Item
     @Environment(Vault.self) private var vault
+    @Environment(Place.self) private var place
     @State private var opened: Opened?
     @State private var problem: String?
     @State private var isStyling = false
@@ -223,21 +228,24 @@ private struct VaultReader: View {
                 .presentationDetents([.medium, .large]).presentationBackgroundInteraction(.enabled(upThrough: .medium))
         }
         .sheet(item: Binding(get: { opened?.tapped { $0.footnote != nil }?.marking.footnote }, set: { _ in opened?.marking.forEach { $0.footnote = nil } })) { note in
-            FootnoteView(label: note.label, text: opened?.tapped { $0.footnote != nil }?.page.footnote(note.label, in: note.section)).veiled()
+            FootnoteView(label: note.label, text: opened?.tapped { $0.footnote != nil }?.page.footnote(note.label, in: note.section)).veiled(whenLocked: true)
         }
         .fullScreenCover(item: Binding(get: { opened?.tapped { $0.file != nil }?.marking.file }, set: { _ in opened?.marking.forEach { $0.file = nil } })) { file in
-            if let page = opened?.texts.first?.page { FileCover(page: page, name: file.name).veiled() }
+            if let page = opened?.tapped({ $0.file != nil })?.page { FileCover(page: page, name: file.name).veiled(whenLocked: true) }
         }
         .veiled()
         .task {
             FontShelf.shared.prepare(appearance.style.body)
             FontShelf.shared.prepare(appearance.style.heading)
         }
-        .task(id: vault.isOpen) {
-            // Locked, what lies over the article goes with it.
-            guard vault.isOpen else { return opened = nil }
+        // Locked, the text goes, and what lies over it.
+        .onChange(of: vault.isOpen) { if !vault.isOpen { (opened, isStyling, place.vaultItem) = (nil, false, nil) } }
+        .task {
             guard opened == nil else { return }
-            do { opened = try await vault.article(item.id).map(Opened.init) } catch { problem = error.localizedDescription }
+            do {
+                opened = try await vault.article(item.id).map(Opened.init)
+                if opened == nil { problem = "保险箱已锁上。" }
+            } catch { problem = error.localizedDescription }
         }
     }
 
@@ -289,22 +297,31 @@ private struct VaultWords: View {
 
 /// Hides a page of the vault while Spark is not in front, also in the last picture that the system takes of it.
 private struct Veil: ViewModifier {
+    /// What lies over an article slides away after the vault was locked, and shows nothing on its way.
+    let whenLocked: Bool
     @Environment(Vault.self) private var vault
+    @State private var name = UUID()
+    @State private var isUp = false
     /// Of this window. Another one may still be in front.
     @Environment(\.scenePhase) private var phase
 
     func body(content: Content) -> some View {
         content.overlay {
-            if vault.isCovered || phase != .active {
+            if vault.isCovered || phase != .active || whenLocked && !vault.isOpen {
                 Color.tone(.paper).overlay { Image(systemName: "lock").font(.largeTitle).foregroundStyle(Color.tone(.muted)) }.ignoresSafeArea().accessibilityHidden(true)
             }
         }
         // Every layer says so, because an article may lie over the titles and a file over the article.
-        .onAppear { vault.show(true) }
-        .onDisappear { vault.show(false) }
+        .onAppear { isUp = true }
+        .onDisappear {
+            isUp = false
+            vault.show(name, false)
+        }
+        // A window behind others shows nothing, although its pages never disappear.
+        .onChange(of: isUp && phase != .background, initial: true) { vault.show(name, $1) }
     }
 }
 
 private extension View {
-    func veiled() -> some View { modifier(Veil()) }
+    func veiled(whenLocked: Bool = false) -> some View { modifier(Veil(whenLocked: whenLocked)) }
 }

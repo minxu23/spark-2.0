@@ -73,6 +73,8 @@ struct ShelfView: View {
             }
         }
         .onChange(of: place.shelf) { if place.shelf != nil { (place.topics, place.vault) = (false, false) } }
+        // An article from beside the overview takes the place of the vault, which is reached from there too.
+        .onChange(of: place.visit) { if place.visit != nil { place.vault = false } }
         // 「全部文章」 among the highlights of the week leads to the notes.
         .onChange(of: place.review) { if place.tab == .shelf, place.review == .notes { place.tab = .review } }
         .onChange(of: place.base) {

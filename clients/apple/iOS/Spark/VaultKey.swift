@@ -28,11 +28,14 @@ nonisolated enum VaultKey {
     static func forget() { SecItemDelete(query as CFDictionary) }
 
     /// Asks for the face or the finger once, so that nobody else can turn it on, and so that it is known to work.
-    static func keep(_ key: Data) async -> Bool {
+    static func confirm() async -> Bool {
         let context = LAContext()
         context.localizedFallbackTitle = ""
-        guard (try? await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "以后用它解锁保险箱")) == true,
-              let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .biometryCurrentSet, nil) else { return false }
+        return (try? await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "以后用它解锁保险箱")) == true
+    }
+
+    static func keep(_ key: Data) -> Bool {
+        guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .biometryCurrentSet, nil) else { return false }
         forget()
         return SecItemAdd(query.merging([kSecValueData as String: key, kSecAttrAccessControl as String: access]) { $1 } as CFDictionary, nil) == errSecSuccess
     }

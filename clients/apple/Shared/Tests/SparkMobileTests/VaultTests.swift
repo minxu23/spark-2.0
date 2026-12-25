@@ -265,9 +265,15 @@ import Testing
         defer { for folder in [folder, root] { try? FileManager.default.removeItem(at: folder) } }
         let vault = Vault(root, weakest: 1000)
         #expect(await vault.bring(PickedVault(try box.write(to: folder))))
-        #expect(await vault.unlock(key: other.key.withUnsafeBytes { Data($0) }) == false)
-        #expect(await vault.unlock(key: Data()) == false)
-        #expect(await vault.unlock(key: box.key.withUnsafeBytes { Data($0) }))
+        #expect(await vault.unlock(key: other.key.withUnsafeBytes { Data($0) }) == .wrong)
+        #expect(await vault.unlock(key: Data()) == .wrong)
+        #expect(!vault.isOpen)
+        // Without a file that can be read, nothing is known about the key.
+        let file = root.appending(path: "Files/00000000000000aa.spark-enc"), away = root.appending(path: "away")
+        try FileManager.default.moveItem(at: file, to: away)
+        #expect(await vault.unlock(key: other.key.withUnsafeBytes { Data($0) }) == .untried)
+        try FileManager.default.moveItem(at: away, to: file)
+        #expect(await vault.unlock(key: box.key.withUnsafeBytes { Data($0) }) == .opened)
         #expect(vault.copyOfKey == box.key.withUnsafeBytes { Data($0) })
         #expect(await until { vault.items?.map(\.title) == ["甲"] })
     }
