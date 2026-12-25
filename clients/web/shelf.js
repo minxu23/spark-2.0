@@ -14,9 +14,11 @@ globalThis.createShelf = host => {
   const covers = 10;
   const blank = () => ({ category: "", source: "", owned: "", list: "", sort: "" });
 
-  let chosen = blank();
-  let facets = null, brief = null, ticket = 0, allSeries = false;
+  // `root` is the part of the choice that opened the page: the category, a source or what others shared.
+  let chosen = blank(), root = "category";
+  let facets = null, brief = null, briefError = "", ticket = 0, allSeries = false;
   // What the service names besides the list: { picks, recent, resume }. `passed` are the picks that made room for others.
+  // `failed` means that the service did not name them, so that the page does without.
   let home = null, passed = [], choosing = false, filtering = false;
   // The sources that this member keeps in the side bar, on every device. `marking` is the day being marked as read.
   let pins = [], pinning = false, marking = null, writing = false;
@@ -33,8 +35,9 @@ globalThis.createShelf = host => {
     .replace(/(\d+)月(\d+)日/, "$1 月 $2 日");
   const narrowed = () => Object.entries(chosen).some(([name, value]) => name !== "sort" && value);
   // The part of the choice that makes it a page of its own. The rest narrows this page.
-  const base = () => Object.hasOwn(lists, chosen.list) ? { list: chosen.list } : chosen.category ? { category: chosen.category } :
-    chosen.source ? { source: chosen.source } : chosen.owned === "others" ? { owned: "others" } : {};
+  const base = () => Object.hasOwn(lists, chosen.list) ? { list: chosen.list } : root === "source" && chosen.source ? { source: chosen.source } :
+    root === "owned" && chosen.owned === "others" ? { owned: "others" } : chosen.category ? { category: chosen.category } : {};
+  const rootOf = ({ category, source, owned }) => category ? "category" : source ? "source" : owned === "others" ? "owned" : "category";
   const filtered = () => Object.entries(chosen).filter(([name, value]) => name !== "sort" && value).length > Object.keys(base()).length;
   const hasTabs = () => { const [name = "category"] = Object.keys(base()); return name === "category"; };
   const keyOf = item => JSON.stringify([item.kind, item.id]);
@@ -149,7 +152,7 @@ globalThis.createShelf = host => {
       if (active !== ticket || turn !== askedHome) return;
       if (error.status === 401) return host.lost();
       // The list below reads well without it.
-      home ??= { picks: [], recent: [], resume: null };
+      home ??= { picks: [], recent: [], resume: null, failed: true };
     }
     choosing = false;
     redraw();
@@ -169,10 +172,13 @@ globalThis.createShelf = host => {
       const reply = await post("brief", { today: midnight() });
       if (active !== ticket || turn !== askedBrief || !Array.isArray(reply?.items)) return;
       brief = reply;
-      redraw();
+      briefError = "";
     } catch (error) {
-      if (active === ticket && error.status === 401) host.lost();
+      if (active !== ticket || turn !== askedBrief) return;
+      if (error.status === 401) return host.lost();
+      briefError = host.errorText(error);
     }
+    redraw();
   }
 
   // ---- One line per material
@@ -247,7 +253,8 @@ globalThis.createShelf = host => {
 
   // The brief has a page of its own.
   function briefPage() {
-    if (!brief) return '<p class="empty muted" role="status">正在读取资料…</p>';
+    if (!brief) return briefError ? `<div class="empty"><p role="status">${esc(briefError)}</p><div class="actions">${button("重试", "shelf-brief")}</div></div>` :
+      '<p class="empty muted" role="status">正在读取资料…</p>';
     const { total, unread, edition } = brief;
     // An article may have been opened or withdrawn since the brief was made.
     const items = brief.items.filter(host.readable);
@@ -265,8 +272,8 @@ globalThis.createShelf = host => {
 
   // ---- 今天
 
-  const others3 = () => (home?.picks ?? []).filter(host.readable);
-  const resumed = () => home?.resume && host.readable(home.resume) ? home.resume : null;
+  const recommended = () => (home?.picks ?? []).filter(item => host.readable(item) && !item.read);
+  const resumed = () => home?.resume && host.readable(home.resume) && !home.resume.read ? home.resume : null;
 
   function todayStatus() {
     const waiting = host.waiting(), known = facets?.lists ? facets.categories.every(entry => Number.isInteger(entry.unread)) : false;
@@ -356,7 +363,7 @@ globalThis.createShelf = host => {
   // `side` is for the column at the right. Without room for one it follows the list, and on 今天 the recommendations come first.
   function render({ view, page, content, pagination, sharing, recent, agenda, reviews, discover, column }) {
     const isToday = view === "today" && !page?.query, isFirst = !page || page.cursors.length === 1;
-    const line = item => row(item, sharing(item)), left = resumed(), chosenOnes = others3();
+    const line = item => row(item, sharing(item)), left = resumed(), chosenOnes = recommended();
     const picks = home ? sideList("推荐", chosenOnes, more()) : "";
     const items = page?.items ?? [];
     if (isToday) {
@@ -366,7 +373,7 @@ globalThis.createShelf = host => {
       const isEmpty = !waits && isFirst && !items.length && !page?.next;
       const categoriesHere = isEmpty ? "" : categoryList();
       return { main: `<div class="shelf-page today">${todayStatus()}
-        ${isFirst && !waits ? `${left ? resumeCard(left) : recent}${agenda}${!column && chosenOnes.length ?
+        ${isFirst && !waits ? `${left ? resumeCard(left) : !home || home.failed ? recent : ""}${agenda}${!column && chosenOnes.length ?
           `<section class="picks" aria-label="推荐"><div class="day-head"><h2>推荐</h2>${more()}</div>${chosenOnes.map(line).join("")}</section>` : ""}` : ""}
         <section class="reading-list" aria-labelledby="workspace-title">${waits ?? (rest.length ? days(rest, line, false) : isEmpty ? beginnings() || '<p class="empty muted">书架上还没有资料。</p>' :
           chosenOnes.length || left ? "" : '<p class="empty muted">没有其他文章。</p>')}${pagination}</section></div>`,
@@ -578,7 +585,7 @@ globalThis.createShelf = host => {
   }
 
   // What is chosen now, for a step in the browser's history. It comes back from there, so it is checked.
-  const choice = () => Object.fromEntries(Object.entries(chosen).filter(([, value]) => value));
+  const choice = () => ({ ...Object.fromEntries(Object.entries(chosen).filter(([, value]) => value)), ...(root === "category" ? {} : { root }) });
   function choose(kept) {
     const { category = "", source = "", owned = "", list = "", sort = "" } = kept ?? {};
     chosen = !can("filters") ? blank() : {
@@ -588,11 +595,12 @@ globalThis.createShelf = host => {
       list: can("lists") && (list === "unread" || Object.hasOwn(lists, list)) && (list !== "recent" || can("home")) ? list : "",
       sort: can("home") && Object.hasOwn(sorts, sort) ? sort : ""
     };
+    root = ["source", "owned"].includes(kept?.root) ? kept.root : "category";
   }
 
   // Opens the shelf with exactly this choice.
   function open(choice) {
-    host.show(() => { chosen = { ...blank(), ...choice }; });
+    host.show(() => { chosen = { ...blank(), ...choice }; root = rootOf(choice); });
     host.load();
   }
 
@@ -608,6 +616,7 @@ globalThis.createShelf = host => {
       case "shelf-list": if (Object.hasOwn(lists, value)) open({ list: value }); return true;
       case "shelf-shared": open({ owned: "others" }); return true;
       case "shelf-go": open({ category: value }); return true;
+      case "shelf-brief": briefError = ""; redraw(); loadBrief(); return true;
       case "shelf-others": others(); return true;
       case "shelf-filter":
         filtering = !(filtering || filtered());
@@ -670,7 +679,7 @@ globalThis.createShelf = host => {
   return {
     available: () => can("filters"), filters, sources: () => (facets?.sources ?? []).map(({ name }) => name), loadFacets, loadBrief, loadHome, loadPins, render, briefPage, related, relatedList, side, title, collected, narrowed, act, note, choice, choose, find: host.find,
     pick: (name, value) => { if (["source", "owned", "category", "sort"].includes(name)) change({ [name]: value }); },
-    clear: () => { chosen = blank(); filtering = false; },
-    reset: () => { ticket++; chosen = blank(); facets = brief = marking = home = null; passed = []; allSeries = pinning = writing = choosing = filtering = false; pins = []; saving.clear(); }
+    clear: () => { chosen = blank(); root = "category"; filtering = false; },
+    reset: () => { ticket++; chosen = blank(); root = "category"; facets = brief = marking = home = null; briefError = ""; passed = []; allSeries = pinning = writing = choosing = filtering = false; pins = []; saving.clear(); }
   };
 };

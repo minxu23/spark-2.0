@@ -5778,6 +5778,8 @@ test("窗口窄时推荐在正文里，右栏的内容接在后面；收起右�
   assert.deepEqual(["nav", "side"].map(name => kept.local.values.get(`spark.${name}`)), ["off", "off"]);
   await app.click("column");
   assert.equal(app.$("page-side").hidden, false);
+  await app.fire(app.$("disconnect"), "click");
+  assert.deepEqual([app.$("column-toggle").hidden, app.$("page-side").textContent], [true, ""]);
 });
 
 test("书架写明篇数和未读，可以换顺序，侧栏的每一项是单独的一页", async () => {
@@ -5802,6 +5804,11 @@ test("书架写明篇数和未读，可以换顺序，侧栏的每一项是单�
   assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "", after: "", today: 0, owned: "others" });
   assert.deepEqual([app.$("workspace-title").textContent, status()], ["与我共享", "1 篇"]);
   assert.equal(app.document.querySelector(".shelf-tabs"), null);
+  // Narrowed by a category it stays the same page.
+  await change("category", "论文");
+  assert.equal(app.$("workspace-title").textContent, "与我共享");
+  await app.click("shelf-clear");
+  assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "", after: "", today: 0, owned: "others" });
   await app.click("shelf-list", "starred");
   await change("category", "论文");
   assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "", after: "", today: 0, category: "论文", list: "starred" });
@@ -5814,12 +5821,16 @@ test("书架写明篇数和未读，可以换顺序，侧栏的每一项是单�
 });
 
 test("在任何页面都能搜索；今日简报是单独一页；服务没有回答推荐时列表照常", async () => {
-  const { app, text } = firstPages(op => op === "home" ? { status: 503, body: { error: "busy" } } : undefined);
+  let broken = true;
+  const { app, text } = firstPages(op => op === "home" || op === "brief" && broken ? { status: 503, body: { error: "busy" } } : undefined);
   await app.connect({ stay: true });
   await app.settle();
   assert.match(text("main-list"), /最新\s*标题 left/);
   await app.click("view", "brief");
   await app.settle();
+  assert.match(text("main-list"), /服务暂不可用[\s\S]*重试/);
+  broken = false;
+  await app.click("shelf-brief");
   assert.deepEqual(Object.keys(callsFor(app, "brief")[0]), ["today"]);
   assert.match(text("main-list"), /今天更新了 3 篇[\s\S]*2 篇没读[\s\S]*标题 lead/);
   assert.equal(app.$("navigation").querySelector('[aria-current="page"]').dataset.value, "today");

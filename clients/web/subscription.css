@@ -94,7 +94,7 @@ nav button { background: transparent; border-color: transparent; font-weight: 65
 .row .title small { display: block; }
 .row > button:not(.title) { flex-shrink: 0; }
 .check { display: grid; place-items: center; min-width: 32px; min-height: 40px; }
-#detail { position: sticky; top: 1rem; }
+#detail { position: sticky; top: calc(56px + 1rem); }
 #detail p, dialog p { margin-top: .6rem; }
 #detail .actions, dialog .actions, .empty .actions { margin-top: 1rem; }
 .selection {
@@ -669,6 +669,9 @@ body { --pill: color-mix(in srgb, var(--paper) 93%, var(--ink)); --column: clamp
 .page-status { display: flex; justify-content: space-between; align-items: center; gap: 1rem; min-height: 28px; margin-top: 4px; font-size: 14px; color: var(--muted); }
 .page-status .actions { gap: 1.1rem; }
 .link-choice select { min-height: 0; padding: .2rem 0; border: 0; background: transparent; color: var(--accent); font-weight: 600; text-align: end; text-align-last: end; }
+/* Below the bars that stay at the top. */
+.on-page :is(button, select, h2) { scroll-margin-top: 72px; }
+.shelf-tabs ~ .reading-list .open { scroll-margin-top: 130px; }
 .shelf-page h2 { font-size: 20px; line-height: 28px; font-weight: 700; }
 :is(.resume, .picks, .beginnings) { margin-top: 34px; }
 .resume { position: relative; padding-bottom: 6px; }
@@ -790,7 +793,7 @@ dialog:has(#edit-form) { width: min(56rem, 100% - 2rem); }
   #nav-toggle, #collections { display: none; }
   .shelf-form { flex: 1; }
   .tool { width: 40px; height: 40px; }
-  .on-page #workspace { width: 100%; padding: 4px 1rem 0; }
+  .on-page #workspace { width: 100%; padding: 4px 1rem calc(4.2rem + env(safe-area-inset-bottom)); }
   .phone-entries { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin-top: .8rem; }
   .phone-entries section { display: contents; }
   .phone-entries h2 { display: none; }

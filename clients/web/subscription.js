@@ -592,6 +592,7 @@ const columnFits = () => !matchMedia(`(max-width: ${columns.nav ? 1111 : 899}px)
 const hasColumn = () => columnFits() && columns.side;
 // What belongs beside the page. Without room it follows the text.
 function fillColumn(html) {
+  fitted = columnFits();
   const shown = Boolean(html) && hasColumn();
   $("page-side").innerHTML = html;
   $("page-side").hidden = !html || columnFits() && !columns.side;
@@ -599,10 +600,10 @@ function fillColumn(html) {
   $("column-toggle").hidden = !html || !columnFits();
   $("column-toggle").setAttribute("aria-pressed", String(columns.side));
 }
+// Whether there was room for the column when the page was drawn last.
 let fitted = columnFits();
 window.addEventListener("resize", () => {
   if (fitted === columnFits()) return;
-  fitted = columnFits();
   if (isShelf() && inbox && shelfPage) renderShelf();
 });
 function render() {
@@ -613,7 +614,7 @@ function render() {
   $("sidebar").hidden = !inbox;
   $("capture").hidden = !inbox || !(canManage || editor.available());
   document.body.classList.toggle("connected", Boolean(inbox));
-  if (!inbox) return;
+  if (!inbox) return fillColumn("");
 
   $("service").textContent = serviceName(inbox.service);
   $("workbench-navigation").hidden = !workbenchViews.has(view);
@@ -3818,7 +3819,7 @@ function enter(name) {
   else if (name === "research") research.enter();
   else if (name === "members") access.enter();
   else if (name === "trash") editor.loadBin();
-  else if (name === "brief") { shelf.loadFacets(); shelf.loadBrief(); }
+  else if (name === "brief") { render(); shelf.loadFacets(); shelf.loadBrief(); }
   else if (isShelf()) loadShelf();
   else if (["jobs", "overview", "results"].includes(name)) run(loadJobs);
   else return false;
@@ -5181,6 +5182,8 @@ $("dialog").addEventListener("close", () => {
   if (steps?.state?.open && !onward) dropStep();
   stopReading();
   if (reader) exact.closed(reader);
+  // Where the person left off and what is recommended may have changed.
+  if (reader?.data && inbox && isShelf() && !shelfPage?.query) shelf.loadHome();
   research?.closed();
   activeJob = null;
   pendingBatch = pendingSchedule = null;
@@ -5598,6 +5601,7 @@ document.addEventListener("click", event => {
     case "reader-nav":
       if (!reading?.data) return;
       changeSide(reading, () => toggleColumn("nav"));
+      if (isShelf()) renderShelf();
       $("reader-nav").setAttribute("aria-pressed", String(!document.body.classList.contains("alone")));
       return;
     case "reader-ask":
