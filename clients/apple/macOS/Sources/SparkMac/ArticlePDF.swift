@@ -137,7 +137,7 @@ final class ArticlePDF: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWi
                 "style": ["episodeFocus": "0", "signal": "#155BD7", "paper": "#FFFFFF", "heading": Self.face, "body": Self.face,
                           "size": "15px", "width": "527px", "line": "1.75", "scale": "0.8", "gap": "0.9em", "align": "start",
                           "accent": "#155BD7", "headingInk": "#1D1D1F", "ink": "#1D1D1F", "muted": "#5F6368", "rule": "#D9DBDF",
-                          "mark": "#FFFFFF", "panel": "#F4F5F7"]]
+                          "mark": "transparent", "panel": "#F4F5F7"]]
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { settle(nil) }

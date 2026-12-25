@@ -390,20 +390,36 @@ struct PassageLine: View {
     let extract: ReviewExtract
     var large = false
     @State private var hovered = false
+    @State private var expanded = false
 
     var body: some View {
-        Button { workspace.cite(article, extract) } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                if extract.label == "读后感" { Text("读后感").font(.system(size: 13)).foregroundStyle(Theme.muted) }
-                Text(extract.text).font(.system(size: large ? 19 : 15.5)).lineSpacing(large ? 9 : 6).lineLimit(large ? 8 : 12)
-                    .foregroundStyle(hovered ? prefs.accent : Theme.ink)
-                if !extract.comment.isEmpty {
-                    Text("批注：" + extract.comment).font(.system(size: 14.5)).lineSpacing(5).foregroundStyle(Theme.muted)
+        let size: CGFloat = large ? 19 : 15.5
+        let all = QuoteMarkup.blocks(extract.text)
+        let folded = QuoteMarkup.folded(all, characters: large ? 180 : 240)
+        VStack(alignment: .leading, spacing: 0) {
+            Button { workspace.cite(article, extract) } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    Circle().fill(Theme.dot).frame(width: 7, height: 7).padding(.top, size * 0.45)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if extract.label == "读后感" { Text("读后感").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+                        QuoteWords(blocks: expanded ? all : folded.blocks, size: size).foregroundStyle(Theme.ink)
+                        if !extract.comment.isEmpty { CommentBox(text: extract.comment, size: size - 1.5) }
+                    }
                 }
+                .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 10).padding(.horizontal, 8)
+                .background(hovered ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
             }
-            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8).contentShape(Rectangle())
+            .buttonStyle(.plain).onHover { hovered = $0 }.help("返回原文")
+            if folded.cut {
+                Button(expanded ? "收起" : "展开") { expanded.toggle() }
+                    .buttonStyle(.plain).font(.system(size: 13, weight: .semibold)).foregroundStyle(prefs.accent)
+                    .padding(.leading, 27).padding(.bottom, 6)
+            }
         }
-        .buttonStyle(.plain).onHover { hovered = $0 }.help("返回原文")
+        // The dot stays in line with the title above, and the grey reaches a little past it.
+        .padding(.horizontal, -8)
     }
 }
 
@@ -432,11 +448,12 @@ private struct NotedArticle: View {
                 } label: { ToolbarIcon(symbol: "ellipsis").foregroundStyle(Theme.muted).frame(width: 30, height: 30).contentShape(Rectangle()) }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("更多，" + article.title)
             }
+            .padding(.bottom, 6)
             let extracts = commentsOnly ? row.extracts.filter { !$0.comment.isEmpty || $0.label == "读后感" } : row.extracts
             ForEach(extracts.indices, id: \.self) { PassageLine(workspace: workspace, article: article, extract: extracts[$0]) }
             if !article.remark.isEmpty { Text("备注：" + article.remark).font(.system(size: 14.5)).foregroundStyle(Theme.muted).padding(.vertical, 8) }
         }
-        .padding(.top, 18).padding(.bottom, 12)
+        .padding(.top, 28).padding(.bottom, 20)
         .overlay(alignment: .bottom) { Theme.rule.frame(height: 1) }
     }
 }

@@ -293,7 +293,7 @@ function setLanguage(mode) {
   document.documentElement.dataset.language=mode
   for (const p of parts) {
     displayPairs(p.pairs || [],mode)
-    p.visible=p.blocks.map((node,index)=>({node,index})).filter(x=>!x.node.closest('.translation-hidden'))
+    p.visible=p.blocks.map((node,index)=>({node,index})).filter(x=>!x.node.closest('.translation-hidden,.folded'))
   }
   episode?.visibility()
   if (!episode) column?.refresh()
@@ -373,6 +373,37 @@ function restore(pos, withinEdition=false) {
   const rect = visible.getBoundingClientRect()
   scrollTo(0,scrollY+rect.top+rect.height*fraction-(episode?.height() || 0))
 }
+// 「来源」 and the two dates that open an article become the one line under its title.
+// The list is only hidden: marks and saved places count its characters.
+function foldMetadata(root, model, header) {
+  const list = [...root.children].slice(0,4).find(el => el.matches('ul'))
+  if (!list) return
+  const found = {}, hidden = []
+  for (const item of list.children) {
+    if (item.querySelector('a,mark,img,ul,ol')) continue
+    const match = item.textContent.trim().match(/^(来源|发布时间|发表时间|收录时间)[：:]\s*(.+)$/u)
+    if (!match) continue
+    const key = match[1] === '来源' ? 'source' : match[1] === '收录时间' ? 'collected' : 'published'
+    let value = match[2].trim()
+    if (key !== 'source') {
+      const date = value.match(/^(\d{4})(?:年|-|\/)(\d{1,2})(?:月|-|\/)(\d{1,2})/u)
+      if (!date) continue
+      const year = Number(date[1]) === new Date().getFullYear() ? '' : date[1]+' 年 '
+      value = year+Number(date[2])+' 月 '+Number(date[3])+' 日'+(key === 'collected' ? '收录' : '发布')
+    }
+    found[key] = value
+    hidden.push(item)
+  }
+  if (!found.published && !found.collected) return
+  hidden.forEach(item => item.classList.add('folded'))
+  if (hidden.length === list.children.length) list.classList.add('folded')
+  // A hidden line has no place on the page, so it cannot be where the reader stands.
+  parts[0].visible = parts[0].visible.filter(x => !x.node.closest('.folded'))
+  const source = header.querySelector(':scope > .source')
+  source.classList.add('folded')
+  header.querySelector(':scope > div.meta').textContent =
+    [found.source || source.textContent.split('　/　')[0], found.published, found.collected].filter(Boolean).join('，')
+}
 async function showArticle(model) {
   appearance(model.style)
   const header=document.querySelector('header')
@@ -408,6 +439,7 @@ async function showArticle(model) {
     styleEpisode(model)
   }
   episode=makeEpisode(model,nav)
+  if(!episode && parts.length && model.kind!=='播客' && model.kind!=='简报') foldMetadata(parts[0].root,model,header)
   column=episode ? episode.rail : model.column ? readerColumn(model) : null
   await bridge({type:'notes',notes})
   if (model.citation) {
