@@ -294,4 +294,10 @@ extension View {
             .shadow(color: face == "SourceHanSansCN-Medium" ? color.opacity(0.42) : .clear,
                     radius: 0, x: 0.5, y: 0)
     }
+
+    /// The app sets its text as Simplified Chinese, so that the system font puts 「，」 and 「。」 at the lower left.
+    /// The Chinese faces do that by themselves, and with the language SwiftUI adds half a character after each sign.
+    func chineseSigns(_ face: String) -> some View {
+        typesettingLanguage(.automatic, isEnabled: face != "system" && face != "PingFangSC-Regular")
+    }
 }

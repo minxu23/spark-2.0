@@ -35,7 +35,7 @@ struct ShelfLine:View {
         VStack(spacing:0) {
             HStack(spacing:16) {
                 if item.kind=="会议" {
-                    Text(item.meta.agendaOrder == 0 ? "总" : String(format:"%02d",number)).font(.custom("Georgia-Italic",size:17)).foregroundStyle(Theme.muted).frame(width:28,alignment:.leading)
+                    Text(item.meta.agendaOrder == 0 ? "总" : String(format:"%02d",number)).font(.latinSerif("Georgia-Italic",17)).foregroundStyle(Theme.muted).frame(width:28,alignment:.leading)
                 }
                 if pod && drill && item.track(ws.local) != nil {
                     Button { ws.catalog.audio.toggle(item,library:ws.local) } label:{
