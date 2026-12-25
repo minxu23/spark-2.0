@@ -168,7 +168,8 @@ struct ShelfListing: View {
     /// What the person looks into from the head of 「今天」. The page stays open when its line leaves the list.
     @State private var status: StatusPage?
     /// What 「新到」 and the card at the top of 「今天」 are made of.
-    @State private var news = [Arrival]()
+    /// Nil until it was read.
+    @State private var news: [Arrival]?
     @State private var edition: Edition?
     @State private var asking = false
     /// A page of its own that finds things. It leads on to everything, unless it looks through everything already.
@@ -312,6 +313,7 @@ struct ShelfListing: View {
                 LibrarySyncQuestion()
                 if isNews, edition != nil || session.episodes != nil {
                     TodayCard(edition: edition, read: { selection = $0 }, ask: session.episodes == nil ? nil : { asking = true })
+                        .disabled(work.picked != nil)
                 }
                 if connection.isLocal { head(picks) } else if connection.hasFilters { TodaySections(connection: connection, marks: marks, selection: selection, showsBrief: !hasColumn) }
             }
@@ -367,12 +369,12 @@ struct ShelfListing: View {
                 }
             }
         }
-        .modifier(RowQuestions(connection: connection, work: work, items: onScreen(picks, isNews ? [connection.begun.map(\.item), newest(picks).compactMap { if case .article(let item) = $0 { item } else { nil } }, local] : [open, noted, local])))
+        .modifier(RowQuestions(connection: connection, work: work, items: onScreen(picks, isNews ? [newest(picks).compactMap { if case .article(let item) = $0 { item } else { nil } }, local] : [open, noted, local])))
         .task(id: News(stamp: connection.stamp, rows: list.items.count, total: connection.facets.value?.total, day: midnights, folded: connection.foldedNames)) {
             guard isNews else { return }
             // Every letter of a note counts as a change.
-            if !news.isEmpty, (try? await Task.sleep(for: .milliseconds(500))) == nil { return }
-            if let new = await connection.arrivals(), let brief = await Optional(connection.edition()), !Task.isCancelled { (news, edition) = (new, brief) }
+            if news != nil, (try? await Task.sleep(for: .milliseconds(500))) == nil { return }
+            if let new = await connection.arrivals(folding: connection.foldedNames), let brief = await Optional(connection.edition()), !Task.isCancelled { (news, edition) = (new, brief) }
         }
         .fullScreenCover(isPresented: $asking) {
             if let episodes = session.episodes { AskCover(episodes: episodes).environment(\.tabRoom, 0) }
@@ -425,7 +427,7 @@ struct ShelfListing: View {
         let offered = hasColumn && recommends ? Set(picks.map(\.item.key)) : []
         let folded = connection.foldedNames
         var sources = Set<String>()
-        return Array(news.compactMap { one -> Arrival? in
+        return Array((news ?? []).compactMap { one -> Arrival? in
             guard case .article(let found) = one else { return one }
             let item = connection.merged(found)
             if offered.contains(item.key) { return nil }
@@ -442,7 +444,7 @@ struct ShelfListing: View {
             } else if let problem = connection.facets.problem ?? connection.reading.problem {
                 Note(text: "分类或继续阅读没有读到。\(problem)", action: ("重试", { Task { await connection.refreshToday() } })).plainRow()
             }
-            if list.loaded, !isBlank, rows.isEmpty, !list.loading { empty.plainRow() }
+            if news != nil, list.loaded, !isBlank, rows.isEmpty, !list.loading { empty.plainRow() }
             ForEach(rows) { one in
                 switch one {
                 case .article(let item): line(item, isUnderDay: false, isLast: one.id == rows.last?.id)
@@ -542,8 +544,9 @@ struct ShelfListing: View {
 
     /// One article may stand in several parts of the page.
     private func onScreen(_ picks: [Pick], _ parts: [[ShelfItem]]) -> [ShelfItem] {
-        var items = picks.map(\.item), seen = Set<ShelfItem.Key>()
-        if list.onlyToday, let resumed = connection.resumed { items.append(resumed.item) }
+        // On 「今天」 of this phone the recommended ones are only in the column, and what was begun is not for choosing several.
+        var items = isNews ? [] : picks.map(\.item), seen = Set<ShelfItem.Key>()
+        if list.onlyToday, !isNews, let resumed = connection.resumed { items.append(resumed.item) }
         if offersLater { items += laters }
         for part in parts { items += part }
         return items.filter { seen.insert($0.key).inserted }
@@ -599,7 +602,7 @@ struct ShelfListing: View {
     }
 
     @ViewBuilder private func head(_ picks: [Pick]) -> some View {
-        if isNews, !connection.begun.isEmpty {
+        if isNews, !connection.begun.isEmpty, work.picked == nil {
             let begun = connection.begun
             TitledSection {
                 ForEach(begun, id: \.item.key) { one in

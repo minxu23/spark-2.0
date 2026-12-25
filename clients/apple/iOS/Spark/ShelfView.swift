@@ -159,6 +159,8 @@ struct ShelfView: View {
                 (place.base, place.shelf, place.topics) = (nil, nil, true)
             })
         }
+        // Where only a service is shown, 「复盘」 has no notes, so they stay here.
+        if !connection.isLocal, connection.hasLists { all.append(part(.notes, Image(.notes), lists?.notes)) }
         let fixed = all.count
         // 「云端」 stands here, before what was shared, once the service says how much is new there.
         if connection.guests != nil || !connection.isLocal, connection.hasLists { all.append(part(.shared, Image(systemName: "person.2"), lists?.shared ?? 0)) }

@@ -36,6 +36,10 @@ import Testing
         // One alone, those that name no meeting, and what came before the days counted stand by themselves.
         #expect(all.dropFirst(2).map { if case .article(let item) = $0 { item.id } else { "" } } == ["one", "also", "loose", "early"])
         #expect(try await library.arrivals(since: 100, limit: 2, [:], nil).count == 2)
+        // A folded source stands once, and does not take the room of the others.
+        try await put(library, "news2", "信息", "某来源", at: 499)
+        let folded = try await library.arrivals(since: 100, limit: 2, folding: ["某来源"], [:], nil)
+        #expect(folded.map(\.id) == ["doc/news", "会议\n示例大会"])
     }
 
     @Test func theEditionIsTodaysAndKeepsItsNumbers() async throws {

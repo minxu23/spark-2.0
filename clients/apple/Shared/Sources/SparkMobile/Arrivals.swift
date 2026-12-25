@@ -22,8 +22,8 @@ public struct Edition: Sendable, Equatable {
 }
 
 extension LocalLibrary {
-    /// The newest first. Two or more of one meeting or programme since `since` stand as one, where the newest of them would.
-    func arrivals(since: Int, limit: Int, _ own: [String: State], _ there: Guests.Snapshot?) throws -> [Arrival] {
+    /// The newest first, and of a folded source only the newest. Two or more of one meeting or programme since `since` stand as one, where the newest of them would.
+    func arrivals(since: Int, limit: Int, folding: Set<String> = [], _ own: [String: State], _ there: Guests.Snapshot?) throws -> [Arrival] {
         try load()
         let (lists, states) = lists(own, there), present = lists.present(by: .newest).filter { $0.category != "简报" }
         func batch(_ entry: Entry) -> String? {
@@ -31,12 +31,13 @@ extension LocalLibrary {
         }
         var counts = [String: Int]()
         for entry in present { if let name = batch(entry) { counts[name, default: 0] += 1 } }
-        var result = [Arrival](), listed = Set<String>()
+        var result = [Arrival](), listed = Set<String>(), folded = Set<String>()
         for entry in present {
             if result.count >= limit { break }
             if let name = batch(entry), counts[name, default: 0] > 1 {
                 if listed.insert(name).inserted { result.append(.batch(category: entry.category, name: entry.source, count: counts[name]!, updated: entry.updated)) }
             } else if let item = item(entry, lists, states) {
+                if let source = item.source, folding.contains(source), !folded.insert(source).inserted { continue }
                 result.append(.article(item))
             }
         }
@@ -55,10 +56,10 @@ extension LocalLibrary {
 
 extension Connection {
     /// Of the last seven days, today among them.
-    public func arrivals(limit: Int = 40, now: Date = Date(), calendar: Calendar = .current) async -> [Arrival]? {
+    public func arrivals(limit: Int = 40, folding: Set<String> = [], now: Date = Date(), calendar: Calendar = .current) async -> [Arrival]? {
         guard isLocal, let library = session?.library else { return nil }
         let today = calendar.startOfDay(for: now), since = calendar.date(byAdding: .day, value: -6, to: today) ?? today
-        let found = try? await library.arrivals(since: Int(since.timeIntervalSince1970), limit: limit, store.states, guests?.snapshot)
+        let found = try? await library.arrivals(since: Int(since.timeIntervalSince1970), limit: limit, folding: folding, store.states, guests?.snapshot)
         // So that their pages can be opened.
         know((found ?? []).compactMap { if case .article(let item) = $0 { item } else { nil } })
         return found

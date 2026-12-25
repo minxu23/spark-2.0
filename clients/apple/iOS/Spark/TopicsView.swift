@@ -73,13 +73,18 @@ struct TopicsPage: View {
     @State private var shown = 40
     @State private var showsSingles = false
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(Place.self) private var place
 
     var body: some View {
         List {
             if let topics {
                 // The words of the cloud keep their size, so large letters get the list only.
                 if !size.isAccessibilitySize { TopicCloudView(topics: topics.all) { step = .topic($0) }.plainRow() }
-                WeekTopic(connection: connection) { step = .marks }
+                WeekTopic(connection: connection) {
+                    // What 「全部文章」 there sets has to be a change.
+                    place.review = nil
+                    step = .marks
+                }
                 tags(topics)
                 if !topics.alike.isEmpty {
                     SectionTitle("整理").plainRow()
