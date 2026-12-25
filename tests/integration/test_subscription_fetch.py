@@ -1,4 +1,5 @@
 """Offline transport and parser tests."""
+import gzip
 from io import BytesIO
 import os
 import tempfile
@@ -215,6 +216,34 @@ y = 2</pre><script>bad</script></div></body></html>""".encode(), b"Content-Type:
             self.stream.makefile.return_value = response
             with patch.object(fetch, "_FEED_LIMIT", 32), self.assertRaises(ValueError):
                 fetch.discover(URL)
+
+    def test_compressed_answers(self):
+        body = b"<rss><channel><item><title>A</title><link>/a</link></item></channel></rss>"
+        packed, headers = gzip.compress(body), b"Content-Encoding: gzip\r\n"
+        self.stream.makefile.return_value = ok(packed, headers)
+        self.assertEqual([row["title"] for row in fetch.discover(URL)], ["A"])
+        self.stream.makefile.return_value = ok(packed[:-12], headers)
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            fetch.discover(URL)
+        # A small answer that unpacks to far more than the limit.
+        self.stream.makefile.return_value = ok(gzip.compress(b"x" * (fetch._LIMIT * 20)), b"Content-Type: text/html\r\n" + headers)
+        with self.assertRaisesRegex(ValueError, "too large"):
+            fetch.article(URL)
+
+    def test_control_characters_do_not_cost_the_feed(self):
+        self.stream.makefile.return_value = ok(b"<rss><channel><item><title>A\x0bB</title><link>/a</link></item></channel></rss>")
+        self.assertEqual([row["title"] for row in fetch.discover(URL)], ["A B"])
+
+    def test_broken_connection_is_tried_once_more(self):
+        body = b"<rss><channel><item><title>A</title><link>/a</link></item></channel></rss>"
+        self.stream.makefile.return_value = ok(body)
+        self.raw.connect.side_effect = [ConnectionResetError, None]
+        self.assertEqual(len(fetch.discover(URL)), 1)
+        self.raw.connect.side_effect = ConnectionResetError
+        self.raw.connect.reset_mock()
+        with self.assertRaises(ConnectionResetError):
+            fetch.discover(URL)
+        self.assertEqual(self.raw.connect.call_count, 2)
 
     def test_dns_timeout(self):
         def slow(*args, **kwargs):

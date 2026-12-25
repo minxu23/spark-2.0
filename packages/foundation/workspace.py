@@ -27,13 +27,13 @@ READING = frozenset({
     "capabilities", "search", "versions", "pull", "read", "sharing", "shelf", "reader", "reading_earlier", "shelf_facets", "brief", "related",
     "report_get", "personal_get", "continuity_list", "review_get", "handoff_resolve", "jobs", "status", "preview", "storage",
     "public_sources", "public_latest", "public_marks", "subscription_sources", "subscription_inbox",
-    "model_settings", "relays",
+    "model_settings", "relays", "articles",
     "investment_list", "investment_get", "investment_history", "investment_material_read",
     "investment_context", "investment_today", "investment_lessons",
 })
 # These open one thing and are done in milliseconds.
 QUICK = frozenset({"capabilities", "read", "versions", "sharing", "reader", "personal_get", "status", "preview",
-                   "storage", "model_settings", "relays", "subscription_sources"})
+                   "storage", "model_settings", "relays", "articles", "subscription_sources"})
 # Python runs one thread at a time. More long requests at once slow each other down so much that all of them end later.
 # So two members may ask for lists at the same time, and what is quick never waits behind lists.
 LISTS_AT_ONCE, QUICK_AT_ONCE = 2, 2
@@ -143,6 +143,7 @@ class Workspace:
         self.answers, self.answering = {}, {}
         # When YouTube last refused this server.
         self.turned_away = 0
+        self.articles_first = False
         require(mode in ("local","team", "cloud") and quota > 0)
         self.path, self.mode, self.quota = path, mode, quota
         self.turns, self.callers = Turns(), {}
@@ -153,7 +154,7 @@ class Workspace:
             with closing(sqlite3.connect(path, timeout=10)) as c:
                 c.execute("PRAGMA journal_mode=WAL")
         with self.transaction() as c:
-            from . import continuity, investment, library, member_models, reading, relays, reports, subscription_history, tasks
+            from . import articles, continuity, investment, library, member_models, reading, relays, reports, subscription_history, tasks
             c.executescript(subscription_history.SCHEMA + """
             CREATE TABLE IF NOT EXISTS subscription_sources(
                 id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
@@ -193,7 +194,7 @@ class Workspace:
             CREATE TABLE IF NOT EXISTS trash(doc TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS grants(doc TEXT,member TEXT,expires INTEGER,PRIMARY KEY(doc,member));
             CREATE TABLE IF NOT EXISTS writes(owner TEXT,request TEXT,hash TEXT,result TEXT,PRIMARY KEY(owner,request));
-            """ + reading.SCHEMA + library.SCHEMA + reports.SCHEMA + continuity.SCHEMA + investment.SCHEMA + tasks.SCHEMA + relays.SCHEMA + member_models.SCHEMA)
+            """ + reading.SCHEMA + library.SCHEMA + reports.SCHEMA + continuity.SCHEMA + investment.SCHEMA + tasks.SCHEMA + relays.SCHEMA + member_models.SCHEMA + articles.SCHEMA)
             from . import devices
             c.execute("BEGIN IMMEDIATE")
             if "frozen" not in {r[1] for r in c.execute("PRAGMA table_info(account_deletions)")}:
@@ -493,7 +494,7 @@ class Workspace:
         me, role = user["id"], user["role"]
         event["actor"] = me
         self.remember_caller(token, me)
-        from . import account, member_models, relays, storage
+        from . import account, articles, member_models, relays, storage
         if op in GROWING:
             event["stored"] = storage.measure(c, me, op)
         eligible = self.mode == "cloud" and role == "member" and not paired
@@ -549,6 +550,9 @@ class Workspace:
         if op in relays.OPERATIONS:
             require(role != "guest", 403, "read_only")
             return relays.call(self, c, op, me, data, now)
+        if op in articles.OPERATIONS:
+            require(role != "guest", 403, "read_only")
+            return articles.call(self, c, op, me, data, now)
         if op in member_models.OPERATIONS:
             require(role != "guest", 403, "read_only")
             return member_models.call(self, c, op, me, data, now)
@@ -586,7 +590,8 @@ class Workspace:
                         documentImport=available and not paired and role in ("owner", "member"),
                         reading=available, taskExecution=available, episodeTerms=tasks.episode_terms(self, c, me), reviewAnswers=available and review_answers.available(self, role, paired),
                         reviewChoice=review_answers.shown(self, c, me, role, paired) if available else "",
-                        memberModels=available and self.own_models and role != "guest" and not paired, subscriptionSources=can_manage_sources,
+                        memberModels=available and self.own_models and role != "guest" and not paired,
+                        articleEdition=available and self.own_models and self.enabled and role != "guest", subscriptionSources=can_manage_sources,
                         subscriptionAutomation=can_manage_sources, jobBatch=available and role != "guest", jobPause=available and self.enabled and role != "guest", service=self.mode, member=me, role=role, paired=paired,
                         workspace=c.execute("SELECT id FROM identity").fetchone()[0],
                         episode=available and self.enabled and role != "guest", quota=self.quota,
@@ -911,8 +916,9 @@ class Workspace:
 
     def recover(self, only=None):
         # Only the exclusive service owner may recover interrupted jobs. `only` names those of one consumer.
-        from . import continuity, tasks
+        from . import articles, continuity, tasks
         with self.transaction() as c:
+            articles.recover(c, only)
             affected = [row for row in c.execute(
                 "SELECT id, owner, state, transcript FROM jobs WHERE state IN ('running','pausing','cancelling')"
             ).fetchall() if only is None or row["id"] in only]
@@ -931,8 +937,15 @@ class Workspace:
                                            tasks.revision(c, item["id"]), 0, now, None)
 
     def step(self, execute, lane=None, claimed=None):
-        from . import tasks
-        return tasks.step(self, execute, lane, claimed)
+        from . import articles, tasks
+        episodes = lambda: tasks.step(self, execute, lane, claimed)
+        if not self.own_models or lane not in (None, "summarize"):
+            return episodes()
+        # Articles and episodes take turns, so that neither waits for a long list of the other.
+        self.articles_first = not self.articles_first
+        work = [lambda: articles.step(self, execute, claimed), episodes]
+        first, second = work if self.articles_first else work[::-1]
+        return first() or second()
 
     def write(self, c, me, row, data, now):
         """Store one checked article. The caller keeps the receipt."""

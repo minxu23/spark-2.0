@@ -71,13 +71,16 @@ globalThis.createEditor = host => {
   }
 
   function linkForm() {
+    const model = host.articleModel();
     modal("收录", `${tabs("link")}<form id="clip-form">
       <label>链接<textarea name="urls" rows="5" placeholder="每行一个 HTTPS 地址" required></textarea></label>
+      ${model ? `<label><span><input type="checkbox" name="organize" checked> 收录后由 ${esc(model)} 翻译并写小结，费用由模型服务商向你收取</span></label>` : ""}
       </form><p>网页会立即抓取正文，存到你的书架。节目要先确认模型和费用。不会建立订阅。</p>`,
       button("取消", "close") + '<button class="primary" form="clip-form">收录</button>');
     $("clip-form").addEventListener("submit", event => {
       event.preventDefault();
-      host.clip(new FormData(event.currentTarget).get("urls").split(/\r?\n/).map(value => value.trim()).filter(Boolean));
+      host.clip(new FormData(event.currentTarget).get("urls").split(/\r?\n/).map(value => value.trim()).filter(Boolean),
+        event.currentTarget.querySelector('[name="organize"]')?.checked ? model : "");
     });
   }
 
