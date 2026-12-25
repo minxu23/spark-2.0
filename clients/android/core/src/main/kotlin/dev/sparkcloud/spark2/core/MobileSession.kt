@@ -41,6 +41,8 @@ class Connection internal constructor(
     internal val writer = WritingClient(client.route, token, client.transport, session.background)
     /** Brings the notes and choices of a service here and back. */
     val sync = ReadingSync(this)
+    /** The public directory and the square, on a Cloud that opens them to phones. */
+    val square: Square? = if (isLocal || !info.publicSources) null else Square(this)
     /** The items as the service listed them last. */
     private val known = mutableMapOf<ShelfItem.Key, ShelfItem>()
     internal val pages = mutableMapOf<ShelfItem.Key, ReaderPage>()
@@ -354,22 +356,19 @@ class Connection internal constructor(
         null
     }
 
-    /** Moves several articles into the trash and then reads the lists once. Returns what stayed and why. */
-    suspend fun archive(items: List<ShelfItem>): String? = whole {
-        val library = library ?: return@whole "这里不能移到废纸篓。"
-        var left = 0
-        var reason: String? = null
-        for (item in items) if (item.away == null) try {
-            library.setArchived(item.id, true)
-            forget(item.key)
-            pages.remove(item.key)
-        } catch (problem: LocalLibrary.Problem) {
-            left += 1
-            reason = reason ?: problem.words
-        }
+    /** Looks for what takes room without any use. Null when the library cannot be read. */
+    suspend fun unused(): Unused? = try { library?.unused() } catch (_: LocalLibrary.Problem) { null }
+
+    /** Takes that away for good. Returns what to say about it. */
+    suspend fun clean(chosen: List<Unused.Picture>, remains: Boolean): Pair<Long, String?> = whole {
+        val (freed, kept) = try { library?.clean(chosen, remains) ?: (0L to 0) } catch (problem: LocalLibrary.Problem) { return@whole 0L to problem.words }
+        for (id in chosen.map { it.article }.toSet()) changed(id)
         refreshLists()
-        if (left == 0) null else if (items.size == 1) reason else "有 $left 篇没有移动。$reason"
+        freed to if (kept > 0) "$kept 张图片刚刚又被用到，没有删除。" else null
     }
+
+    /** One of these pictures, to look at. */
+    suspend fun picture(of: Unused.Picture): ByteArray? = try { library?.file(of.article, of.name) } catch (_: LocalLibrary.Problem) { null }
 
     sealed interface Shared {
         class Page(val address: String) : Shared

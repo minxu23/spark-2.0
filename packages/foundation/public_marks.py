@@ -6,7 +6,7 @@ paragraph, so a count never carries text and an edited paragraph simply stops ma
 import re
 import unicodedata
 
-from . import reading
+from . import exact_marks, reading
 from . import subscription_history as history
 from .public_sources import listed_item
 from .public_text import LIMIT, prepare
@@ -93,7 +93,9 @@ def sync(c, user, data, now):
     if not comparable(material):
         return
     parts = paragraphs(material["body"])
-    marked = {digest(parts[mark["paragraph"]]) for mark in material["marks"] if mark["section"] == "body"}
+    # A mark whose words are gone from the text has no paragraph any more.
+    marks = [*material["marks"], *exact_marks.load(c, me, material).values()]
+    marked = {digest(parts[mark["paragraph"]]) for mark in marks if mark["section"] == "body" and "paragraph" in mark}
     c.executemany("INSERT INTO public_highlights VALUES(?,?,?)",
                   [(row["item"], value, me) for value in marked if value])
 

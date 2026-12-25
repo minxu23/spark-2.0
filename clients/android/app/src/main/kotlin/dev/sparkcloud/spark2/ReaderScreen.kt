@@ -254,7 +254,15 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
             if (clipper != null) session.episodes?.let { EpisodeActions(page, it, { listening = true }) { menu = false } }
             if (!host.isLocal && host.canChoose) {
                 HorizontalDivider(color = Spark.colors.rule)
-                ItemActions(connection, connection.merged(page.listed), place) { menu = false }
+                ItemActions(connection, connection.merged(page.listed), place, archived = back) { menu = false }
+            }
+            publicSquare?.let { square ->
+                val there = remember(menu) { square.own(page) }
+                if (there != null) {
+                    HorizontalDivider(color = Spark.colors.rule)
+                    if (there.kind == ResourceKind.DOC) entry("推荐到广场…") { square.draft.recommend(there.id); place.over = Place.Over.Publish() }
+                    if (square.hasMarks) entry("公开划线") { place.over = Place.Over.PublicMarks(page, there) }
+                }
             }
             // What others own is not handed on from here.
             if (host.isLocal) {
@@ -568,7 +576,7 @@ private fun Trouble(page: ReaderPage) {
 }
 
 @Composable
-private fun LimitedField(text: String, change: (String) -> Unit, name: String, hint: String, limit: Int) = Column {
+internal fun LimitedField(text: String, change: (String) -> Unit, name: String, hint: String, limit: Int) = Column {
     Field(text, { change(it.firstPoints(limit)) }, name, hint = hint, lines = 12)
     val count = text.codePointCount(0, text.length)
     if (count > limit * 9 / 10) Meta("$count/$limit")
@@ -612,7 +620,7 @@ private fun rememberWords(key: Any?, kept: String): Words {
 
 /** The note of one highlight. Leaving in any way keeps what was written. */
 @Composable
-fun MarkScreen(page: ReaderPage, id: String, made: List<String>, close: () -> Unit) {
+fun MarkScreen(page: ReaderPage, id: String, made: List<String>, /** Shows what is about to be public. */ publish: () -> Unit, close: () -> Unit) {
     val context = LocalContext.current
     val state by page.state.collectAsStateWithLifecycle()
     val present = state.record.highlights.firstOrNull { it.id == id }
@@ -639,6 +647,25 @@ fun MarkScreen(page: ReaderPage, id: String, made: List<String>, close: () -> Un
         else trouble(state, present)?.let { Text(it, color = Spark.colors.warm) }
         LimitedField(words.text, { words.type(it); page.setNote(id, it) }, "笔记", "写下想法", Highlight.NOTE_LIMIT)
         quote?.let { PlainButton("复制文字") { context.copy(it) } }
+        val square = publicSquare
+        val there = remember(square, page) { square?.own(page) }
+        val paragraph = highlight?.let(page::paragraph)
+        if (square != null && there != null && paragraph != null) {
+            val scope = rememberCoroutineScope()
+            var isAsking by remember(id) { mutableStateOf(false) }
+            var problem by remember(id) { mutableStateOf<String?>(null) }
+            PlainButton(if (isAsking) "正在准备…" else "公开这条…") {
+                if (isAsking) return@PlainButton
+                isAsking = true
+                problem = null
+                scope.launch {
+                    problem = square.draft.annotate(there, paragraph, words.text.trim())
+                    isAsking = false
+                    if (problem == null) publish()
+                }
+            }
+            problem?.let { Text(it, color = Spark.colors.warm, style = Spark.meta) }
+        }
         PlainButton("删除划线", Spark.colors.warm) { if (words.text.isBlank()) { page.removeHighlights(ids); close() } else deleting = true }
         if (deleting) Question({ deleting = false }, { PlainButton("删除", Spark.colors.warm) { deleting = false; page.removeHighlights(ids); close() } },
                                   dismissButton = { PlainButton("取消") { deleting = false } }, title = { Text("删除这处划线？") }, text = { Text("写在这里的笔记会一起删除，不能恢复。") })
@@ -661,7 +688,7 @@ private fun Moved(page: ReaderPage, id: String) {
 
 /** All highlights of one article with a thought about the whole. */
 @Composable
-fun NotesScreen(page: ReaderPage, isBeside: Boolean = false, close: () -> Unit) {
+fun NotesScreen(page: ReaderPage, place: Place, isBeside: Boolean = false, close: () -> Unit) {
     val state by page.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val reflection = rememberWords(page, state.record.reflection)
@@ -669,7 +696,7 @@ fun NotesScreen(page: ReaderPage, isBeside: Boolean = false, close: () -> Unit) 
     // Beside the article it stands there for as long as somebody reads, and what others write has to arrive.
     if (!isBeside || isFocused) Writing(page)
     var editing by remember(page) { mutableStateOf<String?>(null) }
-    editing?.let { return MarkScreen(page, it, emptyList()) { editing = null } }
+    editing?.let { return MarkScreen(page, it, emptyList(), { place.over = Place.Over.Publish(place.over) }) { editing = null } }
     BackHandler(onBack = close)
     Sheet("笔记", "关闭", close) {
         Trouble(page)

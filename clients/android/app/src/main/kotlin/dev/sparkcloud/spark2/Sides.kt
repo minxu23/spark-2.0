@@ -75,6 +75,8 @@ sealed interface Side {
     data class Topic(val name: String) : Side
     /** The latest highlights about the topic of the week. */
     data object Marks : Side
+    /** What a Cloud offers to all its members, on the shelf. */
+    enum class Public(val title: String) : Side { LATEST("最新"), SOURCES("来源"), POSTS("广场"), OWN("我发布的") }
 
     val saved: String
         get() = when (this) {
@@ -85,6 +87,8 @@ sealed interface Side {
             Marks -> "marks"
             is Kind -> (if (isSingle) "single " else "kind ") + kind.name
             is Topic -> "topic $name"
+            // It needs the connection, which is not there at once after a new start.
+            is Public -> ""
         }
 
     companion object {
@@ -179,7 +183,7 @@ private fun Overview(connection: Connection, place: Place) {
 }
 
 @Composable
-private fun Wide(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp), content = content)
+internal fun Wide(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp), content = content)
 
 /** Opens the article at these words. */
 private fun MobileSession.show(connection: Connection, quote: LookBack.Quote, place: Place) {
@@ -202,6 +206,7 @@ fun SidePage(connection: Connection, place: Place, look: Side, covered: Boolean)
             Side.Alike -> Alike(connection, place) { SubTop("相近主题", back) }
             is Side.Topic -> OneTopic(connection, place, look.name, covered, back)
             Side.Marks -> Marks(connection, place) { SubTop(it, back) }
+            is Side.Public -> PublicPage(connection, place, look, back)
         }
     }
 }

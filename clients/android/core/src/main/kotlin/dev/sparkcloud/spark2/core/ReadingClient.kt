@@ -18,7 +18,9 @@ import kotlinx.serialization.json.JsonPrimitive
 class ReadingClient(val route: ServiceRoute, private val token: String, internal val transport: Transport, private val background: CoroutineContext = EmptyCoroutineContext) {
     internal enum class Operation(val key: String) {
         CAPABILITIES("capabilities"), SHELF("shelf"), FACETS("shelf_facets"), BRIEF("brief"), READER("reader"), READ("read"), STATUS("pair_status"), LEAVE("pair_leave"),
-        PERSONAL("personal_get"), RECENT("continuity_list"), REPORT("report_get"), VERSIONS("versions"), PULL("pull"), RELATED("related")
+        PERSONAL("personal_get"), RECENT("continuity_list"), REPORT("report_get"), VERSIONS("versions"), PULL("pull"), RELATED("related"),
+        PUBLIC_SOURCES("public_sources"), PUBLIC_LATEST("public_latest"), PUBLICATIONS("publication_list"), PUBLISHED("publication_history"),
+        PUBLIC_COPY("publication_prepare"), PUBLIC_PICTURE("publication_picture"), PUBLIC_MARKS("public_marks")
     }
 
     // Used from the main thread only, like the session that owns it.
@@ -147,12 +149,51 @@ class ReadingClient(val route: ServiceRoute, private val token: String, internal
         throw ReadingProblem(Kind.UNREADABLE)
     }
 
+    // The public side of a Cloud
+
+    internal suspend fun publicSources(): PublicDirectory = call(Operation.PUBLIC_SOURCES)
+
+    internal suspend fun publicLatest(source: String, after: String?): PublicDirectory.Page {
+        val page = call<PublicDirectory.Page>(Operation.PUBLIC_LATEST, *listOfNotNull(("source" to JsonPrimitive(source)).takeIf { source.isNotEmpty() }, after?.let { "after" to JsonPrimitive(it) }).toTypedArray())
+        // A repeated cursor would load the same page for ever.
+        if (page.next != null && (page.next == after || page.items.isEmpty())) throw ReadingProblem(Kind.UNREADABLE)
+        return page
+    }
+
+    /** The square, or what this person published. */
+    internal suspend fun publications(own: Boolean, before: Long?): Publication.Page {
+        val page = call<Publication.Page>(if (own) Operation.PUBLISHED else Operation.PUBLICATIONS, *listOfNotNull(before?.let { "before" to JsonPrimitive(it) }).toTypedArray())
+        if (!page.isValid(before, own)) throw ReadingProblem(Kind.UNREADABLE)
+        return page
+    }
+
+    /** The public copy of an own article. Nothing is published by asking for it. */
+    internal suspend fun publicCopy(id: String, placed: Boolean): PublicCopy =
+        call<PublicCopy>(Operation.PUBLIC_COPY, *listOfNotNull("id" to JsonPrimitive(id), ("placed" to JsonPrimitive(true)).takeIf { placed }).toTypedArray())
+            .also { if (it.rev <= 0 || it.notes < 0 || it.images < 0) throw ReadingProblem(Kind.UNREADABLE) }
+
+    internal suspend fun publicQuote(place: PublicPlace): PublicQuote =
+        call<PublicQuote>(Operation.PUBLIC_COPY, "anchor" to place.field).also { if (!SparkText.hasVisibleText(it.quote)) throw ReadingProblem(Kind.UNREADABLE) }
+
+    @Serializable
+    private class Picture(val data: String)
+
+    private suspend fun picture(vararg fields: Pair<String, JsonElement>): ByteArray =
+        call<Picture>(Operation.PUBLIC_PICTURE, *fields).let { try { Base64.getDecoder().decode(it.data) } catch (_: IllegalArgumentException) { throw ReadingProblem(Kind.UNREADABLE) } }
+
+    /** A picture as others would receive it. */
+    internal suspend fun draftPicture(document: String, rev: Int, name: String): ByteArray =
+        picture("document" to JsonPrimitive(document), "rev" to JsonPrimitive(rev), "name" to JsonPrimitive(name))
+    internal suspend fun publicPicture(id: String, position: Int): ByteArray = picture("id" to JsonPrimitive(id), "position" to JsonPrimitive(position))
+
+    internal suspend fun publicMarks(item: ShelfItem.Key): PublicMarks = call(Operation.PUBLIC_MARKS, "kind" to JsonPrimitive(item.kind.key), "id" to JsonPrimitive(item.id))
+
     companion object {
         internal fun target(item: ShelfItem.Key) = JsonObject(mapOf("kind" to JsonPrimitive(item.kind.key), "id" to JsonPrimitive(item.id)))
 
         internal fun limits(operation: String, tried: Boolean): Transport.Limits {
             // `read` carries every attachment as base64, about 14 MB. The other clients wait as long.
-            val total = when (operation) { "read", "put" -> 180L; "reader" -> 90L; else -> 30L }
+            val total = when (operation) { "read", "put" -> 180L; "reader", "publication_prepare", "publication_picture", "publication_publish", "publication_list", "publication_history" -> 90L; else -> 30L }
             return Transport.Limits(connect = if (tried) 30 else 8, total = total)
         }
 

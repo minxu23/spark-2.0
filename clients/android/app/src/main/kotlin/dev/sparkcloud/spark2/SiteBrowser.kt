@@ -171,7 +171,7 @@ fun ProofScreen(clipper: Clipper, id: String, address: String, close: () -> Unit
                 }
             }
         }
-        Text(problem ?: "在这里完成网站要求的验证，正文出现后点「读取这一页」。关闭后不保留登录。", Modifier.padding(start = 21.dp, end = 21.dp, bottom = 10.dp),
+        Text(problem ?: "网页可能要等半分钟才出现。完成网站要求的验证，看到正文后点「读取这一页」。关闭后不保留登录。", Modifier.padding(start = 21.dp, end = 21.dp, bottom = 10.dp),
              color = if (problem == null) Spark.colors.muted else Spark.colors.warm, style = Spark.meta)
         SitePage(address, isProof = true, shown = { view = it })
     }

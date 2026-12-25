@@ -248,7 +248,7 @@ fun Sheet(title: String, close: String, onClose: () -> Unit, action: (@Composabl
 
 /** The same for a page that scrolls by itself. */
 @Composable
-fun SheetFrame(title: String, close: String, onClose: () -> Unit, action: (@Composable () -> Unit)? = null, content: @Composable () -> Unit) =
+fun SheetFrame(title: String, close: String, onClose: () -> Unit, action: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) =
     // Without the pointer input a finger beside the words would reach the page below.
     Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.paper).safeDrawingPadding().imePadding()) {
         Top(title, { if (close == "关闭" || close == "返回") Buttons { BackButton(onClose) } else PlainButton(close, run = onClose) }, action)

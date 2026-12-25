@@ -94,12 +94,10 @@ class Publications(unittest.TestCase):
         self.assertCountEqual(rows, [("failed", "")]*11 + [("denied", "")])
 
     def test_permissions(self):
-        pair = self.space.call("pair", self.member, {})["pairing"]
-        device = self.space.call("redeem", pair, dict(label="test"))["token"]
         team = Workspace(self.root / "team", "team", self.owner)
         local = Workspace(self.root / "local", "local", self.owner)
         for space, token in [(team, self.owner), (team, self.join(team, "member")), (local, self.owner),
-                             (self.space, self.join(self.space, "guest")), (self.space, device)]:
+                             (self.space, self.join(self.space, "guest"))]:
             self.assertFalse(space.call("capabilities", token, {})["publicationHistory"])
             for op in publications.OPERATIONS:
                 self.reject(403, space.call, op, token, {})

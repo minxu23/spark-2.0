@@ -539,6 +539,57 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     suspend fun size(): Size = work { Size(entries.values.count { !it.archived }, documents.walkBottomUp().filter { it.isFile }.sumOf { it.length() }, damaged) }
 
+    // Making room
+
+    /** What nothing in the library uses any more. Looking changes nothing. */
+    suspend fun unused(): Unused = work {
+        val pictures = mutableListOf<Unused.Picture>()
+        for (entry in entries.values) if (!entry.archived && entry.page == null && !draft(entry.id).exists()) {
+            val spare = spare(entry) ?: continue
+            pictures += spare.map { Unused.Picture(entry.id, entry.title, it.name, it.digest, it.size.toLong(), isRecent = clock() - entry.updated < 86_400) }
+        }
+        val remains = entries.values.flatMap(::remains)
+        Unused(pictures.sortedByDescending { it.bytes }, remains.size, remains.sumOf { it.length() })
+    }
+
+    /** The pictures that the text does not name in any form. Null when the text cannot be read. Other files, such as the PDF of a paper, belong to the article without being named. */
+    private fun spare(entry: Entry): List<Entry.Attached>? {
+        val pictures = entry.files.filter { Unused.isPicture(it.name) }
+        if (pictures.isEmpty()) return emptyList()
+        val body = try { text(entry) + "\n" + given(entry).orEmpty() } catch (_: Problem) { return null }
+        // The name alone is enough, also inside of a code block or of words that Spark does not understand.
+        val words = SparkText.nfc(body + "\n" + ArticleBlock.percentDecoded(body) + "\n" + body.replace("\\", "").replace("&amp;", "&")).lowercase()
+        return pictures.filter { SparkText.nfc(it.name.substringAfterLast('/')).lowercase() !in words }
+    }
+
+    /** Left when Spark was ended in the middle of a change. No text and no list names them. */
+    private fun remains(entry: Entry): List<File> {
+        val names = entry.files.map { it.digest }.toSet()
+        return folder(entry.id).listFiles().orEmpty().filter { it.isFile && (BODY.matches(it.name) && it.name != file(entry).name || it.name.startsWith(".") && it.name.endsWith(".new")) } +
+            File(folder(entry.id), "files").listFiles().orEmpty().filter { it.isFile && it.name !in names }
+    }
+
+    /** Takes away the pictures that the person chose, as long as they are still unused, and the remains. Returns how many bytes came free and how many pictures had to stay. */
+    suspend fun clean(chosen: List<Unused.Picture>, remains: Boolean): Pair<Long, Int> = work {
+        var freed = 0L
+        var kept = 0
+        for ((id, pictures) in chosen.groupBy { it.article }) {
+            val entry = entries[id]?.takeIf { !it.archived && it.page == null && !draft(id).exists() }
+            val gone = entry?.let(::spare).orEmpty().filter { file -> pictures.any { it.name == file.name && it.digest == file.digest } }
+            kept += pictures.size - gone.size
+            if (entry == null || gone.isEmpty()) continue
+            // With a new version, so that a service hears of it.
+            val new = replace(entry, entry.title, text(entry)) { it.copy(files = entry.files - gone.toSet(), updated = entry.updated, summary = entry.summary) }
+            for (digest in gone.map { it.digest }.toSet()) if (new.files.none { it.digest == digest }) {
+                val file = File(File(folder(id), "files"), digest)
+                val size = file.length()
+                if (file.delete()) freed += size
+            }
+        }
+        if (remains) for (file in entries.values.flatMap(::remains)) { val size = file.length(); if (file.delete()) freed += size }
+        freed to kept
+    }
+
     // The other side of a synchronization
 
     /** One article as the service has it. */
@@ -810,14 +861,25 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         fun address(link: String?, category: String?, title: String): String? = link?.takeIf { it.isNotEmpty() && category !in SUMMARIES && category != "随手记" }?.let { own ->
             val identity = WebAddress.identity(own)
             // Some feeds name only their site, whatever the article.
-            if (WebAddress.video(own) == null && (category in listOf("播客", "会议") || WebAddress.isSite(own))) identity + "\n" + title else identity
+            // Asked of the bare address, as many add marks of advertising or a place to the one of their site.
+            if (WebAddress.video(own) == null && (category in listOf("播客", "会议") || WebAddress.isSite(identity))) identity + "\n" + title else identity
         }
-        val here = entries.values.filter { !it.archived }
         // An address that several articles have says nothing about any of them.
-        val places = here.mapNotNull { entry -> address(entry.link, entry.category, entry.title)?.let { it to entry.id } }.groupBy({ it.first }, { it.second }).filterValues { it.size == 1 }.mapValues { it.value[0] }
+        val (trash, places) = entries.values.mapNotNull { entry -> address(entry.link, entry.category, entry.title)?.let { it to entry } }
+            .partition { it.second.archived }.toList().map { all -> all.groupBy({ it.first }, { it.second }) }
         val known = links.entries.associate { it.value.remote to it.key }
         val addresses = rows.associate { it.key to address(it.link, it.category, it.title) }
         val doubled = rows.filter { addresses[it.key] != null }.groupBy { it.owner to addresses[it.key] }.filterValues { it.size > 1 }.keys
+
+        /** When an article went to the trash. Its entry was written then, and hardly ever since. */
+        fun buried(id: String) = File(folder(id), "entry.json").lastModified() / 1000
+        /** Whether the service has other words since the article went to the trash here. To share it there is no such change. */
+        fun hasChanged(row: ShelfItem, id: String): Boolean {
+            val link = links[id] ?: return row.updated > buried(id)
+            // An older service does not say which revision brought the text. Only its time tells then.
+            return row.rev > link.rev && (row.title != entries[id]?.title || row.textRev?.let { it > link.rev } ?: (row.updated > buried(id)))
+        }
+        fun isPart(row: ShelfItem, entry: Entry) = WebAddress.areParts(row.link, row.title, entry.link, entry.title)
 
         val twins = mutableMapOf<String, MutableList<ShelfItem>>()
         val guests = linkedMapOf<String, Pair<ShelfItem, MutableList<ShelfItem>>>()
@@ -833,12 +895,17 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                 val entry = entries[id]
                 if (entry != null && !entry.archived) twins.getOrPut(id) { mutableListOf() } += row
                 // The person took it away here. It comes back when it changes there.
-                else if (row.rev > (links[id]?.rev ?: Int.MAX_VALUE)) guests[Guests.name(row.key)] = row to mutableListOf()
+                else if (hasChanged(row, id)) guests[Guests.name(row.key)] = row to mutableListOf()
                 continue
             }
             val address = addresses[row.key]?.takeIf { (row.owner to it) !in doubled }
-            val twin = address?.let(places::get)
-            val leader = address?.let(leading::get)
+            val same = address?.let(places::get)
+            val twin = same?.singleOrNull()?.takeIf { !isPart(row, it) }?.id
+            if (twin == null && same == null && row.owner == member) {
+                val gone = address?.let(trash::get)?.filter { !isPart(row, it) }.orEmpty()
+                if (gone.isNotEmpty() && row.updated <= gone.maxOf { buried(it.id) }) continue
+            }
+            val leader = address?.let(leading::get)?.takeIf { name -> guests.getValue(name).first.let { !WebAddress.areParts(row.link, row.title, it.link, it.title) } }
             if (twin != null) twins.getOrPut(twin) { mutableListOf() } += row
             else if (leader != null) guests.getValue(leader).second += row
             else {
@@ -1157,6 +1224,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         const val MOST_BYTES = 10 * 1024 * 1024
         const val MOST_FILES = 32
         private const val GIVEN = "given.md"
+        private val BODY = Regex("body-\\d+\\.md")
         private const val WORDS = "words.json"
         /** The second one is there when Spark was ended while it wrote. */
         private val MADE = listOf("made.md", "made-next.md")

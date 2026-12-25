@@ -318,6 +318,20 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         _state.update { it.copy(section = section, jump = Jump(section, row, isAsked = true)) }
     }
 
+    /** Goes to the paragraph with these words, which another copy of the article may count differently. False when it is not here. */
+    fun goTo(words: String): Boolean {
+        val now = state.value
+        val paragraph = now.paragraphs[ReadingSection.BODY].orEmpty().indexOfFirst { ArticleText.plain(it) == words }
+        val block = now.blocks[ReadingSection.BODY].orEmpty().indexOfFirst { it.paragraph == paragraph }
+        if (paragraph < 0 || block < 0) return false
+        go(ReadingSection.BODY, block)
+        return true
+    }
+
+    /** The source of the paragraph that holds a highlight. Only the text itself can be shared with others. */
+    fun paragraph(highlight: Highlight): String? =
+        if (highlight.section != ReadingSection.BODY || highlight.id !in state.value.spots) null else state.value.paragraphs[ReadingSection.BODY]?.getOrNull(highlight.paragraph)
+
     /** The screen went there. Coming back to the page must not lead there again. */
     fun followed(jump: Jump) = _state.update { if (it.jump === jump) it.copy(jump = null) else it }
 
@@ -468,7 +482,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     /** The text of the original page as it stands on the web now. */
     suspend fun glance(page: PageReader.Page): State = withContext(connection.session.background) {
         val blocks = mapOf(ReadingSection.BODY to ArticleBlock.parse(page.text, page.title))
-        State(blocks = blocks, rows = blocks.mapValues { rows(it.value) }, facts = page.facts, isGlance = true)
+        State(blocks = blocks, rows = blocks.mapValues { rows(it.value) }, outlines = blocks.mapValues { headings(it.value) }, facts = page.facts, files = page.files.associate { it.name to it.data }, pictures = Pictures.READY, isGlance = true)
     }
 
     internal fun located(highlights: List<Highlight>, blocks: Map<ReadingSection, List<ArticleBlock>>) =
@@ -492,6 +506,17 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     internal fun confirmed(ids: Collection<String>) {
         confirming -= ids.toSet()
         _state.update { it.copy(moved = it.moved - ids.toSet()) }
+    }
+
+    /** Nothing of it stays readable, as the service does not list it any more. */
+    internal fun hide() {
+        reporting?.cancel()
+        places.clear()
+        confirming.clear()
+        gone.clear()
+        saved = null
+        isReport = null
+        _state.value = State(problem = MobileSession.message(ReadingProblem(ReadingProblem.Kind.REFUSED, 404)), record = store.record(item.key))
     }
 
     internal suspend fun failed(problem: ReadingProblem) {
