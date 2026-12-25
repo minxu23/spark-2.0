@@ -242,6 +242,8 @@ struct Drawing: Equatable {
         // Many Chinese fonts have one weight only.
         let face = isHeading ? look.style.heading : look.style.body
         let thin = look.bold && face != ReadingStyle.systemFont && base == FontShelf.shared.font(face, size: base.pointSize, weight: .regular)
+        // In a text whose face has no bold of its own, as 霞鹜文楷, strong words are set in the system's: 苹方 and SF Pro, as in Spark 1.0.
+        let borrows = !isHeading && face != ReadingStyle.systemFont && !FontShelf.shared.hasBold(face)
         for run in text.runs {
             let words = String(text[run.range].characters), intent = run.inlinePresentationIntent ?? []
             var style: [NSAttributedString.Key: Any] = [.font: base, .foregroundColor: color, .paragraphStyle: paragraph,
@@ -258,7 +260,10 @@ struct Drawing: Equatable {
                 map.addPicture(of: words)
                 continue
             }
-            if intent.contains(.stronglyEmphasized) {
+            if intent.contains(.stronglyEmphasized), borrows {
+                style[.font] = UIFont.systemFont(ofSize: base.pointSize, weight: look.bold ? .bold : .semibold)
+                style[.strokeWidth] = nil
+            } else if intent.contains(.stronglyEmphasized) {
                 let bold = FontShelf.shared.font(isHeading ? look.style.heading : look.style.body, size: base.pointSize, weight: .bold)
                 style[.font] = bold
                 if bold == base { style[.strokeWidth] = look.bold ? -5 : -3 }
