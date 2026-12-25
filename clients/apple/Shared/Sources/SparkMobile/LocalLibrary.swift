@@ -438,6 +438,18 @@ public actor LocalLibrary {
     }
 
     /// The content of one of its files, as it was stored.
+    func files(of id: String, revision: Int) throws -> (files: [String: Data], damaged: Int) {
+        try load()
+        guard let entry = entries[id], entry.rev == revision, !entry.archived else { throw ReadingProblem.refused(status: 409, reason: "revision_conflict") }
+        var files = [String: Data](), damaged = 0
+        for file in entry.files {
+            if let data = try? Data(contentsOf: folder(id).appending(path: "files").appending(path: file.digest)), SparkTransport.fingerprint(data) == file.digest {
+                files[file.name] = data
+            } else { damaged += 1 }
+        }
+        return (files, damaged)
+    }
+
     func data(of name: String, in id: String) throws -> Data? {
         try load()
         guard let file = entries[id]?.files.first(where: { $0.name == name }) else { return nil }
