@@ -62,6 +62,12 @@ public struct Gathering: Sendable, Identifiable {
         return words.isEmpty ? [] : talks.filter { [$0.title, $0.by, $0.track ?? ""].contains { $0.localizedCaseInsensitiveContains(words) } }
     }
 
+    /// Pages about the whole meeting, among them those of a track that no talk has.
+    public var general: [Talk] {
+        let tracks = Set(talks.compactMap(\.track))
+        return pages.filter { $0.track.map { !tracks.contains($0) } ?? true }
+    }
+
     /// The episode that the card shows.
     public var latest: Talk? { talks.first }
 }
@@ -81,7 +87,7 @@ public enum Gatherings {
         return Dictionary(grouping: pieces) { $0.item.source ?? "" }.map { name, pieces -> Gathering in
             var talks = [Talk](), shorts = [Talk](), pages = [Talk](), overviews = [(talk: Talk, about: String)]()
             for piece in pieces {
-                let role = piece.role.flatMap(MeetingRole.init(rawValue:)) ?? (meetings && piece.item.title.hasPrefix("大会总结") ? .overview : nil)
+                let role = meetings ? piece.role.flatMap(MeetingRole.init(rawValue:)) ?? (piece.item.title.hasPrefix("大会总结") ? .overview : nil) : nil
                 let (title, by) = meetings && role == nil ? said(piece.item.title) : (piece.item.title, "")
                 let talk = Talk(item: piece.item, title: title, by: by, track: piece.track.flatMap { $0.isEmpty ? nil : $0 }, number: piece.number, role: role,
                                 seconds: max(0, piece.seconds), moment: piece.published ?? piece.updated, updated: piece.updated,
@@ -115,10 +121,10 @@ public enum Gatherings {
 
     /// The title without the name of the event at its end, and apart from it who presents it.
     static func said(_ title: String) -> (title: String, by: String) {
-        var result = title.replacing(/(?i)\s*[|｜]\s*[^|｜]*(Summit|Symposium|Davos|School|Ascent)[^|｜]*$/, with: "")
+        var result = title.replacing(/(?i)\s*[|｜]\s*[^|｜]*\b(Summit|Symposium|Davos|School|Ascent)\b[^|｜]*$/, with: "")
         if result.trimmingCharacters(in: .whitespaces).isEmpty { result = title }
-        // Spark 1.0 cut long titles.
-        if title.count >= 100, let end = title.last, !".?!。？！)）".contains(end) { result += "…" }
+        // Spark 1.0 cut long titles. One that lost the name of its event is whole.
+        if result == title, title.count >= 100, let end = title.last, !".?!。？！)）".contains(end) { result += "…" }
         var by = ""
         if let found = result.firstMatch(of: /(?i)^(.*?)\s+(presented by .+)$/) { (result, by) = (String(found.1), String(found.2)) }
         return (result, by)
@@ -197,8 +203,8 @@ extension LocalLibrary {
 
 extension Connection {
     /// Nil where only a service has the list, which cannot say all of it at once.
-    public func gathered(_ category: String) async -> [Gathering]? {
+    public func gathered(_ category: String) async throws -> [Gathering]? {
         guard isLocal, let library = session?.library else { return nil }
-        return try? await library.gathered(category, store.states, guests?.snapshot)
+        return try await library.gathered(category, store.states, guests?.snapshot)
     }
 }

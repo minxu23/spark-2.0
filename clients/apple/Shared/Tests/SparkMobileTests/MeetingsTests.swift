@@ -51,6 +51,21 @@ import Testing
         #expect(group.tracks.isEmpty && group.overview == nil && group.pages.isEmpty)
     }
 
+    @Test func aTitleIsMarkedAsCutOnlyWhenNothingElseWasTakenFromIt() {
+        let long = String(repeating: "很长的题目", count: 20)
+        #expect(Gatherings.said(long + " | Example Summit 2026").title == long)
+        #expect(Gatherings.said(long).title == long + "…")
+        #expect(Gatherings.said("A talk | Nascent ideas").title == "A talk | Nascent ideas")
+    }
+
+    @Test func aPageOfATrackWithoutTalksStaysReachable() throws {
+        let group = try #require(Gatherings.make([piece("a", "议题", of: "会", track: "电网"), piece("p", "别的分会小结", of: "会", track: "河道", role: "theme"),
+                                                   piece("q", "本分会小结", of: "会", track: "电网", role: "theme")], category: "会议").first)
+        #expect(group.general.map(\.item.id) == ["p"])
+        let show = try #require(Gatherings.make([piece("e", "一期", of: "节目", role: "theme")], category: "播客").first)
+        #expect(show.talks.map(\.item.id) == ["e"])
+    }
+
     @Test func shortVideosStandApartInAProgramme() throws {
         let watch = "https://www.youtube.com/watch?v=abcdefghijk"
         let groups = Gatherings.make([

@@ -27,6 +27,7 @@ extension MobileSession {
             Task(priority: .utility) {
                 try? await library.takePlaces()
                 try? await library.mendSummaries()
+                await new.refreshLists()
             }
         }
     }

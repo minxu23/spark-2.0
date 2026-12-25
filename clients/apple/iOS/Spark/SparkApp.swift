@@ -159,16 +159,12 @@ private struct SceneView: View {
 
     /// The articles on the screen. Under 「我的」 no selection tells of them.
     var readers = 0
-    /// Articles that a page of 「会议」 or 「播客」 pushed over itself.
-    var pushed = 0
-    /// The last of them, which stays open beside the list when the window widens.
-    var talk: ShelfItem.Key?
     var steps = GatheredSteps()
     /// The lists of which several rows are being chosen. Their bar takes the place of the tabs.
     var pickers = Set<ObjectIdentifier>()
     var isPicking: Bool { !pickers.isEmpty }
     /// Whether a phone shows something that needs the whole screen.
-    var isFull: Bool { isPicking || (tab == .shelf && (visit != nil || pushed > 0)) || (tab == .mine ? readers > 0 : tab == .review ? review?.isReading == true || readers > 0 : reads(on: tab)) }
+    var isFull: Bool { isPicking || (tab == .shelf && (visit != nil || steps.article != nil)) || (tab == .mine ? readers > 0 : tab == .review ? review?.isReading == true || readers > 0 : reads(on: tab)) }
 
     private func reads(on tab: Tab) -> Bool {
         switch tab {
@@ -190,7 +186,7 @@ private struct SceneView: View {
 
     func reset() {
         (tab, today, shelf, visit, search, searching) = (.today, nil, nil, nil, "", false)
-        (base, review, finding, undo, sidebar, talk, steps) = (nil, nil, nil, nil, false, nil, GatheredSteps())
+        (base, review, finding, undo, sidebar, steps) = (nil, nil, nil, nil, false, GatheredSteps())
     }
 
     /// The service was left. What came from it closes, and so does a step that only it could take back.
@@ -198,6 +194,7 @@ private struct SceneView: View {
         if today?.isAway == true { today = nil }
         if shelf?.isAway == true { shelf = nil }
         if visit?.isAway == true { visit = nil }
+        if steps.article?.isAway == true { steps.article = nil }
         if case .report(let key) = review, key.isAway { review = nil }
         if case .session = review { review = nil }
         if base?.list == .shared || base?.owned == .others || base?.source.isEmpty == false { base = nil }

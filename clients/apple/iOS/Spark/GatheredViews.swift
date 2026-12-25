@@ -26,12 +26,14 @@ struct GatheredListing: View {
 
     var body: some View {
         List {
-            if let groups = model.groups {
+            if model.groups == nil, model.failed {
+                Note(text: "这里的资料读不出来。", action: ("重试", { model.reload(category, of: connection) })).plainRow()
+            } else if let groups = model.groups {
                 if groups.isEmpty { Note(text: "这里还没有资料。").plainRow() } else if isMeetings { meetings } else { podcasts }
             }
         }
         .pageList()
-        .overlay { if model.groups == nil { ProgressView("正在读取…") } }
+        .overlay { if model.groups == nil, !model.failed { ProgressView("正在读取…") } }
         .refreshable {
             if connection.isLocal { await connection.refreshGuests() }
             await list.reload()
@@ -142,12 +144,18 @@ struct GatheredListing: View {
 /// What both pages and the pages behind them read from. One for all, so that what was read shows on each.
 @MainActor @Observable final class GatheredModel {
     private(set) var groups: [Gathering]?
+    private(set) var failed = false
 
     @ObservationIgnored private var reading: Task<Void, Never>?
 
     func load(_ category: String, of connection: Connection) async {
-        guard let new = await connection.gathered(category), !Task.isCancelled else { return }
-        groups = new
+        do {
+            guard let new = try await connection.gathered(category), !Task.isCancelled else { return }
+            (groups, failed) = (new, false)
+        } catch {
+            // What was read before stays.
+            failed = true
+        }
     }
 
     /// Read in a task of its own: the one of a column is cancelled as the column slides in, and does not start again.
@@ -181,13 +189,15 @@ struct GatheredSteps: Equatable {
     var from = Level.list
 
     enum Level { case list, page, track }
+
+    /// The page that is on top.
+    var deepest: Level { track != nil ? .track : meeting != nil || show != nil ? .page : .list }
 }
 
 extension Place {
     fileprivate func open(_ talk: Talk, at level: GatheredSteps.Level, of connection: Connection, beside selection: Binding<ShelfItem.Key?>?) {
         // No list of articles may have come to it, so its page is made here.
         _ = connection.page(connection.merged(talk.item))
-        self.talk = talk.id
         if let selection { selection.wrappedValue = talk.id } else { (steps.from, steps.article) = (level, talk.id) }
     }
 }
@@ -206,7 +216,7 @@ private struct OpensTalks: ViewModifier {
         content.navigationDestination(item: opened) { key in
             if let page = connection.page(key) ?? model.item(key).map({ connection.page(connection.merged($0)) }) {
                 // The tabs make room for the article, as for one that was chosen in a list.
-                ReaderView(page: page).id(key).onAppear { place.pushed += 1 }.onDisappear { place.pushed -= 1 }
+                ReaderView(page: page).id(key)
             }
         }
     }
@@ -218,10 +228,10 @@ private struct Gathers: ViewModifier {
     let connection: Connection
     let rows: Int
 
-    private struct Counted: Equatable { let stamp, rows: Int; let total: Int? }
+    private struct Counted: Equatable { let stamp, rows, revision: Int; let total: Int? }
 
     func body(content: Content) -> some View {
-        content.onChange(of: Counted(stamp: connection.stamp, rows: rows, total: connection.facets.value?.total), initial: true) {
+        content.onChange(of: Counted(stamp: connection.stamp, rows: rows, revision: connection.revision, total: connection.facets.value?.total), initial: true) {
             model.reload(category, of: connection)
         }
     }
@@ -343,7 +353,7 @@ private struct MeetingPage: View {
             if let group = model.group(name) {
                 MeetingCard(gathering: group).cardRow()
                 summary(group)
-                ForEach(group.pages.filter { $0.track == nil }) { page in pageRow(page) }
+                ForEach(group.general) { page in pageRow(page) }
                 field
                 if !words.trimmingCharacters(in: .whitespaces).isEmpty { results(group) } else { talks(group) }
             } else if model.groups != nil {
@@ -444,8 +454,8 @@ private struct MeetingPage: View {
     }
 
     @ViewBuilder private func days(_ group: Gathering) -> some View {
-        let all = Gathered.byDay(group.talks)
-        ForEach(Gathered.runs(Array(all.prefix(shown))) { Gatherings.day($0.moment) }, id: \.title) { day in
+        let all = Gathered.byDay(group.talks), years = Gatherings.year(group.first) != Gatherings.year(group.last)
+        ForEach(Gathered.runs(Array(all.prefix(shown))) { (years ? "\(Gatherings.year($0.moment)) 年 " : "") + Gatherings.day($0.moment) }, id: \.title) { day in
             Gathered.heading(day.title)
             ForEach(day.talks) { talk in
                 TalkRow(connection: connection, talk: talk, work: work, extra: [talk.track ?? ""], isLast: talk.id == day.talks.last?.id, chosen: marks && selection == talk.id) { open(talk) }
