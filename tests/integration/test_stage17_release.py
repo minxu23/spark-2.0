@@ -102,6 +102,7 @@ class Stage17ReleaseTests(unittest.TestCase):
             "clients/web/pairing.js": '"use strict";\n',
             "clients/web/access.js": '"use strict";\n',
             "clients/web/shelf.js": '"use strict";\n',
+            "clients/web/lookback.js": '"use strict";\n',
             "clients/web/editor.js": '"use strict";\n',
             "clients/web/answers.js": '"use strict";\n',
             "clients/web/comfort.js": '"use strict";\n',

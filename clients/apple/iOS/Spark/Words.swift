@@ -32,7 +32,12 @@ extension EnvironmentValues {
         /// What was marked together with it just now.
         var made = [UUID]()
     }
-    struct Footnote: Identifiable { let id: String }
+    struct Footnote: Identifiable {
+        let label: String
+        /// The same number may stand in the summary and in the text.
+        let section: ReadingSection
+        var id: String { section.rawValue + label }
+    }
 
     struct Undo: Identifiable {
         let id = UUID()
@@ -65,14 +70,15 @@ struct Words: View {
     let source: String
     let path: [Int]
     let page: ReaderPage
+    let section: ReadingSection
     var role = Role.body
     var tone = Tone.ink
     @Environment(\.look) private var look
 
     var body: some View {
-        let drawing = Drawing(source, at: path, of: page, role: role, tone: tone, look: look)
+        let drawing = Drawing(source, at: path, of: page, in: section, role: role, tone: tone, look: look)
         let ascender = drawing.font.ascender
-        MarkedWords(texts: [.init(path: path, drawing: drawing)], page: page)
+        MarkedWords(texts: [.init(path: path, drawing: drawing)], page: page, section: section)
             .alignmentGuide(.firstTextBaseline) { _ in ascender }
     }
 }
@@ -81,6 +87,7 @@ struct Words: View {
 struct RunView: View {
     let pieces: [ReadingRow.Piece]
     let page: ReaderPage
+    let section: ReadingSection
     /// How far below the top each text begins, for the place of the reader.
     let tops: ([CGFloat]) -> Void
     @Environment(\.look) private var look
@@ -88,7 +95,7 @@ struct RunView: View {
     var body: some View {
         let gap = look.size * 1.2 * look.style.gaps.gap
         let texts = pieces.map { piece in
-            var text = RunText(path: piece.path, drawing: Drawing(piece.text, at: piece.path, of: page, role: .body, tone: piece.style == .quote ? .muted : .ink, look: look), gap: gap)
+            var text = RunText(path: piece.path, drawing: Drawing(piece.text, at: piece.path, of: page, in: section, role: .body, tone: piece.style == .quote ? .muted : .ink, look: look), gap: gap)
             switch piece.style {
             case .body: break
             case .quote: (text.indent, text.quote) = (14, piece.block)
@@ -96,7 +103,7 @@ struct RunView: View {
             }
             return text
         }
-        MarkedWords(texts: texts, page: page, tops: tops).padding(.bottom, texts.last?.gap ?? 0)
+        MarkedWords(texts: texts, page: page, section: section, tops: tops).padding(.bottom, texts.last?.gap ?? 0)
     }
 }
 
@@ -104,15 +111,16 @@ struct RunView: View {
 private struct MarkedWords: View {
     let texts: [RunText]
     let page: ReaderPage
+    let section: ReadingSection
     var tops: (([CGFloat]) -> Void)?
     @Environment(Marking.self) private var marking
 
     var body: some View {
-        MarkableText(texts: texts, mark: mark, open: open, actions: actions, tops: tops).frame(maxWidth: .infinity, alignment: .leading)
+        MarkableText(texts: texts, canMark: !page.isGlance, mark: mark, open: open, actions: actions, tops: tops).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func mark(_ parts: [RunMap.Part], _ note: Bool) -> Bool {
-        let known = Set(page.record.highlights.map(\.id)), ids = page.highlight(parts)
+        let known = Set(page.record.highlights.map(\.id)), ids = page.highlight(parts, in: section)
         guard let last = ids.last else {
             marking.failure = page.notesProblem ?? "这里没有可以划线的文字，请选中几个字再试。"
             return false
@@ -125,16 +133,16 @@ private struct MarkedWords: View {
     private func open(_ target: Drawing.Target) {
         switch target {
         case .mark(let id): marking.note = .init(id: page.marked(with: id)?.last.id ?? id)
-        case .footnote(let label): marking.footnote = .init(id: label)
+        case .footnote(let label): marking.footnote = .init(label: label, section: section)
         }
     }
 
     /// What can be done with a highlight that was tapped.
     private func actions(_ id: UUID) -> [UIAction] {
         guard let marked = page.marked(with: id) else { return [] }
-        return [UIAction(title: marked.note.isEmpty ? "写笔记" : "看笔记") { _ in marking.note = .init(id: marked.last.id) }]
-            + (marked.quote.map { words in [UIAction(title: "复制文字") { _ in UIPasteboard.general.string = words }] } ?? [])
-            + [UIAction(title: marked.note.isEmpty ? "删除划线" : "删除划线和笔记", attributes: .destructive) { _ in marking.remove(marked.ids, from: page) }]
+        return [UIAction(title: marked.note.isEmpty ? "写批注" : "看批注") { _ in marking.note = .init(id: marked.last.id) }]
+            + (marked.quote.map { words in [UIAction(title: "拷贝") { _ in UIPasteboard.general.string = words }] } ?? [])
+            + [UIAction(title: marked.note.isEmpty ? "取消划线" : "取消划线和批注", attributes: .destructive) { _ in marking.remove(marked.ids, from: page) }]
     }
 }
 
@@ -169,10 +177,10 @@ struct Drawing: Equatable {
     var marks: [Mark]
     let formulas: [Formula]
 
-    init(_ source: String, at path: [Int], of page: ReaderPage, role: Words.Role, tone: Tone, look: Look) {
+    init(_ source: String, at path: [Int], of page: ReaderPage, in section: ReadingSection, role: Words.Role, tone: Tone, look: Look) {
         let text = ArticleText.inline(source), size = look.size * Self.scale(role, look)
         (self.text, self.role, self.tone, self.look) = (text, role, tone, look)
-        marks = page.highlights(at: path).map { Mark(id: $0.highlight.id, range: $0.range, noted: !$0.highlight.note.isEmpty) }
+        marks = page.highlights(at: path, in: section).map { Mark(id: $0.highlight.id, range: $0.range, noted: !$0.highlight.note.isEmpty) }
         formulas = text.runs[FormulaAttribute.self].compactMap { display, range in
             guard let display else { return nil }
             let tex = String(text[range].characters)
@@ -400,6 +408,8 @@ private final class RunTextView: UITextView {
 /// The system text view, because SwiftUI does not tell which words are selected.
 private struct MarkableText: UIViewRepresentable {
     let texts: [RunText]
+    /// What was only fetched to look at keeps no marks.
+    let canMark: Bool
     let mark: ([RunMap.Part], _ note: Bool) -> Bool
     let open: (Drawing.Target) -> Void
     let actions: (UUID) -> [UIAction]
@@ -409,6 +419,7 @@ private struct MarkableText: UIViewRepresentable {
         let storage = NSTextStorage(), layout = LineBackgrounds()
         var texts = [RunText]()
         var map = RunMap()
+        var canMark = true
         /// Marks that came from another device while the person was selecting words.
         var isHeld = false
         /// Draws what the page last gave.
@@ -419,14 +430,14 @@ private struct MarkableText: UIViewRepresentable {
 
         func textView(_ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
             let words = map.parts(range)
-            guard !words.isEmpty else { return UIMenu(children: suggestedActions) }
+            guard canMark, !words.isEmpty else { return UIMenu(children: suggestedActions) }
             func action(_ title: String, note: Bool) -> UIAction {
                 UIAction(title: title) { [weak self, weak view] _ in
                     view?.selectedTextRange = nil
                     _ = self?.mark(words, note)
                 }
             }
-            return UIMenu(children: [action("划线", note: false), action("写笔记", note: true)] + suggestedActions)
+            return UIMenu(children: [action("划线", note: false), action("写批注", note: true)] + suggestedActions)
         }
 
         func textViewDidChangeSelection(_ view: UITextView) {
@@ -477,7 +488,7 @@ private struct MarkableText: UIViewRepresentable {
 
     func updateUIView(_ view: RunTextView, context: Context) {
         let coordinator = context.coordinator
-        (coordinator.mark, coordinator.open, coordinator.actions) = (mark, open, actions)
+        (coordinator.canMark, coordinator.mark, coordinator.open, coordinator.actions) = (canMark, mark, open, actions)
         view.tops = tops
         coordinator.show = { [weak view] in if let view { show(in: view, coordinator) } }
         guard coordinator.texts != texts else { return coordinator.isHeld = false }
@@ -499,8 +510,8 @@ private struct MarkableText: UIViewRepresentable {
         view.tintColor = drawing.look.color(.accent)
         if case .heading = drawing.role { view.accessibilityTraits.insert(.header) }
         // Selecting words is hard without seeing them, so VoiceOver can mark all of this text at once. Several paragraphs are no single one.
-        let whole = texts.count == 1 ? map.all : []
-        view.accessibilityCustomActions = whole.isEmpty ? nil : [("划线整段", false), ("给整段写笔记", true)].map { title, note in
+        let whole = canMark && texts.count == 1 ? map.all : []
+        view.accessibilityCustomActions = whole.isEmpty ? nil : [("划线整段", false), ("给整段写批注", true)].map { title, note in
             UIAccessibilityCustomAction(name: title) { [weak coordinator] _ in
                 coordinator?.mark(whole, note) ?? false
             }

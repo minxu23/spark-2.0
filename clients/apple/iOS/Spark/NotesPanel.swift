@@ -50,7 +50,7 @@ struct NotesPanel: View {
                 SectionTitle("读后感", detail: page.canSync ? "在 Mac 和网页版显示为备注" : page.record.isShared ? "同步已关闭" : "仅本机")
             }
             Section {
-                if own.isEmpty { Note(text: "在正文里选中文字，就能划线或写笔记。").plainRow() }
+                if own.isEmpty { Note(text: "在正文里选中文字，就能划线或写批注。").plainRow() }
                 ForEach(own) { marked in
                     let highlight = marked.last, spot = page.spots[marked.id]
                     row(quote: marked.quote, note: highlight.note,
@@ -63,7 +63,7 @@ struct NotesPanel: View {
                     }
                     .contextMenu {
                         if page.moved.contains(highlight.id) { Button("确认新位置") { page.confirmPlace(highlight.id) } }
-                        Button("编辑笔记") { marking.note = .init(id: highlight.id) }
+                        Button("编辑批注") { marking.note = .init(id: highlight.id) }
                         Button("删除", role: .destructive) { marking.remove(marked.ids, from: page) }
                     }
                     if page.moved.contains(highlight.id) {
@@ -178,6 +178,8 @@ struct NoteEditor: View {
     let marking: Marking
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
+    /// What the page made of it. Letters that an input method still puts together may be more than fit.
+    @State private var kept: String?
     /// What belongs together when the sheet opens. Without its note a highlight would also join the next one.
     @State private var marked: ReaderPage.Marked?
     @FocusState private var writing: Bool
@@ -193,7 +195,7 @@ struct NoteEditor: View {
                 }
                 if highlight?.doubled == true { Text("另一台设备也改过这条。这里是那台设备写的，你写的另存成了一条。").font(.meta).foregroundStyle(Color.tone(.warm)) }
                 TextEditor(text: $text)
-                    .focused($writing).modifier(Written(page: page, isWriting: writing))
+                    .focused($writing).modifier(Written(page: page, isWriting: writing)).modifier(Limited(text: $text, kept: kept ?? ""))
                     .scrollContentBackground(.hidden)
                     .padding(8)
                     .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14))
@@ -211,7 +213,7 @@ struct NoteEditor: View {
             .smallTitle("笔记")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("删除划线", role: .destructive) { marking.remove(marked?.ids ?? [id], from: page); dismiss() }.foregroundStyle(Color.tone(.warm))
+                    Button(marked?.note.isEmpty == false ? "取消划线和批注" : "取消划线", role: .destructive) { marking.remove(marked?.ids ?? [id], from: page); dismiss() }.foregroundStyle(Color.tone(.warm))
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
@@ -221,18 +223,66 @@ struct NoteEditor: View {
             page.beginNote(id)
             marked = page.marked(madeAs: made) ?? page.marked(endingWith: id)
             text = highlight?.note ?? ""
+            kept = text
             writing = text.isEmpty
         }
         .onChange(of: text) {
-            // Counted as the service counts them. Otherwise words would stand here that are not kept.
-            if text.unicodeScalars.count > Highlight.noteLimit { text = String(String.UnicodeScalarView(text.unicodeScalars.prefix(Highlight.noteLimit))) }
             page.setNote(id, text)
+            kept = highlight?.note
         }
         // Another device wrote something else meanwhile. Those words stand here now, and what was typed is a note of its own.
-        .onChange(of: highlight?.note) { if let note = $1, note != text { text = note } }
+        .onChange(of: highlight?.note) { if let note = $1, note != kept { (text, kept) = (note, note) } }
     }
 
     private var highlight: Highlight? { page.record.highlights.first { $0.id == id } }
+}
+
+/// Keeps a note as long as the service takes it. Counted as the service counts, otherwise words would stand here that are not kept.
+private struct Limited: ViewModifier {
+    @Binding var text: String
+    /// The note as it is kept. One that came together from two devices may be too long already.
+    let kept: String
+    /// The text before the last letters.
+    @State private var last = ""
+    @State private var place = OwnWindow.Spot()
+
+    func body(content: Content) -> some View {
+        content
+            .background(OwnWindow(spot: place))
+            .onChange(of: kept, initial: true) { last = kept }
+            .onChange(of: text) { if text.unicodeScalars.count <= Highlight.noteLimit { last = text } }
+            // SwiftUI does not tell whether an input method still puts a word together. To cut then would end it.
+            .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidChangeNotification)) { note in
+                guard let view = note.object as? UITextView, view.isFirstResponder, view.markedTextRange == nil,
+                      let window = place.view?.window, view.window === window else { return }
+                let new = view.text ?? "", fit = Highlight.fitting(new, after: last)
+                last = fit
+                guard fit != new else { return }
+                // The view takes them out itself, so the cursor stays where the person writes.
+                let same = String(String.UnicodeScalarView(zip(fit.unicodeScalars, new.unicodeScalars).prefix { $0 == $1 }.map(\.0))).utf16.count
+                if let start = view.position(from: view.beginningOfDocument, offset: same), let end = view.position(from: start, offset: new.utf16.count - fit.utf16.count),
+                   let more = view.textRange(from: start, to: end) {
+                    view.replace(more, withText: "")
+                    // After a paste the system moves the cursor once more, past letters that are gone.
+                    let left = view.text
+                    DispatchQueue.main.async { if view.text == left, view.markedTextRange == nil { view.selectedRange = NSRange(location: same, length: 0) } }
+                }
+            }
+    }
+}
+
+/// Tells which window this is. Every window has a text view of its own that is being written in, and only the note may be cut.
+private struct OwnWindow: UIViewRepresentable {
+    final class Spot { weak var view: UIView? }
+    let spot: Spot
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        spot.view = view
+        return view
+    }
+    func updateUIView(_ view: UIView, context: Context) { spot.view = view }
 }
 
 /// A note for a whole paragraph. It lives on the service, so it is saved with a tap, and the words stay here until that worked.
@@ -256,7 +306,7 @@ private struct MarkEditor: View {
                     .scrollContentBackground(.hidden)
                     .padding(8)
                     .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14))
-                    .accessibilityLabel("批注")
+                    .accessibilityLabel("批注").modifier(Limited(text: $text, kept: mark.note))
                 if let problem = page.markProblem { Text(simplified: problem).font(.callout).foregroundStyle(Color.tone(.warm)) }
                 if let left {
                     Text(simplified: "这条批注或原文后来改过。你上次没保存的是：" + left).font(.callout).foregroundStyle(Color.tone(.warm)).lineLimit(4).textSelection(.enabled)
@@ -272,7 +322,7 @@ private struct MarkEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { page.keepUnsaved(nil, for: mark); dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if page.savingMark { ProgressView() } else { Button("保存") { save(words) }.disabled(words.isEmpty || words == mark.note) }
+                    if page.savingMark { ProgressView() } else { Button("保存") { save(words) }.disabled(words.isEmpty || words == mark.note || words.unicodeScalars.count > Highlight.noteLimit) }
                 }
             }
             .confirmationDialog("删除这条批注？", isPresented: $deleting, titleVisibility: .visible) {
@@ -287,7 +337,7 @@ private struct MarkEditor: View {
             left = typed.flatMap { $0.fits ? nil : $0.words }
             page.forgetMarkProblem()
         }
-        .onChange(of: text) { if text.unicodeScalars.count > 2000 { text = String(String.UnicodeScalarView(text.unicodeScalars.prefix(2000))) }
+        .onChange(of: text) {
             // The words of the last time stay until they are used or given up.
             if left == nil || words != mark.note { page.keepUnsaved(words == mark.note ? nil : text, for: mark) }
         }

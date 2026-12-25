@@ -58,7 +58,7 @@ globalThis.createEditor = host => {
   // ---- 收录
 
   function tabs(current) {
-    const names = [...(host.canClip() ? [["link", "网页链接"]] : []), ["note", "随手记"], ...(host.canImport() ? [["file", "导入文稿"]] : [])];
+    const names = [...(host.canClip() ? [["link", "网页链接"]] : []), ["note", "随手记"], ...(host.canImport() ? [["file", "导入文稿"]] : []), ...(host.canSubscribe() ? [["subscribe", "添加订阅"]] : [])];
     return `<div class="actions editor-tabs" role="group" aria-label="收录方式">${names.map(([key, name]) =>
       `<button type="button" data-action="capture" data-value="${key}" aria-pressed="${key === current}">${name}</button>`).join("")}</div>`;
   }
@@ -66,6 +66,7 @@ globalThis.createEditor = host => {
   function capture(tab = "") {
     const chosen = tab || (note && changed(note) ? "note" : host.canClip() ? "link" : "note");
     if (chosen === "file") return host.importFile();
+    if (chosen === "subscribe") return host.subscribe();
     if (chosen === "link") return linkForm();
     noteForm();
   }

@@ -13,16 +13,24 @@ import SparkCore
     public internal(set) var document: ReaderDocument?
     public private(set) var loading = false
     public private(set) var problem: String?
-    public private(set) var section = ReadingSection.body
-    public private(set) var blocks = [ReadingSection: [ArticleBlock]]() { didSet { bilinguals = blocks.compactMapValues { Bilingual($0) } } }
+    /// The draft in which the person reads. Nothing observes it, because it changes while the page scrolls from the summary into the text.
+    @ObservationIgnored public private(set) var section = ReadingSection.body
+    public private(set) var blocks = [ReadingSection: [ArticleBlock]]() { didSet { (bilinguals, showing) = (blocks.compactMapValues { Bilingual($0) }, [:]) } }
     private var bilinguals = [ReadingSection: Bilingual]()
     /// Where translations stand below their paragraphs.
     public var bilingual: Bilingual? { bilinguals[section] }
     public func shows(_ block: Int, in language: Bilingual.Language) -> Bool { bilingual?.shows(block, in: language) ?? true }
-    /// The block to go to when this one is not on the screen.
-    public func visible(_ block: Int, in language: Bilingual.Language) -> Int { bilingual?.visible(block, in: language) ?? block }
     /// Read together with the blocks. A long text has too many headings to read them again on every update of a view.
     private var outlines = [ReadingSection: [Heading]]()
+    /// The summary that stands folded in front of the text.
+    public private(set) var summary: ArticleSummary? { didSet { showing = [:] } }
+    /// Blocks of the text that the page leaves out, because it says the same elsewhere.
+    private var said = Set<Int>() { didSet { showing = [:] } }
+    /// What `shown` found. The page asks for it several times in every update.
+    @ObservationIgnored private var showing = [Showing: [ArticleBlock]]()
+    private struct Showing: Hashable { let asSummary: Bool, language: Bilingual.Language }
+    /// The PDF that this text was taken from.
+    public private(set) var paper: String?
     public private(set) var pictures = Pictures.none
     /// The person asks for them, or the text shows them.
     public internal(set) var files = [String: Data]()
@@ -84,8 +92,18 @@ import SparkCore
     public func show(_ on: Bool) { openings = max(0, openings + (on ? 1 : -1)) }
 
     init(item: ShelfItem, connection: Connection) {
-        self.item = item
+        (self.item, isGlance) = (item, false)
         self.connection = connection
+    }
+
+    /// What was just read from the web. It is kept nowhere, so nothing can be marked in it.
+    public let isGlance: Bool
+
+    init(glance page: Clipper.Page, of item: ShelfItem) {
+        (self.item, isGlance) = (item, true)
+        blocks = [.body: ArticleBlock.parse(page.text, title: page.title)]
+        // A new value in an initializer tells nobody.
+        bilinguals = blocks.compactMapValues { Bilingual($0) }
     }
 
     /// The drafts that have text, in reading order.
@@ -94,6 +112,67 @@ import SparkCore
     }
 
     public var current: [ArticleBlock] { blocks[section] ?? [] }
+
+    /// The draft that is read as the text. The summary in front of it is no draft of its own on the screen.
+    public var text: ReadingSection { blocks[.body]?.isEmpty == false ? .body : .summary }
+
+    /// Whether this block belongs to the summary in front.
+    public func isSummary(_ id: Int, in section: ReadingSection) -> Bool {
+        guard let summary, summary.section == section else { return false }
+        // Every line of a summary of its own belongs to it, also those that the page leaves out.
+        return section != text || blocks[section].flatMap { all in all.firstIndex { $0.id == id } }.map(summary.places.contains) == true
+    }
+
+    /// What stands on the screen as the summary, or as the text below it.
+    public func shown(asSummary: Bool, in language: Bilingual.Language) -> [ArticleBlock] {
+        let section = asSummary ? summary?.section ?? text : text, all = blocks[section] ?? [], both = bilinguals[section]
+        guard summary != nil || !asSummary else { return [] }
+        let places = summary?.section == section ? summary?.places : nil, said = said, key = Showing(asSummary: asSummary, language: language)
+        if let known = showing[key] { return known }
+        let found = all.enumerated().filter { place, block in
+            (asSummary ? places?.contains(place) == true : places?.contains(place) != true && !(section == .body && said.contains(place))) && both?.shows(block.id, in: language) != false
+        }.map(\.element)
+        showing[key] = found
+        return found
+    }
+
+    public func bilingual(in section: ReadingSection) -> Bilingual? { bilinguals[section] }
+
+    /// The headings of the text that this choice shows, in its words. Those of the summary are left out.
+    public func chapters(in language: Bilingual.Language) -> [Heading] {
+        let section = text, both = bilinguals[section], blocks = Dictionary(shown(asSummary: false, in: .both).map { ($0.id, $0) }) { first, _ in first }
+        return (outlines[section] ?? []).compactMap { heading in
+            guard blocks[heading.id] != nil else { return nil }
+            guard let both, !both.shows(heading.id, in: language) else { return heading }
+            let id = both.visible(heading.id, in: language)
+            guard let block = blocks[id], let words = both.body(of: block)?.lazy.compactMap({ inner -> String? in
+                switch inner.kind { case .heading(_, let text), .paragraph(let text): text; default: nil }
+            }).first else { return nil }
+            return Heading(id: id, level: heading.level, title: ArticleText.plain(words))
+        }
+    }
+
+    /// A place on the screen, by its draft and its block.
+    public struct Stand: Equatable, Sendable {
+        public let section: ReadingSection
+        public let block: Int
+        public init(_ section: ReadingSection, _ block: Int) { (self.section, self.block) = (section, block) }
+    }
+
+    /// Where somebody asked to go. The screen takes it once.
+    @ObservationIgnored private var goal: Stand?
+    public func takeGoal() -> Stand? { defer { goal = nil }; return goal }
+
+    /// Where the person stopped. Nil at the beginning, above the title. Other devices say the same with the first block of a summary.
+    public var stand: Stand? { place.flatMap { $0 > 0 && current.indices.contains($0) ? Stand(section, current[$0].id) : nil } }
+
+    /// The screen shows this block at its top. Nil stands for what is above the text.
+    public func stands(at spot: Stand?) {
+        let next = spot?.section ?? text, isOther = next != section
+        if isOther { section = next }
+        let place = spot.flatMap { spot in current.firstIndex { $0.id == spot.block } } ?? 0
+        if isOther, places[section] == place { keepPlace() } else { self.place = place }
+    }
 
     public var place: Int? {
         get { places[section] }
@@ -114,7 +193,8 @@ import SparkCore
             $0.places[section.rawValue] = kept
             $0.belongs(to: digest)
             ($0.section, $0.seen, $0.moved) = (section, (saved ?? document).version, Date())
-            $0.part = Double(index + 1) / Double(current.count)
+            // The end of a summary is still the beginning of its text.
+            $0.part = section == text ? Double(index + 1) / Double(current.count) : 0
             if canSync { $0.unsent = true }
         }
         reportSoon()
@@ -134,14 +214,8 @@ import SparkCore
         return blocks.firstIndex { $0.paragraph >= paragraph } ?? (blocks.isEmpty ? nil : blocks.count - 1)
     }
 
-    /// The same place for a scroll view whose title comes before the first block.
-    public var placeID: Int? {
-        get { place.flatMap { current.indices.contains($0) ? current[$0].id : nil } }
-        set {
-            guard let newValue else { return }
-            place = current.firstIndex { $0.id == newValue } ?? 0
-        }
-    }
+    /// The same place, by its block.
+    public var placeID: Int? { place.flatMap { current.indices.contains($0) ? current[$0].id : nil } }
 
     @ObservationIgnored private var following = false
 
@@ -227,6 +301,7 @@ import SparkCore
 
     private func go(to block: Int) {
         place = block
+        goal = current.indices.contains(block) ? Stand(section, current[block].id) : nil
         jumps += 1
         isAsked = true
     }
@@ -247,9 +322,6 @@ import SparkCore
     public func quote(of mark: ReadingMark) -> String? {
         paragraphs[mark.section].flatMap { $0.indices.contains(mark.paragraph) ? ArticleText.plain($0[mark.paragraph]) : nil }
     }
-
-    /// The headings of the current draft.
-    public var outline: [Heading] { outlines[section] ?? [] }
 
     public struct Heading: Sendable, Identifiable {
         public let id: Int
@@ -275,11 +347,11 @@ import SparkCore
         return title.hasSuffix("。") ? String(title.dropLast()) : title
     }
 
-    /// The heading above the place where the person reads.
-    public var currentHeading: Int? {
-        guard let place else { return nil }
-        let order = Dictionary(uniqueKeysWithValues: current.enumerated().map { ($1.id, $0) })
-        return outline.last { order[$0.id].map { $0 <= place } == true }?.id
+    /// The file stands right in front of the text that was taken from it, below what the person wrote and what is known of the paper.
+    private nonisolated static func paper(_ body: [ArticleBlock], hasSummary: Bool) -> String? {
+        guard let place = body.firstIndex(where: { if case .image = $0.kind { true } else { false } }), case .image(_, let source) = body[place].kind, place < body.count - 1,
+              hasSummary || !body[..<place].contains(where: { if case .heading = $0.kind { true } else { false } }) else { return nil }
+        return ArticleBlock.attachment(source).flatMap { $0.lowercased().hasSuffix(".pdf") ? $0 : nil }
     }
 
     /// The page or the video this text was made from, if it says so.
@@ -305,13 +377,13 @@ import SparkCore
         return found.flatMap { ArticleBlock.webAddress(String($0)) }
     }
 
-    /// The text of a footnote in the current draft.
-    public func footnote(_ label: String) -> String? {
-        for block in current { if case .footnote(let name, let text) = block.kind, name == label { return text } }
+    /// The text of a footnote. The same number may stand in the summary and in the text.
+    public func footnote(_ label: String, in section: ReadingSection) -> String? {
+        for block in blocks[section] ?? [] { if case .footnote(let name, let text) = block.kind, name == label { return text } }
         return nil
     }
 
-    public func show(_ section: ReadingSection) {
+    func show(_ section: ReadingSection) {
         guard sections.contains(section) else { return }
         self.section = section
     }
@@ -367,10 +439,12 @@ import SparkCore
             guard following || new != saved ?? document else { return followWanted() }
             let texts = [ReadingSection.summary: new.summary, .body: new.body]
             let highlights = connection.store.record(item.key).highlights
-            let (parsed, outlines, split, spots, digest, facts) = await Task.detached { [item] in
+            let (parsed, outlines, split, spots, digest, facts, summary, said) = await Task.detached { [item] in
                 let parsed = texts.mapValues { ArticleBlock.parse($0, title: new.title) }
+                let summary = ArticleSummary(in: parsed)
                 return (parsed, parsed.mapValues(Self.headings), texts.mapValues(SparkText.paragraphs), Self.locate(highlights, in: parsed),
-                        SparkTransport.fingerprint(Data((new.summary + "\u{0}" + new.body).utf8)), Self.facts(of: new, item))
+                        SparkTransport.fingerprint(Data((new.summary + "\u{0}" + new.body).utf8)), Self.facts(of: new, item),
+                        summary, ArticleSummary.said(parsed[.body] ?? [], summary, Self.written(new), Self.original(of: new)))
             }.value
             guard !connection.ended, round == hidings else { return }
             let first = document == nil
@@ -392,7 +466,7 @@ import SparkCore
             self.spots = changed || first ? spots : spots.merging(known) { $1 }
             if changed { (moved, stuck, confirming, earlier) = ([], [], [], nil) }
             original = Self.original(of: new)
-            self.facts = facts
+            (self.facts, self.summary, self.said, paper) = (facts, summary, said, Self.paper(parsed[.body] ?? [], hasSummary: summary != nil))
             // One that was made while the text was being read again.
             if record.highlights != highlights { self.spots.merge(Self.locate(record.highlights, in: parsed)) { old, _ in old } }
             if changed { files = [:]; pictures = .none }
@@ -448,6 +522,7 @@ import SparkCore
         (document, blocks, outlines, files, pictures, places) = (nil, [:], [:], [:], .none, [:])
         (paragraphs, spots, original, facts, saved, offlineSince) = ([:], [:], nil, [], nil, nil)
         (moved, stuck, confirming, earlier, origin, writing, known) = ([], [], [], nil, nil, [:], nil)
+        (summary, said, paper, goal) = (nil, [], nil, nil)
     }
 
     func failed(_ error: Error, _ connection: Connection) async {
@@ -483,7 +558,7 @@ import SparkCore
     }
 
     /// The highlights inside one text on the screen.
-    public func highlights(at path: [Int]) -> [(highlight: Highlight, range: Range<Int>)] {
+    public func highlights(at path: [Int], in section: ReadingSection) -> [(highlight: Highlight, range: Range<Int>)] {
         record.highlights.compactMap { highlight in
             guard highlight.section == section, let spot = spots[highlight.id]?.all.first(where: { $0.path == path }) else { return nil }
             return (highlight, spot.range)
@@ -601,16 +676,16 @@ import SparkCore
     public func marked(with id: UUID) -> Marked? { marked.first { $0.ids.contains(id) } }
 
     /// Marks a range of the characters on the screen. The same range again gives the highlight that is there.
-    @discardableResult public func highlight(_ range: Range<Int>, at path: [Int]) -> UUID? { highlight([RunMap.Part(path: path, range: range)]).last }
+    @discardableResult public func highlight(_ range: Range<Int>, at path: [Int], in section: ReadingSection) -> UUID? { highlight([RunMap.Part(path: path, range: range)], in: section).last }
 
     /// Marks words in several texts at once, one highlight for each of them, so other devices need to know nothing new.
     /// Returns them in the order of the text. Empty when nothing was kept.
-    @discardableResult public func highlight(_ parts: [RunMap.Part]) -> [UUID] {
+    @discardableResult public func highlight(_ parts: [RunMap.Part], in section: ReadingSection) -> [UUID] {
         guard let store, let document, let connection else { return [] }
-        let own = keepsWords(document, connection), now = Date(), passages = Dictionary(Passage.all(in: current).map { ($0.path, $0) }) { first, _ in first }
+        let own = keepsWords(document, connection), now = Date(), passages = Dictionary(Passage.all(in: blocks[section] ?? []).map { ($0.path, $0) }) { first, _ in first }
         var ids = [UUID](), new = [Highlight]()
         for part in parts {
-            if let same = highlights(at: part.path).first(where: { $0.range == part.range }) { ids.append(same.highlight.id); continue }
+            if let same = highlights(at: part.path, in: section).first(where: { $0.range == part.range }) { ids.append(same.highlight.id); continue }
             guard let passage = passages[part.path] else { continue }
             let scalars = Array(ArticleText.plain(passage.source).unicodeScalars), range = part.range
             guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= scalars.count else { continue }
@@ -644,14 +719,14 @@ import SparkCore
         if let old = writing[id], !text.isEmpty, text != old.note, !record.highlights.contains(where: { $0.id == id }) {
             // Another device deleted it while the person was writing. The words count.
             var new = old
-            (new.note, new.updated, new.agreed, new.sent) = (Highlight.fitting(text), Date(), nil, nil)
+            (new.note, new.updated, new.agreed, new.sent) = (Highlight.fitting(text, after: old.note), Date(), nil, nil)
             store?.change(item.key) { $0.highlights.append(new) }
             spots.merge(Self.locate([new], in: blocks)) { $1 }
             return
         }
         store?.change(item.key) {
             guard let index = $0.highlights.firstIndex(where: { $0.id == id }), $0.highlights[index].note != text else { return }
-            ($0.highlights[index].note, $0.highlights[index].updated) = (Highlight.fitting(text), Date())
+            ($0.highlights[index].note, $0.highlights[index].updated) = (Highlight.fitting(text, after: $0.highlights[index].note), Date())
             // Whoever edits one of two copies has looked at them.
             $0.highlights[index].doubled = nil
         }
@@ -711,10 +786,9 @@ import SparkCore
         store?.change(item.key, shows: false) { $0.stayed = now }
     }
 
-    /// The end of a draft came on the screen.
+    /// The person read on to the end of the text.
     public func reachedEnd() {
-        // The end of a summary says nothing about the text it sums up.
-        guard document != nil, section == sections.last, record.read == nil, state.read != true else { return }
+        guard document != nil, record.read == nil, state.read != true else { return }
         set(.read, true)
     }
 

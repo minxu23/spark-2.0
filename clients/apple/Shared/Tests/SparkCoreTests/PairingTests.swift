@@ -136,7 +136,7 @@ struct PairingTests {
 
     @Test func thePhoneCanOnlyRead() async throws {
         #expect(Set(ReadingClient.Operation.allCases.map(\.rawValue)) ==
-                ["capabilities", "shelf", "shelf_facets", "reader", "read", "brief", "jobs", "continuity_list", "review_get",
+                ["capabilities", "shelf", "shelf_facets", "reader", "read", "brief", "related", "jobs", "continuity_list", "review_get",
                  "personal_get", "reading_earlier", "report_get", "pull", "versions", "handoff_resolve",
                  "pair_status", "pair_leave"])
         let script = Script { call, _, count in

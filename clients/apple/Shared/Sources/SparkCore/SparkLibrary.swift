@@ -3,16 +3,16 @@ import Foundation
 /// What `contracts/api/书架列表与简报.md` describes. A missing or unknown version switches everything off.
 public struct LibraryCapabilities: Codable, Sendable, Equatable {
     public let version: Int
-    public let labels, filters, lists, brief: Bool
+    public let labels, filters, lists, brief, related: Bool
 
-    private enum CodingKeys: String, CodingKey { case version, labels, filters, lists, brief }
+    private enum CodingKeys: String, CodingKey { case version, labels, filters, lists, brief, related }
 
     public init(from decoder: Decoder) throws {
         let fields = try? decoder.container(keyedBy: CodingKeys.self)
         let version = (try? fields?.decode(Int.self, forKey: .version)) ?? 0
         func flag(_ key: CodingKeys) -> Bool { version == 1 && (try? fields?.decode(Bool.self, forKey: key)) == true }
         self.version = version
-        (labels, filters, lists, brief) = (flag(.labels), flag(.filters), flag(.lists), flag(.brief))
+        (labels, filters, lists, brief, related) = (flag(.labels), flag(.filters), flag(.lists), flag(.brief), flag(.related))
     }
 }
 

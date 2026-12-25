@@ -293,6 +293,7 @@ class Handler(BaseHTTPRequestHandler):
                   "/pairing.js": ("pairing.js", "text/javascript"),
                   "/access.js": ("access.js", "text/javascript"),
                   "/shelf.js": ("shelf.js", "text/javascript"),
+                  "/lookback.js": ("lookback.js", "text/javascript"),
                   "/editor.js": ("editor.js", "text/javascript"),
                   "/answers.js": ("answers.js", "text/javascript"),
                   "/comfort.js": ("comfort.js", "text/javascript"),

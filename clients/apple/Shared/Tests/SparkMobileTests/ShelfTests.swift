@@ -322,7 +322,8 @@ import Testing
         await page.seeking?.value
         #expect(page.document?.author == "林一" && page.document?.published == published)
         #expect(page.document?.body.contains(" · 作者：林一") == true)
-        #expect(page.facts.contains("林一") && page.facts.contains(Date(timeIntervalSince1970: Double(published)).formatted(date: .long, time: .omitted)))
+        let day = Calendar.current.dateComponents([.month, .day], from: Date(timeIntervalSince1970: Double(published)))
+        #expect(page.facts.contains("林一") && page.facts.last?.hasSuffix("\(day.month ?? 0) 月 \(day.day ?? 0) 日") == true)
     }
 
     @Test(arguments: [("- 来源：某报\n- 作者：林一\n- 发表时间：2026-12-01 08:30\n\n正文", "林一", true), ("发表于：2026-12-01 · 时长：1:02:03 · 作者：林一\n\n正文", "林一", true),

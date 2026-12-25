@@ -117,7 +117,7 @@ enum Paper {
     static func page(of data: Data, at url: URL, load: Subscriptions.Load) async throws -> Clipper.Page {
         let words = try await words(of: data)
         let name = title(file: url.lastPathComponent)
-        var page = Clipper.Page(title: words.title.isEmpty ? name : words.title, text: words.text, facts: await stamped(words, load: load))
+        var page = Clipper.Page(title: words.title.isEmpty ? name : words.title, text: words.text + unkept(data), facts: await stamped(words, load: load))
         page.category = category
         page.files = kept(data, name: page.title)
         return page
@@ -191,15 +191,19 @@ enum Paper {
             guard let summary = meta?.summary, !summary.isEmpty else { throw problem ?? SitePages.Failure("没有取到这篇论文的正文。") }
             (text, note) = (summary, "正文没有取到，只存了 arXiv 上的摘要。")
         }
-        var page = Clipper.Page(title: title.isEmpty ? "arXiv \(id)" : title, text: (note.isEmpty ? "" : "> " + note + "\n\n") + text, facts: meta?.facts ?? ArticleFacts())
+        var page = Clipper.Page(title: title.isEmpty ? "arXiv \(id)" : title, text: (note.isEmpty ? "" : "> " + note + "\n\n") + text + (data.map(unkept) ?? ""), facts: meta?.facts ?? ArticleFacts())
         page.category = category
         if let data { page.files = kept(data, name: page.title) }
         return page
     }
 
+    private static let mostKept = 8 * 1024 * 1024
+    /// The same words as on Android.
+    private static func unkept(_ data: Data) -> String { isPDF(data) && data.count > mostKept ? "\n\n> PDF 超过 8 MB，没有存为附件。" : "" }
+
     /// The file itself stays beside its text when a service would take it as well.
     private static func kept(_ data: Data, name: String) -> [(name: String, data: Data)] {
-        isPDF(data) && data.count <= 8 * 1024 * 1024 ? [(InboxFolder.names([String(name.prefix(80)) + ".pdf"])[0], data)] : []
+        isPDF(data) && data.count <= mostKept ? [(InboxFolder.names([String(name.prefix(80)) + ".pdf"])[0], data)] : []
     }
 
     // MARK: PDF
@@ -256,13 +260,27 @@ enum Paper {
         var pages = [String](), size = 0
         for number in 0..<document.pageCount {
             if race.isOver { throw CancellationError() }
-            let text = autoreleasepool { (document.page(at: number)?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+            let text = autoreleasepool { letters(document.page(at: number)?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
             size += text.utf8.count
             guard size <= 6_000_000 else { throw SitePages.Failure("这份 PDF 的文字太多，没有收下。") }
             pages.append(text)
         }
         guard pages.reduce(0, { $0 + $1.unicodeScalars.count { !$0.properties.isWhitespace } }) >= 20 * pages.count else { throw SitePages.Failure(scanned) }
         return Words(title: squash(document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String ?? ""), text: SitePages.words(paragraphs(clean(pages))), stamp: stamp(pages[0]))
+    }
+
+    /// The parts of Chinese signs that have a place of their own in Unicode and look like a whole one. The same list as on Android.
+    private static let parts = Dictionary(uniqueKeysWithValues: zip("⺠⻄⻅⻆⻉⻋⻓⻔⻘⻙⻚⻛⻜⻝⻢⻣⻤⻥⻦⻧⻨⻩⻬⻮⻰".unicodeScalars, "民西见角贝车长门青韦页风飞食马骨鬼鱼鸟卤麦黄齐齿龙".unicodeScalars))
+
+    /// Some files name these parts where they mean the sign, and then nobody finds the word.
+    static func letters(_ text: String) -> String {
+        func isPart(_ letter: Unicode.Scalar) -> Bool { (0x2E80...0x2FDF).contains(letter.value) }
+        guard text.unicodeScalars.contains(where: isPart) else { return text }
+        var whole = String.UnicodeScalarView()
+        for letter in text.unicodeScalars {
+            if let sign = parts[letter] { whole.append(sign) } else if isPart(letter) { whole.append(contentsOf: String(letter).precomposedStringWithCompatibilityMapping.unicodeScalars) } else { whole.append(letter) }
+        }
+        return String(whole)
     }
 
     static func title(file: String) -> String {

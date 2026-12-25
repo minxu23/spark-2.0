@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
+import uuid
 
 from test_cloud_hardening import copy_database
 from packages.foundation import automation, nicknames, storage, subscription_flow, subscription_history as history
@@ -148,6 +149,14 @@ class Storage(Cloud):
                   marks=[dict(section="body", paragraph=i, note="笔记") for i in range(20)])
         self.limit(1000)
         self.assertEqual(self.put(self.alice, "d", "段落0", 1)["rev"], 2)
+
+    def test_topics_can_be_merged_and_taken_back_over_the_limit(self):
+        self.put(self.alice, "d", "x" * 5000)
+        self.call(self.alice, "personal_patch", target=dict(kind="doc", id="d"), sourceRev=1, baseVersion=0, set=dict(tags=["储能技术"]), remove=[], request=str(uuid.uuid4()))
+        self.limit(1000)
+        done = self.call(self.alice, "topic_merge", gone="储能技术", into="储能")
+        self.assertEqual(len(done["items"]), 1)
+        self.assertEqual(self.call(self.alice, "topic_restore", gone="储能技术", into="储能", items=done["items"]), dict(restored=1))
 
     def test_collection_keeps_the_articles_that_fit(self):
         source = self.call(self.alice, "subscription_save", name="n", kind="info", url="https://e.example.com/feed")

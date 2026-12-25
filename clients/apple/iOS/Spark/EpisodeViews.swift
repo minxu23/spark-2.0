@@ -26,16 +26,16 @@ struct EpisodeBar: View {
                     Spacer(minLength: 0)
                     Button("停止") { episodes.remove(id) }.buttonStyle(RoomyButton())
                 }
-                .font(.callout).foregroundStyle(Color.tone(.muted))
+                .font(.callout).foregroundStyle(Color.tone(.muted)).padding(.top, 12)
             } else if let offer = episodes.offers[id] {
                 let failed = episodes.job(id).flatMap { $0.state == .failed ? $0 : nil }
                 if let failed {
                     let listens = failed.isWordless && offer.hasAudio && Listener.isPossible
-                    Note(text: failed.words, action: listens ? ("转写", { listening = true }) : ("重试", { withModel { episodes.retry(id) } }))
+                    Note(text: failed.words, action: listens ? ("转写", { listening = true }) : ("重试", { withModel { episodes.retry(id) } })).padding(.top, 12)
                 }
                 if offer.writer == nil, offer.kind == .audio, failed == nil {
                     if Listener.isPossible { Button("转写并整理") { listening = true }.buttonStyle(RoomyButton()).font(.callout) } else {
-                        Note(text: "这一期只有音频。这台设备不能在本机转写：需要 iOS 26 或更新的系统，而且部分机型不支持。")
+                        Note(text: "这一期只有音频。这台设备不能在本机转写：需要 iOS 26 或更新的系统，而且部分机型不支持。").padding(.top, 12)
                     }
                 }
                 HStack(spacing: 18) {
@@ -46,7 +46,7 @@ struct EpisodeBar: View {
                         }
                     }
                     if offer.canTranslate, failed?.work != .translation {
-                        Button(page.bilingual == nil ? "翻译成中文" : "补上译文") { withModel { translating = true } }
+                        Button(page.bilingual(in: page.text) == nil ? "翻译成中文" : "补上译文") { withModel { translating = true } }
                     }
                 }
                 .buttonStyle(RoomyButton()).font(.callout)
@@ -105,13 +105,11 @@ struct ListenQuestion: ViewModifier {
 struct EpisodeActions: View {
     let page: ReaderPage
     let episodes: Episodes
-    let showWords: () -> Void
     let listen: () -> Void
     let again: () -> Void
 
     var body: some View {
         if let offer = episodes.offers[page.item.id] {
-            if offer.hasWords { Button("文字记录", action: showWords) }
             // The words may be in the wrong language, or not those of the episode.
             if offer.hasWords, offer.hasAudio, Listener.isPossible, episodes.job(page.item.id)?.isOpen != true { Button("重新转写…", action: listen) }
             if offer.writer != nil, offer.canSum, episodes.assistant.choice != nil, episodes.job(page.item.id)?.isOpen != true {
@@ -129,35 +127,32 @@ struct WordsOfEpisode: View {
     let original: URL?
     /// The part to open at.
     var start: Int?
+    let paper: Color
     @State private var words: Transcript?
     @State private var isMissing = false
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.look) private var look
 
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { reader in
-                List {
-                    if let words {
-                        Text(simplified: words.origin.title + "。可能有识别错误。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow()
-                        ForEach(Array(words.parts.enumerated()), id: \.offset) { place, part in
-                            VStack(alignment: .leading, spacing: 5) {
-                                if let speaker = part.speaker, place == 0 || words.parts[place - 1].speaker != speaker { Text(verbatim: speaker).font(.callout).fontWeight(.medium) }
-                                if part.at > 0 || place == 0 && words.parts.contains(where: { $0.at > 0 }) { time(part.at) }
-                                Text(verbatim: part.text).textSelection(.enabled)
-                            }
-                            .foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading).plainRow().id(place)
+        ScrollViewReader { reader in
+            List {
+                if let words {
+                    Text(simplified: words.origin.title + "。可能有识别错误。").font(.meta).foregroundStyle(Color.tone(.muted)).row(look, paper)
+                    ForEach(Array(words.parts.enumerated()), id: \.offset) { place, part in
+                        VStack(alignment: .leading, spacing: 5) {
+                            if let speaker = part.speaker, place == 0 || words.parts[place - 1].speaker != speaker { Text(verbatim: speaker).font(.callout).fontWeight(.medium) }
+                            if part.at > 0 || place == 0 && words.parts.contains(where: { $0.at > 0 }) { time(part.at) }
+                            Text(verbatim: part.text).font(Font(look.words(.regular))).lineSpacing(look.lead).textSelection(.enabled)
                         }
-                    } else if isMissing { Note(text: "文字记录没有读出来。").plainRow() } else { ProgressView().frame(maxWidth: .infinity).plainRow() }
-                }
-                .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
-                .smallTitle("文字记录")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-                .task {
-                    words = await episodes.words(of: id)
-                    isMissing = words == nil
-                    guard let start, (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
-                    reader.scrollTo(start, anchor: .top)
-                }
+                        .foregroundStyle(Color.tone(.ink)).row(look, paper).id(place)
+                    }
+                } else if isMissing { Note(text: "文字记录没有读出来。").row(look, paper) } else { ProgressView().row(look, paper) }
+            }
+            .listStyle(.plain).scrollContentBackground(.hidden).background(paper)
+            .task {
+                words = await episodes.words(of: id)
+                isMissing = words == nil
+                guard let start, (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
+                reader.scrollTo(start, anchor: .top)
             }
         }
     }
@@ -169,6 +164,14 @@ struct WordsOfEpisode: View {
         } else {
             Text(label).font(.meta).foregroundStyle(Color.tone(.muted))
         }
+    }
+}
+
+private extension View {
+    /// In the column of the text.
+    func row(_ look: Look, _ paper: Color) -> some View {
+        frame(maxWidth: look.style.width, alignment: .leading).frame(maxWidth: .infinity).listRowBackground(paper).listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 10, leading: look.style.margin, bottom: 10, trailing: look.style.margin))
     }
 }
 

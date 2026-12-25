@@ -77,3 +77,6 @@ dialog:has(#inv-conflict table) { width: min(46rem, calc(100% - 2rem)); }
 
 .inv-filter { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .inv-filter button[aria-pressed="true"] { color: var(--accent); background: var(--selection); border-color: var(--selected-border); }
+
+.inv-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0 24px; }
+.inv-sides h4 { margin: 8px 0 0; font-size: 13px; color: var(--muted); }

@@ -7,7 +7,7 @@ import Testing
     /// Lists and pages do not keep their connection alive. The app's session does.
     private var held = [MobileSession]()
 
-    private func connection(_ service: FakeService) async throws -> Connection {
+    func connection(_ service: FakeService) async throws -> Connection {
         let session = await connect(service)
         held.append(session)
         return try #require(session.connection)

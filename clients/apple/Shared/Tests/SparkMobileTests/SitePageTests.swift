@@ -9,7 +9,8 @@ import WebKit
 @testable import SparkMobile
 
 /// Papers, PDFs, Xiaohongshu, X and WeChat. Everything comes from made pages.
-@MainActor @Suite struct SitePageTests {
+/// One after the other, because Spark reads only a few files at a time and refuses the next.
+@MainActor @Suite(.serialized) struct SitePageTests {
     // MARK: Addresses
 
     @Test func knowsWhichPagesNeedTheirOwnReader() throws {
@@ -176,6 +177,14 @@ import WebKit
         for _ in 0..<5 { #expect(try RedNote.page([script, "", "", ""], at: note).title == "这一篇") }
     }
 
+    @Test func thePartsOfSignsInAPDFBecomeTheSigns() async throws {
+        #expect(Paper.letters("⽂字、两个⼈、⻓⻔、⺠") == "文字、两个人、长门、民")
+        // Every other sign stays, also one that has another form.
+        for text in ["plain 〇", "ﬁ ① ㎡ Å ｶ 臺灣"] { #expect(Array(Paper.letters(text + "⻅").unicodeScalars) == Array((text + "见").unicodeScalars)) }
+        let words = try await Paper.words(of: Self.pdf([["⻓⻔的⽂章讲两个⼈怎样看⻅同⼀件事，⻚数不多，⻛格平实，值得从头到尾读完。"]]))
+        #expect(words.text.contains("长门的文章讲两个人怎样看见同一件事，页数不多，风格平实"))
+    }
+
     @Test func aPDFWithoutWordsOrOneThatIsDamagedSaysWhy() async throws {
         for (data, reason) in [(Self.pdf([[""], [""]]), Paper.scanned), (Data("%PDF-1.4 broken".utf8), Paper.locked), (Data("<html>".utf8), Paper.locked)] {
             do { _ = try await Paper.words(of: data); Issue.record("read \(reason)") } catch { #expect(error.localizedDescription == reason) }
@@ -226,6 +235,14 @@ import WebKit
         #expect(try await Paper.hidden(at: url, load: load, large: load)?.category == "论文")
         let other = web([url.absoluteString: Data("<html>".utf8)])
         #expect(try await Paper.hidden(at: url, load: other, large: other) == nil)
+
+        // A large one says that it is not kept.
+        // What follows the end of a PDF does not belong to it.
+        let small = Self.pdf([[Self.long, "the end of the page."]]), there = URL(string: "https://example.org/large.pdf")!
+        let kept = try await Paper.page(of: small, at: there) { _ in throw URLError(.badURL) }
+        #expect(kept.files.count == 1 && !kept.text.contains("没有存为附件"))
+        let left = try await Paper.page(of: small + Data(count: 8 * 1024 * 1024), at: there) { _ in throw URLError(.badURL) }
+        #expect(left.files.isEmpty && left.text.contains("the end of the page.") && left.text.hasSuffix("\n\n> PDF 超过 8 MB，没有存为附件。"))
     }
 
     @Test func theGuideKeepsItsHeadingsBelowTheSection() {
@@ -235,7 +252,7 @@ import WebKit
 }
 
 /// The same pages on their way into the library of the phone.
-@MainActor @Suite final class CollectedPaperTests {
+@MainActor @Suite(.serialized) final class CollectedPaperTests {
     private let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     private var pages = [String: Clipper.Page]()
     private var asked = [String]()
@@ -329,6 +346,23 @@ import WebKit
         #expect(try await library.entry(name)?.title == "题目")
         // It no longer waits for a text.
         #expect(await clipper.read(name, from: try await show(page, address)) != nil)
+    }
+
+    /// A page holds each formula as signs and as its source. The text keeps the source alone.
+    @Test func theFormulasOfAPageAreKeptOnce() async throws {
+        func math(_ source: String, _ signs: String, _ more: String = "") -> String {
+            #"<math alttext="\#(source)"\#(more)><semantics><mi>\#(signs)</mi><annotation encoding="application/x-tex">\#(source)</annotation></semantics></math>"#
+        }
+        let filler = "<p>" + String(repeating: "这一段说明公式里每个符号的意思，读完就能看懂后面的结论。", count: 6) + "</p>"
+        let html = "<title>带公式的一篇</title><article><h1>带公式的一篇</h1>" + filler
+            + "<p>质量是 \(math("m", "m"))，能量写成 \(math("E=mc^{2}", "E=mc2"))，价格是 3\(math("x_{1}", "x1")) 元。</p>"
+            + math(#"\sum_{i=1}^{n}i=\frac{n(n+1)}{2}"#, "∑", #" display="block""#) + filler
+            + #"<table class="ltx_equation"><tr><td>\#(math("a^{2}+b^{2}=c^{2}", "a2"))</td><td class="ltx_tag_equation">(3)</td></tr></table>"# + filler + "</article>"
+        let text = try await WebCapture().capture(URL(string: "https://example.org/a")!, requiresBody: true, fixture: html).markdown
+        if let path = ProcessInfo.processInfo.environment["SPARK_FORMULAS"] { try text.write(toFile: path, atomically: true, encoding: .utf8) }
+        #expect(text.contains(#"质量是 m，能量写成 $E=mc^{2}$，价格是 3\(x_{1}\) 元。"#))
+        #expect(text.contains("\n\n" + #"$$\sum_{i=1}^{n}i=\frac{n(n+1)}{2}$$"# + "\n\n") && text.contains(#"$$a^{2}+b^{2}=c^{2}\tag{3}$$"#))
+        #expect(!text.contains("∑") && !text.contains("E=mc2"))
     }
 
     @Test func anotherArticleIsNotTakenForThisOne() {
