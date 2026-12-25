@@ -96,6 +96,7 @@ struct ReviewOverview: View {
             entry("主题", Image(systemName: "line.3.horizontal.decrease"), topics.map { "\($0.words) 个" }, .topics, isLast: true)
         }
         .pageList()
+        .centred()
         .mainPage("复盘") { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) } } tools: {
             ToolbarItem(placement: .topBarTrailing) { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) } }
         }
@@ -191,7 +192,7 @@ struct WeekMarksPage: View {
                 .buttonStyle(.plain).linedRow(isLast: quote.id == quotes.last?.id)
             }
         }
-        .pageList().solidTop()
+        .pageList().centred().solidTop()
         .smallTitle(back?.top?.name ?? "划线")
         .subPage()
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
@@ -227,7 +228,7 @@ struct NotedPage: View {
             }
             if list.loaded, rows.isEmpty, !list.hasMore { Note(text: onlyRemarked ? "暂无批注。" : "暂无笔记。阅读时选中文字，可以划线和写批注。").plainRow() }
         }
-        .pageList().solidTop()
+        .pageList().centred().solidTop()
         .modifier(RowQuestions(connection: connection, work: work, items: list.items))
         .besidePages(.notes, search: "搜索读书笔记") { place.search(ShelfFilter(list: .notes), isPhone: width == .compact) }
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
@@ -309,7 +310,7 @@ struct ReportsPage: View {
                 SectionTitle("历史报告", detail: connection.count(of: ShelfFilter(category: "报告")).map { "\($0.words) 篇" } ?? "")
             }
         }
-        .pageList().solidTop()
+        .pageList().centred().solidTop()
         .refreshable { await load() }
         .modifier(RowQuestions(connection: connection, work: work, items: reports.items))
         .besidePages(.reports, search: "搜索复盘报告") { place.search(ShelfFilter(category: "报告"), isPhone: width == .compact) }

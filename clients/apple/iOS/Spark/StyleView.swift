@@ -91,6 +91,7 @@ struct StyleView: View {
         }
         .labeledContentStyle(QuietContent())
         .formPage(appearance.palette)
+        .centred()
         .smallTitle("阅读与外观")
         .fileImporter(isPresented: $importing, allowedContentTypes: [.font]) { result in
             if case .success(let url) = result, let name = fonts.add(url) { appearance.style.body = name }
