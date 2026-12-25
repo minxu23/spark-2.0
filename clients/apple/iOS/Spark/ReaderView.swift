@@ -101,7 +101,12 @@ struct ReaderView: View {
             .sheet(isPresented: $outlining) {
                 ContentsView(page: page, chapters: page.chapters(in: language), here: whereabouts.chapter, hasRelated: !kin.isEmpty, go: go) { panel = true }
             }
-            .task(id: [page.document?.rev, page.offlineSince == nil ? 0 : 1]) { if page.document != nil, let lists { kin = await lists.related(to: page) } }
+            .task(id: [page.document?.rev, page.offlineSince == nil ? 0 : 1]) {
+                // Without the service there are none to be had. Those that are here stay.
+                guard page.document != nil, let lists, kin.isEmpty || page.offlineSince == nil else { return }
+                let found = await lists.related(to: page)
+                if !Task.isCancelled { kin = found }
+            }
             .persistentSystemOverlays(.hidden)
             .sheet(isPresented: $tagging) { if let connection = page.library { TagSheet(connection: connection, article: page.item.key) } }
             .confirmationDialog("用模型重新写一次？", isPresented: $rewriting, titleVisibility: .visible) {
@@ -389,11 +394,12 @@ struct ReaderView: View {
                     .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < ($0.bounds(of: .scrollView)?.height ?? 0) / 2 } action: { whereabouts.isAtEnd = $0 }
                 ReadingEnd(page: page, openNotes: { panel = true }, openTags: { tagging = true }, ask: canAsk ? { asking = true } : nil).modifier(reports(nil, as: .end, mark: Mark.end)).modifier(measured(Mark.end)).id(Mark.end)
                 if !kin.isEmpty { RelatedRows(kin: kin) { cited = lists?.page($0) }.modifier(reports(nil, as: .end, mark: Mark.related)).modifier(measured(Mark.related)).id(Mark.related) }
+                PageEnd { position.end = $0 }.frame(height: 60).accessibilityHidden(true)
             }
             .scrollTargetLayout()
             .frame(maxWidth: appearance.style.width)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { column = $0 }
-            .padding(.horizontal, appearance.style.margin).padding(.bottom, 60)
+            .padding(.horizontal, appearance.style.margin)
             .frame(maxWidth: .infinity)
         }
         .scrollPosition(id: followed, anchor: anchor)
@@ -534,6 +540,8 @@ struct ReaderView: View {
         var isShort: (of: Measure, isShort: Bool)?
         /// What the screen has beside the height of the block that the page is going to.
         var room: CGFloat = 0
+        /// Only there while the end of the page is near the screen.
+        weak var end: UIView?
         /// The page went to its end at once.
         var skipped = false
         var resting: Task<Void, Never>?
@@ -633,6 +641,12 @@ struct ReaderView: View {
         }
         // The text is there. Nothing holds it from now on.
         move(to: nil)
+        if let end = position.end {
+            // The system leaves out what the tools cover at the bottom. It would go further than a finger can,
+            // and the first touch would throw the page back.
+            guard (try? await Task.sleep(for: .milliseconds(60))) != nil else { return }
+            PageEnd.settle(end)
+        }
         placed = true
     }
 
@@ -744,6 +758,27 @@ fileprivate struct FirstVisible: ViewModifier {
             guard frame.minY <= line && frame.maxY > line || abs(frame.minY - cover) <= 1 else { return nil }
             return parts.last { frame.minY + $0.top <= line }?.block ?? block
         } action: { if let block = $0 { action(block) } }
+    }
+}
+
+/// The empty space below the last of the page. It knows the scroll view that SwiftUI made.
+private struct PageEnd: UIViewRepresentable {
+    let tell: (UIView) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        tell(view)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
+
+    /// Takes a page back that stands beyond its last line.
+    static func settle(_ end: UIView) {
+        guard let scroll = sequence(first: end, next: \.superview).lazy.compactMap({ $0 as? UIScrollView }).first else { return }
+        let last = max(-scroll.adjustedContentInset.top, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+        if scroll.contentOffset.y > last { scroll.contentOffset.y = last }
     }
 }
 
