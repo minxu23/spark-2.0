@@ -138,7 +138,7 @@ fun ListMenu(connection: Connection, list: ShelfList, place: Place, work: RowWor
             Text(words.joinToString("，"), color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.SemiBold)
             Icon(painterResource(R.drawable.down), null, Modifier.size(15.dp), Spark.colors.accent)
         }
-        DropdownMenu(open, { open = false }, containerColor = Spark.colors.soft) {
+        DropdownMenu(open, { open = false }, containerColor = Spark.colors.bar) {
             OrderItems(ShelfOrder.entries, look.shelfOrder, { it.title }) { look.shelfOrder = it; open = false }
             HorizontalDivider(color = Spark.colors.rule)
             if (canChooseUnread) DropdownMenuItem({ Text(if (isUnread) "显示全部" else "只看未读") }, { open = false; scope.launch { list.choose(filter.copy(list = if (isUnread) base.list else ShelfFilter.Collected.UNREAD)) } })
@@ -153,7 +153,7 @@ fun ListMenu(connection: Connection, list: ShelfList, place: Place, work: RowWor
                 DropdownMenuItem({ Text(if (source in names) "不再折成一行" else "在「今天」和「全部资料」里折成一行") }, { open = false; folded.set(source, source !in names) })
             }
         }
-        DropdownMenu(asks, { asks = false }, containerColor = Spark.colors.soft) {
+        DropdownMenu(asks, { asks = false }, containerColor = Spark.colors.bar) {
             OrderItems(listOf("") + sources.map { it.name }, filter.source, { it.ifEmpty { "全部来源" } }) { asks = false; scope.launch { list.choose(filter.copy(source = it)) } }
         }
     }
@@ -299,7 +299,7 @@ private fun Modifier.finger(tell: (DpOffset) -> Unit) = pointerInput(Unit) {
 @Composable
 private fun FingerMenu(open: Boolean, finger: DpOffset, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
     // The menu stands at the edges of its parent, so that is a point.
-    Box(Modifier.offset(finger.x, finger.y).size(0.dp)) { DropdownMenu(open, close, containerColor = Spark.colors.soft, content = content) }
+    Box(Modifier.offset(finger.x, finger.y).size(0.dp)) { DropdownMenu(open, close, containerColor = Spark.colors.bar, content = content) }
 
 /** How a row stands in its list. */
 class Listed(/** Its day stands above it already. */ val isUnderDay: Boolean = false, val order: ShelfOrder = ShelfOrder.NEWEST, val words: SearchWords? = null, val hit: ShelfHit? = null,
@@ -307,7 +307,7 @@ class Listed(/** Its day stands above it already. */ val isUnderDay: Boolean = f
 
 @Composable
 private fun marked(text: String, words: SearchWords?, before: String = ""): AnnotatedString {
-    val color = Spark.colors.mark.copy(alpha = 0.6f)
+    val color = Spark.colors.hit
     return remember(text, words, before, color) {
         buildAnnotatedString {
             append(before + text)
@@ -470,13 +470,13 @@ private fun PickedBar(connection: Connection, items: List<ShelfItem>, work: RowW
     var menu by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf<List<ShelfItem>?>(null) }
     val isAll = chosen.size == items.size
-    FlowRow(Modifier.fillMaxWidth().background(Spark.colors.soft).navigationBarsPadding().padding(horizontal = 21.dp, vertical = 4.dp), Arrangement.spacedBy(18.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+    FlowRow(Modifier.fillMaxWidth().background(Spark.colors.bar).navigationBarsPadding().padding(horizontal = 21.dp, vertical = 4.dp), Arrangement.spacedBy(18.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         Text(if (work.moving) "正在移到废纸篓…" else "已选 ${chosen.size} 篇", Modifier.weight(1f).widthIn(min = 96.dp))
         PlainButton(if (isAll) "全不选" else "全选") { if (!work.moving) work.picked = if (isAll) emptySet() else items.mapTo(HashSet()) { it.key } }
         Box {
             val rests = chosen.isEmpty() || work.moving
             PlainButton("处理", if (rests) Spark.colors.muted else Spark.colors.accent) { if (!rests) menu = true }
-            DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.soft) {
+            DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.bar) {
                 for ((name, flag, on) in listOf(Triple("加星标", ReadingFlag.STARRED, true), Triple("稍后再读", ReadingFlag.LATER, true), Triple("标为已读", ReadingFlag.READ, true), Triple("标为未读", ReadingFlag.READ, false)))
                     DropdownMenuItem({ Text(name) }, { menu = false; chosen.forEach { connection.set(flag, on, it.key) }; work.picked = null })
                 if (session.episodes != null && near.isNotEmpty()) {

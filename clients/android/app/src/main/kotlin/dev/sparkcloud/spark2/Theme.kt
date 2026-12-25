@@ -70,46 +70,65 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** The colours of design/system, under the same names as in the iPhone app. */
+/** The colours of one palette, by day or by night. Each of the four has all of its own. */
 @Immutable
 data class SparkColors(
-    val accent: Color, val control: Color, val onControl: Color, val ink: Color, val muted: Color, val mark: Color,
-    val paper: Color, val rule: Color, val side: Color, val signal: Color, val soft: Color, val warm: Color,
-    /** Levels show by their colours and not by shadows. */
-    val isDark: Boolean = false,
-)
+    val paper: Color, /** Buttons, what is chosen, and the field of a search. */ val side: Color, /** Cards. */ val soft: Color, /** The bar at the bottom, floating buttons and menus. */ val bar: Color,
+    /** What opens over a page. */ val sheet: Color,
+    val ink: Color, val muted: Color, val rule: Color, /** Words that can be tapped. */ val accent: Color, /** Progress, and a switch that is on. */ val control: Color,
+    /** A switch that is off. */ val track: Color, /** The words of a search. */ val hit: Color, /** What stands below a row that is moved aside. */ val swipe: Color,
+    /** The chosen one of a few that stand in a row. */ val segment: Color = Color.White,
+    /** Levels show by their colours and not by shadows. */ val isDark: Boolean = false,
+    /** A highlight of the person. */ val mark: Color = if (isDark) Color(0xFF63512D) else Color(0xFFF4DFAD), val warm: Color = if (isDark) Color(0xFFF3B48C) else Color(0xFF914B29),
+) {
+    /** On what opens over a page. */
+    val onSheet get() = copy(paper = sheet)
+    /** The ground of the chosen page in a bar. */
+    val chosen get() = if (isDark) Color.White.copy(alpha = 0.11f) else ink.copy(alpha = 0.075f)
+    /** Below a row that is moved aside: a second choice, and what takes the article away. White words stand on them. */
+    val beside get() = if (isDark) Color(0xFF55564F) else Color(0xFF64635E)
+    val grave get() = if (isDark) Color(0xFF8F3A2C) else Color(0xFFA33A2A)
+}
 
-private val light = SparkColors(
-    accent = Color(0xFF1A4394), control = Color(0xFF155BD7), onControl = Color(0xFFFFFFFF), ink = Color(0xFF1F201E),
-    muted = Color(0xFF686761), mark = Color(0xFFF4DFAD), paper = Color(0xFFF7F6F2), rule = Color(0xFFE3E1DA),
-    side = Color(0xFFEAE8E1), signal = Color(0xFF155BD7), soft = Color(0xFFFFFFFF), warm = Color(0xFF914B29))
-/** The first look of Spark 2.0, on which the other palettes still stand. */
-private val early = light.copy(control = Color(0xFF2050B0), ink = Color(0xFF292A28), muted = Color(0xFF64635E), paper = Color(0xFFF0EEE9),
-                               rule = Color(0xFFD9D7D2), side = Color(0xFFE6E4DE), soft = Color(0xFFFBFAF6))
-private val dark = SparkColors(
-    accent = Color(0xFFA3BDEE), control = Color(0xFFA3BDEE), onControl = Color(0xFF181916), ink = Color(0xFFE8E6DF),
-    muted = Color(0xFFA3A198), mark = Color(0xFF57481F), paper = Color(0xFF181916), rule = Color(0xFF34352F),
-    side = Color(0xFF2A2B27), signal = Color(0xFFA3BDEE), soft = Color(0xFF232420), warm = Color(0xFFDDA07F), isDark = true)
-/** The night of the other palettes. */
-private val earlyDark = SparkColors(
-    accent = Color(0xFF8DAEF0), control = Color(0xFF6D93D8), onControl = Color(0xFF202227), ink = Color(0xFFEBEBEE),
-    muted = Color(0xFFB6BAC2), mark = Color(0xFF63512D), paper = Color(0xFF202227), rule = Color(0xFF40444B),
-    side = Color(0xFF191B20), signal = Color(0xFF779CE0), soft = Color(0xFF363A40), warm = Color(0xFFF3B48C), isDark = true)
+private val cloud = SparkColors(
+    paper = Color(0xFFF0EEE9), side = Color(0xFFE2E0D9), soft = Color(0xFFFBFAF6), bar = Color(0xFFFBFAF6), sheet = Color(0xFFF0EEE9),
+    ink = Color(0xFF292A28), muted = Color(0xFF64635E), rule = Color(0xFFD9D7D2), accent = Color(0xFF1A4394), control = Color(0xFF155BD7),
+    track = Color(0xFFC6C3BB), hit = Color(0xFFD5DFF0), swipe = Color(0xFF1A4394))
+private val cloudNight = SparkColors(
+    paper = Color(0xFF202227), side = Color(0xFF363A40), soft = Color(0xFF2B2E34), bar = Color(0xFF363A40), sheet = Color(0xFF2B2E34),
+    ink = Color(0xFFEBEBEE), muted = Color(0xFFB6BAC2), rule = Color(0xFF40444B), accent = Color(0xFF8DAEF0), control = Color(0xFF779CE0),
+    track = Color(0xFF50545C), hit = Color(0xFF2F3F5E), swipe = Color(0xFF33507F), segment = Color(0xFF4A4E56), isDark = true)
+private val pine = SparkColors(
+    paper = Color(0xFFF0EEE9), side = Color(0xFFE2E0D9), soft = Color(0xFFFBFAF6), bar = Color(0xFFFBFAF6), sheet = Color(0xFFF0EEE9),
+    ink = Color(0xFF292A28), muted = Color(0xFF64635E), rule = Color(0xFFD9D7D2), accent = Color(0xFF006E48), control = Color(0xFF006E48),
+    track = Color(0xFFC6C3BB), hit = Color(0xFFD0E4D9), swipe = Color(0xFF006E48))
+private val pineNight = SparkColors(
+    paper = Color(0xFF202227), side = Color(0xFF363A40), soft = Color(0xFF2B2E34), bar = Color(0xFF363A40), sheet = Color(0xFF2B2E34),
+    ink = Color(0xFFEBEBEE), muted = Color(0xFFB6BAC2), rule = Color(0xFF40444B), accent = Color(0xFF74DEB1), control = Color(0xFF4FAE88),
+    track = Color(0xFF50545C), hit = Color(0xFF2A4A3D), swipe = Color(0xFF2C6650), segment = Color(0xFF4A4E56), isDark = true)
+private val ocean = SparkColors(
+    paper = Color(0xFFEDF1F8), side = Color(0xFFDDE5F1), soft = Color(0xFFFFFFFF), bar = Color(0xFFFFFFFF), sheet = Color(0xFFEDF1F8),
+    ink = Color(0xFF172842), muted = Color(0xFF53657D), rule = Color(0xFFD3DCEA), accent = Color(0xFF184A9D), control = Color(0xFF155BD7),
+    track = Color(0xFFB9C5D8), hit = Color(0xFFCFDDF6), swipe = Color(0xFF184A9D))
+private val oceanNight = SparkColors(
+    paper = Color(0xFF111A2B), side = Color(0xFF293754), soft = Color(0xFF1C2740), bar = Color(0xFF293754), sheet = Color(0xFF1A253C),
+    ink = Color(0xFFE6ECF6), muted = Color(0xFFA8B5CA), rule = Color(0xFF303E5A), accent = Color(0xFF8DAEF0), control = Color(0xFF779CE0),
+    track = Color(0xFF485875), hit = Color(0xFF2F4675), swipe = Color(0xFF33507F), segment = Color(0xFF3A4B6D), isDark = true)
+private val forest = SparkColors(
+    paper = Color(0xFFEFF3F3), side = Color(0xFFDEE8E6), soft = Color(0xFFFFFFFF), bar = Color(0xFFFFFFFF), sheet = Color(0xFFEFF3F3),
+    ink = Color(0xFF18292C), muted = Color(0xFF536A66), rule = Color(0xFFD3DFDC), accent = Color(0xFF155B4E), control = Color(0xFF006E48),
+    track = Color(0xFFB9C8C4), hit = Color(0xFFCDE6DC), swipe = Color(0xFF155B4E))
+private val forestNight = SparkColors(
+    paper = Color(0xFF13201F), side = Color(0xFF2A3E3A), soft = Color(0xFF1D2D2B), bar = Color(0xFF2A3E3A), sheet = Color(0xFF1B2A28),
+    ink = Color(0xFFE5EEEB), muted = Color(0xFFA6B9B4), rule = Color(0xFF30443F), accent = Color(0xFF74DEB1), control = Color(0xFF4FAE88),
+    track = Color(0xFF465C56), hit = Color(0xFF285043), swipe = Color(0xFF2C6650), segment = Color(0xFF3B534D), isDark = true)
 
-private val green = Color(0xFF006E48)
-// Darker than on the Mac, because white words stand on it.
-private val greenControl = Color(0xFF00704B)
-
-/** The colours in which a palette differs from the first one. The values are those of the Mac and the iPhone. */
-fun colors(palette: Palette, isDark: Boolean): SparkColors = when {
-    isDark && palette.isGreen -> Color(0xFF74DEB1).let { earlyDark.copy(accent = it, signal = it, control = it) }
-    isDark -> if (palette == Palette.CLOUD) dark else earlyDark
-    palette == Palette.PINE -> early.copy(accent = green, signal = green, control = greenControl)
-    palette == Palette.OCEAN -> early.copy(paper = Color(0xFFF6F8FC), side = Color(0xFFEDF1F8), ink = Color(0xFF172842), muted = Color(0xFF586B84),
-                                           rule = Color(0xFFDBE3EF), accent = Color(0xFF184A9D), soft = Color(0xFFFFFFFF))
-    palette == Palette.FOREST -> early.copy(paper = Color(0xFFFCFDFD), side = Color(0xFFEFF3F3), ink = Color(0xFF18292C), muted = Color(0xFF576E6A),
-                                            rule = Color(0xFFDCE6E3), accent = Color(0xFF155B4E), soft = Color(0xFFFFFFFF), signal = green, control = greenControl)
-    else -> light
+/** The values stand in the tables of 手机版新界面.md, for the iPhone and for Android. */
+fun colors(palette: Palette, isDark: Boolean): SparkColors = when (palette) {
+    Palette.CLOUD -> if (isDark) cloudNight else cloud
+    Palette.PINE -> if (isDark) pineNight else pine
+    Palette.OCEAN -> if (isDark) oceanNight else ocean
+    Palette.FOREST -> if (isDark) forestNight else forest
 }
 
 /** The colours of an article. A page with its own colour needs words that can be read on it, whatever the system shows. */
@@ -121,7 +140,7 @@ fun colors(palette: Palette, sheet: ReadingStyle.Sheet, isDark: Boolean): SparkC
     ReadingStyle.Sheet.NIGHT -> colors(palette, true)
 }
 
-private val LocalColors = staticCompositionLocalOf { light }
+private val LocalColors = staticCompositionLocalOf { cloud }
 
 object Spark {
     val colors: SparkColors @Composable get() = LocalColors.current
@@ -151,11 +170,11 @@ fun isNight(): Boolean = (LocalContext.current.applicationContext as SparkApp).a
 @Composable
 fun Themed(colors: SparkColors, content: @Composable () -> Unit) {
     val scheme = (if (colors.isDark) darkColorScheme() else lightColorScheme()).copy(
-        primary = colors.control, onPrimary = colors.onControl, secondary = colors.control, onSecondary = colors.onControl,
+        primary = colors.control, onPrimary = colors.paper, secondary = colors.control, onSecondary = colors.paper,
         secondaryContainer = colors.soft, onSecondaryContainer = colors.accent,
         background = colors.paper, onBackground = colors.ink, surface = colors.paper, onSurface = colors.ink,
-        surfaceVariant = colors.side, onSurfaceVariant = colors.muted, surfaceContainer = colors.paper,
-        surfaceContainerHigh = colors.soft, surfaceContainerHighest = colors.side, outline = colors.muted, outlineVariant = colors.rule,
+        surfaceVariant = colors.side, onSurfaceVariant = colors.muted, surfaceContainer = colors.bar,
+        surfaceContainerHigh = colors.sheet, surfaceContainerHighest = colors.side, outline = colors.muted, outlineVariant = colors.rule,
         error = colors.warm)
     CompositionLocalProvider(LocalColors provides colors) {
         MaterialTheme(scheme, typography = simplifiedChinese(Typography())) {
@@ -202,7 +221,7 @@ fun Question(close: () -> Unit, confirm: @Composable () -> Unit, dismissButton: 
     AlertDialog(close, {
         (LocalView.current.parent as? DialogWindowProvider)?.window?.let { window -> SideEffect { window.setDimAmount(0.13f) } }
         confirm()
-    }, dismissButton = dismissButton, title = title, text = text, containerColor = Spark.colors.paper)
+    }, dismissButton = dismissButton, title = title, text = text, containerColor = Spark.colors.sheet)
 
 /** A short message with what to do next. */
 @Composable
@@ -265,7 +284,7 @@ private val shade = Color(0x66292A28)
 
 /** A capsule that lies over the page. */
 @Composable
-fun Modifier.floating(height: Dp) = then(if (Spark.colors.isDark) Modifier else Modifier.shadow(height, CircleShape, ambientColor = shade, spotColor = shade)).background(Spark.colors.soft, CircleShape)
+fun Modifier.floating(height: Dp) = then(if (Spark.colors.isDark) Modifier else Modifier.shadow(height, CircleShape, ambientColor = shade, spotColor = shade)).background(Spark.colors.bar, CircleShape)
 
 @Composable
 fun PictureButton(icon: Int, name: String, run: () -> Unit) = IconButton(run, Modifier.size(48.dp)) { Icon(painterResource(icon), name, Modifier.size(22.dp), Spark.colors.ink) }

@@ -191,7 +191,7 @@ private fun Resumed(connection: Connection, item: ShelfItem, show: () -> Unit) {
                .semantics(mergeDescendants = true) { stateDescription = "已读 ${(part * 100).toInt()}%" }) {
         Text(item.title, style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 4, overflow = TextOverflow.Ellipsis)
         Box(Modifier.padding(top = 13.dp).fillMaxWidth().height(3.dp).clip(CircleShape).background(Spark.colors.rule)) {
-            Box(Modifier.fillMaxWidth(part.coerceIn(0f, 1f)).height(3.dp).background(Spark.colors.signal, CircleShape))
+            Box(Modifier.fillMaxWidth(part.coerceIn(0f, 1f)).height(3.dp).background(Spark.colors.control, CircleShape))
         }
     }
 }

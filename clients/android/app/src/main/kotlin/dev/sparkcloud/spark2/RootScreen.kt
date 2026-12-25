@@ -459,7 +459,7 @@ private fun WelcomeScreen(session: MobileSession, add: () -> Unit) {
     val problem by session.restoreProblem.collectAsStateWithLifecycle()
     Page(Modifier.safeDrawingPadding()) {
         Row(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
-            Icon(painterResource(R.drawable.spark_mark), null, Modifier.size(26.dp), Spark.colors.signal)
+            Icon(painterResource(R.drawable.spark_mark), null, Modifier.size(26.dp), Spark.colors.control)
             Text("Spark", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 23.sp)
         }
         Heading("收下来，慢慢读", Spark.title)

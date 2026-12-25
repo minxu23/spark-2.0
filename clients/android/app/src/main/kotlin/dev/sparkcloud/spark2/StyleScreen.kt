@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -120,7 +121,7 @@ private fun <T> Choices(title: String, now: String, all: List<T>, name: (T) -> S
             Text(title)
             Text(now, color = Spark.colors.accent)
         }
-        DropdownMenu(open, { open = false }, containerColor = Spark.colors.soft) { all.forEach { one -> DropdownMenuItem({ Text(name(one)) }, { open = false; choose(one) }) } }
+        DropdownMenu(open, { open = false }, containerColor = Spark.colors.bar) { all.forEach { one -> DropdownMenuItem({ Text(name(one)) }, { open = false; choose(one) }) } }
     }
 }
 
@@ -128,7 +129,7 @@ private fun <T> Choices(title: String, now: String, all: List<T>, name: (T) -> S
 private fun Turn(title: String, on: Boolean, change: (Boolean) -> Unit) =
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Switch, onValueChange = change), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Text(title)
-        Switch(on, null, colors = SwitchDefaults.colors(checkedTrackColor = Spark.colors.control, checkedThumbColor = Spark.colors.onControl))
+        Switch(on, null, colors = SwitchDefaults.colors(Color.White, Spark.colors.control, uncheckedThumbColor = Color.White, uncheckedTrackColor = Spark.colors.track, uncheckedBorderColor = Color.Transparent))
     }
 
 @Composable
@@ -142,5 +143,5 @@ private fun Amount(title: String, value: Double, range: ClosedFloatingPointRange
         val new = (range.start + ((it - range.start) / step).roundToInt() * step).coerceIn(range)
         if (new != value) change(new)
     }, Modifier.semantics { contentDescription = title; stateDescription = text(value) }, valueRange = range.start.toFloat()..range.endInclusive.toFloat(),
-           colors = SliderDefaults.colors(thumbColor = Spark.colors.control, activeTrackColor = Spark.colors.control, inactiveTrackColor = Spark.colors.rule))
+           colors = SliderDefaults.colors(thumbColor = Spark.colors.control, activeTrackColor = Spark.colors.control, inactiveTrackColor = Spark.colors.track))
 }

@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollTo
@@ -810,10 +811,10 @@ let x = 1
         start()
         waitFor("夜里读的文章")
         fun ground() = picture().getPixel(3, 300)
-        assertEquals(0xFFF7F6F2.toInt(), ground())
+        assertEquals(0xFFF0EEE9.toInt(), ground())
         screen.runOnUiThread { app.appearance.look = DayNight.DARK }
         screen.waitForIdle()
-        assertEquals(0xFF181916.toInt(), ground())
+        assertEquals(0xFF202227.toInt(), ground())
         shot("90-night-today")
         screen.onNodeWithText("书架").performClick()
         waitFor("稍后再读")
@@ -829,6 +830,48 @@ let x = 1
         screen.onNodeWithText("浅色").performClick()
         screen.waitForIdle()
         assertEquals(DayNight.LIGHT, app.appearance.look)
+    }
+
+    @Test fun everyPaletteColoursAllOfSpark() {
+        start()
+        val id = collect("智能体权限的设计方法", made)
+        collect("企业智能体权限管理", "另一篇。")
+        val page = app.session.openLibrary()!!.page(ShelfItem.Key(ResourceKind.DOC, id))!!
+        fun everyLook(name: String) {
+            for (palette in dev.sparkcloud.spark2.core.Palette.entries) for (look in listOf(DayNight.LIGHT, DayNight.DARK)) {
+                screen.runOnUiThread { app.appearance.palette = palette; app.appearance.look = look }
+                screen.waitForIdle()
+                val colors = colors(palette, look == DayNight.DARK)
+                assertEquals("$palette $look", colors.paper.toArgb(), picture().getPixel(3, 300))
+                fun reads(words: androidx.compose.ui.graphics.Color, ground: androidx.compose.ui.graphics.Color) =
+                    assertTrue("$palette $look", androidx.core.graphics.ColorUtils.calculateContrast(words.toArgb(), ground.toArgb()) >= 4.5)
+                for (ground in listOf(colors.paper, colors.soft, colors.bar, colors.sheet)) for (words in listOf(colors.ink, colors.muted, colors.accent)) reads(words, ground)
+                for (ground in listOf(colors.side, colors.mark, colors.hit)) reads(colors.ink, ground)
+                for (ground in listOf(colors.swipe, colors.beside, colors.grave)) reads(androidx.compose.ui.graphics.Color.White, ground)
+                reads(colors.accent, colors.side)
+                shot("c-$name-${palette.ordinal}${if (look == DayNight.DARK) "n" else "d"}")
+            }
+        }
+        waitFor("智能体权限的设计方法")
+        screen.onAllNodesWithText("智能体权限的设计方法")[0].performTouchInput { down(center); repeat(8) { moveBy(androidx.compose.ui.geometry.Offset(50f, 0f)); advanceEventTime(40) }; up() }
+        everyLook("today")
+        screen.onNodeWithText("书架").performClick()
+        screen.onNodeWithText("搜索").performClick()
+        screen.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("权限")
+        waitFor("同样", gone = true)
+        waitFor("企业智能体权限管理")
+        everyLook("search")
+        screen.onNodeWithText("取消").performClick()
+        screen.onNodeWithText("今天").performClick()
+        screen.onAllNodesWithText("智能体权限的设计方法")[0].performClick()
+        waitFor("展开")
+        screen.runOnUiThread { page.go(ReadingSection.BODY, page.state.value.text.outline(dev.sparkcloud.spark2.core.Bilingual.Language.BOTH)[2].block) }
+        waitFor("第 3 节")
+        select(texts().first { it.text.startsWith("这是第 3 章") }, 2, 8, 0)
+        waitFor("撤销", gone = true)
+        everyLook("article")
+        screen.onNodeWithContentDescription("阅读与外观").performClick()
+        everyLook("style")
     }
 
     @Test fun severalArticlesArePlannedBeforeAnythingIsSent() {

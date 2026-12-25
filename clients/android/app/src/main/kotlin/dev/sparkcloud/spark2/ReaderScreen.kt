@@ -231,7 +231,7 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
     val clipper = host.clipper?.takeIf { page.item.kind == ResourceKind.DOC }
     Box {
         PictureButton(R.drawable.more, "更多操作") { menu = true }
-        DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.soft) {
+        DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.bar) {
             @Composable
             fun entry(name: String, run: () -> Unit) = DropdownMenuItem({ Text(name) }, { menu = false; run() })
             if (page.canNote) entry("笔记", notes)

@@ -138,7 +138,7 @@ internal fun VersionCapsule(/** Null when there is only the edited text. */ isSa
             Text(if (isSaid != null) (if (isSaid) "文字记录" else "整理稿") else (versions.firstOrNull { it.key == now } ?: versions[0]).title, style = Spark.meta, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon(painterResource(R.drawable.down), null, Modifier.size(13.dp), Spark.colors.muted)
         }
-        DropdownMenu(open, { open = false }, containerColor = Spark.colors.soft) {
+        DropdownMenu(open, { open = false }, containerColor = Spark.colors.bar) {
             @Composable
             fun entry(title: String, isChosen: Boolean, run: () -> Unit) = DropdownMenuItem({ Text(title, fontWeight = if (isChosen) FontWeight.SemiBold else FontWeight.Normal) }, { open = false; run() }, Modifier.semantics { selected = isChosen },
                 trailingIcon = if (isChosen) ({ Icon(painterResource(R.drawable.check), null, Modifier.size(18.dp), Spark.colors.accent) }) else null)
@@ -211,14 +211,16 @@ internal fun FoldedDigest(digest: Digest, style: TextStyle, open: () -> Unit) = 
 
 /** Over the lower half of the page. */
 @Composable
-internal fun HalfSheet(title: String, close: () -> Unit, content: @Composable () -> Unit) = Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
-    Column(Modifier.fillMaxWidth().fillMaxHeight(0.5f).pointerInput(Unit) {}.background(Spark.colors.paper).navigationBarsPadding()) {
-        HorizontalDivider(color = Spark.colors.rule)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 21.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Text(title, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold)
-            PlainButton("完成", run = close)
+internal fun HalfSheet(title: String, close: () -> Unit, content: @Composable () -> Unit) = Themed(Spark.colors.onSheet) {
+    Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.5f).pointerInput(Unit) {}.background(Spark.colors.paper).navigationBarsPadding()) {
+            HorizontalDivider(color = Spark.colors.rule)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 21.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text(title, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold)
+                PlainButton("完成", run = close)
+            }
+            content()
         }
-        content()
     }
 }
 
@@ -319,7 +321,7 @@ internal fun <T> Segments(all: List<T>, now: T, title: (T) -> String, choose: (T
         all.forEach { one ->
             val chosen = one == now
             Box(Modifier.heightIn(min = 48.dp).selectable(chosen, role = Role.Tab) { choose(one) }.padding(3.dp)
-                    .clip(RoundedCornerShape(6.dp)).background(if (chosen) Spark.colors.soft else Spark.colors.side)
+                    .clip(RoundedCornerShape(6.dp)).background(if (chosen) Spark.colors.segment else Spark.colors.side)
                     .heightIn(min = 42.dp).padding(horizontal = 18.dp), Alignment.Center) {
                 Text(title(one), color = if (chosen) Spark.colors.accent else Spark.colors.muted, fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium)
             }
