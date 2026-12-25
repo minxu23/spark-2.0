@@ -9,6 +9,7 @@ struct EpisodeBar: View {
     @State private var choosing = false
     @State private var listening = false
     @State private var translating = false
+    @State private var guiding = false
     /// What to do once a model is chosen.
     @State private var wish: (() -> Void)?
 
@@ -39,7 +40,10 @@ struct EpisodeBar: View {
                 }
                 HStack(spacing: 18) {
                     if offer.writer == nil, offer.canSum, offer.kind != .audio, failed == nil || failed?.work == .translation {
-                        Button(offer.kind == .article ? "写小结" : "整理") { withModel { episodes.start(id, title: title) } }
+                        Button(offer.isPaper ? "写导读" : offer.kind == .article ? "写小结" : "整理") {
+                            // A whole paper costs far more than an article.
+                            withModel { if offer.isPaper { guiding = true } else { episodes.start(id, title: title) } }
+                        }
                     }
                     if offer.canTranslate, failed?.work != .translation {
                         Button(page.bilingual == nil ? "翻译成中文" : "补上译文") { withModel { translating = true } }
@@ -56,6 +60,11 @@ struct EpisodeBar: View {
             Button("翻译") { episodes.translate(id, title: title) }
         } message: {
             Text("还没有译文的 \(episodes.offers[id]?.untranslated ?? 0) 段会分批发给 \(episodes.assistant.choice?.model ?? "模型")，可能产生费用。译文写在每段原文下面，原文不变。")
+        }
+        .confirmationDialog("写这篇论文的导读？", isPresented: $guiding, titleVisibility: .visible) {
+            Button("写导读") { episodes.start(id, title: title) }
+        } message: {
+            Text("论文全文会发给 \(episodes.assistant.choice?.model ?? "模型")，可能产生费用。导读写在正文前面，正文不变。")
         }
         // The next question can only come once the sheet is gone.
         .sheet(isPresented: $choosing) {
@@ -106,7 +115,7 @@ struct EpisodeActions: View {
             // The words may be in the wrong language, or not those of the episode.
             if offer.hasWords, offer.hasAudio, Listener.isPossible, episodes.job(page.item.id)?.isOpen != true { Button("重新转写…", action: listen) }
             if offer.writer != nil, offer.canSum, episodes.assistant.choice != nil, episodes.job(page.item.id)?.isOpen != true {
-                Button(offer.kind == .article ? "重新写小结" : "重新整理", action: again)
+                Button(offer.isPaper ? "重新写导读" : offer.kind == .article ? "重新写小结" : "重新整理", action: again)
             }
         }
     }

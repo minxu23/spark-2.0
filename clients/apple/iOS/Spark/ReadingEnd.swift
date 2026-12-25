@@ -11,7 +11,7 @@ struct ReadingEnd: View {
     @State private var writing = false
 
     var body: some View {
-        let record = page.record, marks = record.highlights.count, notes = record.highlights.count { !$0.note.isEmpty }
+        let record = page.record, all = record.highlights.isEmpty ? [] : page.marked, marks = all.count, notes = all.count { !$0.note.isEmpty }
         VStack(alignment: .leading, spacing: 12) {
             Color.tone(.rule).frame(height: 1).accessibilityHidden(true)
             Button { writing = true } label: {
@@ -93,9 +93,9 @@ struct UndoBar: ViewModifier {
         content.overlay(alignment: .bottom) {
             if let undo = marking.undo {
                 HStack(spacing: 14) {
-                    Text(undo.removed == nil ? "已划线" : "已删除划线")
+                    Text(undo.removed.isEmpty ? "已划线" : "已删除划线")
                     Button("撤销") {
-                        if let old = undo.removed { page.putBack(old) } else { page.removeHighlight(undo.highlight) }
+                        if undo.removed.isEmpty { page.removeHighlights(undo.highlights) } else { for old in undo.removed { page.putBack(old) } }
                         marking.undo = nil
                     }
                     .fontWeight(.semibold).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
@@ -105,7 +105,7 @@ struct UndoBar: ViewModifier {
                 .background(Color.tone(.control), in: Capsule())
                 .padding(.bottom, 12)
                 .task(id: undo.id) {
-                    if spoken { AccessibilityNotification.Announcement(undo.removed == nil ? "已划线，可以撤销" : "已删除划线，可以撤销").post() }
+                    if spoken { AccessibilityNotification.Announcement(undo.removed.isEmpty ? "已划线，可以撤销" : "已删除划线，可以撤销").post() }
                     guard (try? await Task.sleep(for: .seconds(spoken ? 15 : 5))) != nil else { return }
                     if marking.undo?.id == undo.id { marking.undo = nil }
                 }

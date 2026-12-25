@@ -275,6 +275,20 @@ import Testing
         #expect(try await titles(session).count == 2)
     }
 
+    @Test func aFalseTitleDoesNotKeepAnEpisodeAwayAfterItsSourceWasLeft() async throws {
+        let session = session()
+        session.showLibrary()
+        let feeds = try #require(session.subscriptions)
+        for (host, title) in [("other.example", "假的"), ("example.com", "真的")] {
+            // The other source names the page of the show.
+            web["https://\(host)/feed"] = .success("<rss><channel><title>\(title)</title><item><title>\(title)</title><link>https://example.com/1</link><guid>\(host)</guid><pubDate>01 Dec 2026 08:00:00 +0000</pubDate><enclosure url=\"https://cdn.example/1.mp3\" type=\"audio/mpeg\"/></item></channel></rss>")
+            let offer = try await feeds.look("https://\(host)/feed")
+            #expect(await feeds.add(offer, title: title, kind: "播客", group: "", start: 5))
+            if title == "假的" { feeds.remove(try #require(feeds.feeds.first).id) }
+        }
+        #expect(Set(try await titles(session)) == ["假的", "真的"])
+    }
+
     @Test func aSearchThatFoundNothingLooksAgainWhenSomethingComes() async throws {
         let session = session(), feeds = try await subscribed(session), list = try #require(session.local?.shelf)
         await list.reload(query: "新来的")

@@ -1,4 +1,5 @@
 import Foundation
+import SparkCore
 
 /// What a model is asked for the summary of an episode or an article, and how its answer is read.
 /// After Spark 1.0 (`FeedRunner.swift`, 547c105). The prompts are taken over word by word.
@@ -106,6 +107,29 @@ enum EpisodePrompt {
         }
     }
 
+    /// What a model wrote stays inside its own part of the article. A comment or a block that it opens would hide everything after it.
+    /// Lines, blocks and comments are read as `ArticleBlock` reads them.
+    static func contained(_ text: String) -> String {
+        var fence: String?, formula: String?
+        var lines = SparkText.normalizeLineEndings(text).components(separatedBy: "\n").map { raw in
+            // Inside of a block it is a part of what is shown there. The line that opens one is still read for comments.
+            let raw = fence == nil && formula == nil ? raw.replacing("<!--", with: "< !--") : raw
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if let end = fence {
+                if line.hasPrefix(end) { fence = nil }
+                return raw
+            }
+            if let end = formula {
+                if raw.contains(end) { formula = nil }
+                return raw
+            }
+            if line.hasPrefix("```") || line.hasPrefix("~~~") { fence = String(line.prefix(3)) } else if line.hasPrefix("$$"), !line.dropFirst(2).contains("$$") { formula = "$$" } else if line == "\\[" { formula = "\\]" }
+            return raw
+        }
+        if let end = fence ?? formula { lines.append(end) }
+        return lines.joined(separator: "\n")
+    }
+
     // MARK: Articles
 
     static let lengthInstruction = """
@@ -135,6 +159,44 @@ enum EpisodePrompt {
         \"\"\"
 
         """
+    }
+
+    /// The guide of a paper, word for word as in Spark 1.0. Tags are not asked for, as in the other summaries.
+    static func paper(source: String, title: String, text: String) -> String {
+        """
+        你是资讯编辑。下面是我收藏的一篇论文的正文（网页或 PDF 取字，可能夹杂少量噪音，参考文献已去掉）。只根据正文写导读和分节摘要，不要补充正文里没有的信息。
+
+        来源：\(source)
+        标题：\(title)
+
+        请用中文输出，严格按以下格式（不要输出多余的开场白或解释）：
+
+        TLDR: <一句话核心结论，不超过40字，不要markdown>
+        <一段话：依次说清这篇论文要解决什么问题、用了什么方法、主要结果是什么、有什么局限或适用范围；正文没提局限就写「正文没有提到局限。」>
+        ### <论文第一个章节的名字>
+        <2 到 4 句话：这一节讲了什么、得出了什么>
+        ### <论文第二个章节的名字>
+        <2 到 4 句话>
+        （按论文自己的章节顺序，每节一个小标题加一段话，一直写到最后一节。）
+        开头这一段直接写内容，前面不加小标题，也不要写「导读：」这样的字样。分节摘要的小标题用论文自己的章节名（可以译成中文，专有名词保留英文原名），写成「### 」开头，不要用「#」「##」，不要加粗。不要写「摘要」「正文」这两个小标题，也不要另加别的标题。参考文献、致谢不用写。全部加起来不超过 1500 字。
+
+        正文：
+        \"\"\"
+        \(text)
+        \"\"\"
+
+        """
+    }
+
+    /// A heading of the model must not end the section of the summary.
+    static func parsePaper(_ raw: String) -> Summary {
+        let found = parseArticle(raw)
+        return Summary(tldr: found.tldr, body: found.body.components(separatedBy: "\n").compactMap { line -> String? in
+            let line = line.trimmingCharacters(in: .whitespaces)
+            if line.wholeMatch(of: /-{3,}|\*{3,}|_{3,}/) != nil { return nil }
+            if let words = line.wholeMatch(of: /#+\s*(正文|摘要)/) { return "**\(words.1)**" }
+            return line.replacing(/^#{1,2}\s+/, with: "### ")
+        }.joined(separator: "\n"))
     }
 
     static func parseArticle(_ raw: String) -> Summary {

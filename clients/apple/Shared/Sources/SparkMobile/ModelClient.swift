@@ -114,7 +114,7 @@ struct ModelClient: Sendable {
             }
         }
         guard status == 200 else {
-            let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let value = (try? ForeignJSON.object(data)) as? [String: Any]
             let said = (value?["error"] as? [String: Any])?["message"] as? String ?? value?["error"] as? String ?? value?["message"] as? String ?? ""
             throw Refused(status: status, reason: String(said.prefix(200)), detail: String(decoding: data.prefix(2000), as: UTF8.self))
         }
@@ -133,7 +133,7 @@ struct ModelClient: Sendable {
                 do {
                     let data = try await post(URL(string: "https://api.anthropic.com/v1/messages")!, ["x-api-key": key, "anthropic-version": "2023-06-01"],
                                               JSONSerialization.data(withJSONObject: body), timeout)
-                    guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let parts = value["content"] as? [[String: Any]]
+                    guard let value = try? ForeignJSON.object(data) as? [String: Any], let parts = value["content"] as? [[String: Any]]
                     else { throw Failure("读不懂模型服务的答复。") }
                     let reason = value["stop_reason"] as? String
                     if ["refusal", "model_context_window_exceeded"].contains(reason) { throw Failure(reason == "refusal" ? "模型拒绝写完这一段，请换一个模型。" : "文字超过了这个模型能读的长度，请换一个模型。", isAboutText: reason == "refusal") }
@@ -169,7 +169,7 @@ struct ModelClient: Sendable {
                 name = "max_completion_tokens"
                 data = try await send(limit, effort)
             }
-            guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let first = (value["choices"] as? [[String: Any]])?.first,
+            guard let value = try? ForeignJSON.object(data) as? [String: Any], let first = (value["choices"] as? [[String: Any]])?.first,
                   let message = first["message"] as? [String: Any] else { throw Failure("读不懂模型服务的答复，这个接口可能不兼容。") }
             let text = message["content"] as? String ?? (message["content"] as? [[String: Any]])?.compactMap { $0["text"] as? String }.joined() ?? ""
             if ["content_filter", "error"].contains(first["finish_reason"] as? String) { throw Failure("模型中途停下了，没有写完。请重试或换一个模型。", isAboutText: first["finish_reason"] as? String == "content_filter") }
