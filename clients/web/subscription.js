@@ -227,11 +227,15 @@ const jobSelection = new Map();
 let view = "inbox";
 let focused = "";
 let staged = null;
-let results = { jobs: [], documents: [], failed: [] };
+let results = { jobs: [], documents: [], failed: [], titles: new Map() };
 let selected = new Set();
 let ignored = new Set();
 let restored = new Set();
 let allowAudio = false;
+let organize = true;
+let pendingArticle = null;
+// Articles that the member's own model summarizes and translates: { items, open }.
+let articles = null;
 let detailOpener = null;
 let jobOpener = null;
 let activeJob = null;
@@ -309,6 +313,7 @@ function clearDraft() {
   ignored.clear();
   restored.clear();
   allowAudio = false;
+  organize = true;
   staged = null;
 }
 
@@ -335,6 +340,7 @@ function disconnect(message = "", error = false, keep = error) {
   canRetry = false;
   jobs = null;
   canBatch = canSchedule = canProcessEpisodes = false;
+  articles = pendingArticle = null;
   pendingBatch = pendingSchedule = null;
   pairedDevices = noDevices;
   pairingTicket = null;
@@ -357,7 +363,7 @@ function disconnect(message = "", error = false, keep = error) {
   expandedHistory.clear();
   sectionChoices.clear();
   clearReadingViews();
-  results = { jobs: [], documents: [], failed: [] };
+  results = { jobs: [], documents: [], failed: [], titles: new Map() };
   clearDraft();
   if ($("dialog").open) $("dialog").close();
   $("dialog").replaceChildren();
@@ -385,14 +391,22 @@ const plainReasons = {
   nickname_limit: "你用过的昵称已经达到上限，没有发布。请沿用以前的昵称，或请管理员处理。",
   nickname_invalid: "昵称里没有能看见的文字。请换一个。",
   relay_limit: "最多添加 5 台电脑，请先撤销不用的。",
-  terms_changed: "整理节目的模型已经更换，请刷新后重新确认。",
+  terms_changed: "整理用的模型已经更换，请刷新后重新确认。",
+  item_changed: "选中的条目里，有的刚刚已经收录、开始处理或改了状态，请重新选择。",
+  inbox_changed: "选中的条目刚刚有变化，或来源已取消订阅，请重新选择。",
+  already_organized: "这篇文章已经有小结了。要重写，请先在编辑里删掉「## 原文」以上的小结。",
+  article_short: "这篇文章太短，不需要整理。",
+  article_long: "这篇文章超过 40 万字，太长了，不能整理。",
+  article_shared: "这篇文章正在共享。整理会改动正文，请先停止共享，整理好再重新共享。",
+  too_many_articles: "排队整理的文章太多了，请等前面的完成后再试。",
   invalid_address: "接口地址不能用。请填写公网的 https:// 地址，不带参数，没有保存。",
   invalid_model: "模型名称里有不能用的字符，没有保存。",
   invalid_key: "密钥格式不对，没有保存。",
   key_required: "请填写这个服务商的密钥，没有保存。"
 };
 
-const sourceError = error => error === "storage_limit" ? "你的存储空间已满，新条目没有保存" : error;
+const sourceError = error => ({ storage_limit: "你的存储空间已满，新条目没有保存", check_failed: "网站没有正常回答，稍后可以再试",
+  invalid_feed: "网站给出的内容格式不对" })[error] ?? error;
 
 function errorText(error) {
   if (error instanceof APIError && Object.hasOwn(plainReasons, error.message)) return plainReasons[error.message];
@@ -461,13 +475,15 @@ function adopt(snapshot) {
   if (previous && previous.service !== snapshot.service) {
     clearReadingViews();
     clearDraft();
-    results = { jobs: [], documents: [], failed: [] };
-    jobs = null;
+    results = { jobs: [], documents: [], failed: [], titles: new Map() };
+    jobs = articles = null;
     activeJob = null;
     jobSelection.clear();
     focused = "";
   }
   inbox = snapshot;
+  // An article keeps its title in the results after its source is gone.
+  for (const item of snapshot.items) if (item.document) results.titles.set(item.document, item.title);
   const available = new Map(snapshot.items.map(item => [item.id, item]));
   for (const id of selected) if (!selectable(available.get(id))) selected.delete(id);
   for (const id of ignored) if (!runnable.has(available.get(id)?.state)) ignored.delete(id);
@@ -479,7 +495,17 @@ function adopt(snapshot) {
 // A guest has no subscriptions, and the service refuses the question.
 const load = async () => adopt(isGuest() ? { service: capabilities.service, version: "", sources: [], items: [] } :
   await post("subscription_inbox"));
-const loadJobs = async () => adoptJobs(await post("jobs"));
+const loadJobs = async () => {
+  adoptJobs(await post("jobs"));
+  if (capabilities?.articleEdition === true) await loadArticles();
+};
+// The model that would work on articles, or an empty text.
+const articleModel = () => capabilities?.articleEdition === true && ownModel(capabilities.episodeTerms) ? capabilities.episodeTerms.model : "";
+async function loadArticles() {
+  const reply = await post("articles");
+  if (!Array.isArray(reply.items)) throw new APIError(502, "文章整理清单格式不匹配");
+  articles = reply;
+}
 function adoptJobs(response) {
   if (!Array.isArray(response.items)) throw new APIError(502, "任务清单格式不匹配");
   jobs = response.items;
@@ -710,7 +736,7 @@ function renderSources() {
 }
 
 function outputEntries() {
-  const documents = new Map(results.documents.map(id => [id, "私人文档"]));
+  const documents = new Map(results.documents.map(id => [id, results.titles.get(id) ?? "私人文档"]));
   const entries = new Map(results.jobs.map(job => [job.id, job]));
   for (const job of jobs ?? []) if (job.state === "done") entries.set(job.id, job);
   for (const item of inbox.items) {
@@ -732,10 +758,10 @@ function renderResults() {
       <ul>${results.failed.map(item => `<li>${esc(item.title)}</li>`).join("")}</ul>
       ${button("重试失败条目", "failed-items")}</div>` : ""}
     ${[...entries.values()].map(job => `<div class="row"><div class="title"><strong>${esc(jobTitle(job))}</strong>
-      <small>${esc(taskState(job.state))} · ${esc(job.id)}</small></div><div class="actions">
+      <small>${esc(taskState(job.state))}</small></div><div class="actions">
       ${canJobAction("reader", job) ? readingButton("job", job.id) : ""}
       ${button("查看任务", "job", job.id)}</div></div>`).join("")}
-    ${[...documents].map(([id, title]) => `<div class="row"><div class="title"><strong>${esc(title)}</strong><small>${esc(id)}</small></div>
+    ${[...documents].map(([id, title]) => `<div class="row"><div class="title"><strong>${esc(title)}</strong><small>已收录</small></div>
       ${readingButton("doc", id)}</div>`).join("")}</section>`;
 }
 
@@ -2235,6 +2261,7 @@ function renderReader(reader, focusAction) {
     <section id="reader-more" class="reader-panel" aria-label="更多" hidden><h3>更多</h3><div class="reader-actions">
       ${ownArticle(reader) ? button(editor.drafted(reader.id) ? "继续编辑" : "编辑正文", "reader-edit", reader.id) +
         (editor.labels() && data.labels ? button("分类与来源", "reader-label", reader.id) : "") : ""}
+      ${ownArticle(reader) && articleModel() && !isOrganized(data.body) ? button("翻译并写小结", "article-ask", reader.id) : ""}
       ${isGuest() ? "" : button("整篇加入复盘", "reader-pick-all")}
       ${button("下载 Markdown", "reader-download")}
       ${button("下载，附上划线和笔记", "reader-download", "notes")}
@@ -3188,8 +3215,8 @@ function renderJobs() {
     <input id="job-lookup-id" type="text" required maxlength="128" autocomplete="off" spellcheck="false">
     <button type="submit">查询任务</button>
   </form>`;
-  if (jobs === null) return lookup + empty("尚未读取任务", "可刷新查看服务端的最近任务。");
-  if (!jobs.length) return lookup + empty("暂无任务", "启动的节目任务会出现在这里。");
+  if (jobs === null) return lookup + renderArticles() + empty("尚未读取任务", "可刷新查看服务端的最近任务。");
+  if (!jobs.length) return lookup + renderArticles() + empty("暂无任务", "启动的节目任务会出现在这里。");
   const visible = visibleJobs();
   const chosen = selectedJobs(visible);
   const eligible = visible.filter(job => Number.isInteger(job.revision) &&
@@ -3202,7 +3229,7 @@ function renderJobs() {
       ${chosen.length ? Object.entries(batchActions).map(([action, label]) =>
         button("批量" + label, "prepare-batch", action, "", !chosen.every(job => canChangeJob(action, job)))).join("") : ""}
     </div></div>` : "";
-  return lookup + `<section class="bucket"><div class="panel"><h2>最近任务</h2>
+  return lookup + renderArticles() + `<section class="bucket"><div class="panel"><h2>最近任务</h2>
     <p class="muted">${visible.length ? `显示 ${visible.length} 条 · 服务端最多返回最近 100 条` : "没有匹配的任务，可切换状态筛选。"}</p></div>
     ${toolbar}
     ${visible.map(job => `<article class="row">
@@ -3212,6 +3239,53 @@ function renderJobs() {
       <div class="title"><strong>${esc(jobTitle(job))}</strong>
       <small>${esc([jobProgress(job), job.updated || job.created ? date(job.updated || job.created) : ""].filter(Boolean).join(" · "))}</small>
       </div>${button("查看任务", "job", job.id)}</article>`).join("")}</section>`;
+}
+
+// The form in which the service, the phone and 1.0 write a summary above an article.
+const isOrganized = text => /^\*由 [^\n]*\*[ \t]*$[^]*?^## 原文[ \t]*$/m.test(String(text ?? "").replace(/\r\n?/g, "\n"));
+
+const articleFailure = error => ({
+  storage_limit: "你的存储空间已满，没有写入。", article_changed: "整理时文章被修改过，没有写入。重试会用新的正文。",
+  article_shared: "文章正在共享，没有写入。请先停止共享再重试。", model_unavailable: "整理用的模型已更换或移除，请重试。",
+  already_organized: "这篇文章已经有小结了。", article_short: "文章太短，不需要整理。", article_long: "文章太长，不能整理。"
+})[error] ?? jobFailure(error).replace(/^文稿已保留。/, "原文没有改动。");
+
+function renderArticles() {
+  if (!articles?.items.length) return "";
+  const states = { queued: "排队中", running: "正在整理", failed: "没有完成", done: "已整理" };
+  return `<section class="bucket" id="article-tasks"><div class="panel"><h2>文章整理</h2>
+    <p class="muted">${articles.open ? `还有 ${esc(articles.open)} 篇没有完成 · ` : ""}小结和译文写在文章里</p></div>
+    ${articles.items.map(item => `<article class="row"><div class="title"><strong>${esc(item.title)}</strong>
+      <small>${esc([item.progress || states[item.state] || item.state, date(item.updated)].filter(Boolean).join(" · "))}</small>
+      ${item.state === "failed" ? `<small class="error">${esc(articleFailure(item.error))}</small>` : ""}</div>
+      ${["queued", "running"].includes(item.state) ? button("取消", "article-cancel", item.id) : ""}
+      ${item.state === "failed" && articleModel() ? button("重试", "article-ask", item.id) : ""}
+      ${button("打开文章", "document", item.id)}</article>`).join("")}</section>`;
+}
+
+function askArticle(id) {
+  run(async () => {
+    if (!adoptCapabilities(await post("capabilities"))) return;
+    const model = articleModel();
+    if (!model) return notify("还没有选模型。请先在「我的 → 整理节目的模型」里选择。", true);
+    pendingArticle = { id, model };
+    const show = () => modal("翻译并写小结", `<p>由 ${esc(model)} 写小结，外文同时逐段翻译，费用由模型服务商向你收取。</p>
+      <p>小结放在文章最前面，译文放在每段下面，原文一字不改。划线和笔记会保留。</p>`,
+      button("返回", "close") + button("开始", "article-organize", id, "primary"));
+    if (reading?.id === id) returnFromReader(show);
+    else show();
+  });
+}
+
+function organizeArticle(id) {
+  if (pendingArticle?.id !== id) return;
+  run(async () => {
+    await post("article_organize", pendingArticle);
+    pendingArticle = null;
+    $("dialog").close();
+    await loadArticles();
+    notify("已开始整理，通常几分钟完成。进度在「任务」里看。");
+  });
 }
 
 function prepareBatch(action) {
@@ -3649,7 +3723,7 @@ function sourceForm(source) {
 
 // Pages cost nothing and come to the private shelf, so they are fetched at once. Episodes go through the usual plan.
 let clipping = null; // A started plan whose answer did not arrive.
-function clipLinks(lines) {
+function clipLinks(lines, model = "") {
   const urls = [];
   for (const line of lines) {
     let address;
@@ -3666,7 +3740,7 @@ function clipLinks(lines) {
   if (!urls.length) return notify("请先填写链接。", true);
   if (urls.length > 100) return notify(`一次最多收录 100 个链接，现在有 ${urls.length} 个。`, true);
   let episodes = false;
-  const wish = JSON.stringify(urls);
+  const wish = JSON.stringify([urls, model]);
   return run(async () => {
     if (clipping?.wish === wish) return await finishClip();
     const reply = await post("subscription_clip", { urls });
@@ -3699,16 +3773,19 @@ function clipLinks(lines) {
       resetFilters();
       if (!found.length) return notify(!clipped ? "已加入待处理，请选择后收录。" : unable || "这些链接已收录过或正在处理，沿用已有条目。", Boolean(unable));
       clearDraft(); // Only these links belong to the plan that opens now.
+      organize = Boolean(model);
       for (const item of found) changeSelection(item.id, true);
       episodes = true;
       return;
     }
     const ids = found.map(item => item.id);
     notify("正在抓取正文…");
-    const plan = await post("subscription_plan", { version: inbox.version, selected: ids, ignore: [], restore: [], allowAudio: false, podcasts: true });
+    const plan = await post("subscription_plan", { version: inbox.version, selected: ids, ignore: [], restore: [], allowAudio: false, podcasts: true, ...(model ? { organize: true } : {}) });
     if (!plan.plan || plan.count !== ids.length || plan.service !== inbox.service || plan.expectedCalls > 0) {
       throw new APIError(502, "计划预览与本次选择不一致");
     }
+    // Only the model that stood in the form may work on these.
+    if (plan.organizing > 0 && plan.model !== model) throw new APIError(409, "terms_changed");
     const saved = await post("subscription_confirm", { plan: plan.plan });
     if (saved.plan !== plan.plan) throw new APIError(502, "服务未返回已保存计划");
     clipping = { wish, ids, plan: saved.plan, unable, note: kept, warn: binned > 0 };
@@ -3734,7 +3811,7 @@ async function finishClip() {
   const bad = failed.length ? `${failed.length} 个链接没有抓到，可在「订阅与待处理」重试。` : "";
   const rest = bad + unable + (warn ? note : "");
   notify(leftOut > 0 ? `存储空间不够，有 ${Number(leftOut)} 条没有收录。请腾出空间，或请管理员提高上限后重试。` :
-    `${added.length ? `已收录 ${added.length} 篇。` : ""}${rest || note}`, Boolean(rest || leftOut));
+    `${added.length ? `已收录 ${added.length} 篇${reply.organizing > 0 ? "，正在翻译和写小结" : ""}。` : ""}${rest || note}`, Boolean(rest || leftOut));
 }
 
 // Shows what was just saved, unless the person is reading another page.
@@ -3805,6 +3882,8 @@ function showPlan() {
       <div><dt>执行位置</dt><dd>${esc(count ? location : "无需执行采集或整理")}</dd></div>
       <div><dt>结果去向</dt><dd>${esc(destination)}</dd></div>
     </dl>
+    ${plan.organizing > 0 ? `<p>${esc(plan.organizing)} 篇文章收录后由 ${esc(plan.model)} 写小结，外文同时翻译，费用由模型服务商向你收取。</p>` : ""}
+    ${!confirmed && count > episodes && articleModel() ? `<p><label><span><input type="checkbox" id="organize-articles" ${staged.payload.organize ? "checked" : ""}> 文章也翻译并写小结 · 更改后重新预览</span></label></p>` : ""}
     <p>节目任务 ${episodes} 个 · 剩余任务额度 ${esc(plan.remaining)} 次</p>
     <p>待忽略 ${staged.payload.ignore.length} 条 · 待恢复 ${staged.payload.restore.length} 条</p>
     ${episodes ? `<p>${ownModel(plan) ? "翻译和小结由你选的模型完成，费用由模型服务商向你收取" : "模型费用 0"} · 不上传本机音频。优先使用字幕。</p>` : ""}
@@ -3818,7 +3897,8 @@ function showPlan() {
 
 async function preview() {
   const payload = {
-    version: inbox.version, selected: [...selected], ignore: [...ignored], restore: [...restored], allowAudio, podcasts: true
+    version: inbox.version, selected: [...selected], ignore: [...ignored], restore: [...restored], allowAudio, podcasts: true,
+    ...(articleModel() ? { organize } : {})
   };
   if (!(payload.selected.length + payload.ignore.length + payload.restore.length)) return;
   staged = null;
@@ -3832,6 +3912,7 @@ async function preview() {
         plan.expectedCalls !== videos || !Number.isSafeInteger(plan.remaining) || plan.remaining < videos))) {
       throw new APIError(422, "无法确认执行服务、节目额度或费用，请检查服务版本");
     }
+    if (plan.organizing > 0 && !ownModel(plan)) throw new APIError(422, "无法确认整理文章的模型，请检查服务版本");
     staged = { preview: plan, payload, videos, phase: "preview" };
     showPlan();
   }, async error => {
@@ -3842,7 +3923,7 @@ async function preview() {
 
 async function verifyPlanTerms() {
   const count = staged.videos;
-  if (!count) return true;
+  if (!count && !(staged.preview.organizing > 0)) return true;
   const caps = await post("capabilities");
   if (!adoptCapabilities(caps)) return false;
   const agreed = staged && ownModel(staged.preview) === ownModel(caps.episodeTerms) &&
@@ -4275,7 +4356,7 @@ function editorPreview(body) {
 const ownArticle = reader => reader?.kind === "doc" && Boolean(reader.data) && reader.data.owner === capabilities?.member && editor.available();
 editor = globalThis.createEditor({
   $, esc, button, option, modal, notify, post, run, errorText, offline: connectionFailure, rerender: render,
-  capabilities: () => capabilities, canClip: () => canManage, canImport: () => canImport(capabilities),
+  capabilities: () => capabilities, articleModel, canClip: () => canManage, canImport: () => canImport(capabilities),
   lost: () => disconnect("会话已失效，请重新连接。", true),
   clip: clipLinks, sources: () => shelf.sources(),
   importFile: () => {
@@ -4957,6 +5038,10 @@ document.addEventListener("change", event => {
     render();
     [...$("main-list").querySelectorAll("[data-select]")].find(el => el.dataset.select === id)?.focus();
   }
+  if (event.target.id === "organize-articles") {
+    organize = event.target.checked;
+    preview();
+  }
   if (event.target.id === "allow-audio") {
     allowAudio = event.target.checked;
     preview();
@@ -5026,6 +5111,15 @@ document.addEventListener("click", event => {
       if (isShelf() && shelfPage?.next) loadShelf([...shelfPage.cursors, shelfPage.next], shelfPage.query, shelfPage.today);
       return;
     case "reload-jobs": run(loadJobs); return;
+    case "article-ask": askArticle(value); return;
+    case "article-organize": organizeArticle(value); return;
+    case "article-cancel":
+      run(async () => {
+        await post("article_cancel", { id: value });
+        await loadArticles();
+        notify("已取消整理，原文没有改动。");
+      });
+      return;
     case "clip": editor.capture(value); return;
     case "reader-edit":
       if (ownArticle(reading)) returnFromReader(() => editor.edit(value));

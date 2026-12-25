@@ -217,6 +217,8 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
             scope.launch { try { reload() } finally { pulled = false } }
         }, Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), rows, horizontalAlignment = Alignment.CenterHorizontally) {
+                // Whoever stands at the top stays there when something new appears above the articles.
+                item("top") { Box(Modifier.size(1.dp)) }
                 if (picked == null) above()
                 state.problem?.let { problem ->
                     item("problem") {

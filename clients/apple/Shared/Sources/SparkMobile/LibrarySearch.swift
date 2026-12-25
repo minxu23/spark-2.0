@@ -94,7 +94,7 @@ public struct SearchWords: Sendable, Equatable {
     /// Nil when the words are not there. Empty when they stand only in what nobody sees, such as an address.
     func excerpt(ofArticle body: String) -> String? {
         var isThere = false
-        for part in SparkText.paragraphs(body) where part != LocalLibrary.placeholder {
+        for part in SparkText.paragraphs(body) where part != LocalLibrary.placeholder && part != LocalLibrary.unread {
             let isHere = stand(in: part)
             isThere = isThere || isHere
             // Marks may stand in the middle of the words.

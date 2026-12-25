@@ -17,8 +17,11 @@ from threading import BoundedSemaphore, Thread
 from time import monotonic
 from urllib.parse import parse_qs, quote, urljoin, urlsplit
 from xml.etree import ElementTree as ET
+import zlib
 
 _TIMEOUT = 12
+# Some small sites need ten seconds for the first answer. Nobody waits for a check that takes longer than usual.
+_FEED_TIMEOUT = 25
 _LIMIT = 2 * 1024 * 1024
 # Podcast feeds often carry every episode with full notes. Past this size only the first entries are read.
 _FEED_LIMIT = 8 * 1024 * 1024
@@ -124,7 +127,10 @@ def _download(url, end, active, gated, hops, feed, sink=None, most=0):
                             # Counting services in front of podcasts often name the old address.
                             url = secure(url)
                         continue
-                    if response.status != 200 or headers.get("Content-Encoding", "identity").lower() != "identity":
+                    coding = headers.get("Content-Encoding", "identity").strip().lower()
+                    # Some sites compress although the request asks them not to.
+                    packed = coding in ("gzip", "x-gzip") and not sink
+                    if response.status != 200 or coding != "identity" and not packed:
                         raise ValueError("Unsupported HTTP response")
                     size = int(headers.get("Content-Length", "0"))
                     if size < 0 or size > limit and not feed:
@@ -142,14 +148,16 @@ def _download(url, end, active, gated, hops, feed, sink=None, most=0):
                             size += len(chunk)
                         raise ValueError("Response too large")
                     body = bytearray()
+                    unpack = zlib.decompressobj(31) if packed else None
                     while len(body) <= limit:
                         stream.settimeout(_remaining(end))
                         chunk = response.read1(min(65536, limit + 1 - len(body)))
                         if not chunk:
-                            if response.length:
+                            if response.length or unpack and not unpack.eof:
                                 raise ValueError("Incomplete response")
                             return url, headers, bytes(body)
-                        body.extend(chunk)
+                        # A few packed bytes can stand for gigabytes, so the limit holds for what comes out.
+                        body.extend(unpack.decompress(chunk, limit + 1 - len(body)) if unpack else chunk)
                     if feed:
                         # One byte over the limit tells the caller that the rest is missing.
                         return url, headers, bytes(body)
@@ -177,12 +185,17 @@ def save(url, path, most, seconds):
 def _fetch(url, feed=False):
     if is_youtube(_target(url)[1]):
         return _request(url, _TIMEOUT, True, 6, feed)
-    end = monotonic() + _TIMEOUT
-    try:
-        return _request(url, _remaining(end), False, 6, feed)
-    except _EnterYouTube as redirect:
-        target, hops = redirect.args
-        return _request(target, _remaining(end), True, hops, feed)
+    end = monotonic() + (_FEED_TIMEOUT if feed else _TIMEOUT)
+    for last in (False, True):
+        try:
+            return _request(url, _remaining(end), False, 6, feed)
+        except _EnterYouTube as redirect:
+            target, hops = redirect.args
+            return _request(target, _remaining(end), True, hops, feed)
+        except ConnectionError:
+            # A site that breaks off once often answers the next time.
+            if last:
+                raise
 
 
 def _request(url, budget, gated, hops, feed):
@@ -403,6 +416,8 @@ def discover(url):
     xml = getincrementaldecoder("utf-8-sig")().decode(body, final=not partial)
     if "\x00" in xml or re.search(r"<!DOCTYPE|<!ENTITY", xml, re.I):
         raise ValueError("Unsafe XML")
+    # XML allows none of these. They get into titles by accident and must not cost the whole feed.
+    xml = re.sub(r"[\x01-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", " ", xml)
     root, complete = _head(xml) if partial else (ET.fromstring(xml), None)
     base = urljoin(base, root.get("{http://www.w3.org/XML/1998/namespace}base", ""))
     rows = []

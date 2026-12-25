@@ -288,9 +288,9 @@ class SubscriptionFlowCases:
         stale = self.plan(before, selected=[key])
         fresh = self.check(source)
         self.assertNotEqual(before["version"], fresh["version"])
-        self.assert_problem(409, "inbox_changed", self.plan, before, selected=[key])
-        self.assert_problem(409, "inbox_changed", self.confirm, stale)
-        confirmed = self.plan(fresh, selected=[key])
+        # A check of any source changes the list, but not the entry that was chosen.
+        self.confirm(stale)
+        confirmed = self.plan(before, selected=[key])
         self.confirm(confirmed)
         ignore = self.plan(fresh, ignore=[key])
         self.assertEqual(self.member("subscription_inbox")["items"][0]["state"], "backlog")
@@ -304,6 +304,26 @@ class SubscriptionFlowCases:
         self.assertEqual(self.member("subscription_inbox")["items"][0]["state"], "backlog")
         self.assertEqual(self.member("jobs")["items"], [])
         self.article.assert_not_called()
+
+    def test_other_entries_and_checks_leave_a_plan_alone(self):
+        source, busy = self.source("quiet"), self.source("busy")
+        other = ARTICLE + "/other"
+        self.feeds[source["url"]] = [entry(ARTICLE), entry(other)]
+        self.feeds[busy["url"]] = []
+        keys = {item["url"]: item["id"] for item in self.check(source)["items"]}
+        snapshot = self.check(busy)
+        plan = self.plan(snapshot, selected=[keys[ARTICLE]])
+        self.confirm(self.plan(snapshot, ignore=[keys[other]]))
+        self.feeds[busy["url"]] = [entry(ARTICLE + "/new")]
+        self.check(busy)
+        self.confirm(plan)
+        self.check(source)
+        self.article.side_effect = lambda url: ("T", "Text of the article.")
+        self.assertEqual(len(self.start(plan)["documents"]), 1)
+        # The entry itself has been collected by now.
+        self.assert_problem(409, "item_changed", self.plan, snapshot, selected=[keys[ARTICLE]])
+        self.member("subscription_unsubscribe", id=source["id"], revision=source["revision"])
+        self.assert_problem(409, "inbox_changed", self.plan, snapshot, ignore=[keys[other]])
 
     def test_partial_article_failure_is_retried_with_fresh_plan(self):
         source = self.source("article")

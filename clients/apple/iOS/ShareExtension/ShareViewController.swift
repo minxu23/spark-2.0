@@ -57,6 +57,7 @@ private struct ShareView: View {
                     Section {
                         TextField("标题", text: $title, axis: .vertical).lineLimit(1...4)
                         if let address = shared.address { Text(verbatim: address).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
+                        if goesToLibrary || staysHere, let notice = SitePages.notice(for: shared.address) { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                         if !shared.text.isEmpty { Text(verbatim: shared.text).font(.callout).lineLimit(5) }
                         if shared.tooLarge > 0 { Text("有 \(shared.tooLarge) 个文件放不下，不会收录。一次合计不超过 10 MB。").foregroundStyle(.red) }
                         if shared.tooMany > 0 { Text("有 \(shared.tooMany) 个文件不会收录。一次最多 32 个。").foregroundStyle(.red) }

@@ -44,6 +44,7 @@ _PARTS = (
     ("reports", "id", ("sources",), "SELECT id FROM docs WHERE owner=:me"),
     ("job_captions", "job", ("body",), "SELECT id FROM jobs WHERE owner=:me"),
     ("job_steps", "job", ("key", "value"), "SELECT id FROM jobs WHERE owner=:me"),
+    ("article_steps", "doc", ("key", "value"), "SELECT id FROM docs WHERE owner=:me"),
     ("job_media", "job", ("starts",), "SELECT id FROM jobs WHERE owner=:me"),
     ("publication_pictures", "publication", ("body",), "SELECT id FROM publications WHERE author=:me"),
     ("job_podcast", "job", ("audio", "captions"), "SELECT id FROM jobs WHERE owner=:me"),

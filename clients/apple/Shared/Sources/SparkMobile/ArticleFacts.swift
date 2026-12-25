@@ -16,7 +16,7 @@ public struct ArticleFacts: Sendable, Equatable {
     /// What this phone writes. Empty when nothing is known.
     var line: String {
         [published.map { "发表于：" + Date(timeIntervalSince1970: Double($0)).formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day()) },
-         seconds.map { "时长：" + Self.duration($0) }, author.map { "作者：" + $0 }].compactMap { $0 }.joined(separator: " · ")
+         seconds.map { "时长：" + Self.duration($0) }, author.map { "作者：" + SitePages.words($0) }].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// Whether this phone wrote the line about the article, and not the author in it.
