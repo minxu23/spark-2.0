@@ -152,6 +152,8 @@ dialog label:not(.check) { display: grid; gap: .2rem; }
 .batch-bar p { margin-bottom: .4rem; }
 .source-row { flex-wrap: wrap; }
 .source-row .title { flex-basis: 12rem; }
+.source-row select, .section-tools select { width: auto; max-width: 100%; }
+.section-tools { margin-bottom: .7rem; }
 .automation-record { margin-top: .8rem; }
 .automation-record summary { cursor: pointer; }
 dialog label.automation-choice { display: flex; align-items: center; gap: .5rem; }
