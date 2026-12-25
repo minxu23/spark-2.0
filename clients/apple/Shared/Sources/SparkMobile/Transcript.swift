@@ -43,7 +43,7 @@ public struct Transcript: Codable, Sendable, Equatable {
     /// The names in the publisher's own text, if it names nearly everyone.
     var named: SpeakerLabels.Result? {
         guard parts.filter({ $0.speaker != nil }).count * 10 >= parts.count * 8, Set(parts.compactMap(\.speaker)).count > 1 else { return nil }
-        return SpeakerLabels.Result(mode: "multi", speakers: parts.map { $0.speaker ?? SpeakerLabels.unknown })
+        return SpeakerLabels.Result(mode: "multi", speakers: parts.map { $0.speaker.map(SpeakerLabels.short) ?? SpeakerLabels.unknown })
     }
 
     /// The same words, without a part that is longer than a few pages. Cut after a sentence where there is one.
@@ -149,7 +149,7 @@ public struct Transcript: Codable, Sendable, Equatable {
     static func published(_ data: Data, language: String?, seconds: Int = 0) -> Transcript? {
         guard let text = decoded(data) else { return nil }
         let parts: [Part]
-        if let value = try? JSONSerialization.jsonObject(with: data) {
+        if let value = try? ForeignJSON.object(data) {
             let rows = value as? [[String: Any]] ?? (value as? [String: Any])?["segments"] as? [[String: Any]] ?? []
             parts = Self.parts(rows.compactMap { row in
                 guard let words = (row["body"] ?? row["text"]) as? String, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }

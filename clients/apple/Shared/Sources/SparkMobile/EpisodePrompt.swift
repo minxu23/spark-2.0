@@ -106,6 +106,18 @@ enum EpisodePrompt {
         }
     }
 
+    /// What a model wrote stays inside its own part of the article. A comment or a block that it opens would hide everything after it.
+    /// Blocks end where `ArticleBlock` ends them.
+    static func contained(_ text: String) -> String {
+        var open: String?
+        for line in text.split(whereSeparator: \.isNewline).lazy.map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            if let end = open {
+                if line.hasPrefix(end) || ["$$", "\\]"].contains(end) && line.contains(end) { open = nil }
+            } else if let mark = ["```", "~~~"].first(where: line.hasPrefix) { open = mark } else if line.hasPrefix("$$"), !line.dropFirst(2).contains("$$") { open = "$$" } else if line == "\\[" { open = "\\]" }
+        }
+        return (open.map { text + "\n" + $0 } ?? text).replacing("<!--", with: "< !--")
+    }
+
     // MARK: Articles
 
     static let lengthInstruction = """

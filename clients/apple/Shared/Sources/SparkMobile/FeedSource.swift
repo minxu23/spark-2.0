@@ -214,7 +214,7 @@ struct FeedSource: Sendable {
         if host == "podcasts.apple.com" {
             guard let id = parts.last?.firstMatch(of: /^id([0-9]+)$/)?.1 else { throw Failure("请使用这个播客的节目页地址。") }
             let answer = try await get(URL(string: "https://itunes.apple.com/lookup?entity=podcast&id=\(id)")!)
-            let results = (try? JSONSerialization.jsonObject(with: answer.data) as? [String: Any])?["results"] as? [[String: Any]]
+            let results = (try? ForeignJSON.object(answer.data) as? [String: Any])?["results"] as? [[String: Any]]
             guard let feed = (results?.first?["feedUrl"] as? String).flatMap(URL.init) else { throw Failure("Apple 播客没有给出这个节目的订阅地址。") }
             return try await find(feed)
         }
@@ -266,7 +266,7 @@ struct FeedSource: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         body["context"] = ["client": ["clientName": "WEB", "clientVersion": "2.20260101.00.00", "hl": "en"]]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        guard let value = try JSONSerialization.jsonObject(with: try await load(request).data) as? [String: Any] else { throw Failure("YouTube 没有回应。") }
+        guard let value = try ForeignJSON.object(try await load(request).data) as? [String: Any] else { throw Failure("YouTube 没有回应。") }
         return value
     }
 
@@ -300,7 +300,7 @@ struct FeedSource: Sendable {
     static func list(_ data: Data) -> (feeds: [Listed], left: Int)? {
         guard data.count <= limit else { return nil }
         var rows = [Listed](), left = 0
-        if let value = try? JSONSerialization.jsonObject(with: data) {
+        if let value = try? ForeignJSON.object(data) {
             guard let list = value as? [[String: Any]] ?? (value as? [String: Any])?["subscriptions"] as? [[String: Any]] else { return nil }
             for row in list {
                 let kind = row["kind"] as? String ?? ""

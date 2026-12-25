@@ -470,7 +470,7 @@ enum SpeechScript {
 
     static func translationBlock(_ original: String, _ translation: String) -> String {
         let t = keepSpeakerLabel(original, zhPunctuation(translation))
-        return t.isEmpty ? "" : t.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n").map { "> \($0)" }.joined(separator: "\n")
+        return t.isEmpty ? "" : t.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "<!--", with: "< !--").components(separatedBy: "\n").map { "> \($0)" }.joined(separator: "\n")
     }
 
     static func interleave(_ paras: [String], _ translations: [Int: String]) -> String {

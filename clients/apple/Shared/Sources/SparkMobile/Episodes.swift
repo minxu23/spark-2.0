@@ -31,6 +31,10 @@ import SparkCore
         public internal(set) var isWordless = false
         /// How often the connection broke off since the model last answered. Each of these questions may have been paid for.
         var broken: Int?
+        /// How often work on it began since it last got any further. It stays when Spark is ended in the middle.
+        var begun: Int?
+        /// It has its place among the automatic work of a day.
+        var isCounted: Bool?
         /// The text is there, but not its translation.
         var lacksTranslation: Bool?
         /// When something that may pass kept Spark from the words of a new episode for the first time.
@@ -79,8 +83,15 @@ import SparkCore
         var halt: String?
         /// Articles that left the list while a part of their translation was missing.
         var lacking: Set<String>?
+        /// When the automatic work of the last day began.
+        var spent: [Date]?
     }
     @ObservationIgnored private var lacking = Set<String>()
+    @ObservationIgnored private var spent = [Date]()
+    /// The longest episode needs fewer questions. A text can be made so that every answer leaves something open.
+    nonisolated static let mostQuestions = 400
+    /// A source may bring any number of episodes, and each of them costs money.
+    static let mostAutomatic = 30
 
     /// Articles that a screen asked about.
     public private(set) var offers = [String: Offer]()
@@ -123,9 +134,14 @@ import SparkCore
         guard !loaded else { return true }
         do {
             let data = try Data(contentsOf: file)
-            if let saved = try? JSONDecoder().decode(Saved.self, from: data) { (jobs, halt, lacking) = (saved.jobs, saved.halt, saved.lacking ?? []) }
+            if let saved = try? JSONDecoder().decode(Saved.self, from: data) { (jobs, halt, lacking, spent) = (saved.jobs, saved.halt, saved.lacking ?? [], saved.spent ?? []) }
         } catch CocoaError.fileReadNoSuchFile {} catch { return false }
-        for index in jobs.indices where jobs[index].state == .running { (jobs[index].state, jobs[index].words) = (.waiting, "上次被打断，接着做") }
+        for index in jobs.indices where jobs[index].state == .running {
+            // Otherwise a file that ends the app would end it again at every start.
+            if jobs[index].begun ?? 0 >= 3 { (jobs[index].state, jobs[index].words, jobs[index].begun) = (.failed, "做这一篇时 Spark 连续 3 次意外关闭，先不再试。", nil) } else {
+                (jobs[index].state, jobs[index].words) = (.waiting, "上次被打断，接着做")
+            }
+        }
         loaded = true
         if !assistant.isAutomatic { dropAutomatic() }
         // The app may have ended before a report that was stopped was thrown away.
@@ -148,7 +164,7 @@ import SparkCore
         guard loaded else { return }
         // Its loss would only empty the list of work.
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(Saved(jobs: jobs, halt: halt, lacking: lacking.isEmpty ? nil : lacking)).write(to: file, options: LocalLibrary.workOptions)
+        try? JSONEncoder().encode(Saved(jobs: jobs, halt: halt, lacking: lacking.isEmpty ? nil : lacking, spent: spent.isEmpty ? nil : spent)).write(to: file, options: LocalLibrary.workOptions)
     }
 
     private func change(_ id: String, keeps: Bool = true, _ change: (inout Job) -> Void) {
@@ -305,7 +321,9 @@ import SparkCore
         }
     }
 
+    /// The person has read why the work stopped.
     public func goOn() {
+        if spent.count >= Self.mostAutomatic { spent = [] }
         halt = nil
         write()
         resume()
@@ -363,13 +381,24 @@ import SparkCore
         }
         while !Task.isCancelled, let next = next() {
             let id = next.id
-            change(id) { ($0.state, $0.words) = (.running, "正在准备") }
+            if next.isAutomatic, next.isCounted != true {
+                spent.removeAll { abs($0.timeIntervalSinceNow) >= 86_400 }
+                if spent.count >= Self.mostAutomatic {
+                    // The person's own wishes still go on.
+                    (halt, wished) = ("一天内已经自动整理了 \(Self.mostAutomatic) 篇，先停下了，免得多花钱。", false)
+                    write()
+                    continue
+                }
+            }
+            change(id) { ($0.state, $0.words, $0.begun) = (.running, "正在准备", ($0.begun ?? 0) + 1) }
             let task = Task { try await self.work(on: next) }
             current = task
             let result = await task.result
             current = nil
             // Taken off the list, and perhaps put on it again.
             guard job(id)?.wish == next.wish else { continue }
+            // It ended in order. Every way from here writes the list.
+            change(id, keeps: false) { $0.begun = nil }
             // Meanwhile the person asked for its audio.
             if let now = job(id), now.listens != nil, next.listens == nil {
                 change(id) { ($0.state, $0.words) = (.waiting, "排队中") }
@@ -579,7 +608,8 @@ import SparkCore
 
     func ask(_ desk: LocalLibrary.Desk, _ client: ModelClient) -> SpeechScript.Ask {
         actor Asked {
-            var all = Set<String>()
+            var all = Set<String>(), paid = 0
+            func pay() -> Bool { paid += 1; return paid <= Episodes.mostQuestions }
             func isNew(_ question: String) -> Bool { all.insert(question).inserted }
         }
         let asked = Asked(), library = library
@@ -589,6 +619,8 @@ import SparkCore
             // The article may be in the trash by now, and the person may have changed or removed the model.
             if case .article(let id) = desk, await !library.isKept(id) { throw Gone() }
             guard await self?.assistant.choice == client.choice else { throw ModelClient.Failure("模型或密钥刚刚改过，请重试。", isRefusal: true) }
+            guard await asked.pay() else { throw ModelClient.Failure("这一次已经问了模型 \(Episodes.mostQuestions) 次还没有做完，先停下了，免得多花钱。要接着做，请点重试。", isRefusal: true) }
+            if case .article(let id) = desk { await self?.count(id) }
             let answer = try await client.complete(prompt, limit: limit, timeout: timeout)
             if !answer.isEmpty {
                 // An answer to a question goes on the screen, also when there is no room for it.
@@ -599,12 +631,31 @@ import SparkCore
         }
     }
 
-    private func answered(_ id: String) { if job(id)?.broken != nil { change(id) { $0.broken = nil } } }
+    private func answered(_ id: String) {
+        guard let job = job(id), job.broken != nil || job.begun ?? 0 > 1 else { return }
+        change(id) { ($0.broken, $0.begun) = (nil, $0.begun.map { min($0, 1) }) }
+    }
+
+    /// An episode that only waits for its captions costs nothing and takes no place.
+    private func count(_ id: String) {
+        guard let job = job(id), job.isAutomatic, job.isCounted != true else { return }
+        spent.append(.now)
+        change(id) { $0.isCounted = true }
+    }
+
+    /// What an attempt decided once for all of its questions.
+    private struct Kept: Codable { let title: String; var isTold = false; var mode: String?; var speakers: [String]? }
 
     private func write(_ id: String, _ words: Transcript, _ material: LocalLibrary.Material, _ client: ModelClient) async throws -> String {
         // A file without paragraphs would be one question that no answer is long enough for.
         let words = words.inPieces()
-        let ask = ask(.article(id), client), title = Self.withoutTags(words.title.isEmpty ? material.title : material.title.hasPrefix("http") ? words.title : material.title)
+        let ask = ask(.article(id), client), heading = Self.withoutTags(words.title.isEmpty ? material.title : material.title.hasPrefix("http") ? words.title : material.title)
+        // Title and names stand in every question. With others the answers that are paid for would not fit any more.
+        let place = Self.question("kept " + words.parts.map { "\($0.at) \($0.speaker ?? "") \($0.text)" }.joined(separator: "\n"), client)
+        var kept = await library.answer(place, for: .article(id)).flatMap { try? JSONDecoder().decode(Kept.self, from: Data($0.utf8)) } ?? Kept(title: heading)
+        let title = kept.title
+        func keep() async throws { try await library.store(String(decoding: JSONEncoder().encode(kept), as: UTF8.self), as: place, for: .article(id)) }
+        try await keep()
         let seconds = material.seconds > 0 ? material.seconds : words.seconds
         // A short one is read as fast as its summary.
         let isShort = material.isSubscribed && (1...180).contains(seconds)
@@ -615,18 +666,33 @@ import SparkCore
         }
         let isTooLong = Self.isTooLong(words.parts.map(\.text))
         step(id, "正在分辨发言人")
-        var speakers = words.named
+        var speakers = words.named, failure: (any Error)?
         // Every two hundred paragraphs are a question. A file with thousands of tiny ones is broken.
-        if speakers == nil, !isShort, !isTooLong, words.parts.count <= 4000 {
+        if kept.isTold { speakers = kept.speakers.map { .init(mode: kept.mode ?? "multi", speakers: $0) } } else if speakers == nil, !isShort, !isTooLong, words.parts.count <= 4000 {
             let about = words.about.isEmpty ? String(await Self.plain(material.text.prefix(20_000)).prefix(3000)) : words.about
-            let guess = try await SpeakerLabels.label(title: title, paragraphs: words.paragraphs, description: about,
-                                                      showTitle: material.isSubscribed ? material.source : words.show, hostName: "",
-                                                      dialogue: material.isSubscribed, ask: ask)
-            if case .labeled(let found) = guess { speakers = found }
+            do {
+                let guess = try await SpeakerLabels.label(title: title, paragraphs: words.paragraphs, description: about,
+                                                          showTitle: material.isSubscribed ? material.source : words.show, hostName: "",
+                                                          dialogue: material.isSubscribed, ask: ask)
+                if case .labeled(let found) = guess { speakers = found }
+            } catch let problem as ModelClient.Failure {
+                // The names stand in every question about the text, so they come first. The second time it goes on without them,
+                // unless the service takes no question at all.
+                let nameless = Self.question("nameless " + place, client)
+                if problem.isRefusal { failure = problem } else if await library.answer(nameless, for: .article(id)) == nil {
+                    try await library.store("1", as: nameless, for: .article(id))
+                    failure = problem
+                }
+                if failure != nil, material.writer != nil { throw problem }
+            }
+        }
+        if !kept.isTold, failure == nil {
+            (kept.isTold, kept.mode, kept.speakers) = (true, speakers?.mode, speakers?.speakers)
+            try await keep()
         }
         step(id, "正在写整理稿")
-        var script: SpeechScript.Result?, failure: (any Error)?
-        if !isTooLong { do { script = try await SpeechScript.generate(title: title, paragraphs: words.paragraphs, lang: words.language, speakers: speakers, ask: ask) } catch {
+        var script: SpeechScript.Result?
+        if !isTooLong, failure == nil { do { script = try await SpeechScript.generate(title: title, paragraphs: words.paragraphs, lang: words.language, speakers: speakers, ask: ask) } catch {
             // An answer that was no use must not come again. The others are paid for and stay.
             if let useless = error as? SpeechScript.Failure { for prompt in useless.prompts { await library.forget(answer: Self.question(prompt, client), for: id) } }
             // The summary is worth keeping without it, but not in the place of a whole one.
@@ -640,7 +706,7 @@ import SparkCore
         if !isShort { parts.append(Self.summary(summary, video: material.video, by: client, from: source, of: words.parts.reduce(words.parts.count - 1) { $0 + $1.text.count })) }
         if let script {
             let names = speakers?.mode == "multi" && words.named == nil ? "，发言人是根据上下文推测的" : ""
-            parts.append("## 整理稿\n\n*由 \(client.choice.model) 根据\(source)整理\(names)，可能有改写或翻译误差。*\n\n" + script.text.trimmingCharacters(in: .whitespacesAndNewlines))
+            parts.append("## 整理稿\n\n*由 \(client.choice.model) 根据\(source)整理\(names)，可能有改写或翻译误差。*\n\n" + EpisodePrompt.contained(script.text.trimmingCharacters(in: .whitespacesAndNewlines)))
         }
         try await put(id, parts.joined(separator: "\n\n"), tldr: summary.tldr, client)
         // What was answered stays, so another try asks only for the rest.
@@ -658,11 +724,11 @@ import SparkCore
 
     private static func summary(_ summary: EpisodePrompt.Summary, video: String? = nil, by client: ModelClient, from source: String, of count: Int) -> String {
         var parts = ["## 小结"]
-        if !summary.tldr.isEmpty { parts.append("**\(summary.tldr)**") }
+        if !summary.tldr.isEmpty { parts.append(EpisodePrompt.contained("**\(summary.tldr)**")) }
         let facts = [summary.guests.isEmpty ? "" : "嘉宾：" + summary.guests.joined(separator: "、"),
                      summary.topics.isEmpty ? "" : "话题：" + summary.topics.joined(separator: "、")].filter { !$0.isEmpty }
-        if !facts.isEmpty { parts.append(facts.joined(separator: "\n\n")) }
-        parts.append(EpisodePrompt.linked(summary.body, video: video))
+        if !facts.isEmpty { parts.append(EpisodePrompt.contained(facts.joined(separator: "\n\n"))) }
+        parts.append(EpisodePrompt.contained(EpisodePrompt.linked(summary.body, video: video)))
         // Nothing after that was sent.
         let part = count > EpisodePrompt.most ? "的前 \(max(1, EpisodePrompt.most * 100 / count))%" : ""
         parts.append("*由 \(client.choice.model) 根据\(source)\(part)写成，可能有误。*")

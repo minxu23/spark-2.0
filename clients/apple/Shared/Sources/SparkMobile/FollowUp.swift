@@ -45,11 +45,6 @@ enum FollowUp {
         start(text).map { String(text[..<$0]).trimmingCharacters(in: .whitespacesAndNewlines) } ?? text
     }
 
-    /// A block of code that the model left open would run over all that follows.
-    static func closed(_ text: String) -> String {
-        text.components(separatedBy: "\n").count { $0.drop { $0 == " " }.hasPrefix("```") } % 2 == 1 ? text + "\n```" : text
-    }
-
     /// An answer must neither end the section nor open a block of code that runs over the rest of the article.
     private static func answer(_ text: String) -> String {
         var fences = 0
@@ -58,7 +53,7 @@ enum FollowUp {
             guard fences % 2 == 0 else { return line }
             return line.replacing(#/^ {0,3}#{1,3}(?=\s|$)/#, with: "####").replacing(/^\[\^/, with: "\\[^")
         }
-        return closed(lines.joined(separator: "\n"))
+        return EpisodePrompt.contained(lines.joined(separator: "\n"))
     }
 
     /// Answers that stand there already are not added again, such as after the app ended while it kept them.
