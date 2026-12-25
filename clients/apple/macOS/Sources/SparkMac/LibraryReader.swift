@@ -255,26 +255,33 @@ struct RichArticle: NSViewRepresentable {
     var loadPicture = MissingPicture.load
 
     var appearance: [String:String] {
+        Self.appearance(kind: article.kind, style: style, green: green, palette: palette, night: night,
+                        focus: workspace.focus, trialFonts: trialFonts)
+    }
+
+    /// Also used for the articles in the vault, so that both read the same.
+    static func appearance(kind: String, style: ReaderPreferences.Layout, green: Bool, palette: AppPalette, night: Bool,
+                           focus: Bool = false, trialFonts: [String: ReaderPreferences.TrialFont]) -> [String:String] {
         func face(_ name: String) -> String {
             if let trial = trialFonts[name] { return trial.resource }
             if name == "LXGWWenKai-Regular" { return "SparkKai" }
             if name == "SourceHanSansCN-Medium" { return "SparkSans" }
-            if name == "system" && article.kind == "播客" { return "var(--episode-ui-font)" }
+            if name == "system" && kind == "播客" { return "var(--episode-ui-font)" }
             guard name != "system", let font = NSFont(name: name, size: 16) else { return "system-ui" }
             return "\"\(font.familyName ?? name)\""
         }
         let accent = night ? (green ? "#74DEB1" : "#8DAEF0") : (green && !palette.green ? "#006E48" : palette.hex(palette.accent))
         let ink = night ? "#EBEBEE" : palette.hex(palette.ink)
         let defaultHeading = style.explicitHeading != true && style.heading == ReaderPreferences.Layout().heading
-        let heading = face(article.kind == "简报" && defaultHeading ? "system" : style.heading)
+        let heading = face(kind == "简报" && defaultHeading ? "system" : style.heading)
         let signal = if night {
             accent
-        } else if article.kind == "播客" && palette == .forest {
+        } else if kind == "播客" && palette == .forest {
             palette.hex(palette.control)
         } else {
             green ? "#06784E" : "#155BD7"
         }
-        return ["episodeFocus":workspace.focus ? "1" : "0", "signal":signal, "paper":ReaderSurface.paper(style.sheet, night: night, palette: palette), "heading": heading, "body": face(style.body), "size":"\(style.size)px",
+        return ["episodeFocus":focus ? "1" : "0", "signal":signal, "paper":ReaderSurface.paper(style.sheet, night: night, palette: palette), "heading": heading, "body": face(style.body), "size":"\(style.size)px",
                 "width":"\(style.width)px", "line":"\(style.line)", "scale":"\(style.scale)",
                 "gap":"\(style.gap)em", "align":style.justified ? "justify" : "start",
                 "accent":accent, "headingInk":style.tinted ? accent : ink, "ink":ink,

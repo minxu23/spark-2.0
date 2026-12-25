@@ -122,6 +122,9 @@ class Connection internal constructor(
         if (key.isAway) guests?.let { all -> all.service.pages[key.there] ?: all.row(key)?.let(::page) }
         else pages[key] ?: (known(key) ?: if (isLocal) ShelfItem(key.kind, key.id, "", 0, 0) else null)?.let(::page)
 
+    /** What the lists say about an article that was opened by its name alone, such as from a report. */
+    suspend fun row(key: ShelfItem.Key): ShelfItem? = known(key) ?: try { library?.item(key.id) } catch (_: LocalLibrary.Problem) { null }
+
     /** A list asked for after a choice was taken over knows it, or knows of a later one. */
     internal fun remember(items: List<ShelfItem>, asked: Long) {
         // The library itself has the choices from the store.

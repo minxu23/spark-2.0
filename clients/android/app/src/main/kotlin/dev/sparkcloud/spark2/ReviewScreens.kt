@@ -165,7 +165,10 @@ fun WriteScreen(wish: ReviewWish, episodes: Episodes, place: Place, close: () ->
             val problem = outlook?.problem
             if (outlook == null) Text("正在清点…", color = Spark.colors.muted)
             else if (problem != null) { if (!(hasTopic && wish.kind == Review.Kind.TOPIC && wish.topic.isBlank())) Text(problem, color = Spark.colors.warm) else Text(problem, color = Spark.colors.muted) }
-            else if (model == null) PlainButton("先选一个模型") { episodes.withModel(place) {} }
+            else if (model == null) {
+                Text("${if (hasTopic) "检索范围" else "会用到"} ${outlook.articles} 篇")
+                PlainButton("先选一个模型") { episodes.withModel(place) {} }
+            }
             else { Text("模型：$model"); Meta(cost(wish, outlook, model)) }
         }
     }

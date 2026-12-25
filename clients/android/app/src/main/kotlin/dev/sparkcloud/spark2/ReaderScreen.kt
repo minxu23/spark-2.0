@@ -57,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -381,7 +382,8 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
                         fontFamily = if (title.font == ReadingStyle.SYSTEM) null else FontFamily(app.appearance.fonts.typeface(title.font))))
                 }
                 val facts = state.facts
-                Meta(listOfNotNull(page.item.source?.ifEmpty { null } ?: page.item.kind.title, facts.author?.takeIf { it != page.item.source },
+                val row by produceState(page.item, page) { if (page.item.category == null) connection.row(page.item.key)?.let { value = it } }
+                Meta(listOfNotNull(row.source?.ifEmpty { null } ?: row.category?.ifEmpty { null } ?: row.kind.title, facts.author?.takeIf { it != row.source },
                                    facts.published?.let(::dayText) ?: ("更新于 " + dayText(document?.updated ?: page.item.updated)), facts.seconds?.let(ArticleFacts::duration)).joinToString(" · "))
                 if (state.bilingual != null) Segments(Bilingual.Language.entries, language, { it.title }, choose)
                 state.problem?.let { Note(it, "重试", open) }

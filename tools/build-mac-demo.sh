@@ -44,7 +44,7 @@ PLIST
 if [[ "${1:-}" = --beta ]]; then
     plutil -replace CFBundleIdentifier -string local.spark2.macos.baseline14 "$app/Contents/Info.plist"
     plutil -replace CFBundleShortVersionString -string 0.1.17 "$app/Contents/Info.plist"
-    plutil -replace CFBundleVersion -string 55 "$app/Contents/Info.plist"
+    plutil -replace CFBundleVersion -string 56 "$app/Contents/Info.plist"
 fi
 plutil -lint "$app/Contents/Info.plist"
 agents="$app/Contents/Library/LaunchAgents"

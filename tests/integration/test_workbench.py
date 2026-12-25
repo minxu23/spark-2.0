@@ -90,6 +90,23 @@ class WorkbenchCases:
         self.tick()
         self.assertEqual(len(self.jobs()), 1)
 
+    def test_changed_interval_keeps_collecting_from_the_first_activation(self):
+        self.schedule()
+        self.tick()
+        # Published before the interval changes and first seen after it.
+        self.clock += 1800
+        self.table.return_value = [self.entry("abcdefghijk", -600)]
+        self.schedule(1, 1440)
+        self.tick()
+        self.assertEqual([job["video"] for job in self.jobs()], ["abcdefghijk"])
+        # Turning it off and on again starts anew.
+        self.schedule(2, 1440, False)
+        self.clock += 1800
+        self.table.return_value = [self.entry("Zabcdefghij", -600)]
+        self.schedule(3, 1440)
+        self.tick()
+        self.assertEqual(len(self.jobs()), 1)
+
     def test_default_manual_and_discovery_only(self):
         self.assertFalse(self.tick())
         self.schedule(auto=False)

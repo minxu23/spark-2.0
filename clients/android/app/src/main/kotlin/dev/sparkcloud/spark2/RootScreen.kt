@@ -148,6 +148,8 @@ class Place {
     val todayRows = LazyListState()
     private val rows = mutableMapOf<ShelfFilter, LazyListState>()
     private val talkRows = mutableMapOf<Discussion, TalkRows>()
+    /** The same from before Spark was ended, until its conversation is open again. */
+    private val left = mutableMapOf<String, Bundle>()
 
     /** Files that the person chose, until the page for adding takes them. */
     var picked by mutableStateOf<List<Uri>?>(null)
@@ -160,6 +162,9 @@ class Place {
         put("today", today)
         put("shelf", shelf)
         put("review", review)
+        // By the article that a conversation is about, or nothing for the one with the whole library.
+        for ((id, one) in left) box.putBundle("talk $id", one)
+        for ((discussion, rows) in talkRows) box.putBundle("talk ${discussion.article.orEmpty()}", rows.saved(discussion))
         box.putBoolean("talks", talks)
         for ((tab, way) in followed) box.putStringArray("followed ${tab.name}", way.toList().flatMap { listOf(it.kind.name, it.id) }.toTypedArray())
         part?.let { box.putStringArray("part", arrayOf(it.category, it.source, it.list.name)) }
@@ -184,6 +189,7 @@ class Place {
         shelf = key("shelf")
         review = key("review")
         talks = box.getBoolean("talks")
+        for (name in box.keySet()) if (name.startsWith("talk ")) box.getBundle(name)?.let { left[name.removePrefix("talk ")] = it }
         for (tab in Tab.entries) box.getStringArray("followed ${tab.name}")?.let { (kind, id, from, report) -> followed[tab] = ShelfItem.Key(ResourceKind.valueOf(kind), id) to ShelfItem.Key(ResourceKind.valueOf(from), report) }
         part = box.getStringArray("part")?.let { (category, source, list) -> ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)) }
         for (tab in Tab.entries) box.getStringArray("find ${tab.name}")?.let { (category, source, list, words) -> finds[tab] = Find(ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)), words) }
@@ -202,9 +208,22 @@ class Place {
         var seen = -1
         /** What stood below the answers then: whether a question was open, what went wrong, and whether something was reported. */
         var told: Triple<Boolean, String?, Boolean>? = null
+        /** How many answers there were when the system ended Spark, and the row and its offset that stood at the top. */
+        var left: Triple<Int, Int, Int>? = null
+
+        fun saved(discussion: Discussion) = Bundle().also {
+            it.putString("draft", discussion.draft)
+            it.putIntArray("rows", left?.toList()?.toIntArray() ?: intArrayOf(maxOf(seen, 0), list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset))
+        }
     }
 
-    fun rows(discussion: Discussion) = talkRows.getOrPut(discussion) { TalkRows() }
+    fun rows(discussion: Discussion) = talkRows.getOrPut(discussion) {
+        TalkRows().also { rows ->
+            val box = left.remove(discussion.article.orEmpty()) ?: return@also
+            if (discussion.draft.isEmpty()) discussion.draft = box.getString("draft").orEmpty()
+            rows.left = box.getIntArray("rows")?.takeIf { it.size == 3 && it[0] > 0 }?.let { (count, row, offset) -> Triple(count, row, offset) }
+        }
+    }
 
     fun rows(part: ShelfFilter) = rows.getOrPut(part) { LazyListState() }
 
