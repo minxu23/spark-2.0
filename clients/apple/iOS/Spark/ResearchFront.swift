@@ -111,8 +111,9 @@ struct ResearchTop: View {
                 }
             } else if size.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 18) { counts(lead); if !lead.isDue { day(lead) } }
-                    if lead.isDue { reviewButton(lead) }
+                    HStack(spacing: 18) { counts(lead) }
+                    // The date takes a line of its own, else it is cut off.
+                    if lead.isDue { reviewButton(lead) } else { day(lead) }
                 }
                 .lineLimit(1).minimumScaleFactor(0.7)
             } else {
