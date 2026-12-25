@@ -132,9 +132,13 @@ private struct ResearchFact: View {
     }
 }
 
-/// The research projects on top of 「复盘」: the judgement that most needs a look, the other projects, and the way to a new one.
+/// 「研究」 on 「复盘」: questions to the library, the judgement that most needs a look, the other projects, and the way to a new one.
 struct ResearchCard: View {
-    let research: Research
+    /// Nil without a service that offers it to a phone. Then only the questions are there.
+    let research: Research?
+    /// Whether questions can be asked here, and how many articles they go to.
+    var asks = false
+    var articles: Int?
     @Environment(Place.self) private var place
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var adding = false
@@ -142,34 +146,57 @@ struct ResearchCard: View {
     private static let most = 3
 
     var body: some View {
-        // Whatever waits comes first, else the project that changed last.
-        let projects = research.projects ?? [], first = research.reviews.first.flatMap { due in projects.first { $0.id == due.id } } ?? projects.first
+        let count = research?.projects?.count ?? 0
         TitledSection {
             VStack(alignment: .leading, spacing: 0) {
-                if let problem = research.problem {
-                    row { Text(simplified: problem).foregroundStyle(Color.tone(.muted)); Button("重试") { Task { await research.load() } }.foregroundStyle(Color.tone(.accent)) }
-                } else if research.projects == nil {
-                    row { ProgressView().accessibilityLabel("正在读取") }
+                if asks {
+                    ask
+                    if research != nil { line }
                 }
-                if let first {
-                    ResearchLead(project: first, file: research.file(first.id), review: research.reviews.first { $0.id == first.id })
-                    ForEach(projects.filter { $0.id != first.id }.prefix(Self.most)) { other in
-                        line
-                        Button { place.study(.project(other.id)) } label: { row { name(other) } }
-                    }
-                }
-                if !projects.isEmpty || research.problem != nil || research.projects == nil { line }
-                Button { adding = true } label: {
-                    row { Label("新建研究项目", systemImage: "plus").fontWeight(.semibold).foregroundStyle(Color.tone(.accent)); Spacer(minLength: 0) }
-                }
+                if let research { projects(research) }
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 16).background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 18))
             .plainRow()
         } header: {
-            if projects.isEmpty { SectionTitle("研究项目") } else { SectionTitle("研究项目", action: ("全部 \(projects.count)", { place.study() })) }
+            if count == 0 { SectionTitle("研究") } else { SectionTitle("研究", action: ("全部项目 \(count)", { place.study() })) }
         }
-        .sheet(isPresented: $adding) { NewProjectForm(research: research) { place.study(.project($0)) } }
+        .sheet(isPresented: $adding) { if let research { NewProjectForm(research: research) { place.study(.project($0)) } } }
+    }
+
+    /// Looks like a field, and opens the page where the question is written.
+    private var ask: some View {
+        Button { place.review = .discussion } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "bubble.left").foregroundStyle(Color.tone(.accent)).accessibilityHidden(true)
+                Text(articles.map { "向 \($0.words) 篇资料提问" } ?? "提问").foregroundStyle(Color.tone(.muted)).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 46)
+            .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23)).contentShape(.rect)
+        }
+        .padding(.vertical, 14).accessibilityHint("回答注明出处")
+    }
+
+    @ViewBuilder private func projects(_ research: Research) -> some View {
+        // Whatever waits comes first, else the project that changed last.
+        let projects = research.projects ?? [], first = research.reviews.first.flatMap { due in projects.first { $0.id == due.id } } ?? projects.first
+        if let problem = research.problem {
+            row { Text(simplified: problem).foregroundStyle(Color.tone(.muted)); Button("重试") { Task { await research.load() } }.foregroundStyle(Color.tone(.accent)) }
+        } else if research.projects == nil {
+            row { ProgressView().accessibilityLabel("正在读取") }
+        }
+        if let first {
+            ResearchLead(project: first, file: research.file(first.id), review: research.reviews.first { $0.id == first.id })
+            ForEach(projects.filter { $0.id != first.id }.prefix(Self.most)) { other in
+                line
+                Button { place.study(.project(other.id)) } label: { row { name(other, research) } }
+            }
+        }
+        if !projects.isEmpty || research.problem != nil || research.projects == nil { line }
+        Button { adding = true } label: {
+            row { Label("新建研究项目", systemImage: "plus").fontWeight(.semibold).foregroundStyle(Color.tone(.accent)); Spacer(minLength: 0) }
+        }
     }
 
     private var line: some View { Color.tone(.rule).frame(height: 1).accessibilityHidden(true) }
@@ -178,7 +205,7 @@ struct ResearchCard: View {
         HStack(spacing: 12) { words() }.frame(maxWidth: .infinity, minHeight: 50, alignment: .leading).contentShape(.rect)
     }
 
-    @ViewBuilder private func name(_ project: ResearchProject) -> some View {
+    @ViewBuilder private func name(_ project: ResearchProject, _ research: Research) -> some View {
         let due = research.reviews.first { $0.id == project.id }?.count ?? 0
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 12))
         layout {
@@ -224,7 +251,7 @@ private struct ResearchLead: View {
 
     @ViewBuilder private var due: some View {
         if review != nil {
-            Text("今天复核").font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.accent)).padding(.horizontal, 14).padding(.vertical, 7).background(Color.chosen, in: Capsule())
+            Text("今天复核").font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.paper)).padding(.horizontal, 14).padding(.vertical, 7).background(Color.tone(.accent), in: Capsule())
         }
     }
 }
