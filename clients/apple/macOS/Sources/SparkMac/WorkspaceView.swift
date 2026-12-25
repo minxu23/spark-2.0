@@ -664,7 +664,7 @@ struct WorkspaceView: View {
             action()
         } label: {
             HStack(spacing: 11) {
-                ToolbarIcon(symbol: systemImage).foregroundStyle(selected || prefs.green ? prefs.signal : Theme.ink)
+                ToolbarIcon(symbol: systemImage).frame(width: 18).foregroundStyle(selected || prefs.green ? prefs.signal : Theme.ink)
                 Text(title).lineLimit(1).truncationMode(.middle).foregroundStyle(selected ? prefs.accent : Theme.ink)
                 if let status {
                     Spacer(minLength: 0)
