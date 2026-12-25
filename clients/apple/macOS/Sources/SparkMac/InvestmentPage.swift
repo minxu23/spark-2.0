@@ -485,6 +485,7 @@ struct InvestmentDueRow: View {
             Text(due.date).monospacedDigit().foregroundStyle(due.date < today ? Theme.gold : Theme.ink)
             Text(InvestmentLabel.type(due.record.type)).foregroundStyle(Theme.muted)
             Text(context.project.label(due.record)).lineLimit(2)
+            if context.project.isReady(due) { InvestmentChip(text: "条件已满足") }
             Spacer()
             if due.record.type == "round" { Button("写意见…") { context.present(.opinion(due.record)) } }
             else if context.editable {
@@ -564,9 +565,9 @@ struct InvestmentBrief {
         add("评审与决策材料", shown.filter { ["round", "memo"].contains($0.type) || $0.type == "opinion" && $0.text("state") == "submitted" }.map {
             ($0.type == "round" ? $0.data?["cancelled"] == nil ? "评审：" : "已取消的评审：" : $0.type == "memo" ? "提交了决策材料：" : "") + project.label($0)
         })
-        add("待办、事件、方案与设想", latest.filter { ["task", "event", "option", "outlook"].contains($0.type) }.map { item in
+        add("待办、事件、方案与设想", latest.filter { ["task", "event", "option", "outlook", "tranche"].contains($0.type) }.map { item in
             guard item.data != nil else { return "已删除：" + project.label(item.key) }
-            let state = item.type == "event" ? InvestmentLabel.value("status", item.text("status")) : InvestmentLabel.value("state", item.text("state"))
+            let state = ["event", "tranche"].contains(item.type) ? InvestmentLabel.value("status", item.text("status"), of: item.type) : InvestmentLabel.value("state", item.text("state"))
             return project.label(item) + (state.isEmpty ? "" : "（" + state + "）")
         })
         add("决策与报告", latest.filter { ["decision", "report"].contains($0.type) && $0.data != nil }.map { project.label($0) })
@@ -643,6 +644,7 @@ private struct InvestmentJudgement: View {
             }
 
             if project.info.enterprise { InvestmentOptions(context: context) }
+            if project.info.enterprise, context.entry.funding { InvestmentTranches(context: context) }
             if context.entry.outlook { InvestmentOutlooks(context: context) }
 
             InvestmentHeading("待办") {

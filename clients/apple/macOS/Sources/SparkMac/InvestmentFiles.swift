@@ -10,6 +10,26 @@ struct InvestmentFolder: Identifiable, Sendable {
     var damaged = 0
 }
 
+/// A file of which every line is the whole content at one moment. The last one counts.
+private protocol InvestmentSavedLine: Codable {
+    associatedtype Content: Equatable
+    static var file: String { get }
+    static var title: String { get }
+    var content: Content { get }
+}
+
+extension InvestmentPortfolioLine: InvestmentSavedLine {
+    fileprivate static var file: String { InvestmentFiles.holdings }
+    fileprivate static var title: String { "资产记录" }
+    fileprivate var content: InvestmentPortfolio { portfolio }
+}
+
+extension InvestmentWorthLine: InvestmentSavedLine {
+    fileprivate static var file: String { InvestmentFiles.worth }
+    fileprivate static var title: String { "估价记录" }
+    fileprivate var content: [String: InvestmentWorth] { holdings }
+}
+
 /// Research projects kept in the library: a log and the frozen texts it refers to.
 /// Lines are only added, except when passages of a withdrawn material have to be deleted.
 struct InvestmentFiles: Sendable {
@@ -26,8 +46,13 @@ struct InvestmentFiles: Sendable {
     static let texts = "原文"
     /// What the person holds. It belongs to no project, so it never leaves with one.
     static let holdings = "持仓.jsonl"
+    /// What each holding was thought to be worth, and the cash it returned.
+    static let worth = "估价记录.jsonl"
+    static let personal: Set = [holdings, worth]
     static let logBytes = 128 * 1024 * 1024
     private static let hex = Set("0123456789abcdef")
+
+    private struct Version: Decodable { let version: Int }
 
     let location: LibraryLocation
     let prefix: String
@@ -43,7 +68,7 @@ struct InvestmentFiles: Sendable {
     static func owns(_ path: String, prefix: String) -> Bool {
         guard path.hasPrefix(prefix + folder + "/") else { return false }
         let parts = path.dropFirst(prefix.count).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        if parts.count == 2 { return parts[1] == holdings }
+        if parts.count == 2 { return personal.contains(parts[1]) }
         if parts.count == 3 { return isLog(parts[2]) }
         return parts.count == 4 && parts[2] == texts && isText(parts[3])
     }
@@ -103,7 +128,6 @@ struct InvestmentFiles: Sendable {
         var damaged = 0
         var torn = false
         let decoder = JSONDecoder()
-        struct Version: Decodable { let version: Int }
         for name in names.sorted() {
             let data = try LibraryWriter.read(directory.fileDescriptor, name, limit: Self.logBytes)
             for line in data.split(separator: 0x0A) {
@@ -217,42 +241,52 @@ struct InvestmentFiles: Sendable {
     // MARK: Holdings
 
     /// Nil when nothing was ever saved.
-    func portfolio() throws -> InvestmentPortfolio? {
+    func portfolio() throws -> InvestmentPortfolio? { try saved(InvestmentPortfolioLine.self) }
+    func worth() throws -> [String: InvestmentWorth]? { try saved(InvestmentWorthLine.self) }
+
+    private func saved<Line: InvestmentSavedLine>(_ type: Line.Type) throws -> Line.Content? {
         var info = stat()
-        guard lstat(location.folder.appendingPathComponent(prefix + Self.folder + "/" + Self.holdings).path, &info) == 0 else {
+        guard lstat(location.folder.appendingPathComponent(prefix + Self.folder + "/" + type.file).path, &info) == 0 else {
             guard errno == ENOENT else { throw LibraryIssue.unavailable }
             return nil
         }
         let directory = try LibraryWriter.directory(location, prefix + Self.folder + "/x.md", create: false).0
         defer { try? directory.close() }
-        return try holdings(in: directory).portfolio
+        return try saved(type, in: directory).content
     }
 
-    private func holdings(in directory: FileHandle) throws -> (portfolio: InvestmentPortfolio?, torn: Bool) {
-        let data = try LibraryWriter.read(directory.fileDescriptor, Self.holdings, limit: Self.logBytes)
+    private func saved<Line: InvestmentSavedLine>(_ type: Line.Type, in directory: FileHandle) throws -> (content: Line.Content?, torn: Bool) {
+        let data = try LibraryWriter.read(directory.fileDescriptor, type.file, limit: Self.logBytes)
         let lines = data.split(separator: 0x0A)
         guard !lines.isEmpty else { return (nil, false) }
-        struct Version: Decodable { let version: Int }
         for line in lines.reversed() {
             if let version = try? JSONDecoder().decode(Version.self, from: line), version.version != 1 {
-                throw LibraryWriter.Failure("资产记录由更新版本的 Spark 写入，请更新后再打开。")
+                throw LibraryWriter.Failure(type.title + "由更新版本的 Spark 写入，请更新后再打开。")
             }
-            if let found = try? JSONDecoder().decode(InvestmentPortfolioLine.self, from: line) { return (found.portfolio, data.last != 0x0A) }
+            if let found = try? JSONDecoder().decode(type, from: line) { return (found.content, data.last != 0x0A) }
         }
-        throw LibraryWriter.Failure("资产记录文件无法读取。原文件没有改动。")
+        throw LibraryWriter.Failure(type.title + "文件无法读取。原文件没有改动。")
     }
 
     /// Saves only when nothing else was saved since `expected` was read.
     func save(_ portfolio: InvestmentPortfolio, expected: InvestmentPortfolio?, at now: Int) throws {
+        try save(InvestmentPortfolioLine(at: now, portfolio: portfolio), expected: expected)
+    }
+
+    func save(_ worth: [String: InvestmentWorth], expected: [String: InvestmentWorth]?, at now: Int) throws {
+        try save(InvestmentWorthLine(at: now, holdings: worth), expected: expected)
+    }
+
+    private func save<Line: InvestmentSavedLine>(_ line: Line, expected: Line.Content?) throws {
         let directory = try LibraryWriter.directory(location, prefix + Self.folder + "/x.md", create: true).0
         defer { try? directory.close() }
-        let file = try openLog(directory, flags: O_CREAT, name: Self.holdings)
+        let file = try openLog(directory, flags: O_CREAT, name: Line.file)
         defer { try? file.close() }
         try lock(file)
-        guard LibraryWriter.ownsStage(directory.fileDescriptor, Self.holdings, file: file.fileDescriptor) else { throw LibraryIssue.changed }
-        let current = try holdings(in: directory)
-        guard current.portfolio == expected else { throw LibraryWriter.Failure("资产记录刚在别处改过。请重新打开这一页再修改。") }
-        try append(InvestmentPortfolioLine(at: now, portfolio: portfolio), to: file, torn: current.torn)
+        guard LibraryWriter.ownsStage(directory.fileDescriptor, Line.file, file: file.fileDescriptor) else { throw LibraryIssue.changed }
+        let current = try saved(Line.self, in: directory)
+        guard current.content == expected else { throw LibraryWriter.Failure(Line.title + "刚在别处改过。请重新打开这一页再修改。") }
+        try append(line, to: file, torn: current.torn)
     }
 
     private func openLog(_ directory: FileHandle, flags: Int32, name: String = InvestmentFiles.log) throws -> FileHandle {

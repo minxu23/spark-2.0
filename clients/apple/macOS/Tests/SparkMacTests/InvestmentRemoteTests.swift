@@ -474,6 +474,50 @@ struct InvestmentRemoteTests {
         #expect(try await remote.link.api.exportMemo(remote.key, "b1") == [])
     }
 
+    @Test func moneyInStagesIsKeptAndAddedUpByTheService() async throws {
+        let a = try await Person("A")
+        #expect(a.link.info.investment?.funding == true)
+        let id = try await project(a.store, a.link), me = a.link.info.member
+        let today = InvestmentClock.day(InvestmentStore.today, in: TimeZone(identifier: "Asia/Shanghai")!)
+        func tranche(_ amount: String, _ status: String, _ more: [String: InvestmentValue] = [:]) -> InvestmentValue {
+            more.reduce(["name": "第一期", "amount": .text(amount), "currency": "CNY", "status": .text(status)]) { $0.setting($1.key, $1.value) }
+        }
+        func refusal(_ change: InvestmentChange) async -> String? {
+            do { try await a.store.write(id, [change]); return nil } catch { return (error as? InvestmentProblem)?.reason }
+        }
+        let condition: InvestmentValue = ["text": "设备验收", "kind": "manual", "purpose": "prerequisite", "owner": .text(me)]
+        try await a.store.write(id, [.init("condition", "k1", condition), .init("condition", "k2", condition.setting("purpose", "refute"))])
+        try await a.store.write(id, [.init("tranche", "n1", tranche("999999999999999.9999", "planned", ["conditions": ["k1"]])), .init("tranche", "n2", tranche("0.0001", "planned"))])
+        #expect(await refusal(.init("tranche", "n3", tranche("1", "planned", ["conditions": ["k2"]]))) == "invalid_request")
+        let paid = tranche("30", "paid", ["conditions": ["k1"], "paidOn": .text(today)])
+        #expect(await refusal(.init("tranche", "n1", base: 1, paid)) == "conditions_open")
+
+        // What the service adds up is what this Mac adds up, to the last digit.
+        func summary() async throws -> InvestmentFundingSummary.Item? {
+            let found = await a.store.remoteFunding()
+            #expect(found.missing.isEmpty)
+            return found.items.first { $0.id == id }
+        }
+        #expect(try await summary()?.rows == a.store.entry(id)?.project.funding)
+        #expect(try await summary()?.rows.first?.planned == Decimal(string: "1000000000000000"))
+
+        try await a.store.write(id, [.init("condition", "k1", base: 1, condition.setting("met", true).setting("metReason", "验收单"))])
+        let entry = try #require(a.store.entry(id)), due = try #require(entry.project.due(on: today, viewer: entry.me).first { $0.record.type == "tranche" })
+        #expect(entry.funding && due.record.id == "n1" && entry.project.isReady(due))
+        try await a.store.write(id, [.init("tranche", "n1", base: 1, paid)])
+        #expect(await refusal(.init("tranche", "n1", base: 2, paid.setting("amount", "31"))) == "correction_required")
+        #expect(await refusal(.init("tranche", "n1", base: 2, nil)) == "tranche_paid")
+        try await a.store.write(id, [.init("tranche", "n1", base: 2, paid.setting("amount", "31").setting("correction", "少记了一笔"))])
+
+        let info = try #require(a.store.entry(id)?.project.info)
+        try await a.store.save(id, base: info.seq, state: "archived")
+        let archived = try #require(await summary())
+        #expect(archived.archived && archived.rows == [.init(currency: "CNY", paid: 31)])
+        // Nobody else learns of it.
+        let b = try await Person("B")
+        #expect(await !b.store.remoteFunding().items.contains { $0.id == id })
+    }
+
     @Test func withdrawalTracksAndExport() async throws {
         let a = try await Person("A")
         let id = try await project(a.store, a.link)
