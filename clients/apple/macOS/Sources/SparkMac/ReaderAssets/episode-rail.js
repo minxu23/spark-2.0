@@ -1,7 +1,7 @@
 // Keep controls outside the Markdown tree. The block index, selections and translations
 // must continue to refer to the same document nodes.
 function episodeRail(row, meta, topics) {
-  const rail=make('section'), chapters=make('div'), journal=make('section')
+  const rail=make('section'), chapters=make('div'), journal=noteList(), related=relatedLink()
   rail.id='episode-rail'
   rail.setAttribute('aria-label','播客阅读辅助')
   const wide=matchMedia('(min-width: 970px)')
@@ -19,38 +19,27 @@ function episodeRail(row, meta, topics) {
   const count=make('span')
   const label=make('strong')
   heading.append(label,count)
-  rail.append(heading,chapters,journal)
+  related.onclick=()=>relatedArticles()?.scrollIntoView({block:'start'})
+  rail.append(heading,chapters,related)
   if(topics?.length) {
     const section=make('section',null,'episode-topics')
     section.append(make('strong','本期话题'),make('div',topics.join('　·　')))
-    rail.insertBefore(section,journal)
+    rail.append(section)
   }
   document.body.append(rail)
+  const opener=noteOpener(wide,journal), overlay=railOverlay(rail)
   function place() {
-    const side=wide.matches && document.documentElement.style.getPropertyValue('--episodeFocus')!=='1'
+    const side=wide.matches && !columnHidden()
     document.documentElement.classList.toggle('episode-wide',side)
-    if(side) rail.insertBefore(meta,journal)
+    if(side) rail.append(meta)
     else row.append(meta)
-    const footer=document.getElementById('reader-related')
-    if(footer) (side ? rail : document.querySelector('main')).append(footer)
+    overlay.close()
+    journal.place(side ? rail : null)
+    opener.placed()
   }
   wide.addEventListener('change',place)
+  journal.refresh()
   place()
-  function refreshNotes() {
-    journal.hidden=!notes.length
-    journal.replaceChildren()
-    const h=make('div',null,'rail-heading')
-    h.append(make('strong','我的笔记'),make('span',notes.length+' 条'))
-    journal.append(h)
-    if(!notes.length) return
-    for(const entry of notes) {
-      const button=make('button',entry.comment || entry.quote,'rail-note')
-      button.onclick=()=>jump(entry.id)
-      button.disabled=!document.getElementById(entry.id)
-      journal.append(button)
-    }
-  }
-  refreshNotes()
   function update(headings,segments,available,times,navigate,shortTitle) {
     group.hidden=!available
     for(const button of group.children) button.setAttribute('aria-pressed',String(button.dataset.mode===document.documentElement.dataset.language))
@@ -75,5 +64,12 @@ function episodeRail(row, meta, topics) {
     chapters.querySelector('[aria-current]')?.removeAttribute('aria-current')
     chapters.children[Math.max(0,index)]?.setAttribute('aria-current','true')
   }
-  return {place,update,active,refreshNotes}
+  return {
+    place,update,active,refreshNotes:journal.refresh,showNote:opener.open,
+    related() { related.hidden=!relatedArticles(); place() },
+    toggle() {
+      if(wide.matches) bridge({type:'column'})
+      else overlay.toggle()
+    }
+  }
 }

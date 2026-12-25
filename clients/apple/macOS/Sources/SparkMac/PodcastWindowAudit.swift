@@ -196,7 +196,7 @@ struct PodcastWindowAudit: View {
                         if scene == "quote" {
                             try await showA16zQuote(web, hasTrack: article.track(library) != nil)
                         } else if scene == "info" {
-                            try await showA16zInfo(web, window: window)
+                            try await showA16zInfo(web)
                         } else {
                             try await show(web, edition: scene, quote: nil, chapter: nil)
                         }
@@ -231,26 +231,13 @@ struct PodcastWindowAudit: View {
         }
     }
 
-    private func showA16zInfo(_ web: WKWebView, window: NSWindow) async throws {
+    private func showA16zInfo(_ web: WKWebView) async throws {
         guard try await web.evaluateJavaScript("""
             !!document.querySelector('#subtitle-viewer[open] .cue.current time[datetime="PT109S"]') &&
             !!document.querySelector('details#episode-info:not([open])')
             """) as? Bool == true else { throw Failure("节目资料验收前应打开原话且收起资料") }
-        var visited = Set<ObjectIdentifier>()
-        func pressInfo(_ node: AnyObject) -> Bool {
-            guard visited.insert(ObjectIdentifier(node)).inserted, !(node is WKWebView) else { return false }
-            if node.accessibilityIdentifier?() == "reader.episode.info" {
-                return node.accessibilityPerformPress?() == true
-            }
-            for child in node.accessibilityChildren?() ?? [] {
-                if pressInfo(child as AnyObject) { return true }
-            }
-            if let view = node as? NSView {
-                for subview in view.subviews where pressInfo(subview) { return true }
-            }
-            return false
-        }
-        guard let view = window.contentView, pressInfo(view) else { throw Failure("无法点击节目资料按钮") }
+        // The button is an item of the 更多 menu, which can't be opened from here.
+        workspace?.episodeInfoRequest = UUID()
         try await waitFor("原话自动关闭且节目资料展开") {
             try await web.evaluateJavaScript("""
                 !document.querySelector('#subtitle-viewer[open]') &&

@@ -194,6 +194,7 @@ final class Workspace {
     var recentlyRead: [String] = []
     var episodeLanguageID: String?
     var episodeInfoRequest: UUID?
+    var columnRequest: UUID?
     var bilingualArticleID: String?
     private var languageDefaults: UserDefaults?
     var readingLanguage = "zh" {
@@ -491,6 +492,15 @@ final class Workspace {
             route = previous
             location = previous.paragraph
         }
+    }
+
+    /// The right column of the reading page, with the contents and the notes.
+    func showColumn(_ open: Bool, _ prefs: ReaderPreferences) {
+        if open {
+            focus = false
+            route.inspector = nil
+        }
+        prefs.layout.column = open
     }
 
     func toggleInspector(_ inspector: Inspector) {

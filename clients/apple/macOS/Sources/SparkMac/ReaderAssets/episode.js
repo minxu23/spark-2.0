@@ -160,7 +160,8 @@ function makeEpisode(model, oldNav) {
     chapterLabel.hidden=!sectionDirectory && headings.length<2
     const visible=new Set(sections.get(current))
     noteDirectory=sectionDirectory || current!=='transcript' && speech.length<2 && timedChapters.length>=2
-    draftDirectory=current==='note' && speech.length>=2
+    // The original has no chapters of its own as a rule. It then keeps the directory of the manuscript.
+    draftDirectory=(current==='note' || current==='transcript' && segments) && speech.length>=2
     const directory=noteDirectory && !sectionDirectory ? timedChapters : draftDirectory ? speech : headings
     const times=draftDirectory || current==='speech' && !segments && !sectionDirectory ? model.chapterTimes : null
     rail.update(directory,!noteDirectory && !draftDirectory && segments,parts.some(p=>p.pairs.some(([node])=>visible.has(node))),
@@ -200,12 +201,14 @@ function makeEpisode(model, oldNav) {
     refreshChapters()
     progress()
   }
+  const chapterAt=()=>headings[lastHeading]?.textContent.trim()
   function layoutKey() {
     return [innerWidth,innerHeight,document.documentElement.scrollHeight,
             document.documentElement.dataset.language,document.documentElement.style.cssText].join('|')
   }
   function select(key, resume=true) {
     if (!sections.has(key) || current===key) return
+    const from={text:current && chapterAt(),index:lastHeading,count:headings.length,key:current}
     if (current && ready) saved.set(current,{anchor:spot(),y:scrollY,layout:layoutKey()})
     if(legacy) {
       if(current && current!=='transcript') previousDraft=current
@@ -223,10 +226,17 @@ function makeEpisode(model, oldNav) {
     const available=parts.some(p=>p.pairs.some(([a])=>nodes.has(a)))
     bridge({type:'bilingual',available,inline:true})
     if (resume) {
+      // Stay in the section that is being read. The English manuscript has the same chapters under other names.
+      const chapters=sections.get(key).filter(visibleChapter)
+      const translated=[from.key,key].every(k=>k?.startsWith('speech')) && chapters.length===from.count
+      const section=ready && scrollY>40 && from.index>=0 &&
+        (chapters.find(el=>el.textContent.trim()===from.text) || translated && chapters[from.index])
       scrollTo(0,0)
       const previous=saved.get(key)
       if(previous?.layout===layoutKey()) scrollTo(0,previous.y)
       else if(previous) restore(previous.anchor)
+      progress()
+      if(section && headings[lastHeading]!==section) section.scrollIntoView({block:'start'})
       progress()
       if(ready) bridge(spot())
     }

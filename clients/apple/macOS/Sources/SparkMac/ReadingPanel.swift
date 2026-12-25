@@ -8,7 +8,6 @@ struct ReadingPanel: View {
     @State private var imported: String?
     @State private var message = ""
     let textWidth: CGFloat
-    let relatedHint: String
     let brief: Bool
     let podcast: Bool
     let done: () -> Void
@@ -63,13 +62,13 @@ struct ReadingPanel: View {
                         segments("行距", $settings.layout.line, [("紧凑", 1.55), ("标准", 1.88), ("宽松", 2.15)])
                         range("自定义行距", $settings.layout.line, ReaderPreferences.Layout.lineRange, step: 0.01)
                         segments("段间距", $settings.layout.gap, [("小", 0.55), ("标准", 1), ("大", 1.55)])
-                        segments("正文宽度", width, [("窄", 540), ("标准", podcast ? ReaderPreferences.Layout.podcastWidth : ReaderPreferences.Layout().width), ("宽", 820)])
-                        range("自定义宽度", width, ReaderPreferences.Layout.widthRange, step: 2)
+                        segments("正文宽度", width, [("窄", 640), ("标准", ReaderPreferences.Layout().width), ("宽", 1000)])
+                        range("自定义宽度", width, ReaderPreferences.Layout.widthChoices, step: 2)
                         Rectangle().fill(Theme.rule).frame(height: 1).padding(.vertical, 3)
                         papers
                         segments("阅读布局", $settings.layout.split, [("单栏", false), ("分栏", true)])
-                        segments("相关阅读", $settings.layout.related, [("关闭", false), ("显示", true)])
-                        Text("正文宽 \(Int(textWidth)) 点" + (textWidth + 1 < width.wrappedValue ? " · 已适应窗口" : "") + (relatedHint.isEmpty || brief ? "" : " · " + relatedHint))
+                        segments("相关推荐", $settings.layout.related, [("关闭", false), ("显示", true)])
+                        Text("正文宽 \(Int(textWidth)) 点" + (textWidth + 1 < width.wrappedValue ? " · 已适应窗口" : ""))
                             .padding(.top, 2).font(.system(size: 12)).foregroundStyle(Theme.muted)
                     }
                 }

@@ -27,8 +27,7 @@ struct LibraryReader: View {
     @State private var related: [PeriodicReview.Related] = []
 
     private var showsRelated: Bool {
-        article.kind != "简报" && !failed && prefs.layout.related && !prefs.layout.split
-            && !workspace.focus && workspace.route.inspector == nil
+        article.kind != "简报" && !failed && prefs.layout.related
     }
 
     private var recommendationCandidates: [Article] {
@@ -47,29 +46,10 @@ struct LibraryReader: View {
         let paper = Color(nsColor: ReaderSurface.color(style.sheet, night: night, palette: prefs.palette))
         let candidates = recommendationCandidates
         let readable = Set(candidates.map(\.id))
-        let items = related.filter { readable.contains($0.id) }
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            let rail: CGFloat = article.kind == "播客" ? 0 : ReaderRecommendations.railWidth(width, textWidth: style.width, count: items.count)
-            let column = ReaderSurface.columnWidth(width, rail: rail)
-            HStack(alignment: .top, spacing: 0) {
-                content(style: style, night: night, footer: rail > 0 ? [] : items)
-                    .frame(width: column, height: geometry.size.height)
-                    .scrollContentBackground(.hidden)
-                    .onGeometryChange(for: CGFloat.self) {
-                        let available = $0.size.width
-                        return min(style.width, max(1, available - 2 * ReaderSurface.horizontalInset(available)))
-                    } action: {
-                        if article.kind != "播客" || failed { textWidth = $0 }
-                    }
-                if rail > 0 {
-                    ReaderRecommendations(workspace: workspace, items: items)
-                        .rail(width: rail, height: geometry.size.height, topInset: ReaderSurface.topInset(column))
-                        .background(paper)
-                }
-            }
-            .frame(maxWidth: .infinity)
-        }
+        let items = Array(related.filter { readable.contains($0.id) }.prefix(3))
+        content(style: style, night: night, footer: items)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .scrollContentBackground(.hidden)
         .background(paper)
         .foregroundStyle(Theme.ink)
         .environment(\.colorScheme, night ? .dark : .light)
@@ -110,7 +90,9 @@ struct LibraryReader: View {
                             .buttonStyle(.link)
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }
-                }.frame(maxWidth: style.width, alignment: .leading).padding(36)
+                }.frame(maxWidth: style.width, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { textWidth = $0 }
+                    .padding(36)
                     .frame(maxWidth: .infinity)
             }
         } else {
@@ -118,11 +100,13 @@ struct LibraryReader: View {
                         green: prefs.green, palette: prefs.palette, night: night, jump: workspace.readerJump, language: workspace.readingLanguage,
                         pdf: $pdf, external: $external, failed: $failed, media: $media,
                         episodeInfoRequest: article.kind == "播客" ? workspace.episodeInfoRequest : nil,
+                        columnRequest: workspace.columnRequest,
                         measureTextWidth: { textWidth = $0 },
                         trialFonts: prefs.trialFonts, footer: footer.map {
-                            .init(id: $0.id, label: $0.item.kind + "　·　" + $0.item.source,
-                                  title: $0.item.title, reason: $0.reason, saved: workspace.later.contains($0.id))
-                        }, closeRelated: { prefs.layout.related = false })
+                            .init(id: $0.id, label: $0.item.kind + "，" + $0.item.source,
+                                  title: $0.item.title, summary: $0.item.summary, reason: $0.reason, saved: workspace.later.contains($0.id))
+                        }, hidesColumn: workspace.focus || prefs.layout.column == false || workspace.route.inspector != nil,
+                        setColumn: { workspace.showColumn($0, prefs) })
         }
     }
 }
@@ -230,6 +214,7 @@ struct RichArticle: NSViewRepresentable {
         let id: String
         let label: String
         let title: String
+        let summary: String
         let reason: String
         let saved: Bool
     }
@@ -248,15 +233,17 @@ struct RichArticle: NSViewRepresentable {
     @Binding var failed: Bool
     var media: Binding<LibraryMedia?> = .constant(nil)
     var episodeInfoRequest: UUID?
+    var columnRequest: UUID?
     var measureTextWidth: (CGFloat) -> Void = { _ in }
     var trialFonts: [String: ReaderPreferences.TrialFont] = [:]
     var footer: [RelatedLink] = []
-    var closeRelated: () -> Void = {}
+    var hidesColumn = false
+    var setColumn: (_ open: Bool) -> Void = { _ in }
     var loadPicture = MissingPicture.load
 
     var appearance: [String:String] {
         Self.appearance(kind: article.kind, style: style, green: green, palette: palette, night: night,
-                        focus: workspace.focus, trialFonts: trialFonts)
+                        focus: workspace.focus || hidesColumn, trialFonts: trialFonts)
     }
 
     /// Also used for the articles in the vault, so that both read the same.
@@ -302,10 +289,11 @@ struct RichArticle: NSViewRepresentable {
         <style>\(read("math.css"))\n\(read("reader.css"))\n\(layoutCSS)
         \(read("episode-rail.css"))
         \(read("episode-player.css"))
-        \(read("episode-type.css"))</style></head>
+        \(read("episode-type.css"))
+        \(read("reader-rail.css"))</style></head>
         <body><main><header></header></main>
         <script>\(read("markdown.js"))</script><script>\(read("math.js"))</script>
-        <script>\(read("episode-rail.js"))</script><script>\(read("episode-type.js"))</script>
+        <script>\(read("reader-rail.js"))</script><script>\(read("episode-rail.js"))</script><script>\(read("episode-type.js"))</script>
         <script>\(read("episode-player.js"))</script>
         <script>\(read("episode.js"))</script><script>\(read("reader.js"))</script><script>\(read("annotations.js"))</script>
         <script>\(layoutScript)</script></body></html>
@@ -314,7 +302,7 @@ struct RichArticle: NSViewRepresentable {
 
     private static let layoutCSS = """
     @media(min-width:541px){main{padding-top:44px}}
-    @media(min-width:720px){main{width:min(calc(100% - 88px),var(--width))}}
+    @media(min-width:720px){main{width:min(calc(100% - 128px),var(--width))}}
     @media(max-width:540px){main{width:min(calc(100% - 38px),var(--width))}}
     [data-reader-kind="播客"] :is(main,.episode-row){max-width:var(--width)}
     [data-reader-kind="播客"] main > .episode-type-heading > h1,
@@ -332,15 +320,6 @@ struct RichArticle: NSViewRepresentable {
       text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.22em
     }
     #reader-brief-end{border-top:1px solid var(--rule);margin-top:40px;padding-top:18px;text-align:end;font:600 14px/1.65 system-ui}
-    #reader-related{border-top:1px solid var(--rule);margin-top:40px;padding-top:18px;font:13px/1.65 system-ui}
-    #reader-related header{display:flex;justify-content:space-between;align-items:center;margin:0;padding:0;border:0}
-    #reader-related h2{font:bold 16px system-ui;color:var(--ink);margin:0}
-    #reader-related section{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:14px 0}
-    #reader-related section + section{border-top:1px solid var(--rule)}
-    #reader-related .source{grid-column:1;letter-spacing:0}
-    #reader-related .related-title{grid-column:1;text-align:start;font-weight:700;font-size:15px;color:var(--ink)}
-    #reader-related .related-save{grid-column:2;grid-row:1 / span 2;align-self:start}
-    #reader-related p{grid-column:1 / -1;margin:0;text-align:start;color:var(--muted)}
     """
 
     // 只在正文之外渲染推荐。分稿、双语配对和已有标注节点继续由原阅读脚本管理。
@@ -364,7 +343,7 @@ struct RichArticle: NSViewRepresentable {
         const anchor = reflows && ready && parts.length && scrollY > 0 && !mode && !target ? spot() : null
         installTrialFaces(fonts)
         appearance(style)
-        episode?.rail.place()
+        column?.place()
         if (anchor?.block >= 0 || anchor?.part > 0) {
           restore(anchor)
           const y = scrollY
@@ -380,7 +359,7 @@ struct RichArticle: NSViewRepresentable {
         if (document.getElementById(target)) {
           jump(target)
         } else {
-          const status = make('div','未能定位原文，仍可在「我的笔记」查看摘录。','message')
+          const status = make('div','未能定位原文，仍可在「笔记」查看摘录。','message')
           status.id = 'reader-jump-status'
           status.setAttribute('role', 'status')
           document.body.prepend(status)
@@ -392,36 +371,35 @@ struct RichArticle: NSViewRepresentable {
       let footer = document.getElementById('reader-related')
       const focused = footer?.contains(document.activeElement) ? document.activeElement.dataset.control : null
       footer?.remove()
-      if (!items.length) return
+      if (!items.length) { column?.related(); return }
       footer = make('section')
       footer.id = 'reader-related'
-      footer.setAttribute('aria-label', '相关阅读')
-      const header = make('header'), close = make('button', '×')
-      close.setAttribute('aria-label', '收起相关阅读')
-      close.onclick = () => bridge({type:'closeRelated'})
-      header.append(make('h2','相关阅读'), close)
-      footer.append(header)
+      footer.setAttribute('aria-label', '相关推荐')
+      footer.append(make('h2','相关推荐'))
       for (const item of items) {
         const row = make('section')
         const title = make('button', item.title, 'related-title')
         title.dataset.control = 'open:' + item.id
+        title.title = item.reason
         title.onclick = () => bridge({type:'openRelated', id:item.id})
         const save = make('button', item.saved ? '已保存' : '稍后再读', 'related-save')
         save.dataset.control = 'save:' + item.id
         save.setAttribute('aria-label','稍后再读，' + item.title)
         save.setAttribute('aria-pressed', item.saved)
         save.onclick = () => bridge({type:'saveRelated', id:item.id})
-        row.append(make('div', item.label, 'source'), title, save, make('p', item.reason))
+        row.append(title, save)
+        if (item.summary) row.append(make('p', item.summary))
+        row.append(make('div', item.label, 'related-source'))
         footer.append(row)
       }
       document.querySelector('main').append(footer)
-      episode?.rail.place()
+      column?.related()
       if (focused) [...footer.querySelectorAll('button')].find(b => b.dataset.control === focused)?.focus({preventScroll:true})
     }
     function showReaderDocument(model) {
       document.documentElement.dataset.readerKind = model.kind
       const loaded = showArticle(model)
-      if (model.kind === '播客') {
+      if (model.column) {
         const main = document.querySelector('main')
         let lastWidth = 0
         const observer = new ResizeObserver(([entry]) => {
@@ -483,9 +461,11 @@ struct RichArticle: NSViewRepresentable {
         private var appliedLanguage = ""
         private var appliedFooter: [RelatedLink] = []
         private var handledEpisodeInfoRequest: UUID?
+        private var handledColumnRequest: UUID?
         init(_ parent: RichArticle) {
             self.parent = parent
             handledEpisodeInfoRequest = parent.episodeInfoRequest
+            handledColumnRequest = parent.columnRequest
         }
 
         func applyUpdates(to view: WKWebView) {
@@ -515,6 +495,10 @@ struct RichArticle: NSViewRepresentable {
             if let request = parent.episodeInfoRequest, request != handledEpisodeInfoRequest {
                 handledEpisodeInfoRequest = request
                 view.evaluateJavaScript("window.showEpisodeInfo?.()", completionHandler: nil)
+            }
+            if let request = parent.columnRequest, request != handledColumnRequest {
+                handledColumnRequest = request
+                view.evaluateJavaScript("column?.toggle()", completionHandler: nil)
             }
         }
 
@@ -557,7 +541,7 @@ struct RichArticle: NSViewRepresentable {
                 fonts.trials = parent.trialFonts
                 appliedAppearance = parent.appearance
                 appliedLanguage = parent.language
-                var model: [String:Any] = ["title":article.title, "kind":article.kind, "docs":docs, "style":appliedAppearance, "remark":article.remark,
+                var model: [String:Any] = ["title":article.title, "kind":article.kind, "docs":docs, "column":true, "style":appliedAppearance, "remark":article.remark,
                     "trialFaces":fonts.trials.values.map(\.resource),
                     "personal":try JSONSerialization.jsonObject(with: JSONEncoder().encode(personal)),
                     "source":article.kind == "播客" ? article.source : article.source + "　/　" + article.kind,
@@ -606,7 +590,7 @@ struct RichArticle: NSViewRepresentable {
             }
             switch type {
             case "readerTextWidth":
-                if article.kind == "播客", let width = event["width"] as? Double, width.isFinite, width > 0 {
+                if let width = event["width"] as? Double, width.isFinite, width > 0 {
                     parent.measureTextWidth(CGFloat(width))
                 }
             case "finishBrief":
@@ -614,8 +598,8 @@ struct RichArticle: NSViewRepresentable {
                     replyHandler(nil, "简报已关闭")
                     return
                 }
-            case "closeRelated":
-                if !parent.footer.isEmpty { parent.closeRelated() }
+            case "column":
+                parent.setColumn(event["open"] as? Bool == true || parent.hidesColumn)
             case "openRelated", "saveRelated":
                 guard let id = event["id"] as? String, parent.footer.contains(where: { $0.id == id }),
                       let item = ws.articles.first(where: { $0.id == id }),
@@ -672,11 +656,6 @@ struct RichArticle: NSViewRepresentable {
             case "notes":
                 if let value = event["notes"], let data = try? JSONSerialization.data(withJSONObject:value),
                    let notes = try? JSONDecoder().decode([ReaderNote].self,from:data) { ws.readerNotes = notes }
-            case "note":
-                if let target = event["id"] as? String, ws.readerNotes.contains(where: { $0.id == target }) {
-                    ws.route.inspector = .notes
-                    ws.readerJump = ReaderJump(target: target)
-                }
             case "position":
                 if let n = event["part"] as? Int, article.documents.indices.contains(n),
                    let block = event["block"] as? Int, let percent = event["percent"] as? Int,

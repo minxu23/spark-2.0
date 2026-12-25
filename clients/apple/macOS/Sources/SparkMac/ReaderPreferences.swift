@@ -6,9 +6,10 @@ final class ReaderPreferences {
     struct Layout: Equatable, Codable {
         static let sizeRange = 14.0...32.0
         static let lineRange = 1.35...2.5
-        static let widthRange = 480.0...920.0
+        /// Older versions offered 480 to 920. Values below the new range stay as chosen.
+        static let widthRange = 480.0...1000.0
+        static let widthChoices = 640.0...1000.0
         static let podcastSize = 18.0
-        static let podcastWidth = 754.0
         var heading = "STSongti-SC-Regular"
         var explicitHeading: Bool?
         static let podcastBody = "LXGWWenKai-Regular"
@@ -21,11 +22,15 @@ final class ReaderPreferences {
         var justified = false
         var line = 1.88
         var gap = 1.0
-        var width = 666.0
+        var width = 840.0
         var explicitWidth: Bool?
         var sheet = "跟随"
         var split = false
         var related = true
+        /// Missing in layouts saved before the column existed.
+        var column: Bool?
+        /// Missing in layouts saved when 666 was the standard width.
+        var revision: Int? = 2
 
         @MainActor var background: Color {
             switch sheet {
@@ -104,13 +109,17 @@ final class ReaderPreferences {
         var value = Layout()
         if let data = defaults?.data(forKey: Self.key), let saved = try? JSONDecoder().decode(Layout.self, from: data) {
             value = saved
+            if saved.revision == nil {
+                if saved.width == 666 { value.width = Layout().width }
+                value.revision = Layout().revision
+            }
         } else if let old = defaults?.object(forKey: "demo.readingFontSize") as? Double {
             value.size = old
             value.explicitSize = true
         }
         value.size = Self.clamped(value.size, to: Layout.sizeRange, fallback: 19)
         value.line = Self.clamped(value.line, to: Layout.lineRange, fallback: 1.88)
-        value.width = Self.clamped(value.width, to: Layout.widthRange, fallback: 666)
+        value.width = Self.clamped(value.width, to: Layout.widthRange, fallback: Layout().width)
         _ = Self.registerBundledFonts
         let candidates = [
             ("STSongti-SC-Regular", "宋体"), ("LXGWWenKai-Regular", "霞鹜文楷"),
@@ -226,9 +235,8 @@ final class ReaderPreferences {
         guard podcast else { return layout }
         let defaults = Layout()
         var style = layout
-        // 旧版没有记录是否明确选过 19 或 666，按原默认值迁移。
+        // 旧版没有记录是否明确选过 19，按原默认值迁移。
         if style.explicitSize != true && style.size == defaults.size { style.size = Layout.podcastSize }
-        if style.explicitWidth != true && style.width == defaults.width { style.width = Layout.podcastWidth }
         // A missing flag belongs to an older saved layout. Preserve its font.
         if style.explicitBody == false && style.body == defaults.body {
             style.body = faces.contains { $0.id == Layout.podcastBody } ? Layout.podcastBody : "system"
