@@ -169,11 +169,11 @@ private fun TurnView(turn: Discussion.Turn, open: (String) -> Unit) = Column(Mod
 @Composable
 private fun AnswerBlock(kind: Kind) {
     when (kind) {
-        is Kind.Heading -> Words(kind.text, Modifier.padding(top = 6.dp), Spark.body.copy(fontWeight = FontWeight.SemiBold))
-        is Kind.Paragraph -> Words(kind.text)
+        is Kind.Heading -> Styled(kind.text, Modifier.padding(top = 6.dp), Spark.body.copy(fontWeight = FontWeight.SemiBold))
+        is Kind.Paragraph -> Styled(kind.text)
         is Kind.Item -> Row(Modifier.padding(start = 18.dp * kind.depth), Arrangement.spacedBy(8.dp)) {
             Text(kind.marker, color = Spark.colors.muted)
-            Words(kind.text)
+            Styled(kind.text)
         }
         is Kind.Quote -> Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(12.dp)) {
             Box(Modifier.width(2.dp).fillMaxHeight().background(Spark.colors.rule))
@@ -182,11 +182,11 @@ private fun AnswerBlock(kind: Kind) {
         is Kind.Code -> Code(kind.text)
         is Kind.Formula -> Code(kind.text)
         is Kind.Table -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            kind.rows.forEach { row -> Words(row.withIndex().joinToString("；") { (place, cell) -> kind.header.getOrNull(place)?.ifEmpty { null }?.let { "$it：" }.orEmpty() + cell }) }
+            kind.rows.forEach { row -> Styled(row.withIndex().joinToString("；") { (place, cell) -> kind.header.getOrNull(place)?.ifEmpty { null }?.let { "$it：" }.orEmpty() + cell }) }
         }
-        is Kind.Image -> Words(kind.alt)
+        is Kind.Image -> Styled(kind.alt)
         Kind.Rule -> HorizontalDivider(color = Spark.colors.rule)
-        is Kind.Footnote -> Words(kind.label + " " + kind.text, style = Spark.meta)
+        is Kind.Footnote -> Styled(kind.label + " " + kind.text, style = Spark.meta)
     }
 }
 
@@ -196,7 +196,7 @@ private fun Code(text: String) = Box(Modifier.clip(RoundedCornerShape(8.dp)).bac
 }
 
 @Composable
-private fun Words(source: String, modifier: Modifier = Modifier, style: TextStyle = Spark.body) = Text(remember(source) { styled(ArticleText.inline(source)) }, modifier, style = style)
+private fun Styled(source: String, modifier: Modifier = Modifier, style: TextStyle = Spark.body) = Text(remember(source) { styled(ArticleText.inline(source)) }, modifier, style = style)
 
 private fun styled(text: ArticleText): AnnotatedString = buildAnnotatedString {
     append(text.text)

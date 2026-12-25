@@ -54,7 +54,7 @@ class Discussion internal constructor(/** Null for the whole library. */ val art
     }
 
     @Serializable
-    private class Saved(val turns: List<Turn>, val kept: Int, /** The report that all kept ones are in. */ val report: String?)
+    private class Saved(val turns: List<Turn>, val kept: Int, /** The report that all kept ones are in. */ val report: String? = null)
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()

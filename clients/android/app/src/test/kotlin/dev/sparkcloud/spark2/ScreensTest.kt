@@ -15,6 +15,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -26,19 +27,18 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.compose.ui.test.onAllNodesWithContentDescription
-import dev.sparkcloud.spark2.core.ReadingStyle
-import dev.sparkcloud.spark2.core.ReadingSection
-import dev.sparkcloud.spark2.core.Palette
 import dev.sparkcloud.spark2.core.Bilingual
 import dev.sparkcloud.spark2.core.Clip
 import dev.sparkcloud.spark2.core.DeviceStore
 import dev.sparkcloud.spark2.core.ModelChoice
 import dev.sparkcloud.spark2.core.ModelKeys
 import dev.sparkcloud.spark2.core.NamedFile
-import dev.sparkcloud.spark2.core.ShelfItem
+import dev.sparkcloud.spark2.core.Palette
+import dev.sparkcloud.spark2.core.ReadingSection
+import dev.sparkcloud.spark2.core.ReadingStyle
 import dev.sparkcloud.spark2.core.ResourceKind
 import dev.sparkcloud.spark2.core.SavedDevice
+import dev.sparkcloud.spark2.core.ShelfItem
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -100,10 +100,10 @@ class ScreensTest {
         waitFor("本机资料库")
     }
 
-    private fun collect(title: String, text: String, files: List<NamedFile> = emptyList()): String {
+    private fun collect(title: String, text: String, files: List<NamedFile> = emptyList(), link: String? = null): String {
         var id = ""
         var done = false
-        screen.runOnUiThread { app.session.work { id = app.session.openLibrary()!!.collect(Clip(title, text = text, files = files)); done = true } }
+        screen.runOnUiThread { app.session.work { id = app.session.openLibrary()!!.collect(Clip(title, link, text = text, files = files)); done = true } }
         wait { done }
         return id
     }
@@ -656,7 +656,7 @@ let x = 1
         start()
         // As if a model had answered on an earlier day.
         val folder = File(app.filesDir, "Library/Questions/all.library").apply { mkdirs() }
-        val id = collect("怎样过早晨", "早晨要留白，不要排满。".repeat(60))
+        val id = collect("怎样过早晨", "早晨要留白，不要排满。".repeat(60), link = "https://example.org/morning")
         collect("A quiet morning", "# A quiet morning\n\n" + "People plan a quiet morning and leave most things out of it, which surprised the author a lot.\n\n".repeat(6))
         File(folder, "turns").writeText("""{"turns":[{"question":"早晨怎么过比较好？","answer":"几篇都说要**留白** [1]：\n\n- 不要排满\n- 先喝茶，再看消息","cited":[{"number":1,"title":"怎样过早晨","id":"$id","kind":"剪藏","day":"2026-12-24","source":"剪藏"}],"model":"trial-model","writer":"试用"}],"kept":0}""")
         screen.onNodeWithText("复盘").performClick()
@@ -671,7 +671,7 @@ let x = 1
         waitFor("模型服务")
         screen.runOnUiThread { app.session.episodes!!.assistant.save(ModelChoice(ModelChoice.Provider.OPEN_ROUTER, "maker/trial-model"), "synthetic") }
         screen.onNodeWithText("关闭").performClick()
-        waitFor("会把这 2 篇的标题")
+        waitFor("会把这 1 篇的标题")
         shot("61-write")
         screen.onNodeWithText("取消").performClick()
         screen.onNodeWithText("讨论").performClick()
@@ -700,7 +700,7 @@ let x = 1
         waitFor("翻译成中文")
         shot("65-foreign")
         screen.onNodeWithText("翻译成中文").performClick()
-        waitFor("还没有译文的 6 段")
+        waitFor("还没有译文的 7 段")
         shot("66-translate")
         screen.onNodeWithText("取消").performClick()
         screen.onNodeWithContentDescription("更多操作").performClick()
