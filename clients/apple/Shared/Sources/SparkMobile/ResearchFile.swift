@@ -141,12 +141,14 @@ public struct ResearchContents: Sendable {
     /// It is not there for this person any more.
     public private(set) var isGone = false
 
-    private weak var research: Research?
+    @ObservationIgnored private weak var research: Research?
     @ObservationIgnored private var round = 0
     @ObservationIgnored private var view: String?
     /// The number of the last change that came.
     @ObservationIgnored private var seen = 0
     @ObservationIgnored private var texts = [(id: String, text: ResearchText)]()
+    /// On their way. Several proofs may quote one text.
+    @ObservationIgnored private var fetches = [String: Task<(text: ResearchText?, problem: String?), Never>]()
     // One after the other, so whoever waited has the latest, and no change overtakes another.
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var writing: Task<String?, Never>?
@@ -212,7 +214,7 @@ public struct ResearchContents: Sendable {
 
     func close(isGone: Bool = false) {
         round += 1
-        (seen, view, texts, lost) = (0, nil, [], [:])
+        (seen, view, texts, fetches, lost) = (0, nil, [], [:], [:])
         (contents, loading, self.isGone) = (nil, false, isGone)
         problem = isGone ? "这个项目不可用，它可能已归档，或你已不再参与。" : nil
     }
@@ -220,6 +222,14 @@ public struct ResearchContents: Sendable {
     /// The text of a material as it was put into the project.
     public func text(_ material: String) async -> (text: ResearchText?, problem: String?) {
         if let known = texts.first(where: { $0.id == material }) { return (known.text, nil) }
+        if let fetch = fetches[material] { return await fetch.value }
+        let fetch = Task { await fetch(material) }
+        fetches[material] = fetch
+        defer { if fetches[material] == fetch { fetches[material] = nil } }
+        return await fetch.value
+    }
+
+    private func fetch(_ material: String) async -> (text: ResearchText?, problem: String?) {
         guard let connection = research?.live else { return (nil, Research.gone) }
         let mine = round
         do {

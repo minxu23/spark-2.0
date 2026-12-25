@@ -470,6 +470,7 @@ private struct MaterialView: View {
                     scroll.scrollTo(first, anchor: .center)
                 }
             }
+            .onChange(of: file.contents?.material(material)?.readable) { if $1 != true { passages = nil } }
             .background(Color.tone(.paper))
             .smallTitle("原文")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }

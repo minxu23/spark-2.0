@@ -190,7 +190,7 @@ struct ReviewForm: View {
         let may = file.mayReview(thesis)
         ResearchForm(title: "复核", action: may ? "保存" : nil, isTyped: !reason.isBlank, canSave: !reason.isBlank) {
             let answer = await file.review(thesis, status: status, next: Later.day(later, after: file.contents?.today ?? ""), reason: reason)
-            if answer != nil, let new = file.contents?.record("thesis", thesis.id) { thesis = new }
+            if answer == Research.conflict, let new = file.contents?.record("thesis", thesis.id) { thesis = new }
             return answer
         } fields: {
             if let contents = file.contents {
@@ -218,7 +218,7 @@ struct CloseTaskForm: View {
         let may = file.mayClose(task)
         ResearchForm(title: "待办", action: may ? "完成" : nil, isTyped: !result.isBlank, canSave: !result.isBlank) {
             let answer = await file.closeTask(task, result: result)
-            if answer != nil, let new = file.contents?.record("task", task.id) { task = new }
+            if answer == Research.conflict, let new = file.contents?.record("task", task.id) { task = new }
             return answer
         } fields: {
             if let contents = file.contents {

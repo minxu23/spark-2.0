@@ -108,6 +108,8 @@ import SparkCore
 
     // MARK: Words
 
+    /// What a change says when somebody else was faster. The latest version is there then.
+    public static let conflict = "这项内容刚在别处改过。已读取最新内容，请核对后再保存。"
     static let gone = "与服务的连接已结束。"
 
     static func isLine(_ text: String, _ limit: Int) -> Bool {
@@ -128,7 +130,7 @@ import SparkCore
     static func message(_ error: Error) -> String {
         guard case .refused(let status, let reason) = error as? ReadingProblem else { return MobileSession.message(error) }
         return switch reason {
-        case "revision_conflict": "这项内容刚在别处改过。已读取最新内容，请核对后再保存。"
+        case "revision_conflict": conflict
         case "not_responsible": "只有项目负责人或这一项的责任人可以修改。"
         case "read_only": "你在这个项目里只能查看。"
         case "project_readonly": "项目目前没有负责人，只能查看。"
