@@ -339,6 +339,23 @@ import WebKit
         #expect(await clipper.read(name, from: try await show(page, address)) != nil)
     }
 
+    /// A page holds each formula as signs and as its source. The text keeps the source alone.
+    @Test func theFormulasOfAPageAreKeptOnce() async throws {
+        func math(_ source: String, _ signs: String, _ more: String = "") -> String {
+            #"<math alttext="\#(source)"\#(more)><semantics><mi>\#(signs)</mi><annotation encoding="application/x-tex">\#(source)</annotation></semantics></math>"#
+        }
+        let filler = "<p>" + String(repeating: "这一段说明公式里每个符号的意思，读完就能看懂后面的结论。", count: 6) + "</p>"
+        let html = "<title>带公式的一篇</title><article><h1>带公式的一篇</h1>" + filler
+            + "<p>质量是 \(math("m", "m"))，能量写成 \(math("E=mc^{2}", "E=mc2"))，价格是 3\(math("x_{1}", "x1")) 元。</p>"
+            + math(#"\sum_{i=1}^{n}i=\frac{n(n+1)}{2}"#, "∑", #" display="block""#) + filler
+            + #"<table class="ltx_equation"><tr><td>\#(math("a^{2}+b^{2}=c^{2}", "a2"))</td><td class="ltx_tag_equation">(3)</td></tr></table>"# + filler + "</article>"
+        let text = try await WebCapture().capture(URL(string: "https://example.org/a")!, requiresBody: true, fixture: html).markdown
+        if let path = ProcessInfo.processInfo.environment["SPARK_FORMULAS"] { try text.write(toFile: path, atomically: true, encoding: .utf8) }
+        #expect(text.contains(#"质量是 m，能量写成 $E=mc^{2}$，价格是 3\(x_{1}\) 元。"#))
+        #expect(text.contains("\n\n" + #"$$\sum_{i=1}^{n}i=\frac{n(n+1)}{2}$$"# + "\n\n") && text.contains(#"$$a^{2}+b^{2}=c^{2}\tag{3}$$"#))
+        #expect(!text.contains("∑") && !text.contains("E=mc2"))
+    }
+
     @Test func anotherArticleIsNotTakenForThisOne() {
         func isAnother(_ one: String, _ other: String) -> Bool { SitePages.isAnother(URL(string: one)!, than: URL(string: other)!) }
         let long = "https://mp.weixin.qq.com/s?__biz=A&mid=1&idx=1", note = "https://www.xiaohongshu.com/explore/", id = "0123456789abcdef01234567"
