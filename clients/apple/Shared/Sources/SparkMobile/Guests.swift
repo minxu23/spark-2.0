@@ -328,6 +328,7 @@ extension LocalLibrary {
                 let row = one.row
                 all[name] = Entry(id: name, title: row.title, rev: row.rev, created: row.updated, updated: row.updated, category: row.category ?? "", source: row.source ?? "",
                                   summary: row.summary ?? "", link: row.link, published: row.published, author: row.author)
+                (all[name]!.track, all[name]!.number) = (row.track.flatMap { $0.isEmpty ? nil : $0 }, row.number)
                 for each in [row] + one.others { names[each.key.name] = name }
                 if ([row] + one.others).contains(where: { $0.away == .shared }) { shared.insert(name) }
             }

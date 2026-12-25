@@ -120,7 +120,7 @@ def check(space, token, data):
             require(db.execute("SELECT 1 FROM subscription_sources WHERE owner=? AND id=? AND active AND revision=?",
                                (owner, target["id"], target["revision"])).fetchone(), 409, "sources_changed")
         with lanes(owner)[0]:
-            return _fetch((fetch.discover, target["url"]))
+            return _fetch((fetch.meeting if target["meeting"] else fetch.discover, target["url"]))
 
     futures = _discover_all(targets, discover)
     finished = wait(futures, CHECK_WAIT).done

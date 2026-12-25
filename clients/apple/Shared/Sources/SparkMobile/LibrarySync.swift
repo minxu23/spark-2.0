@@ -1003,7 +1003,8 @@ import SparkCore
         let old = try await library.entry(id), own = try await library.whole(id)
         if let old, !old.archived, own?.digest == digest { return id }
         let new = LocalLibrary.Brought(title: episode.title, body: body, category: row.category.flatMap { $0.isEmpty ? nil : $0 } ?? "播客", source: row.source ?? "",
-                                       updated: episode.updated, link: link, files: [], origin: Self.episodes)
+                                       updated: episode.updated, link: link, files: [], origin: Self.episodes,
+                                       track: row.track.flatMap { $0.isEmpty ? nil : $0 }, number: row.number)
         try check()
         // Only the first text is surely the one of the service. What was written here since stays beside the new one.
         guard let rev = try await library.bring(new, as: id, over: old?.rev, copy: old.flatMap { $0.rev > 1 && !$0.archived ? Self.copied($0.title) : nil }, if: old?.archived) else { return nil }

@@ -182,7 +182,7 @@ def inbox(c, owner, space):
     sources = manage(c, "subscription_sources", owner, {})["sources"]
     for row in c.execute("SELECT source,kind FROM feed_single WHERE owner=? ORDER BY kind", (owner,)):
         sources.append(dict(id=row["source"],kind=row["kind"],group="单次收录",name="单次收录 · "+
-                            ("播客" if row["kind"]=="podcast" else "信息"),url="",revision=1))
+                            ("播客" if row["kind"]=="podcast" else "信息"),url="",revision=1,meeting=False))
     from .automation import describe
     checks = []
     for source in sources:
@@ -265,6 +265,10 @@ def ingest(c, target, rows, now):
             if prior:
                 key = prior["id"]
         published = (item.get("published") or "")[:80]
+        if "track" in item and not published:
+            # An agenda does not say when the recording came. What it did not list before came since the last check.
+            prior = c.execute("SELECT published FROM feed_items WHERE source=? AND id=?", (source, key)).fetchone()
+            published = prior["published"] if prior else datetime.fromtimestamp(now, timezone.utc).isoformat() if target["checked"] else ""
         at = timestamp(published)
         if at is None or at > now + 300:
             initial = "unknown"
@@ -276,6 +280,8 @@ def ingest(c, target, rows, now):
         c.execute("""INSERT INTO feed_items VALUES(?,?,?,?,?,?,?,?)
                      ON CONFLICT(source,id) DO UPDATE SET title=excluded.title,url=excluded.url,
                      published=excluded.published""", (source, key, guid, title, url, published, video, initial))
+        if video and "track" in item:
+            c.execute("INSERT OR REPLACE INTO meeting_talks VALUES(?,?,?,?)", (source, video, item["track"][:200], item["number"]))
         if not video and (item.get("audio") or item.get("captions")):
             # The address of the sound may carry the key of a private feed, so it never counts as the page.
             c.execute("INSERT OR REPLACE INTO feed_audio VALUES(?,?,?,?,?,?,?)",
@@ -289,6 +295,7 @@ def ingest(c, target, rows, now):
                  SELECT rowid FROM feed_items WHERE source=? ORDER BY rowid DESC LIMIT -1 OFFSET ?)""",
               (source, source, ITEMS_KEPT))
     c.execute("DELETE FROM feed_audio WHERE source=? AND id NOT IN (SELECT id FROM feed_items WHERE source=?)", (source, source))
+    c.execute("DELETE FROM meeting_talks WHERE source=? AND video NOT IN (SELECT video FROM feed_items WHERE source=?)", (source, source))
 
 
 def record_check(c, target, rows, now, failure="check_failed"):

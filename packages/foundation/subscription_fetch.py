@@ -3,6 +3,7 @@ from codecs import getincrementaldecoder
 from collections import Counter
 from concurrent.futures import Future
 from contextlib import ExitStack
+from .agendas import agenda
 from .article_text import article as extract
 from .youtube_gate import channel_gate, is_youtube, RateLimited
 from datetime import datetime, timezone
@@ -407,6 +408,22 @@ def _head(xml):
     if root is None:
         raise ValueError("Expected RSS or Atom")
     return root, complete
+
+
+def meeting(url):
+    """The talks of a meeting, from the page of its agenda or recordings. A playlist or a feed is read like any other."""
+    if is_youtube(_target(url)[1]):
+        return discover(url)
+    _, headers, body = _fetch(url, feed=True)
+    if headers.get_content_type() not in ("text/html", "application/xhtml+xml"):
+        return discover(url)
+    if len(body) > _FEED_LIMIT:
+        raise ValueError("Response too large")
+    talks = agenda(_decode(body, headers.get_content_charset()))
+    if not talks:
+        raise ValueError("No recordings in this agenda")
+    return [dict(title=talk["title"], url="https://www.youtube.com/watch?v=" + talk["video"], published="", guid="", summary="",
+                 track=talk["track"], number=number) for number, talk in enumerate(talks[:_ENTRIES], 1)]
 
 
 def discover(url):
