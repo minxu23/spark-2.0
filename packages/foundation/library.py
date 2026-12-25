@@ -19,11 +19,14 @@ PICKS = 3             # materials recommended at once
 OPENED = 3            # materials named as opened last
 GIFT_DAYS = 7         # for so long a shared article counts as just received
 SOURCES = 400         # sources listed on the page that browses them
+VISIT = 1800          # seconds without a word from a device, after which it comes back as a new visit
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS material_labels(
     kind TEXT NOT NULL CHECK(kind IN ('doc','job')), id TEXT NOT NULL,
     category TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(kind,id));
+CREATE TABLE IF NOT EXISTS visits(
+    member TEXT NOT NULL, device TEXT NOT NULL, since INTEGER, seen INTEGER NOT NULL, PRIMARY KEY(member,device));
 """
 
 # Only the owner sees where a material came from. A subscription name can be private.
@@ -138,7 +141,8 @@ def capabilities(available, mode, role):
     enabled = bool(available and mode in ("team", "cloud"))
     return dict(version=1, labels=enabled and role != "guest", filters=enabled,
                 lists=enabled and role != "guest", brief=enabled, related=enabled, series=enabled, folding=enabled and role != "guest", pins=enabled and role != "guest",
-                markRead=enabled and role != "guest", sources=enabled and role != "guest", home=enabled and role != "guest", lookBack=enabled and role != "guest")
+                markRead=enabled and role != "guest", sources=enabled and role != "guest", home=enabled and role != "guest", lookBack=enabled and role != "guest",
+                visits=enabled and role != "guest", sizes=enabled)
 
 
 def mark_read(db, data, args):
@@ -159,6 +163,25 @@ def mark_read(db, data, args):
                       fields=json_set(fields,'$.read',json('true'))""",
                    dict(me=args["me"], kind=kind, key=key, rev=rev, now=args["now"]))
     return dict(marked=len(rows))
+
+
+def visit(db, user, device, data, now):
+    """When this device was here before, and how much is new since. Every device has its own answer, a sign-in without one shares another."""
+    require(user["role"] != "guest", 403, "read_only")
+    require(not data)
+    args = dict(me=user["id"], guest=False, now=now, device=device or "")
+    db.execute("DELETE FROM visits WHERE member=:me AND device<>'' AND device NOT IN (SELECT id FROM devices WHERE member=:me)", args)
+    saved = db.execute("SELECT since,seen FROM visits WHERE member=:me AND device=:device", args).fetchone()
+    # Asking again while the visit lasts, as after a lost answer, does not make everything old.
+    since = saved and (saved["since"] if now - saved["seen"] < VISIT else saved["seen"])
+    db.execute("INSERT OR REPLACE INTO visits VALUES(:me,:device,:since,:now)", dict(args, since=since))
+    if since is None:
+        return dict(since=None, count=0)
+    db.create_function("doc_hash", 1, reading.doc_hash)
+    db.create_function("has_text", 1, reading.has_text)
+    _prepare(db, args)
+    count = db.execute(f"SELECT count(*) FROM ({_ROWS}) x WHERE updated>:since", dict(args, since=since)).fetchone()[0]
+    return dict(since=since, count=count)
 
 
 def _content_hash(body, summary):
@@ -246,12 +269,14 @@ def _finish(db, args, rows, marks=None):
         for name in ("shared", "read", "starred", "later"):
             item[name] = bool(item[name])
         if item["kind"] == "doc":
-            text, since = db.execute("""SELECT substr(body,1,6000),COALESCE((SELECT since FROM doc_texts WHERE doc=docs.id),rev)
+            text, since, size = db.execute("""SELECT substr(body,1,6000),COALESCE((SELECT since FROM doc_texts WHERE doc=docs.id),rev),
+                                        length(CAST(body AS BLOB))+COALESCE((SELECT sum(length(a.body)) FROM assets a WHERE a.doc=docs.id),0)
                                         FROM docs WHERE id=?""", (item["id"],)).fetchone()
-            item.update(link=_link(text), textRev=since)
+            item.update(link=_link(text), textRev=since, size=size)
         else:
-            text, video = db.execute("""SELECT substr(CASE WHEN has_text(summary) THEN summary ELSE transcript END,1,6000),
-                                        CASE WHEN json_valid(payload) THEN json_extract(payload,'$.video') END
+            text, video, item["size"] = db.execute("""SELECT substr(CASE WHEN has_text(summary) THEN summary ELSE transcript END,1,6000),
+                                        CASE WHEN json_valid(payload) THEN json_extract(payload,'$.video') END,
+                                        COALESCE(length(CAST(transcript AS BLOB)),0)+COALESCE(length(CAST(summary AS BLOB)),0)
                                         FROM jobs WHERE id=?""", (item["id"],)).fetchone()
             item["link"] = f"https://www.youtube.com/watch?v={video}" if re.fullmatch(r"[A-Za-z0-9_-]{11}", str(video or "")) else ""
         item["summary"] = _excerpt(text)

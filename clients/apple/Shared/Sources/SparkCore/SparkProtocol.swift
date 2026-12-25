@@ -150,6 +150,8 @@ public struct ShelfItem: Codable, Sendable, Equatable, Identifiable {
     public private(set) var link: String?
     /// The revision that last changed the text itself. Sharing an article moves only `rev`.
     public private(set) var textRev: Int?
+    /// About how many bytes this phone would keep of it, without any audio. Older services leave it out.
+    public private(set) var size: Int?
 
     /// What the connected service has of an article that stands in the lists of a phone.
     public enum Away: String, Codable, Sendable {
@@ -243,6 +245,8 @@ public struct ReaderDocument: Codable, Sendable, Equatable, Identifiable {
     public let owner: String?
     public let shared: Bool?
     public let video: String?
+    /// The page of an episode that is no video.
+    public private(set) var page: String?
     // Only the library of a phone names these.
     public private(set) var author: String?
     public private(set) var published: Int?
@@ -256,7 +260,7 @@ public struct ReaderDocument: Codable, Sendable, Equatable, Identifiable {
     /// The same text after this device saved its reading state.
     public func saved(version: Int, section: ReadingSection, paragraph: Int, marks: [ReadingMark]) -> ReaderDocument {
         ReaderDocument(kind: kind, id: id, title: title, rev: rev, updated: updated, body: body, summary: summary, section: section,
-                       paragraph: paragraph, marks: marks, version: version, owner: owner, shared: shared, video: video, author: author, published: published,
+                       paragraph: paragraph, marks: marks, version: version, owner: owner, shared: shared, video: video, page: page, author: author, published: published,
                        seconds: seconds, paper: paper)
     }
 }

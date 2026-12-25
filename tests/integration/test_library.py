@@ -1,4 +1,6 @@
 """Labels, collected lists, counts and the daily brief on isolated Team and Cloud workspaces."""
+import base64
+import hashlib
 import json
 import secrets
 import tempfile
@@ -104,7 +106,7 @@ class LibraryCases:
         self.assertEqual({k: v for k, v in rows["a"].items() if k not in ("updated", "rev")}, dict(
             kind="doc", id="a", title="a", owner=self.me, shared=False, category="论文", source="arXiv",
             summary="第一段重点，见原文。 第二段。", read=True, starred=True, later=False, notes=2, personal=1,
-            link="https://example.invalid/a", textRev=1))
+            link="https://example.invalid/a", textRev=1, size=len(BODY.encode())))
         self.assertEqual((rows["episode"]["category"], rows["episode"]["summary"]), ("播客", "节目小结。"))
 
     def test_old_client_edit_keeps_labels_and_empty_text_clears_them(self):
@@ -438,16 +440,52 @@ class LibraryCases:
         for bad in (dict(x=1), dict(passed={}), dict(passed=[dict(kind="doc")])):
             self.reject(400, "invalid_request", self.device, "home", **bad)
 
+    def test_a_visit_says_what_is_new_since_the_last_one(self):
+        self.put("old")
+        self.assertEqual(self.device("visit"), dict(since=None, count=0))
+        self.assertEqual(self.device("visit"), dict(since=None, count=0))
+        first = int(time.time())
+        with patch("packages.foundation.workspace.time.time", return_value=first + 60):
+            self.put("soon")
+        with patch("packages.foundation.workspace.time.time", return_value=first + 4000):
+            self.put("new")
+            self.job("episode", self.me, at=first + 4000)
+            answer = self.device("visit")
+            self.assertTrue(first - 2 <= answer["since"] <= first)
+            self.assertEqual(answer["count"], 3)
+        # The visit lasts while the device keeps asking, and its beginning stays.
+        with patch("packages.foundation.workspace.time.time", return_value=first + 5000):
+            self.assertEqual(self.device("visit"), answer)
+        with patch("packages.foundation.workspace.time.time", return_value=first + 6500):
+            self.assertEqual(self.device("visit"), answer)
+            # Another way in has its own visits.
+            self.assertEqual(self.member("visit"), dict(since=None, count=0))
+        with patch("packages.foundation.workspace.time.time", return_value=first + 9000):
+            self.assertEqual(self.device("visit"), dict(since=first + 6500, count=0))
+        self.reject(400, "invalid_request", self.device, "visit", x=1)
+        self.reject(403, "read_only", self.join("guest"), "visit")
+        # Nothing stays of a device that is gone.
+        self.member("unpair", id=self.member("devices")["items"][0]["id"])
+        self.member("visit")
+        with self.space.transaction() as db:
+            self.assertEqual([row["device"] for row in db.execute("SELECT device FROM visits")], [""])
+
+    def test_rows_say_how_large_they_are(self):
+        raw = b"x" * 5000
+        self.put("a", body="文字", attachments=[dict(name="a.png", data=base64.b64encode(raw).decode(), sha256=hashlib.sha256(raw).hexdigest())])
+        self.job("j", self.me, summary="小结")
+        self.assertEqual({item["id"]: item["size"] for item in self.device("shelf")["items"]}, dict(a=5006, j=len("整理稿正文小结".encode())))
+
     def test_invalid_filters(self):
         for bad in (dict(category="投资"), dict(owned="all"), dict(list="tags"), dict(source=1), dict(sort="x"), dict(list=["a"])):
             self.reject(400, "invalid_request", self.device, "shelf", **bad)
         self.reject(400, "invalid_request", self.device, "shelf_facets", x=1)
 
     def test_capabilities_and_revoked_device(self):
-        everything = dict(version=1, labels=True, filters=True, lists=True, brief=True, related=True, series=True, folding=True, pins=True, markRead=True, sources=True, home=True, lookBack=True)
+        everything = dict(version=1, labels=True, filters=True, lists=True, brief=True, related=True, series=True, folding=True, pins=True, markRead=True, sources=True, home=True, lookBack=True, visits=True, sizes=True)
         for session in (self.owner, self.member, self.device):
             self.assertEqual(session("capabilities")["library"], everything)
-        self.assertEqual(self.join("guest")("capabilities")["library"], dict(everything, labels=False, lists=False, folding=False, pins=False, markRead=False, sources=False, home=False, lookBack=False))
+        self.assertEqual(self.join("guest")("capabilities")["library"], dict(everything, labels=False, lists=False, folding=False, pins=False, markRead=False, sources=False, home=False, lookBack=False, visits=False))
         self.member("unpair", id=self.member("devices")["items"][0]["id"])
         for op, data in (("shelf", {}), ("shelf_facets", {}), ("brief", dict(today=1))):
             self.reject(403, "access_denied", self.device, op, **data)

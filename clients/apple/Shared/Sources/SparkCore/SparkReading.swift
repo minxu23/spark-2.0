@@ -321,7 +321,7 @@ public actor ReadingClient {
             let page: ShelfPage = try await call(.shelf, input)
             return page.fromService()
         }
-        if filter.list == .shared { input["list"] = filter.list.rawValue }
+        if [.shared, .cloud].contains(filter.list) { input["list"] = filter.list.rawValue }
         if !also.isEmpty { input["also"] = Array(also) }
         return try await call(.shelf, input)
     }
