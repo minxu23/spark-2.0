@@ -43,6 +43,8 @@ class Connection internal constructor(
     val sync = ReadingSync(this)
     /** The public directory and the square, on a Cloud that opens them to phones. */
     val square: Square? = if (isLocal || !info.publicSources) null else Square(this)
+    /** Research projects, on a service that opens them to phones. */
+    val research: Research? = if (isLocal || !info.investment.phone) null else Research(this)
     /** The items as the service listed them last. */
     private val known = mutableMapOf<ShelfItem.Key, ShelfItem>()
     internal val pages = mutableMapOf<ShelfItem.Key, ReaderPage>()
@@ -283,6 +285,16 @@ class Connection internal constructor(
     // Changing the library of this phone
 
     /** A change that has begun is finished, also when its screen closes meanwhile. */
+    /** The own copy that this service has of an article on the screen. Null when there is none, or it belongs to somebody else. */
+    internal fun copy(page: ReaderPage): ShelfItem.Key? {
+        if (ended) return null
+        val host = page.connection
+        if (host === this) return page.item.key.there.takeIf { page.state.value.document?.owner == info.member }
+        if (!host.isLocal) return null
+        val guests = host.guests?.takeIf { it.service === this } ?: return null
+        return guests.others(page.key).firstOrNull { key -> guests.row(key)?.away in listOf(ShelfItem.Away.OWN, ShelfItem.Away.VERSION) }?.there
+    }
+
     internal suspend fun <T> whole(run: suspend CoroutineScope.() -> T): T = withContext(NonCancellable, run)
 
     /** An item with the choices made on this phone since the list was read. */
@@ -734,6 +746,7 @@ class MobileSession(
         if (!keepsQuotes) store.dropQuotes()
         store.flush()
         ended = true
+        research?.clear()
         pages.values.forEach { it.end() }
         pages.clear()
     }

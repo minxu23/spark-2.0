@@ -543,6 +543,11 @@ class Workspace:
             if op == "personal_patch" and self.mode == "cloud":
                 public_marks.sync(c, user, data["target"], now)
             return result
+        from . import investment
+        researches = state == "active" and self.mode in ("team", "cloud") and role in ("owner", "member")
+        if paired and op in investment.OPERATIONS:
+            require(researches, 403, "access_denied")
+            return investment.call(c, op, user, data, now, self.mode, paired=True)
         if paired:
             require(op in ("capabilities", "read", "search", "versions", "pull", "put", "archive", "restore",
                            "preview", "submit", "jobs", "status", "cancel", "retry", "recollect", "pause", "resume", "job_batch"), 403, "primary_only")
@@ -578,7 +583,6 @@ class Workspace:
         if op in subscription_sources.OPERATIONS:
             require(can_manage_sources, 403, "access_denied")
             return subscription_sources.manage(c, op, me, data)
-        from . import investment
         if op in investment.OPERATIONS:
             require(can_manage_sources, 403, "access_denied")
             return investment.call(c, op, user, data, now, self.mode)
@@ -592,7 +596,7 @@ class Workspace:
                         continuity=continuity.capabilities(available, self.mode, role),
                         library=library.capabilities(available, self.mode, role),
                         reports=reports.capabilities(available, self.mode, role), readingEarlier=available,
-                        investment=investment.capabilities(can_manage_sources, self.mode),
+                        investment=investment.capabilities(can_manage_sources, self.mode, phone=paired and researches),
                         documentImport=available and not paired and role in ("owner", "member"),
                         reading=available, taskExecution=available, episodeTerms=tasks.episode_terms(self, c, me), reviewAnswers=available and review_answers.available(self, role, paired),
                         reviewChoice=review_answers.shown(self, c, me, role, paired) if available else "",

@@ -32,7 +32,8 @@ data class PairingStatus(val id: String, val state: State, val digits: String? =
 data class Capabilities(val version: Int, val workspace: String, val service: String, val member: String, val role: String, val paired: Boolean,
                         val library: Lists? = null, val continuity: Continuity = Continuity(), val reports: Reports = Reports(),
                         /** The public directory and the square of a Cloud. Older ones refuse phones. */ val publicSources: Boolean = false, val publicMarks: Boolean = false,
-                        val publicationHistory: Boolean = false, val publicationPictures: Boolean = false, val publicationLayout: Boolean = false) {
+                        val publicationHistory: Boolean = false, val publicationPictures: Boolean = false, val publicationLayout: Boolean = false,
+                        val investment: Investment = Investment()) {
     /** What the lists of this service can do beyond showing everything. */
     @Serializable
     data class Lists(val version: Int = 1, val labels: Boolean = false, val filters: Boolean = false, val lists: Boolean = false, val brief: Boolean = false, val related: Boolean = false)
@@ -47,6 +48,10 @@ data class Capabilities(val version: Int, val workspace: String, val service: St
 
     @Serializable
     data class Reports(val version: Int = 0)
+
+    /** Research projects. Older services refuse them to phones and do not name [phone]. */
+    @Serializable
+    data class Investment(val phone: Boolean = false)
 
     val mayWrite get() = role == "owner" || role == "member"
 

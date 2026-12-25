@@ -249,14 +249,7 @@ class Square internal constructor(private val connection: Connection) {
     // One article
 
     /** The own copy that the service has of an article on the screen. Null when there is none, or it belongs to somebody else. */
-    fun own(page: ReaderPage): ShelfItem.Key? {
-        if (connection.ended) return null
-        val host = page.connection
-        if (host === connection) return page.item.key.there.takeIf { page.state.value.document?.owner == connection.info.member }
-        if (!host.isLocal) return null
-        val guests = host.guests?.takeIf { it.service === connection } ?: return null
-        return guests.others(page.key).firstOrNull { key -> guests.row(key)?.away in listOf(ShelfItem.Away.OWN, ShelfItem.Away.VERSION) }?.there
-    }
+    fun own(page: ReaderPage): ShelfItem.Key? = connection.copy(page)
 
     /** What is public about one article, with the words of the own copy on the service. */
     class About(val marks: PublicMarks, val passages: List<PublicMarks.Passage>)

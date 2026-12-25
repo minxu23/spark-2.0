@@ -432,6 +432,7 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
         }
         reached()
     }
+    val gathers = research != null
     fun touch(section: ReadingSection): BlockTouch {
         val links: (String) -> Unit = { context.browse(it) }
         return BlockTouch(TextTouch({ ranges, writes ->
@@ -444,10 +445,10 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
             val last = shown.joined(id)?.last ?: shown.record.highlights.firstOrNull { it.id == id }
             // Those with a question open the page that asks it.
             if (last == null || last.doubled || last.id in shown.moved || last.id in shown.stuck) mark(last?.id ?: id, emptyList()) else { undo = null; tapped = last.id }
-        }, links, { footnote = section to it }) { formula = it }, links) { place.over = Place.Over.File(page, it) }
+        }, links, { footnote = section to it }, { formula = it }, if (gathers) ({ ranges -> page.selected(ranges, section)?.let { place.over = Place.Over.Gather(page, section, it) } }) else null), links) { place.over = Place.Over.File(page, it) }
     }
-    val touchText = remember(page, text.section) { touch(text.section) }
-    val touchDigest = remember(page, front?.section) { touch(front?.section ?: text.section) }
+    val touchText = remember(page, text.section, gathers) { touch(text.section) }
+    val touchDigest = remember(page, front?.section, gathers) { touch(front?.section ?: text.section) }
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val foot = maxOf(bottom, 12.dp)
     val chapters = remember(text, language) { text.outline(language).map { it.block } }

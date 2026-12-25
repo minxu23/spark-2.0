@@ -16,7 +16,8 @@ import kotlinx.serialization.json.encodeToJsonElement
 internal class WritingClient(private val route: ServiceRoute, private val token: String, private val transport: Transport, private val background: CoroutineContext) {
     private enum class Operation(val key: String) {
         PUT("put"), ARCHIVE("archive"), RESTORE("restore"), PERSONAL("personal_patch"), READING("reading_save"),
-        FOLLOW("public_follow"), SUGGEST("public_suggest"), PUBLISH("publication_publish"), WITHDRAW("publication_withdraw"), COUNT("public_count")
+        FOLLOW("public_follow"), SUGGEST("public_suggest"), PUBLISH("publication_publish"), WITHDRAW("publication_withdraw"), COUNT("public_count"),
+        RESEARCH_NEW("investment_create"), RESEARCH("investment_write")
     }
 
     @Serializable
@@ -66,6 +67,16 @@ internal class WritingClient(private val route: ServiceRoute, private val token:
 
     private suspend fun fields(files: List<NamedFile>) = withContext(background) {
         JsonArray(files.map { JsonObject(mapOf("name" to JsonPrimitive(it.name), "data" to JsonPrimitive(Base64.getEncoder().encodeToString(it.data)), "sha256" to JsonPrimitive(fingerprint(it.data)))) })
+    }
+
+    /** Starts a research project and returns its name on the service. The same request makes it once. */
+    suspend fun createResearch(request: String, kind: String, name: String, zone: String): String =
+        call<ResearchReceipt>(Operation.RESEARCH_NEW, mapOf("request" to JsonPrimitive(request), "kind" to JsonPrimitive(kind), "data" to JsonObject(mapOf("name" to JsonPrimitive(name), "timezone" to JsonPrimitive(zone))))).id
+
+    /** Stores all of it or nothing, and each request once. */
+    suspend fun writeResearch(project: String, request: String, changes: List<ResearchChange>, material: JsonObject?) {
+        val written = call<ResearchReceipt>(Operation.RESEARCH, mapOf("id" to JsonPrimitive(project), "request" to JsonPrimitive(request), "changes" to JsonArray(changes.map { it.field })) + if (material == null) emptyMap() else mapOf("material" to material))
+        if (written.id != project) throw ReadingProblem(Kind.UNREADABLE)
     }
 
     /** Moves the person's own article into the trash or back. Either one ends the sharing. */

@@ -20,7 +20,8 @@ class ReadingClient(val route: ServiceRoute, private val token: String, internal
         CAPABILITIES("capabilities"), SHELF("shelf"), FACETS("shelf_facets"), BRIEF("brief"), READER("reader"), READ("read"), STATUS("pair_status"), LEAVE("pair_leave"),
         PERSONAL("personal_get"), RECENT("continuity_list"), REPORT("report_get"), VERSIONS("versions"), PULL("pull"), RELATED("related"),
         PUBLIC_SOURCES("public_sources"), PUBLIC_LATEST("public_latest"), PUBLICATIONS("publication_list"), PUBLISHED("publication_history"),
-        PUBLIC_COPY("publication_prepare"), PUBLIC_PICTURE("publication_picture"), PUBLIC_MARKS("public_marks")
+        PUBLIC_COPY("publication_prepare"), PUBLIC_PICTURE("publication_picture"), PUBLIC_MARKS("public_marks"),
+        RESEARCH_LIST("investment_list"), RESEARCH("investment_get"), RESEARCH_TODAY("investment_today"), RESEARCH_TEXT("investment_material_read")
     }
 
     // Used from the main thread only, like the session that owns it.
@@ -82,6 +83,32 @@ class ReadingClient(val route: ServiceRoute, private val token: String, internal
              // Only the library of this phone knows another order.
              *(if (order == ShelfOrder.NEWEST) emptyArray() else arrayOf("order" to JsonPrimitive(order.key))),
              *(if (also.isEmpty()) emptyArray() else arrayOf("also" to JsonArray(also.map(::JsonPrimitive)))))
+
+    @Serializable
+    private class Projects(val items: List<ResearchProject>, val next: String? = null)
+    @Serializable
+    private class Agenda(val items: List<ResearchAgenda>, val next: String? = null)
+
+    /** Follows a list to its end. */
+    private suspend fun <T> all(page: suspend (after: String) -> Pair<List<T>, String?>): List<T> {
+        val found = mutableListOf<T>()
+        var after = ""
+        while (true) {
+            val (items, next) = page(after)
+            found += items
+            if (next == null) return found
+            if (next <= after) throw ReadingProblem(Kind.UNREADABLE)
+            after = next
+        }
+    }
+
+    internal suspend fun researchProjects(): List<ResearchProject> = all { after -> call<Projects>(Operation.RESEARCH_LIST, "after" to JsonPrimitive(after)).let { it.items to it.next } }
+    internal suspend fun researchToday(): List<ResearchAgenda> = all { after -> call<Agenda>(Operation.RESEARCH_TODAY, "after" to JsonPrimitive(after)).let { it.items to it.next } }
+
+    internal suspend fun research(id: String, since: Int, after: Int?, view: String?): ResearchPage =
+        call(Operation.RESEARCH, *listOfNotNull("id" to JsonPrimitive(id), "since" to JsonPrimitive(since), after?.let { "after" to JsonPrimitive(it) }, view?.let { "view" to JsonPrimitive(it) }).toTypedArray())
+
+    internal suspend fun researchText(project: String, material: String): ResearchText = call(Operation.RESEARCH_TEXT, "id" to JsonPrimitive(project), "material" to JsonPrimitive(material))
 
     suspend fun facets(): ShelfFacets = call(Operation.FACETS)
 
