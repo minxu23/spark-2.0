@@ -1,36 +1,15 @@
-import CommonCrypto
 import CryptoKit
 import Darwin
 import Foundation
 import SparkMobile
 
-/// The vault of Spark 1.0, read only. Nothing here writes to its folder.
-///
-/// `保险箱/.vault.json` holds a random data key, wrapped with a key made from the password.
-/// Each article is one file `<id>.spark-enc`: "SPKENC1", 12 bytes nonce, ciphertext, 16 bytes tag.
+/// The vault of Spark 1.0 in its library, read only. Nothing here writes to its folder. `VaultFormat` knows the files.
 struct VaultBox: Equatable, Sendable {
-    enum Issue: LocalizedError, Equatable {
-        case missing, wrongPassword, damaged, newer, unreadable
+    typealias Issue = VaultIssue
 
-        var errorDescription: String? {
-            switch self {
-            case .missing: "这里没有保险箱。"
-            case .wrongPassword: "密码不对。"
-            case .damaged: "保险箱文件已损坏或被改动，打不开。"
-            case .newer: "这篇由更新版本的 Spark 放入，当前版本打不开。"
-            case .unreadable: "保险箱文件读不出来。请检查磁盘权限，或等 iCloud 下载完成后重试。"
-            }
-        }
-    }
-
-    static let folderName = "保险箱"
-    static let header = ".vault.json"
-    static let suffix = ".spark-enc"
-    static let passwordLimit = 1024
-    private static let magic = Data("SPKENC1".utf8)
-    private static let nonceLength = 12, tagLength = 16, keyLength = 32
-    /// 36 MB of package text is the limit in 1.0.
-    private static let articleLimit = 40 * 1024 * 1024
+    static let folderName = VaultFormat.folderName
+    static let header = VaultFormat.header
+    static let suffix = VaultFormat.suffix
 
     let folder: URL
 
@@ -58,14 +37,6 @@ struct VaultBox: Equatable, Sendable {
         return root.path == NSHomeDirectory() ? [parent, root.appendingPathComponent("output", isDirectory: true)] : [root]
     }
 
-    private struct Header: Decodable {
-        struct Derivation: Decodable { let algorithm: String, iterations: Int, salt: Data }
-        struct Wrapped: Decodable { let nonce: Data, ciphertext: Data, tag: Data }
-        let version: Int
-        let kdf: Derivation
-        let wrapped_key: Wrapped
-    }
-
     private func read(_ name: String, limit: Int) throws -> Data {
         let fd = Darwin.open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
         guard fd >= 0 else { throw Issue.unreadable }
@@ -74,37 +45,8 @@ struct VaultBox: Equatable, Sendable {
     }
 
     /// Slow on purpose: call it away from the main thread. `weakest` is only lowered by tests.
-    func unlock(_ password: String, weakest: Int = 100_000) throws -> SymmetricKey {
-        let normal = password.precomposedStringWithCanonicalMapping
-        guard !password.isEmpty, password.unicodeScalars.count <= Self.passwordLimit,
-              normal.unicodeScalars.count <= Self.passwordLimit else { throw Issue.wrongPassword }
-        let bytes = try read(Self.header, limit: 64 * 1024)
-        guard let header = try? JSONDecoder().decode(Header.self, from: bytes),
-              header.version == 1, header.kdf.algorithm == "pbkdf2-sha256",
-              (weakest...10_000_000).contains(header.kdf.iterations), header.kdf.salt.count == 16,
-              header.wrapped_key.nonce.count == Self.nonceLength, header.wrapped_key.tag.count == Self.tagLength,
-              header.wrapped_key.ciphertext.count == Self.keyLength else { throw Issue.damaged }
-        let wrapping = try Self.derive(normal, salt: header.kdf.salt, iterations: header.kdf.iterations)
-        do {
-            let box = try AES.GCM.SealedBox(nonce: .init(data: header.wrapped_key.nonce),
-                                            ciphertext: header.wrapped_key.ciphertext, tag: header.wrapped_key.tag)
-            return SymmetricKey(data: try AES.GCM.open(box, using: wrapping, authenticating: Data("SPKVAULT1".utf8)))
-        } catch { throw Issue.wrongPassword }
-    }
-
-    private static func derive(_ password: String, salt: Data, iterations: Int) throws -> SymmetricKey {
-        var secret = Array(password.utf8CString), key = [UInt8](repeating: 0, count: keyLength)
-        defer {
-            memset_s(&secret, secret.count, 0, secret.count)
-            memset_s(&key, key.count, 0, key.count)
-        }
-        let result = salt.withUnsafeBytes { salt in
-            CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), secret, secret.count - 1,
-                                 salt.bindMemory(to: UInt8.self).baseAddress, salt.count,
-                                 CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), UInt32(iterations), &key, key.count)
-        }
-        guard result == kCCSuccess else { throw Issue.damaged }
-        return SymmetricKey(data: key)
+    func unlock(_ password: String, weakest: Int = VaultFormat.weakest) throws -> SymmetricKey {
+        try VaultFormat.unlock(read(Self.header, limit: VaultFormat.headerLimit), password, weakest: weakest)
     }
 
     /// The articles by file name, and how many are still only in iCloud.
@@ -114,12 +56,8 @@ struct VaultBox: Equatable, Sendable {
         return (names.compactMap { name in
             guard name.hasSuffix(Self.suffix) else { return nil }
             let id = String(name.dropLast(Self.suffix.count))
-            return Self.valid(id) ? id : nil
+            return VaultFormat.isID(id) ? id : nil
         }.sorted(), waiting)
-    }
-
-    private static func valid(_ id: String) -> Bool {
-        id.utf8.count == 16 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
     func open(_ id: String, key: SymmetricKey) throws -> VaultItem {
@@ -127,75 +65,12 @@ struct VaultBox: Equatable, Sendable {
     }
 
     func decrypt(_ id: String, key: SymmetricKey) throws -> Data {
-        guard Self.valid(id) else { throw Issue.damaged }
-        let blob = try read(id + Self.suffix, limit: Self.articleLimit)
-        let start = Self.magic.count + Self.nonceLength
-        guard blob.count >= start + Self.tagLength, blob.starts(with: Self.magic) else { throw Issue.damaged }
-        do {
-            let box = try AES.GCM.SealedBox(nonce: .init(data: blob[Self.magic.count..<start]),
-                                            ciphertext: blob[start..<(blob.count - Self.tagLength)],
-                                            tag: blob.suffix(Self.tagLength))
-            return try AES.GCM.open(box, using: key, authenticating: Self.magic + Data(id.utf8))
-        } catch { throw Issue.damaged }
+        guard VaultFormat.isID(id) else { throw Issue.damaged }
+        return try VaultFormat.decrypt(read(id + Self.suffix, limit: VaultFormat.articleLimit), id: id, key: key)
     }
 }
 
-/// One article with everything 1.0 put away with it.
-struct VaultItem: Sendable, Identifiable {
-    struct File: Sendable { let path: String, bytes: Data }
-    struct Summary: Sendable, Identifiable, Equatable {
-        let id, title, source, date, added, kind: String
-    }
-
-    let summary: Summary
-    let url: URL?
-    let files: [File]
-    let excerpts: [String]
-    let remark: String?
-    var id: String { summary.id }
-
-    init(id: String, package: Data) throws {
-        guard let object = try? JSONSerialization.jsonObject(with: package) as? [String: Any],
-              object["format"] as? String == "spark-vault-item", let version = object["version"] as? Int,
-              let rows = object["files"] as? [[String: Any]], !rows.isEmpty else { throw VaultBox.Issue.damaged }
-        guard version <= 1 else { throw VaultBox.Issue.newer }
-        files = try rows.map { row in
-            guard let path = row["path"] as? String, let text = row["data"] as? String,
-                  let bytes = Data(base64Encoded: text) else { throw VaultBox.Issue.damaged }
-            if let expected = row["sha256"] as? String, !expected.isEmpty,
-               SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() != expected {
-                throw VaultBox.Issue.damaged
-            }
-            return File(path: path, bytes: bytes)
-        }
-        func text(_ key: String) -> String { object[key] as? String ?? "" }
-        let name = ((files[0].path as NSString).lastPathComponent as NSString).deletingPathExtension
-        summary = Summary(id: id, title: text("title").isEmpty ? name : text("title"), source: text("source"),
-                          date: text("date"), added: String(text("added_at").prefix(10)),
-                          kind: ["clip": "剪藏", "paper": "论文", "feed": "信息"][text("kind")] ?? "文章")
-        url = ArticleBlock.webAddress(text("url"))
-        let records = object["records"] as? [String: Any] ?? [:]
-        excerpts = records["excerpts"] as? [String] ?? []
-        remark = ((records["remark"] as? [String: Any])?["note"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-    }
-
-    /// The text without its front matter.
-    var body: String {
-        let text = String(decoding: files[0].bytes, as: UTF8.self)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}")).replacingOccurrences(of: "\r\n", with: "\n")
-        guard text.hasPrefix("---\n"), let end = text.dropFirst(3).range(of: "\n---\n") else { return text }
-        return String(text[end.upperBound...]).trimmingCharacters(in: .newlines)
-    }
-
-    /// The attachment a picture in the text means.
-    func attachment(_ link: String) -> File? {
-        guard let name = link.removingPercentEncoding?.split(separator: "/").last.map(String.init) else { return nil }
-        if let file = files.dropFirst().first(where: { ($0.path as NSString).lastPathComponent == name }) { return file }
-        // A link to one page of a PDF.
-        guard let end = link.firstIndex(where: { $0 == "#" || $0 == "?" }) else { return nil }
-        return attachment(String(link[..<end]))
-    }
-
+extension VaultItem {
     /// Writes the original files into a new folder. An existing file is never replaced.
     func export(to parent: URL, outside libraries: [URL]) throws -> URL {
         guard let canonical = realpath(parent.path, nil) else { throw LibraryIssue.unavailable }

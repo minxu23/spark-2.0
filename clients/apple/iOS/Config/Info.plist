@@ -36,6 +36,8 @@
 	<string>$(SPARK_APP_GROUP)</string>
 	<key>NSCameraUsageDescription</key>
 	<string>用来扫描电脑上显示的配对二维码。</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>打开「用面容 ID 解锁」以后，用来解锁保险箱。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用来在同一个局域网里连接你电脑上的 Spark Team。只连接你扫码配对的那台电脑。</string>
 </dict>

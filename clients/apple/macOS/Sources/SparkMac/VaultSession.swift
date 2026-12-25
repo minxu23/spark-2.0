@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import SparkMobile
 import Observation
 
 /// Waiting time after wrong passwords, the same as in 1.0. Closing the panel does not reset it.

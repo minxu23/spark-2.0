@@ -8,6 +8,7 @@ import SwiftUI
                                               notes: .applicationSupportDirectory.appending(path: "Reading"),
                                               library: LocalLibrary(.applicationSupportDirectory.appending(path: "Local")))
     @State private var inbox = Inbox(folder: (Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String).flatMap(InboxFolder.shared(group:)))
+    @State private var vault = Vault(.applicationSupportDirectory.appending(path: "Vault"))
     @Environment(\.scenePhase) private var phase
 
     init() { Paint.lay(appearance.palette) }
@@ -17,6 +18,7 @@ import SwiftUI
             SceneView()
                 .environment(session)
                 .environment(inbox)
+                .environment(vault)
                 .tint(Color.tone(.accent))
                 .background { Shading(shade: appearance.shade) }
                 .onChange(of: appearance.palette) { Paint.lay($1) }
@@ -40,10 +42,12 @@ import SwiftUI
                     }
                 }
                 .onChange(of: session.episodes?.isWorking) { if let episodes = session.episodes { LongWork.follow(episodes) } }
-                .onChange(of: session.episodes?.isAwaited) { UIApplication.shared.isIdleTimerDisabled = $1 == true }
+                .onChange(of: session.episodes?.isAwaited == true || vault.isBringing) { UIApplication.shared.isIdleTimerDisabled = $1 }
+                .onChange(of: vault.isOpen) { if !$1 { Formulas.shared.forget() } }
                 .onChange(of: phase) {
                     switch phase {
                     case .active:
+                        vault.back()
                         session.reconnect()
                         session.connection?.store.refresh()
                         session.connection?.drafts.load()
@@ -63,9 +67,12 @@ import SwiftUI
                         }
                         session.episodes?.comeBack()
                     case .background:
+                        vault.leave()
                         session.episodes?.leave()
                         leave()
-                    default: session.saveNotes()
+                    default:
+                        vault.cover()
+                        session.saveNotes()
                     }
                 }
         }
@@ -119,6 +126,9 @@ private struct SceneView: View {
     var review: ReviewChoice? { didSet { if review != .research { studies = [] } } }
     /// The topics are open on the shelf.
     var topics = false
+    /// 「保险箱」 is open on the shelf, and the file of its article that is shown on top.
+    var vault = false { didSet { if !vault { vaultItem = nil } } }
+    var vaultItem: Vault.Item?
     /// The part of the shelf that keeps the meeting or programme chosen for it.
     var keptSteps: ShelfFilter?
     var search = ""
@@ -134,7 +144,7 @@ private struct SceneView: View {
         review = .research
         studies = spot.map { [$0] } ?? []
     }
-    func open(_ part: ShelfFilter) { (tab, shelf, visit, base, finding) = (.shelf, nil, nil, part, nil); topics = false }
+    func open(_ part: ShelfFilter) { (tab, shelf, visit, base, finding) = (.shelf, nil, nil, part, nil); (topics, vault) = (false, false) }
 
     /// One meeting or one programme, on the shelf.
     func openGathering(_ category: String, _ name: String) {
@@ -210,7 +220,7 @@ private struct SceneView: View {
     func reset() {
         (tab, today, shelf, visit, search, searching) = (.today, nil, nil, nil, "", false)
         (base, review, finding, undo, sidebar, steps, parts) = (nil, nil, nil, nil, false, GatheredSteps(), [:])
-        topics = false
+        (topics, vault) = (false, false)
     }
 
     /// The service was left. What came from it closes, and so does a step that only it could take back.
