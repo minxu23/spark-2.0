@@ -36,7 +36,7 @@ let shelf = null;
 let editor = null;
 let answers = null;
 let comfort = null;
-const readingViews = new Set(["today", "shelf", "review"]);
+const readingViews = new Set(["today", "shelf", "review", "brief"]);
 const workbenchViews = new Map([["inbox", "待处理"], ["overview", "工作概览"], ["sources", "管理来源"],
   ["jobs", "任务中心"], ["results", "成果"], ["research", "研究项目"], ["members", "成员管理"]]);
 // A guest has no private space, only the articles that others shared with this account.
@@ -45,7 +45,7 @@ const guestViews = new Set(["shelf", "profile"]);
 const canOpenView = name => isGuest() && !guestViews.has(name) ? false :
   name === "sources" ? canManage : name === "research" ? Boolean(research?.available()) : name === "members" ? access.manages() : name === "trash" ? editor.available() :
   !readingViews.has(name) || capabilities?.reading === true;
-const mainView = name => publicViews.has(name) ? "shelf" : workbenchViews.has(name) ? "profile" : name;
+const mainView = name => name === "brief" ? "today" : publicViews.has(name) ? "shelf" : workbenchViews.has(name) ? "profile" : name;
 const currentTab = () => $("workbench-navigation").querySelector('[aria-current="page"]') ?? $("navigation").querySelector('[aria-current="page"]');
 // Either nothing costs anything, or a member asks the own model with the own key.
 const ownModel = terms => terms?.paidModel === true && terms.payer === "member" && typeof terms.model === "string" && terms.model !== "";
@@ -162,7 +162,7 @@ function renderProfile(caps) {
         ${member.length ? `<div class="actions">${button("复制我的编号", "access-copy-id")}</div>
         <p class="muted">别人要给你共享文章时，需要这个编号。它不是令牌，不能用来登录。</p>` : ""}
       </div>
-      <p class="profile-scope">${guest ? "只能阅读单独共享给你的文章" : "私人订阅与任务仅自己可见"}</p>
+      <p class="profile-scope">${esc(serviceName(caps?.service))}。${guest ? "只能阅读单独共享给你的文章" : "私人订阅与任务仅自己可见"}</p>
     </header>
     <div class="profile-columns">
       ${guest ? "" : `<div class="profile-column">
@@ -573,6 +573,38 @@ function fillSelect(select, options) {
 }
 
 const renderSide = () => { $("collections").innerHTML = shelf.side(view); };
+
+// The person can close both columns of the page, and this browser remembers it.
+const columns = { nav: true, side: true };
+for (const name of Object.keys(columns)) try { columns[name] = localStorage.getItem(`spark.${name}`) !== "off"; } catch { /* Both stay open. */ }
+function toggleColumn(name) {
+  columns[name] = !columns[name];
+  try { localStorage.setItem(`spark.${name}`, columns[name] ? "on" : "off"); } catch { /* As long as the page. */ }
+  showColumns();
+}
+function showColumns() {
+  document.body.classList.toggle("alone", !columns.nav);
+  $("nav-toggle").setAttribute("aria-pressed", String(columns.nav));
+}
+showColumns();
+// The side bar takes 212 pixels of the window. What is left needs 900 for a second column.
+const columnFits = () => !matchMedia(`(max-width: ${columns.nav ? 1111 : 899}px)`).matches;
+const hasColumn = () => columnFits() && columns.side;
+// What belongs beside the page. Without room it follows the text.
+function fillColumn(html) {
+  const shown = Boolean(html) && hasColumn();
+  $("page-side").innerHTML = html;
+  $("page-side").hidden = !html || columnFits() && !columns.side;
+  document.body.classList.toggle("with-column", shown);
+  $("column-toggle").hidden = !html || !columnFits();
+  $("column-toggle").setAttribute("aria-pressed", String(columns.side));
+}
+let fitted = columnFits();
+window.addEventListener("resize", () => {
+  if (fitted === columnFits()) return;
+  fitted = columnFits();
+  if (isShelf() && inbox && shelfPage) renderShelf();
+});
 function render() {
   $("connection").hidden = Boolean(inbox);
   $("workspace").hidden = !inbox;
@@ -596,10 +628,12 @@ function render() {
   if (collected) $("navigation").querySelector('[data-value="shelf"]').setAttribute("aria-current", "false");
   renderSide();
   document.body.classList.toggle("on-shelf", isShelf());
+  document.body.classList.toggle("on-page", isShelf() || view === "brief");
+  if (!isShelf()) fillColumn("");
   const isInbox = view === "inbox";
   const isJobs = view === "jobs";
-  $("workspace-title").textContent = publicViews.get(view) ?? (view === "profile" ? "我的" : view === "review" ? "复盘" : view === "today" ? "今天" : view === "shelf" ? shelf.title() : view === "research" ? "研究项目" : view === "members" ? "成员管理" : view === "trash" ? "废纸篓" : "订阅工作台");
-  $("shelf-form").hidden = !isShelf();
+  $("workspace-title").textContent = publicViews.get(view) ?? (view === "profile" ? "我的" : view === "review" ? "复盘" : view === "today" ? "今天" : view === "brief" ? "今日简报" : view === "shelf" ? shelf.title() : view === "research" ? "研究项目" : view === "members" ? "成员管理" : view === "trash" ? "废纸篓" : "订阅工作台");
+  $("shelf-form").hidden = !canOpenView("shelf");
   $("import-panel").hidden = view !== "shelf" || !canImport(capabilities);
   if ($("import-panel").hidden) clearImport();
   $("filters").hidden = !isInbox && view !== "sources";
@@ -609,7 +643,7 @@ function render() {
   const groups = new Map(inbox.sources.map(source => [groupKey(source), source.group || "未分组"]));
   fillSelect($("group"), option("", "全部分组") + [...groups].sort((a, b) => a[1].localeCompare(b[1], "zh-CN")).map(([key, name]) => option(key, name)).join(""));
   fillSelect($("source"), option("", "全部来源") + filteredSources().map(source => option(source.id, source.name)).join(""));
-  $("check-actions").innerHTML = view === "today" ? `<p class="muted">${esc(shelf.today())}</p>` : isShelf() || publicViews.has(view) || ["profile", "review", "research", "trash"].includes(view) ? "" : view === "members" ? button("刷新", "access-refresh") : isJobs ? button("刷新任务", "reload-jobs") : button(view === "overview" ? "刷新概览" : "刷新清单", "reload") +
+  $("check-actions").innerHTML = isShelf() || publicViews.has(view) || ["brief", "profile", "review", "research", "trash"].includes(view) ? "" : view === "members" ? button("刷新", "access-refresh") : isJobs ? button("刷新任务", "reload-jobs") : button(view === "overview" ? "刷新概览" : "刷新清单", "reload") +
     button("单次收录", "clip") + (inbox.sources.length ? checkButton() : "");
   const failures = inbox.sources.filter(source => source.error);
   $("failures").innerHTML = (isInbox || view === "sources") && failures.length ? `<section class="warning" aria-label="检查未成功的来源">
@@ -622,6 +656,7 @@ function render() {
   $("selection").hidden = !isInbox;
   const items = isInbox ? visibleItems() : [];
   if (isShelf()) renderShelf();
+  else if (view === "brief") $("main-list").innerHTML = shelf.briefPage();
   else if (view === "profile") $("main-list").innerHTML = renderProfile(capabilities);
   else if (view === "review") drawReview();
   else if (view === "research") research.render();
@@ -843,9 +878,11 @@ function renderShelf() {
     ${button("公共订阅", "view", "public")}${button("广场", "view", "square")}</div>` : "";
   const researchHTML = view === "today" && !page?.query ? research?.renderToday() ?? "" : "";
   if (shelf.available()) {
-    $("main-list").innerHTML = shelf.render({ view, page, content, pagination, sharing, recent: recentHTML, agenda: researchHTML,
+    const { main, side } = shelf.render({ view, page, content, column: hasColumn(), pagination, sharing, recent: recentHTML, agenda: researchHTML,
       reviews: view === "shelf" && picks.length ? `<section><h2>本次复盘</h2><p>已选 ${picks.length} 段。</p>${button("去复盘", "view", "review", "link")}</section>` : "",
       discover: publicHTML && `<section><h2>发现</h2>${publicHTML}</section>` });
+    $("main-list").innerHTML = main;
+    fillColumn(side);
     return;
   }
   const rows = page?.items.map(({ kind, id, title, updated, ...item }) => {
@@ -939,9 +976,8 @@ async function loadShelf(cursors = [""], query = $("shelf-query").value.trim(), 
   }
   if (view === "today" && !query) {
     research?.loadToday();
-    if (cursors.length === 1) shelf.loadBrief();
   }
-  if (cursors.length === 1) { shelf.loadFacets(); shelf.loadPins(); }
+  if (cursors.length === 1) { shelf.loadFacets(); shelf.loadPins(); if (!query) shelf.loadHome(); }
   try {
     const response = await post("shelf", { query, after: cursors.at(-1), today, ...shelf.filters() });
     if (shelfPage !== page) return;
@@ -3782,6 +3818,7 @@ function enter(name) {
   else if (name === "research") research.enter();
   else if (name === "members") access.enter();
   else if (name === "trash") editor.loadBin();
+  else if (name === "brief") { shelf.loadFacets(); shelf.loadBrief(); }
   else if (isShelf()) loadShelf();
   else if (["jobs", "overview", "results"].includes(name)) run(loadJobs);
   else return false;
@@ -4499,7 +4536,7 @@ exact = globalThis.createExactMarks({
 shelf = globalThis.createShelf({
   $, esc, button, option, post, notify, errorText,
   // A late reply must not redraw a page on which something is being typed.
-  rerender: () => { if (inbox) isShelf() ? render() : renderSide(); },
+  rerender: () => { if (inbox) isShelf() || view === "brief" ? render() : renderSide(); },
   capabilities: () => capabilities, marks: canSyncPersonal,
   lost: () => disconnect("会话已失效，请重新连接。", true),
   find: (kind, id) => shelfPage?.items.find(item => item.kind === kind && item.id === id),
@@ -4510,11 +4547,12 @@ shelf = globalThis.createShelf({
   readable: item => item.kind !== "doc" || !documentAccess.unavailable.has(item.id),
   waiting: () => inbox.items.filter(item => item.state === "new" && selectable(item)).length,
   canCheck: () => canManage && inbox.sources.length > 0,
+  canCollect: () => canManage, canNote: () => editor.available(), canOpen: name => canOpenView(name),
   desk: () => isGuest() ? [] : [
-    { name: "订阅与待处理", view: "inbox", sign: "add", count: inbox.items.filter(item => item.state === "new").length },
-    { name: "任务中心", view: "jobs", sign: "tasks" },
-    ...(research?.available() ? [{ name: "研究项目", view: "research", sign: "research" }] : []),
-    ...(editor.available() ? [{ name: "废纸篓", view: "trash", sign: "trash" }] : [])],
+    ["研究", research?.available() ? [{ name: "研究项目", view: "research", sign: "research" }] : []],
+    ["工作台", [{ name: "订阅与待处理", view: "inbox", sign: "feed", count: inbox.items.filter(item => item.state === "new").length },
+      { name: "任务中心", view: "jobs", sign: "tasks" },
+      ...(editor.available() ? [{ name: "废纸篓", view: "trash", sign: "trash" }] : [])]]],
   // The page and what is chosen on it are one step back.
   show: choose => {
     const before = stepping;
@@ -5083,14 +5121,17 @@ $("import-form").addEventListener("submit", event => {
 
 $("shelf-form").addEventListener("submit", event => {
   event.preventDefault();
-  if (!inbox || !isShelf() || busy) return;
-  if (view === "today" && shelf.available() && $("shelf-query").value.trim()) {
-    const query = $("shelf-query").value;
+  if (!inbox || busy || !canOpenView("shelf")) return;
+  const query = $("shelf-query").value;
+  if (!isShelf()) {
+    if (!query.trim() || !leavesSecret()) return;
     setView("shelf");
-    $("shelf-query").value = query;
-  }
+  } else if (view === "today" && shelf.available() && query.trim()) setView("shelf");
+  $("shelf-query").value = query;
   loadShelf();
 });
+// The cross in the field ends the search.
+$("shelf-query").addEventListener("search", () => { if (inbox && !busy && isShelf() && !$("shelf-query").value && shelfPage?.query) loadShelf(); });
 
 $("main-list").addEventListener("toggle", event => {
   const saved = event.target.dataset.history;
@@ -5134,7 +5175,7 @@ $("dialog").addEventListener("close", () => {
   const reader = reading;
   setBehind(false);
   $("dialog").classList.remove("as-page");
-  document.body.classList.remove("focused", "alone");
+  document.body.classList.remove("focused");
   // Going back arrives later and would undo what opens right now, so that takes over this step.
   const onward = inbox ? reader?.next : null;
   if (steps?.state?.open && !onward) dropStep();
@@ -5393,6 +5434,11 @@ document.addEventListener("click", event => {
       });
       return;
     case "clip": editor.capture(value); return;
+    case "nav": case "column": {
+      toggleColumn(action === "nav" ? "nav" : "side");
+      if (isShelf()) renderShelf();
+      return;
+    }
     case "reader-edit":
       if (ownArticle(reading)) returnFromReader(() => editor.edit(value));
       return;
@@ -5551,7 +5597,7 @@ document.addEventListener("click", event => {
       return;
     case "reader-nav":
       if (!reading?.data) return;
-      changeSide(reading, () => document.body.classList.toggle("alone"));
+      changeSide(reading, () => toggleColumn("nav"));
       $("reader-nav").setAttribute("aria-pressed", String(!document.body.classList.contains("alone")));
       return;
     case "reader-ask":
