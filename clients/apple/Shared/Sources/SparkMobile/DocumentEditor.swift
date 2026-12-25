@@ -323,6 +323,11 @@ extension ReaderPage {
     /// Moves the article into the trash. Nil when that worked, or why it did not.
     public func archive() async -> String? {
         guard let connection, let document, canEdit else { return "这篇现在不能移到废纸篓。" }
+        // The article of this phone that stands for the same goes too, or it would take the free place on the list.
+        if let joint = connection.joint, var row = joint.guests?.row(item.key.away) {
+            if joint.localID(of: row) != nil { row.away = .version }
+            return await joint.archive([row])
+        }
         if let problem = await connection.setArchived(true, id: item.id, rev: document.rev) {
             await read()
             return problem

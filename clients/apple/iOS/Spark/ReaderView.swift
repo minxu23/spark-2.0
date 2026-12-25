@@ -165,7 +165,7 @@ struct ReaderView: View {
             .confirmationDialog("移到废纸篓？", isPresented: $archiving, titleVisibility: .visible) {
                 Button("移到废纸篓", role: .destructive, action: archive)
             } message: {
-                Text(page.trashWords(syncs: session.librarySync?.isOn == true))
+                Text(trashWords)
                     + Text(page.hasDraft ? "没保存的修改会留在「我的」里。" : "")
             }
             .alert("没有划线", isPresented: Binding(get: { marking.failure != nil }, set: { if !$0 { marking.failure = nil } })) {} message: { Text(simplified: marking.failure ?? "") }
@@ -183,14 +183,40 @@ struct ReaderView: View {
                 FontShelf.shared.prepare(appearance.style.heading)
             }
             .modifier(Followed(page: page))
+            .onChange(of: page.isOver) { if $1 { dismiss() } }
+    }
+
+    /// Its name in the lists that are on the screen.
+    private var name: ShelfItem.Key { session.current?.name(of: page) ?? page.item.key }
+
+    /// This phone and the service have different texts of it.
+    private var versions: [Connection.Version] { session.current?.isLocal == true ? session.local?.versions(of: name) ?? [] : [] }
+
+    private var versionPicker: some View {
+        Picker("版本", selection: Binding(get: { name }, set: { other in
+            if other != name, !place.swap(name, for: other) { cited = session.local?.page(other) }
+        })) { ForEach(versions) { Text($0.title).tag($0.key) } }
     }
 
     private func archive() {
+        let name = name, current = session.current
+        var row = page.item
+        if name.isAway { row.away = .own }
+        let discarded = current?.discarding([row])
         Task {
             archiveProblem = await page.archive()
             guard archiveProblem == nil else { return }
-            if !place.close(page.item.key) { dismiss() }
+            if let discarded, let current { place.offer(discarded, of: current, session) }
+            if !place.close(name) { dismiss() }
         }
+    }
+
+    private var trashWords: String {
+        guard let connection = page.connection else { return "" }
+        var row = page.item
+        row.shared = page.isShared
+        if name.isAway { row.away = session.local?.localID(of: { var away = row; away.away = .own; return away }()) == nil ? .own : .version }
+        return (name.isAway ? session.local ?? connection : connection).trashWords([row], syncs: session.librarySync?.isOn == true)
     }
 
     private func takeRoom(_ take: Bool) {
@@ -249,6 +275,7 @@ struct ReaderView: View {
                 Button("笔记", image: .notes) { panel.toggle() }.disabled(styling)
                 Menu("更多", systemImage: "ellipsis.circle") {
                     // The one under the title is out of reach in the middle of a text.
+                    if versions.count > 1 { versionPicker.pickerStyle(.inline) }
                     if page.sections.count > 1 { drafts.pickerStyle(.inline) }
                     if page.bilingual != nil { languages.pickerStyle(.inline) }
                     if outline.count > 1 {
@@ -463,6 +490,14 @@ struct ReaderView: View {
                 .textSelection(.enabled)
             // Wide spaces, as in Spark 1.0.
             Text(verbatim: page.facts.joined(separator: "　")).font(.meta).foregroundStyle(Color.tone(.muted))
+            if versions.count > 1 {
+                Menu { versionPicker } label: {
+                    HStack(spacing: 4) { Text(versions.first { $0.key == name }?.title ?? "版本"); Image(systemName: "chevron.down").imageScale(.small).accessibilityHidden(true) }
+                        .font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.accent)).padding(.horizontal, 14).frame(minHeight: 32).background(Color.chosen, in: Capsule())
+                        .frame(minHeight: 44).contentShape(.rect)
+                }
+                .accessibilityHint("切换版本")
+            }
             if page.sections.count > 1 {
                 drafts.pickerStyle(.segmented).controlSize(.large).fixedSize()
             }

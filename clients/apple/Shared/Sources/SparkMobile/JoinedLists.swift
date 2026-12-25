@@ -131,6 +131,12 @@ extension Connection {
         session?.librarySync?.want(row.there)
     }
 
+    /// The name of an open article in the lists of this phone, also when the page belongs to the service.
+    public func name(of page: ReaderPage) -> ShelfItem.Key { isLocal && !page.isLocal ? page.item.key.away : page.item.key }
+
+    /// How many places of the article the person marked, on either side.
+    public func marks(of item: ShelfItem) -> Int { names(item.key).map { host($0)?.store.record($0.there).highlights.count ?? 0 }.max() ?? 0 }
+
     // MARK: 「今天」
 
     func refreshJoinedToday() async {

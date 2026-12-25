@@ -61,7 +61,7 @@ struct MineView: View {
                     .listRowBackground(Color.tone(.soft))
                 }
                 Section {
-                    NavigationLink { InboxView(connection: connection).subPage() } label: {
+                    NavigationLink { InboxView(connection: connection.isLocal ? session.connection ?? connection : connection).subPage() } label: {
                         LabeledContent("待提交", value: inbox.waiting == 0 ? "" : "\(inbox.waiting)")
                     }
                 }

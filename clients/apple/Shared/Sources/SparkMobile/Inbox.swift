@@ -64,7 +64,7 @@ public struct InboxItem: Codable, Sendable, Equatable, Identifiable {
     /// The episode that the address names, or nil for every other page.
     public var video: String? { address.flatMap(Self.video(in:)) }
 
-    static func video(in address: String) -> String? {
+    public static func video(in address: String) -> String? {
         guard let parts = URLComponents(string: address), ["http", "https"].contains(parts.scheme?.lowercased()),
               let host = parts.host?.lowercased() else { return nil }
         let steps = parts.path.split(separator: "/").map(String.init)

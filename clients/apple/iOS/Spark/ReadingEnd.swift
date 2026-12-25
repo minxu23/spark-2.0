@@ -104,18 +104,10 @@ struct UndoBar: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
             if let undo = marking.undo {
-                HStack(spacing: 14) {
-                    Text(undo.removed.isEmpty ? "已划线" : "已删除划线")
-                    Button("撤销") {
-                        if undo.removed.isEmpty { page.removeHighlights(undo.highlights) } else { for old in undo.removed { page.putBack(old) } }
-                        marking.undo = nil
-                    }
-                    .fontWeight(.semibold).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                UndoToast(text: undo.removed.isEmpty ? "已划线" : "已删除划线") {
+                    if undo.removed.isEmpty { page.removeHighlights(undo.highlights) } else { for old in undo.removed { page.putBack(old) } }
+                    marking.undo = nil
                 }
-                .font(.callout).foregroundStyle(Color.tone(.onControl))
-                .padding(.horizontal, 18)
-                .background(Color.tone(.control), in: Capsule())
-                .padding(.bottom, 12)
                 .task(id: undo.id) {
                     if spoken { AccessibilityNotification.Announcement(undo.removed.isEmpty ? "已划线，可以撤销" : "已删除划线，可以撤销").post() }
                     guard (try? await Task.sleep(for: .seconds(spoken ? 15 : 5))) != nil else { return }

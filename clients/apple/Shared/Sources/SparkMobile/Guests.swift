@@ -55,7 +55,7 @@ import SparkCore
         let now: Int
     }
 
-    let service: Connection
+    public let service: Connection
     private weak var local: Connection?
     private let library: LocalLibrary
 
@@ -140,6 +140,8 @@ import SparkCore
             await join()
             guard !isGone else { return }
             (loading, problem, last) = (false, nil, Date())
+            // 「今天」 tells how many episodes are being worked on.
+            if service.hasTasks { Task { await service.tasks.load() } }
             await local?.refreshLists()
         } catch {
             guard !isGone else { return }
@@ -225,7 +227,7 @@ import SparkCore
 
 extension ShelfItem {
     /// As the service itself names it.
-    var there: ShelfItem {
+    public var there: ShelfItem {
         var item = self
         item.away = nil
         return item

@@ -3,7 +3,7 @@ import SparkCore
 
 /// An article that 「推荐」 shows, and why. No model is asked.
 public struct Pick: Sendable, Equatable {
-    public internal(set) var item: ShelfItem
+    public var item: ShelfItem
     public let reason: String
 }
 

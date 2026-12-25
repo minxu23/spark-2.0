@@ -580,6 +580,8 @@ public extension ShelfItem {
     /// True until a saved credential has been checked.
     public private(set) var restoring = false
     public private(set) var restoreProblem: String?
+    /// The system says that there is no network at all.
+    public var isOffline = false
     public private(set) var notice: String?
     /// Whether this device keeps the credential after the app ends.
     public private(set) var remembers = false

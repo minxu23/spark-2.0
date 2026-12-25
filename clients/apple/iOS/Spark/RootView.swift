@@ -54,6 +54,10 @@ struct RootView: View {
                 WelcomeView()
             }
         }
+        .undoes()
+        .fullScreenCover(item: $place.finding) { finding in
+            if let connection = session.current { SearchView(connection: connection, scope: finding.part).environment(\.isPhone, isPhone).environment(\.tabRoom, 0).simplifiedChinese() }
+        }
         .environment(\.isPhone, isPhone)
         .environment(\.tabRoom, isPhone ? TabStrip.room(hasHomeLine: hasHomeLine) : 0)
         .background(Color.tone(.paper))
@@ -68,9 +72,15 @@ struct RootView: View {
         .onFold { place.fold = $0 }
         .onChange(of: phase) {
             // Access may have ended while the app was away.
-            if phase == .active { Task { await session.recheck() } }
+            if phase == .active {
+                Task {
+                    await session.recheck()
+                    await session.local?.refreshGuests(always: false)
+                }
+            }
         }
         .onChange(of: session.current?.id) { place.reset() }
+        .onChange(of: session.connection?.id) { old, _ in if old != nil { place.leaveService() } }
         .task(id: Collecting(library: session.showsLocal, service: session.connection?.id, waiting: inbox.waiting)) { await session.collectAll(from: inbox) }
         // After the reset above, which a new connection brings.
         .task(id: session.destination) {

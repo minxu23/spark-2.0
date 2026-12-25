@@ -346,8 +346,8 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
 
 extension ShelfItem.Key {
     /// The same article in the lists of this phone, and as the service itself names it.
-    var away: Self { .init(kind: kind, id: id, isAway: true) }
-    var there: Self { .init(kind: kind, id: id) }
+    public var away: Self { .init(kind: kind, id: id, isAway: true) }
+    public var there: Self { .init(kind: kind, id: id) }
 
     private static let prefix = "away/"
     /// No article of this phone has a stroke in its name.

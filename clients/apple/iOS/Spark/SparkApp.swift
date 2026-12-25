@@ -26,11 +26,14 @@ import SwiftUI
                 .task { session.restore() }
                 .task {
                     // Pages that waited while Spark stayed open.
-                    for await path in NWPathMonitor() where path.status == .satisfied {
+                    for await path in NWPathMonitor() {
+                        session.isOffline = path.status != .satisfied
+                        guard !session.isOffline else { continue }
                         session.reconnect()
                         session.episodes?.resume()
                         await session.local?.clipper?.run()
                         await session.librarySync?.resume()
+                        await session.local?.refreshGuests(always: false)
                     }
                 }
                 .onChange(of: session.episodes?.isWorking) { if let episodes = session.episodes { LongWork.follow(episodes) } }
@@ -106,8 +109,13 @@ private struct SceneView: View {
     var review: ReviewChoice?
     var search = ""
     var searching = false
+    /// The search of a phone, which lies over everything.
+    var finding: Finding?
+    /// The last step that can be taken back.
+    var undo: Undo?
     /// All articles of one source, on the shelf.
-    func open(source: String) { (tab, shelf, base) = (.shelf, nil, ShelfFilter(source: source)) }
+    func open(source: String) { open(ShelfFilter(source: source)) }
+    func open(_ part: ShelfFilter) { (tab, shelf, base, finding) = (.shelf, nil, part, nil) }
 
     /// Room for three columns: the overview, the list and an article, or the list, an article and its notes.
     var wide = false
@@ -148,6 +156,7 @@ private struct SceneView: View {
     }
 
     func go(to destination: MobileSession.Destination) {
+        finding = nil
         switch destination {
         case .article(let key): (tab, today) = (.today, key)
         case .review(let id): (tab, review) = (.review, .session(id))
@@ -157,12 +166,31 @@ private struct SceneView: View {
 
     func reset() {
         (tab, today, shelf, search, searching) = (.today, nil, nil, "", false)
-        (base, review) = (nil, nil)
+        (base, review, finding, undo) = (nil, nil, nil, nil)
+    }
+
+    /// The service was left. What came from it closes, and so does a step that only it could take back.
+    func leaveService() {
+        if today?.isAway == true { today = nil }
+        if shelf?.isAway == true { shelf = nil }
+        if case .report(let key) = review, key.isAway { review = nil }
+        (finding, undo) = (nil, nil)
+    }
+
+    /// Another text of the same article. False when the open tab shows it on top of something else.
+    func swap(_ key: ShelfItem.Key, for other: ShelfItem.Key) -> Bool {
+        guard finding == nil else { return false }
+        switch tab {
+        case .today where today == key: today = other
+        case .shelf where shelf == key: shelf = other
+        default: return false
+        }
+        return true
     }
 
     /// Leaves an article that is gone. False when the open tab shows it on top of something else.
     func close(_ key: ShelfItem.Key) -> Bool {
-        let shows = switch tab {
+        let isOpen = switch tab {
         case .today: today == key
         case .shelf: shelf == key
         case .review: review == .report(key)
@@ -171,11 +199,22 @@ private struct SceneView: View {
         if today == key { today = nil }
         if shelf == key { shelf = nil }
         if review == .report(key) { review = nil }
-        return shows
+        return isOpen && finding == nil
     }
 
-    /// Searches everything, wherever the person was.
-    func searchAll() {
-        (tab, base, shelf, searching) = (.shelf, ShelfFilter(), nil, true)
+    /// A phone has a page for it. Elsewhere the list on the shelf has a field of its own.
+    func search(_ part: ShelfFilter, isPhone: Bool) {
+        if isPhone { finding = Finding(part: part) } else { (tab, base, shelf, searching) = (.shelf, part, nil, true) }
     }
+}
+
+struct Finding: Identifiable, Equatable {
+    let id = UUID()
+    let part: ShelfFilter
+}
+
+struct Undo: Identifiable {
+    let id = UUID()
+    let text: String
+    let run: @MainActor () -> Void
 }

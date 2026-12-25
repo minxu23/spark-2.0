@@ -42,6 +42,37 @@ extension Connection {
         return await service.move(true, id: item.id, rev: service.listed(item.there).rev)
     }
 
+    /// What went into the trash, on this phone and on the service.
+    public struct Discarded: Sendable, Equatable {
+        let here, there: [String]
+        public let count: Int
+    }
+
+    /// To be asked before they go, because afterwards nobody knows which belong together.
+    public func discarding(_ items: [ShelfItem]) -> Discarded {
+        Discarded(here: items.compactMap { $0.away == nil ? $0.id : localID(of: $0) }, there: items.compactMap { $0.away == nil ? nil : $0.id }, count: items.count)
+    }
+
+    /// Takes them out of the trash again. Returns what went wrong.
+    public func putBack(_ items: Discarded) async -> String? {
+        var problem: String?
+        func back(_ ids: [String], _ host: Connection?) async {
+            for id in ids {
+                guard let host, !host.ended else { problem = problem ?? "连接已经断开。"; return }
+                do {
+                    let content = try await host.client.content(id)
+                    // One that did not go has nothing to come back from.
+                    if content.archived, let failure = await host.move(false, id: id, rev: content.rev) { problem = problem ?? failure }
+                } catch { problem = problem ?? MobileSession.message(error) }
+            }
+        }
+        await back(items.here, self)
+        await back(items.there, guests?.service)
+        await refreshLists()
+        if !items.there.isEmpty { await refreshGuests() }
+        return problem
+    }
+
     /// Whether it left the lists of this phone.
     public func isGone(_ item: ShelfItem) -> Bool { item.away == nil ? !knows(item.key) : guests?.row(item.key) == nil }
 

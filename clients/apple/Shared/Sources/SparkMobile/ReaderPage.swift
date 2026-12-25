@@ -700,6 +700,8 @@ import SparkCore
     public nonisolated static let stay = Duration.seconds(20)
 
     public var isLocal: Bool { connection?.isLocal == true }
+    /// The service that it came from was left. Nothing of it may stay on the screen.
+    public var isOver: Bool { connection?.ended != false }
     public func stayed(_ now: Date = Date()) {
         guard document != nil else { return }
         store?.change(item.key, shows: false) { $0.stayed = now }
