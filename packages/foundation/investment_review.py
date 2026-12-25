@@ -3,7 +3,7 @@
 from . import investment_rules as rules
 
 # What a reader of two versions of a memo wants to know about. The rest is noise there.
-COMPARED = ("option", "calculation", "thesis", "condition", "task", "round", "opinion", "observation", "promise", "outlook")
+COMPARED = ("option", "calculation", "thesis", "condition", "task", "round", "opinion", "observation", "promise", "outlook", "tranche")
 WRITTEN = ("title", "request", "amount", "option", "strategy", "worst", "plan", "summary")
 DISSENT = ("oppose", "conditional", "undecided")
 
@@ -66,6 +66,7 @@ def compiled(target, memo):
         options=keys(pointed("option")), outlooks=keys(pointed("outlook")), valuations=keys(pointed("calculation")),
         assumptions=keys(item for item in pointed("thesis") if item["data"]["status"] != "retired"),
         prerequisites=keys(item for item in pointed("condition") if item["data"]["purpose"] == "prerequisite" or item["data"].get("blocking")),
+        tranches=keys(item for item in pointed("tranche") if item["data"]["status"] != "cancelled"),
         gaps=keys(item for item in pointed("task") if item["data"]["state"] == "open"),
         # Nobody can leave these out, whatever the summary says.
         dissent=keys(dissent), replies=keys(item for item in opinions if item["data"].get("to") in heard),

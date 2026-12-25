@@ -15,19 +15,21 @@ globalThis.createInvestmentAnalysis = page => {
     finding: { fact: "事实", counter: "反证", inference: "推断", unknown: "未知项", next: "后续行动" },
     guidance: { below: "低于指引", above: "高于指引", within: "在指引内" },
     informant: { customer: "已买的客户", prospect: "没买的客户", former: "前员工", peer: "同行", expert: "专家", company: "公司自己" },
+    tranche: { planned: "计划中", reserved: "已预留", committed: "已承诺", paid: "已投出", cancelled: "已取消" },
     standing: { watch: "关注中", focus: "重点", paused: "暂缓", excluded: "已排除" }
   });
-  Object.assign(page.types, { preview: "发布前预期", promise: "管理层承诺", variance: "偏差说明", calculation: "测算", investigation: "调查", finding: "调查结果", outlook: "成败设想" });
+  Object.assign(page.types, { preview: "发布前预期", promise: "管理层承诺", variance: "偏差说明", calculation: "测算", investigation: "调查", finding: "调查结果", outlook: "成败设想", tranche: "投入计划" });
   Object.assign(page.fieldNames, {
     topic: "主题", speaker: "谁说的", cause: "主要原因", action: "措施", items: "指标和预期", low: "指引下限", high: "指引上限", expected: "我的预期", guidance: "公司的说法",
     method: "方法", currency: "币种", year: "基准年", option: "对应方案", terminal: "终值", basis: "倍数的口径", inputs: "填写的数值", peers: "可比公司", multiple: "倍数",
     scenarios: "情景", changes: "情景", sensitivity: "敏感性", rows: "敏感性取值", columns: "敏感性取值", note: "备注", steps: "步骤", limits: "上限", entity: "对象",
     round: "轮次", elapsed: "用时（秒）", step: "步骤", investigation: "调查", used: "已采用", feed: "数据来源", observation: "引用的数值", secrets: "保密词",
-    strength: "最突出的强项", upside: "做成了会怎样", premises: "要同时成立的判断", downside: "最坏会怎样", calculation: "测算", subject: "对象", subjects: "研究对象", informant: "访谈来源"
+    strength: "最突出的强项", upside: "做成了会怎样", premises: "要同时成立的判断", downside: "最坏会怎样", calculation: "测算", subject: "对象", subjects: "研究对象", informant: "访谈来源", override: "提前投出的理由"
   });
   Object.assign(page.reasons, {
     external_off: "项目设置里没有允许外部查询。", secret_in_query: "查询内容含有项目的保密词，没有保存。", plan_locked: "计划批准后不能修改，请另建一次调查。",
     investigation_state: "调查的状态刚有变化，请重新打开项目。", investigation_running: "这次调查正在一台 Mac 上运行，请等它结束，或在那台 Mac 上暂停。",
+    conditions_open: "还有条件没有确认满足。仍要标为已投出时，请写明理由。", tranche_paid: "已投出的一期不能删除。记错时请改为已取消，并写明更正原因。",
     source_closed: "这个来源的条款不允许把内容交给模型。", subject_in_use: "还有指标或成败设想属于这个对象，不能移除。请先把它们改到别的对象，或删除它们。"
   });
   /** Older services refuse these fields, so nothing offers them there. */
@@ -43,7 +45,12 @@ globalThis.createInvestmentAnalysis = page => {
     variance: [["metric", "指标", "metric*"], ["period", "期间", "period*"], ["cause", "主要原因", "cause"], ["reason", "说明", "text"], ["owner", "负责人", "member"],
       ["action", "措施", "text"], ["due", "期限", "date"]]
   });
-  for (const group of ["promise", "cause"]) page.requiredChoices.add(group);
+  const paid = draft => draft.status === "paid";
+  page.forms.tranche = [["name", "名称", "line", "例如：第一期，设备采购"], ["amount", "金额", "line", "只填数字，写全额，例如 30000000"], ["currency", "币种", "line", "例如 CNY"], ["status", "状态", "tranche"],
+    ["conditions", "要先满足的条件", "condition[]"], ["due", "预计投出日", "date", "到这一天会提醒"], ["paidOn", "实际投出日", "date", "", paid],
+    ["override", "条件没有满足仍投出的理由", "text", "", draft => paid(draft) && (draft.override || unmet(draft).length > 0)],
+    ["correction", "更正原因", "text", "改动已投出的金额、币种、日期或状态时必须填写", (_, old) => old && paid(old.data)], ["note", "备注", "text"]];
+  for (const group of ["promise", "cause", "tranche"]) page.requiredChoices.add(group);
 
   // The same as contracts/schemas/investment/starters.json. A test compares the two.
   const starters = [
@@ -511,6 +518,67 @@ globalThis.createInvestmentAnalysis = page => {
     return `<p class="muted">${esc("访谈来源　" + [...kinds.map(kind => `${words.informant[kind]} ${count(talks.filter(item => item.data.informant === kind))}`), ...(unknown ? [`未注明 ${unknown}`] : [])].join(" · "))}</p>`;
   }
 
+  // Money in stages. It is recorded here and never moved.
+
+  const funded = () => page.capabilities()?.investment?.funding === true;
+  const stages = ["planned", "reserved", "committed", "paid"];
+  /** Conditions that nobody has confirmed yet, or that lost their evidence. */
+  const unmet = data => (data.conditions ?? []).filter(id => page.project().conditions[id]?.fulfilled !== true);
+  const cash = (value, currency) => `${short(value, 4)} ${currency}`;
+
+  /** One stage as a line of plain text. A memo passes in the versions of the records it was submitted with. */
+  function trancheLine({ data }, find = (type, id) => page.record(type, id)) {
+    return [data.name, cash(data.amount, data.currency), word("tranche", data.status), paid(data) ? "投出于 " + data.paidOn : data.due && "预计 " + data.due,
+      data.conditions?.length && "条件：" + data.conditions.map(id => find("condition", id)?.data.text ?? "已删除的条件").join("、"), data.override && "条件没有满足仍投出的理由：" + data.override].filter(Boolean).join("　");
+  }
+
+  /** Sums decimal texts exactly. */
+  function plus(a, b) {
+    const places = Math.max(...[a, b].map(text => text.split(".")[1]?.length ?? 0));
+    const units = text => { const [whole, rest = ""] = text.split("."); return BigInt(whole + rest.padEnd(places, "0")); };
+    const sum = String(units(a) + units(b)).padStart(places + 1, "0");
+    return places ? `${sum.slice(0, -places)}.${sum.slice(-places)}`.replace(/\.?0+$/, "") : sum;
+  }
+
+  const moneyTable = rows => `<div class="inv-scroll"><table><thead><tr><th>币种</th>${stages.map(name => `<th>${word("tranche", name)}</th>`).join("")}</tr></thead><tbody>
+    ${rows.map(row => `<tr><th scope="row">${esc(row.currency)}</th>${stages.map(name => `<td class="inv-number">${esc(short(row[name], 4))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+
+  function renderTranches() {
+    if (!funded() || page.project().info.kind !== "enterprise") return "";
+    const items = page.current("tranche").sort((a, b) => (a.data.paidOn ?? a.data.due ?? "9999").localeCompare(b.data.paidOn ?? b.data.due ?? "9999") || a.seq - b.seq);
+    const totals = page.past() ? [] : page.project().funding ?? [];
+    return heading("投入计划", add("tranche", "新增一期")) + (items.length ? `${totals.length ? moneyTable(totals) : ""}${items.map(item => {
+      const { data } = item, waiting = page.past() ? [] : unmet(data), open = !["paid", "cancelled"].includes(data.status);
+      return `<article class="inv-item"><div class="inv-line"><strong>${esc(data.name)}</strong><span class="inv-number">${esc(cash(data.amount, data.currency))}</span>${chip(word("tranche", data.status))}
+        ${open && data.conditions?.length && !page.past() ? chip(waiting.length ? `还有 ${waiting.length} 项条件没有满足` : "条件已满足") : ""}${menu(item)}</div>
+        <p class="muted">${esc([paid(data) ? "投出于 " + data.paidOn : data.due && "预计 " + data.due, data.correction && "更正：" + data.correction].filter(Boolean).join(" · "))}</p>
+        ${(data.conditions ?? []).map(id => `<p class="muted">条件：${esc(page.label("condition:" + id))}${page.past() ? "" : waiting.includes(id) ? "（未确认满足）" : "（已满足）"}</p>`).join("")}
+        ${data.override ? `<p class="inv-prose">${esc("条件没有满足仍投出的理由：" + data.override)}</p>` : ""}${data.note ? `<p class="inv-prose">${esc(data.note)}</p>` : ""}</article>`;
+    }).join("")}<p class="muted">项目的全部参与人都能看到金额。这里只做记录，条件满足时会提醒，不会付款。不同币种不相加。</p>`
+      : nothing("还没有分期。把投入分成几期，写明金额和每期要先满足的条件。"));
+  }
+
+  function showFunding() {
+    page.perform(async () => {
+      const items = [], totals = new Map();
+      let after = "";
+      do {
+        const next = await page.post("investment_funding", { after });
+        items.push(...next.items);
+        after = next.next;
+      } while (after);
+      for (const row of items.flatMap(item => item.funding)) {
+        const sum = totals.get(row.currency) ?? { currency: row.currency, ...Object.fromEntries(stages.map(name => [name, "0"])) };
+        for (const name of stages) sum[name] = plus(sum[name], row[name]);
+        totals.set(row.currency, sum);
+      }
+      page.modal("投入汇总", `<p class="muted">只包含你参与的方案建议项目，别人看到的合计可能不同。不同币种不相加，也不折算。已归档的项目只计已承诺和已投出。</p>
+        ${items.length ? `<h3>合计</h3>${moneyTable([...totals.values()].sort((a, b) => a.currency < b.currency ? -1 : 1))}${items.map(item => `<article class="inv-item"><div class="inv-line"><strong>${esc(item.name)}</strong>
+          ${item.state === "archived" ? chip("已归档") : ""}<div class="actions">${button("打开项目", "inv-open", item.id)}</div></div>${moneyTable(item.funding)}</article>`).join("")}`
+          : nothing("还没有项目写了投入计划。在方案建议项目的「判断与证据」里新增。")}`);
+    });
+  }
+
   // Subjects side by side
 
   const plain = name => name.normalize("NFKC").trim().toLowerCase();
@@ -682,7 +750,7 @@ globalThis.createInvestmentAnalysis = page => {
   }
 
   const actions = {
-    "inv-preview": previewForm, "inv-row": () => addRow(), "inv-calculation": () => calculationForm(), "inv-recalculate": recalculate, "inv-starters": startersForm, "inv-subjects": subjectsForm, "inv-subject-row": () => page.subjectRow(), "inv-subject-assign": assignForm, "inv-batch": listForm,
+    "inv-preview": previewForm, "inv-row": () => addRow(), "inv-calculation": () => calculationForm(), "inv-recalculate": recalculate, "inv-starters": startersForm, "inv-subjects": subjectsForm, "inv-subject-row": () => page.subjectRow(), "inv-subject-assign": assignForm, "inv-batch": listForm, "inv-funding": showFunding,
     "inv-variance": value => {
       const row = page.project().analysis.plan[Number(value)];
       page.edit("variance", null, { metric: row.metric, period: row.period });
@@ -700,5 +768,5 @@ globalThis.createInvestmentAnalysis = page => {
       ...entry.problems.map(text => problem(text, data.method))].join("；")].filter(Boolean).join("："))].join("\n");
   }
 
-  return { actions, brief, figures, companies, describe, feedText, renderInvestigations, renderMetrics, calculationForm, short, starters, defined, definitions, paired, subjects, subjectName, outlookLines, renderOutlooks, renderInformants, renderComparison };
+  return { actions, brief, figures, companies, describe, feedText, renderInvestigations, renderMetrics, calculationForm, short, starters, defined, definitions, paired, subjects, subjectName, outlookLines, renderOutlooks, funded, trancheLine, renderTranches, renderInformants, renderComparison };
 };

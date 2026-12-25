@@ -135,6 +135,8 @@ class InvestmentRules(unittest.TestCase):
         if "passed" in step:
             found = target.passed()
             self.assertEqual(found and dict(decision=found["decision"]["id"], outcome=(found["outcome"] or {"id": ""})["id"], next=found["next"]), step["passed"])
+        if "funding" in step:
+            self.assertEqual(target.funding(), step["funding"])
         for name in ("sealed", "outdated"):
             if name in step:
                 found = [item["id"] for item in target.current("calculation") if getattr(target, name)(item)]

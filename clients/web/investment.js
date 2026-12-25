@@ -391,6 +391,7 @@ globalThis.createInvestment = host => {
       ...current("thesis").filter(item => item.data.nextReview && !["refuted", "retired"].includes(item.data.status)).map(item => [item.data.nextReview, item]),
       ...current("task").filter(item => item.data.due && item.data.state === "open").map(item => [item.data.due, item]),
       ...current("promise").filter(item => item.data.due && ["open", "revised"].includes(item.data.status)).map(item => [item.data.due, item]),
+      ...current("tranche").filter(item => item.data.due && ["planned", "reserved", "committed"].includes(item.data.status)).map(item => [item.data.due, item]),
       ...current("variance").filter(item => item.data.due).map(item => [item.data.due, item])
     ].filter(([date]) => date > today).sort((a, b) => a[0].localeCompare(b[0]));
   }
@@ -451,7 +452,7 @@ globalThis.createInvestment = host => {
       <small>${esc([topicName(item.data.topic) || word("project", item.kind), word("access", item.access), item.readonly ? "缺少负责人" : ""].filter(Boolean).join(" · "))}</small></div>
       ${button("打开", "inv-open", item.id)}</div>`;
     const active = (list ?? []).filter(item => item.state === "active"), archived = (list ?? []).filter(item => item.state === "archived");
-    return `<div class="actions inv-create">${button("新建研究项目", "inv-create", "", "primary")}${host.capabilities().investment.analysis ? button("批量新建", "inv-batch") : ""}${reviews.capable() && list?.length ? button("跨项目复盘", "inv-lessons") : ""}</div>
+    return `<div class="actions inv-create">${button("新建研究项目", "inv-create", "", "primary")}${host.capabilities().investment.analysis ? button("批量新建", "inv-batch") : ""}${reviews.capable() && list?.length ? button("跨项目复盘", "inv-lessons") : ""}${analysis.funded() && list?.some(item => item.kind === "enterprise") ? button("投入汇总", "inv-funding") : ""}</div>
       ${active.length ? `<section class="bucket reading-list" aria-label="进行中的项目">${active.map(row).join("")}</section>`
         : nothing("还没有研究项目。项目把判断、证据、数值和决策放在一起，资料仍留在原处。")}
       ${archived.length ? `<details class="bucket"><summary>已归档 ${archived.length}</summary>${archived.map(row).join("")}</details>` : ""}`;
@@ -476,7 +477,7 @@ globalThis.createInvestment = host => {
   function dueRow({ key: name, date, type, id }) {
     const act = type === "round" ? button("写意见", "inv-opinion", id) : type === "decision" ? button("记录结果", "inv-new", `decision|outcome:${looked(id)}`) : button("处理", "inv-edit", `${type}:${id}`);
     return `<div class="inv-item inv-line"><span>${esc(date)}</span><span class="muted">${types[type]}</span><span>${esc(label(`${type}:${id}`))}</span>
-      ${editable() || type === "round" && project.info.state === "active" && !project.info.readonly ? `<div class="actions">${act}${editable() ? button("明天再说", "inv-hide", name) : ""}</div>` : ""}</div>`;
+      ${type === "tranche" && record(type, id)?.data.due !== date ? chip("条件已满足") : ""}${editable() || type === "round" && project.info.state === "active" && !project.info.readonly ? `<div class="actions">${act}${editable() ? button("明天再说", "inv-hide", name) : ""}</div>` : ""}</div>`;
   }
 
   function renderOverview() {
@@ -525,9 +526,9 @@ globalThis.createInvestment = host => {
     add("来源的新条目", [...fresh.filter(item => item.state === "match").map(item => host.link(item.url, item.title)),
       ...(other ? [`另有 ${other} 条未包含关键词`] : [])]);
     for (const [title, lines] of [...analysis.brief(latest), ...reviews.brief(latest)]) add(title, lines.map(esc));
-    add("待办、事件、方案与设想", latest.filter(item => ["task", "event", "option", "outlook"].includes(item.type)).map(item => {
+    add("待办、事件、方案与设想", latest.filter(item => ["task", "event", "option", "outlook", "tranche"].includes(item.type)).map(item => {
       if (!item.data) return esc("已删除：" + label(key(item)));
-      const state = item.type === "event" ? word("eventStatus", item.data.status) : word("state", item.data.state);
+      const state = item.type === "event" ? word("eventStatus", item.data.status) : item.type === "tranche" ? word("tranche", item.data.status) : word("state", item.data.state);
       return esc(label(key(item)) + (state ? `（${state}）` : ""));
     }));
     add("决策与报告", latest.filter(item => ["decision", "report"].includes(item.type) && item.data).map(item => esc(label(key(item)))));
@@ -577,6 +578,7 @@ globalThis.createInvestment = host => {
       }).join("") || nothing("还没有条件。条件写明什么情况下要推翻或重新检查判断。")}
       ${project.info.kind === "enterprise" ? heading("方案", add("option", "新增方案")) + `<div class="inv-scroll"><table><thead><tr><th>方案</th><th>投入</th><th>资金来源</th><th>时间</th><th>预期效益</th><th>风险</th><th>退出方式</th><th></th></tr></thead><tbody>
         ${current("option").map(item => `<tr><th scope="row">${esc(item.data.name)}</th>${["investment", "funding", "timing", "benefits", "risks", "exit"].map(name => `<td>${esc(item.data[name] ?? "—")}</td>`).join("")}<td>${menu(item)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+      ${analysis.renderTranches()}
       ${analysis.renderOutlooks()}
       ${heading("待办", (editable() ? button("从模板加入问题", "inv-questions") : "") + add("task", "新增待办"))}
       ${tasks.map(item => `<article class="inv-item"><div class="inv-line"><span>${esc(item.data.question)}</span>${chip(word("state", item.data.state))}${menu(item)}</div>
@@ -739,6 +741,10 @@ globalThis.createInvestment = host => {
         else delete data[name];
       }
     }
+    if (type === "tranche") {
+      if (data.amount) data.amount = data.amount.replace(/[,，\s]/g, "");
+      if (data.currency) data.currency = data.currency.toUpperCase();
+    }
     for (const [name, , , , applies] of fields) if (applies && !applies(data, old)) delete data[name];
     return data;
   }
@@ -746,7 +752,7 @@ globalThis.createInvestment = host => {
   function starting(type) {
     const today = project.today, owner = me();
     return { thesis: { status: "pending", owner }, condition: { kind: "metric", purpose: "refute", owner }, metric: { scope: "consolidated", span: "single" },
-      observation: { kind: "actual", metric: current("metric")[0]?.id }, evidence: { nature: "disclosed" }, option: {}, outlook: {}, task: { owner, blocking: false, state: "open" },
+      observation: { kind: "actual", metric: current("metric")[0]?.id }, evidence: { nature: "disclosed" }, option: {}, outlook: {}, tranche: { status: "planned", currency: current("tranche").at(-1)?.data.currency ?? "CNY" }, task: { owner, blocking: false, state: "open" },
       event: { status: "expected", date: today }, promise: { status: "open" }, variance: { cause: "information", owner, metric: current("metric")[0]?.id }, decision: { date: today } }[type];
   }
 
@@ -794,7 +800,7 @@ globalThis.createInvestment = host => {
     let base = item?.rev ?? 0;
     const kept = { ...start };
     if (item) for (const name of ["reason", "signal"]) if (type === "thesis") delete kept[name];
-    if (item && type === "observation") delete kept.correction;
+    if (item && ["observation", "tranche"].includes(type)) delete kept.correction;
     if (item && hides(item, "value")) delete kept.value;
     dialog(title || `${item ? "修改" : "新增"}${types[type]}`, `<div id="inv-conflict"></div>${fields.map(entry => control(entry, kept)).join("")}`, "保存", () => {
       const data = collect(type, kept, fields, item);
@@ -1397,11 +1403,11 @@ globalThis.createInvestment = host => {
   function snapshot(id) {
     const { records: kept, materials: files, subjects: named } = record("decision", id).data.snapshot;
     const frozen = (type, name) => versions(type, name).find(item => item.data && kept.some(entry => entry[0] === type && entry[1] === name && entry[2] === item.rev));
-    const rows = kept.map(([type, name, rev]) => versions(type, name).find(item => item.rev === rev)).filter(item => item?.data && ["thesis", "condition", "observation", "task", "option", "outlook"].includes(item.type));
-    modal("当时的依据", `<p>保存这个决定时的版本。之后的修改不会改变这里的内容。</p>${["thesis", "condition", "observation", "task", "option", "outlook"].map(type => {
+    const rows = kept.map(([type, name, rev]) => versions(type, name).find(item => item.rev === rev)).filter(item => item?.data && ["thesis", "condition", "observation", "task", "option", "tranche", "outlook"].includes(item.type));
+    modal("当时的依据", `<p>保存这个决定时的版本。之后的修改不会改变这里的内容。</p>${["thesis", "condition", "observation", "task", "option", "tranche", "outlook"].map(type => {
       const items = rows.filter(item => item.type === type);
       return items.length ? `<h3>${types[type]}</h3><ul class="inv-brief">${items.map(item => {
-        const latest = versions(type, item.id).at(-1), text = type === "observation" ? `${periodName(item.data.period)}　${label("metric:" + item.data.metric)}　${locked(item) ? reviews.withheld : figure(item)}` : type === "outlook" ? analysis.outlookLines(item, frozen, named).join("；") : item.data.statement ?? item.data.text ?? item.data.question ?? item.data.name;
+        const latest = versions(type, item.id).at(-1), text = type === "observation" ? `${periodName(item.data.period)}　${label("metric:" + item.data.metric)}　${locked(item) ? reviews.withheld : figure(item)}` : type === "tranche" ? analysis.trancheLine(item, frozen) : type === "outlook" ? analysis.outlookLines(item, frozen, named).join("；") : item.data.statement ?? item.data.text ?? item.data.question ?? item.data.name;
         return `<li>${esc(text)}${type === "thesis" ? `（${word("status", item.data.status)}）` : ""}${latest.rev !== item.rev ? ' <span class="muted">后来改过</span>' : ""}</li>`;
       }).join("")}</ul>` : "";
     }).join("")}<h3>材料</h3><ul class="inv-brief">${files.map(([name]) => {
@@ -1605,13 +1611,13 @@ globalThis.createInvestment = host => {
   const reviews = globalThis.createInvestmentReviews({
     $, esc, button, select, field, input, heading, nothing, chip, add, word, words, types, fieldNames, reasons, forms, newID, record, current, versions, person, label, key,
     editable, periodName, positionText, moment, readable, quoteLink, perform, send, post, done, refresh, dialog, modal, notify, edit, differences, showMaterial, download: host.download, me, day: time => day(time, zone()),
-    capabilities: host.capabilities, figures: item => analysis.figures(item), outlookLines: (...given) => analysis.outlookLines(...given), project: () => project, past: () => past
+    capabilities: host.capabilities, figures: item => analysis.figures(item), outlookLines: (...given) => analysis.outlookLines(...given), trancheLine: (...given) => analysis.trancheLine(...given), project: () => project, past: () => past
   });
   const analysis = globalThis.createInvestmentAnalysis({
     gone: reviews.gone, withheld: reviews.withheld, capabilities: host.capabilities, material, sameCompany,
     $, esc, button, select, control, field, input, heading, nothing, chip, menu, add, word, words, types, fieldNames, reasons, forms, requiredChoices,
     newID, record, current, versions, sealed, person, amount, figure, label, key, editable, periodName, positionText, moment, evidenceList, readable, locked, perform, send, post, done,
-    refresh, dialog, notify, collect, edit, showMaterial, coreQuestions, loadList, link: host.link, offline: host.offline, project: () => project, past: () => past, list: () => list
+    refresh, dialog, modal, notify, collect, edit, showMaterial, coreQuestions, loadList, link: host.link, offline: host.offline, project: () => project, past: () => past, list: () => list
   });
 
   return {

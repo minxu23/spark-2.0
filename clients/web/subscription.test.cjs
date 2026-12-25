@@ -4297,6 +4297,53 @@ test("跨项目复盘列出没有推进的项目，该回看的排在前面", as
   assert.equal(app.$("dialog").querySelector("b"), null);
 });
 
+const funding = { ...renewed, investment: { ...renewed.investment, funding: true } };
+const stage = (id, more = {}, rev = 1) => noted("tranche", id, { name: "第一期", amount: "30000000", currency: "CNY", status: "planned", ...more }, "m1", rev);
+
+test("投入计划：分期、条件和合计，投出前条件没有满足要写理由", async () => {
+  const condition = noted("condition", "k1", { text: "设备<b>验收</b>", kind: "manual", purpose: "prerequisite", owner: "m1" });
+  const more = { funding: [{ currency: "CNY", planned: "30000000", reserved: "0", committed: "0", paid: "1200.5" }], conditions: { k1: { outcome: null, window: [], subjects: [], fulfilled: false } } };
+  const app = await renewalPage([condition, stage("i1", { conditions: ["k1"], due: "2027-03-31" }), stage("i2", { name: "定金", amount: "1200.5", status: "paid", paidOn: "2026-12-01" })], more, undefined, funding);
+  await app.click("inv-tab", "judgement");
+  assert.match(content(app), /投入计划[\s\S]*CNY ?30,000,000 ?0 ?0 ?1,200\.5[\s\S]*定金[\s\S]*第一期 ?30,000,000 CNY ?计划中 ?还有 1 项条件没有满足[\s\S]*设备<b>验收<\/b>（未确认满足）[\s\S]*不会付款/);
+  const shown = name => app.document.querySelector(`#inv-form [name="${name}"]`)?.closest("[data-field]").hidden === false;
+  await app.click("inv-edit", "tranche:i1");
+  assert.deepEqual(["paidOn", "override"].map(shown), [false, false]);
+  // This document doesn't set the property from the attribute.
+  app.document.querySelector('#inv-form [data-many="conditions"]').checked = true;
+  fill(app, "status", "paid");
+  await app.fire(app.$("inv-form"), "change");
+  assert.deepEqual(["paidOn", "override"].map(shown), [true, true]);
+  fill(app, "paidOn", "2026-12-20");
+  fill(app, "override", "先付定金");
+  fill(app, "amount", "31,000,000");
+  fill(app, "currency", "usd");
+  await app.fire(app.$("inv-form"), "submit");
+  const { data } = sentChange(app);
+  assert.deepEqual([data.amount, data.currency, data.status, data.paidOn, data.override, data.conditions, "correction" in data], ["31000000", "USD", "paid", "2026-12-20", "先付定金", ["k1"], false]);
+  await app.click("inv-edit", "tranche:i2");
+  assert.ok(shown("correction"));
+  await app.click("inv-cancel");
+  await app.click("inv-tab", "calendar");
+  assert.match(content(app), /2027-03-31 ?投入计划 ?第一期/);
+
+  const old = await renewalPage([]);
+  await old.click("inv-tab", "judgement");
+  assert.doesNotMatch(content(old), /投入计划/);
+});
+
+test("投入汇总分币种精确相加，只含自己参与的项目", async () => {
+  const row = (currency, more) => ({ currency, planned: "0", reserved: "0", committed: "0", paid: "0", ...more });
+  const pages = { "": { next: "p2", items: [{ id: "p1", name: "甲<b>", state: "active", funding: [row("CNY", { planned: "0.1", paid: "999999999999999.9999" }), row("USD", { reserved: "5" })] }] },
+    p2: { next: null, items: [{ id: "p3", name: "乙", state: "archived", funding: [row("CNY", { planned: "0.2", paid: "0.0001" })] }] } };
+  const app = await reviewPage((op, body) => op === "investment_funding" ? pages[body.after] : op === "investment_list" ? { items: body.state === "archived" ? [] : [{ ...sampleProject().project, kind: "enterprise" }], next: null } : null, funding);
+  await app.click("inv-funding");
+  const text = app.$("dialog").textContent.replace(/\s+/g, " ");
+  assert.match(text, /只包含你参与的[\s\S]*合计[\s\S]*CNY ?0\.3 ?0 ?0 ?1,000,000,000,000,000[\s\S]*USD ?0 ?5 ?0 ?0[\s\S]*甲<b>[\s\S]*乙 ?已归档/);
+  const old = await reviewPage();
+  assert.equal(old.document.querySelector('[data-action="inv-funding"]'), null);
+});
+
 const analysed = { ...researcher, investment: { ...researcher.investment, analysis: true } };
 const entry = (type, id, data, rev = 1, seq = 5) => ({ type, id, rev, at: 1797926400, author: "m1", seq, data });
 const quarter = { type: "quarter", year: 2026, n: 3, end: "2026-09-30" };

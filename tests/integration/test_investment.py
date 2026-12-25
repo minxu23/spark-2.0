@@ -92,7 +92,7 @@ class TeamProjects(Base, unittest.TestCase):
         guest, _ = self.join("guest")
         device = Session(self.space, self.space.call("redeem", self.lead("pair")["pairing"], {"label": "平板"})["token"])
         for session, reason in ((guest, "access_denied"), (device, "primary_only")):
-            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, outlook=False, renewal=False, analysis=False, review=False, excerpts=False, categories=False, competition=False, participants=False, tracking=False))
+            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, outlook=False, renewal=False, funding=False, analysis=False, review=False, excerpts=False, categories=False, competition=False, participants=False, tracking=False))
             self.reject(reason, session, "list")
         self.assertTrue(self.peer("capabilities")["investment"]["participants"])
         for session in (self.owner, self.peer):
@@ -1060,6 +1060,26 @@ class Reviews(Base, unittest.TestCase):
         self.assertEqual(self.lead("investment_get", id=project)["due"], [])
         self.write(self.lead, project, ("decision", "d4", 0, dict(kind="resolution", conclusion="approved", reason="来了三家", renews="d1", afresh="会投入")))
         self.assertNotIn("passed", self.lead("investment_lessons")["items"][0])
+
+    def test_money_of_proposals_is_added_up_for_participants_only(self):
+        stage = lambda **more: dict(dict(name="第一期", amount="100.50", currency="CNY", status="planned"), **more)
+        own, shared = self.create(name="甲"), self.create(name="乙")
+        self.team(shared, (self.peer_id, "read", []))
+        self.write(self.lead, own, ("tranche", "i1", 0, stage()), ("tranche", "i2", 0, stage(status="paid", paidOn="2020-01-01")))
+        self.write(self.lead, shared, ("tranche", "i1", 0, stage(amount="7", currency="USD", due="2020-01-01")))
+        row = lambda currency, **more: dict(dict(currency=currency, planned="0", reserved="0", committed="0", paid="0"), **more)
+        found = {item["name"]: item["funding"] for item in self.lead("investment_funding")["items"]}
+        self.assertEqual(found, {"甲": [row("CNY", planned="100.5", paid="100.5")], "乙": [row("USD", planned="7")]})
+        self.assertEqual([item["name"] for item in self.peer("investment_funding")["items"]], ["乙"])
+        self.assertEqual(self.third("investment_funding")["items"], [])
+        self.assertEqual(self.peer("investment_get", id=shared)["funding"], [row("USD", planned="7")])
+        due = next(item for item in self.lead("investment_today")["items"] if item["id"] == shared)["due"]
+        self.assertEqual([(item["type"], item["label"]) for item in due], [("tranche", "第一期")])
+        # What was planned in an archived project no longer is.
+        for project in (own, shared):
+            seq = self.lead("investment_get", id=project)["project"]["seq"]
+            self.lead("investment_project_save", id=project, rev=seq, request=self.request(), state="archived")
+        self.assertEqual([(item["state"], item["funding"]) for item in self.lead("investment_funding")["items"]], [("archived", [row("CNY", paid="100.5")])])
 
     def test_databases_of_19a_gain_the_column(self):
         with self.space.transaction() as c:

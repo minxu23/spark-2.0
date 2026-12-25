@@ -8339,7 +8339,8 @@
        ],
        "cancelled": [],
        "changes": null,
-       "outlooks": []
+       "outlooks": [],
+       "tranches": []
       }
      }
     },
@@ -8534,7 +8535,8 @@
         "added": [],
         "removed": []
        },
-       "outlooks": []
+       "outlooks": [],
+       "tranches": []
       }
      }
     },
@@ -8735,7 +8737,8 @@
         "added": [],
         "removed": []
        },
-       "outlooks": []
+       "outlooks": [],
+       "tranches": []
       }
      }
     },
@@ -9086,7 +9089,8 @@
          1
         ]
        ],
-       "changes": null
+       "changes": null,
+       "tranches": []
       }
      }
     },
@@ -9138,7 +9142,8 @@
          1
         ]
        ],
-       "changes": null
+       "changes": null,
+       "tranches": []
       }
      }
     },
@@ -9197,7 +9202,8 @@
         ],
         "added": [],
         "removed": []
-       }
+       },
+       "tranches": []
       }
      }
     }
@@ -9385,7 +9391,8 @@
        "replies": [],
        "waiting": [],
        "cancelled": [],
-       "changes": null
+       "changes": null,
+       "tranches": []
       }
      }
     }
@@ -9728,6 +9735,529 @@
       ]
      },
      "passed": null
+    }
+   ]
+  },
+  {
+   "name": "投入计划：条件没有满足时不能标为已投出，除非写明理由",
+   "kind": "enterprise",
+   "steps": [
+    {
+     "now": 1728000000,
+     "changes": [
+      {
+       "type": "option",
+       "id": "b0",
+       "base": 0,
+       "data": {
+        "name": "维持现状或暂缓",
+        "baseline": true
+       }
+      },
+      {
+       "type": "condition",
+       "id": "k1",
+       "base": 0,
+       "data": {
+        "text": "设备验收合格",
+        "kind": "manual",
+        "purpose": "prerequisite",
+        "owner": "m1"
+       }
+      },
+      {
+       "type": "tranche",
+       "id": "i1",
+       "base": 0,
+       "data": {
+        "name": "第一期",
+        "amount": "100",
+        "currency": "CNY",
+        "status": "planned",
+        "conditions": [
+         "k1"
+        ],
+        "due": "2025-01-31"
+       }
+      },
+      {
+       "type": "tranche",
+       "id": "i2",
+       "base": 0,
+       "data": {
+        "name": "第二期",
+        "amount": "250.50",
+        "currency": "CNY",
+        "status": "reserved"
+       }
+      },
+      {
+       "type": "tranche",
+       "id": "i3",
+       "base": 0,
+       "data": {
+        "name": "海外",
+        "amount": "40",
+        "currency": "USD",
+        "status": "committed"
+       }
+      }
+     ],
+     "funding": [
+      {
+       "currency": "CNY",
+       "planned": "100",
+       "reserved": "250.5",
+       "committed": "0",
+       "paid": "0"
+      },
+      {
+       "currency": "USD",
+       "planned": "0",
+       "reserved": "0",
+       "committed": "40",
+       "paid": "0"
+      }
+     ],
+     "due": {
+      "day": "2024-10-04",
+      "keys": []
+     }
+    },
+    {
+     "now": 1728000001,
+     "changes": [
+      {
+       "type": "tranche",
+       "id": "i1",
+       "base": 1,
+       "data": {
+        "name": "第一期",
+        "amount": "100",
+        "currency": "CNY",
+        "status": "paid",
+        "conditions": [
+         "k1"
+        ],
+        "paidOn": "2024-10-04"
+       }
+      }
+     ],
+     "error": "conditions_open"
+    },
+    {
+     "now": 1728000002,
+     "changes": [
+      {
+       "type": "tranche",
+       "id": "i1",
+       "base": 1,
+       "data": {
+        "name": "第一期",
+        "amount": "100",
+        "currency": "CNY",
+        "status": "paid",
+        "conditions": [
+         "k1"
+        ],
+        "paidOn": "2024-10-06",
+        "override": "先付定金"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "now": 1728000003,
+     "changes": [
+      {
+       "type": "condition",
+       "id": "k1",
+       "base": 1,
+       "data": {
+        "text": "设备验收合格",
+        "kind": "manual",
+        "purpose": "prerequisite",
+        "owner": "m1",
+        "met": true,
+        "metReason": "验收单已签"
+       }
+      }
+     ],
+     "due": {
+      "day": "2024-10-04",
+      "keys": [
+       "due:tranche:i1:2024-10-04"
+      ]
+     }
+    },
+    {
+     "now": 1728000004,
+     "changes": [
+      {
+       "type": "tranche",
+       "id": "i1",
+       "base": 1,
+       "data": {
+        "name": "第一期",
+        "amount": "100",
+        "currency": "CNY",
+        "status": "committed",
+        "conditions": [
+         "k1"
+        ],
+        "due": "2025-01-31"
+       }
+      }
+     ],
+     "due": {
+      "day": "2024-10-04",
+      "keys": []
+     },
+     "funding": [
+      {
+       "currency": "CNY",
+       "planned": "0",
+       "reserved": "250.5",
+       "committed": "100",
+       "paid": "0"
+      },
+      {
+       "currency": "USD",
+       "planned": "0",
+       "reserved": "0",
+       "committed": "40",
+       "paid": "0"
+      }
+     ]
+    },
+    {
+     "now": 1728000005,
+     "changes": [
+      {
+       "type": "tranche",
+       "id": "i2",
+       "base": 1,
+       "data": {
+        "name": "第二期",
+        "amount": "250.50",
+        "currency": "CNY",
+        "status": "reserved",
+        "due": "2025-02-28"
+       }
+      }
+     ],
+     "due": {
+      "day": "2025-02-01",
+      "keys": [
+       "due:tranche:i1:2025-01-31"
+      ]
+     }
+    },
+    {
+     "now": 1728000006,
+     "changes": [
+      {
+       "type": "tranche",
+       "id": "i1",
+       "base": 2,
+       "data": {
+        "name": "第一期",
+        "amount": "100",
+        "currency": "CNY",
+        "status": "paid",
+        "conditions": [
+         "k1"
+        ],
+        "paidOn": "2024-10-04"
+       }
+      }
+     ],
+     "funding": [
+      {
+       "currency": "CNY",
+       "planned": "0",
+       "reserved": "250.5",
+       "committed": "0",
+       "paid": "100"
+      },
+      {
+       "currency": "USD",
+       "planned": "0",
+       "reserved": "0",
+       "committed": "40",
+       "paid": "0"
+      }
+     ],
+     "due": {
+      "day": "2025-02-01",
+      "keys": []
+     }
+    },
+    {
+     "now": 1728000007,
+     "changes": [
+      {
+       "type": "tranche",
+       "id": "i1",
+       "base": 3,
+       "data": {
+        "name": "第一期",
+        "amount": "120",
+        "currency": "CNY",
+        "status": "paid",
+        "conditions": [
+         "k1"
+        ],
+        "paidOn": "2024-10-04"
+       }
+      }
+     ],
+     "error": "correction_required"
+    },
+    {
+     "now": 1728000008,
+     "changes": [
+      {
+       "type": "tranche",
+       "id": "i1",
+       "base": 3,
+       "data": null
+      }
+     ],
+     "error": "tranche_paid"
+    },
+    {
+     "now": 1728000009,
+     "changes": [
+      {
+       "type": "tranche",
+       "id": "i1",
+       "base": 3,
+       "data": {
+        "name": "第一期",
+        "amount": "120",
+        "currency": "CNY",
+        "status": "paid",
+        "conditions": [
+         "k1"
+        ],
+        "paidOn": "2024-10-04",
+        "correction": "漏记了运费"
+       }
+      }
+     ],
+     "funding": [
+      {
+       "currency": "CNY",
+       "planned": "0",
+       "reserved": "250.5",
+       "committed": "0",
+       "paid": "120"
+      },
+      {
+       "currency": "USD",
+       "planned": "0",
+       "reserved": "0",
+       "committed": "40",
+       "paid": "0"
+      }
+     ]
+    },
+    {
+     "now": 1728000010,
+     "changes": [
+      {
+       "type": "tranche",
+       "id": "i3",
+       "base": 1,
+       "data": null
+      },
+      {
+       "type": "tranche",
+       "id": "i2",
+       "base": 2,
+       "data": {
+        "name": "第二期",
+        "amount": "250.50",
+        "currency": "CNY",
+        "status": "cancelled"
+       }
+      }
+     ],
+     "funding": [
+      {
+       "currency": "CNY",
+       "planned": "0",
+       "reserved": "0",
+       "committed": "0",
+       "paid": "120"
+      }
+     ]
+    },
+    {
+     "now": 1728000011,
+     "changes": [
+      {
+       "type": "memo",
+       "id": "w1",
+       "base": 0,
+       "data": {
+        "title": "第一版",
+        "request": "批准投入"
+       }
+      }
+     ],
+     "memo": {
+      "w1": {
+       "options": [
+        [
+         "option",
+         "b0",
+         1
+        ]
+       ],
+       "outlooks": [],
+       "valuations": [],
+       "assumptions": [],
+       "prerequisites": [
+        [
+         "condition",
+         "k1",
+         2
+        ]
+       ],
+       "tranches": [
+        [
+         "tranche",
+         "i1",
+         4
+        ]
+       ],
+       "gaps": [],
+       "dissent": [],
+       "replies": [],
+       "waiting": [],
+       "cancelled": [],
+       "changes": null
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "投入计划：提前投出要写理由，删除引用的条件会被拒绝",
+   "kind": "enterprise",
+   "steps": [
+    {
+     "now": 1728000000,
+     "changes": [
+      {
+       "type": "option",
+       "id": "b0",
+       "base": 0,
+       "data": {
+        "name": "维持现状或暂缓",
+        "baseline": true
+       }
+      },
+      {
+       "type": "condition",
+       "id": "k1",
+       "base": 0,
+       "data": {
+        "text": "设备验收合格",
+        "kind": "manual",
+        "purpose": "prerequisite",
+        "owner": "m1"
+       }
+      },
+      {
+       "type": "tranche",
+       "id": "i1",
+       "base": 0,
+       "data": {
+        "name": "第一期",
+        "amount": "100",
+        "currency": "CNY",
+        "status": "paid",
+        "conditions": [
+         "k1"
+        ],
+        "paidOn": "2024-10-04",
+        "override": "先付定金锁定设备"
+       }
+      }
+     ],
+     "funding": [
+      {
+       "currency": "CNY",
+       "planned": "0",
+       "reserved": "0",
+       "committed": "0",
+       "paid": "100"
+      }
+     ],
+     "due": {
+      "day": "2030-01-01",
+      "keys": []
+     }
+    },
+    {
+     "now": 1728000001,
+     "changes": [
+      {
+       "type": "condition",
+       "id": "k1",
+       "base": 1,
+       "data": null
+      }
+     ],
+     "error": "still_referenced"
+    },
+    {
+     "now": 1728000002,
+     "changes": [
+      {
+       "type": "tranche",
+       "id": "i1",
+       "base": 1,
+       "data": {
+        "name": "第一期",
+        "amount": "100",
+        "currency": "CNY",
+        "status": "paid",
+        "conditions": [
+         "k1"
+        ],
+        "paidOn": "2024-10-04",
+        "override": "先付定金锁定设备",
+        "note": "合同编号 7"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "投入计划只用于方案建议",
+   "kind": "security",
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "tranche",
+       "id": "i1",
+       "base": 0,
+       "data": {
+        "name": "第一期",
+        "amount": "100",
+        "currency": "CNY",
+        "status": "planned"
+       }
+      }
+     ],
+     "error": "invalid_request"
     }
    ]
   }

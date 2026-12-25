@@ -227,7 +227,7 @@ struct InvestmentTests {
                 for (id, expected) in step["memo"]?.fields ?? [:] {
                     let parts = project.parts(of: try #require(project.record("memo", id)))
                     for (key, records) in ["options": parts.options, "outlooks": parts.outlooks, "valuations": parts.valuations, "assumptions": parts.assumptions,
-                                           "prerequisites": parts.prerequisites, "gaps": parts.gaps, "dissent": parts.dissent, "replies": parts.replies] {
+                                           "prerequisites": parts.prerequisites, "tranches": parts.tranches, "gaps": parts.gaps, "dissent": parts.dissent, "replies": parts.replies] {
                         #expect(records.map { .list([.text($0.type), .text($0.id), .int($0.rev)]) } == expected[key]?.array, name)
                     }
                     #expect(parts.waiting.map(\.id) == expected.strings("waiting") && parts.cancelled.map(\.id) == expected.strings("cancelled"), name)
@@ -244,6 +244,13 @@ struct InvestmentTests {
                 if let expected = step["passed"] {
                     let found = project.passed.map { InvestmentValue.object(["decision": .text($0.decision.id), "outcome": .text($0.outcome?.id ?? ""), "next": .text($0.next)]) }
                     #expect(found ?? .null == expected, name)
+                }
+                if let expected = step["funding"] {
+                    let found = project.funding.map { row in
+                        InvestmentValue.object(["currency": .text(row.currency), "planned": .text(InvestmentAnalysis.text(row.planned)), "reserved": .text(InvestmentAnalysis.text(row.reserved)),
+                                                "committed": .text(InvestmentAnalysis.text(row.committed)), "paid": .text(InvestmentAnalysis.text(row.paid))])
+                    }
+                    #expect(found == expected.array, name)
                 }
                 if let expected = step["muted"] {
                     #expect(project.current("opinion").filter(project.isMuted).map(\.id) == expected.array.compactMap(\.string), name)

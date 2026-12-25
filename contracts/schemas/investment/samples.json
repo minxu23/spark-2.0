@@ -2077,6 +2077,199 @@
    },
    "ok": false,
    "field": "role"
+  },
+  {
+   "name": "投入计划完整",
+   "type": "tranche",
+   "data": {
+    "name": "第一期",
+    "amount": "30000000",
+    "currency": "CNY",
+    "status": "planned",
+    "due": "2027-03-31",
+    "conditions": [
+     "k1"
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "投入计划可以有小数",
+   "type": "tranche",
+   "data": {
+    "name": "第一期",
+    "amount": "1200.5",
+    "currency": "CNY",
+    "status": "planned",
+    "due": "2027-03-31",
+    "conditions": [
+     "k1"
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "投入金额必须大于零",
+   "type": "tranche",
+   "data": {
+    "name": "第一期",
+    "amount": "0",
+    "currency": "CNY",
+    "status": "planned",
+    "due": "2027-03-31",
+    "conditions": [
+     "k1"
+    ]
+   },
+   "ok": false,
+   "field": "amount"
+  },
+  {
+   "name": "投入金额不能是负数",
+   "type": "tranche",
+   "data": {
+    "name": "第一期",
+    "amount": "-5",
+    "currency": "CNY",
+    "status": "planned",
+    "due": "2027-03-31",
+    "conditions": [
+     "k1"
+    ]
+   },
+   "ok": false,
+   "field": "amount"
+  },
+  {
+   "name": "投入金额最多四位小数",
+   "type": "tranche",
+   "data": {
+    "name": "第一期",
+    "amount": "1.00001",
+    "currency": "CNY",
+    "status": "planned",
+    "due": "2027-03-31",
+    "conditions": [
+     "k1"
+    ]
+   },
+   "ok": false,
+   "field": "amount"
+  },
+  {
+   "name": "投入金额有上限",
+   "type": "tranche",
+   "data": {
+    "name": "第一期",
+    "amount": "1000000000000000",
+    "currency": "CNY",
+    "status": "planned",
+    "due": "2027-03-31",
+    "conditions": [
+     "k1"
+    ]
+   },
+   "ok": false,
+   "field": "amount"
+  },
+  {
+   "name": "投入金额只填数字",
+   "type": "tranche",
+   "data": {
+    "name": "第一期",
+    "amount": "3000 万",
+    "currency": "CNY",
+    "status": "planned",
+    "due": "2027-03-31",
+    "conditions": [
+     "k1"
+    ]
+   },
+   "ok": false,
+   "field": "amount"
+  },
+  {
+   "name": "币种是三个大写字母",
+   "type": "tranche",
+   "data": {
+    "name": "第一期",
+    "amount": "30000000",
+    "currency": "cny",
+    "status": "planned",
+    "due": "2027-03-31",
+    "conditions": [
+     "k1"
+    ]
+   },
+   "ok": false,
+   "field": "currency"
+  },
+  {
+   "name": "已投出要写日期",
+   "type": "tranche",
+   "data": {
+    "name": "第一期",
+    "amount": "30000000",
+    "currency": "CNY",
+    "status": "paid",
+    "due": "2027-03-31",
+    "conditions": [
+     "k1"
+    ]
+   },
+   "ok": false,
+   "field": "paidOn"
+  },
+  {
+   "name": "已投出完整",
+   "type": "tranche",
+   "data": {
+    "name": "第一期",
+    "amount": "30000000",
+    "currency": "CNY",
+    "status": "paid",
+    "due": "2027-03-31",
+    "conditions": [
+     "k1"
+    ],
+    "paidOn": "2027-03-30",
+    "override": "先付定金锁定设备"
+   },
+   "ok": true
+  },
+  {
+   "name": "没有投出时不写投出日期",
+   "type": "tranche",
+   "data": {
+    "name": "第一期",
+    "amount": "30000000",
+    "currency": "CNY",
+    "status": "planned",
+    "due": "2027-03-31",
+    "conditions": [
+     "k1"
+    ],
+    "paidOn": "2027-03-30"
+   },
+   "ok": false,
+   "field": "paidOn"
+  },
+  {
+   "name": "没有投出时不写提前投出的理由",
+   "type": "tranche",
+   "data": {
+    "name": "第一期",
+    "amount": "30000000",
+    "currency": "CNY",
+    "status": "planned",
+    "due": "2027-03-31",
+    "conditions": [
+     "k1"
+    ],
+    "override": "急用"
+   },
+   "ok": false,
+   "field": "override"
   }
  ]
 }

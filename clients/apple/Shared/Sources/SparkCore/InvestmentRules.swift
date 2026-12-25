@@ -394,6 +394,65 @@ extension InvestmentProject {
         return Passed(decision: last, outcome: outcome, next: (outcome ?? last).text("nextReview"))
     }
 
+    // MARK: Money
+
+    /// Totals of one currency by how certain the money is. Never converted into another.
+    public struct Funding: Equatable, Identifiable, Sendable {
+        public let currency: String
+        public var planned: Decimal = 0, reserved: Decimal = 0, committed: Decimal = 0, paid: Decimal = 0
+        public var id: String { currency }
+
+        public init(currency: String, planned: Decimal = 0, reserved: Decimal = 0, committed: Decimal = 0, paid: Decimal = 0) {
+            (self.currency, self.planned, self.reserved, self.committed, self.paid) = (currency, planned, reserved, committed, paid)
+        }
+    }
+
+    /// What was cancelled counts nowhere.
+    public var funding: [Funding] {
+        var totals: [String: Funding] = [:]
+        for item in current("tranche") {
+            let currency = item.text("currency"), amount = InvestmentSchema.decimal(item.text("amount")) ?? 0
+            var row = totals[currency] ?? Funding(currency: currency)
+            switch item.text("status") {
+            case "planned": row.planned += amount
+            case "reserved": row.reserved += amount
+            case "committed": row.committed += amount
+            case "paid": row.paid += amount
+            default: continue
+            }
+            totals[currency] = row
+        }
+        return totals.values.sorted { $0.currency < $1.currency }
+    }
+
+    /// The day the last condition was confirmed, when that happened after the tranche was last written.
+    public func ready(_ tranche: InvestmentRecord) -> String? {
+        let found = (tranche.data?.strings("conditions") ?? []).compactMap { record("condition", $0) }
+        guard let last = found.max(by: { $0.seq < $1.seq }), found.allSatisfy({ $0.data?["met"]?.flag == true }), last.seq > tranche.seq else { return nil }
+        return InvestmentClock.day(last.at, in: info.zone)
+    }
+
+    /// Conditions of a tranche that nobody has confirmed yet, or that lost their evidence.
+    public func unmet(_ data: InvestmentValue) -> [InvestmentRecord] {
+        data.strings("conditions").compactMap { record("condition", $0) }.filter { !isFulfilled($0) }
+    }
+
+    private static let paidFields = ["amount", "currency", "status", "paidOn"]
+
+    /// Records money and moves none. Whoever pays before the conditions are met says why.
+    func verifyTranche(_ record: InvestmentRecord, old: InvestmentValue?, _ data: InvestmentValue) throws {
+        guard info.enterprise else { throw InvestmentSchema.bad("type") }
+        let paid = old?.text("status") == "paid"
+        if paid, data["correction"] == nil, Self.paidFields.contains(where: { old?[$0] != data[$0] }) {
+            throw InvestmentProblem(400, "correction_required", field: "correction")
+        }
+        guard data.text("status") == "paid" else { return }
+        guard data.text("paidOn") <= InvestmentClock.day(record.at, in: info.zone) else { throw InvestmentSchema.bad("paidOn") }
+        if data["override"] != nil || paid && old?["conditions"] == data["conditions"] { return }
+        let unmet = unmet(data)
+        guard unmet.isEmpty else { throw InvestmentProblem(409, "conditions_open", field: "override", records: unmet.map(\.key)) }
+    }
+
     // MARK: Due items
 
     public struct Due: Equatable, Identifiable, Sendable {
@@ -420,10 +479,16 @@ extension InvestmentProject {
             if item.data?["reviewers"]?.array.contains(where: { $0.text("member") == viewer }) == true,
                !submitted(item.id).contains(where: { $0.author == viewer }) { result.append(Due(record: item, date: item.text("due"))) }
         }
+        for item in current("tranche") where Self.expected.contains(item.text("status")) {
+            if let ready = ready(item), item.data?["due"]?.string ?? "9999" > day { result.append(Due(record: item, date: ready)) } else { add(item, "due") }
+        }
         let settled = settled
         for item in current("decision") where !settled.contains(item.id) { add(item, "nextReview") }
         return result.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
     }
+
+    /// Money that was not paid yet.
+    private static let expected = ["planned", "reserved", "committed"]
 
     public func upcoming(after day: String) -> [Due] {
         var result = current("event").filter { ["expected", "confirmed", "postponed"].contains($0.text("status")) }
@@ -433,6 +498,8 @@ extension InvestmentProject {
         result += current("task").filter { $0.text("state") == "open" }
             .compactMap { item in item.data?["due"]?.string.map { Due(record: item, date: $0) } }
         result += (current("promise").filter { ["open", "revised"].contains($0.text("status")) } + current("variance"))
+            .compactMap { item in item.data?["due"]?.string.map { Due(record: item, date: $0) } }
+        result += current("tranche").filter { Self.expected.contains($0.text("status")) }
             .compactMap { item in item.data?["due"]?.string.map { Due(record: item, date: $0) } }
         return result.filter { $0.date > day }.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
     }
