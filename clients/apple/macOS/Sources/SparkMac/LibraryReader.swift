@@ -82,6 +82,7 @@ struct LibraryReader: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("排版未能加载，正在显示原文。").foregroundStyle(.secondary)
                     Text(article.title).font(article.kind == "简报" ? prefs.briefFont(34 * style.scale, .bold) : .title)
+                        .chineseSigns(article.kind == "简报" ? prefs.briefHeading : "system")
                     ForEach(article.documents.indices, id: \.self) { i in
                         Text(verbatim: article.documents[i].markdown).textSelection(.enabled)
                     }

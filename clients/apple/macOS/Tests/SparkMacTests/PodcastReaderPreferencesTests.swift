@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 @testable import SparkMac
 
@@ -60,6 +60,13 @@ struct PodcastReaderPreferencesTests {
             let layout = ReaderPreferences(defaults: defaults).layout
             #expect([layout.heading, layout.body] == expected)
         }
+    }
+
+    @Test(arguments: ["Georgia-Bold", "Georgia-Italic"]) func chineseBesideGeorgiaIsNotSetInSongti(name: String) {
+        let font = NSFont.latinSerif(name, 20)
+        #expect(font.fontName == name)
+        let chinese = CTFontCreateForString(font, "总" as CFString, CFRange(location: 0, length: 1))
+        #expect((CTFontCopyPostScriptName(chinese) as String).hasPrefix("PingFang"))
     }
 
     @Test func keepsExplicitSizeFromLegacyStandaloneSetting() throws {
