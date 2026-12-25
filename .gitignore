@@ -17,6 +17,7 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 .gradle/
+.kotlin/
 .cache/
 /temp/
 /clients/apple/macOS/temp/

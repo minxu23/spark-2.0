@@ -6,6 +6,7 @@ import java.nio.file.Files
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -405,6 +406,20 @@ class LocalLibraryTest {
         connection.clipper!!.retry(id)
         until("read") { connection.clipper!!.states.value[id]?.step == Clipper.State.Step.READY }
         assertEquals(0, library().entry(id)!!.page?.begun ?: 0)
+    }
+
+    @Test fun leavingSparkWhileAPageIsReadIsNoCrash() = runTest {
+        val library = library()
+        val id = library.collect(Clip("甲", "https://a.example/1"))
+        val isFree = CompletableDeferred<Unit>()
+        read = { isFree.await(); PageReader.Page("页", "正文") }
+        val connection = connection(library)
+        until("reading") { connection.clipper!!.states.value[id]?.step == Clipper.State.Step.READING }
+        while (library.entry(id)?.page?.begun != 1) delay(1)
+        connection.clipper!!.leave()
+        assertEquals(0, library.entry(id)!!.page!!.begun)
+        isFree.complete(Unit)
+        until("read") { connection.clipper!!.states.value[id]?.step == Clipper.State.Step.READY }
     }
 
     @Test fun aLongParagraphComesInPartsAndKeepsItsPlace() = runTest {

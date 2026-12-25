@@ -188,6 +188,10 @@ class ShelfTest {
         // It opens where the words stand, also when the page was open before.
         second.seek("量子计算机", hits[1])
         assertEquals(0, second.state.value.run { jump?.let { rows.getValue(it.section)[it.row].block } })
+        // A highlight is found without any words, as 「往期划线」 does it.
+        second.followed(second.state.value.jump!!)
+        second.seek("", ShelfHit(noted, ShelfHit.Place.QUOTE, "", mark))
+        assertEquals(0, second.state.value.run { jump?.let { rows.getValue(it.section)[it.row].block } })
         val first = page(body)!!
         first.seek("量子计算机", hits[0])
         first.open()

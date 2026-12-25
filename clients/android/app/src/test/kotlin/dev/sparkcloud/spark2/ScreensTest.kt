@@ -53,6 +53,7 @@ import java.io.File
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -1116,5 +1117,65 @@ let x = 1
         screen.onNodeWithText("commonmark-java").performScrollTo().performClick()
         waitFor("Redistribution")
         shot("109-license")
+    }
+
+    /** A PDF with these pages of lines. */
+    private fun pdf(vararg pages: List<String>): ByteArray {
+        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(app)
+        return com.tom_roush.pdfbox.pdmodel.PDDocument().use { file ->
+            for (lines in pages) com.tom_roush.pdfbox.pdmodel.PDPage().also(file::addPage).let { page ->
+                com.tom_roush.pdfbox.pdmodel.PDPageContentStream(file, page).use { words ->
+                    words.beginText()
+                    words.setFont(com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA, 11f)
+                    words.newLineAtOffset(50f, 740f)
+                    lines.forEach { words.showText(it); words.newLineAtOffset(0f, -16f) }
+                    words.endText()
+                }
+            }
+            file.documentInformation.title = "A Study of Tests"
+            ByteArrayOutputStream().also(file::save).toByteArray()
+        }
+    }
+
+    private fun stored(id: String, body: String, entry: String) = File(app.filesDir, "Library/Documents/$id").run {
+        mkdirs()
+        File(this, "body-1.md").writeText(body)
+        File(this, "entry.json").writeText("""{"id":"$id","rev":1,"created":1,"updated":1,$entry}""")
+    }
+
+    @Test fun aPdfBecomesAPaperAndASiteMayAskForAProof() {
+        val long = "This sentence of the paper is long enough to fill a line of the page almost to"
+        val data = pdf(List(8) { long } + "its end.", listOf("The second page says a little more."))
+        assertNull(PdfText.open(app, "%PDF-1.4 broken".toByteArray()))
+        stored("chat", "原网页：https://mp.weixin.qq.com/s/abc\n\n这里只存了链接，没有抓取正文。", """"title":"一篇公众号文章","category":"剪藏","link":"https://mp.weixin.qq.com/s/abc","page":{"address":"https://mp.weixin.qq.com/s/abc","reason":"微信要求先验证，没有给出正文。可以打开网页自己验证，再读取。"}""")
+        stored("post", "原网页：https://x.com/a/status/20\n\n这里只存了链接，没有抓取正文。", """"title":"一条帖子","category":"信息","source":"某源","feed":"f","link":"https://x.com/a/status/20","page":{"address":"https://x.com/a/status/20"}""")
+        start()
+        collect("study.pdf", "", listOf(NamedFile("study.pdf", data)))
+        waitFor("A Study of Tests")
+        screen.onAllNodesWithText("A Study of Tests")[0].performClick()
+        wait { texts().any { "almost to its end." in it.text } }
+        shot("90-paper")
+        screen.runOnUiThread { assertNull(app.session.episodes!!.assistant.save(ModelChoice(ModelChoice.Provider.COMPATIBLE, "trial-model", "https://model.invalid/v1"), "sk-trial")) }
+        screen.onNodeWithText("写导读").performClick()
+        waitFor("论文全文会发给")
+        shot("91-guide")
+        screen.onNodeWithText("取消").performClick()
+        screen.onNodeWithText("原文").performClick()
+        waitFor("PDF")
+        shot("90b-versions")
+        // The pages themselves need the library of a real Android.
+        screen.onAllNodesWithText("原文").onLast().performClick()
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.onAllNodesWithText("一篇公众号文章")[0].performClick()
+        waitFor("微信要求先验证")
+        shot("92-refused")
+        screen.onNodeWithText("打开网页验证").performClick()
+        waitFor("关闭后不保留登录")
+        shot("93-proof")
+        screen.onNodeWithText("取消").performClick()
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.onAllNodesWithText("一条帖子")[0].performClick()
+        waitFor("FxTwitter")
+        shot("94-post")
     }
 }

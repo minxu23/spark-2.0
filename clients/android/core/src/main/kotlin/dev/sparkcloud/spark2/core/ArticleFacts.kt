@@ -14,7 +14,7 @@ data class ArticleFacts(val author: String? = null, /** Unix seconds. */ val pub
     /** What this phone writes. Empty when nothing is known. */
     internal val line get() = listOfNotNull(
         published?.let { "发表于：" + Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault()).toLocalDate() },
-        seconds?.let { "时长：" + duration(it) }, author?.let { "作者：$it" }).joinToString(" · ")
+        seconds?.let { "时长：" + duration(it) }, author?.let { "作者：" + SitePages.words(it) }).joinToString(" · ")
 
     companion object {
         /** Whether this phone wrote the line about the article, and not the author in it. */

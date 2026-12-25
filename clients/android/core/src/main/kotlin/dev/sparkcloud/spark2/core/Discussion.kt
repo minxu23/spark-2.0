@@ -143,9 +143,10 @@ class Discussion internal constructor(/** Null for the library. */ val article: 
         if (article != null) {
             val whole = library.readable(article) ?: throw ModelClient.Failure("这篇已经不在资料库里。")
             if (whole.text.isEmpty()) throw ModelClient.Failure("这篇还没有正文，没法追问。")
-            val part = whole.text.firstPoints(EpisodePrompt.MOST)
+            val text = if (whole.isPaper) Paper.beforeReferences(whole.text) else whole.text
+            val part = text.firstPoints(if (whole.isPaper) Paper.MOST else EpisodePrompt.MOST)
             val answer = ask.ask(FollowUp.prompt(whole.title, part, question, history, whole.isPaper), 3000, 600).trim()
-            return turn(answer, emptyList(), if (part.length < whole.text.length) "这篇太长，只把前 ${maxOf(1, part.length * 100L / whole.text.length)}% 交给了模型。"
+            return turn(answer, emptyList(), if (part.length < text.length) "这篇太长，只把前 ${maxOf(1, part.length * 100L / text.length)}% 交给了模型。"
                         else if (whole.isShortened) "用到的原文里，太长的只把前面一部分交给了模型。" else "", whole.accounts)
         }
         // Before anything is paid for.

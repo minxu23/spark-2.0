@@ -56,12 +56,9 @@ class PageCapture(private val context: Context) : PageReader {
         if (isOffline) throw PageReader.Offline()
         withContext(Dispatchers.IO) { WebAddress.check(address) }
         val visit = Visit(address)
-        val view = try { WebView(context) } catch (_: RuntimeException) {
-            // The system part that shows web pages is missing or being updated.
-            throw PageReader.Refused("这台手机的网页组件现在不可用。请稍后重试，或手动粘贴正文。")
-        }
+        val view = quietView(context, 1280, visit) { visit.refuse(UNREADABLE) }
         try {
-            prepare(view, visit)
+            view.settings.userAgentString = "Spark/1.0"
             view.loadUrl(address, mapOf("X-Requested-With" to ""))
             watch(view, visit)
         } finally {
@@ -69,38 +66,6 @@ class PageCapture(private val context: Context) : PageReader {
             view.destroy()
             WebStorage.getInstance().deleteAllData()
         }
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun prepare(view: WebView, visit: Visit) {
-        CookieManager.getInstance().run { setAcceptCookie(false); setAcceptThirdPartyCookies(view, false) }
-        view.settings.run {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            loadsImagesAutomatically = false
-            blockNetworkImage = true
-            allowFileAccess = false
-            allowContentAccess = false
-            mediaPlaybackRequiresUserGesture = true
-            javaScriptCanOpenWindowsAutomatically = false
-            setGeolocationEnabled(false)
-            cacheMode = WebSettings.LOAD_NO_CACHE
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString = "Spark/1.0"
-        }
-        view.webViewClient = visit
-        // Workers ask for files without the client of the page.
-        ServiceWorkerController.getInstance().run {
-            serviceWorkerWebSettings.blockNetworkLoads = true
-            setServiceWorkerClient(object : ServiceWorkerClient() { override fun shouldInterceptRequest(request: WebResourceRequest) = refused() })
-        }
-        // These connect past it as well.
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) WebViewCompat.addDocumentStartJavaScript(
-            view, "for (const name of ['RTCPeerConnection','webkitRTCPeerConnection','WebSocket','WebTransport','Worker','SharedWorker']) try { delete window[name] } catch {}", setOf("*"))
-        view.setDownloadListener { _, _, _, _, _ -> visit.refuse(UNREADABLE) }
-        // It is on no screen, but the scripts ask what can be seen.
-        view.measure(View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY))
-        view.layout(0, 0, 1280, 900)
     }
 
     /** Takes the text once it has stayed the same for a while. */
@@ -191,7 +156,46 @@ class PageCapture(private val context: Context) : PageReader {
     }
 
     private companion object {
-        fun refused() = WebResourceResponse("text/plain", "utf-8", 403, "Refused", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         const val UNREADABLE = "网页未成功加载，可能需要登录，或不是网页。请检查地址或手动粘贴。"
     }
+}
+
+internal fun refused() = WebResourceResponse("text/plain", "utf-8", 403, "Refused", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+
+/** A view on no screen, without cookies, pictures or connections past its [client]. */
+@SuppressLint("SetJavaScriptEnabled")
+internal fun quietView(context: Context, width: Int, client: WebViewClient, downloads: () -> Unit): WebView {
+    val view = try { WebView(context) } catch (_: RuntimeException) {
+        // The system part that shows web pages is missing or being updated.
+        throw PageReader.Refused("这台手机的网页组件现在不可用。请稍后重试，或手动粘贴正文。")
+    }
+    ProofCookies.apply()
+    CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
+    view.settings.run {
+        javaScriptEnabled = true
+        domStorageEnabled = true
+        loadsImagesAutomatically = false
+        blockNetworkImage = true
+        allowFileAccess = false
+        allowContentAccess = false
+        mediaPlaybackRequiresUserGesture = true
+        javaScriptCanOpenWindowsAutomatically = false
+        setGeolocationEnabled(false)
+        cacheMode = WebSettings.LOAD_NO_CACHE
+        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+    }
+    view.webViewClient = client
+    // Workers ask for files without the client of the page.
+    ServiceWorkerController.getInstance().run {
+        serviceWorkerWebSettings.blockNetworkLoads = true
+        setServiceWorkerClient(object : ServiceWorkerClient() { override fun shouldInterceptRequest(request: WebResourceRequest) = refused() })
+    }
+    // These connect past it as well.
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) WebViewCompat.addDocumentStartJavaScript(
+        view, "for (const name of ['RTCPeerConnection','webkitRTCPeerConnection','WebSocket','WebTransport','Worker','SharedWorker']) try { delete window[name] } catch {}", setOf("*"))
+    view.setDownloadListener { _, _, _, _, _ -> downloads() }
+    // The scripts ask what can be seen.
+    view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY))
+    view.layout(0, 0, width, 900)
+    return view
 }

@@ -79,10 +79,11 @@ fun interface WebLoader {
         }
 
         /** Counted while it comes, because a packed answer can be a thousand times as large as it seems. */
-        private fun contents(response: Response): ByteArray {
+        private fun contents(response: Response, limit: Long = LIMIT): ByteArray {
+            if (response.body.contentLength() > limit) throw TooLarge()
             val data = Buffer()
             val source = response.body.source()
-            while (source.read(data, 65_536) >= 0) if (data.size > LIMIT) throw TooLarge()
+            while (source.read(data, 65_536) >= 0) if (data.size > limit) throw TooLarge()
             return data.readByteArray()
         }
 
@@ -115,7 +116,7 @@ fun interface WebLoader {
                                 if (target != null) {
                                     if (it.code !in listOf(301, 308) && lasting == null) lasting = url
                                     Step<T>(target.toString(), null)
-                                } else if (it.code != 200) throw Refused(it.code) else Step(null, read(it, lasting ?: it.request.url.toString()))
+                                } else if (it.code != 200 && it.code != 206) throw Refused(it.code) else Step(null, read(it, lasting ?: it.request.url.toString()))
                             }
                         })
                     })
@@ -175,6 +176,14 @@ fun interface WebLoader {
                 }
             }
         }
+
+        private const val START = 1024L
+
+        /** Loads a file that may be larger than a page. With [onlyStart] no more than its beginning is taken, whatever the server sends. */
+        suspend fun file(address: String, limit: Long, onlyStart: Boolean): ByteArray =
+            follow(if (limit > LIMIT) patient else steps, address, prepare = { request, _ -> if (onlyStart) request.header("Range", "bytes=0-${START - 1}") }) { response, _ ->
+                if (!onlyStart) contents(response, limit) else response.body.source().let { it.request(START); it.readByteArray(minOf(START, it.buffer.size)) }
+            }
 
         private const val MOST_AUDIO = 2_000_000_000L
     }

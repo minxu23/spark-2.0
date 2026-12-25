@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.ArticleBlock
@@ -115,11 +116,11 @@ fun DiscussionScreen(discussion: Discussion, episodes: Episodes, place: Place, c
     Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.paper).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 9.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
             BackButton(close)
-            Text(if (isLibrary) "讨论" else "追问", Modifier.weight(1f).semantics {
+            Text(if (!isLibrary) "追问" else discussion.tag?.let { "讨论：$it" } ?: "讨论", Modifier.weight(1f).semantics {
                 heading()
                 liveRegion = LiveRegionMode.Polite
                 if (heard.isNotEmpty()) stateDescription = heard
-            }, fontWeight = FontWeight.SemiBold)
+            }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (state.turns.isNotEmpty()) {
                 PlainButton(if (isLibrary) "存成复盘" else "存进本文", if (state.canKeep) Spark.colors.accent else Spark.colors.muted) { if (state.canKeep) discussion.keep() }
                 IconButton({ clearing = true }, Modifier.size(48.dp), enabled = !state.isBusy) { Icon(painterResource(R.drawable.refresh), "重新开始", tint = if (state.isBusy) Spark.colors.muted else Spark.colors.accent) }
@@ -131,7 +132,7 @@ fun DiscussionScreen(discussion: Discussion, episodes: Episodes, place: Place, c
                 Inset {
                     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
                         val asking = state.asking
-                        if (state.turns.isEmpty() && asking == null) Text(if (isLibrary) LIBRARY else ARTICLE, color = Spark.colors.muted)
+                        if (state.turns.isEmpty() && asking == null) Text(if (!isLibrary) ARTICLE else discussion.tag?.let { LIBRARY.replaceFirst("在资料库里", "只在主题「$it」的文章里") } ?: LIBRARY, color = Spark.colors.muted)
                         if (asking != null) Text(asking, fontWeight = FontWeight.Medium)
                         if (state.status.isNotEmpty()) Row(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) { if (asking != null) Working(state.status) else Text(state.status, color = Spark.colors.muted) }

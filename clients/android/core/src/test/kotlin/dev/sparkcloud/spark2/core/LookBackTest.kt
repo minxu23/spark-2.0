@@ -39,6 +39,8 @@ class LookBackTest {
         assertTrue(found.quotes.take(6).all { it.created < NOW - 7 * 86_400L })
         assertEquals(found.quotes, look(all).quotes)
         assertEquals(listOf(1, 6, 1, 13), listOf(found.read, found.marked, found.noted, found.marks))
+        val written = read("c", listOf(mark(1, note = "想到的")))
+        assertEquals(1, look(all + written).remarked)
     }
 
     @Test fun aRowSaysOnlyWhatIsThere() {

@@ -23,6 +23,8 @@ class Incoming(
     val title: String, val address: String? = null, val text: String = "", val remark: String = "", val files: List<NamedFile> = emptyList(),
     val isGuess: Boolean = false, val missed: Int = 0, val tooLarge: Int = 0, val tooMany: Int = 0,
 ) {
+    /** A PDF alone. */
+    val isPaper get() = address == null && text.isEmpty() && files.singleOrNull()?.name?.endsWith(".pdf", ignoreCase = true) == true
     val isEmpty get() = address == null && files.isEmpty() && !SparkText.hasVisibleText(text)
 
     companion object {
