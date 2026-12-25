@@ -319,12 +319,12 @@ public actor LocalLibrary {
             if isGist, let line = lines.first, line.hasPrefix("**") { lines = lines.prefix(1) }
         }
         // The page of a whole meeting begins with how it was made.
-        if lines.contains(where: { $0.contains("summit2md") }), let start = lines.firstIndex(of: "### 大会概览") ?? lines.firstIndex(where: { $0.hasPrefix("## ") }) {
+        if lines.contains(where: { $0.contains("summit2md") }), let start = lines.firstIndex(of: "### 大会概览") ?? lines.firstIndex(of: "### 主题综述") ?? lines.firstIndex(where: { $0.hasPrefix("## ") }) {
             lines = lines[(start + 1)...]
         }
         var words = ""
         for line in lines where words.count < 160 {
-            guard !line.hasPrefix("#"), !line.hasPrefix("!["), !ArticleFacts.isFact(String(line)), !line.hasPrefix("```"), line != placeholder, line != unread else { continue }
+            guard !line.hasPrefix("#"), !line.hasPrefix("!["), !line.hasPrefix("<!--"), !ArticleFacts.isFact(String(line)), !line.hasPrefix("```"), line != placeholder, line != unread else { continue }
             let plain = ArticleText.plain(line.short(600)).trimmingCharacters(in: CharacterSet(charactersIn: ">-*| ").union(.whitespaces))
             if !plain.isEmpty { words += (words.isEmpty ? "" : " ") + plain }
         }
