@@ -31,7 +31,7 @@ struct InboxView: View {
             part("已提交", sent)
         }
         .pageList()
-        .navigationTitle("待提交").navigationBarTitleDisplayMode(.inline)
+        .smallTitle("待提交")
         .toolbar {
             if !waiting.isEmpty || !here.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -120,8 +120,8 @@ private struct SubmitView: View {
                     if let problem = problem ?? inbox.problem { Section { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }.listRowBackground(Color.tone(.soft)) }
                 }
             }
-            .scrollContentBackground(.hidden).background(Color.tone(.paper))
-            .navigationTitle(item?.kindTitle ?? "待提交").navigationBarTitleDisplayMode(.inline)
+            .formPage(appearance.palette)
+            .smallTitle(item?.kindTitle ?? "待提交")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { keep(); dismiss() } } }
         }
         .onAppear {
@@ -154,7 +154,7 @@ private struct SubmitView: View {
                 LabeledContent(file.name) { Text(Int64(file.size), format: .byteCount(style: .file)).foregroundStyle(Color.tone(.muted)) }
             }
             // An episode becomes a task and no article.
-            if !fixed, !episode { Toggle("稍后再读", isOn: Binding(get: { item.later == true }, set: { on in inbox.edit(id) { $0.later = on ? true : nil } })).tint(Color.tone(.control)) }
+            if !fixed, !episode { Toggle("稍后再读", isOn: Binding(get: { item.later == true }, set: { on in inbox.edit(id) { $0.later = on ? true : nil } })).toggleStyle(.palette) }
             if !fixed || !remark.isEmpty { TextField("备注（可选）", text: $remark, axis: .vertical).lineLimit(1...8).disabled(fixed) }
         }
         Section {
@@ -198,7 +198,7 @@ private struct SubmitView: View {
                         Text("只存链接").tag(false)
                         Text("节目").tag(true)
                     }
-                    if asEpisode { Toggle("没有字幕时，用音轨转写", isOn: $allowAudio).tint(Color.tone(.control)) }
+                    if asEpisode { Toggle("没有字幕时，用音轨转写", isOn: $allowAudio).toggleStyle(.palette) }
                 } footer: {
                     if asEpisode {
                         if let offer, offer.isAcceptable {
@@ -285,8 +285,8 @@ struct AddView: View {
                 .listRowBackground(Color.tone(.soft))
                 if let problem = problem ?? inbox.problem { Section { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }.listRowBackground(Color.tone(.soft)) }
             }
-            .scrollContentBackground(.hidden).background(Color.tone(.paper))
-            .navigationTitle("收录").navigationBarTitleDisplayMode(.inline)
+            .formPage(appearance.palette)
+            .smallTitle("收录")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("存下", action: save).disabled(saved || trimmed.isEmpty && files.isEmpty) }

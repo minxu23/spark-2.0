@@ -40,7 +40,7 @@ private struct TabPage: ViewModifier {
     @Environment(\.isPhone) private var isPhone
 
     func body(content: Content) -> some View {
-        content.background { SolidTabBar(fill: .tone(.side), names: .tone(.muted)) }
+        content.background { SolidTabBar(fill: .tone(.bar), names: .tone(.muted)) }
             .toolbar(isPhone ? .hidden : .automatic, for: .tabBar)
     }
 }
@@ -71,7 +71,7 @@ struct TabStrip: View {
                     }
                     .foregroundStyle(Color.tone(isChosen ? .accent : .ink))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(isChosen ? Color.chosen : .clear, in: Capsule())
+                    .background(isChosen ? Color.chosenOnBar : .clear, in: Capsule())
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)

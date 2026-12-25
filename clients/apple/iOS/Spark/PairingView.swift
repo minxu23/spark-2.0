@@ -19,8 +19,7 @@ struct PairingView: View {
             }
             .foregroundStyle(Color.tone(.ink))
             .background(Color.tone(.paper))
-            .navigationTitle("配对")
-            .navigationBarTitleDisplayMode(.inline)
+            .smallTitle("配对")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(closes ? "关闭" : "取消") { session.cancelPairing() }
@@ -80,7 +79,7 @@ struct PairingView: View {
                     .font(.meta).foregroundStyle(Color.tone(.muted))
             }
         }
-        .tint(Color.tone(.control))
+        .toggleStyle(.palette)
         if let current = session.connection {
             Note(text: "配对成功后，会断开现在的 \(current.service.title)。")
         }

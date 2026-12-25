@@ -52,15 +52,15 @@ struct AssistantView: View {
             }
             .listRowBackground(Color.tone(.soft))
             Section {
-                Toggle("自动整理新节目", isOn: Binding(get: { assistant.isAutomatic }, set: { assistant.isAutomatic = $0 })).tint(Color.tone(.control))
+                Toggle("自动整理新节目", isOn: Binding(get: { assistant.isAutomatic }, set: { assistant.isAutomatic = $0 })).toggleStyle(.palette)
                     .disabled(assistant.choice == nil)
             } footer: {
                 FormWords("关闭时，点「整理」才会调用模型。打开后，订阅收到有字幕或文字稿的新节目就会整理，每一期都会产生费用。不会下载音频。")
             }
             .listRowBackground(Color.tone(.soft))
         }
-        .scrollContentBackground(.hidden).background(Color.tone(.paper))
-        .navigationTitle("助手与模型").navigationBarTitleDisplayMode(.inline)
+        .formPage(appearance.palette)
+        .smallTitle("助手与模型")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) { Button("保存", action: save).disabled(isSame) }
         }

@@ -10,7 +10,7 @@ import SwiftUI
     @State private var inbox = Inbox(folder: (Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String).flatMap(InboxFolder.shared(group:)))
     @Environment(\.scenePhase) private var phase
 
-    init() { UINavigationBar.appearance().titleTextAttributes = [.font: UIFont.systemFont(ofSize: 18, weight: .semibold)] }
+    init() { Paint.lay(appearance.palette) }
 
     var body: some Scene {
         WindowGroup {
@@ -19,6 +19,9 @@ import SwiftUI
                 .environment(inbox)
                 .tint(Color.tone(.accent))
                 .background { Shading(shade: appearance.shade) }
+                .onChange(of: appearance.palette) { Paint.lay($1) }
+                // The share sheet looks the same.
+                .onChange(of: [appearance.palette.rawValue, appearance.shade.rawValue], initial: true) { inbox.folder?.look = (appearance.palette, appearance.shade) }
                 .simplifiedChinese()
                 // The system camera opens the same link as the scanner inside Spark. It is read once and never stored.
                 .onOpenURL { session.open($0.absoluteString) }

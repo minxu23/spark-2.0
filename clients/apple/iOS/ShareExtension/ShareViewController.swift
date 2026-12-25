@@ -3,10 +3,20 @@ import SparkMobile
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// As the person chose it in Spark. Read again each time, because the system may keep this process.
+@MainActor private var look: (palette: Palette, shade: Appearance.Shade) = (.cloud, .system)
+
+private extension Color {
+    @MainActor static func tone(_ tone: Tone) -> Color { .tone(tone, of: look.palette) }
+}
+
 /// 「收录到 Spark」 in the system's share sheet. It stores on this phone and never uses the network.
 final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
+        look = (Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String).flatMap(InboxFolder.shared(group:))?.look ?? (.cloud, .system)
+        overrideUserInterfaceStyle = switch look.shade { case .system: .unspecified; case .light: .light; case .dark: .dark }
+        UINavigationBar.appearance().titleTextAttributes = [.foregroundColor: UIColor.tone(.ink, of: look.palette)]
         let content = UIHostingController(rootView: ShareView(items: (extensionContext?.inputItems as? [NSExtensionItem]) ?? []) { [weak self] saved in
             if saved {
                 self?.extensionContext?.completeRequest(returningItems: nil)
@@ -53,45 +63,53 @@ private struct ShareView: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let shared {
-                    Section {
-                        TextField("标题", text: $title, axis: .vertical).lineLimit(1...4)
-                        if let address = shared.address { Text(verbatim: address).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
-                        if goesToLibrary || staysHere, let notice = SitePages.notice(for: shared.address) { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-                        if !shared.text.isEmpty { Text(verbatim: shared.text).font(.callout).lineLimit(5) }
-                        if shared.tooLarge > 0 { Text("有 \(shared.tooLarge) 个文件放不下，不会收录。一次合计不超过 10 MB。").foregroundStyle(.red) }
-                        if shared.tooMany > 0 { Text("有 \(shared.tooMany) 个文件不会收录。一次最多 32 个。").foregroundStyle(.red) }
-                        if shared.missed > 0 { Text("有 \(shared.missed) 项没有读到，不会收录。").foregroundStyle(.red) }
-                        ForEach(Array(shared.files.enumerated()), id: \.offset) { _, file in
-                            LabeledContent(file.name) { Text(Int64(file.data.count), format: .byteCount(style: .file)) }
-                        }
-                    }
-                    if !goesToLibrary {
-                        Section("想放到哪里") {
-                            Picker("想放到哪里", selection: $staysHere) {
-                                Text("打开 Spark 后确认提交").tag(false)
-                                Text("只存在这台设备").tag(true)
+                Group {
+                    if let shared {
+                        Section {
+                            TextField("标题", text: $title, axis: .vertical).lineLimit(1...4)
+                            if let address = shared.address { Text(verbatim: address).font(.footnote).foregroundStyle(Color.tone(.muted)).lineLimit(2) }
+                            if goesToLibrary || staysHere, let notice = SitePages.notice(for: shared.address) { Text(notice).font(.footnote).foregroundStyle(Color.tone(.muted)) }
+                            if !shared.text.isEmpty { Text(verbatim: shared.text).font(.callout).lineLimit(5) }
+                            if shared.tooLarge > 0 { Text("有 \(shared.tooLarge) 个文件放不下，不会收录。一次合计不超过 10 MB。").foregroundStyle(Color.tone(.warm)) }
+                            if shared.tooMany > 0 { Text("有 \(shared.tooMany) 个文件不会收录。一次最多 32 个。").foregroundStyle(Color.tone(.warm)) }
+                            if shared.missed > 0 { Text("有 \(shared.missed) 项没有读到，不会收录。").foregroundStyle(Color.tone(.warm)) }
+                            ForEach(Array(shared.files.enumerated()), id: \.offset) { _, file in
+                                LabeledContent(file.name) { Text(Int64(file.data.count), format: .byteCount(style: .file)) }
                             }
-                            .pickerStyle(.inline).labelsHidden()
                         }
+                        if !goesToLibrary {
+                            Section {
+                                Picker("想放到哪里", selection: $staysHere) {
+                                    Text("打开 Spark 后确认提交").tag(false)
+                                    Text("只存在这台设备").tag(true)
+                                }
+                                .pickerStyle(.inline).labelsHidden()
+                            } header: {
+                                Text("想放到哪里").foregroundStyle(Color.tone(.muted))
+                            }
+                        }
+                        Section {
+                            TextField("备注（可选）", text: $remark, axis: .vertical).lineLimit(1...6)
+                            Toggle("稍后再读", isOn: $later).toggleStyle(PaletteSwitch(palette: look.palette))
+                        } footer: {
+                            Text(goesToLibrary ? "只存在这台设备上，不上传。下次打开 Spark 时放进本机资料库。" : "现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
+                                .foregroundStyle(Color.tone(.muted))
+                        }
+                        if let problem { Section { Text(problem).foregroundStyle(Color.tone(.warm)) } }
+                    } else {
+                        HStack { Spacer(); ProgressView("正在读取…"); Spacer() }
                     }
-                    Section {
-                        TextField("备注（可选）", text: $remark, axis: .vertical).lineLimit(1...6)
-                        Toggle("稍后再读", isOn: $later)
-                    } footer: {
-                        Text(goesToLibrary ? "只存在这台设备上，不上传。下次打开 Spark 时放进本机资料库。" : "现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
-                    }
-                    if let problem { Section { Text(problem).foregroundStyle(.red) } }
-                } else {
-                    HStack { Spacer(); ProgressView("正在读取…"); Spacer() }
                 }
+                .listRowBackground(Color.tone(.soft)).listRowSeparatorTint(Color.tone(.rule))
             }
+            .formPage(look.palette)
             .navigationTitle("收录到 Spark").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { done(false) } }
                 ToolbarItem(placement: .confirmationAction) { Button("存下", action: save).disabled(shared?.isEmpty != false || saving) }
             }
         }
+        .tint(Color.tone(.accent))
         .typesettingLanguage(.init(languageCode: .chinese, script: .hanSimplified))
         .task {
             guard shared == nil else { return }
