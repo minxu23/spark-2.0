@@ -112,6 +112,10 @@ private struct SceneView: View {
     /// The open part of the shelf. Nothing is open when a phone shows the overview.
     var base: ShelfFilter?
     var review: ReviewChoice?
+    /// The topics are open on the shelf.
+    var topics = false
+    /// The part of the shelf that keeps the meeting or programme chosen for it.
+    var keptSteps: ShelfFilter?
     var search = ""
     var searching = false
     /// The search of a phone, which lies over everything.
@@ -120,7 +124,16 @@ private struct SceneView: View {
     var undo: Undo?
     /// All articles of one source, on the shelf.
     func open(source: String) { open(ShelfFilter(source: source)) }
-    func open(_ part: ShelfFilter) { (tab, shelf, visit, base, finding) = (.shelf, nil, nil, part, nil) }
+    func open(_ part: ShelfFilter) { (tab, shelf, visit, base, finding) = (.shelf, nil, nil, part, nil); topics = false }
+
+    /// One meeting or one programme, on the shelf.
+    func openGathering(_ category: String, _ name: String) {
+        let part = ShelfFilter(category: category)
+        open(part)
+        steps = GatheredSteps()
+        if category == "会议" { steps.meeting = name } else { steps.show = name }
+        keptSteps = part
+    }
 
     /// Room for three columns: the overview, the list and an article, or the list, an article and its notes.
     var wide = false
@@ -164,7 +177,7 @@ private struct SceneView: View {
     var pickers = Set<ObjectIdentifier>()
     var isPicking: Bool { !pickers.isEmpty }
     /// Whether a phone shows something that needs the whole screen.
-    var isFull: Bool { isPicking || (tab == .shelf && (visit != nil || steps.article != nil)) || (tab == .mine ? readers > 0 : tab == .review ? review?.isReading == true || readers > 0 : reads(on: tab)) }
+    var isFull: Bool { isPicking || (tab == .shelf && (visit != nil || steps.article != nil || readers > 0)) || (tab == .mine ? readers > 0 : tab == .review ? review?.isReading == true || readers > 0 : reads(on: tab)) }
 
     private func reads(on tab: Tab) -> Bool {
         switch tab {
@@ -187,6 +200,7 @@ private struct SceneView: View {
     func reset() {
         (tab, today, shelf, visit, search, searching) = (.today, nil, nil, nil, "", false)
         (base, review, finding, undo, sidebar, steps) = (nil, nil, nil, nil, false, GatheredSteps())
+        topics = false
     }
 
     /// The service was left. What came from it closes, and so does a step that only it could take back.

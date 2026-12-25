@@ -12,7 +12,7 @@ struct Sidebar: View {
             Color.black.opacity(0.2).ignoresSafeArea().onTapGesture { place.sidebar = false }.accessibilityHidden(true)
             List {
                 Section {
-                    ForEach(tabs, id: \.self) { tab in row(tab.name, image: tab.symbol, isChosen: place.tab == tab && (tab != .shelf || place.base == nil)) { (place.tab, place.base, place.shelf, place.today) = (tab, nil, nil, nil) } }
+                    ForEach(tabs, id: \.self) { tab in row(tab.name, image: tab.symbol, isChosen: place.tab == tab && (tab != .shelf || place.base == nil)) { (place.tab, place.base, place.shelf, place.today, place.topics) = (tab, nil, nil, nil, false) } }
                 }
                 TitledSection {
                     ForEach(connection.shelves, id: \.self) { filter in
