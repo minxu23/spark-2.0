@@ -42,7 +42,11 @@ private struct TabPage: ViewModifier {
 
     func body(content: Content) -> some View {
         // One page at a time at every width, as on a phone. So folding or turning the screen keeps the page and the place in it.
-        content.environment(\.horizontalSizeClass, .compact)
+        content
+            // The system leaves an article at its old width when the window turns under such a page, so it is laid out anew.
+            // The article, what is open and the place in the text are kept above and are found again.
+            .id(place.column)
+            .environment(\.horizontalSizeClass, .compact)
             .background { SolidTabBar(fill: .tone(.bar), names: .tone(.muted)) }
             // Nothing but the text while somebody reads.
             .toolbar(isPhone || place.isFull ? .hidden : .automatic, for: .tabBar)

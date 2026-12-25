@@ -49,7 +49,9 @@ struct RootView: View {
                             .frame(maxHeight: .infinity, alignment: .bottom).ignoresSafeArea(.keyboard, edges: .bottom)
                     }
                 }
+                .overlay { if place.sidebar, !isPhone { Sidebar(connection: connection).transition(.move(edge: .leading).combined(with: .opacity)) } }
                 .animation(.easeOut(duration: 0.18), value: place.isFull)
+                .animation(.easeOut(duration: 0.18), value: place.sidebar)
             } else {
                 WelcomeView()
             }

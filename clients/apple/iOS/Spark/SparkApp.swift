@@ -132,6 +132,8 @@ private struct SceneView: View {
     var column = false
     /// The person has put it away.
     var columnHidden = false
+    /// The floating sidebar of an iPad.
+    var sidebar = false
     var showsColumn: Bool { column && !columnHidden }
     /// The article on each tab whose notes stand beside it. They take the room of the overview, or of the list as well.
     var notesOwners = [Tab: UUID]()
@@ -176,7 +178,7 @@ private struct SceneView: View {
 
     func reset() {
         (tab, today, shelf, search, searching) = (.today, nil, nil, "", false)
-        (base, review, finding, undo) = (nil, nil, nil, nil)
+        (base, review, finding, undo, sidebar) = (nil, nil, nil, nil, false)
     }
 
     /// The service was left. What came from it closes, and so does a step that only it could take back.
