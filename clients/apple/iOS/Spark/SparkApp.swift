@@ -10,6 +10,8 @@ import SwiftUI
     @State private var inbox = Inbox(folder: (Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String).flatMap(InboxFolder.shared(group:)))
     @Environment(\.scenePhase) private var phase
 
+    init() { UINavigationBar.appearance().titleTextAttributes = [.font: UIFont.systemFont(ofSize: 18, weight: .semibold)] }
+
     var body: some Scene {
         WindowGroup {
             SceneView()
