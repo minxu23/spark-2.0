@@ -53,7 +53,7 @@ article > blockquote.translated-zh{border:0;padding:0;color:var(--ink);margin:va
 .has-editions article>.part,.has-editions article[hidden],.has-editions article>[hidden]{display:none!important}
 #episode-nav{position:fixed;inset:0 0 auto;z-index:1;background:var(--paper);border-bottom:1px solid var(--rule);font:13px/1.4 system-ui;color:var(--ink)}
 .episode-row,.episode-group,.episode-meta{display:flex;align-items:center}
-.episode-row{width:min(calc(100% - 88px),var(--width));margin:auto;height:var(--edition-height);justify-content:space-between;gap:8px}
+.episode-row{width:min(calc(100% - 128px),var(--width));margin:auto;height:var(--edition-height);justify-content:space-between;gap:8px}
 .episode-group{gap:3px}
 #episode-nav button,#episode-nav label{border-radius:6px;white-space:nowrap;padding:6px 13px;color:var(--muted);font-weight:500}
 #episode-nav button:hover:not(:disabled),#episode-nav label:hover{background:color-mix(in srgb,var(--ink) 6%,transparent);color:var(--ink);text-decoration:none}

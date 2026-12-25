@@ -1,5 +1,5 @@
 :root{--episode-ui-font:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
-.has-editions{--edition-height:70px;--rail-width:310px;--rail-space:0px;--page-width:min(calc(100% - 88px),var(--width))}
+.has-editions{--edition-height:70px;--rail-space:0px;--page-width:min(calc(100% - 128px),var(--width))}
 .has-editions.episode-wide{--rail-space:var(--rail-width)}
 .has-editions body{padding-right:var(--rail-space)}
 .has-editions main,.has-editions .episode-row{width:var(--page-width)}
@@ -24,17 +24,11 @@
 #episode-rail .chapter-link{display:flex;align-items:center;gap:14px;text-align:left;padding:10px 9px;width:100%;min-height:46px;font-size:13px;color:var(--ink);border-radius:6px;line-height:1.55}
 .chapter-link span:first-child{flex:none;white-space:nowrap;font-size:12px;min-width:22px;font-variant-numeric:tabular-nums;color:var(--muted)}
 .chapter-link span+span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.rail-note{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 #episode-rail .chapter-link[aria-current],#episode-rail .chapter-link:hover{background:var(--panel);font-weight:600;color:var(--accent);text-decoration:none}
 .chapter-link[aria-current] span:first-child{color:var(--signal);font-weight:600}
 #episode-rail .episode-meta{gap:12px;margin-top:14px;font-size:13px}
 #episode-rail .episode-meta :is(label,button:last-child){display:none}
-#episode-rail section:not(#reader-related section){border-top:1px solid var(--rule);margin-top:24px;padding-top:18px}
-#episode-rail .rail-note{text-align:left;line-height:1.7;color:var(--ink);padding:0;margin-bottom:10px}
-#episode-rail #reader-related{margin-top:24px;font-family:var(--episode-ui-font)}
-#episode-rail #reader-related :is(header,h2){font-family:var(--episode-ui-font)}
-#episode-rail #reader-related section{padding:12px 0}
-#episode-rail .related-save{font-size:12px}
+#episode-rail section{border-top:1px solid var(--rule);margin-top:24px;padding-top:18px}
 #subtitle-viewer{
   --subtitle-inset:26px;
   width:min(480px,calc(100% - 32px));

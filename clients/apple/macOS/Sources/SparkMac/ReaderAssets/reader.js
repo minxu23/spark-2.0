@@ -197,7 +197,7 @@ function renderPart(doc,part) {
     }
     mark.id = 'note-'+notes.length
     notes.push({id:mark.id,label:comments.length?'批注':'划线',quote:mark.textContent,comment:comments.join('\n')})
-    mark.onclick = () => bridge({type:'note',id:mark.id})
+    mark.onclick = () => column?.showNote(mark.id)
   }
   const reflection = [...root.querySelectorAll('h2')].findLast(el=>el.textContent.trim()==='读后感')
   if(reflection) {
@@ -294,6 +294,7 @@ function setLanguage(mode) {
     p.visible=p.blocks.map((node,index)=>({node,index})).filter(x=>!x.node.closest('.translation-hidden'))
   }
   episode?.visibility()
+  if (!episode) column?.refresh()
   if (pos) restore(pos)
   languageAnchor=pos ? {position:pos,y:scrollY} : null
 }
@@ -309,8 +310,11 @@ function spot() {
     else high=middle
   }
   const block = list[low-1]?.index ?? -1, rect=list[low-1]?.node.getBoundingClientRect()
-  const extent = document.documentElement.scrollHeight-innerHeight
-  let percent=extent>0 ? Math.min(100,Math.max(0,Math.round(scrollY*100/extent))) : 0
+  // Notes and recommendations below the article are not part of what has been read.
+  const tail=document.querySelector('main > :is(#reader-notes,#reader-related):not([hidden])')
+  const full=document.documentElement.scrollHeight-innerHeight
+  const extent=tail ? Math.min(full,Math.ceil(scrollY+tail.getBoundingClientRect().top-innerHeight)) : full
+  let percent=extent>0 ? Math.min(100,Math.max(0,Math.round(scrollY*100/extent))) : tail && scrollY>0 ? 100 : 0
   const offset=rect ? Math.min(1,Math.max(0,(inset-rect.top)/Math.max(rect.height,1))):0
   if (readingLength && extent>0) {
     const range=parts[part].positions[block]
@@ -402,6 +406,7 @@ async function showArticle(model) {
     styleEpisode(model)
   }
   episode=makeEpisode(model,nav)
+  column=episode ? episode.rail : model.column ? readerColumn(model) : null
   await bridge({type:'notes',notes})
   if (model.citation) {
     const {part,target,quote,index,total} = model.citation

@@ -6,9 +6,7 @@ struct ReaderView: View {
     let article: Article
     let assistantName: String
     private var isBrief: Bool { article.id == "brief" }
-    let allowRelated: Bool
     @Binding var textWidth: CGFloat
-    @Binding var relatedHint: String
     @Environment(ReaderPreferences.self) private var prefs
     @Environment(\.colorScheme) private var scheme
     @State private var visibleParagraph: Int?
@@ -16,7 +14,7 @@ struct ReaderView: View {
 
     private var style: ReaderPreferences.Layout { prefs.layout }
     private var suggestions: [Article] {
-        guard !isBrief && allowRelated && style.related else { return [] }
+        guard !isBrief && style.related else { return [] }
         if article.id == "grid" {
             return ["clip", "note", "brief"].compactMap { id in workspace.articles.first { $0.id == id } }
         }
@@ -30,83 +28,72 @@ struct ReaderView: View {
         let paper = Color(nsColor: ReaderSurface.color(style.sheet, night: night, palette: prefs.palette))
         GeometryReader { geometry in
             let items = suggestions.map { PeriodicReview.Related(item: $0, reason: reason($0)) }
-            let rail = ReaderRecommendations.railWidth(geometry.size.width, textWidth: style.width, count: items.count)
-            let column = ReaderSurface.columnWidth(geometry.size.width, rail: rail)
-            let placement = items.isEmpty ? "" : rail > 0 ? "推荐在右侧" : "推荐在文末"
-            HStack(alignment: .top, spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: style.gap * style.size) {
-                        header.padding(.top, ReaderSurface.topInset(column)).id(-1)
-                        if isBrief {
-                            ForEach(BriefStory.items.indices, id: \.self) { index in
-                                BriefSection(workspace: workspace, index: index, assistantName: assistantName).id(index)
-                            }
-                            Divider()
-                            Button("读完，返回今天 →") { workspace.finishBrief() }
-                                .buttonStyle(.plain).foregroundStyle(prefs.accent)
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                        } else {
-                            ForEach(article.sections.indices, id: \.self) { index in
-                                VStack(alignment: .leading, spacing: 18) {
-                                    if article.id == "grid" && (index == 1 || index == 3) {
-                                        heading(index == 1 ? "从一只机柜看起" : "时间也是一种成本", size: 22)
-                                            .padding(.top, 16.5)
-                                    }
-                                    let section = article.sections[index]
-                                    if workspace.isLocal, let title = Article.localHeading(section) {
-                                        heading(title.title, size: title.level <= 2 ? 22 : 19)
-                                    } else {
-                                        ReadingParagraph(text: section, style: style,
-                                            highlight: article.id == "grid" && index == 1 ? "每次推理消耗的电力减少，并不能直接推导出整座机房的用电量下降。" : nil,
-                                            markdown: workspace.isLocal)
-                                            .background(workspace.route.paragraph == index ? Theme.mark : Color.clear)
-                                    }
-                                }.id(index)
-                            }
-                        }
-                        if article.id.hasPrefix("report-") {
-                            Divider()
-                            heading("引用资料", size: 22)
-                            ForEach(workspace.reportSources[article.id] ?? []) { source in
-                                Button(source.title) { workspace.open(source) }.buttonStyle(.link)
-                            }
-                        }
-                        if rail == 0 && !items.isEmpty {
-                            Divider()
-                            ReaderRecommendations(workspace: workspace, items: items)
-                        }
-                    }
-                    .scrollTargetLayout()
-                    .textSelection(.enabled)
-                    .frame(maxWidth: style.width, alignment: .leading)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { textWidth = $0 }
-                    .padding(.horizontal, ReaderSurface.horizontalInset(column))
-                    .padding(.bottom, 180)
-                    .frame(maxWidth: .infinity)
-                }
-                .scrollPosition(id: $visibleParagraph, anchor: .top)
-                .onScrollPhaseChange { old, new, context in
-                    guard new == .idle, old == .interacting || old == .decelerating else { return }
+            let column = geometry.size.width
+            ScrollView {
+                VStack(alignment: .leading, spacing: style.gap * style.size) {
+                    header.padding(.top, ReaderSurface.topInset(column)).id(-1)
                     if isBrief {
-                        if let visibleParagraph { workspace.readPositions[article.id] = visibleParagraph }
-                        return
+                        ForEach(BriefStory.items.indices, id: \.self) { index in
+                            BriefSection(workspace: workspace, index: index, assistantName: assistantName).id(index)
+                        }
+                        Divider()
+                        Button("读完，返回今天 →") { workspace.finishBrief() }
+                            .buttonStyle(.plain).foregroundStyle(prefs.accent)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    } else {
+                        ForEach(article.sections.indices, id: \.self) { index in
+                            VStack(alignment: .leading, spacing: 18) {
+                                if article.id == "grid" && (index == 1 || index == 3) {
+                                    heading(index == 1 ? "从一只机柜看起" : "时间也是一种成本", size: 22)
+                                        .padding(.top, 16.5)
+                                }
+                                let section = article.sections[index]
+                                if workspace.isLocal, let title = Article.localHeading(section) {
+                                    heading(title.title, size: title.level <= 2 ? 22 : 19)
+                                } else {
+                                    ReadingParagraph(text: section, style: style,
+                                        highlight: article.id == "grid" && index == 1 ? "每次推理消耗的电力减少，并不能直接推导出整座机房的用电量下降。" : nil,
+                                        markdown: workspace.isLocal)
+                                        .background(workspace.route.paragraph == index ? Theme.mark : Color.clear)
+                                }
+                            }.id(index)
+                        }
                     }
-                    let geometry = context.geometry
-                    let offset = max(0, geometry.contentOffset.y)
-                    let extent = max(1, geometry.contentSize.height - geometry.containerSize.height)
-                    workspace.recordReading(article, paragraph: visibleParagraph ?? -1,
-                                            percent: offset >= extent - 1 ? 100 : Int(offset / extent * 100))
+                    if article.id.hasPrefix("report-") {
+                        Divider()
+                        heading("引用资料", size: 22)
+                        ForEach(workspace.reportSources[article.id] ?? []) { source in
+                            Button(source.title) { workspace.open(source) }.buttonStyle(.link)
+                        }
+                    }
+                    if !items.isEmpty {
+                        Divider()
+                        ReaderRecommendations(workspace: workspace, items: items)
+                    }
                 }
-                .scrollIndicators(.never)
-                .frame(width: column, height: geometry.size.height)
-                if rail > 0 {
-                    ReaderRecommendations(workspace: workspace, items: items)
-                        .rail(width: rail, height: geometry.size.height, topInset: ReaderSurface.topInset(column))
-                        .background(paper)
-                }
+                .scrollTargetLayout()
+                .textSelection(.enabled)
+                .frame(maxWidth: style.width, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { textWidth = $0 }
+                .padding(.horizontal, ReaderSurface.horizontalInset(column))
+                .padding(.bottom, 180)
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: .infinity)
-            .onChange(of: placement, initial: true) { _, hint in relatedHint = hint }
+            .scrollPosition(id: $visibleParagraph, anchor: .top)
+            .onScrollPhaseChange { old, new, context in
+                guard new == .idle, old == .interacting || old == .decelerating else { return }
+                if isBrief {
+                    if let visibleParagraph { workspace.readPositions[article.id] = visibleParagraph }
+                    return
+                }
+                let geometry = context.geometry
+                let offset = max(0, geometry.contentOffset.y)
+                let extent = max(1, geometry.contentSize.height - geometry.containerSize.height)
+                workspace.recordReading(article, paragraph: visibleParagraph ?? -1,
+                                        percent: offset >= extent - 1 ? 100 : Int(offset / extent * 100))
+            }
+            .scrollIndicators(.never)
+            .frame(width: column, height: geometry.size.height)
         }
         .background(paper)
         .foregroundStyle(Theme.ink)
@@ -209,16 +196,11 @@ enum ReaderSurface {
     }
 
     static func horizontalInset(_ column: CGFloat) -> CGFloat {
-        column >= 720 ? 44 : column > 540 ? 35 : 19
+        column >= 720 ? 64 : column > 540 ? 35 : 19
     }
 
     static func topInset(_ column: CGFloat) -> CGFloat {
         column > 540 ? 44 : 26
-    }
-
-    /// 正文栏占满推荐以外的宽度，推荐因此贴住窗口右边。文字宽度由正文自己限制。
-    static func columnWidth(_ available: CGFloat, rail: CGFloat) -> CGFloat {
-        available - rail
     }
 }
 
@@ -227,38 +209,9 @@ struct ReaderRecommendations: View {
     let items: [PeriodicReview.Related]
     @Environment(ReaderPreferences.self) private var prefs
 
-    static func fitsBesideArticle(_ available: CGFloat, textWidth: CGFloat) -> Bool {
-        available >= textWidth + 354
-    }
-
-    static func sideWidth(_ available: CGFloat, textWidth: CGFloat) -> CGFloat {
-        min(310, available - textWidth - 88)
-    }
-
-    static func railWidth(_ available: CGFloat, textWidth: CGFloat, count: Int) -> CGFloat {
-        guard count > 0, fitsBesideArticle(available, textWidth: textWidth) else { return 0 }
-        return sideWidth(available, textWidth: textWidth)
-    }
-
-    func rail(width: CGFloat, height: CGFloat, topInset: CGFloat) -> some View {
-        ScrollView {
-            self.padding(.leading, 25).padding(.trailing, 28)
-                .padding(.vertical, topInset)
-        }
-        .scrollIndicators(.never)
-        .frame(width: width, height: height)
-        .scrollContentBackground(.hidden)
-        .overlay(alignment: .leading) { Rectangle().fill(Theme.rule).frame(width: 1) }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("相关阅读").font(.system(size: 16, weight: .bold)).tracking(0.48)
-                Spacer()
-                Button("收起相关阅读", systemImage: "xmark") { prefs.layout.related = false }
-                    .buttonStyle(.plain).labelStyle(.iconOnly)
-            }
+            Text("相关推荐").font(.system(size: 18, weight: .semibold)).accessibilityAddTraits(.isHeader)
             ForEach(items) { entry in
                 let item = entry.item
                 let saved = workspace.later.contains(item.id)
