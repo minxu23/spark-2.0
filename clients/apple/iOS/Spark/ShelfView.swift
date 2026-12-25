@@ -21,6 +21,9 @@ struct ShelfView: View {
         let base = place.base ?? ShelfFilter(), list = connection.list(base)
         NavigationSplitView(columnVisibility: $columns) {
             overview
+                .navigationDestination(item: $place.visit) { key in
+                    if let page = connection.page(key) { ReaderView(page: page).id(key) }
+                }
                 .columnButton()
                 .paperBehindTabs()
                 .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)

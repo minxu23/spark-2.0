@@ -74,7 +74,7 @@ struct ShelfColumn: View {
     }
 
     private func row(_ key: ShelfItem.Key, _ title: String, isLast: Bool) -> some View {
-        Button { place.shelf = key } label: {
+        Button { if place.base == nil { place.visit = key } else { place.shelf = key } } label: {
             Text(simplified: title).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(2).multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
         }

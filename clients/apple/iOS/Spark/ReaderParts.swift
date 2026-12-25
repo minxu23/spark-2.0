@@ -14,10 +14,30 @@ struct VersionCapsule: View {
     /// What Spark has of this article, and then what this phone and the service have of it.
     /// Read here, so that a new chapter draws this one again and not the page.
     let groups: () -> [[Entry]]
+    @Environment(\.isPhone) private var isPhone
 
     var body: some View {
         let groups = groups()
-        if let first = groups.first(where: { !$0.isEmpty }) {
+        let all = groups.flatMap(\.self)
+        // With room they stand side by side, one tap each. Long titles of an article's versions go back into the menu.
+        if !isPhone, all.count > 1, all.map(\.title.count).reduce(0, +) <= 16 {
+            HStack(spacing: 2) {
+                ForEach(all) { one in
+                    Button { if !one.isChosen { one.run() } } label: {
+                        Text(one.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            .foregroundStyle(Color.tone(one.isChosen ? .accent : .ink))
+                            .padding(.horizontal, 12).frame(minWidth: 56, minHeight: 30)
+                            .background(one.isChosen ? Color.chosen : .clear, in: Capsule())
+                            .frame(minHeight: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(one.isChosen ? .isSelected : [])
+                    .accessibilityShowsLargeContentViewer { Text(one.title) }
+                }
+            }
+            .fixedSize()
+            .accessibilityElement(children: .contain).accessibilityLabel("版本")
+        } else if let first = groups.first(where: { !$0.isEmpty }) {
             let title = first.first(where: \.isChosen)?.title ?? first[0].title
             Menu {
                 ForEach(Array(groups.enumerated()), id: \.offset) { _, entries in

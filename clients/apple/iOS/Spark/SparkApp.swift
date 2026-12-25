@@ -107,6 +107,8 @@ private struct SceneView: View {
     var tab = Tab.today
     var today: ShelfItem.Key?
     var shelf: ShelfItem.Key?
+    /// Opened from beside the overview of the shelf. Back leads there, not to a list.
+    var visit: ShelfItem.Key?
     /// The open part of the shelf. Nothing is open when a phone shows the overview.
     var base: ShelfFilter?
     var review: ReviewChoice?
@@ -118,7 +120,7 @@ private struct SceneView: View {
     var undo: Undo?
     /// All articles of one source, on the shelf.
     func open(source: String) { open(ShelfFilter(source: source)) }
-    func open(_ part: ShelfFilter) { (tab, shelf, base, finding) = (.shelf, nil, part, nil) }
+    func open(_ part: ShelfFilter) { (tab, shelf, visit, base, finding) = (.shelf, nil, nil, part, nil) }
 
     /// Room for three columns: the overview, the list and an article, or the list, an article and its notes.
     var wide = false
@@ -158,7 +160,7 @@ private struct SceneView: View {
     var pickers = Set<ObjectIdentifier>()
     var isPicking: Bool { !pickers.isEmpty }
     /// Whether a phone shows something that needs the whole screen.
-    var isFull: Bool { isPicking || (tab == .mine ? readers > 0 : tab == .review ? review?.isReading == true || readers > 0 : reads(on: tab)) }
+    var isFull: Bool { isPicking || (tab == .shelf && visit != nil) || (tab == .mine ? readers > 0 : tab == .review ? review?.isReading == true || readers > 0 : reads(on: tab)) }
 
     private func reads(on tab: Tab) -> Bool {
         switch tab {
