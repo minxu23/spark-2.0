@@ -30,4 +30,10 @@ import Testing
         }
         #expect(abs(width("两年，机房") - width("两年的机房")) < 1)
     }
+
+    @MainActor @Test func boldChangesFaceOnlyWhereTheTextFaceHasNone() {
+        #expect(ReaderPreferences.hasNoBold("LXGWWenKai-Regular"))
+        #expect(!ReaderPreferences.hasNoBold("PingFangSC-Regular"))
+        #expect(!ReaderPreferences.hasNoBold("system"))
+    }
 }

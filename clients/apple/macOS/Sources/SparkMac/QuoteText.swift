@@ -9,6 +9,16 @@ struct QuoteWords: View {
     /// A quote is set in the face of the article it comes from.
     private var face: String { prefs?.layout.body ?? ReaderPreferences.Layout().body }
 
+    private func words(_ text: String) -> AttributedString {
+        var value = QuoteMarkup.inline(text)
+        guard ReaderPreferences.hasNoBold(face, imported: prefs?.trialFonts[face] != nil) else { return value }
+        for run in value.runs where run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
+            value[run.range].inlinePresentationIntent = nil
+            value[run.range].font = .custom(ReaderPreferences.boldStandIn, fixedSize: size)
+        }
+        return value
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: size * 0.4) {
             ForEach(blocks.indices, id: \.self) { index in
@@ -16,10 +26,10 @@ struct QuoteWords: View {
                 if case .item(let marker) = block.kind {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(marker).frame(minWidth: 12, alignment: .trailing)
-                        Text(QuoteMarkup.inline(block.text))
+                        Text(words(block.text))
                     }
                 } else {
-                    Text(QuoteMarkup.inline(block.text)).fontWeight(block.kind == .heading ? .semibold : .regular)
+                    Text(words(block.text)).fontWeight(block.kind == .heading ? .semibold : .regular)
                 }
             }
         }

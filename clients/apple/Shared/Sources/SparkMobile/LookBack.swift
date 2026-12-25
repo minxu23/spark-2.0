@@ -90,7 +90,96 @@ public struct Jottings: Sendable, Equatable, CustomStringConvertible {
     }
 }
 
+/// What was written about one article, for the pages that show it without the article.
+public struct ArticleNotes: Sendable, Equatable, Identifiable {
+    public let article: ShelfItem.Key
+    public let title: String
+    /// Exactly as it was written.
+    public let reflection: String
+    /// In the order of the text. The words are empty where a phone does not keep them. Paragraph notes that only a service has are not among them.
+    public let quotes: [LookBack.Quote]
+    public var id: ShelfItem.Key { article }
+    /// Notes written below highlights.
+    public var remarks: Int { quotes.count { !$0.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
+    /// When the last highlight was made. A reflection alone has no time.
+    public var latest: Date? { quotes.map(\.created).max() }
+
+    /// The highlights in the order of the text. What two names of an article say about one of them is all kept, and what was marked in one go
+    /// over several paragraphs reads as one, with the note that stands at its end.
+    private static func passages(_ all: [(ShelfItem.Key, Highlight)]) -> [(name: ShelfItem.Key, mark: Highlight, words: String, note: String)] {
+        var at = [String: Int](), found = [(name: ShelfItem.Key, mark: Highlight, words: String, notes: [String])]()
+        for (name, mark) in all {
+            let index = at[mark.key] ?? found.endIndex
+            if index == found.endIndex {
+                at[mark.key] = index
+                found.append((name, mark, "", []))
+            }
+            if found[index].words.isEmpty { found[index].words = mark.quote ?? "" }
+            if !mark.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !found[index].notes.contains(mark.note) { found[index].notes.append(mark.note) }
+        }
+        func place(_ mark: Highlight) -> (Int, Int, Int, Int) { (mark.section == .summary ? 0 : 1, mark.paragraph, mark.leaf, mark.start) }
+        var joined = [(name: ShelfItem.Key, mark: Highlight, words: String, note: String)]()
+        for one in found.sorted(by: { place($0.mark) < place($1.mark) }) {
+            let note = one.notes.joined(separator: "\n\n")
+            // The parts of one go were made at the same moment.
+            if let last = joined.indices.last, joined[last].note.isEmpty, joined[last].mark.section == one.mark.section, joined[last].mark.created == one.mark.created {
+                joined[last].words = [joined[last].words, one.words].filter { !$0.isEmpty }.joined(separator: "\n")
+                joined[last].note = note
+            } else {
+                joined.append((one.name, one.mark, one.words, note))
+            }
+        }
+        return joined
+    }
+
+    init(_ article: ShelfItem.Key, _ title: String, _ held: [(ShelfItem.Key, ReadingRecord)]) {
+        var thoughts = Set<String>()
+        (self.article, self.title) = (article, title)
+        reflection = held.map(\.1.reflection).filter {
+            let said = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !said.isEmpty && thoughts.insert(said).inserted
+        }.joined(separator: "\n\n")
+        quotes = Self.passages(held.flatMap { name, record in record.highlights.map { (name, $0) } })
+            .map { one in .init(article: one.name, title: title, mark: one.mark.id, words: one.words, note: one.note, created: one.mark.created) }
+    }
+}
+
+extension [ArticleNotes] {
+    /// One highlight with a note below it, by chance, to stand at the top of the notes. Another than `previous` where there is one.
+    public func saying(after previous: UUID? = nil) -> LookBack.Quote? {
+        var random = SystemRandomNumberGenerator()
+        return saying(after: previous, using: &random)
+    }
+
+    func saying(after previous: UUID? = nil, using random: inout some RandomNumberGenerator) -> LookBack.Quote? {
+        let all = flatMap(\.quotes).filter { !$0.words.isEmpty && !$0.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let others = all.filter { $0.mark != previous }
+        return (others.isEmpty ? all : others).randomElement(using: &random)
+    }
+}
+
 extension Connection {
+    /// Every article on which something was marked or written, the one marked last first.
+    public func articleNotes() async -> [ArticleNotes]? {
+        guard let named = await articles() else { return nil }
+        return named.map { ArticleNotes($0, $1, held($0)) }.filter { !$0.quotes.isEmpty || !$0.reflection.isEmpty }
+            .sorted { ($0.latest ?? .distantPast, $0.title) > ($1.latest ?? .distantPast, $1.title) }
+    }
+
+    public func notes(_ item: ShelfItem) -> ArticleNotes { ArticleNotes(item.key, item.title, held(item.key)) }
+
+    /// The articles of this phone that are not archived, and those of a connected service. Nil when the library cannot be read now.
+    private func articles() async -> [(ShelfItem.Key, String)]? {
+        guard isLocal, let library = session?.library, let entries = try? await library.all().filter({ !$0.archived }) else { return nil }
+        return entries.map { (ShelfItem.Key(kind: .doc, id: $0.id), $0.title) }
+            + (guests.map { $0.meld.guests.values.map { ($0.row.key, $0.row.title) } } ?? [])
+    }
+
+    /// The records of an article under each of its names.
+    private func held(_ key: ShelfItem.Key) -> [(ShelfItem.Key, ReadingRecord)] {
+        names(key).compactMap { name in (host(name)?.store.record(name.there)).map { (name, $0) } }
+    }
+
     public func jottings(_ item: ShelfItem) -> Jottings {
         let all = records(item.key)
         var seen = Set<String>()
@@ -101,12 +190,10 @@ extension Connection {
 
     /// Nil when the library of this phone cannot be read now.
     public func lookBack(now: Date = Date()) async -> LookBack? {
-        guard isLocal, let library = session?.library, let entries = try? await library.all().filter({ !$0.archived }) else { return nil }
+        guard let named = await articles(), let library = session?.library else { return nil }
         let wrong = await library.topicChoices().wrong
-        let own = entries.map { (ShelfItem.Key(kind: .doc, id: $0.id), $0.title) }
-        let away = guests.map { $0.meld.guests.values.map { ($0.row.key, $0.row.title) } } ?? []
-        let all = (own + away).compactMap { key, title -> LookBack.Read? in
-            let held = names(key).compactMap { name in (host(name)?.store.record(name.there)).map { (name, $0) } }
+        let all = named.compactMap { key, title -> LookBack.Read? in
+            let held = held(key)
             let records = held.map(\.1)
             guard records.contains(where: { $0 != ReadingRecord() }) else { return nil }
             var seen = Set<String>(), holders = [UUID: ShelfItem.Key]()

@@ -104,6 +104,26 @@ import Testing
         #expect(Set(page.marked.map(\.ids)) == Set([ids, [old]] + others.map { [$0] }))
     }
 
+    @Test func theNotesOfAnArticleAreReadWithoutIt() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "第一段文字\n\n第二段文字") }
+        let connection = try await connection(service)
+        let page = connection.page(.sample("a"))
+        await page.open()
+        let blocks = page.current
+        let second = try #require(page.highlight(0..<3, at: [blocks[1].id])), first = try #require(page.highlight(0..<2, at: [blocks[0].id]))
+        page.setNote(first, "想法")
+        page.setReflection("> 引文\n批注 **原样**")
+        let notes = connection.notes(.sample("a"))
+        #expect(notes.reflection == "> 引文\n批注 **原样**")
+        #expect(notes.quotes.map(\.mark) == [first, second] && notes.quotes[0].note == "想法")
+        #expect(notes.remarks == 1 && notes.latest != nil)
+        // Only a highlight with a note can stand at the top, also when it was the one shown last.
+        #expect([notes].saying()?.mark == first && [notes].saying(after: first)?.mark == first)
+        page.setNote(second, "又一个想法")
+        #expect([connection.notes(.sample("a"))].saying(after: first)?.mark == second)
+    }
+
     /// The sheet of a new one opens before its note is written.
     @Test func aNewOneDoesNotTakeInWhatWasMarkedBehindIt() async throws {
         let service = FakeService()
@@ -515,6 +535,24 @@ import Testing
         let highlight = Highlight(id: UUID(), section: .body, paragraph: 0, leaf: 1, start: 0, seal: PassageSeal("同"), quote: nil, note: "",
                                   created: .now, updated: .now)
         #expect(Highlight.locate([highlight], in: blocks)[highlight.id]?.path == [1])
+    }
+
+    @Test @MainActor func textStartsInWenKaiAndAChoiceStays() throws {
+        let name = "spark-face-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(Appearance(defaults: defaults).style.body == ReadingStyle.textFont)
+        #expect(ReadingStyle().heading == ReadingStyle.systemFont)
+        // Chosen after the change.
+        Appearance(defaults: defaults).style.body = ReadingStyle.systemFont
+        #expect(Appearance(defaults: defaults).style.body == ReadingStyle.systemFont)
+        // Written down before it: the system face was the default, and any other one was chosen.
+        for (before, after) in [("system", ReadingStyle.textFont), ("STSongti-SC-Regular", "STSongti-SC-Regular")] {
+            defaults.removePersistentDomain(forName: name)
+            defaults.set(Data(#"{"body":"\#(before)","size":21}"#.utf8), forKey: "reading.style")
+            let style = Appearance(defaults: defaults).style
+            #expect(style.body == after && style.size == 21)
+            #expect(Appearance(defaults: defaults).style == style)
+        }
     }
 
     @Test @MainActor func styleIsKeptAndRepaired() throws {

@@ -127,8 +127,11 @@ struct MarkedDrawing: Equatable {
             var style: [NSAttributedString.Key: Any] = [.font: base, .foregroundColor: color, .paragraphStyle: paragraph]
             if isHeading || intent.contains(.stronglyEmphasized) {
                 style[.font] = heavy
-                // Many Chinese fonts have one weight only.
-                if heavy == base { style[.strokeWidth] = -3 }
+                // Many Chinese fonts have one weight only. A heading is drawn thicker, words in the text change face.
+                if heavy == base {
+                    if isHeading { style[.strokeWidth] = -3 }
+                    else if let stand = NSFont(name: ReaderPreferences.boldStandIn, size: points) { style[.font] = stand }
+                }
             }
             if intent.contains(.emphasized) { style[.obliqueness] = 0.16 }
             if intent.contains(.strikethrough) { style[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }

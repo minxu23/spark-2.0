@@ -270,6 +270,7 @@ struct RichArticle: NSViewRepresentable {
             green ? "#06784E" : "#155BD7"
         }
         return ["episodeFocus":focus ? "1" : "0", "signal":signal, "paper":ReaderSurface.paper(style.sheet, night: night, palette: palette), "heading": heading, "body": face(style.body), "size":"\(style.size)px",
+                "bold": ReaderPreferences.hasNoBold(style.body, imported: trialFonts[style.body] != nil) ? "-apple-system,\"PingFang SC\"" : "var(--body)",
                 "width":"\(style.width)px", "line":"\(style.line)", "scale":"\(style.scale)",
                 "gap":"\(style.gap)em", "align":style.justified ? "justify" : "start",
                 "accent":accent, "headingInk":style.tinted ? accent : ink, "ink":ink,
