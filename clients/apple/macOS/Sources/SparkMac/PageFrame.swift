@@ -42,6 +42,13 @@ struct PageFrame<Content: View, Column: View>: View {
                     .padding(.trailing, shape.column)
             }
             .scrollPosition(id: $position, anchor: .top)
+            .task {
+                // A new scroll view does not move to the place it is given at first.
+                guard let kept = position else { return }
+                position = nil
+                await Task.yield()
+                position = kept
+            }
             .overlay(alignment: .trailing) {
                 if shape.hasColumn {
                     ScrollView {
