@@ -88,7 +88,7 @@ import Testing
 
     @Test func onlyWhatOneSelectionReachesReadsAsOne() async throws {
         let service = FakeService()
-        await service.set { $0.documents["a"] = Self.document("a", body: "第一段文字\n\n第二段文字\n\n[![](a.png)](https://example.org)\n\n第三段文字\n\n## 标题\n\n| 甲 | 乙 |\n| - | - |\n| 丙 | 丁 |") }
+        await service.set { $0.documents["a"] = Self.document("a", body: "第一段文字\n\n第二段文字\n\n\u{200B}\n\n第三段文字\n\n## 标题\n\n| 甲 | 乙 |\n| - | - |\n| 丙 | 丁 |") }
         let page = try await connection(service).page(.sample("a"))
         await page.open()
         func whole(_ words: String) throws -> RunMap.Part {
