@@ -276,7 +276,7 @@ struct PrivacySection: View {
 
     private func localServices(_ jobs: LibraryJobs) -> some View {
         let background = PrivacyBackgroundStatus(
-            location: library.location, grant: backgroundGrant, registration: BackgroundRefresh.service.status
+            location: library.location, grant: backgroundGrant, registration: BackgroundRefresh.job.status
         )
         return Section("本机服务与模型") {
             LabeledContent("后台刷新", value: background.rawValue)

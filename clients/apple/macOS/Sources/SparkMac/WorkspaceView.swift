@@ -192,7 +192,7 @@ struct WorkspaceView: View {
             while !Task.isCancelled {
                 do { try await Task.sleep(for:.seconds(3600)) } catch { return }
                 if let library = workspace.local, BackgroundRefresh.target(.standard) == library.location,
-                   BackgroundRefresh.service.status == .enabled {
+                   BackgroundRefresh.job.status == .enabled {
                     if !jobs.busy, let fresh = try? await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:library) { workspace.reload(fresh) }
                     continue
                 }
