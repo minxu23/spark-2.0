@@ -149,6 +149,94 @@ class GuestsTest {
         assertEquals(ShelfItem.Away.SHARED, local.rows().single().away)
     }
 
+    @Test fun aShareBringsNothingBackFromTheTrash() = runTest {
+        service.put("a", Article("甲", "正文", updated = 5))
+        val session = session()
+        val local = connect(session, syncs = true)
+        session.librarySync.value!!.turn(false)
+        session.library!!.setArchived(local.rows().single().id, true)
+        service.articles.getValue("a").run { rev += 1; textRev = 1; updated = NOW + 100 }
+        local.refreshGuests()
+        assertTrue(local.rows().isEmpty())
+        // An older service only tells the time.
+        service.articles.getValue("a").run { textRev = null; updated = 5 }
+        local.refreshGuests()
+        assertTrue(local.rows().isEmpty())
+        service.articles.getValue("a").run { rev += 1; textRev = rev }
+        local.refreshGuests()
+        assertEquals("甲", local.rows().single().title)
+    }
+
+    @Test fun whatWentToTheTrashStaysAwayUnderItsAddress() = runTest {
+        service.put("a", Article("同一个网页", "服务上的", link = "https://example.com/x"))
+        service.put("b", Article("朋友的", "正文", link = "https://example.com/x", owner = "friend", shared = true))
+        val session = session()
+        val local = session.current.value!!
+        val id = local.collect(Clip("同一个网页", "https://example.com/x", text = "手机上的"))
+        connect(session)
+        session.library!!.setArchived(id, true)
+        assertEquals(listOf("朋友的"), local.titles())
+        service.articles.getValue("a").updated = NOW + 100
+        local.refreshGuests()
+        assertEquals(1, local.rows().size)
+        assertEquals("同一个网页", local.rows().single().title)
+    }
+
+    @Test fun bothCopiesGoAndComeBackTogether() = runTest {
+        service.put("a", Article("同一个网页", "服务上的", link = "https://example.com/x", updated = NOW + 100, summary = "服务上的"))
+        service.put("given", Article("别人的", "正文", owner = "friend", shared = true))
+        val session = session()
+        val local = session.current.value!!
+        val id = local.collect(Clip("同一个网页", "https://example.com/x", text = "手机上的"))
+        connect(session)
+        val rows = local.rows()
+        assertFalse(local.canArchive(rows.one("别人的")))
+        val row = rows.one("同一个网页")
+        assertEquals(ShelfItem.Away.VERSION, row.away)
+        assertTrue(local.canArchive(row))
+        // The older one of this phone must not go alone.
+        service.away = true
+        assertTrue(local.archive(listOf(row)) != null)
+        assertFalse(session.library!!.entry(id)!!.archived)
+        service.away = false
+        val gone = local.discarding(listOf(row))
+        assertTrue(gone.hasBoth)
+        assertNull(local.archive(listOf(row)))
+        assertTrue(service.articles.getValue("a").archived && session.library!!.entry(id)!!.archived)
+        assertEquals(listOf("别人的"), local.titles())
+        assertNull(local.putBack(gone))
+        assertFalse(service.articles.getValue("a").archived || session.library!!.entry(id)!!.archived)
+        assertEquals(listOf("别人的", "同一个网页").sorted(), local.titles())
+    }
+
+    @Test fun whatIsTakenBackLeavesEveryPage() = runTest {
+        service.put("given", Article("别人的", "正文里的词", owner = "friend", shared = true))
+        val session = session()
+        val local = connect(session)
+        val page = local.page(local.rows().single().key)!!
+        page.open()
+        page.isOpen = true
+        val found = local.search(ShelfFilter()).also { it.reload("词") }
+        assertEquals(1, found.state.value.items.size)
+        service.articles.remove("given")
+        local.refreshGuests()
+        until("hidden") { page.state.value.document == null }
+        assertTrue(found.state.value.items.isEmpty())
+        assertTrue(local.rows().isEmpty())
+    }
+
+    @Test fun advertisingAndPlacesDoNotJoinArticles() = runTest {
+        service.put("a", Article("另一篇", "正文", link = "https://blog.example/?utm_source=feed", owner = "friend", shared = true))
+        service.put("b", Article("周刊里的第二篇", "正文", link = "https://weekly.example/1#b", owner = "friend", shared = true))
+        service.put("c", Article("论坛", "正文", link = "https://forum.example/1#new", owner = "friend", shared = true))
+        val session = session()
+        val local = session.current.value!!
+        local.collect(Clip("一篇", "https://blog.example/?utm_source=feed", text = "摘录"))
+        local.collect(Clip("周刊里的第一篇", "https://weekly.example/1#a", text = "摘录"))
+        local.collect(Clip("论坛", "https://forum.example/1#old", text = "正文"))
+        assertEquals(5, connect(session).titles().size)
+    }
+
     @Test fun aSiteThatAFeedNamesForEveryArticleSaysNothing() = runTest {
         service.put("a", Article("另一篇", "正文", link = "https://blog.example/", owner = "friend", shared = true))
         val session = session()
@@ -285,6 +373,7 @@ class GuestsTest {
         session.library!!.setArchived("a", true)
         assertTrue(local.titles().isEmpty())
         service.articles.getValue("a").rewrite("服务改过")
+        service.articles.getValue("a").updated = NOW + 100
         local.refreshGuests()
         assertEquals(listOf("甲"), local.titles())
     }

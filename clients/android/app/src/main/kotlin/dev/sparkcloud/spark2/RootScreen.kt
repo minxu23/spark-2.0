@@ -171,6 +171,7 @@ class Place {
     enum class Want { LINK, NOTE, FEED }
     var want: Want? = null
     var undo by mutableStateOf<Undo?>(null)
+    var leaving by mutableStateOf<Leaving?>(null)
     /** The row that was moved aside. */
     var swiped by mutableStateOf<Any?>(null)
     /** Several rows are being chosen, and their bar stands where the tabs were. */
@@ -313,6 +314,7 @@ class Place {
         if (part?.list == ShelfFilter.Collected.SHARED) part = null
         finds.entries.removeAll { it.value.scope.list == ShelfFilter.Collected.SHARED }
         undo = null
+        if (leaving?.items?.any { it.away != null } == true) leaving = null
         swiped = null
     }
 
@@ -425,6 +427,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
                 }
             }
         }
+        if (connection != null) LeavingQuestion(connection, place)
         if (connection != null) when (val over = place.over) {
             Place.Over.Add -> AddScreen(connection, place, note)
             Place.Over.Trash -> TrashScreen(connection, place)

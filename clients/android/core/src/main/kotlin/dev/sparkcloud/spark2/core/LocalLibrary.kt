@@ -861,14 +861,25 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         fun address(link: String?, category: String?, title: String): String? = link?.takeIf { it.isNotEmpty() && category !in SUMMARIES && category != "随手记" }?.let { own ->
             val identity = WebAddress.identity(own)
             // Some feeds name only their site, whatever the article.
-            if (WebAddress.video(own) == null && (category in listOf("播客", "会议") || WebAddress.isSite(own))) identity + "\n" + title else identity
+            // Asked of the bare address, as many add marks of advertising or a place to the one of their site.
+            if (WebAddress.video(own) == null && (category in listOf("播客", "会议") || WebAddress.isSite(identity))) identity + "\n" + title else identity
         }
-        val here = entries.values.filter { !it.archived }
         // An address that several articles have says nothing about any of them.
-        val places = here.mapNotNull { entry -> address(entry.link, entry.category, entry.title)?.let { it to entry.id } }.groupBy({ it.first }, { it.second }).filterValues { it.size == 1 }.mapValues { it.value[0] }
+        val (trash, places) = entries.values.mapNotNull { entry -> address(entry.link, entry.category, entry.title)?.let { it to entry } }
+            .partition { it.second.archived }.toList().map { all -> all.groupBy({ it.first }, { it.second }) }
         val known = links.entries.associate { it.value.remote to it.key }
         val addresses = rows.associate { it.key to address(it.link, it.category, it.title) }
         val doubled = rows.filter { addresses[it.key] != null }.groupBy { it.owner to addresses[it.key] }.filterValues { it.size > 1 }.keys
+
+        /** When an article went to the trash. Its entry was written then, and hardly ever since. */
+        fun buried(id: String) = File(folder(id), "entry.json").lastModified() / 1000
+        /** Whether the service has other words since the article went to the trash here. To share it there is no such change. */
+        fun hasChanged(row: ShelfItem, id: String): Boolean {
+            val link = links[id] ?: return row.updated > buried(id)
+            // An older service does not say which revision brought the text. Only its time tells then.
+            return row.rev > link.rev && (row.title != entries[id]?.title || row.textRev?.let { it > link.rev } ?: (row.updated > buried(id)))
+        }
+        fun isPart(row: ShelfItem, entry: Entry) = WebAddress.areParts(row.link, row.title, entry.link, entry.title)
 
         val twins = mutableMapOf<String, MutableList<ShelfItem>>()
         val guests = linkedMapOf<String, Pair<ShelfItem, MutableList<ShelfItem>>>()
@@ -884,12 +895,17 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                 val entry = entries[id]
                 if (entry != null && !entry.archived) twins.getOrPut(id) { mutableListOf() } += row
                 // The person took it away here. It comes back when it changes there.
-                else if (row.rev > (links[id]?.rev ?: Int.MAX_VALUE)) guests[Guests.name(row.key)] = row to mutableListOf()
+                else if (hasChanged(row, id)) guests[Guests.name(row.key)] = row to mutableListOf()
                 continue
             }
             val address = addresses[row.key]?.takeIf { (row.owner to it) !in doubled }
-            val twin = address?.let(places::get)
-            val leader = address?.let(leading::get)
+            val same = address?.let(places::get)
+            val twin = same?.singleOrNull()?.takeIf { !isPart(row, it) }?.id
+            if (twin == null && same == null && row.owner == member) {
+                val gone = address?.let(trash::get)?.filter { !isPart(row, it) }.orEmpty()
+                if (gone.isNotEmpty() && row.updated <= gone.maxOf { buried(it.id) }) continue
+            }
+            val leader = address?.let(leading::get)?.takeIf { name -> guests.getValue(name).first.let { !WebAddress.areParts(row.link, row.title, it.link, it.title) } }
             if (twin != null) twins.getOrPut(twin) { mutableListOf() } += row
             else if (leader != null) guests.getValue(leader).second += row
             else {

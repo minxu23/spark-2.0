@@ -508,6 +508,17 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         _state.update { it.copy(moved = it.moved - ids.toSet()) }
     }
 
+    /** Nothing of it stays readable, as the service does not list it any more. */
+    internal fun hide() {
+        reporting?.cancel()
+        places.clear()
+        confirming.clear()
+        gone.clear()
+        saved = null
+        isReport = null
+        _state.value = State(problem = MobileSession.message(ReadingProblem(ReadingProblem.Kind.REFUSED, 404)), record = store.record(item.key))
+    }
+
     internal suspend fun failed(problem: ReadingProblem) {
         // The next connection of the same account has the notes by now.
         if (connection.ended) return

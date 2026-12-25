@@ -79,6 +79,10 @@ import dev.sparkcloud.spark2.core.ShelfItem
 import dev.sparkcloud.spark2.core.ShelfList
 import dev.sparkcloud.spark2.core.ShelfOrder
 import dev.sparkcloud.spark2.core.Subscriptions
+import dev.sparkcloud.spark2.core.archive
+import dev.sparkcloud.spark2.core.canArchive
+import dev.sparkcloud.spark2.core.discarding
+import dev.sparkcloud.spark2.core.putBack
 import java.time.LocalDate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -343,7 +347,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
         Swiped(place, item.key, if (!canAct) emptyList() else listOf(
             Swipe(if (item.starred == true) "取消星标" else "星标") { connection.set(ReadingFlag.STARRED, item.starred != true, item.key) },
             Swipe(if (item.later == true) "移出" else "稍后再读") { connection.later(item, item.later != true, place) },
-        ), if (!canAct || item.away != null) emptyList() else listOf(Swipe("删除", isGrave = true) { session.discard(connection, item, place) })) {
+        ), if (!canAct || !connection.canArchive(item)) emptyList() else listOf(Swipe("删除", isGrave = true) { session.discard(connection, item, place) })) {
             Column(Modifier.background(if (isOpen) Spark.colors.side else Color.Transparent)
                        .combinedClickable(role = if (picked == null) Role.Button else Role.Checkbox, onLongClickLabel = if (canAct) "更多操作" else null, onLongClick = if (canAct) ({ menu = true }) else null,
                                           onClick = { if (picked == null) show() else work.toggle(item.key) })
@@ -386,12 +390,48 @@ fun Connection.later(item: ShelfItem, on: Boolean, place: Place) {
     if (!on) place.undo = Undo("已移出稍后再读") { set(ReadingFlag.LATER, true, item.key) }
 }
 
-/** Moves an article to the trash. Goes on when the row or the article has left the screen. */
-private fun MobileSession.discard(connection: Connection, item: ShelfItem, place: Place, done: () -> Unit = {}) = work {
-    val problem = connection.setArchived(item.id, true)
-    if (problem == null) done()
-    place.undo = if (problem != null) Undo(problem, null) else Undo(if (librarySync.value?.state?.value?.isOn == true) "已移到废纸篓，同步过的在服务上也会移到" else "已移到废纸篓") {
-        work { connection.setArchived(item.id, false)?.let { place.undo = Undo(it, null) } }
+/** Articles that go to the trash as soon as the person agrees. */
+class Leaving(val items: List<ShelfItem>, val run: () -> Unit)
+
+/** Moves an article to the trash. What also goes on the service is said first. Goes on when the row or the article has left the screen. */
+private fun MobileSession.discard(connection: Connection, item: ShelfItem, place: Place, done: () -> Unit = {}) {
+    val run = { discard(connection, listOf(item), place) { done() } }
+    if (item.away == null) run() else place.leaving = Leaving(listOf(item), run)
+}
+
+private fun MobileSession.discard(connection: Connection, items: List<ShelfItem>, place: Place, done: (Boolean) -> Unit) {
+    val gone = connection.discarding(items)
+    work {
+        val problem = connection.archive(items)
+        done(problem == null)
+        val name = if (gone.count == 1) "已移到废纸篓" else "已把 ${gone.count} 篇移到废纸篓"
+        place.undo = if (problem != null) Undo(problem, null) else Undo(if (items.all { it.away == null } && librarySync.value?.state?.value?.isOn == true) "$name，同步过的在服务上也会移到" else name) {
+            work { connection.putBack(gone)?.let { place.undo = Undo(it, null) } }
+        }
+    }
+}
+
+/** Asks before articles go, and says what follows on the service. */
+@Composable
+fun LeavingQuestion(connection: Connection, place: Place) {
+    val leaving = place.leaving ?: return
+    val items = leaving.items
+    val there = items.filter { it.away != null }
+    val name = connection.guests?.name ?: "服务"
+    val hasBoth = remember(leaving) { connection.discarding(items).hasBoth }
+    val shared = there.count { it.shared == true }
+    Question({ place.leaving = null }, { PlainButton("移到废纸篓", Spark.colors.warm) { place.leaving = null; leaving.run() } }, { PlainButton("取消") { place.leaving = null } },
+             { Text(if (items.size == 1) "移到废纸篓？" else "把 ${items.size} 篇移到废纸篓？") }) {
+        Text(buildString {
+            if (items.size == 1) append("「${items[0].title}」\n")
+            if (there.size < items.size || hasBoth) append("手机上的可以在书架底部的废纸篓里恢复。")
+            if (there.isNotEmpty()) append(when {
+                hasBoth -> "手机上和 $name 上的两份都会移走。"
+                there.size < items.size -> "其中 ${there.size} 篇在 $name 上，移走后所有设备上都不再显示。"
+                else -> "移走后所有设备上都不再显示。"
+            })
+            if (there.isNotEmpty()) append(if (shared > 0) "共享也会停止，恢复后要在 Mac 或网页版重新共享。" else "$name 上的以后可以在 Mac 或网页版的废纸篓里恢复。")
+        })
     }
 }
 
@@ -457,8 +497,7 @@ fun ItemActions(connection: Connection, item: ShelfItem, place: Place, work: Row
             if (source !in names) DropdownMenuItem({ Text("把「${source.take(16)}」折成一行") }, { close(); folded.set(source, true) })
         }
     }
-    // What lies on the service is taken away there.
-    if (item.away == null) DropdownMenuItem({ Text("移到废纸篓", color = Spark.colors.warm) }, {
+    if (connection.canArchive(item)) DropdownMenuItem({ Text("移到废纸篓", color = Spark.colors.warm) }, {
         close()
         session.discard(connection, item, place, archived)
     })
@@ -479,7 +518,7 @@ private fun PickedBar(connection: Connection, items: List<ShelfItem>, work: RowW
     // What only the service has can be marked here, and no more.
     val near = chosen.filter { it.away == null }
     var menu by remember { mutableStateOf(false) }
-    var leaving by remember { mutableStateOf<List<ShelfItem>?>(null) }
+    val own = chosen.filter(connection::canArchive)
     val isAll = chosen.size == items.size
     FlowRow(Modifier.fillMaxWidth().background(Spark.colors.bar).navigationBarsPadding().padding(horizontal = 21.dp, vertical = 4.dp), Arrangement.spacedBy(18.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         Text(if (work.moving) "正在移到废纸篓…" else "已选 ${chosen.size} 篇", Modifier.weight(1f).widthIn(min = 96.dp))
@@ -497,25 +536,19 @@ private fun PickedBar(connection: Connection, items: List<ShelfItem>, work: RowW
                         place.over = Place.Over.Write(ReviewWish(Review.Kind.PICKED, near.map { it.id }) { work.picked = null; tell(context, "已开始写，进度和结果在「复盘」里") })
                     })
                 }
-                if (near.isNotEmpty()) DropdownMenuItem({ Text("移到废纸篓", color = Spark.colors.warm) }, { menu = false; leaving = near })
+                if (own.isNotEmpty()) DropdownMenuItem({ Text(if (own.size == chosen.size) "移到废纸篓" else "把自己的 ${own.size} 篇移到废纸篓", color = Spark.colors.warm) }, {
+                    menu = false
+                    place.leaving = Leaving(own) {
+                        work.moving = true
+                        session.discard(connection, own, place) {
+                            work.moving = false
+                            // The person may have begun to choose others meanwhile.
+                            work.picked = work.picked?.minus(own.map { it.key }.toSet())?.takeIf { it.isNotEmpty() }
+                        }
+                    }
+                })
             }
         }
         PlainButton("取消") { work.picked = null }
-    }
-    leaving?.let { going ->
-        Question({ leaving = null }, {
-            PlainButton("移到废纸篓", Spark.colors.warm) {
-                leaving = null
-                work.moving = true
-                session.work {
-                    val problem = connection.archive(going)
-                    work.moving = false
-                    // The person may have begun to choose others meanwhile.
-                    work.picked = work.picked?.minus(going.map { it.key }.toSet())?.takeIf { it.isNotEmpty() }
-                    tell(context, problem ?: "已移到废纸篓，可以在「书架」底部恢复")
-                }
-            }
-        }, dismissButton = { PlainButton("取消") { leaving = null } },
-            title = { Text("把 ${going.size} 篇移到废纸篓？") }, text = { Text("可以在书架底部的废纸篓里恢复。" + if (near.size < chosen.size) "另外 ${chosen.size - near.size} 篇是服务上的版本，不会移动。" else "") })
     }
 }

@@ -72,6 +72,12 @@ object WebAddress {
     /** It names a whole site and no page of it. */
     internal fun isSite(address: String): Boolean = address.trim().toHttpUrlOrNull()?.let { it.encodedPath == "/" && it.encodedQuery.isNullOrEmpty() && it.encodedFragment.isNullOrEmpty() } == true
 
+    /** Two places of one page may hold two articles, such as the parts of a weekly. */
+    internal fun areParts(one: String?, title: String, other: String?, otherTitle: String): Boolean {
+        fun place(link: String?) = link?.substringAfter('#', "").orEmpty()
+        return title != otherTitle && place(one).isNotEmpty() && place(other).isNotEmpty() && place(one) != place(other)
+    }
+
     /** The same for two addresses of one page: without the marks of advertising and the place in the page. */
     fun identity(address: String): String {
         video(address)?.let { return "video:$it" }

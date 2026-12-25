@@ -370,23 +370,6 @@ class Connection internal constructor(
     /** One of these pictures, to look at. */
     suspend fun picture(of: Unused.Picture): ByteArray? = try { library?.file(of.article, of.name) } catch (_: LocalLibrary.Problem) { null }
 
-    /** Moves several articles into the trash and then reads the lists once. Returns what stayed and why. */
-    suspend fun archive(items: List<ShelfItem>): String? = whole {
-        val library = library ?: return@whole "这里不能移到废纸篓。"
-        var left = 0
-        var reason: String? = null
-        for (item in items) if (item.away == null) try {
-            library.setArchived(item.id, true)
-            forget(item.key)
-            pages.remove(item.key)
-        } catch (problem: LocalLibrary.Problem) {
-            left += 1
-            reason = reason ?: problem.words
-        }
-        refreshLists()
-        if (left == 0) null else if (items.size == 1) reason else "有 $left 篇没有移动。$reason"
-    }
-
     sealed interface Shared {
         class Page(val address: String) : Shared
         class Text(val title: String, val text: String) : Shared
