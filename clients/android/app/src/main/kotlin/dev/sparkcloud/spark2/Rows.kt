@@ -12,11 +12,13 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -258,13 +260,19 @@ fun FoldingTitle(title: String, detail: String, isOpen: Boolean, modifier: Modif
         Icon(painterResource(R.drawable.chevron), null, Modifier.size(18.dp).rotate(if (isOpen) 90f else 0f), Spark.colors.muted)
     }
 
-/** Tells where the finger went down, as a menu under this row wants it, so that the menu opens beside the finger. */
+/** Tells where the finger went down. */
 private fun Modifier.finger(tell: (DpOffset) -> Unit) = pointerInput(Unit) {
     awaitEachGesture {
         val place = awaitFirstDown(requireUnconsumed = false).position
-        tell(DpOffset(place.x.toDp(), (place.y - size.height).toDp()))
+        tell(DpOffset(place.x.toDp(), place.y.toDp()))
     }
 }
+
+/** A menu that opens beside the finger, below it or above it. */
+@Composable
+private fun FingerMenu(open: Boolean, finger: DpOffset, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
+    // The menu stands at the edges of its parent, so that is a point.
+    Box(Modifier.offset(finger.x, finger.y).size(0.dp)) { DropdownMenu(open, close, containerColor = Spark.colors.soft, content = content) }
 
 /** How a row stands in its list. */
 class Listed(/** Its day stands above it already. */ val isUnderDay: Boolean = false, val order: ShelfOrder = ShelfOrder.NEWEST, val words: SearchWords? = null, val hit: ShelfHit? = null)
@@ -321,7 +329,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
             }
             HorizontalDivider(color = Spark.colors.rule)
         }
-        DropdownMenu(menu, { menu = false }, offset = finger, containerColor = Spark.colors.soft) { ItemActions(connection, item, work) { menu = false } }
+        FingerMenu(menu, finger, { menu = false }) { ItemActions(connection, item, work) { menu = false } }
     }
 }
 
@@ -361,7 +369,7 @@ private fun FoldedRow(connection: Connection, item: ShelfItem, open: () -> Unit)
             }
             HorizontalDivider(color = Spark.colors.rule)
         }
-        DropdownMenu(menu, { menu = false }, offset = finger, containerColor = Spark.colors.soft) { DropdownMenuItem({ Text("不再折成一行") }, { menu = false; connection.folded?.set(source, false) }) }
+        FingerMenu(menu, finger, { menu = false }) { DropdownMenuItem({ Text("不再折成一行") }, { menu = false; connection.folded?.set(source, false) }) }
     }
 }
 

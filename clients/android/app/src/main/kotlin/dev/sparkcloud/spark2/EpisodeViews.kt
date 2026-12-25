@@ -187,7 +187,7 @@ fun EpisodeStatus(episodes: Episodes, open: () -> Unit) {
     val state by episodes.state.collectAsStateWithLifecycle()
     state.problem?.let { return StatusLine(it, false, true, "打开整理任务", open) }
     val first = state.running ?: state.open.firstOrNull()
-    val words = state.halt ?: first?.let { it.words + "：" + it.title + if (state.open.size > 1) "，还有 ${state.open.size - 1} 篇" else "" } ?: return
+    val words = state.halt ?: first?.let { it.words.trimEnd('。') + "：" + it.title + if (state.open.size > 1) "，还有 ${state.open.size - 1} 篇" else "" } ?: return
     StatusLine(words, state.running != null, state.halt != null, "打开整理任务", open)
 }
 
