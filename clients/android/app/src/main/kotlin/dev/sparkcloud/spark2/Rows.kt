@@ -94,7 +94,7 @@ class ListLook(private val kept: SharedPreferences) {
     var searches by mutableStateOf(kept.getString("searches", null)?.split('\n').orEmpty())
         private set
 
-    fun searched(words: String) = keep((listOf(words) + (searches - words)).take(8))
+    fun searched(words: String) = words.replace('\n', ' ').let { new -> keep((listOf(new) + (searches - new)).take(8)) }
     fun forgetSearches() = keep(emptyList())
 
     private fun keep(new: List<String>) {
@@ -189,7 +189,8 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
     // The titles of the days change at midnight.
     var date by remember { mutableStateOf(LocalDate.now()) }
     LaunchedEffect(Unit) { while (true) { delay(60_000); date = LocalDate.now() } }
-    val rest = remember(state.items, without) { if (without.isEmpty()) state.items else state.items.filter { it.key !in without } }
+    // While several are chosen, nothing stands above the list.
+    val rest = remember(state.items, without, picked == null) { if (without.isEmpty() || picked != null) state.items else state.items.filter { it.key !in without } }
     val days = remember(rest, state.order, state.query, date) { if (state.hasDays && (today || connection.hasFacets)) ShelfDays.of(rest, moment = state::moment) else emptyList() }
     // Where everything stands together, a folded source is one row.
     val folds = state.query.isEmpty() && picked == null && (today || list.base == ShelfFilter()) && state.filter.source.isEmpty() && names.isNotEmpty()
@@ -376,7 +377,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
         }
         FingerMenu(menu, finger, { menu = false }) {
             look.reason?.let { DropdownMenuItem({ Text("推荐理由：$it", color = Spark.colors.muted, style = Spark.note) }, {}, enabled = false) }
-            ItemActions(connection, item, place, work) { menu = false }
+            ItemActions(connection, item, place, work, isRow = true) { menu = false }
         }
     }
 }
@@ -436,7 +437,7 @@ private fun FoldedRow(connection: Connection, item: ShelfItem, place: Place, ope
 
 /** What can be done with an article without opening it. */
 @Composable
-fun ItemActions(connection: Connection, item: ShelfItem, place: Place, work: RowWork? = null, archived: () -> Unit = {}, close: () -> Unit) {
+fun ItemActions(connection: Connection, item: ShelfItem, place: Place, work: RowWork? = null, isRow: Boolean = false, archived: () -> Unit = {}, close: () -> Unit) {
     val context = LocalContext.current
     val session = (context.applicationContext as SparkApp).session
     @Composable
@@ -446,11 +447,11 @@ fun ItemActions(connection: Connection, item: ShelfItem, place: Place, work: Row
     DropdownMenuItem({ Text(if (item.later == true) "移出稍后再读" else "稍后再读") }, { close(); connection.later(item, item.later != true, place) })
     flag(ReadingFlag.READ, item.read == true, "标为已读", "标为未读")
     if (!connection.isLocal) return
-    if (work != null) {
+    if (isRow) {
         val scope = rememberCoroutineScope()
         // Only while the list is there, or a sheet of the system would open over something else.
         DropdownMenuItem({ Text("分享…") }, { scope.launch { context.share(connection.share(item)); close() } })
-        DropdownMenuItem({ Text("选择多篇") }, { close(); work.picked = setOf(item.key) })
+        if (work != null) DropdownMenuItem({ Text("选择多篇") }, { close(); work.picked = setOf(item.key) })
         val folded = connection.folded
         val source = item.source.orEmpty()
         if (folded != null && source.isNotEmpty()) {

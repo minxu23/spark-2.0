@@ -273,7 +273,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         entries.values.firstOrNull { !it.archived && it.link != null && WebAddress.identity(it.link) == page }?.let { row(it, null) }
     }
 
-    internal suspend fun item(id: String): ShelfItem? = work { entries[id]?.takeIf { !it.archived }?.let { row(it, null) } }
+    internal suspend fun item(id: String, state: State? = null): ShelfItem? = work { entries[id]?.takeIf { !it.archived }?.let { row(it, state) } }
 
     /** Takes in something that was collected on this phone. The same item again is there already. */
     suspend fun collect(clip: Clip): String {
@@ -718,7 +718,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     internal suspend fun picks(states: Map<String, State>, without: Set<String>, isReady: (String) -> Boolean = { true }): List<Pick> = work {
         val all = present().filter { it.category !in SUMMARIES }
         Picks(all.map { Picks.Article(it.id, it.category, it.source, it.updated, it.page == null && it.category != "随手记" && it.id !in without && isReady(it.id), states[it.id] ?: State()) }).choose()
-    }.mapNotNull { (id, reason) -> item(id)?.let { Pick(it, reason) } }
+    }.mapNotNull { (id, reason) -> item(id, states[id])?.let { Pick(it, reason) } }
 
     /** What reports and questions may use. Reports themselves are left out, or they would quote each other. */
     internal suspend fun texts(): List<LibraryText> = work { present().filter { it.page == null && it.category !in SUMMARIES }.map { LibraryText(it, folder(it.id)) } }

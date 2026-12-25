@@ -134,11 +134,11 @@ private fun Today(connection: Connection, place: Place, covered: Boolean) {
             }
             if (chosen.isNotEmpty()) {
                 item("picks") { SectionTitle("推荐") { if (connection.isLocal && (unread ?: 0) > 3) PlainLink("换一批") { scope.launch { connection.pick(others = true) } } } }
-                items(chosen, { "pick ${it.item.key}" }) { pick -> ItemRow(connection, pick.item, Listed(reason = pick.reason.ifEmpty { null }), place = place) { place.today = pick.item.key } }
+                items(chosen, { "pick ${it.item.key}" }) { pick -> ItemRow(connection, pick.item, Listed(reason = pick.reason.ifEmpty { null }), work, place) { place.today = pick.item.key } }
             }
             if (isDone && later.items.isNotEmpty()) {
                 item("later title") { SectionTitle("稍后再读") { PlainLink("全部") { place.open(LATER) } } }
-                items(later.items.take(3), { "later ${it.key}" }) { ItemRow(connection, it, place = place) { place.today = it.key } }
+                items(later.items.take(3), { "later ${it.key}" }) { ItemRow(connection, it, work = work, place = place) { place.today = it.key } }
             }
         }
     }
@@ -204,10 +204,14 @@ private fun Overview(connection: Connection, place: Place) {
     val scope = rememberCoroutineScope()
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
     LaunchedEffect(connection, stamp) { connection.facets.load() }
+    var pulled by remember { mutableStateOf(false) }
     val facets = state.value
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         MainTop("书架", if (!connection.isLocal) null else ({ PictureButton(R.drawable.add, "收录") { place.over = Place.Over.Add } }))
-        PullToRefreshBox(false, { scope.launch { connection.facets.load() } }, Modifier.weight(1f).fillMaxWidth()) {
+        PullToRefreshBox(pulled, {
+            pulled = true
+            scope.launch { try { connection.facets.load() } finally { pulled = false } }
+        }, Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
                 item("search") { SearchButton { place.search() } }
                 state.problem?.let { item { Inset { Note(it, "重试") { scope.launch { connection.facets.load() } } } } }
@@ -228,8 +232,8 @@ private fun Overview(connection: Connection, place: Place) {
                         val unread = count?.unread ?: 0
                         Entry(filter.title, detail = if (unread > 0) "$unread 篇未读" else if (count == null) "无" else "${count.count} 篇") { place.open(filter) }
                     }
-                    item("all") { Entry("全部资料", detail = "${facets.total} 篇") { place.open(ShelfFilter()) } }
                 }
+                item("all") { Entry("全部资料", detail = facets?.let { "${it.total} 篇" }.orEmpty()) { place.open(ShelfFilter()) } }
                 if (connection.isLocal) item("trash") { Entry("废纸篓") { place.over = Place.Over.Trash } }
             }
             if (state.loading && facets == null) Box(Modifier.fillMaxSize(), Alignment.Center) { Working("正在读取…") }
@@ -347,7 +351,7 @@ private fun count(part: ShelfFilter, facets: ShelfFacets): String? {
 /** Searches one part of the library or all of it. */
 @Composable
 private fun SearchScreen(connection: Connection, place: Place, find: Place.Find, covered: Boolean) {
-    val list = connection.search(find.scope)
+    val list = connection.search(find.scope, place.tab.name)
     val state by list.state.collectAsStateWithLifecycle()
     val changes by connection.changes.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -359,9 +363,10 @@ private fun SearchScreen(connection: Connection, place: Place, find: Place.Find,
     LaunchedEffect(connection, changes) { opened = connection.opened() }
     LaunchedEffect(list, words) {
         if (words.isEmpty() || list.answers(words) && !list.isStale) return@LaunchedEffect
-        if (words != list.state.value.query) delay(300)
+        val isOther = words != list.state.value.query
+        if (isOther) delay(300)
         list.reload(words)
-        find.rows.scrollToItem(0)
+        if (isOther) find.rows.scrollToItem(0)
     }
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         SearchField(find) { place.endSearch() }

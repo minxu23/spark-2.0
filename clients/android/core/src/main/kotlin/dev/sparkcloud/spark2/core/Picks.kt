@@ -1,7 +1,7 @@
 package dev.sparkcloud.spark2.core
 
 /** An article that 「推荐」 shows, and why. No model is asked. */
-class Pick(val item: ShelfItem, val reason: String)
+data class Pick(val item: ShelfItem, val reason: String)
 
 /** Chooses three articles from what the person did before: marks, stars and what was read to its end. */
 internal class Picks(private val all: List<Article>) {

@@ -225,7 +225,7 @@ class LocalLibraryTest {
         connection.set(ReadingFlag.READ, true, key(two))
         connection.facets.load()
         val facets = connection.facets.state.value.value!!
-        assertEquals(listOf(ShelfFacets.Count("剪藏", 1), ShelfFacets.Count("随手记", 1)), facets.categories)
+        assertEquals(listOf(ShelfFacets.Count("随手记", 1, 1), ShelfFacets.Count("剪藏", 1, 0)), facets.categories)
         assertEquals(listOf(ShelfFacets.Count("b.example", 1)), facets.sources)
         assertEquals(ShelfFacets.Lists(1, 0, 1, 0), facets.lists)
         assertEquals(listOf(one), connection.ids(ShelfFilter(list = ShelfFilter.Collected.STARRED)))

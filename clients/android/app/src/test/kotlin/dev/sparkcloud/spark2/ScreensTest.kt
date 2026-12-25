@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.sparkcloud.spark2.core.Bilingual
@@ -188,6 +189,9 @@ let x = 1
         screen.onNodeWithText("书架").performClick()
         waitFor("废纸篓")
         shot("15-shelf")
+        waitFor("撤销", gone = true)
+        // It ends above the bar once the list is at its end.
+        screen.onRoot().performTouchInput { swipeUp() }
         screen.onNodeWithText("废纸篓").performClick()
         waitFor("恢复")
         screen.onNodeWithText("恢复").performClick()
@@ -621,7 +625,7 @@ let x = 1
         pull(-50f)
         press(-60f)
         waitFor("已移到废纸篓")
-        assertTrue(connection.picks.value!!.none { it.item.id == pick.id })
+        wait { connection.picks.value!!.run { size == 3 && none { it.item.id == pick.id } } }
         screen.onNodeWithText("撤销").performClick()
         waitFor("8 篇未读")
         screen.runOnUiThread { app.isOnline.value = false }

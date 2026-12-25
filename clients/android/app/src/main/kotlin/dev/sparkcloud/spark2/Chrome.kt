@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -102,7 +104,7 @@ private fun Modifier.faded() = graphicsLayer(compositingStrategy = CompositingSt
 @Composable
 fun TabBar(place: Place, modifier: Modifier) =
     Row(modifier.widthIn(max = 460.dp).fillMaxWidth().shadow(9.dp, CircleShape, ambientColor = Color(0x66292A28), spotColor = Color(0x66292A28)).background(Spark.colors.soft, CircleShape)
-            .heightIn(min = 62.dp).padding(4.dp).selectableGroup()) {
+            .pointerInput(Unit) { detectTapGestures {} }.heightIn(min = 62.dp).padding(4.dp).selectableGroup()) {
         // Large letters would push each other out. The picture and the place say the same.
         val small = LocalDensity.current.fontScale.coerceAtMost(1.3f) / LocalDensity.current.fontScale
         Place.Tab.entries.forEach { tab ->
@@ -127,7 +129,8 @@ fun UndoCapsule(undo: Undo, modifier: Modifier, close: () -> Unit) {
         close()
     }
     Row(modifier.shadow(9.dp, CircleShape, ambientColor = Color(0x66292A28), spotColor = Color(0x66292A28)).background(Spark.colors.soft, CircleShape)
-            .semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            // A finger beside the words must not reach the article below.
+            .pointerInput(Unit) { detectTapGestures {} }.semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 20.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(undo.words, Modifier.weight(1f, fill = false).padding(vertical = 10.dp), style = Spark.note)
         if (undo.run == null) Box(Modifier.size(20.dp)) else Box(Modifier.clip(CircleShape).clickable(role = Role.Button) { close(); undo.run() }.heightIn(min = 48.dp).padding(horizontal = 20.dp), Alignment.Center) {
             Text("撤销", color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.SemiBold)

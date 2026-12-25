@@ -61,10 +61,10 @@ class Connection internal constructor(
 
     fun list(filter: ShelfFilter): ShelfList = lists.getOrPut(filter) { ShelfList(this, filter) }
 
-    private val searches = mutableMapOf<ShelfFilter, ShelfList>()
+    private val searches = mutableMapOf<Pair<String, ShelfFilter>, ShelfList>()
 
-    /** What is found within [filter]. The list itself stays as it is. */
-    fun search(filter: ShelfFilter): ShelfList = searches.getOrPut(filter) { ShelfList(this, filter) }
+    /** What is found within [filter]. The list itself stays as it is, and so does the search of another [place]. */
+    fun search(filter: ShelfFilter, place: String = ""): ShelfList = searches.getOrPut(place to filter) { ShelfList(this, filter) }
 
     /** The reading page of one item, with the place kept while this connection lasts. */
     fun page(item: ShelfItem): ReaderPage = pages.getOrPut(item.key) { ReaderPage(item, this) }
@@ -103,6 +103,8 @@ class Connection internal constructor(
 
     /** What was read before, read again after an article came or went. */
     suspend fun refreshLists() {
+        // First of all, or the choice would still look complete to whoever hears of the change.
+        renewPicks()
         _changes.value += 1
         // A search reads every text, so it is not repeated for each article that comes.
         // A list still on its first answer asks again, because that answer may be from before the change.
@@ -110,7 +112,6 @@ class Connection internal constructor(
         if (facets.state.value.let { it.value != null || it.loading }) facets.load()
         if (brief.state.value.let { it.value != null || it.loading }) brief.load()
         if (isLocal) session.subscriptions?.count()
-        dropPicks()
     }
 
     private var refreshing: Job? = null
@@ -152,7 +153,7 @@ class Connection internal constructor(
         val library = library ?: return
         val now = _picks.value.orEmpty()
         val open = now.filter { merged(it.item).read != true }
-        if (others) passed += now.map { it.item.id } else if (now.size == 3 && open.isNotEmpty()) return
+        if (others) passed += now.map { it.item.id } else if (now.size == 3 && open.isNotEmpty()) return renewPicks()
         val resumed = setOfNotNull(resumed()?.id)
         suspend fun choose() = try { library.picks(store.freshStates(), passed + resumed) } catch (_: LocalLibrary.Problem) { emptyList() }
         var new = choose()
@@ -163,18 +164,25 @@ class Connection internal constructor(
             passed.clear()
             if (new.isEmpty()) new = choose()
         }
-        _picks.value = new
+        // Others were asked for meanwhile, or one of these went to the trash.
+        if (others || _picks.value.orEmpty() == now) _picks.value = new
     }
 
-    /** An article that is gone leaves the choice, and the others stay where they are. */
-    private suspend fun dropPicks() { _picks.value?.let { all -> _picks.value = all.filter { !isGone(it.item.key) } } }
+    /** The articles of the choice may have other words by now. One that is gone leaves it, and the others stay where they are. */
+    private suspend fun renewPicks() {
+        val now = _picks.value ?: return
+        val states = store.freshStates()
+        val new = now.mapNotNull { pick -> (try { library?.item(pick.item.id, states[pick.item.id]) } catch (_: LocalLibrary.Problem) { pick.item })?.let { pick.copy(item = it) } }
+        if (_picks.value === now) _picks.value = new
+    }
 
     /** What was opened last, with the newest first. */
     suspend fun opened(most: Int = 3): List<ShelfItem> {
         val found = mutableListOf<ShelfItem>()
+        val states = store.freshStates()
         for (key in store.all.entries.filter { it.value.moved != null }.sortedByDescending { it.value.moved }.map { it.key }.take(20)) {
             if (found.size == most) break
-            (try { if (library == null) known(key) else library.item(key.id) } catch (_: LocalLibrary.Problem) { null })?.let { found += merged(it) }
+            (try { if (library == null) known(key) else library.item(key.id, states[key.id]) } catch (_: LocalLibrary.Problem) { null })?.let { found += merged(it) }
         }
         return found
     }
