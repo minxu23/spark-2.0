@@ -1,9 +1,8 @@
 import CryptoKit
 import Foundation
 
-// Cache parsed source documents only. Reassemble tags and manifests on every scan.
+// Keeps parsed source documents while the app runs. Tags and manifests are assembled again on every scan.
 enum LibraryIndex {
-  static let documentCachePrefix = "doc5:"
   struct Record: Sendable {
     let inode:UInt64
     let digest: SHA256.Digest
@@ -33,7 +32,7 @@ struct TextIndex: Sendable {
   }
   private var entries = [String: ([String], Set<UInt64>)]()
   private(set) var reused = 0
-  init(_ articles: [Article], previous: TextIndex? = nil, disk:LibraryDiskIndex? = nil) throws {
+  init(_ articles: [Article], previous: TextIndex? = nil) throws {
     var budget = 4_000_000
     for (i, a) in articles.enumerated() {
       try Task.checkCancellation()
@@ -46,11 +45,6 @@ struct TextIndex: Sendable {
       if let old = previous?.entries[a.id], old.0 == fields {
         grams = old.1
         reused += 1
-      } else if let disk {
-        let text=fields.joined(separator:"\n")
-        let result=disk.cached("grams:"+text) { Self.grams(text) }
-        grams=result.0
-        if result.1 {reused+=1}
       } else {
         grams = Self.grams(fields.joined(separator: "\n"))
       }

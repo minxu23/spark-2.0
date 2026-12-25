@@ -22,7 +22,7 @@ struct YouTubeGate: Sendable {
             next = now + (blocked ? [0,60000,120000,240000,300000][streak] : 5000)
         }
     }
-    private var failure:LibraryWriter.Failure { .init("无法安全排队，请检查本机缓存目录权限。") }
+    private var failure:LibraryWriter.Failure { .init("无法安全排队，请检查本机缓存目录权限。",sourceIssue:.unavailable) }
     func withCacheDirectory<T>(_ body:(Int32) throws -> T) throws -> T {
         let parent = directory.deletingLastPathComponent()
         var dir = open(parent.deletingLastPathComponent().path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)

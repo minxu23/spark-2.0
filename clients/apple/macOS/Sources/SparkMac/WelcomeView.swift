@@ -222,7 +222,7 @@ private struct LibraryScanSummary: View {
             if preview.skipped > 0 {
                 Text("扫描跳过 \(preview.skipped) 项").foregroundStyle(Theme.muted)
             }
-            Text("索引位置　仅本机，标准缓存为 ~/Library/Caches/Spark2/Index")
+            Text("索引位置　只在内存里，不写入磁盘")
                 .font(.caption).foregroundStyle(Theme.muted).textSelection(.enabled)
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)

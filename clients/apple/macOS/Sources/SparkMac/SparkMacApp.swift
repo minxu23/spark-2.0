@@ -122,6 +122,8 @@ struct MacLibraryWindow: View {
                 return
             }
             #endif
+            CaptionRelayAgent.renew()
+            BackgroundRefresh.renew()
             session.restore()
         }
         .onDisappear {

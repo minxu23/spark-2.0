@@ -17,21 +17,37 @@ enum Transcription {
     /// Everything 1.0 could transcribe. Not every ending is known to macOS as audio.
     static let pickable = [UTType.audio, .movie] + ["opus", "ogg", "mpga", "mpeg", "webm", "amr"].compactMap { UTType(filenameExtension: $0) }
 
+    static let programs = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+
+    /// `search` is where the program finds its own helpers.
     @discardableResult static func command(_ path:String,_ arguments:[String],timeout:TimeInterval,
-                                           youtube: YouTubeStep?=nil, gate:YouTubeGate = .shared) async throws -> Data {
+                                           youtube: YouTubeStep?=nil, gate:YouTubeGate = .shared,
+                                           search:String = programs) async throws -> Data {
         guard let youtube else {
-            return try await runCommand(path,arguments,timeout:timeout,youtube:nil,capture:false)
+            return try await runCommand(path,arguments,timeout:timeout,youtube:nil,capture:false,search:search)
         }
         let lists = youtube == .list || youtube == .playlist
         return try await gate.perform(resetOnSuccess: !lists) {
-            let pacing = ["--concurrent-fragments","1","--retries","0","--fragment-retries","0",
-                          "--extractor-retries","0","--sleep-requests","1"]
-            return try await runCommand(path,pacing + arguments,timeout:timeout,youtube:youtube.rawValue,capture:lists)
+            try await runCommand(path,pacing + arguments,timeout:timeout,youtube:youtube.rawValue,capture:lists,search:search)
+        }
+    }
+
+    private static let pacing = ["--concurrent-fragments","1","--retries","0","--fragment-retries","0",
+                                 "--extractor-retries","0","--sleep-requests","1"]
+
+    /// A long download from the media servers. They are not those that refuse a crowd, so nobody else waits for it.
+    /// Only a refusal counts for the shared queue.
+    static func longDownload(_ path:String,_ arguments:[String],timeout:TimeInterval,search:String,
+                             gate:YouTubeGate = .shared) async throws {
+        do {
+            _ = try await runCommand(path,pacing + arguments,timeout:timeout,youtube:YouTubeStep.audio.rawValue,capture:false,search:search)
+        } catch let refusal as LibraryWriter.Failure where refusal.pauseYouTube {
+            try await gate.perform { throw refusal }
         }
     }
 
     private static func runCommand(_ path:String,_ arguments:[String],timeout:TimeInterval,
-                                   youtube:String?,capture:Bool) async throws -> Data {
+                                   youtube:String?,capture:Bool,search:String) async throws -> Data {
         let output = capture ? tmpfile() : nil
         let diagnostic = youtube == nil ? nil : tmpfile()
         defer {
@@ -46,10 +62,10 @@ enum Transcription {
         process.standardError = diagnostic.map {FileHandle(fileDescriptor:fileno($0),closeOnDealloc:false)} ?? FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
         process.environment = ["HOME":NSHomeDirectory(),"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1",
-                               "PATH":"/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]
+                               "PATH":search]
         try Task.checkCancellation()
         do { try process.run() } catch {
-            if let youtube {throw LibraryWriter.Failure(youtube+"失败，无法启动 yt-dlp。")}
+            if let youtube {throw LibraryWriter.Failure(youtube+"失败，无法启动 yt-dlp。",sourceIssue:.unavailable)}
             throw error
         }
         let deadline = Date().addingTimeInterval(timeout)

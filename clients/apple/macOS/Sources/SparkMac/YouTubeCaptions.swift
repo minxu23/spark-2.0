@@ -1,3 +1,4 @@
+import enum SparkMobile.ForeignJSON
 import SparkIngestion
 import Foundation
 
@@ -15,7 +16,8 @@ enum YouTubeCaptions {
         if status("429") || text.contains("too many requests") {
             return .init(stage+"遇到 YouTube 限流（429），请稍后重试。", sourceIssue:.limited)
         }
-        if text.contains("sign in to confirm") || text.contains("not a bot") {
+        // A question about the age is about the video, not about this address.
+        if (text.contains("sign in to confirm") && !text.contains("confirm your age")) || text.contains("not a bot") {
             return .init(stage+"遇到 YouTube 访问验证，请稍后重试。",sourceIssue:.access,pauseYouTube:true)
         }
         if text.contains("sign in") || text.contains("unusual traffic") || text.contains("private video") || status("403") || status("401") {
@@ -41,7 +43,7 @@ enum YouTubeCaptions {
         var format = "vtt"
     }
     static func select(_ data:Data) throws -> Track {
-        guard let info=try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+        guard let info=try? ForeignJSON.object(data) as? [String:Any],
               let manual=info["subtitles"] as? [String:Any],
               let automatic=info["automatic_captions"] as? [String:Any] else {
             throw LibraryWriter.Failure("字幕列表不完整，请重试。")
@@ -107,7 +109,7 @@ enum YouTubeCaptions {
         if manual.keys.allSatisfy({$0=="live_chat"}) && automatic.isEmpty,
            let formats=info["formats"] as? [Any],!formats.isEmpty,
            ["not_live","was_live"].contains(info["live_status"] as? String ?? ""),
-           info["availability"] as? String == "public" {throw NoTracks()}
+           ["public","unlisted"].contains(info["availability"] as? String ?? "") {throw NoTracks()}
         throw LibraryWriter.Failure("无法确认可用字幕格式，请稍后重试。")
     }
 
@@ -137,14 +139,14 @@ enum YouTubeCaptions {
         }
     }
 
-    private static func duration(_ data:Data) -> Int? {
-        guard let obj = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+    static func duration(_ data:Data) -> Int? {
+        guard let obj = try? ForeignJSON.object(data) as? [String:Any],
               let duration = obj["duration"] as? Double, (1...864000).contains(duration) else {return nil}
         return Int(duration.rounded())
     }
 
     private static func captionsPending(_ data: Data, url: URL, now: Date) -> Bool {
-        guard let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let info = try? ForeignJSON.object(data) as? [String: Any],
               let uploaded = info["upload_date"] as? String else { return false }
         let page = (info["webpage_url"] as? String).flatMap { URL(string: $0) }
         let duration = info["duration"] as? Double ?? 0
