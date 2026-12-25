@@ -1,6 +1,5 @@
 import AppKit
 import PDFKit
-import SparkMobile
 import SwiftUI
 
 /// Reads the vault of Spark 1.0 after the password is entered. It never changes the vault. The page can be left and found
@@ -14,6 +13,8 @@ struct VaultPanel: View {
     @State private var isShown = false
     @State private var selection: String?
     @State private var showsPDF = false
+    /// The one a link in the text means. Without it, the first.
+    @State private var pdfPath: String?
     @State private var exported: URL?
     @State private var monitor: Any?
     @State private var host = HostWindow()
@@ -87,6 +88,7 @@ struct VaultPanel: View {
         .onChange(of: selection) { _, id in
             exported = nil
             showsPDF = false
+            pdfPath = nil
             if let id { Task { await session.open(id) } }
         }
     }
@@ -183,7 +185,8 @@ struct VaultPanel: View {
     }
 
     private func article(_ item: VaultItem) -> some View {
-        let pdf = item.files.dropFirst().first { $0.path.lowercased().hasSuffix(".pdf") }
+        let pdfs = item.files.dropFirst().filter { $0.path.lowercased().hasSuffix(".pdf") }
+        let pdf = pdfs.first { $0.path == pdfPath } ?? pdfs.first
         return VStack(spacing: 0) {
             HStack {
                 if pdf != nil {
@@ -193,6 +196,7 @@ struct VaultPanel: View {
                     }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
                 Spacer()
+                if let url = item.url { Link("查看原文", destination: url) }
                 if let exported {
                     Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([exported]) }.buttonStyle(.link)
                 }
@@ -200,7 +204,12 @@ struct VaultPanel: View {
             }.padding(.horizontal, 18).padding(.vertical, 10)
             if !session.message.isEmpty { Text(session.message).foregroundStyle(Theme.gold).padding(.bottom, 6) }
             Divider()
-            if showsPDF, let pdf { VaultPDF(bytes: pdf.bytes) } else { VaultArticle(item: item).id(item.id) }
+            if showsPDF, let pdf { VaultPDF(bytes: pdf.bytes).id(pdf.path) } else {
+                VaultArticle(item: item) {
+                    pdfPath = $0.path
+                    showsPDF = true
+                }.id(item.id)
+            }
         }
     }
 
@@ -260,97 +269,6 @@ private struct VaultPDF: NSViewRepresentable {
     }
 
     func updateNSView(_ view: PDFView, context: Context) {}
-}
-
-/// The text with its own pictures. Pictures on the web stay unloaded.
-private struct VaultArticle: View {
-    let item: VaultItem
-    @Environment(ReaderPreferences.self) private var prefs
-    @State private var blocks = [ArticleBlock]()
-    @State private var excerpts = [[ArticleBlock]]()
-    private var size: Double { prefs.layout.size }
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                Text(verbatim: item.summary.title).font(.system(size: size * 1.5, weight: .bold)).accessibilityAddTraits(.isHeader)
-                Text(verbatim: [item.summary.source, item.summary.date].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.system(size: size * 0.75)).foregroundStyle(Theme.muted)
-                if let url = item.url { Link("查看原文", destination: url) }
-                ForEach(blocks) { VaultBlock(block: $0, item: item) }
-                if let remark = item.remark {
-                    Text("备注").font(.system(size: size * 1.1, weight: .bold)).padding(.top, 10)
-                    LongText(text: remark)
-                }
-                if !item.excerpts.isEmpty {
-                    Text("摘录").font(.system(size: size * 1.1, weight: .bold)).padding(.top, 10)
-                    ForEach(Array(excerpts.enumerated()), id: \.offset) { _, excerpt in
-                        VStack(alignment: .leading, spacing: 12) { ForEach(excerpt) { VaultBlock(block: $0, item: item) } }
-                    }
-                }
-            }
-            // Size, spacing, width and font as set for other articles.
-            .font(prefs.layout.body == "system" ? .system(size: prefs.layout.size) : .custom(prefs.layout.body, size: prefs.layout.size))
-            .lineSpacing(max(0, (prefs.layout.line - 1.4) * prefs.layout.size))
-            .frame(maxWidth: prefs.layout.width, alignment: .leading).frame(maxWidth: .infinity).padding(24)
-        }
-        .textSelection(.enabled)
-        .task {
-            blocks = ArticleBlock.parse(item.body, title: item.summary.title)
-            excerpts = item.excerpts.map { ArticleBlock.parse($0) }
-        }
-    }
-}
-
-private struct VaultBlock: View {
-    let block: ArticleBlock
-    let item: VaultItem
-    @Environment(ReaderPreferences.self) private var prefs
-    private var size: Double { prefs.layout.size }
-
-    var body: some View {
-        switch block.kind {
-        case .heading(let level, let text): Text(ArticleText.inline(text)).font(.system(size: size * (level <= 2 ? 1.3 : 1.1), weight: .bold))
-        case .paragraph(let text): Text(ArticleText.inline(text))
-        case .item(let text, let marker, let depth):
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(verbatim: marker).foregroundStyle(Theme.muted)
-                Text(ArticleText.inline(text))
-            }.padding(.leading, Double(depth) * 18)
-        case .quote(let blocks):
-            VStack(alignment: .leading, spacing: 8) { ForEach(blocks) { AnyView(VaultBlock(block: $0, item: item)) } }
-                .foregroundStyle(Theme.muted).padding(.leading, 12)
-                .overlay(alignment: .leading) { Rectangle().fill(Theme.rule).frame(width: 2) }
-        case .code(let text), .formula(let text):
-            Text(verbatim: text).font(.system(size: size * 0.8, design: .monospaced)).padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading).background(Theme.sidebar, in: .rect(cornerRadius: 6))
-        case .table(let header, let rows):
-            Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 8) {
-                ForEach(Array(([header] + rows).enumerated()), id: \.offset) { row, cells in
-                    GridRow {
-                        ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
-                            Text(ArticleText.inline(cell)).fontWeight(row == 0 ? .semibold : nil)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                }
-            }.font(.system(size: size * 0.85)).padding(10).background(Theme.sidebar, in: .rect(cornerRadius: 6))
-        case .image(let alt, let source):
-            if let file = item.attachment(source), let image = NSImage(data: file.bytes) {
-                Image(nsImage: image).resizable().scaledToFit()
-                    .frame(maxWidth: min(image.size.width, 920), maxHeight: 560, alignment: .leading)
-                    .accessibilityLabel(alt.isEmpty ? "图片" : alt)
-            } else {
-                Text(verbatim: "［图片：\(alt.isEmpty ? "未随文章保存" : alt)］").foregroundStyle(Theme.muted)
-            }
-        case .rule: Divider()
-        case .footnote(let label, let text):
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(verbatim: label).font(.system(size: size * 0.7)).foregroundStyle(Theme.accent)
-                Text(ArticleText.inline(text)).font(.system(size: size * 0.85))
-            }
-        }
-    }
 }
 
 /// Knows the window it is in.

@@ -298,8 +298,8 @@ struct WorkspaceView: View {
                     ForEach(Space.allCases, id: \.self) { space in
                         Button(space.rawValue, systemImage: space.symbol) { workspace.go(space) }
                     }
-                    if workspace.vault?.box != nil {
-                        Button("保险箱", systemImage: "lock") { workspace.open(project: VaultPanel.route, fresh: true) }
+                    if let vault = workspace.vault, vault.box != nil {
+                        Button("保险箱", systemImage: vault.unlocked ? "lock.open" : "lock") { workspace.open(project: VaultPanel.route, fresh: true) }
                     }
                 } label: {
                     ToolbarIcon(symbol: "sidebar.left").frame(width: 36, height: 36)
@@ -551,7 +551,7 @@ struct WorkspaceView: View {
                     if let vault = workspace.vault, vault.box != nil {
                         navigation("保险箱", systemImage: vault.unlocked ? "lock.open" : "lock",
                                    selected: workspace.route.project == VaultPanel.route,
-                                   status: vault.unlocked ? "已解锁" : "已锁定") {
+                                   spoken: vault.unlocked ? "已解锁" : "已锁定") {
                             workspace.open(project: VaultPanel.route, fresh: true)
                         }
                     }
@@ -655,14 +655,16 @@ struct WorkspaceView: View {
         return review.pending ? "正在处理" : (review.unseen ? "有新结果" : nil)
     }
 
+    /// `spoken` is a state that the icon already shows. It is only read out and shown as a hint.
     private func navigation(_ title: String, systemImage: String, selected: Bool, status: String? = nil,
+                            spoken: String? = nil,
                             action: @escaping () -> Void) -> some View {
         Button {
             clearManagement()
             action()
         } label: {
             HStack(spacing: 11) {
-                ToolbarIcon(symbol: systemImage).foregroundStyle(selected || prefs.green ? prefs.signal : Theme.ink)
+                ToolbarIcon(symbol: systemImage).frame(width: 18).foregroundStyle(selected || prefs.green ? prefs.signal : Theme.ink)
                 Text(title).lineLimit(1).truncationMode(.middle).foregroundStyle(selected ? prefs.accent : Theme.ink)
                 if let status {
                     Spacer(minLength: 0)
@@ -677,7 +679,8 @@ struct WorkspaceView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
-        .accessibilityValue(status ?? "")
+        .accessibilityValue(status ?? spoken ?? "")
+        .help(spoken ?? "")
         .accessibilityIdentifier("navigation."+title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
