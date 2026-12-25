@@ -152,6 +152,10 @@ public actor ReadingClient {
         case report = "report_get"
         case pull, versions
         case resolve = "handoff_resolve"
+        case projects = "investment_list"
+        case project = "investment_get"
+        case agenda = "investment_today"
+        case material = "investment_material_read"
         case status = "pair_status"
         case leave = "pair_leave"
     }
@@ -442,6 +446,44 @@ public actor ReadingClient {
             after = next
         }
         throw ReadingProblem.unreadable
+    }
+
+    // MARK: Research
+
+    private struct Listed<Item: Decodable & Sendable>: Decodable, Sendable {
+        let items: [Item]
+        let next: String?
+    }
+
+    private func all<Item: Decodable & Sendable>(_ operation: Operation) async throws -> [Item] {
+        var found = [Item](), after = ""
+        while true {
+            let page: Listed<Item> = try await call(operation, ["after": after])
+            found += page.items
+            guard let next = page.next else { return found }
+            guard next > after else { throw ReadingProblem.unreadable }
+            after = next
+        }
+    }
+
+    /// The projects that this person takes part in and that are not archived.
+    public func researchProjects() async throws -> [ResearchProject] { try await all(.projects) }
+    public func researchAgenda() async throws -> [ResearchAgenda] { try await all(.agenda) }
+
+    /// Every version of the records after `since`. `view` is the one of the last answer, when there was one.
+    public func research(_ id: String, since: Int, after: Int?, view: String?) async throws -> (page: ResearchPage, records: [InvestmentRecord]) {
+        var payload: [String: Any] = ["id": id, "since": since]
+        if let after { payload["after"] = after }
+        if let view { payload["view"] = view }
+        let page: ResearchPage = try await call(.project, payload)
+        guard page.project.id == id else { throw ReadingProblem.unreadable }
+        return (page, page.records.map(\.slim))
+    }
+
+    public func researchText(_ project: String, material: String) async throws -> ResearchText {
+        let text: ResearchText = try await call(.material, ["id": project, "material": material])
+        guard text.id == material else { throw ReadingProblem.unreadable }
+        return text
     }
 
     /// Attachments whose content matches the digest the service names. Others are left out and counted.

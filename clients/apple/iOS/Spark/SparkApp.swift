@@ -105,12 +105,14 @@ private struct SceneView: View {
     enum Tab: Hashable { case today, shelf, review, mine }
 
     var tab = Tab.today
-    var today: ShelfItem.Key?
-    var shelf: ShelfItem.Key?
+    var today: ShelfItem.Key? { didSet { if today != nil { research[.today] = nil } } }
+    var shelf: ShelfItem.Key? { didSet { if shelf != nil { research[.shelf] = nil } } }
     /// Opened from beside the overview of the shelf. Back leads there, not to a list.
     var visit: ShelfItem.Key?
     /// The open part of the shelf. Nothing is open when a phone shows the overview.
-    var base: ShelfFilter?
+    var base: ShelfFilter? { didSet { if base != nil { research[.shelf] = nil } } }
+    /// The research that is open on a tab, in the place of an article. Its pages are only in memory, like what they show.
+    var research = [Tab: ResearchSpot]()
     var review: ReviewChoice?
     var search = ""
     var searching = false
@@ -120,6 +122,10 @@ private struct SceneView: View {
     var undo: Undo?
     /// All articles of one source, on the shelf.
     func open(source: String) { open(ShelfFilter(source: source)) }
+    func study(_ spot: ResearchSpot, on tab: Tab) {
+        if tab == .today { today = nil } else { (shelf, visit) = (nil, nil) }
+        research[tab] = spot
+    }
     func open(_ part: ShelfFilter) { (tab, shelf, visit, base, finding) = (.shelf, nil, nil, part, nil) }
 
     /// Room for three columns: the overview, the list and an article, or the list, an article and its notes.
@@ -155,7 +161,7 @@ private struct SceneView: View {
     nonisolated static let columnWindow = 900.0
 
     /// Whether the article, or the article and its notes, leave no room for the list on this tab.
-    func leavesList(on tab: Tab) -> Bool { notesOwners[tab] != nil && !wide || narrow && reads(on: tab) }
+    func leavesList(on tab: Tab) -> Bool { notesOwners[tab] != nil && !wide || narrow && (reads(on: tab) || research[tab] != nil) }
 
     /// The articles on the screen. Under 「我的」 no selection tells of them.
     var readers = 0
@@ -185,7 +191,7 @@ private struct SceneView: View {
 
     func reset() {
         (tab, today, shelf, visit, search, searching) = (.today, nil, nil, nil, "", false)
-        (base, review, finding, undo, sidebar) = (nil, nil, nil, nil, false)
+        (base, review, finding, undo, sidebar, research) = (nil, nil, nil, nil, false, [:])
     }
 
     /// The service was left. What came from it closes, and so does a step that only it could take back.
@@ -196,7 +202,7 @@ private struct SceneView: View {
         if case .report(let key) = review, key.isAway { review = nil }
         if case .session = review { review = nil }
         if base?.list == .shared || base?.owned == .others || base?.source.isEmpty == false { base = nil }
-        (finding, undo) = (nil, nil)
+        (finding, undo, research) = (nil, nil, [:])
     }
 
     /// Another text of the same article. False when the open tab shows it on top of something else.

@@ -87,6 +87,7 @@ public struct Capabilities: Codable, Sendable, Equatable {
     public let library: LibraryCapabilities?
     public let readingEarlier: Bool?
     public let reports: ReportCapabilities?
+    public let investment: ResearchCapability?
 
     public var parsedService: ServiceMode? { ServiceMode(rawValue: service) }
     public var parsedRole: ServiceRole? { ServiceRole(rawValue: role) }
@@ -97,7 +98,13 @@ public struct Capabilities: Codable, Sendable, Equatable {
         (workspace, service, member, role, paired, episode) == (other.workspace, other.service, other.member, other.role, other.paired, other.episode)
             && (reading, taskExecution, deletionState, readingEarlier) == (other.reading, other.taskExecution, other.deletionState, other.readingEarlier)
             && (continuity, library, reports) == (other.continuity, other.library, other.reports)
+            && investment == other.investment
     }
+}
+
+public struct ResearchCapability: Codable, Sendable, Equatable {
+    /// Whether a paired phone may use research projects. An older service does not say so and refuses.
+    public let phone: Bool?
 }
 
 public struct PairingReceipt: Codable, Sendable, Equatable {
