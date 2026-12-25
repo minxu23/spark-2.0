@@ -265,7 +265,7 @@ extension Episodes {
             // The person may have taken it off the list during the last answer.
             guard self.job(id)?.wish == job.wish else { throw Gone() }
             let facts = ["生成时间：" + Review.stamp(client.choice.model)] + (title.isEmpty ? [] : draft.titled) + draft.facts
-            let body = [facts.map { "- " + $0 }.joined(separator: "\n"), draft.lead, EpisodePrompt.contained(answer), "## 出处\n\n" + draft.names.map { "- " + $0 }.joined(separator: "\n")].joined(separator: "\n\n")
+            let body = [facts.map { "- " + $0 }.joined(separator: "\n"), draft.lead, answer, "## 出处\n\n" + draft.names.map { "- " + $0 }.joined(separator: "\n")].map(EpisodePrompt.contained).joined(separator: "\n\n")
             written = try await library.report(id, title: title.isEmpty ? draft.title : draft.prefix + title, body: body, summary: draft.lead, writer: client.choice.title, sources: draft.sources, accounts: accounts)
         }
         guard let written else { throw Gone() }

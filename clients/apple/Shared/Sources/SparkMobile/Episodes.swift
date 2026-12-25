@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Observation
 import SparkCore
 
@@ -33,6 +34,8 @@ import SparkCore
         var broken: Int?
         /// How often work on it began since it last got any further. It stays when Spark is ended in the middle.
         var begun: Int?
+        /// How many questions it asked the model since the person wanted it. An interruption gives it no new ones.
+        var paid: Int?
         /// It has its place among the automatic work of a day.
         var isCounted: Bool?
         /// The text is there, but not its translation.
@@ -92,6 +95,9 @@ import SparkCore
     nonisolated static let mostQuestions = 400
     /// A source may bring any number of episodes, and each of them costs money.
     static let mostAutomatic = 30
+    private static let fullDay = "一天内已经自动整理了 \(mostAutomatic) 篇，先停下了，免得多花钱。"
+    /// The automatic work of a day is done. The person's own wishes go on as ever.
+    public var isFull: Bool { halt == Self.fullDay }
 
     /// Articles that a screen asked about.
     public private(set) var offers = [String: Offer]()
@@ -109,6 +115,8 @@ import SparkCore
     @ObservationIgnored private var work: Task<Void, Never>?
     /// Somebody wanted to go on while the work was still ending.
     @ObservationIgnored private var again = false
+    /// The system ends apps that nobody looks at, and so does the person. That says nothing about the article.
+    @ObservationIgnored private var isAway = false
     /// The person wants something done although the automatic work has stopped.
     @ObservationIgnored private var wished = false
     @ObservationIgnored private var current: Task<String, any Error>?
@@ -291,7 +299,7 @@ import SparkCore
     }
 
     public func retry(_ id: String) {
-        change(id) { ($0.state, $0.words, $0.isWordless, $0.isAutomatic, $0.broken) = (.waiting, "排队中", false, false, nil) }
+        change(id) { ($0.state, $0.words, $0.isWordless, $0.isAutomatic, $0.broken, $0.paid) = (.waiting, "排队中", false, false, nil, nil) }
         wish()
         resume()
     }
@@ -323,7 +331,7 @@ import SparkCore
 
     /// The person has read why the work stopped.
     public func goOn() {
-        if spent.count >= Self.mostAutomatic { spent = [] }
+        if isFull { spent = [] }
         halt = nil
         write()
         resume()
@@ -332,7 +340,7 @@ import SparkCore
     /// Goes on with what waits. Called whenever the app comes back.
     public func resume() {
         guard work == nil else { return again = true }
-        guard read(), halt == nil || wished, jobs.contains(where: { $0.state == .waiting }) else { return }
+        guard read(), halt == nil || wished || isFull, jobs.contains(where: { $0.state == .waiting && (!isFull || !$0.isAutomatic || wished) }) else { return }
         wished = false
         assistant.reload()
         work = Task {
@@ -343,6 +351,19 @@ import SparkCore
                 resume()
             }
         }
+    }
+
+    /// Spark is no longer on the screen.
+    public func leave() {
+        guard !isAway else { return }
+        isAway = true
+        if let running { change(running.id) { $0.begun = max(0, ($0.begun ?? 0) - 1) } }
+    }
+
+    public func comeBack() {
+        guard isAway else { return }
+        isAway = false
+        if let running { change(running.id) { $0.begun = ($0.begun ?? 0) + 1 } }
     }
 
     /// Waits for the work that is going on, for a task of the system that keeps the app awake.
@@ -385,12 +406,12 @@ import SparkCore
                 spent.removeAll { abs($0.timeIntervalSinceNow) >= 86_400 }
                 if spent.count >= Self.mostAutomatic {
                     // The person's own wishes still go on.
-                    (halt, wished) = ("一天内已经自动整理了 \(Self.mostAutomatic) 篇，先停下了，免得多花钱。", false)
+                    (halt, wished) = (Self.fullDay, false)
                     write()
                     continue
                 }
             }
-            change(id) { ($0.state, $0.words, $0.begun) = (.running, "正在准备", ($0.begun ?? 0) + 1) }
+            change(id) { ($0.state, $0.words, $0.begun) = (.running, "正在准备", ($0.begun ?? 0) + (isAway ? 0 : 1)) }
             let task = Task { try await self.work(on: next) }
             current = task
             let result = await task.result
@@ -531,7 +552,8 @@ import SparkCore
             if TranslationRule.plausible(source: pieces[place].source, translated: text, heading: pieces[place].marker.hasPrefix("#")), ArticleTranslation.fits(text, pieces[place]) { translations[place] = SpeechScript.zhPunctuation(text) }
         }
         guard !translations.isEmpty else {
-            await library.forgetAnswers(for: .article(id))
+            // After an interruption the next try goes on behind these answers. Without one they would only come again.
+            if problem == nil { await library.forgetAnswers(for: .article(id)) }
             throw problem ?? ModelClient.Failure("模型给的译文不能用，没有写进文章。可以换一个模型再试。")
         }
         // What is there is worth keeping. Another try asks for the rest only, because it finds these in the text.
@@ -596,31 +618,31 @@ import SparkCore
         }
         guard let new = try await library.keep(words, of: id) else { throw Gone() }
         change(id) { ($0.title, $0.listens, $0.delayed) = (new.title, nil, nil) }
+        gotFurther(id)
         await session?.local?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
         return words
     }
 
     /// Asks the model, and takes the answer of an earlier attempt where there is one. A question that comes twice
-    /// in one attempt wants another answer.
+    /// in one attempt wants another answer, which is kept beside the first.
     nonisolated static func question(_ prompt: String, _ client: ModelClient) -> String {
         SparkTransport.fingerprint(Data((client.choice.title + client.choice.base + "\n" + prompt).utf8))
     }
 
     func ask(_ desk: LocalLibrary.Desk, _ client: ModelClient) -> SpeechScript.Ask {
         actor Asked {
-            var all = Set<String>(), paid = 0
-            func pay() -> Bool { paid += 1; return paid <= Episodes.mostQuestions }
-            func isNew(_ question: String) -> Bool { all.insert(question).inserted }
+            var all = [String: Int]()
+            func times(_ question: String) -> Int { all[question, default: 0] += 1; return all[question]! }
         }
         let asked = Asked(), library = library
         return { [weak self] prompt, limit, timeout in
-            let question = Self.question(prompt, client)
-            if await asked.isNew(question), let answer = await library.answer(question, for: desk) { return answer }
+            var question = Self.question(prompt, client)
+            question = Self.place(question, await asked.times(question))
+            if let answer = await library.answer(question, for: desk) { return answer }
             // The article may be in the trash by now, and the person may have changed or removed the model.
             if case .article(let id) = desk, await !library.isKept(id) { throw Gone() }
             guard await self?.assistant.choice == client.choice else { throw ModelClient.Failure("模型或密钥刚刚改过，请重试。", isRefusal: true) }
-            guard await asked.pay() else { throw ModelClient.Failure("这一次已经问了模型 \(Episodes.mostQuestions) 次还没有做完，先停下了，免得多花钱。要接着做，请点重试。", isRefusal: true) }
-            if case .article(let id) = desk { await self?.count(id) }
+            if case .article(let id) = desk { try await self?.pay(id) } else if case .report(let id) = desk { try await self?.pay(id) }
             let answer = try await client.complete(prompt, limit: limit, timeout: timeout)
             if !answer.isEmpty {
                 // An answer to a question goes on the screen, also when there is no room for it.
@@ -631,16 +653,28 @@ import SparkCore
         }
     }
 
+    /// Where the answer lies that a question got the first or a later time in one attempt.
+    private nonisolated static func place(_ question: String, _ time: Int) -> String { time == 1 ? question : question + "-\(time)" }
+
     private func answered(_ id: String) {
-        guard let job = job(id), job.broken != nil || job.begun ?? 0 > 1 else { return }
-        change(id) { ($0.broken, $0.begun) = (nil, $0.begun.map { min($0, 1) }) }
+        if job(id)?.broken != nil { change(id) { $0.broken = nil } }
+        gotFurther(id)
     }
 
-    /// An episode that only waits for its captions costs nothing and takes no place.
-    private func count(_ id: String) {
-        guard let job = job(id), job.isAutomatic, job.isCounted != true else { return }
-        spent.append(.now)
-        change(id) { $0.isCounted = true }
+    /// What is there now is not done again, so what ended Spark before is behind it.
+    private func gotFurther(_ id: String) {
+        let first = isAway ? 0 : 1
+        if job(id)?.begun ?? 0 > first { change(id) { $0.begun = first } }
+    }
+
+    /// Before each question. An episode that only waits for its captions costs nothing and takes no place among those of the day.
+    private func pay(_ id: String) throws {
+        guard let job = job(id) else { return }
+        guard job.paid ?? 0 < Self.mostQuestions else {
+            throw ModelClient.Failure("已经问了模型 \(Self.mostQuestions) 次还没有做完，停在「\(job.words)」，免得多花钱。要接着做，请点重试。", isRefusal: true)
+        }
+        if job.isAutomatic, job.isCounted != true { spent.append(.now) }
+        change(id) { ($0.paid, $0.isCounted) = (($0.paid ?? 0) + 1, $0.isAutomatic ? true : $0.isCounted) }
     }
 
     /// What an attempt decided once for all of its questions.
@@ -665,6 +699,8 @@ import SparkCore
             summary = EpisodePrompt.parse(try await ask(EpisodePrompt.episode(title: title, seconds: seconds, paragraphs: words.paragraphs), 8000, 600))
         }
         let isTooLong = Self.isTooLong(words.parts.map(\.text))
+        // It goes on without names after the service failed twice.
+        var isNameless = false
         step(id, "正在分辨发言人")
         var speakers = words.named, failure: (any Error)?
         // Every two hundred paragraphs are a question. A file with thousands of tiny ones is broken.
@@ -682,19 +718,32 @@ import SparkCore
                 if problem.isRefusal { failure = problem } else if await library.answer(nameless, for: .article(id)) == nil {
                     try await library.store("1", as: nameless, for: .article(id))
                     failure = problem
-                }
+                } else { isNameless = true }
                 if failure != nil, material.writer != nil { throw problem }
             }
         }
-        if !kept.isTold, failure == nil {
+        if !kept.isTold, failure == nil, !isNameless {
             (kept.isTold, kept.mode, kept.speakers) = (true, speakers?.mode, speakers?.speakers)
             try await keep()
         }
         step(id, "正在写整理稿")
         var script: SpeechScript.Result?
-        if !isTooLong, failure == nil { do { script = try await SpeechScript.generate(title: title, paragraphs: words.paragraphs, lang: words.language, speakers: speakers, ask: ask) } catch {
+        let texts = OSAllocatedUnfairLock(initialState: false)
+        let write: SpeechScript.Ask = { prompt, limit, timeout in
+            let answer = try await ask(prompt, limit, timeout)
+            texts.withLock { $0 = true }
+            return answer
+        }
+        if !isTooLong, failure == nil { do { script = try await SpeechScript.generate(title: title, paragraphs: words.paragraphs, lang: words.language, speakers: speakers, ask: write) } catch {
             // An answer that was no use must not come again. The others are paid for and stay.
-            if let useless = error as? SpeechScript.Failure { for prompt in useless.prompts { await library.forget(answer: Self.question(prompt, client), for: id) } }
+            if let useless = error as? SpeechScript.Failure {
+                for prompt in useless.prompts { for time in 1...8 { await library.forget(answer: Self.place(Self.question(prompt, client), time), for: id) } }
+            }
+            // Only an answer that was given without names binds the next try to them. Otherwise it asks for the names again.
+            if isNameless, texts.withLock({ $0 }) {
+                kept.isTold = true
+                try? await keep()
+            }
             // The summary is worth keeping without it, but not in the place of a whole one.
             guard Self.interruption(error) == nil, !Task.isCancelled, !(error is ModelClient.Interrupted), !(error is Gone), !isShort, material.writer == nil else { throw error }
             failure = error

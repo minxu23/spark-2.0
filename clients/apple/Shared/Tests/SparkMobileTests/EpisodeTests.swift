@@ -434,6 +434,46 @@ import Testing
         episodes.resume()
         await episodes.finished()
         #expect(world.asked.count == Episodes.mostQuestions)
+        #expect(episodes.job(id)?.words.contains("停在「") == true)
+        // What was paid for is not asked again, also when a question came twice in one attempt.
+        episodes.retry(id)
+        await episodes.finished()
+        #expect(world.asked.count == 2 * Episodes.mostQuestions && Set(world.asked).count > Episodes.mostQuestions + 100, "\(world.asked.count) \(Set(world.asked).count)")
+    }
+
+    /// Nobody taps anything when a network comes back.
+    @Test func anInterruptionGivesNoNewQuestions() async throws {
+        let lost = OSAllocatedUnfairLock(initialState: 0)
+        world.answers { prompt in
+            if lost.withLock({ $0 += 1; return $0 % 150 == 0 }) { throw URLError(.notConnectedToInternet) }
+            if prompt.contains("单集标题：") || prompt.contains("你是转写编辑") { return try Self.good(prompt) }
+            return prompt.contains("你是专业译者") ? "没有编号。" : (0..<700).map { "This is the edited paragraph number \($0) of the talk." }.joined(separator: "\n\n")
+        }
+        var session = session()
+        try choose(session)
+        let id = try await podcast(session, words: (0..<900).map { "This is what somebody says in paragraph \($0), and it goes on for some words." }.joined(separator: "\n\n"))
+        session.episodes!.start(id, title: "一期播客")
+        for _ in 0..<8 {
+            await session.episodes!.finished()
+            // As after a restart.
+            session = self.session()
+            session.episodes!.resume()
+        }
+        await session.episodes!.finished()
+        #expect(world.asked.count == Episodes.mostQuestions && session.episodes!.job(id)?.state == .failed, "\(world.asked.count) \(session.episodes!.job(id)?.words ?? "")")
+    }
+
+    @Test func aSecondAnswerToTheSameQuestionIsKeptToo() async throws {
+        let session = session(), episodes = try #require(session.episodes)
+        try choose(session)
+        let id = try await collected(session), number = OSAllocatedUnfairLock(initialState: 0)
+        world.answers { _ in number.withLock { $0 += 1; return "回答\($0)" } }
+        let client = try episodes.chosen(), first = episodes.ask(.article(id), client)
+        let one = try await [first("问", 100, 1), first("问", 100, 1)]
+        #expect(one == ["回答1", "回答2"], "\(one)")
+        let again = episodes.ask(.article(id), client)
+        let two = try await [again("问", 100, 1), again("问", 100, 1), again("问", 100, 1)]
+        #expect(two == ["回答1", "回答2", "回答3"], "\(two)")
     }
 
     @Test func automaticWorkHasADailyLimit() async throws {
@@ -456,9 +496,44 @@ import Testing
         episodes.start(mine, title: "mine")
         await episodes.finished()
         #expect(episodes.job(mine)?.state == .done && world.asked.count == 31 && episodes.halt != nil)
+        // Also after its network was lost, by itself and without the rest.
+        world.answers { _ in throw URLError(.notConnectedToInternet) }
+        let other = try await new("other")
+        episodes.start(other, title: "other")
+        await episodes.finished()
+        #expect(episodes.job(other)?.state == .waiting)
+        world.answers(Self.good)
+        episodes.resume()
+        await episodes.finished()
+        #expect(episodes.job(other)?.state == .done && world.asked.count == 33 && episodes.isFull)
+        // The limit outlives a restart.
+        let later = self.session()
+        #expect(later.episodes!.loadList() && later.episodes!.isFull)
         episodes.goOn()
         await episodes.finished()
-        #expect(world.asked.count == 33 && episodes.halt == nil)
+        #expect(world.asked.count == 35 && episodes.halt == nil)
+    }
+
+    /// The day counts from each article, also when Spark was opened again in between.
+    @Test func thePlacesOfYesterdayAreFreeAgain() async throws {
+        world.answers(Self.good)
+        let folder = root.appending(path: "Local"), feed = Feed(title: "报", kind: "信息", address: "https://example.com/feed", start: 1)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        func work(_ name: String, _ ages: [Double]) async throws -> Episodes {
+            let spent = ages.map { String(Date(timeIntervalSinceNow: -$0).timeIntervalSinceReferenceDate) }.joined(separator: ",")
+            try Data(#"{"jobs":[],"spent":[\#(spent)]}"#.utf8).write(to: folder.appending(path: "jobs.json"))
+            let session = session(), episodes = try #require(session.episodes)
+            try choose(session)
+            episodes.assistant.isAutomatic = true
+            let id = try #require(try await session.library!.take(FeedItem(title: name, link: "https://example.com/" + name, text: String(repeating: "这是一句正文。", count: 100), key: name), of: feed, at: .now))
+            episodes.arrived(id, title: name)
+            episodes.resume()
+            await episodes.finished()
+            return episodes
+        }
+        #expect(try await work("a", Array(repeating: 3600, count: 30)).isFull && world.asked.isEmpty)
+        let free = try await work("b", Array(repeating: 90_000, count: 5) + Array(repeating: 3600, count: 29))
+        #expect(!free.isFull && world.asked.count == 1)
     }
 
     @Test func theNamesOfAnEarlierTryStay() async throws {
@@ -496,23 +571,86 @@ import Testing
         #expect(world.asked.last?.contains("主持人、小林") == true && world.asked.last?.contains("换了标题") == false)
     }
 
-    @Test func anArticleThatEndsSparkIsNotTriedForEver() async throws {
-        world.answers(Self.good)
-        let folder = root.appending(path: "Local"), file = folder.appending(path: "jobs.json")
-        func list(_ begun: Int) throws {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Data(#"{"jobs":[{"id":"a","wish":"5B1E7C0E-0F0B-4C58-9E0D-1B9A3C1D2E3F","title":"坏的","state":"running","words":"正在写小结","isAutomatic":false,"isWordless":false,"changed":800000000,"begun":\#(begun)}]}"#.utf8).write(to: file)
+    /// A service that failed says nothing about the speakers, however often it does.
+    @Test func aServiceThatFailsTwiceDoesNotTakeTheNamesForGood() async throws {
+        offerCaptions()
+        world.answers { prompt in
+            guard prompt.contains("单集标题：") else { throw URLError(.timedOut) }
+            return try Self.good(prompt)
         }
-        try list(2)
-        let earlier = self.session()
-        earlier.episodes!.resume()
-        await earlier.episodes!.finished()
-        // It was tried again, and is no longer in the library.
-        #expect(earlier.episodes!.jobs.map(\.words) == ["还没有选模型"] || earlier.episodes!.jobs.map(\.state) == [.done])
-        try list(3)
-        let session = session()
+        let session = session(), episodes = try #require(session.episodes)
+        try choose(session)
+        let id = try #require(try await session.library!.take(FeedItem(title: "一期", link: "https://www.youtube.com/watch?v=" + Self.video, text: "", key: "v", video: Self.video),
+                                                              of: Feed(title: "播客", kind: "播客", address: "https://example.com/feed", start: 1), at: .now))
+        episodes.start(id, title: "一期")
+        await episodes.finished()
+        episodes.retry(id)
+        await episodes.finished()
+        #expect(episodes.job(id)?.state == .failed && world.asked.count { $0.contains("你是转写编辑") } == 2, "\(world.asked.map { $0.prefix(20) })")
+        world.answers(Self.good)
+        episodes.retry(id)
+        await episodes.finished()
+        #expect(episodes.job(id)?.state == .done && world.asked.last?.contains("主持人、小林") == true)
+    }
+
+    @Test func anArticleThatEndsSparkIsNotTriedForEver() async throws {
+        let file = root.appending(path: "Local/jobs.json"), asked = OSAllocatedUnfairLock(initialState: 0), text = String(repeating: "这是一句正文。", count: 100)
+        /// Leaves Spark in the middle of a question, `before` it was answered or after its first answer. The list on the disk is what the next start finds.
+        func ended(_ session: MobileSession, _ id: String, away: Bool = false) async throws {
+            world.answers { _ in asked.withLock { $0 += 1 }; Thread.sleep(forTimeInterval: 0.3); throw URLError(.notConnectedToInternet) }
+            let before = asked.withLock { $0 }
+            #expect(await until { asked.withLock { $0 } > before })
+            if away { session.episodes!.leave() }
+            let list = try Data(contentsOf: file)
+            await session.episodes!.finished()
+            try list.write(to: file)
+        }
+        var session = session()
+        try choose(session)
+        let item = InboxItem(title: "坏的", text: text), id = item.id.uuidString.lowercased()
+        try await session.library!.collect(item, files: [])
+        session.episodes!.start(id, title: "坏的")
+        try await ended(session, id)
+        // Ended while nobody looked at it: that happens to every app.
+        for _ in 0..<4 {
+            session = self.session()
+            session.episodes!.resume()
+            try await ended(session, id, away: true)
+        }
+        for _ in 0..<2 {
+            session = self.session()
+            session.episodes!.resume()
+            try await ended(session, id)
+        }
+        session = self.session()
         session.episodes!.resume()
-        #expect(session.episodes!.jobs.map(\.state) == [.failed] && session.episodes!.jobs[0].words.contains("3 次") && !session.episodes!.isWorking)
+        #expect(session.episodes!.job(id)?.state == .failed && session.episodes!.job(id)?.words.contains("3 次") == true && !session.episodes!.isWorking)
+        // The person may still want it.
+        world.answers(Self.good)
+        session.episodes!.retry(id)
+        await session.episodes!.finished()
+        #expect(session.episodes!.job(id)?.state == .done)
+    }
+
+    @Test func anAnswerPutsWhatEndedSparkBehindIt() async throws {
+        offerCaptions()
+        world.answers(Self.good)
+        var session = session()
+        try choose(session)
+        let id = try await collected(session), folder = root.appending(path: "Local")
+        try Data(#"{"jobs":[{"id":"\#(id)","wish":"5B1E7C0E-0F0B-4C58-9E0D-1B9A3C1D2E3F","title":"一期","state":"running","words":"正在写小结","isAutomatic":false,"isWordless":false,"changed":800000000,"begun":2}]}"#.utf8).write(to: folder.appending(path: "jobs.json"))
+        session = self.session()
+        let episodes = session.episodes!, seen = OSAllocatedUnfairLock(initialState: [Int]())
+        world.answers { prompt in
+            let list = try! JSONSerialization.jsonObject(with: Data(contentsOf: folder.appending(path: "jobs.json"))) as! [String: Any]
+            let begun = (list["jobs"] as! [[String: Any]])[0]["begun"] as? Int ?? 0
+            seen.withLock { $0.append(begun) }
+            return try Self.good(prompt)
+        }
+        episodes.resume()
+        await episodes.finished()
+        // The words alone are worth something, because they are not fetched again.
+        #expect(episodes.job(id)?.state == .done && seen.withLock { Set($0) } == [1])
     }
 
     @Test func workThatEndsInOrderIsNotCounted() async throws {
@@ -556,7 +694,11 @@ import Testing
         #expect(throws: (any Error).self) { try ForeignJSON.object(String(decoding: nested(300, "{\"a\":", "}"), as: UTF8.self).data(using: .utf16)!) }
         // Where such files come in.
         let deep = nested(5000, "{\"a\":", "}")
-        _ = await Task.detached { Transcript.published(deep, language: nil) }.value
+        #expect(await Task.detached { Transcript.published(deep, language: nil) }.value == nil)
+        let talk = String(repeating: "We talk about books. ", count: 30), segments = "{\"segments\":[{\"startTime\":0,\"body\":\"\(talk)\"}]}"
+        #expect(Transcript.published(segments.data(using: .utf16)!, language: nil)?.parts.map(\.text) == [talk.trimmingCharacters(in: .whitespaces)])
+        #expect(Transcript.published(Data((segments + "}").utf8), language: nil) == nil)
+        #expect(Transcript.published(Data(("[Music] " + talk).utf8), language: nil)?.parts.first?.text.hasPrefix("[Music]") == true)
         #expect(await Task.detached { FeedSource.list(deep) }.value == nil)
         #expect(await Task.detached { ReviewPrompt.claims(in: String(decoding: deep, as: UTF8.self), of: []) }.value.isEmpty)
     }
@@ -566,7 +708,23 @@ import Testing
             let blocks = ArticleBlock.parse(EpisodePrompt.contained(open) + "\n\n## 原文\n\n后面的正文")
             #expect(blocks.count >= 3 && blocks.suffix(2).map(\.kind) == [.heading(level: 2, "原文"), .paragraph("后面的正文")], "\(open)")
         }
-        for whole in ["```\na\n```\n后", "$$x$$\n后", "$$\nx\n$$", "一段\n\n- 两项"] { #expect(EpisodePrompt.contained(whole) == whole) }
+        // The parser knows only one end of a line, and shows a comment that stands in code.
+        #expect(EpisodePrompt.contained("句子\u{2028}```\n后") == "句子\u{2028}```\n后")
+        for whole in ["```html\n<!-- 注释 -->\n```\n后", "```\na\n```\n后", "$$x$$\n后", "$$\nx\n$$", "一段\n\n- 两项"] { #expect(EpisodePrompt.contained(whole) == whole) }
+    }
+
+    @Test func oneAnswerHidesNothingOfTheNext() async throws {
+        let paragraphs = (0..<40).map { (Double($0), "第\($0)段" + String(repeating: "这一段说的是怎样安排时间。", count: 60)) }
+        let made = try #require(try await SpeechScript.generate(title: "题", paragraphs: paragraphs, lang: "zh", ask: { prompt, _, _ in
+            String(repeating: "整理好的正文说的是时间。", count: 900) + "\n\n```\n没有结尾"
+        }))
+        let blocks = ArticleBlock.parse(made.text)
+        #expect(blocks.count > 4 && blocks.count { if case .code(let text) = $0.kind { text == "没有结尾" } else { false } } == blocks.count / 2)
+        // A translation that opens a comment.
+        let pieces = ArticleTranslation.pieces("First paragraph here.\n\nSecond paragraph here.")
+        let article = ArticleTranslation.joined(pieces, [0: "译文 <!-- 没有结尾"])
+        #expect(ArticleBlock.parse(article).contains { $0.kind == .paragraph("Second paragraph here.") })
+        #expect(SpeechScript.translationBlock("a", "译\r```").split(separator: "\n").allSatisfy { $0.hasPrefix("> ") })
     }
 
     @Test func aListOfAnEarlierVersionIsStillRead() async throws {

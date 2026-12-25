@@ -149,13 +149,16 @@ public struct Transcript: Codable, Sendable, Equatable {
     static func published(_ data: Data, language: String?, seconds: Int = 0) -> Transcript? {
         guard let text = decoded(data) else { return nil }
         let parts: [Part]
-        if let value = try? ForeignJSON.object(data) {
+        if let value = try? ForeignJSON.object(Data(text.utf8)) {
             let rows = value as? [[String: Any]] ?? (value as? [String: Any])?["segments"] as? [[String: Any]] ?? []
             parts = Self.parts(rows.compactMap { row in
                 guard let words = (row["body"] ?? row["text"]) as? String, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
                 return Line(at: ((row["startTime"] ?? row["start"]) as? NSNumber)?.doubleValue ?? 0, text: words.trimmingCharacters(in: .whitespacesAndNewlines),
                             speaker: (row["speaker"] as? String).flatMap { $0.isEmpty ? nil : $0 })
             })
+        } else if text.prefixMatch(of: /\s*(?:\{\s*"|\[\s*[\[{])/) != nil {
+            // Broken, or nested without end. Its signs are nothing to read.
+            return nil
         } else if text.contains("-->") {
             parts = Self.parts(cues(text))
         } else {
