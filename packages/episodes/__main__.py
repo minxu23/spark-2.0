@@ -10,7 +10,7 @@ import tempfile
 import time
 from threading import Lock
 
-from . import answers, captions, edition, models, notes, speech
+from . import answers, articles, captions, edition, models, notes, speech
 from .captions import Failure
 from packages.foundation import subscription_fetch
 
@@ -129,6 +129,17 @@ def summarize(task):
     return dict(summary=f"{summary}\n\n*由 {choice['model']} 根据{origin}整理，可能有误。*", transcript=body)
 
 
+def article(task):
+    """A summary above an article, and a translation below each paragraph in another language."""
+    choice = task.get("model")
+    if not choice:
+        raise Failure("model_unavailable")
+    return dict(body=articles.write(
+        task["body"], lambda prompt, limit: models.complete(choice, prompt, limit),
+        "\n".join((choice["provider"], choice.get("base", ""), choice["model"])), writer=choice["model"],
+        saved=task.get("steps"), keep=lambda key, value: say(step=key, value=value), progress=progress, title=task.get("title", "")))
+
+
 def test(task):
     reply = models.complete(task["model"], '把 "Blue sky" 译成中文，只返回 JSON，唯一字段为字符串 translation。', 2000)
     try:
@@ -147,7 +158,7 @@ def answer(task):
         task["model"], prompt, limit, wait=600, once=True, end=end))
 
 
-STAGES = dict(collect=collect, transcribe=transcribe, summarize=summarize, test=test, answer=answer)
+STAGES = dict(collect=collect, transcribe=transcribe, summarize=summarize, test=test, answer=answer, article=article)
 
 
 def main():
