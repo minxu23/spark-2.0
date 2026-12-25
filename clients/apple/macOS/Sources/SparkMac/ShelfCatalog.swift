@@ -19,7 +19,8 @@ struct ShelfMetadata: Sendable, Codable {
         func first(_ keys:String...) -> String {
             for key in keys {
                 guard let value = meta[key], !value.isEmpty else { continue }
-                if let a = try? JSONDecoder().decode([String].self,from:Data(value.utf8)) { return a.joined(separator:"、") }
+                if value.unicodeScalars.first(where: { !$0.properties.isWhitespace }) == "[",
+                   let a = try? JSONDecoder().decode([String].self,from:Data(value.utf8)) { return a.joined(separator:"、") }
                 return value
             }
             return ""
@@ -38,7 +39,7 @@ struct ShelfMetadata: Sendable, Codable {
         if venue.isEmpty && !first("arxiv").isEmpty { venue = "arXiv" }
         year = first("year","published_year","年份")
         if year.isEmpty { year = String(first("published","published_at","date","播出").prefix(4)) }
-        if year.wholeMatch(of:/\d{4}/) == nil { year = "" }
+        if year.count != 4 || !year.utf8.allSatisfy({ (48...57).contains($0) }) { year = "" }
         subject = first("topic","subject","group","主题","分组")
         series = first("series","show","podcast","会议系列")
         speaker = first("speaker","speakers","guest","guests","嘉宾")

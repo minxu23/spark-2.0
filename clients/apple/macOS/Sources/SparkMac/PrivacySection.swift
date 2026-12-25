@@ -189,8 +189,7 @@ struct PrivacySection: View {
                      ? "原件与附件来自 Spark 和同级 output。其他同级目录排除在扫描范围外。"
                      : "原件与附件保存在所选文件夹内。")
                 Text("划线、批注和阅读进度保存在本机偏好设置。保险箱、废纸篓及其他受保护目录排除在资料索引之外。")
-                Text("标准资料库的可重建磁盘缓存位于 ~/Library/Caches/Spark2/Index，由常规打开和刷新维护。")
-                    .textSelection(.enabled)
+                Text("搜索索引只在打开资料库后留在内存里，不写入磁盘。")
             }
             Section("连接与任务") {
                 navigation(.permissions, "externaldrive.connected.to.line.below", "管理资料来源、连接与同步")

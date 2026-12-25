@@ -12,6 +12,9 @@ struct SparkLibraryFormat {
     private var sources: [String:[String:Any]] = [:]
     private(set) var warnings = 0
 
+    // Written in place it would be compiled again for every file.
+    private nonisolated(unsafe) static let numbered = /^(\d{8}|\d{3})[ _]+(.+)\.md$/
+
     private struct Group {
         var kind: String
         var source: String
@@ -182,7 +185,7 @@ struct SparkLibraryFormat {
         for path in byPath.keys {
             let bits = path.components(separatedBy:"/")
             guard bits.count >= 3, let role = roles[bits[bits.count-2]],
-                  let file = bits.last, let match = file.firstMatch(of: /^(\d{8}|\d{3})[ _]+(.+)\.md$/),
+                  let file = bits.last, let match = file.firstMatch(of: Self.numbered),
                   match.1.count == 8 || bits.contains("会议") else { continue }
             let short = (bits.dropLast() + [String(match.2) + ".md"]).joined(separator: "/")
             unnumbered[short, default: []].append(path)

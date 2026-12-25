@@ -62,6 +62,7 @@ struct LibraryPreview: Sendable {
         let relative: String
         let date: Date
         let inode: UInt64
+        var size = 0
     }
     var sparkPrefix: String?
     var files: [Entry] = []
@@ -178,7 +179,7 @@ struct LocalLibrary: Sendable {
                 continue
             }
             result.files.append(.init(relative: relative.joined(separator: "/"),
-                                      date: info.contentModificationDate ?? .distantPast, inode: UInt64(st.st_ino)))
+                                      date: info.contentModificationDate ?? .distantPast, inode: UInt64(st.st_ino), size: Int(st.st_size)))
         }
         if errors > 0 && result.files.isEmpty { throw LibraryIssue.unavailable }
         result.skipped += errors
@@ -186,7 +187,9 @@ struct LocalLibrary: Sendable {
         return result
     }
 
-    static func load(_ preview: LibraryPreview, replacing old:LocalLibrary? = nil, cacheDirectory:URL? = nil) async throws -> LocalLibrary {
+    /// Reads every file again and checks it. Files are read side by side, because one after another took ten seconds and more
+    /// with 5400 articles. Without `indexing` the search index is left out and `Workspace` makes it afterwards.
+    static func load(_ preview: LibraryPreview, replacing old:LocalLibrary? = nil, indexing: Bool = true) async throws -> LocalLibrary {
         let location = preview.location
         guard try LibraryLocation(location.folder) == location else { throw LibraryIssue.changed }
         let fd = open(location.folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
@@ -197,56 +200,73 @@ struct LocalLibrary: Sendable {
         let format = try SparkLibraryFormat(preview: preview, root: fd)
         var articles: [Article] = []
         let prior = old?.location == location ? old : nil
-        let disk=LibraryDiskIndex(cacheDirectory,location:location)
         let previous = prior?.records ?? [:]
         var cache=[String:LibraryIndex.Record]()
         var reused=0
         var available = total
-        for entry in preview.files {
-            try Task.checkCancellation()
-            if let article = autoreleasepool(invoking: { read(entry, root: fd, available: &available,disk:disk,previous:previous[entry.relative],cache:&cache,reused:&reused) }) {
-                articles.append(article)
+        let files = preview.files, lanes = min(max(ProcessInfo.processInfo.activeProcessorCount, 2), 16)
+        var next = 0
+        while next < files.count {
+            // Few enough bytes at a time that a folder of huge files does not fill the memory before the limit is counted.
+            let lower = next
+            var bytes = 0
+            repeat { bytes += files[next].size; next += 1 } while next < files.count && next - lower < 512 && bytes < 4 * perFile
+            let upper = next, limit = min(available, perFile)
+            let read = try await withThrowingTaskGroup(of: [(Int, Reading)].self) { group in
+                for lane in 0..<lanes {
+                    group.addTask {
+                        var result = [(Int, Reading)]()
+                        for i in stride(from: lower + lane, to: upper, by: lanes) {
+                            try Task.checkCancellation()
+                            let entry = files[i]
+                            if let item = autoreleasepool(invoking: { read(entry, root: fd, limit: limit, previous: previous[entry.relative]) }) {
+                                result.append((i, item))
+                            }
+                        }
+                        return result
+                    }
+                }
+                return try await group.reduce(into: [Int: Reading]()) { all, part in for (i, item) in part { all[i] = item } }
+            }
+            // The limit for the whole library counts in the order of the files, newest first.
+            for i in lower..<upper {
+                guard let item = read[i], item.size <= available else { continue }
+                available -= item.size
+                if item.reused { reused += 1 }
+                cache[files[i].relative] = item.record
+                articles.append(item.record.article)
             }
         }
         if !preview.files.isEmpty && articles.isEmpty { throw LibraryIssue.noReadableFiles }
         let items = attachTranscripts(preview.sparkPrefix == nil ? articles : format.assemble(articles),prefix:preview.sparkPrefix ?? "",preview:preview)
-        let index=try TextIndex(items, previous:disk == nil ? prior?.index:nil,disk:disk)
+        let index = indexing ? try TextIndex(items, previous: prior?.index) : nil
         try Task.checkCancellation()
-        disk?.finish()
         return LocalLibrary(location: location, articles: items,
                             skipped: preview.skipped + preview.files.count - articles.count + format.warnings,
                             prefix: preview.sparkPrefix ?? "", assets: preview.assets,index:index,reused:reused,records:cache)
     }
 
-    private static func read(_ entry: LibraryPreview.Entry, root: Int32, available: inout Int,disk:LibraryDiskIndex?,previous:LibraryIndex.Record?,cache:inout [String:LibraryIndex.Record],reused:inout Int) -> Article? {
+    private struct Reading: Sendable {
+        let record: LibraryIndex.Record
+        let size: Int
+        let reused: Bool
+    }
+
+    private static func read(_ entry: LibraryPreview.Entry, root: Int32, limit: Int, previous: LibraryIndex.Record?) -> Reading? {
         // 确认期间可能发生替换。按目录句柄打开，拒绝路径中任何一层的新符号链接。
         let fd = openat(root, entry.relative, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW_ANY)
         guard fd >= 0 else { return nil }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
         var st = stat()
-        let limit = min(available, perFile)
         guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, UInt64(st.st_ino) == entry.inode,
-              st.st_size <= limit else { return nil }
-        do {
-            let data = try handle.read(upToCount: limit + 1) ?? Data()
-            guard data.count <= limit, !data.contains(0), let text = String(data: data, encoding: .utf8) else { return nil }
-            available -= data.count
-            let digest=SHA256.hash(data:data)
-            if disk == nil,let previous,previous.date==entry.date,previous.digest==digest {
-                cache[entry.relative]=LibraryIndex.Record(inode:entry.inode,digest:digest,date:entry.date,article:previous.article)
-                reused+=1
-                return previous.article
-            }
-            let note:Article
-            if let disk {
-                let result=disk.cached(LibraryIndex.documentCachePrefix+entry.relative+":"+String(entry.date.timeIntervalSinceReferenceDate)+":"+Data(digest).base64EncodedString()) {Article.local(entry,text:text)}
-                note=result.0
-                if result.1 {reused+=1}
-            } else {note=Article.local(entry,text:text)}
-            cache[entry.relative]=LibraryIndex.Record(inode:entry.inode,digest:digest,date:entry.date,article:note)
-            return note
-        } catch { return nil }
+              st.st_size <= limit, let data = try? handle.read(upToCount: limit + 1) ?? Data(), data.count <= limit,
+              !data.withUnsafeBytes({ bytes in bytes.baseAddress.map { memchr($0, 0, bytes.count) != nil } ?? false }),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        let digest=SHA256.hash(data:data)
+        let kept = previous.flatMap { $0.date == entry.date && $0.digest == digest ? $0.article : nil }
+        return Reading(record: .init(inode: entry.inode, digest: digest, date: entry.date, article: kept ?? Article.local(entry, text: text)),
+                       size: data.count, reused: kept != nil)
     }
 }
 
@@ -277,7 +297,7 @@ extension Article {
                 flush()
                 fence = String(line.prefix(3))
                 lines.append(line)
-            } else if line.trimmingCharacters(in: .whitespaces).isEmpty {
+            } else if line.unicodeScalars.allSatisfy(CharacterSet.whitespaces.contains) {
                 flush()
             } else if localHeading(line) != nil {
                 flush()
@@ -295,7 +315,7 @@ extension Article {
         let folder = path.deletingLastPathComponent
         let fileTitle = (path.lastPathComponent as NSString).deletingPathExtension
         var body = text.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}"))
-            .replacingOccurrences(of: "\r\n", with: "\n")
+        if body.utf8.contains(13) { body = body.replacingOccurrences(of: "\r\n", with: "\n") }
         var meta = [String:String]()
         if body.hasPrefix("---\n"), let end = body.dropFirst(3).range(of: "\n---\n") {
             for line in body[..<end.lowerBound].split(separator: "\n") {
@@ -335,7 +355,7 @@ extension Article {
             if note.meta.subject.isEmpty, let raw=meta["话题"], let topics=try? JSONDecoder().decode([String].self,from:Data(raw.utf8)) {
                 note.meta.subject=topics.first ?? ""
             }
-            for match in body.prefix(100000).matches(of: /\]\(<?([^()<>\n]+?\.(?:mp3|mpeg|mpga|m4a|wav|aac|flac|aiff?|ogg|opus|amr|webm|mp4|mov|jpg|jpeg|png|webp))>?(?:#[^)]*)?\)/.ignoresCase()) {
+            for match in body.prefix(100000).matches(of: mediaLink) {
                 let path = String(match.1)
                 if path.contains(":") { continue }
                 let ext = (path as NSString).pathExtension.lowercased()
@@ -366,9 +386,8 @@ extension Article {
     static func contentDate(_ meta: [String:String], _ filename: String) -> Date? {
         let values = ["published_at","published","date","clipped_at","created_at"].compactMap { meta[$0] } + [filename]
         for value in values {
-            if let full = try? Date(value, strategy: .iso8601) { return full }
-            guard let match = value.firstMatch(of: /^(\d{4})[-.]?(\d{2})[-.]?(\d{2})(?!\d)/),
-                  let y = Int(match.1), let m = Int(match.2), let d = Int(match.3) else { continue }
+            if value.utf8.count > 10, let full = try? Date(value, strategy: .iso8601) { return full }
+            guard let (y, m, d) = leadingDay(value) else { continue }
             let components = DateComponents(year:y,month:m,day:d)
             let calendar = Calendar(identifier:.gregorian)
             if components.isValidDate(in:calendar) { return calendar.date(from:components) }
@@ -376,19 +395,50 @@ extension Article {
         return nil
     }
 
+    /// Year, month and day at the start, as 2026-01-31, 2026.01.31 or 20260131, with no further digit. Written out, because
+    /// this runs tens of thousands of times when a library opens and a pattern took a quarter of the time.
+    static func leadingDay(_ value: String) -> (Int, Int, Int)? {
+        var bytes = value.utf8.makeIterator()
+        var next = bytes.next()
+        func isDigit(_ byte: UInt8?) -> Bool { byte.map { (48...57).contains($0) } ?? false }
+        func number(_ length: Int) -> Int? {
+            var result = 0
+            for _ in 0..<length {
+                guard let byte = next, isDigit(byte) else { return nil }
+                result = result * 10 + Int(byte - 48)
+                next = bytes.next()
+            }
+            return result
+        }
+        func separator() { if next == 45 || next == 46 { next = bytes.next() } }
+        guard let year = number(4) else { return nil }
+        separator()
+        guard let month = number(2) else { return nil }
+        separator()
+        guard let day = number(2), !isDigit(next) else { return nil }
+        return (year, month, day)
+    }
+
+    // A pattern written in place is compiled again on every use. These hold no state, so threads may share them.
+    private nonisolated(unsafe) static let mediaLink = /\]\(<?([^()<>\n]+?\.(?:mp3|mpeg|mpga|m4a|wav|aac|flac|aiff?|ogg|opus|amr|webm|mp4|mov|jpg|jpeg|png|webp))>?(?:#[^)]*)?\)/.ignoresCase()
+    private nonisolated(unsafe) static let summaryLink = /!?\[[^\]]*\]\((?:<[^>]+>|[^)]*)\)/
+    private nonisolated(unsafe) static let summaryMark = /\*\*|__|\x60|https?:\/\/\S+/
+    private nonisolated(unsafe) static let summaryNote = /==|\[\^note-\d+\]/
+    private nonisolated(unsafe) static let timeLabel = /\d+(:\d+)+/
+
     static func shelfSummary(_ parts:[String], title:String) -> String {
         for part in parts.prefix(30) {
             for line in part.prefix(4096).split(separator:"\n") {
                 var text = line.trimmingCharacters(in:.whitespaces)
                 if text.hasPrefix("#") || text.hasPrefix("> 来源") || text.hasPrefix("- 发布时间") || text.hasPrefix("- 收录时间") || text.hasPrefix("- 播出时间") || text.hasPrefix("生成时间：") { continue }
-                text = text.replacing(/!?\[[^\]]*\]\((?:<[^>]+>|[^)]*)\)/) { match in
+                text = text.replacing(summaryLink) { match in
                     let label = String(match.0.dropFirst().prefix { $0 != "]" })
                     if match.0.hasPrefix("!") || ["整理稿","完整文字记录","原链接","小结","文字记录"].contains(label)
-                        || label.wholeMatch(of:/\d+(:\d+)+/) != nil { return "" }
+                        || label.wholeMatch(of:timeLabel) != nil { return "" }
                     return label
-                }.replacing(/\*\*|__|\x60|https?:\/\/\S+/,with:"")
+                }.replacing(summaryMark,with:"")
                 .trimmingCharacters(in:CharacterSet(charactersIn:" \t>·-*|"))
-                text = text.replacing(/==|\[\^note-\d+\]/,with:"")
+                text = text.replacing(summaryNote,with:"")
                 if text.isEmpty || text == title || ["核心结论","摘要","原文","要点","全文"].contains(text) { continue }
                 return String(text.prefix(140))
             }

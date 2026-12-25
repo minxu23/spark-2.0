@@ -16,9 +16,6 @@ struct ColdRestoreTests {
         let b = try directory("B", in: sandbox)
         let backups = try directory("备份", in: sandbox)
         let restores = try directory("恢复", in: sandbox)
-        let aCache = sandbox.appendingPathComponent("A-Index")
-        let bCache = sandbox.appendingPathComponent("B-Index")
-        let restoreCache = sandbox.appendingPathComponent("Restore-Index")
         let aSuite = "SparkColdRestore.A.\(UUID())"
         let bSuite = "SparkColdRestore.B.\(UUID())"
         let restoreSuite = "SparkColdRestore.Restore.\(UUID())"
@@ -57,8 +54,8 @@ struct ColdRestoreTests {
         try LibraryWriter.write(bLocation, path: original, text: bBody)
         let aBaseline = try inventory(a)
         let bBaseline = try inventory(b)
-        let firstA = try await reopen(a, cache: aCache, suite: aSuite)
-        let firstB = try await reopen(b, cache: bCache, suite: bSuite)
+        let firstA = try await reopen(a, suite: aSuite)
+        let firstB = try await reopen(b, suite: bSuite)
         let aID = try article(firstA, at: original).id
         let bID = try article(firstB, at: original).id
         #expect(aID == bID)
@@ -83,9 +80,7 @@ struct ColdRestoreTests {
         try bJournal.save(.init(id: "mine-b", block: 0, start: 0, quote: "betaisolated", comment: "乙库批注",
                                 total: 1, before: "", after: ""), path: original)
 
-        let indexed = try await reopen(a, cache: aCache, suite: aSuite)
-        #expect(indexed.reused == 1)
-        #expect(indexed.index?.reused == 1)
+        let indexed = try await reopen(a, suite: aSuite)
         #expect(try await indexed.matching("obsoleteamber").map(\.id) == [aID])
         #expect(try await indexed.matching("legacyindexonly").isEmpty)
         let indexedDraft = try article(indexed, at: original)
@@ -96,20 +91,18 @@ struct ColdRestoreTests {
 
         try FileManager.default.moveItem(at: a.appendingPathComponent(original), to: a.appendingPathComponent(intermediate))
         try LibraryWriter.write(aLocation, path: original, text: replacementBody)
-        let afterFirstRename = try await reopen(a, cache: aCache, suite: aSuite)
+        let afterFirstRename = try await reopen(a, suite: aSuite)
         try #require(try article(afterFirstRename, at: intermediate).id == aID)
         let renamedInode = try #require(afterFirstRename.records[intermediate]?.inode)
         try FileManager.default.moveItem(at: a.appendingPathComponent(intermediate), to: a.appendingPathComponent(final))
         if timing == .betweenSecondRenameAndEdit {
-            let afterSecondRename = try await reopen(a, cache: aCache, suite: aSuite)
+            let afterSecondRename = try await reopen(a, suite: aSuite)
             try #require(try article(afterSecondRename, at: final).id == aID)
         }
-        // 模拟关闭期间的原地编辑，保留 inode，同时让磁盘索引里的旧正文过期。
+        // 模拟关闭期间的原地编辑，保留 inode，重新打开时必须读到新正文。
         try overwrite(editedBody, at: a.appendingPathComponent(final))
-        let cold = try await reopen(a, cache: aCache, suite: aSuite)
+        let cold = try await reopen(a, suite: aSuite)
         #expect(cold.records[final]?.inode == renamedInode)
-        #expect(cold.reused == 1)
-        #expect(cold.index?.reused == 1)
         try await checkReopened(cold, suite: aSuite, original: original, final: final, id: aID,
                                 spot: aSpot, marks: marks, body: editedBody, replacement: replacementBody)
         let expected = [original: checksum(Data(replacementBody.utf8)), final: checksum(Data(editedBody.utf8)),
@@ -166,9 +159,7 @@ struct ColdRestoreTests {
         #expect(restored != aLocation && restored != bLocation)
         #expect(restoredState == state)
         try ReadingJournal.importState(restoredState, into: restored, defaults: restorePrefs)
-        let reopened = try await reopen(restored.folder, cache: restoreCache, suite: restoreSuite)
-        #expect(reopened.reused == 0)
-        #expect(reopened.index?.reused == 0)
+        let reopened = try await reopen(restored.folder, suite: restoreSuite)
         try await checkReopened(reopened, suite: restoreSuite, original: original, final: final, id: aID,
                                 spot: aSpot, marks: marks, body: editedBody, replacement: replacementBody)
         #expect(try inventory(restored.folder) == expected)
@@ -176,7 +167,7 @@ struct ColdRestoreTests {
         #expect(try inventory(backup.folder) == backupBaseline)
         #expect(try inventory(occupiedURL) == occupiedBaseline)
 
-        let coldB = try await reopen(b, cache: bCache, suite: bSuite)
+        let coldB = try await reopen(b, suite: bSuite)
         let currentB = try article(coldB, at: original)
         let journalB = ReadingJournal(bLocation, defaults: bPrefs)
         #expect(currentB.originals[original] == bBody)
@@ -222,10 +213,10 @@ struct ColdRestoreTests {
         #expect(renamed.excerpts.map(\.count) == [3, 3, 3])
     }
 
-    private func reopen(_ root: URL, cache: URL, suite: String) async throws -> LocalLibrary {
+    private func reopen(_ root: URL, suite: String) async throws -> LocalLibrary {
         let prefs = try #require(UserDefaults(suiteName: testSuite(suite)))
         let preview = try await LocalLibrary.scan(LibraryLocation(root))
-        return try await LocalLibrary.load(preview, cacheDirectory: cache).bound(prefs)
+        return try await LocalLibrary.load(preview).bound(prefs)
     }
 
     private func article(_ library: LocalLibrary, at path: String) throws -> Article {
