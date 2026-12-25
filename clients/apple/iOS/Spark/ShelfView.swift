@@ -94,6 +94,10 @@ struct ShelfView: View {
         @Bindable var place = place
         return List(selection: $place.base) {
             top
+            // What a service adds lies under the blue.
+            if connection.guests != nil || !connection.isLocal, connection.hasLists {
+                joined(connection.facets.value).plainRow().listRowInsets(EdgeInsets(top: 9, leading: 21, bottom: 0, trailing: 21))
+            }
             if let problem = connection.facets.problem {
                 Note(text: problem, action: ("重试", { Task { await connection.facets.load() } })).plainRow()
             }
@@ -154,42 +158,56 @@ struct ShelfView: View {
         var id: String { title }
     }
 
-    /// The fixed ones in two columns, always in the same places, and below them what a service brings.
+    private func part(_ list: ShelfFilter.Collected, _ icon: Image, _ count: String?) -> Tile {
+        let filter = ShelfFilter(list: list)
+        return Tile(title: filter.title, icon: icon, count: count ?? "", isOpen: place.base == filter && width != .compact) { place.base = filter }
+    }
+
+    private var tileColumns: Int { textSize.isAccessibilitySize ? 1 : 2 }
+
+    /// The fixed ones, on the blue and always in the same places.
     private func tiles(_ facets: ShelfFacets?) -> some View {
-        func part(_ list: ShelfFilter.Collected, _ icon: Image, _ count: Int?) -> Tile {
-            let filter = ShelfFilter(list: list)
-            return Tile(title: filter.title, icon: icon, count: count?.words ?? "", isOpen: place.base == filter && width != .compact) { place.base = filter }
-        }
         let lists = facets?.lists
-        var all = [part(.starred, Image(.star), lists.map { connection.count(.starred, service: $0.starred) }),
-                   part(.later, Image(.later), lists.map { connection.count(.later, service: $0.later) })]
+        var all = [part(.starred, Image(.star), lists.map { connection.count(.starred, service: $0.starred).words }),
+                   part(.later, Image(.later), lists.map { connection.count(.later, service: $0.later).words })]
         if episodes != nil {
             all.append(Tile(title: "主题", icon: Image(systemName: "line.3.horizontal.decrease"), count: topics?.words ?? "", isOpen: place.topics && width != .compact) {
                 (place.base, place.shelf, place.topics) = (nil, nil, true)
             })
         }
         // Where only a service is shown, 「复盘」 has no notes, so they stay here.
-        if !connection.isLocal, connection.hasLists { all.append(part(.notes, Image(.notes), lists?.notes)) }
-        let fixed = all.count
-        if let words = connection.cloudWords {
-            let filter = ShelfFilter(list: .cloud)
-            all.append(Tile(title: filter.title, icon: Image(.cloud), count: words, isOpen: place.base == filter && width != .compact) { place.base = filter })
+        if !connection.isLocal, connection.hasLists { all.append(part(.notes, Image(.notes), lists?.notes.words)) }
+        return rows(all) { tile in
+            Button(action: tile.open) { BlueTileLabel(tile.title, image: tile.icon, words: tile.count.isEmpty ? nil : tile.count) }
+                .buttonStyle(FixedTileStyle())
+                .overlay { if tile.isOpen { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.tone(.ink), lineWidth: 2) } }
         }
-        if connection.guests != nil || !connection.isLocal, connection.hasLists { all.append(part(.shared, Image(systemName: "person.2"), lists?.shared ?? 0)) }
-        let columns = textSize.isAccessibilitySize ? 1 : 2, isOffline = connection.guests?.problem != nil
+    }
+
+    /// 「云端」 and 「与我分享」. Without a network the first says so.
+    private func joined(_ facets: ShelfFacets?) -> some View {
+        var all = [Tile]()
+        if let words = connection.cloudWords { all.append(part(.cloud, Image(.cloud), connection.guests?.problem != nil ? "离线" : words)) }
+        if connection.hasLists { all.append(part(.shared, Image(systemName: "person.2"), (facets?.lists?.shared ?? 0).words)) }
+        let isOffline = connection.guests?.problem != nil
+        return rows(all) { tile in
+            Button(action: tile.open) { BlueTileLabel(tile.title, image: tile.icon, words: tile.count) }
+                .buttonStyle(JoinedTileStyle(isOffline: isOffline, isOpen: tile.isOpen))
+        }
+    }
+
+    /// Two in a row, one with very large letters.
+    private func rows(_ all: [Tile], @ViewBuilder button: @escaping (Tile) -> some View) -> some View {
+        let columns = tileColumns
         return VStack(spacing: 10) {
-            ForEach(Array(all.enumerated().map { ($0.offset < fixed, $0.element) }.chunked(columns, breakingAt: fixed).enumerated()), id: \.offset) { _, row in
+            ForEach(Array(stride(from: 0, to: all.count, by: columns)), id: \.self) { start in
+                let row = Array(all[start..<min(start + columns, all.count)])
                 HStack(spacing: 10) {
-                    ForEach(row, id: \.1.id) { isFixed, tile in
-                        let button = Button(action: tile.open) { BlueTileLabel(tile.title, image: tile.icon, words: isOffline && tile.title == "云端" ? "离线" : tile.count.isEmpty ? nil : tile.count) }
-                        Group {
-                            if isFixed { button.buttonStyle(FixedTileStyle()) } else { button.buttonStyle(JoinedTileStyle(isOffline: isOffline)) }
-                        }
-                        .overlay { if tile.isOpen { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.tone(.ink), lineWidth: 2) } }
-                        .accessibilityLabel("\(tile.title)，\(tile.count)").accessibilityAddTraits(tile.isOpen ? .isSelected : [])
+                    ForEach(row) { tile in
+                        button(tile).accessibilityLabel("\(tile.title)，\(tile.count)").accessibilityAddTraits(tile.isOpen ? .isSelected : [])
                     }
                     // A button alone keeps to its column.
-                    ForEach(row.count..<columns, id: \.self) { _ in Color.clear }
+                    ForEach(row.count..<columns, id: \.self) { _ in Color.clear.frame(height: 0) }
                 }
             }
         }
@@ -410,14 +428,5 @@ extension Connection {
     /// Nil where nobody counts them.
     func unread(of filter: ShelfFilter) -> Int? {
         filter == ShelfFilter() ? facets.value?.lists?.unread : filter == ShelfFilter(category: filter.category) ? category(filter)?.unread : nil
-    }
-}
-
-private extension Array {
-    /// Rows of `size` at most. A new row begins at `boundary`, where the second group does.
-    func chunked(_ size: Int, breakingAt boundary: Int) -> [[Element]] {
-        [self[..<Swift.min(boundary, count)], self[Swift.min(boundary, count)...]].flatMap { group in
-            stride(from: group.startIndex, to: group.endIndex, by: size).map { Array(group[$0..<Swift.min($0 + size, group.endIndex)]) }
-        }
     }
 }

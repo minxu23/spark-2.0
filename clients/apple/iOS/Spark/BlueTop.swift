@@ -59,6 +59,9 @@ struct BlueTop<Buttons: View, Lines: View, Content: View>: View {
 }
 
 enum BlueTopMeasure {
+    /// The heights with letters of an ordinary size. The design may still move them.
+    static let phone: CGFloat = 344, card: CGFloat = 256
+
     /// Of the screen's top on a phone, of the card on a wider window. It grows with very large letters only, and by their size alone,
     /// so that the three pages stay alike.
     static func height(isPhone: Bool, size: DynamicTypeSize) -> CGFloat {
@@ -70,7 +73,7 @@ enum BlueTopMeasure {
         case .accessibility5: 1.9
         default: 1
         }
-        return ((isPhone ? 390 : 296) * growth).rounded()
+        return ((isPhone ? phone : card) * growth).rounded()
     }
 }
 
@@ -133,7 +136,6 @@ struct TopSpines: View {
 /// What stands in a button on the blue of 「书架」: an icon, a name and, at the right, a count or 「离线」.
 ///
 ///     Button { … } label: { BlueTileLabel("星标", image: .starred, words: "3") }.buttonStyle(FixedTileStyle())
-///     Button { … } label: { BlueTileLabel("云端", image: …, words: isOffline ? "离线" : "2 篇新") }.buttonStyle(JoinedTileStyle(isOffline: isOffline))
 struct BlueTileLabel: View {
     let title: String
     let image: Image
@@ -166,17 +168,17 @@ struct FixedTileStyle: ButtonStyle {
     }
 }
 
-/// The buttons that a connected service adds: see-through, with a thin white edge. Without a network the edge fades.
+/// The buttons that a connected service adds, under the blue: the ground of the cards there. Without a network the icon turns grey.
 struct JoinedTileStyle: ButtonStyle {
     var isOffline = false
+    var isOpen = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .environment(\.tileIcon, .onBlue)
-            .foregroundStyle(Color.onBlue)
-            .padding(.horizontal, 13).frame(maxWidth: .infinity, minHeight: 46, maxHeight: .infinity)
-            .background(Color.onBlueFill, in: .rect(cornerRadius: 14))
-            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.white.opacity(isOffline ? 0.18 : 0.6), lineWidth: 1) }
+            .environment(\.tileIcon, Color.tone(isOffline ? .muted : .accent))
+            .foregroundStyle(Color.tone(.ink))
+            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 56)
+            .background(Color.tone(isOpen ? .side : .soft), in: .rect(cornerRadius: 16))
             .contentShape(.rect).opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
