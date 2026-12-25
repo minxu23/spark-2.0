@@ -366,6 +366,33 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
         #expect(await file.addEvidence(chosen, from: source, for: "t", relation: "supports", isTold: true) == nil)
     }
 
+    /// Due first, then by the next review. Only three projects are read.
+    @Test func theFirstPageReadsThreeProjects() async throws {
+        let (_, research, _) = try await file()
+        projects.list(["a", "b", "c", "d"])
+        let proofs = [record("evidence", "x", 7, ["material": "m"]), record("link", "l", 8, ["evidence": "x", "target": ["type": "thesis", "id": "t"], "relation": "supports"]),
+                      record("evidence", "y", 9, ["material": "m"]), record("link", "k", 10, ["evidence": "y", "target": ["type": "thesis", "id": "t"], "relation": "opposes"])]
+        projects.get { _ in answer([thesis(6, 2)] + proofs) }
+        await research.load()
+        // Before anything was read, the judgement that is due is known already, but no numbers.
+        #expect(research.lead?.isDue == true && research.lead?.statement == "判断" && research.lead?.supports == nil)
+        #expect(research.outlines.count == 3 && research.outlines.allSatisfy { $0.judgements == nil && $0.day == "2026-01-02" })
+        await research.loadFront()
+        #expect(Set(projects.asked("investment_get").compactMap { $0["id"] as? String }) == ["a", "b", "c"])
+        let lead = try #require(research.lead)
+        #expect(lead.supports == 1 && lead.opposes == 1 && lead.evidence == [true, false] && lead.fresh == 2)
+        #expect(research.outlines.allSatisfy { $0.judgements == 1 && $0.fresh == 2 } && !research.hasNoJudgement)
+    }
+
+    @Test func theThreadsStayInsideTheirPicture() {
+        for evidence in [[], [true], [false, false, false, true, true, false, false, true]] {
+            let picture = EvidenceThreads(evidence, width: 390, height: 92), all = picture.threads()
+            #expect(picture.knots.count == min(6, evidence.count) && all.count == EvidenceThreads.count)
+            #expect(all.allSatisfy { $0.allSatisfy { $0.y.isFinite && $0.y > -30 && $0.y < 122 } })
+        }
+        #expect(EvidenceThreads([true], width: 0, height: 0).threads().isEmpty)
+    }
+
     @Test func aStoredTextReadsWithoutItsSigns() {
         #expect(ResearchPassages.plain("> **一**句引用\n") == "一句引用")
         #expect(ResearchPassages.plain("```python\ndef a():\n    return 1\n```") == "def a():\n    return 1")
