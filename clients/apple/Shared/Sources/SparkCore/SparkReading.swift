@@ -160,9 +160,12 @@ public actor ReadingClient {
     private let token: String
     private let send: SparkTransport.Send
     private var preferred = 0
+    /// Answers come from the library of this phone, which says more about its rows than a service may.
+    private let isLibrary: Bool
 
-    public init(route: ServiceRoute, token: String, send: @escaping SparkTransport.Send = SparkTransport.send) {
+    public init(route: ServiceRoute, token: String, isLibrary: Bool = false, send: @escaping SparkTransport.Send = SparkTransport.send) {
         self.route = route
+        self.isLibrary = isLibrary
         self.token = token
         self.send = send
     }
@@ -307,9 +310,16 @@ public actor ReadingClient {
     }
 
     public func shelf(query: String = "", today: Int = 0, after: String = "",
-                      filter: ShelfFilter = ShelfFilter(), order: ShelfOrder = .newest) async throws -> ShelfPage {
-        let sorted = order == .newest ? [:] : ["order": order.rawValue]
-        return try await call(.shelf, filter.payload.merging(sorted) { $1 }.merging(["query": query, "today": today, "after": after]) { $1 })
+                      filter: ShelfFilter = ShelfFilter(), order: ShelfOrder = .newest, also: Set<String> = []) async throws -> ShelfPage {
+        var input = filter.payload.merging(["query": query, "today": today, "after": after]) { $1 }
+        if order != .newest { input["order"] = order.rawValue }
+        guard isLibrary else {
+            let page: ShelfPage = try await call(.shelf, input)
+            return page.fromService()
+        }
+        if filter.list == .shared { input["list"] = filter.list.rawValue }
+        if !also.isEmpty { input["also"] = Array(also) }
+        return try await call(.shelf, input)
     }
 
     public func facets() async throws -> ShelfFacets { try await call(.facets) }

@@ -141,13 +141,29 @@ public struct ShelfItem: Codable, Sendable, Equatable, Identifiable {
     public var read: Bool?
     public var starred: Bool?
     public var later: Bool?
-    public let notes: Int?
+    public var notes: Int?
     /// The number of the reader's own personal state, and 0 when there is none. Older services leave it out.
     public private(set) var personal: Int?
     // Only the library of a phone names these.
     public private(set) var author: String?
     public private(set) var published: Int?
     public private(set) var link: String?
+    /// The revision that last changed the text itself. Sharing an article moves only `rev`.
+    public private(set) var textRev: Int?
+
+    /// What the connected service has of an article that stands in the lists of a phone.
+    public enum Away: String, Codable, Sendable {
+        /// The person's own, and its text is not on this phone.
+        case own
+        /// A report, which never comes to the phone.
+        case report
+        /// Of another person.
+        case shared
+        /// The phone has this article with another text, and the one of the service is later.
+        case version
+    }
+    /// Only the library of a phone says this. Whatever a service sends here is dropped.
+    public var away: Away?
 
     public init(kind: ResourceKind, id: String, title: String, rev: Int, updated: Int, owner: String? = nil, shared: Bool? = nil,
                 category: String? = nil, source: String? = nil, summary: String? = nil, read: Bool? = nil,
@@ -167,6 +183,14 @@ public struct ShelfPage: Codable, Sendable, Equatable {
     public private(set) var hits: [ShelfHit]?
     /// There are more results than are shown.
     public private(set) var isCut: Bool?
+
+    /// As a service may say it, which knows nothing of the phone.
+    func fromService() -> ShelfPage {
+        guard items.contains(where: { $0.away != nil }) else { return self }
+        var page = ShelfPage(items: items.map { var item = $0; item.away = nil; return item }, next: next)
+        (page.hits, page.isCut) = (hits, isCut)
+        return page
+    }
 }
 
 /// Where the words of a search stand in one result.

@@ -48,6 +48,7 @@ import Testing
             case .newest: #expect(rows.map(\.updated) == rows.map(\.updated).sorted(by: >))
             case .oldest: #expect(rows.map(\.updated) == rows.map(\.updated).sorted())
             case .published: #expect(rows.compactMap(\.published) == rows.compactMap(\.published).sorted(by: >))
+            case .unread: #expect(rows.map(\.updated) == rows.map(\.updated).sorted(by: >))
             case .name: #expect(rows.prefix(3).map(\.title) == ["文章 0", "文章 1", "文章 2"] && rows.last?.title == "文章 229")
             }
         }

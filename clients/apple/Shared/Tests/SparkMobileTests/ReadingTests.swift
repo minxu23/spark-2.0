@@ -54,7 +54,7 @@ import Testing
         #expect(session.connection != nil)
     }
 
-    @Test func todayShowsAWeekFromLocalMidnightAndMovesOn() async throws {
+    @Test func todayHasNoEndAndMovesOnAfterMidnight() async throws {
         let service = FakeService()
         await service.set { $0.shelfPages["|"] = ["items": [], "next": NSNull()] }
         let list = try await connection(service).today
@@ -65,8 +65,7 @@ import Testing
         let starts = await service.calls.filter { $0.operation == "shelf" }.map {
             ((try! JSONSerialization.jsonObject(with: $0.body)) as! [String: Any])["today"] as! Int
         }
-        #expect(starts.count == 2 && starts[0] == ShelfList.midnight(now.addingTimeInterval(-6 * 86_400)))
-        #expect(starts[1] == ShelfList.midnight(now.addingTimeInterval(-5 * 86_400)) && starts[1] > starts[0])
+        #expect(starts == [0, 0] && !list.isYesterday(now.addingTimeInterval(86_400)) && list.isYesterday(now))
     }
 
     @Test(arguments: [false, true], [403, 404]) func withdrawnArticleDisappears(whilePicturesLoad: Bool, status: Int) async throws {

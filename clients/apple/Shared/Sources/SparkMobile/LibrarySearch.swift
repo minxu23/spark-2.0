@@ -124,7 +124,12 @@ struct LibrarySearch: Sendable {
     struct Candidate: Sendable {
         let entry: LocalLibrary.Entry
         let state: LocalLibrary.State
-        let folder: URL
+        /// Nil for an article that lies only on the service.
+        let folder: URL?
+        /// What the list shows instead of the entry, when that is of the service.
+        var row: ShelfItem?
+        /// The service found the words in its text.
+        var isFoundThere = false
     }
 
     struct Found: Sendable {
@@ -173,11 +178,20 @@ struct LibrarySearch: Sendable {
     }
 
     private func look(in candidate: Candidate) throws -> Found? {
+        try search(candidate) ?? (candidate.isFoundThere ? Found(candidate: candidate, hit: nil) : nil)
+    }
+
+    private func search(_ candidate: Candidate) throws -> Found? {
         let id = candidate.entry.id
         if let hit = candidate.state.written(words, in: id) { return Found(candidate: candidate, hit: hit) }
+        guard let folder = candidate.folder else {
+            // Its text is not here, only its beginning.
+            let hit = candidate.state.quote(words, in: id) ?? words.excerpt(of: candidate.entry.summary).map { ShelfHit(id: id, place: .body, excerpt: $0) }
+            return hit.map { Found(candidate: candidate, hit: $0) }
+        }
         // One text that cannot be read must not hide the others.
         let text: Data?
-        do { text = try Data(contentsOf: candidate.folder.appending(path: LocalLibrary.body(candidate.entry.rev))) }
+        do { text = try Data(contentsOf: folder.appending(path: LocalLibrary.body(candidate.entry.rev))) }
         catch CocoaError.fileReadNoSuchFile where !skipsMissing { throw Moved(id: candidate.entry.id, rev: candidate.entry.rev) }
         // The phone was locked meanwhile. 「没有找到」 would be wrong.
         catch CocoaError.fileReadNoPermission { throw LocalLibrary.Problem.closed }
@@ -187,7 +201,7 @@ struct LibrarySearch: Sendable {
             return Found(candidate: candidate, hit: excerpt.isEmpty ? nil : ShelfHit(id: id, place: .body, excerpt: excerpt))
         }
         if let hit = candidate.state.quote(words, in: id) { return Found(candidate: candidate, hit: hit) }
-        guard candidate.entry.hasWords == true, let data = try? Data(contentsOf: candidate.folder.appending(path: "words.json")),
+        guard candidate.entry.hasWords == true, let data = try? Data(contentsOf: folder.appending(path: "words.json")),
               words.mayStand(in: data, isJSON: true),
               let parts = try? JSONDecoder().decode(Transcript.self, from: data).parts else { return nil }
         return parts.enumerated().lazy.compactMap { place, part in
@@ -199,7 +213,7 @@ struct LibrarySearch: Sendable {
     func answer() async throws -> Data {
         let (found, isCut) = try await run()
         let hits = try JSONSerialization.jsonObject(with: JSONEncoder().encode(found.compactMap(\.hit)))
-        return try JSONSerialization.data(withJSONObject: ["items": found.map { LocalLibrary.row($0.candidate.entry, $0.candidate.state) }, "hits": hits, "isCut": isCut],
+        return try JSONSerialization.data(withJSONObject: ["items": found.map { LocalLibrary.row($0.candidate.entry, $0.candidate.state, as: $0.candidate.row) }, "hits": hits, "isCut": isCut],
                                           options: .withoutEscapingSlashes)
     }
 }

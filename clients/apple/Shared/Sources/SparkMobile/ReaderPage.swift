@@ -114,6 +114,7 @@ import SparkCore
             $0.places[section.rawValue] = kept
             $0.belongs(to: digest)
             ($0.section, $0.seen, $0.moved) = (section, (saved ?? document).version, Date())
+            $0.part = Double(index + 1) / Double(current.count)
             if canSync { $0.unsent = true }
         }
         reportSoon()
@@ -372,6 +373,7 @@ import SparkCore
             guard !connection.ended, round == hidings else { return }
             let first = document == nil
             defer { following = false }
+            if first { connection.joint?.wasOpened(item.key) }
             let changed = document.map { $0.rev != new.rev } ?? false
             let record = connection.store.record(item.key)
             let later = await otherDeviceMovedLater(new, digest, record, connection), follows = following || later
@@ -436,15 +438,19 @@ import SparkCore
         return Double(activity.confirmedAt) > moved.timeIntervalSince1970
     }
 
+    /// Nothing of it may stay readable.
+    func hide() {
+        reporting?.cancel()
+        hidings += 1
+        isReport = nil
+        (document, blocks, outlines, files, pictures, places) = (nil, [:], [:], [:], .none, [:])
+        (paragraphs, spots, original, facts, saved, offlineSince) = ([:], [:], nil, [], nil, nil)
+        (moved, stuck, confirming, earlier, origin, writing, known) = ([], [], [], nil, nil, [:], nil)
+    }
+
     func failed(_ error: Error, _ connection: Connection) async {
         if (error as? ReadingProblem)?.hidesContent == true {
-            reporting?.cancel()
-            hidings += 1
-            isReport = nil
-            // Nothing of it may stay readable.
-            (document, blocks, outlines, files, pictures, places) = (nil, [:], [:], [:], .none, [:])
-            (paragraphs, spots, original, facts, saved, offlineSince) = ([:], [:], nil, [], nil, nil)
-            (moved, stuck, confirming, earlier, origin, writing) = ([], [], [], nil, nil, [:])
+            hide()
             // Thirty days are over, but the access to the article is not.
             if error as? ReadingProblem != .expired, !connection.isLocal {
                 connection.store.dropQuotes(item.key)
@@ -686,9 +692,9 @@ import SparkCore
     }
 
     /// The item with the choices made on this phone.
-    public var state: ShelfItem { connection?.merged(item) ?? item }
+    public var state: ShelfItem { connection?.shown(item) ?? item }
 
-    public func set(_ flag: ReadingFlag, _ on: Bool) { store?.set(flag, on, of: item) }
+    public func set(_ flag: ReadingFlag, _ on: Bool) { connection?.set(flag, on, of: item) }
 
     /// So long in front of the person makes an article one that was read, for a report on that. After Spark 1.0 (`ReadLog.swift`).
     public nonisolated static let stay = Duration.seconds(20)

@@ -310,10 +310,8 @@ import Testing
         session.open(FakeService.link())
         session.confirmPairing(label: "合成手机", remember: true)
         #expect(await until { session.connection != nil })
-        // The person asked for the service, and both stay.
-        #expect(session.current === session.connection)
-        session.showLibrary()
-        #expect(session.current === library)
+        // What the service has stands among the articles of this phone.
+        #expect(session.current === library && library.guests != nil)
         await session.disconnect()
         #expect(session.connection == nil && session.current === library)
         #expect(library.store.record(key).highlights.first?.quote == "自己")

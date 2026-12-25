@@ -37,11 +37,14 @@ public actor LocalLibrary {
         /// The accounts that some of the notes came from.
         var accounts = Set<String>()
         var tags = [String]()
+        /// Notes that only the service has.
+        var more = 0
 
-        var notes: Int { marks.count + (reflection.isEmpty ? 0 : 1) }
+        var notes: Int { marks.count + (reflection.isEmpty ? 0 : 1) + more }
     }
 
     public typealias States = @MainActor @Sendable () -> [String: State]
+    typealias There = @MainActor @Sendable () -> Guests.Snapshot?
 
     struct Entry: Codable, Sendable, Equatable {
         struct File: Codable, Sendable, Equatable {
@@ -106,7 +109,7 @@ public actor LocalLibrary {
     /// The PDF whose words are still to be read stands where another article has the address of its page.
     static func file(in address: String) -> String? { address.hasPrefix("file:") ? String(address.dropFirst(5)) : nil }
     private static func gap(in body: String) -> Range<String.Index>? { body.range(of: placeholder, options: .backwards) ?? body.range(of: unread, options: .backwards) }
-    private static let categories = ["播客", "会议", "信息", "论文", "剪藏", "简报", "随手记", "报告"]
+    static let categories = ["播客", "会议", "信息", "论文", "剪藏", "简报", "随手记", "报告"]
 
     /// No address on any network. Requests to it never leave the app.
     static let route = try! ServiceRoute(addresses: [URL(string: "https://library.invalid")!])
@@ -117,9 +120,12 @@ public actor LocalLibrary {
 
     public nonisolated let root: URL
     private nonisolated var documents: URL { root.appending(path: "Documents") }
-    private var entries = [String: Entry]() { didSet { ordered = [:] } }
-    /// What is not in the trash, by the way it was asked for. Every page of a list needs all of it.
-    private var ordered = [ShelfOrder: [Entry]]()
+    var entries = [String: Entry]() { didSet { (own, joined) = (nil, nil) } }
+    /// What the lists show, without and with the rows of a service. Every page of a list needs all of it.
+    var own: Joined?
+    var joined: Joined?
+    /// Finding out which page an address names takes a while, and the same ones are asked for again and again.
+    var identities = [String: String]()
     private var loaded = false
     /// Told after every change of an article.
     private var changed: (@Sendable () -> Void)?
@@ -169,7 +175,7 @@ public actor LocalLibrary {
     func folder(_ id: String) -> URL { documents.appending(path: id) }
     static func body(_ rev: Int) -> String { "body-\(rev).md" }
 
-    private func load() throws {
+    func load() throws {
         guard !loaded else { return }
         let folders: [URL]
         do { folders = try FileManager.default.contentsOfDirectory(at: documents, includingPropertiesForKeys: nil) } catch CocoaError.fileReadNoSuchFile {
@@ -836,15 +842,16 @@ public actor LocalLibrary {
 
     // MARK: Answering like a service
 
-    nonisolated func send(_ states: @escaping States) -> SparkTransport.Send {
+    /// `there` is what a connected service adds to the lists. Nothing of it is written anywhere.
+    nonisolated func send(there: @escaping There = { nil }, _ states: @escaping States) -> SparkTransport.Send {
         { request, _, _ in
-            let now = await states()
-            if var search = try await self.search(request, now) {
+            let (now, there) = await MainActor.run { (states(), there()) }
+            if var search = try await self.search(request, now, there) {
                 // Outside, because it may read every text. An article opens meanwhile.
                 for _ in 0..<3 {
                     do { return (try await search.answer(), Self.reply(to: request, 200)) }
                     catch let old as LibrarySearch.Moved {
-                        search = try await self.search(request, now) ?? search
+                        search = try await self.search(request, now, there) ?? search
                         // It did not move. Its text is lost, and must not hide the others.
                         if search.candidates.contains(where: { $0.entry.id == old.id && $0.entry.rev == old.rev }) { search.skipsMissing = true }
                     }
@@ -852,7 +859,7 @@ public actor LocalLibrary {
                 search.skipsMissing = true
                 return (try await search.answer(), Self.reply(to: request, 200))
             }
-            return try await self.answer(request, now)
+            return try await self.answer(request, now, there)
         }
     }
 
@@ -865,7 +872,7 @@ public actor LocalLibrary {
     }
 
     /// Nil for everything but a list with words to look for.
-    private func search(_ request: URLRequest, _ states: [String: State]) throws -> LibrarySearch? {
+    private func search(_ request: URLRequest, _ own: [String: State], _ there: Guests.Snapshot?) throws -> LibrarySearch? {
         guard request.url?.lastPathComponent == "shelf" else { return nil }
         var input = Self.input(request)
         let words = SearchWords(input["query"] as? String ?? "")
@@ -873,7 +880,12 @@ public actor LocalLibrary {
         // The best results come first, whatever the list was sorted by. Otherwise the newest could be cut off.
         input["order"] = nil
         try load()
-        return LibrarySearch(words: words, candidates: chosen(input, states).map { .init(entry: $0, state: states[$0.id] ?? State(), folder: folder($0.id)) })
+        let (lists, states) = lists(own, there)
+        // The service looked through its own texts.
+        let also = Set((input["also"] as? [String] ?? []).compactMap { lists.names[$0] })
+        return LibrarySearch(words: words, candidates: chosen(input, lists, states).map {
+            .init(entry: $0, state: states[$0.id] ?? State(), folder: lists.isAway($0.id) ? nil : folder($0.id), row: lists.rows[$0.id], isFoundThere: also.contains($0.id))
+        })
     }
 
     private struct Refused: Error {
@@ -881,23 +893,27 @@ public actor LocalLibrary {
         let reason: String
     }
 
-    private func answer(_ request: URLRequest, _ states: [String: State]) throws -> (Data, HTTPURLResponse) {
+    private func answer(_ request: URLRequest, _ states: [String: State], _ there: Guests.Snapshot?) throws -> (Data, HTTPURLResponse) {
         try load()
         let input = Self.input(request)
         func reply(_ status: Int, _ value: Any) throws -> (Data, HTTPURLResponse) {
             (try JSONSerialization.data(withJSONObject: value, options: .withoutEscapingSlashes), Self.reply(to: request, status))
         }
         do {
-            return try reply(200, value(request.url?.lastPathComponent ?? "", input, states))
+            return try reply(200, value(request.url?.lastPathComponent ?? "", input, states, there))
         } catch let refused as Refused {
             return try reply(refused.status, ["error": refused.reason])
         }
     }
 
-    private func value(_ operation: String, _ input: [String: Any], _ states: [String: State]) throws -> Any {
+    private func value(_ operation: String, _ input: [String: Any], _ states: [String: State], _ there: Guests.Snapshot?) throws -> Any {
         switch operation {
-        case "shelf": return shelf(input, states)
-        case "shelf_facets": return facets(states)
+        case "shelf":
+            let (lists, states) = lists(states, there)
+            return shelf(input, lists, states)
+        case "shelf_facets":
+            let (lists, states) = lists(states, there)
+            return facets(lists, states)
         case "brief": return brief(input["today"] as? Int ?? 0, states)
         case "reader":
             let entry = try named(input["id"], present: true)
@@ -969,8 +985,16 @@ public actor LocalLibrary {
 
     // MARK: Lists
 
-    static func row(_ entry: Entry, _ state: State?) -> [String: Any] {
+    /// `there` is the row of the service, when that is the one to open.
+    static func row(_ entry: Entry, _ state: State?, as there: ShelfItem? = nil) -> [String: Any] {
         let state = state ?? State()
+        let choices: [String: Any] = ["read": state.read, "starred": state.starred, "later": state.later, "notes": state.notes]
+        if let there {
+            let facts: [String: Any?] = ["owner": there.owner, "shared": there.shared, "category": there.category, "source": there.source, "summary": there.summary,
+                                         "author": there.author, "published": there.published, "link": there.link, "away": there.away?.rawValue]
+            return ["kind": there.kind.rawValue, "id": there.id, "title": there.title, "rev": there.rev, "updated": there.updated]
+                .merging(facts.compactMapValues { $0 }) { $1 }.merging(choices) { $1 }
+        }
         // Seen in the list, or an empty article would only be found days later.
         let summary = switch entry.page {
         case .failed(_, let reason): "没有取到正文：" + reason
@@ -979,30 +1003,23 @@ public actor LocalLibrary {
         }
         let facts: [String: Any?] = ["author": entry.author, "published": entry.published, "link": entry.link]
         return ["kind": "doc", "id": entry.id, "title": entry.title, "rev": entry.rev, "updated": entry.updated, "owner": member, "shared": false,
-                "category": entry.category, "source": entry.source, "summary": summary, "read": state.read, "starred": state.starred,
-                "later": state.later, "notes": state.notes].merging(facts.compactMapValues { $0 }) { $1 }
+                "category": entry.category, "source": entry.source, "summary": summary].merging(choices) { $1 }.merging(facts.compactMapValues { $0 }) { $1 }
     }
 
-    private var present: [Entry] { present(by: .newest) }
-
-    private func present(by order: ShelfOrder) -> [Entry] {
-        if let known = ordered[order] { return known }
-        let all = entries.values.filter { !$0.archived }.map { (rank: Rank($0, by: order), entry: $0) }
-        let sorted = all.sorted { $0.rank.goesBefore($1.rank, by: order) }.map(\.entry)
-        ordered[order] = sorted
-        return sorted
-    }
+    var present: [Entry] { alone.present(by: .newest) }
 
     /// What decides the place of an article in a list. It also names the last row of a page, which may be gone when the next one is asked for.
-    private struct Rank {
+    struct Rank {
         let id: String
         var moment = 0
         var name = ""
+        /// Counts only where the unread ones come first.
+        var isRead = false
 
         init(_ entry: Entry, by order: ShelfOrder) {
             id = entry.id
             switch order {
-            case .newest, .oldest: moment = entry.updated
+            case .newest, .oldest, .unread: moment = entry.updated
             case .published: moment = entry.published ?? entry.updated
             case .name: name = entry.title
             }
@@ -1015,16 +1032,17 @@ public actor LocalLibrary {
             let value = String(cursor[..<space])
             if order == .name { name = value } else {
                 guard let number = Int(value) else { return nil }
-                moment = number
+                (moment, isRead) = (abs(number), order == .unread && value.hasPrefix("-"))
             }
         }
 
-        func cursor(by order: ShelfOrder) -> String { (order == .name ? name : String(moment)) + " " + id }
+        func cursor(by order: ShelfOrder) -> String { (order == .name ? name : (isRead ? "-" : "") + String(moment)) + " " + id }
 
         func goesBefore(_ other: Rank, by order: ShelfOrder) -> Bool {
+            if order == .unread, isRead != other.isRead { return !isRead }
             switch order {
             case .oldest: return moment != other.moment ? moment < other.moment : id < other.id
-            case .newest, .published: return moment != other.moment ? moment > other.moment : id < other.id
+            case .newest, .published, .unread: return moment != other.moment ? moment > other.moment : id < other.id
             case .name:
                 // By the sounds of the characters, as in Spark 1.0.
                 let result = name.compare(other.name, options: [.caseInsensitive, .numeric], locale: Self.chinese)
@@ -1036,11 +1054,11 @@ public actor LocalLibrary {
     }
 
     /// What the filters leave, in the order that was asked for.
-    private func chosen(_ input: [String: Any], _ states: [String: State]) -> [Entry] {
+    private func chosen(_ input: [String: Any], _ lists: Joined, _ states: [String: State]) -> [Entry] {
         let today = input["today"] as? Int ?? 0, order = ShelfOrder(rawValue: input["order"] as? String ?? "") ?? .newest
         let category = input["category"] as? String ?? "", source = input["source"] as? String ?? "", list = input["list"] as? String ?? ""
         guard input["owned"] as? String != "others" else { return [] }
-        return present(by: order).filter { entry in
+        let rows = lists.present(by: order).filter { entry in
             guard entry.updated >= today, category.isEmpty || entry.category == (category == ShelfFilter.uncategorized ? "" : category),
                   source.isEmpty || entry.source == source else { return false }
             let state = states[entry.id] ?? State()
@@ -1049,26 +1067,36 @@ public actor LocalLibrary {
             case "later": state.later
             case "unread": !state.read
             case "notes": state.notes > 0
+            case "shared": lists.shared.contains(entry.id)
             default: true
             }
         }
+        return order == .unread ? rows.filter { states[$0.id]?.read != true } + rows.filter { states[$0.id]?.read == true } : rows
     }
 
-    private func shelf(_ input: [String: Any], _ states: [String: State]) -> [String: Any] {
+    private func shelf(_ input: [String: Any], _ lists: Joined, _ states: [String: State]) -> [String: Any] {
         let order = ShelfOrder(rawValue: input["order"] as? String ?? "") ?? .newest
-        var rows = chosen(input, states)[...]
-        if let last = (input["after"] as? String).flatMap({ Rank(cursor: $0, by: order) }) {
-            rows = rows.drop { !last.goesBefore(Rank($0, by: order), by: order) }
+        func rank(_ entry: Entry) -> Rank {
+            var rank = Rank(entry, by: order)
+            rank.isRead = order == .unread && states[entry.id]?.read == true
+            return rank
         }
-        var page: [String: Any] = ["items": rows.prefix(100).map { Self.row($0, states[$0.id]) }]
-        if rows.count > 100 { page["next"] = Rank(rows[rows.startIndex + 99], by: order).cursor(by: order) }
+        var rows = chosen(input, lists, states)[...]
+        if let last = (input["after"] as? String).flatMap({ Rank(cursor: $0, by: order) }) {
+            func isPast(_ entry: Entry) -> Bool { last.goesBefore(rank(entry), by: order) }
+            // A row may have been read since the page before, and then it stands in the other part.
+            rows = order == .unread ? rows.filter(isPast)[...] : rows.drop { !isPast($0) }
+        }
+        var page: [String: Any] = ["items": rows.prefix(100).map { lists.row($0, states[$0.id]) }]
+        if rows.count > 100 { page["next"] = rank(rows[rows.startIndex + 99]).cursor(by: order) }
         return page
     }
 
     /// How much there is from every source, by its name.
-    func tallies(_ states: [String: State]) throws -> [String: Tally] {
+    func tallies(_ own: [String: State], there: Guests.Snapshot? = nil) throws -> [String: Tally] {
         try load()
-        return present.reduce(into: [:]) { result, entry in
+        let (lists, states) = lists(own, there)
+        return lists.present(by: .newest).reduce(into: [:]) { result, entry in
             var tally = result[entry.source] ?? Tally(latest: entry.updated)
             tally.count += 1
             if states[entry.id]?.read != true { tally.unread += 1 }
@@ -1088,15 +1116,22 @@ public actor LocalLibrary {
         return present.filter { sources.contains($0.source) && states[$0.id]?.read != true }.map(\.id)
     }
 
-    private func facets(_ states: [String: State]) -> [String: Any] {
-        let all = present
-        func counts(_ names: [String]) -> [String: Int] { names.reduce(into: [:]) { $0[$1, default: 0] += 1 } }
-        let categories = counts(all.map(\.category)), sources = counts(all.map(\.source).filter { !$0.isEmpty })
-        func count(_ matches: (State) -> Bool) -> Int { all.filter { matches(states[$0.id] ?? State()) }.count }
+    private func facets(_ lists: Joined, _ states: [String: State]) -> [String: Any] {
+        let all = lists.present(by: .newest)
+        func counts(_ name: (Entry) -> String) -> [String: (all: Int, unread: Int)] {
+            all.reduce(into: [:]) { result, entry in
+                let old = result[name(entry)] ?? (0, 0)
+                result[name(entry)] = (old.all + 1, old.unread + (states[entry.id]?.read == true ? 0 : 1))
+            }
+        }
+        func row(_ name: String, _ count: (all: Int, unread: Int)) -> [String: Any] { ["name": name, "count": count.all, "unread": count.unread] }
+        let categories = counts(\.category), sources = counts(\.source).filter { !$0.key.isEmpty }
+        func count(_ matches: (State) -> Bool) -> Int { all.count { matches(states[$0.id] ?? State()) } }
         return ["total": all.count, "mine": all.count,
-                "categories": (Self.categories + [""]).compactMap { name in categories[name].map { ["name": name, "count": $0] as [String: Any] } },
-                "sources": sources.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.prefix(200).map { ["name": $0.key, "count": $0.value] as [String: Any] },
-                "lists": ["starred": count(\.starred), "later": count(\.later), "unread": count { !$0.read }, "notes": count { $0.notes > 0 }]]
+                // Services know fewer categories than others may have used.
+                "categories": (Self.categories + categories.keys.filter { !Self.categories.contains($0) && !$0.isEmpty }.sorted() + [""]).compactMap { name in categories[name].map { row(name, $0) } },
+                "sources": sources.sorted { ($1.value.all, $0.key) < ($0.value.all, $1.key) }.prefix(200).map { row($0.key, $0.value) },
+                "lists": ["starred": count(\.starred), "later": count(\.later), "unread": count { !$0.read }, "notes": count { $0.notes > 0 }, "shared": lists.shared.count]]
     }
 
     /// Three that were not read yet. The sources take turns, as on the service.

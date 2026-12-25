@@ -5,7 +5,15 @@ import SparkCore
 /// What can be done with the rows of a list, one or many at a time.
 extension Connection {
     /// Whether the person may put this one into the trash.
-    public func canArchive(_ item: ShelfItem) -> Bool { canWrite && item.kind == .doc && item.owner == info.member }
+    public func canArchive(_ item: ShelfItem) -> Bool {
+        switch item.away {
+        case nil: canWrite && item.kind == .doc && item.owner == info.member
+        // The one of this phone goes too.
+        case .version: canWrite
+        case .own, .report: guests?.service.canArchive(item.there) == true
+        case .shared: false
+        }
+    }
 
     /// Moves several articles into the trash and then reads the lists once. Returns what stayed and why.
     public func archive(_ items: [ShelfItem]) async -> String? {
@@ -13,8 +21,7 @@ extension Connection {
         for item in items {
             // After three in a row the service is hardly there, and every other one would wait for it as long.
             guard !ended, row < 3 else { left += 1; continue }
-            // It may have been changed since the row was drawn.
-            if let problem = await move(true, id: item.id, rev: listed(item).rev) { (left, row, reason) = (left + 1, row + 1, reason ?? problem) } else { row = 0 }
+            if let problem = await moveAll(item) { (left, row, reason) = (left + 1, row + 1, reason ?? problem) } else { row = 0 }
         }
         await refreshLists()
         guard left > 0 else { return nil }
@@ -22,8 +29,21 @@ extension Connection {
         return items.count == 1 ? why : "有 \(left) 篇没有移动。" + why
     }
 
+    /// The article of this phone, and the one of the service where the row shows that.
+    private func moveAll(_ item: ShelfItem) async -> String? {
+        if item.away == nil { return await move(true, id: item.id, rev: listed(item).rev) }
+        let id = localID(of: item)
+        if let id {
+            // It may have been changed since the row was drawn.
+            guard let rev = try? await session?.library?.entry(id)?.rev else { return "本机资料库暂时读不出来。解锁后再试。" }
+            if let problem = await move(true, id: id, rev: rev) { return problem }
+        }
+        guard let service = guests?.service, service.canArchive(item.there) else { return id == nil ? "连接已经断开。" : nil }
+        return await service.move(true, id: item.id, rev: service.listed(item.there).rev)
+    }
+
     /// Whether it left the lists of this phone.
-    public func isGone(_ item: ShelfItem) -> Bool { !knows(item.key) }
+    public func isGone(_ item: ShelfItem) -> Bool { item.away == nil ? !knows(item.key) : guests?.row(item.key) == nil }
 
     public enum Shared: Sendable, Equatable {
         case page(URL)
@@ -33,6 +53,7 @@ extension Connection {
 
     /// What another app gets. The page of the article where there is one, as in Spark 1.0. Without one only the person's own text goes out.
     public func share(_ item: ShelfItem) async -> Shared {
+        if item.away != nil { return await guests?.service.share(item.there) ?? .problem("连接已经断开。") }
         if let url = item.link.flatMap(ArticleBlock.webAddress) { return .page(url) }
         do {
             let document = try await client.reader(kind: item.kind, id: item.id)
