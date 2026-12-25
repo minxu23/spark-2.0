@@ -535,11 +535,12 @@ globalThis.createShelf = host => {
   }
 
   function relatedList(reader) {
-    const items = (reader.related?.items ?? []).filter(host.readable);
+    const items = (reader.related?.items ?? []).filter(host.readable).slice(0, 3);
     if (!items.length) return "";
-    return `<h2>相关阅读</h2><ul>${items.map(item => `<li>${badge(item)}<div>
+    return `<h2>相关推荐</h2><ul>${items.map(item => `<li><div>
       <button type="button" class="open" data-action="reader-related" data-value="${esc(JSON.stringify([item.kind, item.id]))}">${esc(item.title || "未命名")}</button>
-      <small class="muted">${[item.source, Array.isArray(item.words) && item.words.length ? `都提到${item.words.map(word => `「${word}」`).join("")}` : ""].filter(Boolean).map(esc).join(" · ")}</small></div></li>`).join("")}</ul>`;
+      ${item.summary ? `<p class="excerpt">${esc(item.summary)}</p>` : ""}
+      <small class="muted">${[item.category, item.source, Array.isArray(item.words) && item.words.length ? `都提到${item.words.map(word => `「${word}」`).join("")}` : ""].filter(Boolean).map(esc).join(" · ")}</small></div></li>`).join("")}</ul>`;
   }
 
   // A reader that saved the marks of a material tells the lists about it.
