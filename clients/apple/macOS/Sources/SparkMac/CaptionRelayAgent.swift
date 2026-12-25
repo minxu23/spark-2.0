@@ -41,7 +41,7 @@ import Foundation
     }
 
     static func enable(_ link: ServiceLink, label: String, store: CaptionRelayStore = .own,
-                       register: () async throws -> Void = { try await CaptionRelayAgent.job.register() }) async throws {
+                       register: @MainActor () async throws -> Void = { try await CaptionRelayAgent.job.register() }) async throws {
         guard store.settings == nil else { return }
         let added: Added = try await link.api.call("relay_add", ["label": label])
         do {
@@ -57,7 +57,7 @@ import Foundation
 
     /// Return whether the key was withdrawn. The work on this Mac ends in any case.
     static func disable(_ link: ServiceLink?, store: CaptionRelayStore = .own,
-                        unregister: () async throws -> Void = { try await CaptionRelayAgent.job.unregister() }) async throws -> Bool {
+                        unregister: @MainActor () async throws -> Void = { try await CaptionRelayAgent.job.unregister() }) async throws -> Bool {
         guard let settings = store.settings else { return true }
         try await unregister()
         try store.clear()

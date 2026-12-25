@@ -12,7 +12,7 @@ struct BackgroundJob {
     private let schedule: [String: Any]
 
     /// Each copy of the app has a job of its own.
-    init(name: String, argument: String, schedule: [String: Any], bundle: String = Bundle.main.bundleIdentifier ?? "local.spark2") {
+    init(name: String, argument: String, schedule: [String: Any], bundle: String = Bundle.main.bundleIdentifier ?? "local.spark2.unpackaged") {
         self.argument = argument
         self.schedule = schedule
         launch = LaunchJob(label: bundle + "." + name)
