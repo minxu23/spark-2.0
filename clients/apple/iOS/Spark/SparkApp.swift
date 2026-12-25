@@ -127,7 +127,7 @@ private struct SceneView: View {
     /// Whether the article, or the article and its notes, leave no room for the list on this tab.
     func leavesList(on tab: Tab) -> Bool { notesOwners[tab] != nil && !wide || narrow && reads(on: tab) }
 
-    /// An article that was opened from the list of tasks.
+    /// An article lies over 「我的」.
     var readsTask = false
     /// Several rows are being chosen, and their bar takes the place of the tabs.
     var isPicking = false
@@ -154,6 +154,7 @@ private struct SceneView: View {
     func reset() {
         (tab, today, shelf, search, searching) = (.today, nil, nil, "", false)
         (base, review) = (nil, nil)
+        (readsTask, isPicking) = (false, false)
     }
 
     /// Leaves an article that is gone. False when the open tab shows it on top of something else.

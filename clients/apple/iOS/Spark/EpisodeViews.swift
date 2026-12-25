@@ -234,7 +234,7 @@ struct JobsView: View {
             }
         }
         .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
-        .navigationDestination(item: $opened) { ReaderView(page: $0) }
+        .navigationDestination(item: $opened) { ReaderView(page: $0).withoutTabs() }
         .navigationTitle("整理任务").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if episodes.jobs.contains(where: { !$0.isOpen }) { ToolbarItem(placement: .topBarTrailing) { Button("清除已结束的", action: episodes.clearDone) } }

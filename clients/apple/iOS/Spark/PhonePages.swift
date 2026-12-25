@@ -136,6 +136,9 @@ extension View {
     /// Room for the bar that floats over the end of the page.
     func aboveTabs() -> some View { modifier(AboveTabs()) }
 
+    /// For an article under 「我的」, whose place no selection tells.
+    func withoutTabs() -> some View { modifier(WithoutTabs()) }
+
     /// The bar of a page that is reached from another one. Nothing shines through it.
     func solidTop() -> some View { modifier(SolidTop()) }
 
@@ -149,6 +152,12 @@ private struct AboveTabs: ViewModifier {
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: isPhone && !place.isPicking ? TabStrip.room : 0).allowsHitTesting(false).accessibilityHidden(true) }
     }
+}
+
+private struct WithoutTabs: ViewModifier {
+    @Environment(Place.self) private var place
+
+    func body(content: Content) -> some View { content.onAppear { place.readsTask = true }.onDisappear { place.readsTask = false } }
 }
 
 private struct SolidTop: ViewModifier {
