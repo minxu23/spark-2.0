@@ -31,6 +31,8 @@ struct ShelfView: View {
             Group {
                 if base.list == .recent {
                     OpenedListing(connection: connection, marks: width != .compact, selection: $place.shelf)
+                } else if base.list == .cloud, place.search.isEmpty, !place.searching {
+                    CloudListing(connection: connection, marks: width != .compact, selection: $place.shelf)
                 } else {
                     ShelfListing(connection: connection, list: list, title: base.title, marks: width != .compact,
                                  selection: $place.shelf)
@@ -193,6 +195,7 @@ extension ShelfFilter {
         case .unread: "未读"
         case .recent: "最近打开"
         case .shared: "与我共享"
+        case .cloud: "云端"
         case .all: !source.isEmpty ? source : category.isEmpty ? "全部资料" : category == Self.uncategorized ? "未分类" : category
         }
     }
@@ -344,7 +347,7 @@ extension Connection {
 
     /// The parts of the shelf that stand beside this one. Nil when it stands alone.
     func siblings(of filter: ShelfFilter) -> [ShelfFilter]? {
-        let lists = [ShelfFilter.Collected.starred, .later] + (facets.value?.lists?.shared ?? 0 > 0 || filter.list == .shared ? [.shared] : [])
+        let lists = [ShelfFilter.Collected.starred, .later] + (cloudWords == nil ? [] : [.cloud]) + (facets.value?.lists?.shared ?? 0 > 0 || filter.list == .shared ? [.shared] : [])
         let all = lists.contains(filter.list) ? lists.map { ShelfFilter(list: $0) } : shelves
         return all.count > 1 && all.contains(filter) ? all : nil
     }

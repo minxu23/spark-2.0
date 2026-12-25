@@ -195,10 +195,12 @@ struct GatheredSteps: Equatable {
 }
 
 extension Place {
-    fileprivate func open(_ talk: Talk, at level: GatheredSteps.Level, of connection: Connection, beside selection: Binding<ShelfItem.Key?>?) {
+    fileprivate func open(_ talk: Talk, at level: GatheredSteps.Level, of connection: Connection, beside selection: Binding<ShelfItem.Key?>?) { open(talk.item, at: level, of: connection, beside: selection) }
+
+    func open(_ item: ShelfItem, at level: GatheredSteps.Level, of connection: Connection, beside selection: Binding<ShelfItem.Key?>?) {
         // No list of articles may have come to it, so its page is made here.
-        _ = connection.page(connection.merged(talk.item))
-        if let selection { selection.wrappedValue = talk.id } else { (steps.from, steps.article) = (level, talk.id) }
+        _ = connection.page(connection.merged(item))
+        if let selection { selection.wrappedValue = item.key } else { (steps.from, steps.article) = (level, item.key) }
     }
 }
 
@@ -237,7 +239,7 @@ private struct Gathers: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func gathers(_ model: GatheredModel, _ category: String, of connection: Connection, rows: Int) -> some View {
         modifier(Gathers(model: model, category: category, connection: connection, rows: rows))
     }
@@ -246,13 +248,13 @@ private extension View {
         modifier(OpensTalks(level: level, connection: connection, model: model))
     }
 
-    func cardRow() -> some View {
+    fileprivate func cardRow() -> some View {
         selectionDisabled().listRowBackground(Color.tone(.paper)).listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 6, leading: 21, bottom: 4, trailing: 21))
     }
 
     /// A page behind one of the two, which names itself on its card.
-    func gatheredPage(_ title: String) -> some View {
+    fileprivate func gatheredPage(_ title: String) -> some View {
         navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) } }
             .subPage()
@@ -295,13 +297,16 @@ private struct TalkRow: View {
     var extra = [String]()
     var isLast = false
     var chosen = false
+    /// Set while the person chooses what to download.
+    var choice: DownloadChoice?
     let open: () -> Void
 
     var body: some View {
-        let item = connection.merged(talk.item), isRead = item.read == true
-        let facts = (extra + [Gatherings.length(talk.seconds)]).filter { !$0.isEmpty }.joined(separator: "，")
-        Button(action: open) {
+        let item = connection.merged(talk.item), isRead = item.read == true, picks = choice?.picked != nil, isHere = !LibrarySync.canTake(talk.item)
+        let facts = (extra + [Gatherings.length(talk.seconds), picks && isHere ? "已下载" : ""]).filter { !$0.isEmpty }.joined(separator: "，")
+        Button { if picks { choice?.toggle([talk.item]) } else { open() } } label: {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
+                if picks { PickMark(isOn: choice?.has([talk.item]) == true) }
                 if let number { Text("\(number)").font(.subheadline).monospacedDigit().foregroundStyle(Color.tone(.muted)).frame(minWidth: 22, alignment: .leading) }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(simplified: talk.title).lettered(isRead ? .readTitle : .title).fontWeight(chosen ? .bold : nil)
@@ -313,8 +318,8 @@ private struct TalkRow: View {
             }
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .accessibilityValue(isRead ? "已读" : "未读")
+        .buttonStyle(.plain).disabled(picks && isHere).opacity(picks && isHere ? 0.55 : 1)
+        .accessibilityValue(isRead ? "已读" : "未读").accessibilityAddTraits(picks && choice?.has([talk.item]) == true ? .isSelected : [])
         .modifier(ItemActions(connection: connection, item: item, work: work, choosesMany: false))
         .selectionDisabled().listRowBackground(RowBackground(selected: chosen, isLast: isLast)).listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 13, leading: 21, bottom: 14, trailing: 21))
@@ -333,7 +338,7 @@ private struct MoreRow: View {
 
 // MARK: One meeting
 
-private struct MeetingPage: View {
+struct MeetingPage: View {
     let connection: Connection
     let model: GatheredModel
     let name: String
@@ -345,6 +350,8 @@ private struct MeetingPage: View {
     @State private var byDate = false
     @State private var isOpen = false
     @State private var shown = Gathered.page
+    @State private var choice = DownloadChoice()
+    @Environment(MobileSession.self) private var session
 
     private func open(_ talk: Talk) { place.open(talk, at: .page, of: connection, beside: marks ? $selection : nil) }
 
@@ -364,6 +371,7 @@ private struct MeetingPage: View {
         .scrollDismissesKeyboard(.immediately)
         .navigationDestination(item: Bindable(place).steps.track) { TrackPage(connection: connection, model: model, meeting: name, track: $0, marks: marks, selection: $selection) }
         .modifier(RowQuestions(connection: connection, work: work, items: []))
+        .modifier(Downloading(connection: connection, choice: choice, items: model.group(name)?.talks.map(\.item) ?? [], hint: model.group(name)?.tracks.isEmpty == false ? "可以选一个或几个分会" : "可以选一个或几个议题"))
         .opensTalks(at: .page, connection: connection, model: model)
         .gatheredPage(model.group(name)?.title ?? "会议")
     }
@@ -421,23 +429,16 @@ private struct MeetingPage: View {
     @ViewBuilder private func talks(_ group: Gathering) -> some View {
         let tracks = group.tracks
         if tracks.isEmpty {
+            choosing(group)
             numbered(group.talks)
         } else {
-            Picker("查看方式", selection: $byDate) { Text("分会").tag(false); Text("按日期").tag(true) }
-                .pickerStyle(.segmented).plainRow().listRowInsets(EdgeInsets(top: 14, leading: 21, bottom: 6, trailing: 21))
+            if choice.picked == nil {
+                Picker("查看方式", selection: $byDate) { Text("分会").tag(false); Text("按日期").tag(true) }
+                    .pickerStyle(.segmented).plainRow().listRowInsets(EdgeInsets(top: 14, leading: 21, bottom: 6, trailing: 21))
+            }
             if byDate { days(group) } else {
-                ForEach(tracks, id: \.name) { one in
-                    Button { place.steps.track = one.name } label: {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(simplified: one.name).lettered(.title).foregroundStyle(Color.tone(.ink))
-                            Spacer(minLength: 8)
-                            Text("\(one.talks.count)").lettered(.meta).monospacedDigit().foregroundStyle(Color.tone(.muted))
-                            Chevron()
-                        }
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain).linedRow(isLast: one.name == tracks.last?.name)
-                }
+                choosing(group)
+                ForEach(tracks, id: \.name) { one in trackRow(one.name, one.talks.map(\.item), isLast: one.name == tracks.last?.name) }
                 // Talks of no track still stand somewhere.
                 let others = group.talks.filter { $0.track == nil }
                 if !others.isEmpty { Gathered.heading("未分会"); numbered(others) }
@@ -445,10 +446,43 @@ private struct MeetingPage: View {
         }
     }
 
+    /// The line above the tracks, which leads to choosing some of them.
+    @ViewBuilder private func choosing(_ group: Gathering) -> some View {
+        let items = group.talks.map(\.item), tracks = group.tracks
+        if choice.picked != nil {
+            let count = tracks.count { choice.has($0.talks.map(\.item)) } + group.talks.count { $0.track == nil && choice.has([$0.item]) }
+            ChoiceHead(choice: choice, count: count, items: items).plainRow().listRowInsets(EdgeInsets(top: 10, leading: 21, bottom: 0, trailing: 21))
+        } else if session.librarySync?.isPossible == true, items.contains(where: LibrarySync.canTake) {
+            HStack {
+                Text(tracks.isEmpty ? "\(items.count) 个议题" : "\(tracks.count) 个分会")
+                Spacer(minLength: 0)
+                Button("选择") { choice.picked = [] }.buttonStyle(RoomyButton()).fontWeight(.semibold)
+            }
+            .lettered(.status).foregroundStyle(Color.tone(.muted)).plainRow().listRowInsets(EdgeInsets(top: 10, leading: 21, bottom: 0, trailing: 21))
+        }
+    }
+
+    private func trackRow(_ name: String, _ items: [ShelfItem], isLast: Bool) -> some View {
+        let picks = choice.picked != nil, isHere = !items.contains(where: LibrarySync.canTake), moving = session.librarySync?.progress(of: items)
+        return Button { if picks { choice.toggle(items) } else { place.steps.track = name } } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                if picks { PickMark(isOn: choice.has(items)) }
+                Text(simplified: name).lettered(.title).foregroundStyle(Color.tone(.ink)).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Text(moving.map { "正在下载 \($0.done) / \($0.all)" } ?? (picks && isHere ? "已下载" : "\(items.count)")).lettered(.meta).monospacedDigit().foregroundStyle(Color.tone(.muted))
+                if !picks { Chevron() }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain).disabled(picks && isHere).opacity(picks && isHere ? 0.55 : 1)
+        .accessibilityAddTraits(picks && choice.has(items) ? .isSelected : [])
+        .linedRow(isLast: isLast)
+    }
+
     /// In the order of the list of the meeting.
     @ViewBuilder private func numbered(_ talks: [Talk]) -> some View {
         ForEach(Array(talks.prefix(shown).enumerated()), id: \.element.id) { place, talk in
-            TalkRow(connection: connection, talk: talk, work: work, number: place + 1, isLast: talk.id == talks.last?.id, chosen: marks && selection == talk.id) { open(talk) }
+            TalkRow(connection: connection, talk: talk, work: work, number: place + 1, isLast: talk.id == talks.last?.id, chosen: marks && selection == talk.id, choice: choice) { open(talk) }
         }
         if talks.count > shown { MoreRow(left: talks.count - shown, unit: "个") { shown += Gathered.page } }
     }
@@ -501,7 +535,7 @@ private struct TrackPage: View {
 
 // MARK: One programme
 
-private struct ShowPage: View {
+struct ShowPage: View {
     let connection: Connection
     let model: GatheredModel
     let name: String
