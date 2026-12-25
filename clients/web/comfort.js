@@ -23,8 +23,11 @@ globalThis.createComfort = host => {
     <h3 id="profile-comfort">外观与键盘</h3>
     <div class="actions"><label>外观 <select id="look">${Object.entries(looks).map(([value, name]) =>
       option(value, name).replace("<option", value === look ? "<option selected" : "<option")).join("")}</select></label>
-      ${button("键盘快捷键", "keys-help")}</div>
+      ${colours()}${button("键盘快捷键", "keys-help")}</div>
     <p class="muted">只保存在这个浏览器。</p></section>`;
+  // The choice of colours stands beside the title until somebody is connected.
+  const colours = () => `<label>配色 <select id="colours">${[...$("theme").options].map(entry =>
+    option(entry.getAttribute("value"), entry.textContent).replace("<option", entry.getAttribute("value") === $("theme").value ? "<option selected" : "<option")).join("")}</select></label>`;
 
   const lists = [
     ["随处可用", [["⌘K 或 Ctrl K", "搜索书架"], ["1 2 3 4", "今天、书架、复盘、我的"], ["/", "搜索书架"]]],
@@ -39,6 +42,10 @@ globalThis.createComfort = host => {
 
   document.addEventListener("change", ({ target }) => {
     if (target.id === "look") { show(target.value); keep(lookKey, look); }
+    if (target.id === "colours") {
+      $("theme").value = target.value;
+      $("theme").dispatchEvent(new Event("change", { bubbles: true }));
+    }
     if (target.id === "keys-single") { single = target.checked; keep(keysKey, single ? "" : "off"); }
   });
 
