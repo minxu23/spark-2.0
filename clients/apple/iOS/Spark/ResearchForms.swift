@@ -253,12 +253,13 @@ struct ResearchRecordForm: View {
 
     let file: ResearchFile
     let kind: Kind
+    let added: () -> Void
     @State private var words = ""
     @State private var later: String
     @State private var action = ""
 
-    init(file: ResearchFile, kind: Kind) {
-        (self.file, self.kind) = (file, kind)
+    init(file: ResearchFile, kind: Kind, added: @escaping () -> Void = {}) {
+        (self.file, self.kind, self.added) = (file, kind, added)
         _later = State(initialValue: kind == .task ? "" : "1")
     }
 
@@ -271,7 +272,7 @@ struct ResearchRecordForm: View {
             case .task: await file.addTask(words, due: day)
             case .diary: await file.addDiary(words, action: chosen)
             }
-        } fields: {
+        } done: { added() } fields: {
             if let project {
                 Section {
                     switch kind {
@@ -380,7 +381,10 @@ struct GatherForm: View {
                 if projects.isEmpty {
                     Section { Button("新建研究项目") { adding = .project } } footer: { FormWords("还没有可以加入的项目。") }
                 } else if let file {
-                    Section { ResearchChoices(title: "项目", all: projects.map { ResearchChoice($0.id, $0.name) }, chosen: Binding(get: { file.id }, set: { (project, thesis) = ($0, "") })) }
+                    Section {
+                        ResearchChoices(title: "项目", all: projects.map { ResearchChoice($0.id, $0.name) }, chosen: Binding(get: { file.id }, set: { (project, thesis) = ($0, "") }))
+                        Button("新建研究项目", systemImage: "plus") { adding = .project }
+                    }
                     judgements(file, all, chosen?.id)
                 }
             } else if let problem = research.problem {
@@ -392,8 +396,9 @@ struct GatherForm: View {
         .task(id: file?.id) { await file?.load() }
         .sheet(item: $adding) { one in
             switch one {
-            case .project: NewProjectForm(research: research) { project = $0 }
-            case .judgement(let file): ResearchRecordForm(file: file, kind: .judgement)
+            case .project: NewProjectForm(research: research) { (project, thesis) = ($0, "") }
+            // The new one is what the words are for.
+            case .judgement(let file): ResearchRecordForm(file: file, kind: .judgement) { thesis = file.contents?.judgements.max { $0.seq < $1.seq }?.id ?? "" }
             }
         }
     }
@@ -416,6 +421,7 @@ struct GatherForm: View {
                         }
                         .buttonStyle(.plain).accessibilityAddTraits(one.id == chosen ? .isSelected : [])
                     }
+                    Button("新增判断", systemImage: "plus") { adding = .judgement(file) }
                 } header: { FormWords("判断").textCase(nil) }
                 Section {
                     Picker("关系", selection: $relation) { ForEach(ResearchWords.relations) { Text($0.name).tag($0.id) } }.pickerStyle(.segmented)

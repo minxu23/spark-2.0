@@ -15,7 +15,6 @@ struct LibraryView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
             ShelfListing(connection: connection, list: list, marks: width != .compact, selection: $selection)
-                .opensResearch(if: list.onlyToday)
                 .paperBehindTabs()
                 .listWidth(upTo: place.fold)
         } detail: {
@@ -181,6 +180,21 @@ struct ShelfListing: View {
 
     private var order: ShelfOrder { orders[list.base] }
 
+    /// 「会议」 and 「播客」 show meetings and programmes, not their texts one by one. A search and a filter list the texts.
+    private var gathered: String? {
+        let part = list.base
+        guard connection.isLocal, part.list == .all, part.source.isEmpty, ["会议", "播客"].contains(part.category),
+              list.filter == part, list.query.isEmpty, place.search.isEmpty else { return nil }
+        return part.category
+    }
+
+    /// Whether this part is one of those two, also while a search stands in its place.
+    private var gathers: Bool { connection.isLocal && ["会议", "播客"].contains(list.base.category) }
+
+    @ViewBuilder private var part: some View {
+        if let gathered { GatheredListing(connection: connection, list: list, category: gathered, marks: marks, selection: $selection) } else { rows }
+    }
+
     @ViewBuilder var body: some View {
         if search != nil { rows } else if list.onlyToday {
             // Holding a row down leads to choosing several, so a phone needs no third button.
@@ -197,34 +211,47 @@ struct ShelfListing: View {
                     ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding) }
                     ToolbarItem(placement: .topBarTrailing) { Menu("更多", systemImage: "ellipsis.circle") { choosing } }
                 }
+        } else if gathers {
+            // The pages of a meeting and of a programme open within this column. Without a stack of their own they would
+            // make the split view of a phone update itself without end. One stack for both, so a narrowed window keeps it.
+            NavigationStack { if isPhone { onPhone } else { wide } }
         } else if isPhone {
-            rows
-                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    if let pages = connection.siblings(of: list.base) {
-                        ToolbarItem(placement: .principal) { Siblings(pages: pages.map { ($0.title, $0) }, current: list.base) { place.base = $0 } }
-                    } else {
-                        SmallTitle(title: title)
-                    }
-                    ToolbarItem(placement: .topBarTrailing) { Button("搜索\(title)", image: .search) { place.search(list.base, isPhone: true) }.tint(Color.tone(.ink)) }
-                }
-                .subPage()
+            onPhone
         } else {
-            @Bindable var place = place
-            rows
-                .navigationTitle(title)
-                // Beside the overview a large title would run under the button that shows it.
-                .navigationBarTitleDisplayMode(marks ? .inline : .automatic)
-                .searchable(text: $place.search, isPresented: $place.searching,
-                            placement: .navigationBarDrawer(displayMode: .always), prompt: list.base == ShelfFilter() ? "搜索标题、正文和笔记" : "在「\(title)」里搜索")
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .toolbar {
-                    if marks { SmallTitle(title: title) }
-                    ToolbarItem(placement: .topBarTrailing) { Menu("更多", systemImage: "ellipsis.circle") { arranging } }
-                }
-                .subPage()
+            wide
         }
+    }
+
+    @ViewBuilder private var onPhone: some View {
+        part
+            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if let pages = connection.siblings(of: list.base) {
+                    ToolbarItem(placement: .principal) { Siblings(pages: pages.map { ($0.title, $0) }, current: list.base) { place.base = $0 } }
+                } else {
+                    SmallTitle(title: title)
+                }
+                ToolbarItem(placement: .topBarTrailing) { Button("搜索\(title)", image: .search) { place.search(list.base, isPhone: true) }.tint(Color.tone(.ink)) }
+            }
+            .subPage()
+    }
+
+    @ViewBuilder private var wide: some View {
+        @Bindable var place = place
+        part
+            .navigationTitle(title)
+            // Beside the overview a large title would run under the button that shows it.
+            .navigationBarTitleDisplayMode(marks ? .inline : .automatic)
+            .searchable(text: $place.search, isPresented: $place.searching,
+                        placement: .navigationBarDrawer(displayMode: .always), prompt: list.base == ShelfFilter() ? "搜索标题、正文和笔记" : "在「\(title)」里搜索")
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .toolbar {
+                if marks { SmallTitle(title: title) }
+                // Meetings and programmes are sorted below their card.
+                if gathered == nil { ToolbarItem(placement: .topBarTrailing) { Menu("更多", systemImage: "ellipsis.circle") { arranging } } }
+            }
+            .subPage()
     }
 
     /// Everything that changes how a part of the shelf is shown.
@@ -277,7 +304,6 @@ struct ShelfListing: View {
                 SyncQuestion(connection: connection.isLocal ? session.connection ?? connection : connection)
                 LibrarySyncQuestion()
                 if connection.isLocal { head(picks) } else if connection.hasFilters { TodaySections(connection: connection, marks: marks, selection: selection, showsBrief: !hasColumn) }
-                if search == nil { ResearchReviews(research: session.connection?.research) }
             }
             savedThere
             TitledSection {
@@ -361,7 +387,6 @@ struct ShelfListing: View {
             if connection.isLocal { await connection.refreshGuests() }
             guard list.onlyToday else { return await refresh() }
             await connection.refreshToday()
-            await session.connection?.research?.load()
             // Goes on by itself when the person leaves the page.
             if connection.isLocal, let subscriptions = session.subscriptions { Task { await subscriptions.check() } }
         }

@@ -2,7 +2,7 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
-/// A page of research.
+/// A page of research, on top of the list of projects.
 nonisolated enum ResearchSpot: Hashable {
     case project(String)
     case judgement(project: String, id: String)
@@ -23,24 +23,10 @@ nonisolated enum ResearchPart: CaseIterable, Hashable {
     }
 }
 
-extension View {
-    /// Opens research on top of 「今天」. A tab shows one page at a time on every screen, so an iPad needs it as well.
-    func opensResearch(if isToday: Bool) -> some View { modifier(OpensResearch(isToday: isToday)) }
-}
-
-private struct OpensResearch: ViewModifier {
-    let isToday: Bool
-    @Environment(Place.self) private var place
-
-    func body(content: Content) -> some View {
-        content.navigationDestination(item: Binding(get: { isToday ? place.research : nil }, set: { if isToday { place.research = $0 } })) { ResearchPage(spot: $0) }
-    }
-}
-
 private struct ResearchPage: View {
     let spot: ResearchSpot
-    /// Opens a page on top of this one. Without it the page does so itself.
-    var open: ((ResearchSpot) -> Void)?
+    /// Opens a page on top of this one.
+    let open: (ResearchSpot) -> Void
     @Environment(MobileSession.self) private var session
 
     var body: some View {
@@ -146,21 +132,99 @@ private struct ResearchFact: View {
     }
 }
 
-/// 「研究复核」 on 「今天」, with one line for each project.
-struct ResearchReviews: View {
-    let research: Research?
+/// The research projects on top of 「复盘」: the judgement that most needs a look, the other projects, and the way to a new one.
+struct ResearchCard: View {
+    let research: Research
+    @Environment(Place.self) private var place
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var adding = false
+    /// More than these stand on the page of all projects.
+    private static let most = 3
+
+    var body: some View {
+        // Whatever waits comes first, else the project that changed last.
+        let projects = research.projects ?? [], first = research.reviews.first.flatMap { due in projects.first { $0.id == due.id } } ?? projects.first
+        TitledSection {
+            VStack(alignment: .leading, spacing: 0) {
+                if let problem = research.problem {
+                    row { Text(simplified: problem).foregroundStyle(Color.tone(.muted)); Button("重试") { Task { await research.load() } }.foregroundStyle(Color.tone(.accent)) }
+                } else if research.projects == nil {
+                    row { ProgressView().accessibilityLabel("正在读取") }
+                }
+                if let first {
+                    ResearchLead(project: first, file: research.file(first.id), review: research.reviews.first { $0.id == first.id })
+                    ForEach(projects.filter { $0.id != first.id }.prefix(Self.most)) { other in
+                        line
+                        Button { place.study(.project(other.id)) } label: { row { name(other) } }
+                    }
+                }
+                if !projects.isEmpty || research.problem != nil || research.projects == nil { line }
+                Button { adding = true } label: {
+                    row { Label("新建研究项目", systemImage: "plus").fontWeight(.semibold).foregroundStyle(Color.tone(.accent)); Spacer(minLength: 0) }
+                }
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 16).background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 18))
+            .plainRow()
+        } header: {
+            if projects.isEmpty { SectionTitle("研究项目") } else { SectionTitle("研究项目", action: ("全部 \(projects.count)", { place.study() })) }
+        }
+        .sheet(isPresented: $adding) { NewProjectForm(research: research) { place.study(.project($0)) } }
+    }
+
+    private var line: some View { Color.tone(.rule).frame(height: 1).accessibilityHidden(true) }
+
+    private func row(@ViewBuilder _ words: () -> some View) -> some View {
+        HStack(spacing: 12) { words() }.frame(maxWidth: .infinity, minHeight: 50, alignment: .leading).contentShape(.rect)
+    }
+
+    @ViewBuilder private func name(_ project: ResearchProject) -> some View {
+        let due = research.reviews.first { $0.id == project.id }?.count ?? 0
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            Text(simplified: project.name).font(.callout.weight(.semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(2).multilineTextAlignment(.leading)
+            if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
+            Text(simplified: due > 0 ? "\(due) 项待复核" : project.topic).lettered(.meta).foregroundStyle(Color.tone(due > 0 ? .accent : .muted)).monospacedDigit().layoutPriority(1)
+        }
+        .padding(.vertical, 8)
+    }
+}
+
+/// The project that comes first, with one judgement of it.
+private struct ResearchLead: View {
+    let project: ResearchProject
+    let file: ResearchFile
+    let review: Research.Review?
     @Environment(Place.self) private var place
 
     var body: some View {
-        if let reviews = research?.reviews, !reviews.isEmpty {
-            TitledSection {
-                ForEach(reviews) { one in
-                    ResearchRow(kind: "研究，\(one.name)", state: one.count > 1 ? "\(one.count) 项待复核" : "今天复核", title: one.first.label ?? "判断").leading(isLast: one.id == reviews.last?.id) {
-                        if one.count > 1 { place.parts[one.id] = .judgements }
-                        place.study(one.count > 1 ? .project(one.id) : .judgement(project: one.id, id: one.first.id))
-                    }
+        let contents = file.contents
+        // One that is due, or the active one that changed last.
+        let one = review.flatMap { contents?.record("thesis", $0.first.id) } ?? contents?.judgements.first { contents?.isActive($0) == true }
+        let id = one?.id ?? review?.first.id
+        Button { place.study(id.map { .judgement(project: project.id, id: $0) } ?? .project(project.id)) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(simplified: id == nil ? project.topic : project.name).lettered(.meta).foregroundStyle(Color.tone(.muted))
+                Text(simplified: one?.text("statement") ?? review?.first.label ?? project.name).lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(4)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { proofs(one, contents); Spacer(minLength: 0); due }
+                    VStack(alignment: .leading, spacing: 6) { proofs(one, contents); due }
                 }
-            } header: { SectionTitle("研究复核") }
+            }
+            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 14).contentShape(.rect)
+            .accessibilityElement(children: .combine)
+        }
+        .task(id: project.updated) { await file.load() }
+    }
+
+    @ViewBuilder private func proofs(_ one: InvestmentRecord?, _ contents: ResearchContents?) -> some View {
+        let all = one.flatMap { contents?.proofs(of: $0.id) } ?? [], pro = all.count { $0.relation == "supports" }, contra = all.count { $0.relation == "opposes" }
+        if one != nil { Text(all.isEmpty ? "尚无证据" : "支持 \(pro)，反驳 \(contra)").lettered(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
+    }
+
+    @ViewBuilder private var due: some View {
+        if review != nil {
+            Text("今天复核").font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.accent)).padding(.horizontal, 14).padding(.vertical, 7).background(Color.chosen, in: Capsule())
         }
     }
 }
@@ -294,17 +358,16 @@ private struct FileState: View {
 /// One of the five pages of a project.
 private struct ProjectPage: View {
     let file: ResearchFile
-    /// Opens a page on top of this one. Without it the page does so itself.
-    var open: ((ResearchSpot) -> Void)?
+    /// Opens a page on top of this one.
+    let open: (ResearchSpot) -> Void
     @Environment(Place.self) private var place
     @State private var sheet: ResearchSheet?
-    @State private var judgement: String?
     /// The figures of which all periods show.
     @State private var unfolded = Set<String>()
 
     private var part: ResearchPart { place.parts[file.id] ?? .overview }
 
-    private func show(_ thesis: String) { if let open { open(.judgement(project: file.id, id: thesis)) } else { judgement = thesis } }
+    private func show(_ thesis: String) { open(.judgement(project: file.id, id: thesis)) }
 
     var body: some View {
         List {
@@ -342,7 +405,6 @@ private struct ProjectPage: View {
         .subPage()
         .reads(file)
         .opens($sheet, of: file)
-        .navigationDestination(item: $judgement) { JudgementPage(file: file, id: $0) }
     }
 
     private func isEmpty(_ contents: ResearchContents) -> Bool {

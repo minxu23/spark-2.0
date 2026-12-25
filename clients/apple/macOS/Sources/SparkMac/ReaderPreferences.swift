@@ -146,6 +146,17 @@ final class ReaderPreferences {
         faces = available + [("system", "系统字体")]
     }
 
+    /// Bold words in a face with no bold of its own are set in the system's semibold (SF Pro and 苹方),
+    /// not drawn thicker. The bundled faces and an imported file have one weight each.
+    static func hasNoBold(_ name: String, imported: Bool = false) -> Bool {
+        if name == "system" { return false }
+        if imported || name == Layout.podcastBody || name == "SourceHanSansCN-Medium" { return true }
+        guard let family = NSFont(name: name, size: 16)?.familyName,
+              let members = NSFontManager.shared.availableMembers(ofFontFamily: family) else { return false }
+        // The third entry of a member is its weight, 5 being regular.
+        return !members.contains { ($0.dropFirst(2).first as? Int ?? 0) >= 8 }
+    }
+
     static let fontExtensions = ["ttf", "otf", "woff", "woff2"]
     static let fontLimit = 32 * 1024 * 1024
 

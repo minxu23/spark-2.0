@@ -109,7 +109,7 @@ private struct ServiceReview: View {
             if let problem = sessions.problem ?? reports.problem {
                 Note(text: problem, action: ("重试", { Task { await load() } })).plainRow()
             }
-            if let research = connection.research { ReviewEntry(research: research, isLast: true) { place.review = .research } }
+            if let research = connection.research { ResearchCard(research: research) }
             if let items = sessions.value, !items.isEmpty {
                 TitledSection {
                     ForEach(items) { item in

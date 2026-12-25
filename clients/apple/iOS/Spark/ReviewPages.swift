@@ -2,9 +2,9 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
-/// The pages that stand beside each other under 「复盘」. The first three need the library of this phone, the last a service.
+/// The pages that stand beside each other under 「复盘」. The first needs a service, the others the library of this phone.
 @MainActor private func besides(_ session: MobileSession) -> [(title: String, value: ReviewChoice)] {
-    (session.episodes == nil || session.current?.isLocal != true ? [] : [("读书笔记", .notes), ("复盘报告", .reports), ("主题", .topics)]) + (session.connection?.research == nil ? [] : [("研究项目", .research)])
+    (session.connection?.research == nil ? [] : [("研究项目", .research)]) + (session.episodes == nil || session.current?.isLocal != true ? [] : [("读书笔记", .notes), ("复盘报告", .reports), ("主题", .topics)])
 }
 
 extension View {
@@ -81,6 +81,7 @@ struct ReviewOverview: View {
 
     var body: some View {
         List {
+            if let research = session.connection?.research { ResearchCard(research: research) }
             if let back {
                 Text("近 7 天，阅读 \(back.read.words) 篇，划线 \(back.marked.words) 处").lettered(.status).foregroundStyle(Color.tone(.muted)).plainRow()
                 if let top = back.top { topic(top) }
@@ -89,8 +90,7 @@ struct ReviewOverview: View {
             if session.episodes != nil { ask.plainRow() }
             entry("读书笔记", Image(.notes), connection.count(of: ShelfFilter(list: .notes)).map { "\($0.words) 篇" }, .notes)
             entry("复盘报告", Image(systemName: "doc.text"), connection.count(of: ShelfFilter(category: "报告")).map { "\($0.words) 篇" }, .reports)
-            entry("主题", Image(systemName: "line.3.horizontal.decrease"), topics.map { "\($0.words) 个" }, .topics, isLast: session.connection?.research == nil)
-            if let research = session.connection?.research { ReviewEntry(research: research, isLast: true) { place.review = .research } }
+            entry("主题", Image(systemName: "line.3.horizontal.decrease"), topics.map { "\($0.words) 个" }, .topics, isLast: true)
         }
         .pageList()
         .centred()
@@ -149,44 +149,17 @@ struct ReviewOverview: View {
     }
 
     private func entry(_ title: String, _ icon: Image, _ detail: String?, _ choice: ReviewChoice, isLast: Bool = false) -> some View {
-        ReviewEntry(title: title, icon: icon, detail: detail, isLast: isLast) { place.review = choice }
-    }
-}
-
-/// A way on from the overview, with how much is there.
-struct ReviewEntry: View {
-    let title: String
-    let icon: Image
-    let detail: String?
-    var isDue = false
-    var isLast = false
-    let open: () -> Void
-    @Environment(\.dynamicTypeSize) private var textSize
-
-    var body: some View {
-        // Large words need the whole width.
-        let words = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 12))
-        Button(action: open) {
+        Button { place.review = choice } label: {
             HStack(spacing: 12) {
                 icon.font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).frame(width: 22).accessibilityHidden(true)
-                words {
-                    Text(title).lettered(.shelf).foregroundStyle(Color.tone(.ink))
-                    if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
-                    if let detail { Text(detail).lettered(.status).foregroundStyle(Color.tone(isDue ? .accent : .muted)).monospacedDigit() }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(title).lettered(.shelf).foregroundStyle(Color.tone(.ink))
+                Spacer(minLength: 0)
+                if let detail { Text(detail).lettered(.status).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
                 Chevron()
             }
             .frame(minHeight: 44).contentShape(.rect)
         }
         .buttonStyle(.plain).linedRow(top: 5, bottom: 5, isLast: isLast)
-    }
-}
-
-extension ReviewEntry {
-    init(research: Research, isLast: Bool, open: @escaping () -> Void) {
-        let due = research.dueCount
-        self.init(title: "研究项目", icon: Image(systemName: "text.magnifyingglass"), detail: due > 0 ? "\(due) 项待复核" : research.projects.map { "\($0.count.words) 个" }, isDue: due > 0, isLast: isLast, open: open)
     }
 }
 

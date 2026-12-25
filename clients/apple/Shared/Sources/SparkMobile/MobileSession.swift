@@ -28,6 +28,8 @@ import SparkCore
     public let openings: Remote<[ContinuityActivity]>
     /// What only this phone has on a list.
     public private(set) var local = [ShelfFilter.Collected: [ShelfItem]]()
+    /// Counts what came or changed. For a page that reads more than the rows of a list.
+    public private(set) var revision = 0
     /// Changes of the person's own articles that are not saved yet.
     public let drafts: DraftStore
     /// The person's own articles in the trash, without their texts.
@@ -324,6 +326,7 @@ import SparkCore
     /// What was read before, read again after an article came or went.
     func refreshLists() async {
         await guests?.join()
+        revision += 1
         // The results of a search do not change under the person, and a round over many articles would search again for each.
         // One that found nothing looks again, because what has just come may be what was looked for.
         for list in allLists { list.lookAgain() }

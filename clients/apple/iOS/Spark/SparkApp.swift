@@ -105,15 +105,14 @@ private struct SceneView: View {
     enum Tab: Hashable { case today, shelf, review, mine }
 
     var tab = Tab.today
-    var today: ShelfItem.Key? { didSet { if today != nil { research = nil } } }
+    var today: ShelfItem.Key?
     var shelf: ShelfItem.Key?
     /// Opened from beside the overview of the shelf. Back leads there, not to a list.
     var visit: ShelfItem.Key?
     /// The open part of the shelf. Nothing is open when a phone shows the overview.
     var base: ShelfFilter?
-    /// The research that is open on 「今天」, in the place of an article. It is only in memory, like what its pages show.
-    var research: ResearchSpot?
     /// What is open on top of the research projects under 「复盘」. Kept here, so that turning an iPad keeps it.
+    /// It is only in memory, like what those pages show.
     var studies = [ResearchSpot]()
     /// The page of each project that was looked at last.
     var parts = [String: ResearchPart]()
@@ -126,7 +125,11 @@ private struct SceneView: View {
     var undo: Undo?
     /// All articles of one source, on the shelf.
     func open(source: String) { open(ShelfFilter(source: source)) }
-    func study(_ spot: ResearchSpot) { (today, research) = (nil, spot) }
+    /// Opens the research projects, and one of them or a judgement on top.
+    func study(_ spot: ResearchSpot? = nil) {
+        review = .research
+        studies = spot.map { [$0] } ?? []
+    }
     func open(_ part: ShelfFilter) { (tab, shelf, visit, base, finding) = (.shelf, nil, nil, part, nil) }
 
     /// Room for three columns: the overview, the list and an article, or the list, an article and its notes.
@@ -166,11 +169,12 @@ private struct SceneView: View {
 
     /// The articles on the screen. Under 「我的」 no selection tells of them.
     var readers = 0
+    var steps = GatheredSteps()
     /// The lists of which several rows are being chosen. Their bar takes the place of the tabs.
     var pickers = Set<ObjectIdentifier>()
     var isPicking: Bool { !pickers.isEmpty }
     /// Whether a phone shows something that needs the whole screen.
-    var isFull: Bool { isPicking || (tab == .shelf && visit != nil) || (tab == .mine ? readers > 0 : tab == .review ? review?.isReading == true || readers > 0 : reads(on: tab)) }
+    var isFull: Bool { isPicking || (tab == .shelf && (visit != nil || steps.article != nil)) || (tab == .mine ? readers > 0 : tab == .review ? review?.isReading == true || readers > 0 : reads(on: tab)) }
 
     private func reads(on tab: Tab) -> Bool {
         switch tab {
@@ -192,7 +196,7 @@ private struct SceneView: View {
 
     func reset() {
         (tab, today, shelf, visit, search, searching) = (.today, nil, nil, nil, "", false)
-        (base, review, finding, undo, sidebar, research, parts) = (nil, nil, nil, nil, false, nil, [:])
+        (base, review, finding, undo, sidebar, steps, parts) = (nil, nil, nil, nil, false, GatheredSteps(), [:])
     }
 
     /// The service was left. What came from it closes, and so does a step that only it could take back.
@@ -200,11 +204,12 @@ private struct SceneView: View {
         if today?.isAway == true { today = nil }
         if shelf?.isAway == true { shelf = nil }
         if visit?.isAway == true { visit = nil }
+        if steps.article?.isAway == true { steps.article = nil }
         if case .report(let key) = review, key.isAway { review = nil }
         if case .session = review { review = nil }
         if review == .research { review = nil }
         if base?.list == .shared || base?.owned == .others || base?.source.isEmpty == false { base = nil }
-        (finding, undo, research, parts) = (nil, nil, nil, [:])
+        (finding, undo, parts) = (nil, nil, [:])
     }
 
     /// Another text of the same article. False when the open tab shows it on top of something else.
