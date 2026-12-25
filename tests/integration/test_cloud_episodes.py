@@ -152,6 +152,46 @@ class Tasks(Server):
         self.assertNotIn("model", worker.seen[0])
         self.assertEqual((worker.seen[1]["model"]["key"], worker.seen[1]["starts"], worker.seen[1]["duration"]), (KEY, [1], 9))
 
+    def test_captions_in_the_wrong_language_are_fetched_again(self):
+        self.choose(self.alice)
+        key = self.submit(self.alice, audio=False)
+        worker = Worker(collect=dict(collected(), transcript="مرحبا"), summarize=lambda task, note=None: dict(summary="旧", transcript=task["transcript"]))
+        while self.space.step(worker):
+            pass
+        before = self.call(self.alice, "status", id=key)
+        self.assertTrue(before["canRecollect"])
+        self.refused("unknown_job", self.bob, "recollect", id=key)
+        self.refused("terms_changed", self.alice, "recollect", id=key, model="another/model")
+        old = {name: before[name] for name in ("transcript", "summary", "highlights", "source", "rawTranscriptSHA256")}
+        self.assertEqual(self.call(self.alice, "status", id=key)["state"], "done")
+
+        def kept():
+            now = self.call(self.alice, "status", id=key)
+            self.assertEqual((now["state"], {name: now[name] for name in old}), ("done", old))
+            with self.space.transaction() as c:
+                self.assertEqual(c.execute("SELECT (SELECT count(*) FROM job_former),(SELECT count(*) FROM job_media)").fetchone()[:], (0, 1))
+
+        # The old manuscript comes back when the member changes their mind, and when there are no captions.
+        remaining = self.call(self.alice, "capabilities")["remaining"]
+        self.assertEqual(self.call(self.alice, "recollect", id=key, model="some/model")["state"], "queued")
+        self.assertEqual(self.call(self.alice, "capabilities")["remaining"], remaining - 1)
+        self.refused("not_recollectable", self.alice, "recollect", id=key)
+        self.assertEqual({name: value for name, value in self.call(self.alice, "cancel", id=key).items() if name in old}, old)
+        kept()
+        self.call(self.alice, "recollect", id=key, model="some/model")
+        while self.space.step(Worker(collect={"error": "no_captions"})):
+            pass
+        kept()
+
+        self.call(self.alice, "recollect", id=key, model="some/model")
+        worker = Worker(collect=collected(), summarize=self.translated)
+        while self.space.step(worker):
+            pass
+        done = self.call(self.alice, "status", id=key)
+        self.assertEqual((done["state"], done["summary"], done["transcript"]), ("done", "**先发布。**", WORDS + "\n\n> 先发布，再倾听。"))
+        with self.space.transaction() as c:
+            self.assertFalse(c.execute("SELECT 1 FROM job_former").fetchone())
+
     def test_without_a_model_the_manuscript_is_kept_and_can_be_finished_later(self):
         key = self.submit(self.alice)
         worker = Worker(collect=collected(), summarize=self.translated)
@@ -406,6 +446,20 @@ class Captions(unittest.TestCase):
             with self.subTest(changes), self.assertRaises(Failure) as caught:
                 captions.select(self.info(**changes))
             self.assertEqual(caught.exception.reason, reason)
+
+    def test_original_voice_among_dubs(self):
+        track = [{"ext": "vtt"}]
+        for dub in ("ar", "bn"):
+            # As YouTube answered for v12aSIZIXUs on 2026-12-25: the listing has the language of the dub in its default format.
+            formats = [dict(format_id="18", language=dub, language_preference=-1),
+                       dict(format_id="140-20", language="en-US", language_preference=10, format_note="English (US) original (default), medium")]
+            tracks = {code: track for code in (dub + "-orig", dub, "en", "en-orig", "zh-Hans")}
+            with self.subTest(dub):
+                self.assertEqual(captions.select(self.info(language=dub, formats=formats, automatic_captions=tracks)), ("en-orig", False, "vtt"))
+        self.assertEqual(captions.select(self.info(language="ar", formats=formats, subtitles={"en": track, "zh-Hans": track}))[0], "en")
+        # A video with one voice carries no such mark.
+        only = [dict(format_id="18", language="ja", language_preference=-1)]
+        self.assertEqual(captions.select(self.info(language="ja", formats=only, automatic_captions={"ja-orig": track, "en": track}))[0], "ja-orig")
 
     def test_refusals(self):
         self.assertEqual(captions.classify("ERROR: HTTP Error 429: Too Many Requests"), ("youtube_limited", True))

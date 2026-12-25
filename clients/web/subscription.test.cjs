@@ -465,6 +465,46 @@ test("失败原因安全显示，重试须确认额度，快速连点只发一�
   assert.match(app.$("dialog").textContent, /排队中/);
 });
 
+test("字幕语言不对时可以重新取，先说明后果和费用", async () => {
+  const job = { id: "job0", state: "done", stage: "summarize", canRecollect: true };
+  const app = page(fixture(), op => {
+    if (op === "capabilities") return { subscriptionSources: true, episode: true, taskExecution: true, remaining: 3,
+      episodeTerms: paidTerms };
+    if (op === "jobs") return { items: [job] };
+    if (op === "recollect") Object.assign(job, { state: "queued", stage: "collect", canRecollect: false });
+    if (op === "status" || op === "recollect") return { ...job, execution: execution([]) };
+  });
+  await app.connect();
+  await app.click("view", "jobs");
+  await app.click("job", "job0");
+  await app.click("prepare-recollect");
+  assert.match(app.$("dialog").textContent, /替换现在的整理稿和小结[^]*没有取到时，旧稿会恢复[^]*由 some\/model 翻译和写小结[^]*重新取字幕会消耗 1 次额度/);
+  assert.equal(app.calls.some(call => call.operation === "recollect"), false);
+  await app.click("recollect");
+  assert.deepEqual(app.calls.filter(call => call.operation === "recollect"), [{ operation: "recollect", body: { id: "job0", model: "some/model" } }]);
+  assert.match(app.$("dialog").textContent, /排队中/);
+  assert.equal(app.$("dialog").querySelector('[data-action="prepare-recollect"]'), null);
+});
+
+test("从阅读页重新取字幕，没有取到时说明旧稿已恢复", async () => {
+  const job = { id: "job0", state: "done", stage: "summarize", summary: "旧小结", canRecollect: true };
+  const app = page(fixture(), op => {
+    if (op === "capabilities") return { ...stage15Caps("team"), remaining: 3 };
+    if (op === "jobs") return { items: [job] };
+    if (op === "status") return { ...job, execution: { ...execution(["reader"]), waitReason: "youtube_limited" } };
+    if (op === "reader") return readingItem("job", "job0", { video: stage15Video, body: "旧稿" });
+  });
+  await app.connect();
+  await app.click("view", "jobs");
+  await app.click("job", "job0");
+  assert.match(app.$("dialog").textContent, /没有取到新字幕，已恢复原来的整理稿/);
+  await app.click("job-reader", "job0");
+  await app.click("reader-recollect");
+  await app.settle();
+  assert.match(app.$("dialog").textContent, /重新取字幕会消耗 1 次额度/);
+  assert.match(app.$("dialog").textContent, /现在没有选模型，取到新字幕后只有文字稿，旧的小结和译文会去掉/);
+});
+
 test("暂停时进入整理阶段，冲突后刷新状态且不再次提交", async () => {
   const job = { id: "job0", state: "running", stage: "collect" };
   const app = page(fixture(), op => {
