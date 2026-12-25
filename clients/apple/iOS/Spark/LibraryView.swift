@@ -618,7 +618,7 @@ struct ItemRow: View {
     private func marked(_ text: String) -> AttributedString {
         var result = AttributedString(text)
         for range in words?.ranges(in: text) ?? [] {
-            if let range = Range(range, in: result) { result[range].backgroundColor = Color.tone(.mark).opacity(0.45) }
+            if let range = Range(range, in: result) { result[range].backgroundColor = Color.hit }
         }
         return result
     }

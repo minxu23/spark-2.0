@@ -93,6 +93,12 @@ extension Color {
         return changing(ink.color(palette, dark: false).withAlphaComponent(0.075), ink.color(palette, dark: true).withAlphaComponent(0.11))
     }
 
+    /// Lies under what a search found. Yellow is for what the reader marked.
+    static var hit: Color {
+        guard appearance.palette == .cloud else { return tone(.mark).opacity(0.45) }
+        return changing(UIColor(hex: 0xD5DFF0), UIColor(hex: 0x2D3B57))
+    }
+
     /// Of the bars and buttons that float over the page.
     static var bar: Color {
         let palette = appearance.palette
@@ -242,5 +248,24 @@ extension View {
     /// Simplified forms of the characters, whatever language the system uses.
     func simplifiedChinese() -> some View {
         typesettingLanguage(.init(languageCode: .chinese, script: .hanSimplified))
+    }
+}
+
+/// Gives its window the chosen appearance. With `preferredColorScheme`, a sheet that is open stays as it was when the choice goes back to the system.
+struct Shading: UIViewRepresentable {
+    let shade: Appearance.Shade
+
+    func makeUIView(context: Context) -> Anchor { Anchor() }
+    func updateUIView(_ view: Anchor, context: Context) {
+        view.style = switch shade { case .system: .unspecified; case .light: .light; case .dark: .dark }
+    }
+
+    final class Anchor: UIView {
+        var style = UIUserInterfaceStyle.unspecified { didSet { window?.overrideUserInterfaceStyle = style } }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            window?.overrideUserInterfaceStyle = style
+        }
     }
 }
