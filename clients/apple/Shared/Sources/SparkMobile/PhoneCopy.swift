@@ -30,6 +30,10 @@ import SparkCore
         public var updated = Date(), created = Date()
         public var published: Date?
         public var link: String?, author: String?
+        /// Of a talk at a meeting: its track, and its number in the list of the meeting.
+        public var track: String?, number: Int?
+        /// A page about a meeting rather than a talk at it.
+        public var role: MeetingRole?
         public var seconds = 0
         public var isSummarized = false
         public init() {}
@@ -65,8 +69,13 @@ import SparkCore
     /// Nil for one that is there already and was changed or thrown away there since.
     @discardableResult public mutating func add(_ article: Article, repairs: Bool = false) async throws -> Written? {
         let id = Self.name(article.key), clean = String(article.body.filter { $0 != Self.opens && $0 != Self.closes })
-        if let there = try await library.entry(id) {
+        if var there = try await library.entry(id) {
             tally.known += 1
+            // Where it stands in its meeting is said by the library it came from, not by the person, so it is brought up to date also on one that was changed here.
+            if there.origin == Self.origin, !there.archived, (there.track, there.number, there.role) != (article.track?.short(200), article.number, article.role?.rawValue) {
+                (there.track, there.number, there.role) = (article.track?.short(200), article.number, article.role?.rawValue)
+                try await library.save(there)
+            }
             // Untouched since it was written, so what lies there is what was written, also after an export that stopped halfway.
             guard there.rev == 1, there.origin == Self.origin, let body = try await library.whole(id)?.body else { return nil }
             // A picture that lies there may be gone from the web by now.
@@ -95,6 +104,7 @@ import SparkCore
         (entry.link, entry.author, entry.origin) = (article.link, article.author, Self.origin)
         entry.published = article.published.map { Int($0.timeIntervalSince1970) }
         entry.seconds = article.seconds > 0 ? article.seconds : nil
+        (entry.track, entry.number, entry.role) = (article.track?.short(200), article.number, article.role?.rawValue)
         entry.writer = article.isSummarized ? "Spark 1.0" : nil
         try await library.create(entry, body: clean, files: article.files.map(\.data))
         // Words that have no place on the page any more stay with the thoughts about the article.
