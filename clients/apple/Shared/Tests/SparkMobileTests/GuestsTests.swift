@@ -672,6 +672,8 @@ await service.set { $0.articles = ["given": .init(title: "别人的", body: "正
         page.place = 1
         await local.refreshResumed()
         #expect(local.resumed?.item.key == row.key && local.progress(of: row).map { abs($0 - 2 / 3) < 0.01 } == true)
+        await local.pick()
+        #expect(local.picks?.contains { $0.item.key == row.key } == false)
         await local.loadOpened()
         #expect(local.opened.map(\.key) == [row.key] && local.opened.first?.item?.title == "分享 1")
         await session.disconnect()

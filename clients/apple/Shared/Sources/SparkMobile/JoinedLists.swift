@@ -211,8 +211,9 @@ extension Connection {
     /// Chooses three to begin with. With `others` the present ones go back to the rest, still unread.
     public func pick(others: Bool = false) async {
         guard let library = session?.library else { return }
-        let now = picks ?? [], open = now.filter { merged($0.item).read != true }
-        if others { passed.formUnion(now.map(\.item.key)) } else if now.count == 3, !open.isEmpty { return await renewPicks() }
+        // One that stands under 「继续阅读」 by now is not recommended as well.
+        let now = picks ?? [], kept = now.filter { $0.item.key != self.resumed?.item.key }, open = kept.filter { merged($0.item).read != true }
+        if others { passed.formUnion(now.map(\.item.key)) } else if kept.count == 3, !open.isEmpty { return await renewPicks() }
         let resumed = resumed.map { [$0.item.key] } ?? []
         func choose() async -> [Pick] { (try? await library.picks(store.states, without: passed.union(resumed), guests?.snapshot)) ?? [] }
         var new = await choose()
