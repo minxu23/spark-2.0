@@ -5,6 +5,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -59,6 +60,19 @@ class ShelfTest {
                 ShelfOrder.NAME -> assertEquals(listOf("文章 0", "文章 1", "文章 2", "文章 229"), list.titles.take(3) + list.titles.last())
             }
         }
+    }
+
+    @Test fun aChangeDuringTheFirstAnswerIsNotLost() = runTest {
+        val connection = connection(library())
+        // The list has asked and still waits when an article arrives.
+        launch(start = CoroutineStart.UNDISPATCHED) { connection.shelf.reload() }
+        launch(start = CoroutineStart.UNDISPATCHED) { connection.facets.load() }
+        assertTrue(connection.shelf.now.loading && !connection.shelf.now.loaded)
+        val library = connection.library!!
+        library.add("刚到的")
+        connection.refreshLists()
+        assertEquals(listOf("刚到的"), connection.shelf.titles)
+        assertTrue(connection.facets.state.value.value != null && !connection.facets.state.value.loading)
     }
 
     @Test fun namesGoBySoundAndUnknownDatesByArrival() = runTest {
