@@ -9,14 +9,16 @@ globalThis.createReaderText = () => {
     kai: ["楷体", '"LXGW WenKai", "霞鹜文楷", "Kaiti SC", STKaiti, KaiTi, serif']
   };
   // The ranges and defaults of the Mac reader, except that the Web starts with PingFang and shows both languages.
-  const ranges = { size: [14, 32, 1, 19], line: [1.35, 2.5, .01, 1.88], width: [480, 920, 2, 666] };
+  const ranges = { size: [14, 32, 1, 19], line: [1.35, 2.5, .01, 1.88], width: [480, 1000, 2, 840] };
   const choices = {
     body: [Object.entries(fonts).map(([key, [name]]) => [key, name]), "hei"],
     heading: [Object.entries(fonts).map(([key, [name]]) => [key, name]), "hei"],
     scale: [[["0.85", "小"], ["1", "标准"], ["1.2", "大"]], "1"],
     gap: [[["0.55", "小"], ["1", "标准"], ["1.55", "大"]], "1"],
     align: [[["start", "左对齐"], ["justify", "两端对齐"]], "start"],
-    language: [languages, "both"]
+    language: [languages, "both"],
+    // The column with the contents and the notes beside the text.
+    side: [[["on", "显示"], ["off", "收起"]], "on"]
   };
 
   const defaults = () => ({
@@ -38,12 +40,14 @@ globalThis.createReaderText = () => {
     const settings = defaults();
     try {
       const saved = JSON.parse(globalThis.localStorage.getItem(storageKey)) ?? {};
+      // All settings are kept together. This was the width before, so nobody chose it.
+      if (!saved.version && saved.width === 666) delete saved.width;
       for (const key of Object.keys(settings)) if (Object.hasOwn(saved, key)) settings[key] = checked(key, saved[key]) ?? settings[key];
     } catch { /* No storage: the settings last as long as the page. */ }
     return settings;
   }
   function save(settings) {
-    try { globalThis.localStorage.setItem(storageKey, JSON.stringify(settings)); } catch { /* See load. */ }
+    try { globalThis.localStorage.setItem(storageKey, JSON.stringify({ ...settings, version: 2 })); } catch { /* See load. */ }
   }
 
   function apply(settings, style) {

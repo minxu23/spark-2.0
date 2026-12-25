@@ -30,7 +30,7 @@ class Connection internal constructor(
     val route get() = client.route
     val isLocal get() = library != null
     val title get() = if (isLocal) "本机资料库" else service.title
-    val today = ShelfList(onlyToday = true, this)
+    val today = ShelfList(this, keepsOrder = true)
     val shelf get() = list(ShelfFilter())
     private val lists = mutableMapOf<ShelfFilter, ShelfList>()
     val facets = Remote(this) { it.facets() }
@@ -51,6 +51,58 @@ class Connection internal constructor(
     var clipper: Clipper? = null
         internal set
 
+    /** What a connected service adds to the lists of this phone. */
+    var guests: Guests? = null
+        private set
+
+    internal fun welcome(new: Guests) {
+        guests = new
+        new.start()
+    }
+
+    /** The connection ended. Whatever came from it leaves the screen at once. */
+    internal fun dismiss() {
+        val old = guests ?: return
+        guests = null
+        old.stop()
+        (listOf(today) + lists.values + searches.values).forEach { it.removeAway() }
+        _picks.value = _picks.value?.filter { it.item.away == null }
+        _changes.value += 1
+        session.scope.launch { refreshLists() }
+    }
+
+    /** One article is not there any more. */
+    internal fun withdraw(key: ShelfItem.Key) {
+        (listOf(today) + lists.values + searches.values).forEach { it.remove(key) }
+        _picks.value = _picks.value?.filter { it.item.key != key }
+    }
+
+    /** Asks the service again for its list. */
+    suspend fun refreshGuests() { guests?.refresh() }
+
+    /** One of several texts of the same article. */
+    class Version(val title: String, val key: ShelfItem.Key)
+
+    /** All texts, when this phone and the service have different ones. */
+    fun versions(key: ShelfItem.Key): List<Version> {
+        val guests = guests ?: return emptyList()
+        val id = if (key.isAway) guests.others(key).firstOrNull { !it.isAway }?.id else key.id
+        val twin = guests.meld.twins[id]
+        val there = if (twin != null) twin.differing.ifEmpty { return emptyList() }.let { all ->
+            // Whoever reads another one of the service still sees where it lies.
+            all + twin.rows.filter { it.key == key && it !in all }
+        } else (listOf(key) + guests.others(key)).filter { it.isAway }.mapNotNull(guests::row).takeIf { it.size > 1 } ?: return emptyList()
+        val used = mutableMapOf<String, Int>()
+        return listOfNotNull(if (twin != null) Version("手机上的版本", ShelfItem.Key(ResourceKind.DOC, id!!)) else null) + there.map { row ->
+            val title = if (row.away == ShelfItem.Away.SHARED) "别人分享的版本" else "${guests.name} 上的版本"
+            val count = used.merge(title, 1, Int::plus)
+            Version(if (count == 1) title else "$title $count", row.key)
+        }
+    }
+
+    /** The one that knows this article. Null when it was the service and that is gone. */
+    private fun host(key: ShelfItem.Key): Connection? = if (key.isAway) guests?.service else this
+
     /** Sources that stand as one row. Only the library of this phone has them. */
     val folded: FoldedSources? = library?.let { FoldedSources(java.io.File(it.root, "folded.json")) }
 
@@ -59,17 +111,26 @@ class Connection internal constructor(
     val hasLists get() = info.library?.lists == true
     val hasBrief get() = info.library?.brief == true
 
-    fun list(filter: ShelfFilter): ShelfList = lists.getOrPut(filter) { ShelfList(onlyToday = false, this, filter) }
+    fun list(filter: ShelfFilter): ShelfList = lists.getOrPut(filter) { ShelfList(this, filter) }
+
+    private val searches = mutableMapOf<Pair<String, ShelfFilter>, ShelfList>()
+
+    /** What is found within [filter]. The list itself stays as it is, and so does the search of another [place]. */
+    fun search(filter: ShelfFilter, place: String = ""): ShelfList = searches.getOrPut(place to filter) { ShelfList(this, filter) }
 
     /** The reading page of one item, with the place kept while this connection lasts. */
-    fun page(item: ShelfItem): ReaderPage = pages.getOrPut(item.key) { ReaderPage(item, this) }
+    fun page(item: ShelfItem): ReaderPage {
+        val there = item.takeIf { it.away != null }?.let { guests?.service }
+        return there?.page(item.copy(away = null)) ?: pages.getOrPut(item.key) { ReaderPage(item, this) }
+    }
 
     /** The page of an item that a list showed or that is already open. */
     fun page(key: ShelfItem.Key): ReaderPage? =
-        pages[key] ?: (known(key) ?: if (isLocal) ShelfItem(key.kind, key.id, "", 0, 0) else null)?.let(::page)
+        if (key.isAway) guests?.let { all -> all.service.pages[key.there] ?: all.row(key)?.let(::page) }
+        else pages[key] ?: (known(key) ?: if (isLocal) ShelfItem(key.kind, key.id, "", 0, 0) else null)?.let(::page)
 
     /** What the lists say about an article that was opened by its name alone, such as from a report. */
-    suspend fun row(key: ShelfItem.Key): ShelfItem? = known(key) ?: try { library?.item(key.id) } catch (_: LocalLibrary.Problem) { null }
+    suspend fun row(key: ShelfItem.Key): ShelfItem? = if (key.isAway) guests?.row(key) else known(key) ?: try { library?.item(key.id) } catch (_: LocalLibrary.Problem) { null }
 
     /** A list asked for after a choice was taken over knows it, or knows of a later one. */
     internal fun remember(items: List<ShelfItem>, asked: Long) {
@@ -89,18 +150,22 @@ class Connection internal constructor(
         known[key]?.let { known[key] = it.copy(title = title, rev = rev, updated = session.now(), shared = false) }
     }
 
-    private fun known(key: ShelfItem.Key): ShelfItem? = known[key] ?: (lists.values.map { it.state.value.items } + listOf(today.state.value.items, brief.state.value.value?.let { it.items + listOfNotNull(it.edition) }.orEmpty()))
+    private fun known(key: ShelfItem.Key): ShelfItem? = known[key] ?: ((lists.values + searches.values).map { it.state.value.items } + listOf(today.state.value.items, brief.state.value.value?.let { it.items + listOfNotNull(it.edition) }.orEmpty()))
         .firstNotNullOfOrNull { rows -> rows.firstOrNull { it.key == key } }
 
     /** An item that was removed or is no longer shared leaves the lists too. */
     internal fun forget(key: ShelfItem.Key) {
         known -= key
         today.remove(key)
-        lists.values.forEach { it.remove(key) }
+        (lists.values + searches.values).forEach { it.remove(key) }
+        if (!isLocal) session.library?.let { session.openLibrary()?.guests?.takeIf { it.service === this }?.forget(key) }
     }
 
     /** What was read before, read again after an article came or went. */
     suspend fun refreshLists() {
+        guests?.join()
+        // First of all, or the choice would still look complete to whoever hears of the change.
+        renewPicks()
         _changes.value += 1
         // A search reads every text, so it is not repeated for each article that comes.
         // A list still on its first answer asks again, because that answer may be from before the change.
@@ -114,7 +179,7 @@ class Connection internal constructor(
     private var again = false
 
     /** Many pages may arrive one after the other. The lists follow at once, and then every few seconds. */
-    private fun refreshSoon() {
+    internal fun refreshSoon() {
         again = true
         if (refreshing?.isActive == true) return
         refreshing = session.scope.launch {
@@ -127,15 +192,72 @@ class Connection internal constructor(
     }
 
     /** Whether an article of this phone was moved to the trash or deleted. */
-    suspend fun isGone(key: ShelfItem.Key): Boolean = library != null && key.kind == ResourceKind.DOC &&
+    suspend fun isGone(key: ShelfItem.Key): Boolean = if (key.isAway) guests?.row(key) == null else library != null && key.kind == ResourceKind.DOC &&
         try { library.item(key.id) == null } catch (_: LocalLibrary.Problem) { false }
 
     /** The article that this phone read last and did not finish. */
     suspend fun resumed(): ShelfItem? {
-        val latest = store.all.entries.filter { it.value.moved != null && it.value.read?.value != true }.sortedByDescending { it.value.moved }.map { it.key }
-        // Some of them may lie in the trash.
-        for (key in latest.take(20)) (try { if (library == null) known(key) else library.item(key.id) } catch (_: LocalLibrary.Problem) { null })?.let { return it }
+        // Some of them may lie in the trash, or were read on the other side.
+        for (key in latest { it.read?.value != true }) find(key)?.takeIf { merged(it).read != true }?.let { return it }
         return null
+    }
+
+    /** What was read last, here or on the service, with the latest first. */
+    private fun latest(counts: (ReadingRecord) -> Boolean = { true }): List<ShelfItem.Key> =
+        (store.all.entries.map { it.key to it.value } + guests?.service?.store?.all?.entries?.map { it.key.copy(isAway = true) to it.value }.orEmpty())
+            .filter { it.second.moved != null && counts(it.second) }.sortedByDescending { it.second.moved }.take(20).map { it.first }
+
+    /** An article as the lists show it now. */
+    private suspend fun find(key: ShelfItem.Key): ShelfItem? = try { if (library == null) known(key) else library.listed(key, store.freshStates(), guests?.snapshot()) } catch (_: LocalLibrary.Problem) { null }
+
+    /** How much of an article lies above the screen, from 0 to 1, where it was read last. */
+    fun part(item: ShelfItem): Float = (listOf(item.key) + guests?.others(item.key).orEmpty()).mapNotNull { key -> host(key)?.store?.record(key.there) }.maxByOrNull { it.moved ?: 0 }?.part ?: 0f
+
+    private val _picks = MutableStateFlow<List<Pick>?>(null)
+    /** Three articles to begin with. They stay until the person wants others, so nothing moves while they are read. */
+    val picks: StateFlow<List<Pick>?> = _picks.asStateFlow()
+    /** Those that were shown and passed over. */
+    private val passed = mutableSetOf<ShelfItem.Key>()
+
+    /** With [others] the present ones go back to the rest, still unread. */
+    suspend fun pick(others: Boolean = false) {
+        val library = library ?: return
+        val guests = guests
+        val now = _picks.value.orEmpty()
+        val open = now.filter { merged(it.item).read != true }
+        if (others) passed += now.map { it.item.key } else if (now.size == 3 && open.isNotEmpty()) return renewPicks()
+        val resumed = setOfNotNull(resumed()?.key)
+        suspend fun choose() = try { library.picks(store.freshStates(), passed + resumed, guests?.snapshot()) } catch (_: LocalLibrary.Problem) { emptyList() }
+        var new = choose()
+        // With so few articles there may be room for one that came since.
+        if (!others && open.isNotEmpty()) new = (open + new.filter { one -> open.none { it.item.key == one.item.key } }).take(3)
+        // After the last ones it begins anew.
+        if (others && new.size < 3 && passed.isNotEmpty()) {
+            passed.clear()
+            if (new.isEmpty()) new = choose()
+        }
+        // Others were asked for meanwhile, or one of these went to the trash.
+        if (others || _picks.value.orEmpty() == now) _picks.value = if (this.guests === guests) new else new.filter { it.item.away == null }
+    }
+
+    /** The articles of the choice may have other words by now. One that is gone leaves it, and the others stay where they are. */
+    private suspend fun renewPicks() {
+        val now = _picks.value ?: return
+        val library = library ?: return
+        val states = store.freshStates()
+        val there = guests?.snapshot()
+        val new = now.mapNotNull { pick -> (try { library.listed(pick.item.key, states, there) } catch (_: LocalLibrary.Problem) { pick.item })?.let { pick.copy(item = it) } }.distinctBy { it.item.key }
+        if (_picks.value === now) _picks.value = new
+    }
+
+    /** What was opened last, with the newest first. */
+    suspend fun opened(most: Int = 3): List<ShelfItem> {
+        val found = mutableListOf<ShelfItem>()
+        for (key in latest()) {
+            if (found.size == most) break
+            find(key)?.takeIf { item -> found.none { it.key == item.key } }?.let { found += merged(it) }
+        }
+        return found
     }
 
     // Changing the library of this phone
@@ -145,6 +267,16 @@ class Connection internal constructor(
 
     /** An item with the choices made on this phone since the list was read. */
     fun merged(item: ShelfItem): ShelfItem {
+        val guests = guests
+        if (guests != null) {
+            val all = (listOf(item.key) + guests.others(item.key)).mapNotNull { key -> host(key)?.alone(ShelfItem(key.kind, key.id, "", 0, 0)) }
+            return item.copy(read = all.any { it.read == true }, starred = all.any { it.starred == true }, later = all.any { it.later == true })
+        }
+        return if (item.away != null) item else alone(item)
+    }
+
+    /** The same without the other side. */
+    private fun alone(item: ShelfItem): ShelfItem {
         val listed = listed(item)
         val record = store.record(item.key)
         // The library itself got these from the record, so a missing one means no.
@@ -153,6 +285,14 @@ class Connection internal constructor(
     }
 
     fun set(flag: ReadingFlag, on: Boolean, key: ShelfItem.Key) {
+        // What was chosen on the other side would still show otherwise.
+        for (other in guests?.others(key).orEmpty()) host(other)?.let { host ->
+            if (host.alone(ShelfItem(other.kind, other.id, "", 0, 0))[flag] != on) host.setAlone(flag, on, other.there)
+        }
+        host(key)?.setAlone(flag, on, key.there)
+    }
+
+    private fun setAlone(flag: ReadingFlag, on: Boolean, key: ShelfItem.Key) {
         if (!canChoose || ended) return
         store.set(flag, on, listed(ShelfItem(key.kind, key.id, "", 0, 0)))
         pages[key]?.refresh()
@@ -160,6 +300,8 @@ class Connection internal constructor(
 
     /** Whether the person may mark something as read, starred or for later here. */
     val canChoose get() = isLocal || sync.isPossible
+
+    fun canChoose(item: ShelfItem) = if (item.away == null) item.kind == ResourceKind.DOC && canChoose else guests?.service?.canChoose == true
 
     /** Stores something and starts to read its page. Returns the new article. */
     suspend fun collect(clip: Clip, later: Boolean = false): String = whole {
@@ -192,7 +334,7 @@ class Connection internal constructor(
         val library = library ?: return@whole "这里不能移到废纸篓。"
         var left = 0
         var reason: String? = null
-        for (item in items) try {
+        for (item in items) if (item.away == null) try {
             library.setArchived(item.id, true)
             forget(item.key)
             pages.remove(item.key)
@@ -212,6 +354,7 @@ class Connection internal constructor(
 
     /** What another app gets. The page of the article where there is one, as in Spark 1.0. Without one only the person's own text goes out. */
     suspend fun share(item: ShelfItem): Shared {
+        if (item.away != null) return guests?.service?.share(item.copy(away = null)) ?: Shared.Problem(MobileSession.ENDED)
         item.link?.let { ArticleBlock.webAddress(it) }?.let { return Shared.Page(it) }
         return try {
             val document = client.reader(item.key)
@@ -353,6 +496,21 @@ class MobileSession(
         library?.changed = null
     }
 
+    /** The lists of this phone show what the service has too. */
+    private fun welcome(connection: Connection) {
+        val library = library ?: return
+        val local = openLibrary() ?: return
+        local.welcome(Guests(connection, local, library))
+        showLibrary()
+    }
+
+    /** Somebody reads an article of the service. */
+    internal fun opened(page: ReaderPage, document: ReaderDocument, isReport: Boolean) {
+        val connection = page.connection
+        if (isReport || page.item.kind != ResourceKind.DOC || document.owner != connection.info.member || _connection.value !== connection) return
+        local?.guests?.row(page.key)?.takeIf { it.away == ShelfItem.Away.OWN }?.let { _librarySync.value?.want(it.copy(away = null)) }
+    }
+
     private fun choose() { _current.value = if (showsLocal) local else _connection.value }
 
     /** The library of this phone, also while a service is on the screen. */
@@ -361,7 +519,7 @@ class MobileSession(
         local?.let { return it }
         val info = LocalLibrary.INFO
         val store = ReadingStore(parts.library.notes, ReadingStore.Identity("local", info.workspace, info.member), scope, background)
-        val new = Connection(ReadingClient(LocalLibrary.ROUTE, "local", parts.library.transport(store::states), background), "local", info, ServiceMode.TEAM, Long.MAX_VALUE,
+        val new = Connection(ReadingClient(LocalLibrary.ROUTE, "local", parts.library.transport(store::states) { local?.guests?.snapshot() }, background), "local", info, ServiceMode.TEAM, Long.MAX_VALUE,
                              this, store, parts.library)
         new.clipper = Clipper(parts.library, parts.reader, parts.loader, parts.fitter, scope, background) { new.changed(it.id) }
         local = new
@@ -390,17 +548,9 @@ class MobileSession(
         if (_connection.value == null && store.load() == null) library?.wasOpen = true
     }
 
-    /** Or the welcome page, where a service can be connected. */
-    fun showService() {
-        local?.store?.flush()
-        showsLocal = false
-        library?.wasOpen = false
-        choose()
-    }
-
     /** The app comes to the front again. */
     fun resume() {
-        if (!showsLocal && library?.wasOpen == true) showLibrary() else if (showsLocal) {
+        if (!showsLocal && library != null && (library!!.wasOpen || isPaired)) showLibrary() else if (showsLocal) {
             local?.clipper?.run()
             begin()
         }
@@ -416,6 +566,7 @@ class MobileSession(
         }
         scope.launch { connection.sync.resume() }
         _librarySync.value?.let { scope.launch { it.resume() } }
+        local?.guests?.let { scope.launch { it.refresh(always = false) } }
     }
 
     /** What the reader did last goes to the service before the app sleeps. */
@@ -474,8 +625,6 @@ class MobileSession(
             try {
                 val paired = ReadingClient.pair(link, name.ifEmpty { "手机" }, chosen, transport, background)
                 wait(paired.client, paired.token, link.service, paired.status, remember)
-                // The person has just asked for this service.
-                if (_connection.value?.token == paired.token) showService()
             } catch (problem: ReadingProblem) {
                 if (problem.kind == Kind.LOST) _pairing.value = Pairing.Uncertain(link) else endPairing(pairingMessage(problem, link))
             }
@@ -532,6 +681,7 @@ class MobileSession(
         // This phone reads one space at a time, so it gives the earlier one back.
         withdraw(old?.client ?: replaced?.let { ReadingClient(it.route, it.token, transport, background) })
         stopLibrarySync()
+        local?.dismiss()
         val identity = ReadingStore.Identity(service.key, info.workspace, info.member)
         old?.end(keepsQuotes = old.store.identity == identity)
         ReadingStore.dropQuotes(notes, scope, except = identity)
@@ -549,6 +699,7 @@ class MobileSession(
         _notice.value = if (remember && !_remembers.value) NOT_KEPT else null
         new.sync.start()
         startLibrarySync(new)
+        welcome(new)
     }
 
     /** Words of the person's own material stay when only the thirty days are over. */
@@ -557,6 +708,7 @@ class MobileSession(
         if (!keepsQuotes) store.dropQuotes()
         store.flush()
         ended = true
+        pages.values.forEach { it.end() }
         pages.clear()
     }
 
@@ -692,6 +844,7 @@ class MobileSession(
             work = null
         }
         stopLibrarySync()
+        local?.dismiss()
         _connection.value?.end(keepsQuotes = isExpired)
         if (!isExpired) ReadingStore.dropQuotes(notes, scope)
         _connection.value = null

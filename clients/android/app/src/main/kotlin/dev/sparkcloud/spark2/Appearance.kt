@@ -2,13 +2,21 @@ package dev.sparkcloud.spark2
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.drawable.toDrawable
 import dev.sparkcloud.spark2.core.Bilingual
 import dev.sparkcloud.spark2.core.Palette
 import dev.sparkcloud.spark2.core.ReadingStyle
@@ -20,10 +28,18 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** The day or the night, for the whole app. */
+enum class DayNight(val title: String) {
+    SYSTEM("跟随系统"), LIGHT("浅色"), DARK("深色");
+
+    fun isNight(system: Boolean) = if (this == SYSTEM) system else this == DARK
+}
+
 /** How this phone shows Spark. It belongs to the device and not to an account. */
 class Appearance(private val kept: SharedPreferences, val fonts: FontShelf) {
     private var reading by mutableStateOf(ReadingStyle.of(kept.getString("reading", null)))
     private var colors by mutableStateOf(Palette.entries.firstOrNull { it.name == kept.getString("palette", null) } ?: Palette.CLOUD)
+    private var chosen by mutableStateOf(DayNight.entries.firstOrNull { it.name == kept.getString("look", null) } ?: DayNight.SYSTEM)
     private var words by mutableStateOf(Bilingual.Language.entries.firstOrNull { it.name == kept.getString("language", null) } ?: Bilingual.Language.BOTH)
 
     var style: ReadingStyle
@@ -32,6 +48,9 @@ class Appearance(private val kept: SharedPreferences, val fonts: FontShelf) {
     var palette: Palette
         get() = colors
         set(new) { colors = new; kept.edit().putString("palette", new.name).apply() }
+    var look: DayNight
+        get() = chosen
+        set(new) { chosen = new; kept.edit().putString("look", new.name).apply() }
     /** A text that was set in it goes back to the font of the system. */
     fun remove(face: FontShelf.Face) {
         fonts.remove(face)
@@ -160,3 +179,19 @@ class FontShelf(private val folder: File) {
 
 /** Han letters can be spread over a line only since Android 15. */
 val canSpreadHan get() = Build.VERSION.SDK_INT >= 35
+
+/** The bars of the system and the window before the first frame take the colours of the day or of the night. */
+fun ComponentActivity.dress() {
+    val appearance = (application as SparkApp).appearance
+    val night = appearance.look.isNight(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
+    enableEdgeToEdge(SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { night },
+                     SystemBarStyle.auto(android.graphics.Color.argb(0xE6, 0xFF, 0xFF, 0xFF), android.graphics.Color.argb(0x80, 0x1B, 0x1B, 0x1B)) { night })
+    if (this is MainActivity) window.setBackgroundDrawable(colors(appearance.palette, night).paper.toArgb().toDrawable())
+}
+
+/** The theme for an activity, which changes its bars before the content can set them for a page. */
+@Composable
+fun Dressed(dress: () -> Unit, content: @Composable () -> Unit) {
+    DisposableEffect(isNight()) { dress(); onDispose {} }
+    SparkTheme(content = content)
+}

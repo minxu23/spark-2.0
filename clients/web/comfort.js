@@ -44,7 +44,8 @@ globalThis.createComfort = host => {
 
   // A shortcut does what the button on screen does, so it is never more than what the page offers.
   function press(place, selector) {
-    const found = [...place.querySelectorAll(selector)].find(el => !el.disabled && !el.hidden && !el.closest("[hidden], [inert]"));
+    // What stands under 更多 works while that is closed.
+    const found = [...place.querySelectorAll(selector)].find(el => !el.disabled && !el.hidden && !el.closest("[hidden]:not(#reader-more), [inert]"));
     found?.click();
     return Boolean(found);
   }
@@ -62,7 +63,7 @@ globalThis.createComfort = host => {
   function inReader(key) {
     const place = $("dialog"), flag = { s: "starred", l: "later", m: "read" }[key];
     if (flag) return press(place, `[data-action="reader-flag"][data-value="${flag}"]`);
-    if (key === "o") return press(place, "#reader-outline-toggle");
+    if (key === "o") return press(place, "#reader-outline-toggle") || host.contents();
     return key === "f" && press(place, "#reader-focus");
   }
 

@@ -1,7 +1,6 @@
 package dev.sparkcloud.spark2
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,10 +9,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -23,7 +20,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -107,7 +103,7 @@ fun AssistantScreen(assistant: Assistant, saved: () -> Unit, close: () -> Unit) 
         Toggle("自动整理新节目", if (hasChoice) "关闭时，点「整理」才会调用模型。打开后，订阅收到有字幕或文字稿的新节目就会整理，每一期都会产生费用。不会下载音频。" else "先选好模型并保存，才能打开。",
                state.isAutomatic && hasChoice, hasChoice, assistant::setAutomatic)
     }
-    if (removing) AlertDialog({ removing = false }, { PlainButton("删除", Spark.colors.warm) { removing = false; assistant.removeKey(provider); fill(provider) } }, containerColor = Spark.colors.paper,
+    if (removing) Question({ removing = false }, { PlainButton("删除", Spark.colors.warm) { removing = false; assistant.removeKey(provider); fill(provider) } },
                               dismissButton = { PlainButton("取消") { removing = false } }, title = { Text("删除 ${provider.title} 的密钥？") }, text = { Text("以后要用这个服务，需要重新填写。") })
 }
 
@@ -117,9 +113,9 @@ fun <T> Pills(choices: List<Pair<T, String>>, chosen: T, choose: (T) -> Unit) =
     FlowRow(Modifier.selectableGroup(), Arrangement.spacedBy(8.dp)) {
         choices.forEach { (value, name) ->
             val on = value == chosen
-            Box(Modifier.heightIn(min = 48.dp).selectable(on, role = Role.RadioButton) { choose(value) }.padding(vertical = 5.dp).clip(RoundedCornerShape(8.dp))
-                    .background(if (on) Spark.colors.control else Spark.colors.soft).heightIn(min = 38.dp).padding(horizontal = 12.dp), Alignment.Center) {
-                Text(name, color = if (on) Spark.colors.onControl else Spark.colors.ink, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+            Box(Modifier.heightIn(min = 48.dp).selectable(on, role = Role.RadioButton) { choose(value) }.padding(vertical = 5.dp)
+                    .chip(on).heightIn(min = 38.dp).padding(horizontal = 14.dp), Alignment.Center) {
+                Text(name, color = if (on) Spark.colors.accent else Spark.colors.ink, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
             }
         }
     }

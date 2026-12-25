@@ -11,6 +11,13 @@ import kotlinx.coroutines.withContext
 
 /** One open article or episode draft. */
 class ReaderPage internal constructor(val item: ShelfItem, internal val connection: Connection) {
+    /** Where the text lies: the library of this phone or the service. */
+    val host: Connection get() = connection
+    /** The article as the lists of this phone name it. */
+    val listed: ShelfItem get() = if (connection.isLocal || connection.session.library == null) item
+        else item.copy(away = if (item.owner == connection.info.member) ShelfItem.Away.OWN else ShelfItem.Away.SHARED)
+    val key get() = listed.key
+
     enum class Pictures { NONE, LOADING, FAILED, READY }
 
     data class Heading(val block: Int, val level: Int, val title: String)
@@ -235,7 +242,10 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     /** The last paragraph that was recognized, because a long one takes a while. */
     private var sealed: Pair<String, PassageSeal>? = null
     /** Whether the person may mark this text and write about it here. */
-    val canNote get() = connection.isLocal || connection.sync.isPossible
+    val canNote get() = !connection.ended && (connection.isLocal || connection.sync.isPossible)
+    /** Nothing of it may be shown any more. */
+    val hasEnded get() = connection.ended
+    internal fun end() { _state.value = State() }
     /** The paragraph at the top of the screen. */
     internal val place: Int? get() = state.value.let { now -> places[now.section]?.let { now.lines.getOrNull(it) }?.let { now.current[it.block].paragraph } }
     /** Set while notes cannot be read or stored. */
@@ -258,7 +268,8 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         val text = now.paragraphs[section]?.getOrNull(paragraph) ?: return
         val seal = sealed?.takeIf { it.first === text }?.second ?: PassageSeal.of(text).also { sealed = text to it }
         store.change(item.key, shows = false) {
-            val new = it.copy(places = it.places + (section to ReadingPlace(paragraph, seal, line.part?.start ?: 0)), section = section, moved = connection.session.now())
+            val new = it.copy(places = it.places + (section to ReadingPlace(paragraph, seal, line.part?.start ?: 0)), section = section, moved = connection.session.now(),
+                              part = row.toFloat() / now.rows.getValue(section).size)
             if (connection.isLocal) new else new.of(digest).copy(seen = (saved ?: now.document).version, unsent = connection.sync.isOn)
         }
         if (!connection.isLocal) reportSoon()
@@ -332,6 +343,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         } catch (_: ReadingProblem) { null }
         // Some of its words may belong to others, who can take them back.
         if (isReport == true) store.dropQuotes(item.key)
+        connection.session.opened(this, document, isReport == true)
         connection.sync.settle(item.key, this)
     }
 
@@ -439,6 +451,8 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     }
 
     internal suspend fun failed(problem: ReadingProblem) {
+        // The next connection of the same account has the notes by now.
+        if (connection.ended) return
         val words = MobileSession.message(problem)
         if (problem.hidesContent) {
             // Nothing of it may stay readable.
@@ -533,7 +547,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     }
 
     /** It was in front of somebody for [ReadingRecord.STAY], which makes it one that was read, for a report on that. */
-    fun stayed() { if (state.value.document != null) store.change(item.key, shows = false) { it.copy(stayed = connection.session.now()) } }
+    fun stayed() { if (!connection.ended && state.value.document != null) store.change(item.key, shows = false) { it.copy(stayed = connection.session.now()) } }
 
     /** The end of a draft came on the screen. The end of a summary says nothing about the text it sums up. */
     fun reachedEnd() {

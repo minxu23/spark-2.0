@@ -86,6 +86,8 @@ internal object FeedText {
         if (html.length > LIMIT) return ""
         // Show notes are often plain lines.
         if (!MARK.containsMatchIn(html)) return tidy(entities(html).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n"))
+        // An address of a hundred thousand letters would be taken apart again for every link. Its folder leads to the same places.
+        val near = if (base == null || base.toString().length <= ADDRESS) base else base.resolve(".")?.takeIf { it.toString().length <= ADDRESS }
         val open = mutableListOf(Open(Kind.Text))
         val lists = mutableListOf<String>()
         var hidden: Pair<String, Int>? = null
@@ -158,7 +160,7 @@ internal object FeedText {
                     // Faces stand in the text. What is as small as a point only counts readers.
                     if (attribute("class", tag.more)?.let(FACE::containsMatchIn) == true) { write(alt); continue }
                     if (code > 0 || listOf("width", "height").any { (attribute(it, tag.more)?.toIntOrNull() ?: 40) < 40 }) continue
-                    val address = attribute("src", tag.more)?.let { absolute(it, base) }?.takeIf { it.isHttps } ?: continue
+                    val address = attribute("src", tag.more)?.let { absolute(it, near) }?.takeIf { it.isHttps } ?: continue
                     val picture = "![$alt](<$address>)"
                     if (lists.isNotEmpty()) { now().append(picture); continue }
                     // It stands alone, so the link or the bold words around it end before it and go on after it.
@@ -179,7 +181,7 @@ internal object FeedText {
                 "pre" -> if (tag.isEnd && code > 0) { code -= 1; now().append("\n```"); endBlock() } else if (!tag.isEnd) { endBlock(); code += 1; now().append("```\n") }
                 "strong", "b" -> if (tag.isEnd) close { it == Kind.Bold } else if (code == 0) begin(Kind.Bold)
                 "code" -> if (tag.isEnd) close { it == Kind.Code } else if (code == 0) begin(Kind.Code)
-                "a" -> if (tag.isEnd) close { it is Kind.Link } else if (code == 0) begin(Kind.Link(attribute("href", tag.more)?.let { absolute(it, base) }?.toString().orEmpty()))
+                "a" -> if (tag.isEnd) close { it is Kind.Link } else if (code == 0) begin(Kind.Link(attribute("href", tag.more)?.let { absolute(it, near) }?.toString().orEmpty()))
                 "blockquote" -> if (tag.isEnd) close { it == Kind.Quote } else { endBlock(); if (open.count { it.kind == Kind.Quote } < QUOTES) begin(Kind.Quote) }
                 "ul", "ol" -> {
                     if (tag.isEnd) lists.removeLastOrNull() else if (lists.size < DEPTH) lists += tag.name
