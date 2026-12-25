@@ -180,7 +180,6 @@ private fun VaultArticleScreen(connection: Connection, vault: Vault, item: Vault
     var file by remember(item) { mutableStateOf<String?>(null) }
     LaunchedEffect(item) { shown = vault.article(item.name)?.on(connection); isMissing = shown == null }
     val now = shown
-    file?.let { name -> now?.state?.files?.get(name)?.let { data -> return PrivateFileScreen(now.page, name, data) { file = null } } }
     BackHandler(onBack = close)
     val dark = isNight()
     val colors = colors(appearance.palette, appearance.style.sheet, dark)
@@ -202,6 +201,8 @@ private fun VaultArticleScreen(connection: Connection, vault: Vault, item: Vault
             }
         }
     }
+    // Over the article, which keeps its place.
+    file?.let { name -> now?.state?.files?.get(name)?.let { data -> PrivateFileScreen(now.page, name, data) { file = null } } }
 }
 
 /** The files of a folder that the person chose. */

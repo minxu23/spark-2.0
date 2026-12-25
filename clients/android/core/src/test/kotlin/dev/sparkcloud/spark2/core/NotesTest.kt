@@ -36,6 +36,24 @@ class NotesTest {
 
     private suspend fun Connection.edit(body: String) = editor("doc")!!.run { open(); change(body = body); save(); assertNotNull(state.value.saved) }
 
+    @Test fun wordsThatAreTooLongAreCutOnlyWhereSomethingWasPutIn() = runTest {
+        assertEquals("一二😀三四", SparkText.fitting("一二😀😀😀三四", "一二三四", 5))
+        assertEquals("一二三四", SparkText.fitting("一二三新四", "一二三四", 3))
+        assertEquals("一三四", SparkText.fitting("一三四", "一二三四", 2))
+        assertEquals("aab", SparkText.fitting("aaab", "ab", 3))
+        assertEquals("一二", SparkText.fitting("一二三", "", 2))
+        // Two devices wrote, and both texts were kept.
+        val connection = connection()
+        val page = connection.open("正文")
+        val both = "甲".repeat(3000) + "乙".repeat(3000)
+        connection.store.change(page.item.key) { it.copy(reflection = both) }
+        page.refresh()
+        page.setReflection("新" + both)
+        assertEquals(both, page.state.value.record.reflection)
+        page.setReflection(both.drop(1))
+        assertEquals(both.drop(1), page.state.value.record.reflection)
+    }
+
     @Test fun aHighlightCountsCharactersAndFollowsItsWords() = runTest {
         val connection = connection()
         val page = connection.open("开头。\n\n😀 **重点** 在这里。\n\n- 一\n- 二项")

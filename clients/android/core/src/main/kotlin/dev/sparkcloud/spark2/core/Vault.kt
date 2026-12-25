@@ -224,7 +224,7 @@ class Vault(private val root: File, private val scope: CoroutineScope, private v
 
     /** Copies the encrypted files to this phone. What was there before is replaced only when all of the new ones are here. */
     suspend fun bring(source: Source): String? {
-        if (state.value.busy) return null
+        if (state.value.busy) return "保险箱正忙，请稍后再放一次。"
         _state.update { it.copy(busy = true, problem = null) }
         val problem = disk {
             val making = File(root, ".new-" + UUID.randomUUID())
@@ -305,12 +305,12 @@ class Vault(private val root: File, private val scope: CoroutineScope, private v
         if (state.value.busy || password.isEmpty()) return false
         // Set before anything waits, so that two taps are one try.
         _state.update { it.copy(busy = true, problem = null) }
-        val waits = wait()
-        if (waits > 0) { _state.update { it.copy(busy = false, problem = waiting(waits)) }; return false }
         val mine = round
         var problem: String? = null
+        // Whoever leaves the page ends this at any point, and then another try must be possible.
         val found = try {
-            withContext(background) {
+            val waits = wait()
+            if (waits > 0) { problem = waiting(waits); null } else withContext(background) {
                 val lock = VaultFormat.lock(File(folder, VaultFormat.HEADER).contents() ?: throw IOException(), fewest)
                 VaultFormat.unlock(lock, password) { ensureActive() }
             }

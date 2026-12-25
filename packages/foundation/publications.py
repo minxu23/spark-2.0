@@ -76,12 +76,12 @@ def own_document(c, me, key, now):
 
 def prepare(c, user, data, now):
     from . import public_marks, public_pictures
-    from .public_text import origin, prepare as public_copy
+    from .public_text import origin, page, prepare as public_copy
     if set(data) == {"anchor"}:
         # One paragraph for an annotation, without the inline notes that a synced copy may carry.
         material, quote, item, _ = public_marks.anchor(c, user, data["anchor"], now)
         video = material.get("video")
-        url = "https://www.youtube.com/watch?v=" + video if video else material.get("page") or origin(material["body"][:4096].split("\n\n")[0])
+        url = "https://www.youtube.com/watch?v=" + video if video else material.get("page") or origin(material["body"][:4096].split("\n\n")[0]) or page(material["body"][:4096])[0]
         return dict(title=" ".join(material["title"].split())[:256], quote=quote, url=url, listed=bool(item))
     require(set(data) == {"id"} or set(data) == {"id", "placed"} and data["placed"] is True)
     row = own_document(c, user["id"], string(data, "id"), now)

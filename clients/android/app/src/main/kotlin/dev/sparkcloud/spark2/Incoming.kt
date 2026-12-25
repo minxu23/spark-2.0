@@ -46,8 +46,8 @@ class Incoming(
             var tooLarge = 0
             var room = LocalLibrary.MOST_BYTES
             for (uri in uris.take(LocalLibrary.MOST_FILES)) {
-                // Another app may name a file of Spark itself, which it could not read.
-                val file = if (uri.scheme != ContentResolver.SCHEME_CONTENT || uri.authority?.startsWith(context.packageName) == true) null else read(uri, room, context)
+                // Another app may name a file of Spark itself, which it could not read. The number of a user may stand before the name.
+                val file = if (uri.scheme != ContentResolver.SCHEME_CONTENT || uri.authority?.substringAfterLast('@')?.startsWith(context.packageName) == true) null else read(uri, room, context)
                 val written = file?.takeIf { it.data.size <= room && isText(it.name) }?.let { decoded(it.data) }
                 when {
                     file == null -> missed += 1

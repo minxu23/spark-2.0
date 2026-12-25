@@ -12,6 +12,8 @@ LIMIT = 300_000
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 INLINE = re.compile(r"(?<!`)(`{1,2})(?!`)[^\n`]{1,500}\1(?!`)")
 SOURCE = re.compile(r'''(?im)^(?:链接|原文链接|url|source_url|link)[:：]\s*["']?(https?://[^\s"'<>]+)["']?[ \t]*$''')
+# The line that the clients write above a page they read. It stands among the first ones.
+PAGE = re.compile(r"(?:- )?原网页[:：]\s*<?(https?://[^\s\"'<>]+)>?\s*")
 # Headings of the sections that hold private notes, in the spellings a Markdown reader treats alike.
 PRIVATE = r"(?:读后感|以前的划线)"
 # Possessive, so that a long run of spaces cannot be divided in countless ways.
@@ -32,6 +34,18 @@ def origin(header):
         except Problem:
             pass
     return ""
+
+
+def page(text):
+    """Takes the line with the page of the article out of its beginning. Returns the address, if everybody may see it, and the rest."""
+    from .library import may_be_told
+    rows = text.split("\n", 40)
+    found = [(index, match[1]) for index, row in enumerate(rows[:40]) if (match := PAGE.fullmatch(row))]
+    if len(found) != 1:
+        return "", text
+    (index, link), = found
+    rest = "\n".join(rows[:index] + rows[index + 1:]).lstrip("\n")
+    return origin("url: " + link) if may_be_told(link) else "", rest
 
 
 def hide_code(text):
@@ -147,6 +161,8 @@ def prepare(title, body, names=None):
     first, _, rest = text.partition("\n")
     if SOURCE.fullmatch(first):
         url, text = url or origin(first), rest
+    link, text = page(text)
+    url = url or link
 
     if places:
         # Such text written by the author must not be mistaken for a place.

@@ -111,6 +111,11 @@ object PublicPictures {
         class Picture(val number: Int) : Part
     }
 
+    /** The first words of a text. The marks of Markdown and those for pictures would be read as words. */
+    fun beginning(text: String, count: Int, limit: Int): String =
+        parts(text.take(limit * 4), count).filterIsInstance<Part.Words>().flatMap { it.text.lines() }
+            .map { ArticleText.plain(it.trimStart(' ', '\t', '>', '#')).trim() }.filter { it.isNotEmpty() }.joinToString("\n").firstPoints(limit)
+
     /** The text with its [count] pictures where the author had them. Those without a place come last. */
     fun parts(text: String, count: Int): List<Part> {
         val parts = mutableListOf<Part>()

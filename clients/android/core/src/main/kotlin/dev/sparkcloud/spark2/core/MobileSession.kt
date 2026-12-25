@@ -284,7 +284,6 @@ class Connection internal constructor(
 
     // Changing the library of this phone
 
-    /** A change that has begun is finished, also when its screen closes meanwhile. */
     /** The own copy that this service has of an article on the screen. Null when there is none, or it belongs to somebody else. */
     internal fun copy(page: ReaderPage): ShelfItem.Key? {
         if (ended) return null
@@ -295,6 +294,7 @@ class Connection internal constructor(
         return guests.others(page.key).firstOrNull { key -> guests.row(key)?.away in listOf(ShelfItem.Away.OWN, ShelfItem.Away.VERSION) }?.there
     }
 
+    /** A change that has begun is finished, also when its screen closes meanwhile. */
     internal suspend fun <T> whole(run: suspend CoroutineScope.() -> T): T = withContext(NonCancellable, run)
 
     /** An item with the choices made on this phone since the list was read. */

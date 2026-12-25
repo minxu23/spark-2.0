@@ -192,6 +192,7 @@ class Place {
     var beside by mutableStateOf(false)
     val wish = PlanWish()
     val todayRows = LazyListState()
+    val shelfRows = LazyListState()
     /** Of the page for tidying, which is left for a look at an article. */
     val tidyRows = LazyListState()
     private val rows = mutableMapOf<ShelfFilter, LazyListState>()
