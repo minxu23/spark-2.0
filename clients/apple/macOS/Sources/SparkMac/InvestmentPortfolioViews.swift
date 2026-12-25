@@ -159,7 +159,7 @@ struct InvestmentPortfolioPage: View {
                             InvestmentClock.day(item.at, in: entry.project.info.zone) + "　"
                                 + (item.data?["action"]?.string.map { InvestmentLabel.value("action", $0) } ?? InvestmentLabel.value("conclusion", item.text("conclusion")))
                         })
-                        column("结果", decisions.filter { $0.text("kind") == "outcome" }.suffix(3).map { $0.text("reason") })
+                        column("结果", decisions.filter { $0.text("kind") == "outcome" }.suffix(3).map { ([$0.text("reason")] + $0.lookedBack(next: false)).joined(separator: "\n") })
                     }
                 }.padding(.vertical, 10)
                 Theme.rule.frame(height: 1)

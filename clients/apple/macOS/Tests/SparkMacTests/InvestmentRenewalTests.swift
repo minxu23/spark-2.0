@@ -79,9 +79,9 @@ struct InvestmentRenewalTests {
     @Test func onlyTheRecorderDecidesAfresh() async throws {
         let f = try await Fixture()
         defer { f.close() }
-        #expect(try f.entry.records)
-        #expect(try Self.shared(f.entry.project, renewal: true).records)
-        #expect(try !Self.shared(f.entry.project, renewal: true, duties: ["sponsor"]).records)
+        #expect(try f.entry.canResolve)
+        #expect(try Self.shared(f.entry.project, renewal: true).canResolve)
+        #expect(try !Self.shared(f.entry.project, renewal: true, duties: ["sponsor"]).canResolve)
     }
 
     /// Looking back again is about the decision, never about the last look back.
@@ -95,8 +95,8 @@ struct InvestmentRenewalTests {
         #expect(outcome.lookedBack(next: false).count == 2)
         #expect(try f.decision("d1").lookedBack().isEmpty)
         let due = try f.entry.project.due(on: "2026-11-01", viewer: "local").filter { $0.record.type == "decision" }
-        #expect(due.map(\.record.id) == ["d2"] && due.map(\.record.about) == ["d1"])
-        #expect(try f.decision("d1").about == "d1")
+        #expect(due.map(\.record.id) == ["d2"] && due.map(\.record.decisionID) == ["d1"])
+        #expect(try f.decision("d1").decisionID == "d1")
     }
 
     // MARK: Objections on request

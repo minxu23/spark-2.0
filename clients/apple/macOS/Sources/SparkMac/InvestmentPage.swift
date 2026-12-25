@@ -490,7 +490,7 @@ struct InvestmentDueRow: View {
             else if context.editable {
                 if due.record.type == "decision" {
                     // The next look back is on the decision itself, not on the last look back.
-                    Button("记录结果…") { context.form("decision", preset: ["kind": "outcome", "about": .text(due.record.about), "action": .null], title: "记录后来的结果") }
+                    Button("记录结果…") { context.form("decision", preset: ["kind": "outcome", "about": .text(due.record.decisionID), "action": .null], title: "记录后来的结果") }
                 } else { Button("处理…") { context.form(due.record.type, due.record) } }
                 Button("明天再说") {
                     let tomorrow = InvestmentClock.day(InvestmentStore.today + 86_400, in: context.zone)
@@ -981,7 +981,7 @@ private struct InvestmentReports: View {
             ForEach(Array(main)) { decision in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(decision.data?["date"]?.string ?? InvestmentClock.day(decision.at, in: context.zone)).monospacedDigit()
+                        Text(decision.dated(in: context.zone)).monospacedDigit()
                         InvestmentChip(text: decision.data?["action"]?.string.map { InvestmentLabel.value("action", $0) }
                                        ?? InvestmentLabel.value("conclusion", decision.text("conclusion")))
                         Spacer()
@@ -989,7 +989,7 @@ private struct InvestmentReports: View {
                         if context.editable {
                             Button("更正…") { context.form("decision", preset: ["kind": "correction", "about": .text(decision.id), "action": .null], title: "更正决策") }
                             Button("记录结果…") { context.form("decision", preset: ["kind": "outcome", "about": .text(decision.id), "action": .null], title: "记录后来的结果") }
-                            if project.info.enterprise, context.entry.records, context.entry.renewal, decision.text("kind") == "resolution" {
+                            if project.info.enterprise, context.entry.canResolve, context.entry.renewal, decision.text("kind") == "resolution" {
                                 Button("重新论证…") { context.present(.renew(decision)) }
                             }
                         }

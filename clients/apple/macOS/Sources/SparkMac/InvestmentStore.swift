@@ -40,10 +40,10 @@ final class InvestmentStore {
         var outlook: Bool { remote.map { $0.link.info.investment?.outlook == true } ?? true }
         /// And for who answers for a resolution, who argues against it, looking back and deciding afresh.
         var renewal: Bool { remote.map { $0.link.info.investment?.renewal == true } ?? true }
-        /// Only the recorder enters a resolution or corrects one.
-        var records: Bool { remote.map { $0.participants.contains { $0.member == me && $0.duties.contains("recorder") } } ?? true }
         /// The same for reviews, committee memos and limits on who sees a material.
         var reviews: Bool { remote.map { $0.link.info.investment?.review == true } ?? true }
+        /// Only the recorder enters a resolution or corrects one.
+        var canResolve: Bool { remote.map { $0.participants.contains { $0.member == me && $0.duties.contains("recorder") } } ?? true }
         /// The part this person has in a round. Reading rights are enough to write an opinion.
         func role(in round: InvestmentRecord) -> String? {
             guard !project.info.archived, remote.map({ $0.loaded && !$0.readonly }) ?? true else { return nil }

@@ -191,7 +191,10 @@ struct InvestmentFields: View {
     }
 
     func hidden(_ field: InvestmentField) -> Bool {
-        if type == "decision", !entry.renewal, ["proposer", "owner", "stands", "process"].contains(field.key) || field.key == "nextReview" && draft.text("kind") == "outcome" { return true }
+        if type == "decision", !entry.renewal {
+            if ["proposer", "owner", "stands", "process"].contains(field.key) { return true }
+            if field.key == "nextReview", draft.text("kind") == "outcome" { return true }
+        }
         if case .member = field.control { return entry.members.count < 2 }
         if case .someone = field.control { return entry.members.count < 2 }
         // One that has been removed stays in sight, so that the record can be put right.

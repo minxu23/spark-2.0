@@ -15,7 +15,7 @@ extension InvestmentRecord {
     }
 
     /// The decision a look back or a correction belongs to, or else itself.
-    var about: String { data?["about"]?.string ?? id }
+    var decisionID: String { data?["about"]?.string ?? id }
 
     /// The day a decision was made, or else entered.
     func dated(in zone: TimeZone) -> String { data?["date"]?.string ?? InvestmentClock.day(at, in: zone) }

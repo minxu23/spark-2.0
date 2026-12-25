@@ -441,7 +441,8 @@ struct InvestmentOpinionForm: View {
     private var filled: Bool { rows.contains { SparkText.hasVisibleText($0.text) } }
 
     private func restore(_ entry: InvestmentStore.Entry) {
-        guard base == 0 else { return }
+        // The form can come back after the project was closed for a while. What was typed stays.
+        guard base == 0, !filled else { return }
         guard let draft = entry.opinion(in: round) else {
             rows = Self.kinds(entry.role(in: round) ?? "").map { Row(kind: $0) }
             return

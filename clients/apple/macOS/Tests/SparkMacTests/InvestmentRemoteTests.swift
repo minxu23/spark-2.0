@@ -392,13 +392,13 @@ struct InvestmentRemoteTests {
     @Test func anObjectionIsAskedForAndADecisionLookedBackOn() async throws {
         let a = try await Person("A"), b = try await Person("B"), id = try await both(a, b, access: "edit"), lead = a.link.info.member, guest = b.link.info.member
         let mine = try #require(a.store.entry(id))
-        #expect(mine.renewal && mine.records && InvestmentRoundForm.choices(mine).contains("challenger"))
+        #expect(mine.renewal && mine.canResolve && InvestmentRoundForm.choices(mine).contains("challenger"))
         let due = InvestmentClock.day(InvestmentStore.today + 3 * 86_400, in: .gmt)
         try await a.store.write(id, [.init("option", "a1", ["name": "暂缓", "baseline": true]), .init("thesis", "t1", ["statement": "订单会来", "status": "pending", "owner": .text(lead)])])
         try await a.store.write(id, [.init("round", "r1", ["question": "要不要扩产？", "materials": [], "due": .text(due), "timezone": "Asia/Shanghai",
                                                            "reviewers": [["member": .text(guest), "role": "challenger"], ["member": .text(lead), "role": "finance"]]])])
         await b.store.load(open: id)
-        #expect(try !#require(b.store.entry(id)).records)
+        #expect(try !#require(b.store.entry(id)).canResolve)
         if let path = ProcessInfo.processInfo.environment["SPARK_RENEWAL_SNAPSHOT"] {
             _ = NSApplication.shared
             let folder = URL(fileURLWithPath: path, isDirectory: true), prefs = ReaderPreferences(defaults: nil, selection: .app)
