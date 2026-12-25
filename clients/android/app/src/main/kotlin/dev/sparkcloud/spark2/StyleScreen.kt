@@ -107,7 +107,7 @@ fun StyleChoices(appearance: Appearance) {
     PlainButton("恢复默认版式") { appearance.style = ReadingStyle() }
     Meta("版式只存在这台手机上。文字大小还会跟随系统设置。")
     removing?.let { face ->
-        AlertDialog({ removing = null }, { PlainButton("删除", Spark.colors.warm) { fonts.remove(face); removing = null } }, containerColor = Spark.colors.paper,
+        AlertDialog({ removing = null }, { PlainButton("删除", Spark.colors.warm) { appearance.remove(face); removing = null } }, containerColor = Spark.colors.paper,
                     dismissButton = { PlainButton("取消") { removing = null } }, title = { Text("删除字体「${face.title}」？") }, text = { Text("以后要用，需要重新加入。") })
     }
 }

@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -260,8 +261,19 @@ private fun Pages(page: ReaderPage, name: String, data: ByteArray) {
     problem?.let { return Inset { Note(it) } }
     val now = paper ?: return Working("正在打开…")
     val rows = rememberLazyListState(page.page(name).coerceIn(0, now.count - 1))
-    LaunchedEffect(rows) { snapshotFlow { rows.firstVisibleItemIndex }.collect { page.keepPage(name, it) } }
+    LaunchedEffect(rows) { 
+        // The page that fills the middle, not the one whose last line can still be seen.
+        snapshotFlow { rows.layoutInfo.run { visibleItemsInfo.lastOrNull { it.offset <= (viewportStartOffset + viewportEndOffset) / 2 }?.index } }.collect { if (it != null) page.keepPage(name, it) }
+    }
     var zoom by remember { mutableFloatStateOf(1f) }
+    val side = rememberScrollState()
+    // Where the left edge belongs, so that what lies between the fingers stays there.
+    var edge by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(zoom) {
+        // The pages must have their new width first.
+        withFrameNanos {}
+        side.scrollTo(edge.roundToInt())
+    }
     val sizes = remember(now) { mutableMapOf<Int, Float>() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val width = maxWidth * zoom
@@ -269,16 +281,25 @@ private fun Pages(page: ReaderPage, name: String, data: ByteArray) {
         LazyColumn(Modifier.fillMaxSize().pointerInput(Unit) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false)
+                var isPinching = false
                 do {
                     val event = awaitPointerEvent()
                     // One finger goes on moving the pages.
                     if (event.changes.count { it.pressed } > 1) {
-                        zoom = (zoom * event.calculateZoom()).coerceIn(1f, 4f)
+                        if (!isPinching) { isPinching = true; edge = side.value.toFloat() }
+                        val before = zoom
+                        zoom = (before * event.calculateZoom()).coerceIn(1f, 4f)
+                        val grown = zoom / before
+                        val middle = event.calculateCentroid()
+                        if (grown != 1f && middle != Offset.Unspecified) {
+                            edge = ((edge + middle.x) * grown - middle.x).coerceAtLeast(0f)
+                            rows.requestScrollToItem(rows.firstVisibleItemIndex, ((rows.firstVisibleItemScrollOffset + middle.y) * grown - middle.y).roundToInt())
+                        }
                         event.changes.forEach { it.consume() }
                     }
                 } while (event.changes.any { it.pressed })
             }
-        }.horizontalScroll(rememberScrollState()).width(width), rows, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        }.horizontalScroll(side).width(width), rows, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items((0 until now.count).toList()) { index ->
                 var shape by remember { mutableFloatStateOf(sizes[index] ?: sizes.values.firstOrNull() ?: 0.707f) }
                 var shown by remember { mutableStateOf<Bitmap?>(null) }

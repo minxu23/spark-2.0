@@ -100,9 +100,10 @@ class Connection internal constructor(
     suspend fun refreshLists() {
         _changes.value += 1
         // A search reads every text, so it is not repeated for each article that comes.
-        for (list in listOf(today) + lists.values) if (list.state.value.loaded && !list.isSearch) list.reload()
-        if (facets.state.value.value != null) facets.load()
-        if (brief.state.value.value != null) brief.load()
+        // A list still on its first answer asks again, because that answer may be from before the change.
+        for (list in listOf(today) + lists.values) if (list.state.value.let { it.loaded || it.loading } && !list.isSearch) list.reload()
+        if (facets.state.value.let { it.value != null || it.loading }) facets.load()
+        if (brief.state.value.let { it.value != null || it.loading }) brief.load()
         if (isLocal) session.subscriptions?.count()
     }
 
