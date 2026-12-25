@@ -37,7 +37,7 @@ import ServiceManagement
     static func configure(_ enabled: Bool, library: LibraryLocation) async throws {
         try await configure(enabled,library:library,defaults:.standard) { register in
             try await removeFormer()
-            if register { try await job.register() } else { try await job.unregister() }
+            if register { try await job.renew() } else { try await job.unregister() }
         }
     }
 
@@ -53,7 +53,7 @@ import ServiceManagement
             do { try await removeFormer() } catch { return }
             if forbidden { UserDefaults.standard.removeObject(forKey:key) }
             guard target(.standard) != nil else { return }
-            try? await job.renew()
+            try? await job.renew(while: { target(.standard) != nil })
         }
     }
 

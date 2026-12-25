@@ -35,7 +35,41 @@ struct BackgroundJob {
 
     var status: SMAppService.Status { launch.isInstalled ? SMAppService.statusForLegacyPlist(at: launch.file) : .notRegistered }
 
-    @MainActor func register() async throws {
+    @MainActor private static var last: Task<Void, any Error>?
+    /// A stop and a start take seconds. Two at once could leave a job behind that was just switched off.
+    @MainActor private static func inTurn(_ operation: @escaping @MainActor () async throws -> Void) async throws {
+        let before = last
+        let turn = Task { @MainActor in
+            _ = await before?.result
+            try await operation()
+        }
+        last = turn
+        try await turn.value
+    }
+
+    @MainActor func register() async throws { try await Self.inTurn { try await install() } }
+
+    @MainActor func unregister() async throws {
+        try await Self.inTurn {
+            try await launch.stop()
+            if launch.isInstalled { try FileManager.default.removeItem(at: launch.file) }
+        }
+    }
+
+    /// Register only what is missing or different, for example after Spark was moved. A job that already runs is left alone.
+    @MainActor func renew(while wanted: @escaping @MainActor () -> Bool = { true }) async throws {
+        try await Self.inTurn {
+            guard wanted() else { return }
+            func values(_ data: Data?) -> NSDictionary? {
+                data.flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? NSDictionary
+            }
+            if let current = values(try? configuration()), values(try? Data(contentsOf: launch.file)) == current, await launch.isLoaded { return }
+            guard status != .requiresApproval else { return }
+            try await install()
+        }
+    }
+
+    @MainActor private func install() async throws {
         try await launch.stop()
         try FileManager.default.createDirectory(at: launch.file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try configuration().write(to: launch.file, options: .atomic)
@@ -46,21 +80,6 @@ struct BackgroundJob {
                 throw error
             }
         }
-    }
-
-    @MainActor func unregister() async throws {
-        try await launch.stop()
-        if launch.isInstalled { try FileManager.default.removeItem(at: launch.file) }
-    }
-
-    /// Needed when Spark was moved, or somebody removed the job.
-    @MainActor func renew() async throws {
-        func values(_ data: Data?) -> NSDictionary? {
-            data.flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? NSDictionary
-        }
-        if let wanted = values(try? configuration()), values(try? Data(contentsOf: launch.file)) == wanted, await launch.isLoaded { return }
-        guard status != .requiresApproval else { return }
-        try await register()
     }
 }
 

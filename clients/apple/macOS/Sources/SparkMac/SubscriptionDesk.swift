@@ -415,6 +415,7 @@ private struct SubscriptionActions:View {
     @Environment(\.dismiss) private var dismiss
     @State private var showModels=false
     @State private var background=false
+    @State private var changing=false
     @State private var error=""
     var body:some View {
         VStack(alignment:.leading,spacing:20) {

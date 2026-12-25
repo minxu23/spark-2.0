@@ -37,7 +37,7 @@ import Foundation
 
     static func renew() {
         guard CaptionRelayStore.own.settings != nil else { return }
-        Task { try? await job.renew() }
+        Task { try? await job.renew(while: { CaptionRelayStore.own.settings != nil }) }
     }
 
     static func enable(_ link: ServiceLink, label: String, store: CaptionRelayStore = .own,
