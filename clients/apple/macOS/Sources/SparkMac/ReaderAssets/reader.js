@@ -7,7 +7,7 @@ const make = (tag, text, cls) => {
   return el
 }
 const notes = [], parts = []
-let active, ready = false
+let active, landing, ready = false
 function jump(id) {
   const target = document.getElementById(id)
   if (!target) return
@@ -19,10 +19,12 @@ function jump(id) {
   }
   target.scrollIntoView({block:'center'})
   active?.classList.remove('focused')
+  void target.offsetWidth // Start the wash again on a second jump to the same place.
   target.classList.add('focused')
   active = target
   if (ready && episode && target.getClientRects().length) bridge(spot())
-  setTimeout(()=>target.classList.remove('focused'),1600)
+  clearTimeout(landing)
+  landing = setTimeout(()=>target.classList.remove('focused'),1600)
 }
 function appearance(style) {
   for (const [key,value] of Object.entries(style)) document.documentElement.style.setProperty('--'+key,value)
