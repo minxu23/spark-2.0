@@ -39,7 +39,14 @@ struct ResearchTop: View {
     let research: Research
     @Environment(Place.self) private var place
     @State private var adding = false
-    @State private var reviewing: InvestmentRecord?
+    @State private var reviewing: Reviewing?
+
+    /// Another judgement takes the top as soon as this one is reviewed, so the form keeps its own project.
+    private struct Reviewing: Identifiable {
+        let file: ResearchFile
+        let thesis: InvestmentRecord
+        var id: String { file.id + thesis.id }
+    }
 
     /// As the first row of the page.
     static func row(_ research: Research, @ViewBuilder buttons: () -> some View) -> some View {
@@ -51,12 +58,12 @@ struct ResearchTop: View {
             if let lead = research.lead { judgement(lead) } else if research.projects?.isEmpty == true || research.hasNoJudgement { start } else {
                 // On its way, or it could not be read, which the list below says.
                 EvidencePicture(evidence: [], seed: 4).padding(.horizontal, -21)
-                    .overlay { if research.projects == nil, research.problem == nil { ProgressView("正在读取…").tint(Color.onBlue) } }
+                    .overlay { if research.frontProblem == nil { ProgressView("正在读取…").tint(Color.onBlue) } }
             }
         }
         .foregroundStyle(Color.onBlue).buttonStyle(.plain)
         .sheet(isPresented: $adding) { NewProjectForm(research: research) { place.study(.project($0)) } }
-        .sheet(item: $reviewing) { one in if let lead = research.lead { ReviewForm(file: research.file(lead.project.id), thesis: one) } }
+        .sheet(item: $reviewing) { ReviewForm(file: $0.file, thesis: $0.thesis) }
     }
 
     private var start: some View {
@@ -108,7 +115,7 @@ struct ResearchTop: View {
     /// The form at once, when the judgement is here and the person may review it. Its page says otherwise why not.
     private func review(_ lead: ResearchLead) {
         let file = research.file(lead.project.id)
-        if let one = file.contents?.record("thesis", lead.thesis), file.mayReview(one) { reviewing = one } else { place.study(.judgement(project: lead.project.id, id: lead.thesis)) }
+        if let one = file.contents?.record("thesis", lead.thesis), file.mayReview(one) { reviewing = Reviewing(file: file, thesis: one) } else { place.study(.judgement(project: lead.project.id, id: lead.thesis)) }
     }
 }
 
@@ -150,7 +157,7 @@ struct ResearchFront: View {
             }
             .plainRow()
             if asks { ask.plainRow() }
-            if let problem = research.problem { Note(text: problem, action: ("重试", { Task { await research.load() } })).plainRow() }
+            if let problem = research.frontProblem { Note(text: problem, action: ("重试", { Task { await research.load(); await research.loadFront() } })).plainRow() }
             ForEach(outlines) { one in
                 Button { place.study(.project(one.id)) } label: { OutlineRow(outline: one, isAbove: one.id == research.lead?.project.id) }
                     .buttonStyle(.plain).linedRow(top: 9, bottom: 9, isLast: one.id == outlines.last?.id)

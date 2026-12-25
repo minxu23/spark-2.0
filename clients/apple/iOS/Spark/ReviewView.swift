@@ -120,8 +120,8 @@ private struct ServiceReview: View {
                     rows
                 }
                 .pageList().centred()
-                .refreshable { await research.load(); await load() }
-                .bluePage("复盘") { ToolbarItemGroup { } }
+                .refreshable { await research.load(); await research.loadFront(); await load() }
+                .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
             } else {
                 List(selection: $place.review) { rows }
                     .pageList().centred()

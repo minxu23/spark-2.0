@@ -53,6 +53,9 @@ extension Research {
     /// Changes when other projects have to be read, or one of them changed.
     public var frontStamp: String { chosen.map { "\($0.id) \($0.updated)" }.joined(separator: "\n") }
 
+    /// Why the first page does not have everything.
+    public var frontProblem: String? { problem ?? chosen.lazy.compactMap { self.file($0.id).problem }.first }
+
     public func loadFront() async {
         for project in chosen {
             guard !Task.isCancelled else { return }

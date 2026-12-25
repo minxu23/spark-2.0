@@ -89,7 +89,7 @@ struct ReviewOverview: View {
                     entries
                 }
                 .pageList().centred()
-                .refreshable { await research.load() }
+                .refreshable { await research.load(); await research.loadFront() }
                 .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
             } else {
                 List {
