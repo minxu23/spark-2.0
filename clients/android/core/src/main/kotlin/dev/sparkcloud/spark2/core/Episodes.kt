@@ -112,6 +112,8 @@ class Episodes internal constructor(
         val language: String,
         /** Whether a summary makes sense. A short text and a report need none. */
         val canSum: Boolean,
+        /** Gets a guide to its sections and no short summary. */
+        val isPaper: Boolean = false,
         /** So many paragraphs are in another language and have no translation yet. */
         val untranslated: Int = 0,
     ) {
@@ -224,7 +226,7 @@ class Episodes internal constructor(
         val material = try { library.material(id) } catch (_: LocalLibrary.Problem) { null }
         val kind = material?.takeIf { !it.isWaiting }?.let { withContext(session.background) { kind(it) } }
         val offer = if (kind == null) null else Offer(kind, material.writer, material.hasWords, material.audio != null, material.seconds,
-                                                      withContext(session.background) { Transcript.language(material.title + "\n" + material.text) }, material.isWorkable,
+                                                      withContext(session.background) { Transcript.language(material.title + "\n" + material.text) }, material.isWorkable, material.isPaper,
                                                       withContext(session.background) { untranslated(material) })
         _state.update { it.copy(offers = if (offer == null) it.offers - id else it.offers + (id to offer)) }
     }
@@ -796,11 +798,11 @@ class Episodes internal constructor(
         return Ask { prompt, limit, seconds -> withContext(here) { ask.ask(prompt, limit, seconds) } }
     }
 
-    private fun summary(summary: EpisodePrompt.Summary, video: String?, client: ModelClient, source: String, count: Int): String {
+    private fun summary(summary: EpisodePrompt.Summary, video: String?, client: ModelClient, source: String, count: Int, heading: String = "小结", most: Int = EpisodePrompt.MOST): String {
         // Nothing after that was sent.
-        val part = if (count > EpisodePrompt.MOST) "的前 ${maxOf(1, EpisodePrompt.MOST * 100L / count)}%" else ""
+        val part = if (count > most) "的前 ${maxOf(1, most * 100L / count)}%" else ""
         return listOf(
-            "## 小结",
+            "## $heading",
             if (summary.tldr.isEmpty()) "" else "**${EpisodePrompt.contained(summary.tldr)}**",
             if (summary.guests.isEmpty()) "" else "嘉宾：" + summary.guests.joinToString("、"),
             if (summary.topics.isEmpty()) "" else "话题：" + summary.topics.joinToString("、"),
@@ -813,7 +815,13 @@ class Episodes internal constructor(
     private suspend fun sum(id: String, material: LocalLibrary.Material, client: ModelClient): Outcome {
         if (!material.isWorkable) throw ModelClient.Failure("正文太短，不用写小结。")
         val ask = ask(LocalLibrary.Desk.Article(id), client)
-        step(id, "正在写小结")
+        step(id, if (material.isPaper) "正在写导读" else "正在写小结")
+        if (material.isPaper) {
+            val text = withContext(session.background) { ArticleText.plain(Paper.beforeReferences(ArticleTranslation.original(material.text))) }
+            val guide = EpisodePrompt.parsePaper(ask.ask(EpisodePrompt.paper(material.source, material.title, text.firstPoints(Paper.MOST), usedTags(id, client)), 4000, 600))
+            put(id, summary(guide.copy(topics = emptyList()), null, client, "原文", text.length, "导读", Paper.MOST), guide, client)
+            return Outcome("已写好导读", true)
+        }
         if (!material.isEpisode) {
             val text = withContext(session.background) { ArticleText.plain(ArticleTranslation.original(material.text).firstPoints(2 * EpisodePrompt.MOST)) }
             val summary = EpisodePrompt.parseArticle(ask.ask(EpisodePrompt.article(material.source, material.title, text, usedTags(id, client)), 4000, 600))

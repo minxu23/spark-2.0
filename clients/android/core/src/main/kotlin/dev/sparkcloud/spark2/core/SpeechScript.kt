@@ -19,6 +19,7 @@ internal object Prompts {
     val speakers by lazy { read("speakers") }
     val episode by lazy { read("episode") }
     val article by lazy { read("article") }
+    val paper by lazy { read("paper") }
     val translateArticle by lazy { read("translate-article") }
     val followUp by lazy { read("follow-up") }
     val discussWords by lazy { read("discuss-words") }

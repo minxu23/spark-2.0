@@ -13,6 +13,8 @@ class LookBack internal constructor(
     val quotes: List<Quote>,
     /** Articles with notes, and all highlights. */
     val noted: Int, val marks: Int,
+    /** Articles with words of the person: a remark or a reflection. */
+    val remarked: Int,
     val reports: Int, val topics: Int,
 ) {
     class Top(val name: String, val quotes: List<Quote>)
@@ -27,7 +29,7 @@ class LookBack internal constructor(
         const val LEAST = 4
 
         /** One article with everything that is known about it. */
-        class Read(val key: ShelfItem.Key, val title: String, val opened: Long?, val marks: List<Highlight>, val tags: List<String>, val isNoted: Boolean)
+        class Read(val key: ShelfItem.Key, val title: String, val opened: Long?, val marks: List<Highlight>, val tags: List<String>, val isNoted: Boolean, val isReflected: Boolean = false)
 
         fun of(all: List<Read>, wrong: Map<String, Long>, reports: Int, topics: Int, now: Long): LookBack {
             val since = now - WEEK
@@ -40,7 +42,8 @@ class LookBack internal constructor(
                 ?.let { name -> Top(name, late.filter { name in it.first.tags }.flatMap { (one, marks) -> marks.mapNotNull { quote(one, it) } }.sortedByDescending { it.created }) }?.takeIf { it.quotes.isNotEmpty() }
             // What was marked a moment ago needs no reminder.
             val (new, old) = all.flatMap { one -> one.marks.mapNotNull { quote(one, it) } }.sortedBy { it.id }.shuffled(Random(day(now).toEpochDay())).partition { it.created >= since }
-            return LookBack(all.count { it.opened != null && it.opened in since..now }, marked, top, old + new, all.count { it.isNoted }, all.sumOf { it.marks.size }, reports, topics)
+            return LookBack(all.count { it.opened != null && it.opened in since..now }, marked, top, old + new, all.count { it.isNoted }, all.sumOf { it.marks.size },
+                            all.count { one -> one.isReflected || one.marks.any { it.note.isNotBlank() } }, reports, topics)
         }
     }
 }
@@ -66,7 +69,7 @@ suspend fun Connection.lookBack(): LookBack? {
         val records = records(key)
         if (records.all { it == ReadingRecord() }) return@mapNotNull null
         LookBack.Companion.Read(key, title, records.mapNotNull { listOfNotNull(it.stayed, it.moved).maxOrNull() }.maxOrNull(), records.flatMap { it.highlights }.distinctBy { it.key },
-                                records.flatMap { it.tags }.distinct(), records.any { it.hasNotes })
+                                records.flatMap { it.tags }.distinct(), records.any { it.hasNotes }, records.any { it.reflection.isNotBlank() })
     }
     val topics = topicCount()
     val reports = entries.count { it.category == "报告" } + away.count { it.category == "报告" }

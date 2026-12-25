@@ -45,6 +45,7 @@ import dev.sparkcloud.spark2.core.ArticleBlock
 import dev.sparkcloud.spark2.core.Bilingual
 import dev.sparkcloud.spark2.core.PageReader
 import dev.sparkcloud.spark2.core.ReaderPage
+import dev.sparkcloud.spark2.core.WebAddress
 import java.io.IOException
 
 /** The page that an article was made of: its text as it reads now, or the page itself. */
@@ -85,7 +86,7 @@ fun WebScreen(page: ReaderPage, /** Always an encrypted one. The browser gets th
                 Buttons { PictureButton(R.drawable.out, "在浏览器中打开") { context.browse(page.state.value.original ?: address) } }
             }
             val read = text
-            if (isWhole) WholePage(address)
+            if (isWhole) SitePage(address)
             else if (read == null) Page { why?.let { Note(it, "重试") { tries += 1 } } ?: Working("正在提取正文…") }
             else CompositionLocalProvider(LocalReadingLook provides ReadingLook(appearance.style)) { Extracted(page, address, read.first, read.second) }
         }
@@ -113,12 +114,12 @@ private fun Extracted(page: ReaderPage, address: String, title: String, state: R
 /** The page as its site made it, in its own colours. Nothing of it stays on this phone. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun WholePage(address: String) {
+internal fun SitePage(address: String, /** The page asks for a proof, so it keeps its cookies until it closes. */ isProof: Boolean = false, shown: (WebView?) -> Unit = {}) {
     var isBroken by remember { mutableStateOf(false) }
     if (isBroken) return Page { Note("这个网页在这里打不开。可以重试，或用右上角的按钮在浏览器中打开。", "重试") { isBroken = false } }
-    var shown by remember { mutableStateOf<WebView?>(null) }
+    var view by remember { mutableStateOf<WebView?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
-    BackHandler(canGoBack) { shown?.goBack() }
+    BackHandler(canGoBack && !isProof) { view?.goBack() }
     AndroidView({ context ->
         try {
             WebView(context).apply {
@@ -138,22 +139,31 @@ private fun WholePage(address: String) {
                 }
                 webViewClient = object : WebViewClient() {
                     // Only pages. An address of another kind would open an app that nobody asked for.
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = ArticleBlock.webAddress(request.url.toString()) == null
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                        val url = request.url.toString()
+                        if (request.url.scheme?.lowercase() != "http" || !request.isForMainFrame) return ArticleBlock.webAddress(url) == null
+                        // Short addresses still lead to one without encryption, which Android refuses.
+                        WebAddress.encrypted(url)?.let(view::loadUrl)
+                        return true
+                    }
                     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) { canGoBack = view.canGoBack() }
                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) { if (request.isForMainFrame) isBroken = true }
                     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { isBroken = true; return true }
                 }
-                CookieManager.getInstance().run { setAcceptCookie(false); setAcceptThirdPartyCookies(this@apply, false) }
+                if (isProof) ProofCookies.begin() else ProofCookies.apply()
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                 // Without the name of this app, as `PageCapture` does.
                 loadUrl(address, mapOf("X-Requested-With" to ""))
-                shown = this
+                view = this
+                shown(this)
             }
         } catch (_: RuntimeException) {
             // The system part that shows web pages is missing or being updated.
             android.view.View(context).also { isBroken = true }
         }
-    }, Modifier.fillMaxSize(), onRelease = { view ->
-        (view as? WebView)?.run { stopLoading(); destroy() }
+    }, Modifier.fillMaxSize(), onRelease = { old ->
+        shown(null)
+        (old as? WebView)?.run { stopLoading(); destroy(); if (isProof) ProofCookies.end() }
         WebStorage.getInstance().deleteAllData()
     })
 }

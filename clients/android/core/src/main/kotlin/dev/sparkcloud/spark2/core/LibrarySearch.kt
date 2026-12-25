@@ -61,7 +61,7 @@ class SearchWords(text: String) {
         if (isEmpty || !mayStand(body)) return null
         var isThere = false
         for (part in SparkText.paragraphs(body)) {
-            if (part == LocalLibrary.PLACEHOLDER) continue
+            if (part == LocalLibrary.PLACEHOLDER || part == LocalLibrary.UNREAD) continue
             val isHere = stand(part)
             isThere = isThere || isHere
             // Marks may stand in the middle of the words.

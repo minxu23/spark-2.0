@@ -94,7 +94,24 @@ internal object EpisodePrompt {
 
     /** [used] were given before. Without them every article would get words of its own. */
     fun article(source: String, title: String, text: String, used: List<String> = emptyList()): String = Prompts.fill(Prompts.article, "source" to source, "title" to title,
-        "existing" to if (used.isEmpty()) "" else "\n已经用过的标签（合适就沿用同一个写法，不合适再起新的）：" + used.take(USED_TAGS).joinToString("、") + "\n", "text" to text.firstPoints(MOST))
+        "existing" to existing(used), "text" to text.firstPoints(MOST))
+
+    /** The guide of a paper, word for word as in Spark 1.0. */
+    fun paper(source: String, title: String, text: String, used: List<String> = emptyList()): String =
+        Prompts.fill(Prompts.paper, "source" to source, "title" to title, "existing" to existing(used), "text" to text)
+
+    private fun existing(used: List<String>) = if (used.isEmpty()) "" else "\n已经用过的标签（合适就沿用同一个写法，不合适再起新的）：" + used.take(USED_TAGS).joinToString("、") + "\n"
+
+    private val RULE = Regex("-{3,}|\\*{3,}|_{3,}")
+    private val OWN = Regex("#+\\s*(正文|摘要)")
+    private val LARGE = Regex("^#{1,2}\\s+")
+
+    /** A heading of the model must not end the section of the guide. */
+    fun parsePaper(answer: String): Summary = parseArticle(answer).let { found ->
+        found.copy(body = found.body.lines().map { it.trim() }.filterNot(RULE::matches).joinToString("\n") { line ->
+            OWN.matchEntire(line)?.let { "**${it.groupValues[1]}**" } ?: line.replace(LARGE, "### ")
+        })
+    }
 
     const val USED_TAGS = 40
     private val TAGS = Regex("[\\s\\-*#>]*TAGS\\**\\s*[:：]\\**(.*)", RegexOption.IGNORE_CASE)

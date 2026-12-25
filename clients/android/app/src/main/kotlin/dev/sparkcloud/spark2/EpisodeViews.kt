@@ -64,6 +64,7 @@ fun EpisodeBar(page: ReaderPage, episodes: Episodes, place: Place) {
     val job = state.job(id)
     var listening by rememberSaveable { mutableStateOf(false) }
     var translating by rememberSaveable { mutableStateOf(false) }
+    var guiding by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(reading.document?.rev) { episodes.look(id) }
     // The summary came while the page was open.
     var worked by remember { mutableStateOf(false) }
@@ -85,12 +86,18 @@ fun EpisodeBar(page: ReaderPage, episodes: Episodes, place: Place) {
     val sums = offer.writer == null && reading.digest == null && offer.canSum && offer.kind != Episodes.Offer.Kind.AUDIO && (failed == null || failed.isTranslation)
     val translates = offer.canTranslate && failed?.isTranslation != true
     if (sums || translates) FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-        if (sums) PlainButton(if (offer.kind == Episodes.Offer.Kind.ARTICLE) "写小结" else "整理") { episodes.withModel(place) { session.work { episodes.start(id, title) } } }
+        if (sums) PlainButton(if (offer.isPaper) "写导读" else if (offer.kind == Episodes.Offer.Kind.ARTICLE) "写小结" else "整理") {
+            // A whole paper costs far more than an article.
+            episodes.withModel(place) { if (offer.isPaper) guiding = true else session.work { episodes.start(id, title) } }
+        }
         if (translates) PlainButton(if (reading.bilingual == null) "翻译成中文" else "补上译文") { episodes.withModel(place) { translating = true } }
     }
     if (translating) Question({ translating = false }, { PlainButton("翻译") { translating = false; session.work { episodes.translate(id, title) } } },
                                  dismissButton = { PlainButton("取消") { translating = false } }, title = { Text("翻译这一篇？") },
                                  text = { Text("还没有译文的 ${offer.untranslated} 段会分批发给 ${episodes.assistant.state.value.choice?.model ?: "模型"}，可能产生费用。译文写在每段原文下面，原文不变。") })
+    if (guiding) Question({ guiding = false }, { PlainButton("写导读") { guiding = false; session.work { episodes.start(id, title) } } },
+                          dismissButton = { PlainButton("取消") { guiding = false } }, title = { Text("写导读？") },
+                          text = { Text("论文全文会发给 ${episodes.assistant.state.value.choice?.model ?: "模型"}，可能产生费用。导读写在正文前面，正文不变。") })
     if (listening) ListenQuestion(offer, { listening = false }) { language -> session.work { episodes.start(id, title, language) } }
 }
 
@@ -136,7 +143,7 @@ fun EpisodeActions(page: ReaderPage, episodes: Episodes, listen: () -> Unit, clo
     val rests = state.job(id)?.isOpen != true
     // The words may be in the wrong language, or not those of the episode.
     if (offer.hasWords && offer.hasAudio && episodes.canListen && rests) DropdownMenuItem({ Text("重新转写…") }, { close(); listen() })
-    if (offer.writer != null && offer.canSum && model.choice != null && rests) DropdownMenuItem({ Text(if (offer.kind == Episodes.Offer.Kind.ARTICLE) "重新写小结" else "重新整理") }, {
+    if (offer.writer != null && offer.canSum && model.choice != null && rests) DropdownMenuItem({ Text(if (offer.isPaper) "重新写导读" else if (offer.kind == Episodes.Offer.Kind.ARTICLE) "重新写小结" else "重新整理") }, {
         close()
         session.work { episodes.start(id, page.state.value.document?.title ?: page.item.title) }
     })

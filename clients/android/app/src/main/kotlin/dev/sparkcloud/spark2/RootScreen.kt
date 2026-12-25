@@ -96,6 +96,8 @@ class Place {
         data object Licenses : Over
         /** The page that an article was made of. */
         class Web(val page: ReaderPage, val address: String) : Over
+        /** The same page, where its site asks the person for a proof. */
+        class Proof(val page: ReaderPage, val address: String) : Over
         data class Edit(val id: String) : Over
         class Mark(val page: ReaderPage, val id: String, /** What was marked only for this note. */ val made: List<String> = emptyList()) : Over
         class Notes(val page: ReaderPage) : Over
@@ -116,6 +118,9 @@ class Place {
     val talk get() = talking?.takeIf { it.tab == tab }
     fun talk(tag: String? = null) { talking = Talk(tab, tag) }
     fun endTalk() { talking = null }
+
+    /** The earlier highlight that the person turned to, by its article and itself. */
+    var quote by mutableStateOf<Pair<String, String>?>(null)
 
     /** The pages behind 「复盘」, some of which the shelf opens too. */
     private val looks = mutableStateMapOf<Tab, List<Side>>()
@@ -189,6 +194,7 @@ class Place {
         for ((id, one) in left) box.putBundle("talk $id", one)
         for ((discussion, rows) in talkRows) box.putBundle("talk ${name(discussion)}", rows.saved(discussion))
         talking?.let { box.putStringArray("talks", arrayOf(it.tab.name, it.tag.orEmpty())) }
+        quote?.let { box.putStringArray("quote", arrayOf(it.first, it.second)) }
         for ((tab, all) in looks) box.putStringArray("looks ${tab.name}", all.map { it.saved }.toTypedArray())
         for ((tab, way) in followed) if (way.none { it.first.isAway || it.second.isAway }) box.putStringArray("followed ${tab.name}", way.flatMap { it.toList() }.flatMap { listOf(it.kind.name, it.id) }.toTypedArray())
         part?.let { box.putStringArray("part", arrayOf(it.category, it.source, it.list.name)) }
@@ -203,7 +209,7 @@ class Place {
             Over.Licenses -> box.putString("over", "licenses")
             is Over.Ask -> { box.putString("over", "ask"); box.putString("id", now.id) }
             is Over.Edit -> { box.putString("over", "edit"); box.putString("id", now.id) }
-            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Write, is Over.Tags, null -> Unit
+            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, null -> Unit
         }
     }
 
@@ -214,6 +220,7 @@ class Place {
         shelf = key("shelf")
         review = key("review")
         talking = box.getStringArray("talks")?.let { (tab, tag) -> Talk(Tab.valueOf(tab), tag.ifEmpty { null }) }
+        quote = box.getStringArray("quote")?.let { (article, mark) -> article to mark }
         for (tab in Tab.entries) box.getStringArray("looks ${tab.name}")?.let { looks[tab] = it.mapNotNull(Side::of) }
         for (name in box.keySet()) if (name.startsWith("talk ")) box.getBundle(name)?.let { left[name.removePrefix("talk ")] = it }
         for (tab in Tab.entries) box.getStringArray("followed ${tab.name}")?.let { all ->
@@ -281,6 +288,7 @@ class Place {
     fun forgetService() {
         when (val over = over) {
             is Over.Web -> over.page
+            is Over.Proof -> over.page
             is Over.Mark -> over.page
             is Over.Notes -> over.page
             is Over.Tags -> over.page
@@ -415,6 +423,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
             is Place.Over.Write -> session.episodes?.let { WriteScreen(over.wish, it, place) { place.over = null } }
             is Place.Over.Ask -> session.episodes?.let { DiscussionScreen(remember(over) { it.discussion(over.id) }, it, place, covered = false) { place.over = null } }
             is Place.Over.Web -> WebScreen(over.page, over.address) { place.over = null }
+            is Place.Over.Proof -> connection.clipper?.let { ProofScreen(it, over.page.item.id, over.address) { place.over = null } }
             is Place.Over.Edit -> EditorScreen(connection, over.id, { saved ->
                 place.over = null
                 if (saved != over.id) {

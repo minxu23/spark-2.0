@@ -100,6 +100,14 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         /** The same with the summary as the draft in question. */
         val front: State? get() = digest?.let { at(it.section) }
 
+        /** The PDF that this text was taken from. It stands right in front of it, below what the person wrote and what is known of the paper. */
+        val paper: String? by lazy {
+            val body = blocks[ReadingSection.BODY].orEmpty()
+            val place = body.indexOfFirst { it.kind is ArticleBlock.Kind.Image }
+            (body.getOrNull(place)?.kind as? ArticleBlock.Kind.Image)?.source?.let(ArticleBlock::attachment)
+                ?.takeIf { it.endsWith(".pdf", ignoreCase = true) && place < body.lastIndex && body.take(place).none { block -> block.kind is ArticleBlock.Kind.Heading && digest == null } }
+        }
+
         private fun at(section: ReadingSection) = if (section == this.section) this else copy(section = section)
 
         /** Whether this block belongs to the summary in front. */
@@ -327,7 +335,8 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     private suspend fun followSought() {
         val (words, hit) = sought ?: return
         sought = null
-        if (words.isEmpty) return
+        // A highlight is found by itself, without any words.
+        if (words.isEmpty && hit?.mark == null) return
         val now = state.value
         when (hit?.place) {
             ShelfHit.Place.REFLECTION -> _state.update { it.copy(asksNotes = true) }

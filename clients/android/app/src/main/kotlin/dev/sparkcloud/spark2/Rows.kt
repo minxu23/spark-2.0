@@ -345,7 +345,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
                         Text(marked(item.title, look.words), Modifier.semantics { item.read?.let { stateDescription = if (it) "已读" else "未读" } }, style = Spark.row,
                              fontWeight = if (item.read == true) FontWeight.Normal else FontWeight.SemiBold,
                              color = if (item.read == true) Spark.colors.muted else Spark.colors.ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                        val note = look.note ?: item.summary.takeIf { look.hasNote }.orEmpty()
+                        val note = look.note ?: if (look.hasNote) item.lead else ""
                         if (hit != null) Text(marked(hit.excerpt, look.words, hit.place.label), Modifier.padding(top = 3.dp), style = Spark.note, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         else if (note.isNotEmpty()) Text(note, Modifier.padding(top = 3.dp), Spark.colors.muted, style = Spark.note, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Row(Modifier.padding(top = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
