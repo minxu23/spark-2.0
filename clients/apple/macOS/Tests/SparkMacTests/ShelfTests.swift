@@ -63,7 +63,7 @@ import AppKit
     }
 
     @Test func browsing() async throws {
-        #expect(Article.shelfTabs == ["全部", "剪藏", "随手记", "播客", "会议", "论文", "信息", "简报"])
+        #expect(Article.shelfTabs == ["全部", "随手记", "剪藏", "论文", "会议", "播客", "信息", "报告", "简报"])
         let ws=Workspace()
         let catalog=ws.catalog
         var x=Article(id:"e",kind:"会议",source:"会议/OCP 2026",title:"演讲",summary:"",sections:[])

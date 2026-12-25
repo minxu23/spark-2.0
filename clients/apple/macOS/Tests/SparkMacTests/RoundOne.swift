@@ -55,10 +55,10 @@ import Testing
   let newLib=try await LocalLibrary.load(LocalLibrary.scan(loc),replacing:lib)
   let newWS=Workspace(local:newLib,defaults:prefs)
   let different=try #require(newWS.articles.first{$0.title=="不同文章"})
-  print("PROBE replacement",newWS.stars.contains(different.id),newWS.progress[different.id] ?? -1,newWS.updates.contains{$0.id==different.id})
+  print("PROBE replacement",newWS.stars.contains(different.id),newWS.progress[different.id] ?? -1,TodayEdition(newWS).updates.contains{$0.id==different.id})
   #expect(!newWS.stars.contains(different.id))
   #expect(newWS.progress[different.id]==nil)
-  #expect(newWS.updates.contains{$0.id==different.id})
+  #expect(TodayEdition(newWS).updates.contains{$0.id==different.id})
  }
  @Test func restart() async throws {
   let (loc,lib,_)=try await fixture()

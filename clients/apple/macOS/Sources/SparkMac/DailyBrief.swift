@@ -26,94 +26,6 @@ struct BriefStory {
     static let duration = "\(items.count) 条要点　·　约 2 分钟"
 }
 
-struct DailyBrief: View {
-    let workspace: Workspace
-
-    var body: some View {
-        let article = Article.samples[0]
-        if workspace.briefRead {
-            BriefReadLine(article: article) { workspace.open(article, paragraph: -1) }
-        } else {
-            TodayCard(lines: BriefStory.items.map {
-                TodayLine(id: $0.topic, topic: $0.topic, text: $0.title, flagged: $0.isRisk)
-            }, select: { line in
-                if let index = BriefStory.items.firstIndex(where: { $0.topic == line.id }) {
-                    workspace.open(article, paragraph: index)
-                }
-            }, openAll: { workspace.open(article) })
-        }
-    }
-}
-
-struct LocalBrief: View {
-    @Environment(ReaderPreferences.self) private var prefs
-    let workspace: Workspace
-    let edition: TodayEdition
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if let item = edition.lead {
-                if edition.leadRead {
-                    BriefReadLine(article: item) { workspace.openTodayBrief(item, fromStart: true) }
-                } else if item.kind == "简报" {
-                    let headings = item.briefHeadings
-                    TodayCard(lines: item.todayLines(headings: headings), select: { line in
-                        workspace.openTodayBrief(item, heading: headings.isEmpty ? nil : line.id)
-                    }, openAll: headings.isEmpty ? nil : { workspace.openTodayBrief(item) },
-                       markRead: { workspace.markTodayBriefRead(item) })
-                    .id(item.id)
-                    .contextMenu {
-                        Button(workspace.selection.contains(item.id) ? "从复盘移除" : "加入复盘") {
-                            workspace.toggleMaterial(item)
-                        }
-                    }
-                } else {
-                    TodayCard(lines: edition.highlights.map {
-                        TodayLine(id: $0.id, topic: $0.source.isEmpty ? $0.kind : $0.source, text: $0.title)
-                    }, select: { line in
-                        if let article = edition.highlights.first(where: { $0.id == line.id }) {
-                            workspace.open(article)
-                        }
-                    }, materialMenu: { line in
-                        guard let article = edition.highlights.first(where: { $0.id == line.id }) else { return nil }
-                        return (workspace.selection.contains(article.id) ? "从复盘移除" : "加入复盘",
-                                { workspace.toggleMaterial(article) })
-                    })
-                }
-            } else {
-                HStack {
-                    Text(edition.freshCount == 0 ? "今天暂无更新" : "今天更新了 \(edition.freshCount) 篇").foregroundStyle(Theme.muted)
-                    Spacer()
-                    if edition.pendingCount == 0, let jobs = workspace.jobs {
-                        Button {
-                            jobs.presentedFeeds = []
-                            jobs.wantsRefresh = true
-                            workspace.tools("订阅")
-                        } label: { Label("检查订阅", systemImage: "arrow.clockwise") }
-                            .buttonStyle(.plain).foregroundStyle(prefs.accent)
-                    }
-                }.frame(minHeight: 26)
-            }
-
-            if let jobs = workspace.jobs, edition.pendingCount > 0 {
-                Button {
-                    jobs.presentedFeeds = edition.pending
-                    jobs.importSummary = ""
-                    workspace.tools("订阅")
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "play.rectangle").foregroundStyle(prefs.accent)
-                        Text("\(edition.pendingCount) 期节目待选").fontWeight(.semibold)
-                        Text("来自 \(edition.pending.count) 个订阅").foregroundStyle(Theme.muted)
-                        Spacer()
-                        Text("选择节目 →").foregroundStyle(prefs.accent)
-                    }.padding(.horizontal, 18).frame(minHeight: 54).background(Theme.soft, in: .rect(cornerRadius: 9))
-                }.buttonStyle(.plain)
-            }
-        }
-    }
-}
-
 extension Article {
     var briefDate: Date? {
         let text = String((documents.first?.markdown ?? sections.first ?? "").prefix(600))
@@ -160,24 +72,6 @@ extension Workspace {
         } else {
             open(article)
         }
-    }
-}
-
-private struct BriefReadLine: View {
-    @Environment(ReaderPreferences.self) private var prefs
-    let article: Article
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Text("今日简报").fontWeight(.semibold)
-                Text("已读").foregroundStyle(Theme.muted)
-                Text(article.title).font(prefs.briefFont(16, .medium)).lineLimit(1)
-                Spacer(minLength: 0)
-                Text("重读 →").foregroundStyle(prefs.accent).fixedSize()
-            }.font(.system(size: 13)).frame(minHeight: 26).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(article.title)
     }
 }
 

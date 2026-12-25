@@ -6,8 +6,8 @@ import Testing
 struct TodayShelfAcceptanceTests {
     private let now = Date(timeIntervalSince1970: 1_800_043_200)
 
-    private func article(_ id: String, kind: String, date: Date, text: String = "合成正文") -> Article {
-        Article(id: "local:" + id, kind: kind, source: "合成资料", title: id,
+    private func article(_ id: String, kind: String, date: Date, text: String = "合成正文", source: String = "合成资料") -> Article {
+        Article(id: "local:" + id, kind: kind, source: source, title: id,
                 summary: "合成摘要", sections: [text], modified: date)
     }
 
@@ -83,8 +83,7 @@ struct TodayShelfAcceptanceTests {
 
     @Test func picksStayUntilOthersAreAskedFor() throws {
         let loc = try LibraryLocation(WorkflowTests().root())
-        var articles = (1...7).map { article("文章\($0)", kind: "信息", date: now.addingTimeInterval(-Double($0))) }
-        for index in articles.indices { articles[index].source = "来源\(index)" }
+        var articles = (1...7).map { article("文章\($0)", kind: "信息", date: now.addingTimeInterval(-Double($0)), source: "来源\($0)") }
         articles.append(article("随手记", kind: "随手记", date: now))
         let workspace = Workspace(local: LocalLibrary(location: loc, articles: articles, skipped: 0), defaults: nil)
         workspace.pick()

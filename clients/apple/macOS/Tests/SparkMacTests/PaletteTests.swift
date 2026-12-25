@@ -89,7 +89,7 @@ import AppKit
             try await ShelfTests().capture(WorkspaceView(workspace: ws).environment(prefs),
                 CGSize(width: 1260, height: 820), dir, palette.title)
         }
-        ws.todayCategory = "播客"
+        ws.go(.library); ws.libraryScope = "播客"
         try await ShelfTests().capture(WorkspaceView(workspace: ws).environment(prefs),
             CGSize(width: 920, height: 760), dir, "窄窗口")
         try await ShelfTests().capture(ProfileAppearancePanel(canPreview: true, preview: {}).environment(prefs),
