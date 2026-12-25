@@ -19,6 +19,20 @@ internal object Prompts {
     val speakers by lazy { read("speakers") }
     val episode by lazy { read("episode") }
     val article by lazy { read("article") }
+    val translateArticle by lazy { read("translate-article") }
+    val followUp by lazy { read("follow-up") }
+    val discussWords by lazy { read("discuss-words") }
+    val discussAnswer by lazy { read("discuss-answer") }
+    val discussList by lazy { read("discuss-list") }
+    val reviewStyle by lazy { read("review-style") }
+    val reviewReading by lazy { read("review-reading") }
+    val reviewClips by lazy { read("review-clips") }
+    val reviewTopic by lazy { read("review-topic") }
+    val reviewExtraction by lazy { read("review-extraction") }
+    val reviewVerdict by lazy { read("review-verdict") }
+    val reviewPicked by lazy { read("review-picked") }
+    val topicWords by lazy { read("topic-words") }
+    val topicScreen by lazy { read("topic-screen") }
 
     /** In one pass, so that a text that holds such a name stays as it is. */
     fun fill(template: String, vararg values: Pair<String, Any>): String {

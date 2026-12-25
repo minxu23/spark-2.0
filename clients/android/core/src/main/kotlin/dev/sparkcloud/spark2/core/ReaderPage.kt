@@ -532,6 +532,9 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         return store.change(item.key, edit = edit).also { refresh() }
     }
 
+    /** It was in front of somebody for [ReadingRecord.STAY], which makes it one that was read, for a report on that. */
+    fun stayed() { if (state.value.document != null) store.change(item.key, shows = false) { it.copy(stayed = connection.session.now()) } }
+
     /** The end of a draft came on the screen. The end of a summary says nothing about the text it sums up. */
     fun reachedEnd() {
         val now = state.value

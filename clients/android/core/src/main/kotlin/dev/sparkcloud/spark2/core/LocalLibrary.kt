@@ -79,7 +79,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     }
 
     /** What the person did with an article. It lives in the reading state of this phone and not in the library. */
-    class State internal constructor(val read: Boolean = false, val starred: Boolean = false, val later: Boolean = false, internal val marks: List<Mark> = emptyList(), internal val reflection: String = "") {
+    class State internal constructor(val read: Boolean = false, val starred: Boolean = false, val later: Boolean = false, internal val marks: List<Mark> = emptyList(), internal val reflection: String = "",
+                                     /** When somebody last read it here, in Unix seconds. */ internal val opened: Long? = null,
+                                     /** The accounts that some of the notes came from. */ internal val accounts: Set<String> = emptySet()) {
         internal class Mark(val id: String, val quote: String, val note: String)
         val notes get() = marks.size + if (reflection.isEmpty()) 0 else 1
     }
@@ -120,10 +122,12 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val writer: String? = null,
         /** What was said lies beside the article. */
         val hasWords: Boolean = false,
-        /** The person changed the text of something that a subscription brought. */
+        /** The person changed the text of something that a subscription brought, or had something added to it. */
         val isEdited: Boolean = false,
         /** The account of a service that it came from. It does not go on to another one. */
         val origin: String? = null,
+        /** The articles that a report was made of. */
+        val sources: List<String>? = null,
     ) {
         @Serializable
         data class Attached(val name: String, val digest: String, val size: Int)
@@ -211,6 +215,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         changed?.invoke()
         return entry
     }
+
+    /** Only for tests, which need articles of any age and origin. */
+    internal suspend fun make(entry: Entry, body: String) = work { create(entry, body, emptyList()) }
 
     private fun create(entry: Entry, body: String, files: List<ByteArray>, beside: Map<String, ByteArray> = emptyMap()): Entry {
         val making = File(documents, ".new-" + UUID.randomUUID())
@@ -488,6 +495,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         gone.deleteRecursively()
         // An edit that was never saved is part of it.
         draft(id).delete()
+        desk(Desk.Questions(id)).deleteRecursively()
         entries.remove(id)
         ordered.clear()
         changed?.invoke()
@@ -591,7 +599,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         }
 
         /** Reports and briefs are summaries already. */
-        val isWorkable get() = isEpisode || !isWaiting && category !in listOf("报告", "简报") && text.length >= 400
+        val isWorkable get() = isEpisode || !isWaiting && category !in SUMMARIES && text.length >= 400
     }
 
     /** False for what is deleted or lies in the trash. */
@@ -600,35 +608,13 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     internal suspend fun material(id: String): Material? = work {
         val entry = entries[id]?.takeIf { !it.archived } ?: return@work null
         val video = video(entry)
-        Material(entry.title, entry.source, entry.category, video, entry.audio, entry.transcript, entry.seconds ?: 0, parts(entry).rest.replace(PLACEHOLDER, "").trim(),
+        Material(entry.title, entry.source, entry.category, video, entry.audio, entry.transcript, entry.seconds ?: 0, FollowUp.before(parts(entry).rest).replace(PLACEHOLDER, "").trim(),
                  entry.writer, entry.hasWords, entry.feed != null, video == null && entry.page != null && entry.page.reason == null)
     }
 
     private fun video(entry: Entry) = entry.video ?: entry.link?.let(WebAddress::video)
 
-    private class Parts(val head: String, val rest: String)
-
-    /**
-     * The facts above the text, and the text without the summary that was made before.
-     * A summary that the person changed is no longer found and stays as a part of the text.
-     */
-    private fun parts(entry: Entry): Parts {
-        val body = text(entry)
-        val made = MADE.firstNotNullOfOrNull { name -> writing { File(folder(entry.id), name).contents() }?.let { String(it) }?.takeIf { it.isNotEmpty() && it in body } }
-        val head: String
-        var rest: String
-        if (made != null) {
-            head = body.substringBefore(made)
-            rest = body.substringAfter(made)
-        } else {
-            val origin = body.lineSequence().take(40).firstOrNull { it.startsWith("原网页：") }
-            head = if (origin == null) "" else body.substringBefore(origin) + origin
-            rest = body.substring(head.length)
-        }
-        rest = rest.trim()
-        HEADINGS.forEach { if (rest.startsWith(it + "\n")) rest = rest.removePrefix(it).trim() }
-        return Parts(head.trim(), rest)
-    }
+    private fun parts(entry: Entry) = parts(text(entry), folder(entry.id))
 
     /** Puts a summary between the facts and the text. A translation stands below its paragraph, as in the edited text of an episode. */
     internal suspend fun finish(id: String, made: String, tldr: String, writer: String, translations: Map<String, String> = emptyMap()): Entry? = work {
@@ -679,24 +665,104 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         words
     }
 
-    /** Answers of a model, by the question. Work that was interrupted goes on without paying twice. */
-    private fun answers(id: String) = File(folder(id), "Answers")
+    /** Puts new words in the place of others. Null when the article is gone, false when those others are not there any more. */
+    internal suspend fun rewrite(id: String, old: String, new: String): Boolean? = work {
+        val entry = entries[id]?.takeIf { !it.archived } ?: return@work null
+        val body = text(entry)
+        val place = if (old.isEmpty()) -1 else body.lastIndexOf(old)
+        if (place < 0) return@work false
+        // A translation makes no article newer.
+        replace(entry, entry.title, body.replaceRange(place, place + old.length, new)) { it.copy(updated = entry.updated, summary = entry.summary, isEdited = true) }
+        true
+    }
 
-    internal suspend fun answer(question: String, id: String): String? = work {
-        try { File(answers(id), question).contents()?.let { String(it) } } catch (_: IOException) { null }
+    // Questions and reports
+
+    /** Where the answers of a model lie until they are used. */
+    internal sealed interface Desk {
+        data class Article(val id: String) : Desk
+        data class Report(val id: String) : Desk
+        /** About one article, or about the whole library. */
+        data class Questions(val article: String?) : Desk
+    }
+
+    private fun desk(desk: Desk) = when (desk) {
+        is Desk.Article -> File(folder(desk.id), "Answers")
+        is Desk.Report -> File(File(root, "Reports"), desk.id)
+        // No article has a name with a dot.
+        is Desk.Questions -> File(File(root, "Questions"), desk.article ?: "all.library")
+    }
+
+    /** Answers of a model, by the question. Work that was interrupted goes on without paying twice. */
+    internal suspend fun answer(question: String, desk: Desk): String? = work {
+        try { File(desk(desk), question).contents()?.let { String(it) } } catch (_: IOException) { null }
     }
 
     /** The work stops when there is no room, because every step costs money. */
-    internal suspend fun keepAnswer(answer: String, question: String, id: String) = work {
-        if (id !in entries) throw Episodes.Gone()
+    internal suspend fun keepAnswer(answer: String, question: String, desk: Desk) = work {
+        if (desk is Desk.Article && desk.id !in entries) throw Episodes.Gone()
         try {
-            answers(id).makeFolder()
-            File(answers(id), question).replace(answer.toByteArray())
+            desk(desk).makeFolder()
+            File(desk(desk), question).replace(answer.toByteArray())
         } catch (_: IOException) { throw ModelClient.Interrupted("没有存下进度，请检查剩余空间", isStorage = true) }
     }
 
-    internal suspend fun forgetAnswer(question: String, id: String) = work { File(answers(id), question).delete(); Unit }
-    internal suspend fun forgetAnswers(id: String) = work { answers(id).deleteRecursively(); Unit }
+    internal suspend fun forgetAnswer(question: String, desk: Desk) = work { File(desk(desk), question).delete(); Unit }
+    internal suspend fun forgetAnswers(desk: Desk) = work { desk(desk).deleteRecursively(); Unit }
+
+    /** Reports that nobody waits for any more. */
+    internal suspend fun forgetReports(wanted: Set<String>) = work { File(root, "Reports").listFiles().orEmpty().filter { it.name !in wanted }.forEach { it.deleteRecursively() } }
+
+    /** What reports and questions may use. Reports themselves are left out, or they would quote each other. */
+    internal suspend fun texts(): List<LibraryText> = work { present().filter { it.page == null && it.category !in SUMMARIES }.map { LibraryText(it, folder(it.id)) } }
+
+    /** The accounts whose words a model saw: those of the articles, and those of the notes on them. */
+    internal suspend fun accounts(articles: Collection<String>, states: Map<String, State>): Set<String> = work {
+        (articles.mapNotNull { entries[it]?.origin } + articles.flatMap { states[it]?.accounts.orEmpty() }).toSet()
+    }
+
+    /** Stores a finished report. The same one again changes nothing. */
+    internal suspend fun report(id: String, title: String, body: String, summary: String, writer: String, sources: List<String>, accounts: Set<String>): Entry = work {
+        entries[id] ?: create(Entry(id = id, title = title.firstPoints(TITLE_LIMIT), rev = 1, created = clock(), updated = clock(), category = "报告", source = "复盘", summary = summary.firstPoints(160),
+                                    writer = writer.ifEmpty { null }, origin = origin(accounts), sources = sources), body, emptyList())
+    }
+
+    /** Adds answers to the end of an article. Those made of the words of an account must not reach another one. Null when it is gone. */
+    internal suspend fun append(turns: List<DiscussPrompt.Turn>, id: String, accounts: Set<String>): Entry? = work {
+        val entry = entries[id]?.takeIf { !it.archived } ?: return@work null
+        replace(entry, entry.title, FollowUp.appending(text(entry), turns)) {
+            it.copy(updated = entry.updated, summary = entry.summary, isEdited = true, origin = origin(accounts + listOfNotNull(entry.origin)))
+        }
+    }
+
+    /** An article that a report was made of. */
+    class Source(val id: String, /** Null when it is not there any more. */ val title: String?)
+
+    /** Empty for everything that is no report. */
+    suspend fun sources(id: String): List<Source> = work { entries[id]?.sources.orEmpty().map { source -> Source(source, entries[source]?.takeIf { !it.archived }?.title) } }
+
+    /** What a question about an article is answered from. */
+    internal class Readable(val title: String, val text: String, val isPaper: Boolean, /** Not all of the originals of a report went in. */ val isShortened: Boolean, val accounts: Set<String>)
+
+    /** All that the article says, every sentence once. For a report also the articles that it was made of. Null when it is gone. */
+    internal suspend fun readable(id: String): Readable? {
+        val (entry, originals) = work { entries[id]?.takeIf { !it.archived }?.let { entry -> entry to entry.sources.orEmpty().mapNotNull { entries[it]?.takeIf { source -> !source.archived } } } } ?: return null
+        val ids = listOf(id) + entry.sources.orEmpty()
+        val before = accounts(ids, emptyMap())
+        val (text, isShortened) = withContext(context) {
+            val own = LibraryText(entry, folder(id)).whole(Int.MAX_VALUE)?.let(ArticleTranslation::original).orEmpty().trim()
+            val each = ReviewPrompt.share(entry.sources.orEmpty().size)
+            var isShortened = false
+            val parts = (if (own.isEmpty()) emptyList() else originals).mapNotNull { source ->
+                val all = LibraryText(source, folder(source.id)).parts()?.toList()?.filter { it.isNotEmpty() }?.joinToString("\n\n") ?: return@mapNotNull null
+                if (all.codePointCount(0, all.length) > each) isShortened = true
+                "《${source.title}》\n" + DiscussPrompt.cut(all, each)
+            }
+            own + (if (parts.isEmpty()) "" else "\n\n===== 原文 =====\n" + parts.joinToString("\n\n")) to isShortened
+        }
+        // A sync may have replaced a text while it was read.
+        return Readable(entry.title, text, entry.category == "论文", isShortened, before + accounts(ids, emptyMap()))
+    }
 
     // Answering like a service
 
@@ -857,7 +923,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     /** Three that were not read yet. The sources take turns, as on the service. */
     private fun brief(today: Long, states: Map<String, State>): DailyBrief {
         val new = present().filter { it.updated >= today }
-        val rest = new.filter { it.category !in listOf("简报", "报告") }
+        val rest = new.filter { it.category !in SUMMARIES }
         val unread = rest.filter { states[it.id]?.read != true }
         val groups = unread.groupBy { it.category to it.source }.values
         val chosen = (0 until 3).flatMap { turn -> groups.mapNotNull { it.getOrNull(turn) } }.take(3)
@@ -877,6 +943,29 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         /** The second one is there when Spark was ended while it wrote. */
         private val MADE = listOf("made.md", "made-next.md")
         private val HEADINGS = listOf("## 节目简介", "## 原文")
+        private val SUMMARIES = listOf("报告", "简报")
+
+        internal class Parts(val head: String, val made: String, val rest: String)
+
+        /**
+         * The facts above the text, the summary that was made before, and the text without both.
+         * A summary that the person changed is no longer found and stays as a part of the text.
+         */
+        internal fun parts(body: String, folder: File): Parts {
+            val made = MADE.firstNotNullOfOrNull { name -> try { File(folder, name).contents() } catch (_: IOException) { throw Problem(Problem.Kind.DISK) }?.let { String(it) }?.takeIf { it.isNotEmpty() && it in body } }.orEmpty()
+            val origin = body.lineSequence().take(40).firstOrNull { it.startsWith("原网页：") }.orEmpty()
+            val head = if (made.isNotEmpty()) body.substringBefore(made) else if (origin.isEmpty()) "" else body.substringBefore(origin) + origin
+            var rest = body.substring(head.length + made.length).trim()
+            HEADINGS.forEach { if (rest.startsWith(it + "\n")) rest = rest.removePrefix(it).trim() }
+            return Parts(head.trim(), made, rest)
+        }
+
+        /** What was said in an episode, from its folder. */
+        internal fun said(folder: File): Transcript? = try { File(folder, WORDS).contents()?.let { decodeOrNull<Transcript>(String(it)) } } catch (_: IOException) { null }
+
+        /** Words of one account must not reach another one. Those of two accounts stay on this phone. */
+        internal fun origin(accounts: Set<String>): String? = if (accounts.size > 1) "several" else accounts.firstOrNull()
+
         internal const val TITLE_LIMIT = 300
         private const val PAGE = 100
         /** Nobody reads on after that many, and looking on would take long for a common word. */

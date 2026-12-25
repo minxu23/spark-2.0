@@ -60,6 +60,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Connection
+import dev.sparkcloud.spark2.core.Discussion
 import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.NoteDraft
 import dev.sparkcloud.spark2.core.ReaderPage
@@ -72,7 +73,8 @@ import kotlinx.coroutines.launch
 /** Where the person is on one connection. Another account gets a new one, so nothing of the earlier one can stay on the screen. */
 class Place {
     enum class Tab(val title: String, val icon: Int, val chosen: Int) {
-        TODAY("今天", R.drawable.tab_today, R.drawable.tab_today_on), SHELF("书架", R.drawable.tab_shelf, R.drawable.tab_shelf_on), MINE("我的", R.drawable.tab_mine, R.drawable.tab_mine_on)
+        TODAY("今天", R.drawable.tab_today, R.drawable.tab_today_on), SHELF("书架", R.drawable.tab_shelf, R.drawable.tab_shelf_on),
+        REVIEW("复盘", R.drawable.tab_review, R.drawable.tab_review_on), MINE("我的", R.drawable.tab_mine, R.drawable.tab_mine_on)
     }
 
     /** What lies over the lists and the article. */
@@ -81,8 +83,11 @@ class Place {
         data object Trash : Over
         data object Feeds : Over
         data object Jobs : Over
-        /** [then] is what the person wanted to do when the model was missing. */
-        class Assistant(val then: (() -> Unit)? = null) : Over
+        /** [then] is what the person wanted to do when the model was missing, on the page [back]. */
+        class Assistant(val then: (() -> Unit)? = null, val back: Over? = null) : Over
+        class Write(val wish: ReviewWish) : Over
+        /** Questions about one article. */
+        data class Ask(val id: String) : Over
         class Words(val page: ReaderPage, val part: Int? = null) : Over
         data class Edit(val id: String) : Over
         class Mark(val page: ReaderPage, val id: String, /** What was marked only for this note. */ val made: List<String> = emptyList()) : Over
@@ -96,6 +101,15 @@ class Place {
     var tab by mutableStateOf(Tab.TODAY)
     var today by mutableStateOf<ShelfItem.Key?>(null)
     var shelf by mutableStateOf<ShelfItem.Key?>(null)
+    var review by mutableStateOf<ShelfItem.Key?>(null)
+    /** Questions to the library are open, perhaps below an article that an answer names. */
+    var talks by mutableStateOf(false)
+    /** What the open tab shows. */
+    var open: ShelfItem.Key?
+        get() = when (tab) { Tab.TODAY -> today; Tab.SHELF -> shelf; Tab.REVIEW -> review; Tab.MINE -> null }
+        set(new) = when (tab) { Tab.TODAY -> today = new; Tab.SHELF -> shelf = new; Tab.REVIEW -> review = new; Tab.MINE -> Unit }
+    /** On each tab an article that was opened from a report, and that report. */
+    private val followed = mutableMapOf<Tab, Pair<ShelfItem.Key, ShelfItem.Key>>()
     /** The part of the shelf that is open. Null shows the overview. */
     var part by mutableStateOf<ShelfFilter?>(null)
     var search by mutableStateOf("")
@@ -109,6 +123,9 @@ class Place {
     val wish = PlanWish()
     val todayRows = LazyListState()
     private val rows = mutableMapOf<ShelfFilter, LazyListState>()
+    private val talkRows = mutableMapOf<Discussion, TalkRows>()
+    /** The same from before Spark was ended, until its conversation is open again. */
+    private val left = mutableMapOf<String, Bundle>()
 
     /** Files that the person chose, until the page for adding takes them. */
     var picked by mutableStateOf<List<Uri>?>(null)
@@ -120,6 +137,12 @@ class Place {
         fun put(name: String, key: ShelfItem.Key?) = key?.let { box.putStringArray(name, arrayOf(it.kind.name, it.id)) }
         put("today", today)
         put("shelf", shelf)
+        put("review", review)
+        // By the article that a conversation is about, or nothing for the one with the whole library.
+        for ((id, one) in left) box.putBundle("talk $id", one)
+        for ((discussion, rows) in talkRows) box.putBundle("talk ${discussion.article.orEmpty()}", rows.saved(discussion))
+        box.putBoolean("talks", talks)
+        for ((tab, way) in followed) box.putStringArray("followed ${tab.name}", way.toList().flatMap { listOf(it.kind.name, it.id) }.toTypedArray())
         part?.let { box.putStringArray("part", arrayOf(it.category, it.source, it.list.name)) }
         box.putString("search", search)
         when (val now = over) {
@@ -129,8 +152,9 @@ class Place {
             Over.Jobs -> box.putString("over", "jobs")
             is Over.Assistant -> box.putString("over", "assistant")
             Over.Style -> box.putString("over", "style")
+            is Over.Ask -> { box.putString("over", "ask"); box.putString("id", now.id) }
             is Over.Edit -> { box.putString("over", "edit"); box.putString("id", now.id) }
-            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Words, null -> Unit
+            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Words, is Over.Write, null -> Unit
         }
     }
 
@@ -139,9 +163,13 @@ class Place {
         fun key(name: String) = box.getStringArray(name)?.let { (kind, id) -> ShelfItem.Key(ResourceKind.valueOf(kind), id) }
         today = key("today")
         shelf = key("shelf")
+        review = key("review")
+        talks = box.getBoolean("talks")
+        for (name in box.keySet()) if (name.startsWith("talk ")) box.getBundle(name)?.let { left[name.removePrefix("talk ")] = it }
+        for (tab in Tab.entries) box.getStringArray("followed ${tab.name}")?.let { (kind, id, from, report) -> followed[tab] = ShelfItem.Key(ResourceKind.valueOf(kind), id) to ShelfItem.Key(ResourceKind.valueOf(from), report) }
         part = box.getStringArray("part")?.let { (category, source, list) -> ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)) }
         search = box.getString("search").orEmpty()
-        over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "style" -> Over.Style; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); else -> null }
+        over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "style" -> Over.Style; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); "ask" -> box.getString("id")?.let(Over::Ask); else -> null }
     }
 
     /** The first row of each list when it was last shown. */
@@ -150,12 +178,46 @@ class Place {
     /** Days that the person closed, by list. */
     val closed = mutableStateMapOf<ShelfList, Set<String>>()
 
+    /** Where the person was in a conversation, also after a look at an article that it names. */
+    class TalkRows(val list: LazyListState = LazyListState()) {
+        /** The answers that the person was brought to. Negative before the first time. */
+        var seen = -1
+        /** What stood below the answers then: whether a question was open, what went wrong, and whether something was reported. */
+        var told: Triple<Boolean, String?, Boolean>? = null
+        /** How many answers there were when the system ended Spark, and the row and its offset that stood at the top. */
+        var left: Triple<Int, Int, Int>? = null
+
+        fun saved(discussion: Discussion) = Bundle().also {
+            it.putString("draft", discussion.draft)
+            it.putIntArray("rows", left?.toList()?.toIntArray() ?: intArrayOf(maxOf(seen, 0), list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset))
+        }
+    }
+
+    fun rows(discussion: Discussion) = talkRows.getOrPut(discussion) {
+        TalkRows().also { rows ->
+            val box = left.remove(discussion.article.orEmpty()) ?: return@also
+            if (discussion.draft.isEmpty()) discussion.draft = box.getString("draft").orEmpty()
+            rows.left = box.getIntArray("rows")?.takeIf { it.size == 3 && it[0] > 0 }?.let { (count, row, offset) -> Triple(count, row, offset) }
+        }
+    }
+
     fun rows(part: ShelfFilter) = rows.getOrPut(part) { LazyListState() }
 
     /** Opens an article from a page that lies over the lists. */
     fun show(key: ShelfItem.Key) {
         over = null
-        if (tab == Tab.TODAY) today = key else { tab = Tab.SHELF; shelf = key }
+        if (tab == Tab.MINE) tab = Tab.SHELF
+        open = key
+    }
+
+    /** Opens an article that a report was made of. [leave] comes back to the report. */
+    fun follow(key: ShelfItem.Key) {
+        open?.let { followed[tab] = key to it }
+        open = key
+    }
+
+    fun leave() {
+        open = followed.remove(tab)?.takeIf { it.first == open }?.second
     }
 
     fun open(filter: ShelfFilter?, search: Boolean = false) {
@@ -201,6 +263,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
         LaunchedEffect(connection, changes) {
             place.today?.let { if (connection.isGone(it) && place.today == it) place.today = null }
             place.shelf?.let { if (connection.isGone(it) && place.shelf == it) place.shelf = null }
+            place.review?.let { if (connection.isGone(it) && place.review == it) place.review = null }
         }
     }
     val covered = pairing != null || adding || place.over != null
@@ -219,7 +282,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
         // What lies below keeps its place, and a screen reader does not reach it.
         Box((if (covered) Modifier.clearAndSetSemantics {} else Modifier).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
             if (connection == null) WelcomeScreen(session) { adding = true } else {
-                val reading = (if (place.tab == Place.Tab.TODAY) place.today else if (place.tab == Place.Tab.SHELF) place.shelf else null) != null
+                val reading = place.open != null || place.tab == Place.Tab.REVIEW && place.talks
                 Row(Modifier.imePadding()) {
                     if (isWide) Rail(place)
                     Column(Modifier.weight(1f)) {
@@ -227,6 +290,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
                             when (place.tab) {
                                 Place.Tab.TODAY -> TodayScreen(connection, place, covered)
                                 Place.Tab.SHELF -> ShelfScreen(connection, place, covered)
+                                Place.Tab.REVIEW -> ReviewScreen(connection, place, covered)
                                 Place.Tab.MINE -> MineScreen(session, connection, place) { adding = true }
                             }
                         }
@@ -241,8 +305,10 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
             Place.Over.Feeds -> session.subscriptions?.let { SubscriptionsScreen(session, it, place) }
             Place.Over.Jobs -> session.episodes?.let { JobsScreen(it, place) { place.over = null } }
             is Place.Over.Assistant -> session.episodes?.let { episodes ->
-                AssistantScreen(episodes.assistant, { over.then?.let { then -> place.over = null; then() } }) { place.over = null }
+                AssistantScreen(episodes.assistant, { over.then?.let { then -> place.over = over.back; then() } }) { place.over = over.back }
             }
+            is Place.Over.Write -> session.episodes?.let { WriteScreen(over.wish, it, place) { place.over = null } }
+            is Place.Over.Ask -> session.episodes?.let { DiscussionScreen(remember(over) { it.discussion(over.id) }, it, place, covered = false) { place.over = null } }
             is Place.Over.Words -> session.episodes?.let { WordsScreen(over.page, it, over.part) { place.over = null } }
             is Place.Over.Edit -> EditorScreen(connection, over.id, { saved ->
                 place.over = null
@@ -302,8 +368,8 @@ private fun Rail(place: Place) = NavigationRail(containerColor = Spark.colors.si
 
 /** A list and the article opened from it: beside each other where there is room, or one instead of the other. */
 @Composable
-fun Panes(connection: Connection, place: Place, open: ReaderPage?, covered: Boolean, back: () -> Unit, list: @Composable () -> Unit) {
-    if (!place.isRoomy) return if (open == null) list() else ReaderScreen(connection, open, place, covered, back)
+fun Panes(connection: Connection, place: Place, open: ReaderPage?, covered: Boolean, back: () -> Unit, /** What stands in the place of an article. */ other: (@Composable () -> Unit)? = null, list: @Composable () -> Unit) {
+    if (!place.isRoomy) return if (open == null) (other ?: list)() else ReaderScreen(connection, open, place, covered, back)
     Row(Modifier.fillMaxSize()) {
         val beside = place.beside && open?.canNote == true
         if (!beside) {
@@ -312,6 +378,7 @@ fun Panes(connection: Connection, place: Place, open: ReaderPage?, covered: Bool
         }
         Box(Modifier.weight(1f)) {
             if (open != null) ReaderScreen(connection, open, place, covered, back)
+            else if (other != null) other()
             else Box(Modifier.fillMaxSize(), Alignment.Center) { Meta("在左边选一篇来读") }
         }
         if (beside) {

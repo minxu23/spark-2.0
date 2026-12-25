@@ -43,6 +43,8 @@ data class ReadingRecord internal constructor(
     val section: ReadingSection? = null,
     /** Unix seconds of the last reading here. */
     val moved: Long? = null,
+    /** When somebody last had it on the screen long enough to have read some of it. */
+    internal val stayed: Long? = null,
     val read: LocalFlag? = null,
     val starred: LocalFlag? = null,
     val later: LocalFlag? = null,
@@ -95,6 +97,8 @@ data class ReadingRecord internal constructor(
     companion object {
         /** As many characters as the service takes for the thoughts about one article. */
         const val REFLECTION_LIMIT = 4000
+        /** So many seconds in front of a person make an article one that was read. */
+        const val STAY = 20L
     }
 }
 
@@ -279,11 +283,15 @@ class ReadingStore internal constructor(folder: File?, internal val identity: Id
         return records.states().also { stated = now to it }
     }
 
+    /** Also with what was only opened since, which no list shows. */
+    internal fun freshStates() = records.states()
+
     private var stated: Pair<Int, Map<String, LocalLibrary.State>>? = null
 
     private fun Map<ShelfItem.Key, ReadingRecord>.states() = entries.filter { it.key.kind == ResourceKind.DOC }.associate { (key, record) ->
         key.id to LocalLibrary.State(record.read?.value == true, record.starred?.value == true, record.later?.value == true,
-                                     record.highlights.map { LocalLibrary.State.Mark(it.id, it.quote.orEmpty(), it.note) }, record.reflection)
+                                     record.highlights.map { LocalLibrary.State.Mark(it.id, it.quote.orEmpty(), it.note) }, record.reflection,
+                                     listOfNotNull(record.stayed, record.moved).maxOrNull(), (record.highlights.mapNotNull { it.origin } + listOfNotNull(record.reflectionOrigin)).toSet())
     }
 
     internal companion object {

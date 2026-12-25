@@ -16,6 +16,8 @@ JDK 21 and the Android SDK (platform 36, build tools 36.0.0). Write its folder i
 ./gradlew :app:assembleDebug
 ```
 
+`tools/check-core-api.py $ANDROID_HOME` lists what `core` uses of Java that Android 8 does not have. Its tests run on a computer and cannot tell.
+
 `SPARK_SHOTS=/some/folder` before the screen tests leaves a picture of every step there. Robolectric has no web view, so clipping a real page, selecting words by finger and coming back after the system ended the app have to be tried on an emulator or a phone.
 
 ## Signing a release

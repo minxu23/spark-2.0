@@ -77,7 +77,7 @@ import kotlinx.coroutines.launch
 /** What is new today, a few to begin with, and where reading stopped. */
 @Composable
 fun TodayScreen(connection: Connection, place: Place, covered: Boolean) =
-    Panes(connection, place, place.today?.let(connection::page), covered, { place.today = null }) { Today(connection, place, covered) }
+    Panes(connection, place, place.today?.let(connection::page), covered, place::leave) { Today(connection, place, covered) }
 
 @Composable
 private fun Today(connection: Connection, place: Place, covered: Boolean) {
@@ -133,7 +133,7 @@ private fun Today(connection: Connection, place: Place, covered: Boolean) {
 
 /** The overview of the shelf, one of its parts, and the article. */
 @Composable
-fun ShelfScreen(connection: Connection, place: Place, covered: Boolean) = Panes(connection, place, place.shelf?.let(connection::page), covered, { place.shelf = null }) {
+fun ShelfScreen(connection: Connection, place: Place, covered: Boolean) = Panes(connection, place, place.shelf?.let(connection::page), covered, place::leave) {
     val part = place.part
     if (part == null && connection.hasFacets) Overview(connection, place) else Part(connection, place, part ?: ShelfFilter(), covered)
 }
@@ -274,7 +274,7 @@ private fun Sources(connection: Connection, chosen: String, choose: (String) -> 
 
 /** The name of the screen with what can be done from everywhere. */
 @Composable
-private fun Bar(title: String, connection: Connection, place: Place, back: (() -> Unit)?, more: @Composable () -> Unit = {}) =
+fun Bar(title: String, connection: Connection, place: Place, back: (() -> Unit)?, more: @Composable () -> Unit = {}) =
     Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(start = if (back == null) 21.dp else 6.dp, end = 9.dp, top = 8.dp).heightIn(min = 52.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (back != null) BackButton(back)
