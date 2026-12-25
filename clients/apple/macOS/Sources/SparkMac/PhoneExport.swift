@@ -16,7 +16,7 @@ enum PhoneExport {
     static let largest: Int64 = 60 * 1024 * 1024
 
     struct Report: Equatable {
-        var articles = 0, files = 0, missingPictures = 0, webPictures = 0, loaded = 0, tooLarge = 0, read = 0, readUnknown = 0
+        var articles = 0, files = 0, missingPictures = 0, webPictures = 0, loaded = 0, tooLarge = 0, read = 0, readUnknown = 0, skipped = 0
     }
 
     static let ledger = "phone-ledger.json"
@@ -47,7 +47,7 @@ enum PhoneExport {
         do {
             let (report, tally) = try await copy(rest[0], to: rest[1], log: rest.count > 2 ? Data(contentsOf: rest[2]) : nil, subscriptions: rest.count > 3 ? Data(contentsOf: rest[3]) : nil, some: some, repairs: repairs)
             print("articles \(report.articles), added \(tally.added), repaired \(tally.repaired), known \(tally.known), marks \(tally.marks), marks kept as text \(tally.unplaced), read \(report.read), log lines without article \(report.readUnknown)")
-            print("files \(report.files), pictures loaded \(report.loaded), still only on the web \(report.webPictures), pictures missing \(report.missingPictures), files too large \(report.tooLarge)")
+            print("files \(report.files), pictures loaded \(report.loaded), still only on the web \(report.webPictures), pictures missing \(report.missingPictures), files too large \(report.tooLarge), left out of the library \(report.skipped)")
             print("subscriptions \(tally.feeds), without a feed \(tally.leftFeeds)")
             return 0
         } catch {
@@ -71,8 +71,8 @@ enum PhoneExport {
         }
         let location = try LibraryLocation(source)
         guard !(real(target) + "/").hasPrefix(location.folder.path + "/") else { throw LibraryIssue.protected }
-        let library = try await LocalLibrary.load(LocalLibrary.scan(location), indexing: false)
-        var report = Report(), phone = PhoneCopy(root: target)
+        let library = try await LocalLibrary.load(LocalLibrary.scan(location), indexing: false, zeros: true)
+        var report = Report(skipped: library.skipped), phone = PhoneCopy(root: target)
         let opened = try log.map { try dates($0, in: library, &report) } ?? [:]
         // In the order of their ids, so that of two files with the same number the same one keeps it every time.
         let all = library.articles.sorted { $0.id < $1.id }

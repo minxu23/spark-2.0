@@ -75,7 +75,7 @@ import SparkMobile
         try put("剪藏/.image-sources.json", #"{"images":{"fedcba9876543210.png":"https://example.com/p.png"}}"#)
         try put("播客/节目/.manifest.json", #"{"content_type":"series","entries":{"e1":{"ok":true,"entry":{"id":"e1","title":"一期","url":"https://www.youtube.com/watch?v=abcdefghijk","publish_date":"20261003"},"summary":{"tldr":"节目一句话"},"note_relative_path":"notes/20261003 一期.md","speech_relative_path":"speech/20261003_一期.md","relative_path":"transcripts/20261003_一期.md"}}}"#)
         try put("播客/节目/notes/20261003 一期.md", "---\n链接: \"https://www.youtube.com/watch?v=abcdefghijk\"\n---\n\n# 一期\n\n> 节目一句话\n\n### 要点\n\n内容\n\n---\n[整理稿](<../speech/20261003_一期.md>) · [原链接](https://www.youtube.com/watch?v=abcdefghijk)\n")
-        try put("播客/节目/speech/20261003_一期.md", "# 一期\n\n- 说明：由 [原始文字记录](../transcripts/20261003_一期.md) 整理\n\n## 演讲稿\n\n整理后的话。\n")
+        try put("播客/节目/speech/20261003_一期.md", "# 一期\n\n- 说明：由 [原始文字记录](../transcripts/20261003_一期.md) 整理\n\n## 演讲稿\n\n整理后\0的话。\n")
         try put("播客/节目/transcripts/20261003_一期.md", "# 一期\n\n原始的话。\n")
         try put("保险箱/密.md", "# 密\n\n不能出去")
 
@@ -106,7 +106,7 @@ import SparkMobile
         #expect(["![图](attachments/0123456789abcdef.png)", "![连着](attachments/0123456789abcdef.png)", "![](attachments/none.png)"].allSatisfy(lines.contains))
         #expect(clip.contains("另一篇") && clip.contains("https://example.com/p.png"))
         #expect(!clip.contains("读后感") && !clip.contains("note-1") && !clip.contains("我的备注"))
-        #expect(episode.contains("## 小结") && episode.contains("## 整理稿") && !episode.contains("原始的话") && !episode.contains("../"))
+        #expect(episode.contains("## 小结") && episode.contains("整理后的话。") && episode.contains("## 整理稿") && !episode.contains("原始的话") && !episode.contains("../"))
         let state = try String(contentsOf: #require(FileManager.default.contentsOfDirectory(at: target.appendingPathComponent("Reading"), includingPropertiesForKeys: nil).first), encoding: .utf8)
         #expect(["我的批注", "很好。", "我的备注", "标签一"].allSatisfy(state.contains))
         #expect(FileManager.default.fileExists(atPath: target.appendingPathComponent("Feeds/manual").path))
@@ -123,6 +123,9 @@ import SparkMobile
         #expect(whole?.contains("https://example.com/p.png") == false && whole?.contains("](<网页-1-图片-1.png>)") == true)
         let kept = try String(contentsOf: #require(FileManager.default.contentsOfDirectory(at: target.appendingPathComponent("Reading"), includingPropertiesForKeys: nil).first), encoding: .utf8)
         #expect(["我的批注", "很好。", "我的备注", "标签一"].allSatisfy(kept.contains))
+
+        // What the web no longer has stays on the phone.
+        #expect(try await PhoneExport.copy(library, to: target, repairs: true, load: Self.offline).1.repaired == 0)
 
         // A drawing on the web comes as a photo.
         let svg = Data(#"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="red"/></svg>"#.utf8)

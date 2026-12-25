@@ -69,7 +69,8 @@ import SparkCore
             tally.known += 1
             // Untouched since it was written, so what lies there is what was written, also after an export that stopped halfway.
             guard there.rev == 1, there.origin == Self.origin, let body = try await library.whole(id)?.body else { return nil }
-            if repairs, !there.archived, body != clean {
+            // A picture that lies there may be gone from the web by now.
+            if repairs, !there.archived, body != clean, PagePictures.references(in: clean).count <= PagePictures.references(in: body).count {
                 let new = try await library.refill(id, body: clean, files: article.files.map { ($0.name, $0.data) })
                 let marks = Self.highlights(article.body, clean: clean, title: there.title, notes: article.notes, at: article.opened ?? article.updated).placed
                 guard store.change(.init(kind: .doc, id: id), { $0.highlights = Self.moved($0.highlights, to: marks) }) else { throw LocalLibrary.Problem.closed }
