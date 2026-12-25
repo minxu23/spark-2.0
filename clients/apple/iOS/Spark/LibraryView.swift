@@ -15,14 +15,14 @@ struct LibraryView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
             ShelfListing(connection: connection, list: list, marks: width != .compact, selection: $selection)
-                .opensResearch(on: list.onlyToday ? .today : .shelf)
+                .opensResearch(if: list.onlyToday)
                 .paperBehindTabs()
                 .listWidth(upTo: place.fold)
         } detail: {
-            ReadingColumn(connection: connection, selection: selection, tab: list.onlyToday ? .today : .shelf)
+            ReadingColumn(connection: connection, selection: selection, research: list.onlyToday ? place.research : nil)
         }
         .navigationSplitViewStyle(.balanced)
-        .columns($columns, fitting: place.leavesList(on: list.onlyToday ? .today : .shelf) ? .detailOnly : .all, article: selection.map(AnyHashable.init) ?? place.research[list.onlyToday ? .today : .shelf].map(AnyHashable.init))
+        .columns($columns, fitting: place.leavesList(on: list.onlyToday ? .today : .shelf) ? .detailOnly : .all, article: selection.map(AnyHashable.init) ?? (list.onlyToday ? place.research : nil).map(AnyHashable.init))
         .task { if list.onlyToday, !list.loaded { await connection.refreshToday() } }
         .reads(list.onlyToday ? nil : list, of: connection)
         // Back from an article on a phone, or on to another one.
@@ -128,9 +128,8 @@ private struct ListReading: ViewModifier {
 struct ReadingColumn: View {
     let connection: Connection
     let selection: ShelfItem.Key?
-    /// The tab whose research may stand here instead.
-    var tab: Place.Tab?
-    @Environment(Place.self) private var place
+    /// Stands here instead while no article is open.
+    var research: ResearchSpot?
 
     var body: some View {
         article.besideFold()
@@ -141,8 +140,8 @@ struct ReadingColumn: View {
             // An article opens others on top of itself. Without a stack of its own the column would ignore that.
             NavigationStack { ReaderView(page: page) }
                 .id(selection)
-        } else if let tab, let spot = place.research[tab] {
-            ResearchColumn(spot: spot, tab: tab)
+        } else if let research {
+            ResearchColumn(spot: research)
         } else {
             ContentUnavailableView("选一篇开始读", systemImage: Place.Tab.shelf.symbol).foregroundStyle(Color.tone(.muted))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

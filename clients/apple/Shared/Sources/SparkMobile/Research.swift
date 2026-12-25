@@ -19,6 +19,8 @@ import SparkCore
     public private(set) var projects: [ResearchProject]?
     /// One for each project, the one that has waited longest first.
     public private(set) var reviews = [Review]()
+    /// All judgements that wait for a review.
+    public var dueCount: Int { reviews.reduce(0) { $0 + $1.count } }
     public private(set) var loading = false
     public private(set) var problem: String?
 
@@ -101,7 +103,7 @@ import SparkCore
     /// The pages still hold the files, so these stay and are empty.
     func clear(_ reason: String? = nil) {
         round += 1
-        for file in files.values { file.close(problem: reason) }
+        for file in files.values { file.close(problem: reason ?? Self.gone) }
         (projects, reviews, loading, problem) = (nil, [], false, nil)
         lost = [:]
     }

@@ -2,9 +2,8 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
-/// Where somebody is among the research projects of the connected service. Each tab has its own.
+/// What 「今天」 opened of a research project.
 nonisolated enum ResearchSpot: Hashable {
-    case projects
     case project(String, ResearchPart)
     case judgement(project: String, id: String)
 }
@@ -25,50 +24,51 @@ nonisolated enum ResearchPart: CaseIterable, Hashable {
 }
 
 extension View {
-    /// Opens the research of a tab on top of the overview. Only a phone needs that: elsewhere it stands in the second column.
-    func opensResearch(on tab: Place.Tab) -> some View { modifier(OpensResearch(tab: tab)) }
+    /// Opens research on top of 「今天」. Only a phone needs that: elsewhere it stands in the second column.
+    func opensResearch(if isToday: Bool) -> some View { modifier(OpensResearch(isToday: isToday)) }
 }
 
 private struct OpensResearch: ViewModifier {
-    let tab: Place.Tab
+    let isToday: Bool
     @Environment(Place.self) private var place
     @Environment(\.isPhone) private var isPhone
 
     func body(content: Content) -> some View {
-        content.navigationDestination(item: Binding(get: { isPhone ? place.research[tab] : nil }, set: { if isPhone { place.research[tab] = $0 } })) { ResearchPage(spot: $0) }
+        let isHere = isToday && isPhone
+        content.navigationDestination(item: Binding(get: { isHere ? place.research : nil }, set: { if isHere { place.research = $0 } })) { ResearchPage(spot: $0) }
     }
 }
 
 /// The second column of a wide window while research is open.
 struct ResearchColumn: View {
     let spot: ResearchSpot
-    let tab: Place.Tab
     @Environment(Place.self) private var place
 
     var body: some View {
         NavigationStack {
             ResearchPage(spot: spot)
-                .toolbar { ToolbarItem(placement: .topBarLeading) { Button("关闭") { place.research[tab] = nil } } }
+                .toolbar { ToolbarItem(placement: .topBarLeading) { Button("关闭") { place.research = nil } } }
         }
         .id(spot)
     }
 }
 
-struct ResearchPage: View {
+private struct ResearchPage: View {
     let spot: ResearchSpot
     @Environment(MobileSession.self) private var session
 
     var body: some View {
         if let research = session.connection?.research {
             switch spot {
-            case .projects: ProjectsPage(research: research)
             case .project(let id, let part): ProjectPage(file: research.file(id), part: part)
             case .judgement(let project, let id): JudgementPage(file: research.file(project), id: id)
             }
-        } else {
-            List { Note(text: "连接支持研究项目的服务后可以使用。").plainRow() }.researchPage("研究项目")
-        }
+        } else { NoResearch().researchPage("研究") }
     }
+}
+
+private struct NoResearch: View {
+    var body: some View { List { Note(text: "连接支持研究项目的服务后可以使用。").plainRow() } }
 }
 
 /// Reads a project when its page comes, and again when Spark does: rights and days may have changed meanwhile.
@@ -157,7 +157,7 @@ struct ResearchReviews: View {
             TitledSection {
                 ForEach(reviews) { one in
                     ResearchRow(kind: "研究，\(one.name)", state: one.count > 1 ? "\(one.count) 项待复核" : "今天复核", title: one.first.label ?? "判断").leading(isLast: one.id == reviews.last?.id) {
-                        place.study(one.count > 1 ? .project(one.id, .judgements) : .judgement(project: one.id, id: one.first.id), on: .today)
+                        place.study(one.count > 1 ? .project(one.id, .judgements) : .judgement(project: one.id, id: one.first.id))
                     }
                 }
             } header: { SectionTitle("研究复核") }
@@ -167,12 +167,21 @@ struct ResearchReviews: View {
 
 // MARK: Pages
 
-private struct ProjectsPage: View {
-    let research: Research
+/// All projects, as a part of 「复盘」. Whoever shows it gives it a title and a `NavigationStack`, into which it opens the projects.
+struct ResearchProjects: View {
     @State private var adding = false
     @State private var opened: String?
+    @Environment(MobileSession.self) private var session
 
     var body: some View {
+        Group { if let research = session.connection?.research { list(research) } else { NoResearch() } }
+            .pageList().centred().solidTop()
+            .navigationDestination(item: $opened) { id in if let research = session.connection?.research { ProjectPage(file: research.file(id), part: .overview) } }
+            // It belongs to the service that was left.
+            .onChange(of: session.connection?.id) { (opened, adding) = (nil, false) }
+    }
+
+    private func list(_ research: Research) -> some View {
         List {
             if let problem = research.problem { Note(text: problem, action: ("重试", { Task { await research.load() } })).plainRow() }
             if let projects = research.projects {
@@ -184,12 +193,10 @@ private struct ProjectsPage: View {
                 }
             }
         }
-        .researchPage("研究项目")
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("新建研究项目", systemImage: "plus") { adding = true }.tint(Color.tone(.ink)) } }
         .overlay { if research.projects == nil, research.problem == nil { ProgressView("正在读取…") } }
         .refreshable { await research.load() }
         .task { await research.load() }
-        .navigationDestination(item: $opened) { ProjectPage(file: research.file($0), part: .overview) }
         .sheet(isPresented: $adding) { NewProjectForm(research: research) { opened = $0 } }
     }
 }

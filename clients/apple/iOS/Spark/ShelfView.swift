@@ -21,7 +21,6 @@ struct ShelfView: View {
         let base = place.base ?? ShelfFilter(), list = connection.list(base)
         NavigationSplitView(columnVisibility: $columns) {
             overview
-                .opensResearch(on: .shelf)
                 .navigationDestination(item: $place.visit) { key in
                     if let page = connection.page(key) { ReaderView(page: page).id(key) }
                 }
@@ -42,17 +41,17 @@ struct ShelfView: View {
                 .paperBehindTabs()
                 .listWidth(upTo: place.fold)
         } detail: {
-            ReadingColumn(connection: connection, selection: place.shelf, tab: .shelf)
+            ReadingColumn(connection: connection, selection: place.shelf)
         }
         .navigationSplitViewStyle(.balanced)
         // Beside the bar as well, whose search field would run across it. An article has a column of its own.
-        .besideColumn(!place.isFull && place.research[.shelf] == nil) { ShelfColumn(connection: connection) }
+        .besideColumn(!place.isFull) { ShelfColumn(connection: connection) }
         // A phone keeps the list ready behind the overview. It reads only what was opened.
         .reads(place.base == nil && width == .compact || base.list == .recent ? nil : list, of: connection)
         .task(id: base) { if base.list == .recent { await connection.loadOpened() } }
         .task { if connection.facets.value == nil { await connection.facets.load() } }
         // The system's own choice hides the overview where all three fit, and the list as well where they do not.
-        .columns($columns, fitting: fitting, article: place.shelf.map(AnyHashable.init) ?? place.research[.shelf].map(AnyHashable.init))
+        .columns($columns, fitting: fitting, article: place.shelf)
         .onChange(of: place.base) {
             // Every part of the shelf keeps its own search words.
             (place.shelf, place.search) = (nil, connection.list(place.base ?? ShelfFilter()).query)
@@ -99,7 +98,6 @@ struct ShelfView: View {
         .refreshable {
             if connection.isLocal { await connection.refreshGuests() }
             await connection.facets.load()
-            await session.connection?.research?.load()
         }
         .task(id: TopicsKey(connection, session)) { if connection.isLocal { topics = await session.episodes?.topics()?.all.count } }
         .sheet(isPresented: $trashing) { TrashView(connection: connection, other: connection.guests?.service) }
@@ -115,8 +113,6 @@ struct ShelfView: View {
         let icon: Image
         let count: Int
         let isOpen: Bool
-        /// Something in it waits for the person.
-        var isDue = false
         let open: () -> Void
         var id: String { title }
     }
@@ -133,10 +129,6 @@ struct ShelfView: View {
             if let shared = lists.shared, shared > 0 { all.append(part(.shared, Image(systemName: "person.2"), shared)) }
         }
         if let topics { all.append(Tile(title: "主题", icon: Image(systemName: "line.3.horizontal.decrease"), count: topics, isOpen: false) { (place.review, place.tab) = (.topics, .review) }) }
-        // Not on a service that has none for a phone. Before the first answer there is nothing to count.
-        if let research = session.connection?.research {
-            all.append(Tile(title: "研究项目", icon: Image(systemName: "text.magnifyingglass"), count: research.projects?.count ?? 0, isOpen: place.research[.shelf] != nil && width != .compact, isDue: !research.reviews.isEmpty) { place.study(.projects, on: .shelf) })
-        }
         // As many beside each other as there is room for.
         return LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 10)], spacing: 10) {
             ForEach(all) { tile in
@@ -145,13 +137,12 @@ struct ShelfView: View {
                         tile.icon.font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).frame(width: 22).accessibilityHidden(true)
                         Text(tile.title).font(.callout.weight(.semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(1)
                         Spacer(minLength: 0)
-                        if tile.isDue { Circle().fill(Color.tone(.accent)).frame(width: 7, height: 7).accessibilityHidden(true) }
                         Text(tile.count.words).font(.subheadline).monospacedDigit().foregroundStyle(Color.tone(.muted)).layoutPriority(1)
                     }
                     .padding(.horizontal, 14).frame(minHeight: 56)
                     .background(Color.tone(tile.isOpen ? .side : .soft), in: RoundedRectangle(cornerRadius: 16)).contentShape(.rect)
                 }
-                .buttonStyle(.plain).accessibilityLabel("\(tile.title)，\(tile.count)" + (tile.isDue ? "，有待复核" : "")).accessibilityAddTraits(tile.isOpen ? .isSelected : [])
+                .buttonStyle(.plain).accessibilityLabel("\(tile.title)，\(tile.count)").accessibilityAddTraits(tile.isOpen ? .isSelected : [])
             }
         }
     }

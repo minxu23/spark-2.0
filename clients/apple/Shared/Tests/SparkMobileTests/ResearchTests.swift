@@ -90,6 +90,7 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
         let (_, research, _) = try await file()
         await research.load()
         #expect(research.reviews.map(\.first.id) == ["t"] && research.reviews.map(\.count) == [1])
+        #expect(research.dueCount == 1)
         #expect(research.projects?.map(\.name) == ["项目"])
     }
 
@@ -154,7 +155,7 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
         await file.load()
         #expect(file.contents != nil)
         await session.disconnect()
-        #expect(research.projects == nil && research.reviews.isEmpty && file.contents == nil)
+        #expect(research.projects == nil && research.reviews.isEmpty && file.contents == nil && file.problem != nil)
         await file.load()
         #expect(file.contents == nil)
         #expect(await file.text("m").problem == Research.gone)
