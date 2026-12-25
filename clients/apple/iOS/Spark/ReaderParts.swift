@@ -235,7 +235,9 @@ struct ContentsView: View {
 
     let page: ReaderPage
     let chapters: [ReaderPage.Heading]
-    let here: Int?
+    /// Read in here, so that a new chapter draws the list again and not the page.
+    let whereabouts: Whereabouts
+    private var here: Int? { whereabouts.chapter }
     let hasRelated: Bool
     let go: (Goal) -> Void
     let openNotes: () -> Void

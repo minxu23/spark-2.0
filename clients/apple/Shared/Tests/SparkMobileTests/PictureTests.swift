@@ -271,6 +271,11 @@ struct PicturesInTheTextTests {
         }
     }
 
+    @Test func aPictureDoesNotPartAParagraphFromItsTranslation() throws {
+        let blocks = ArticleBlock.parse("The first paragraph is here ![](a.png) and goes on.\n\n> 第一段在这里，还在继续。")
+        #expect(blocks.count == 3 && Bilingual(blocks) != nil)
+    }
+
     @Test func linkedAndInlinePicturesAreDrawn() {
         let blocks = ArticleBlock.parse("[![标志](logo.png)](https://example.com)\n\n前面 ![图](<chart 1.png>) 后面。\n\n- 一项 ![[photo.jpg]]\n\n> 引文 [![x](https://example.com/x.png)](https://example.com)\n\n代码 `![no](no.png)` 不算。")
         #expect(pictures(blocks) == ["logo.png", "chart 1.png", "photo.jpg", "https://example.com/x.png"])

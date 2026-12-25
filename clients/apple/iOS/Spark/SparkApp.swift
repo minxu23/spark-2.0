@@ -138,7 +138,10 @@ private struct SceneView: View {
     var sidebar = false
     /// The width the window last came to rest at.
     var settledWidth = 0.0
-    var showsColumn: Bool { column && !columnHidden }
+    /// How often an iPad came to rest at another width.
+    var relaid = 0
+    /// A half folded screen has its right page whatever was chosen, so that nothing runs across the fold.
+    var showsColumn: Bool { column && (!columnHidden || fold != nil) }
     /// The article on each tab whose notes stand beside it. They take the room of the overview, or of the list as well.
     var notesOwners = [Tab: UUID]()
 
@@ -181,7 +184,7 @@ private struct SceneView: View {
     }
 
     func reset() {
-        (tab, today, shelf, search, searching) = (.today, nil, nil, "", false)
+        (tab, today, shelf, visit, search, searching) = (.today, nil, nil, nil, "", false)
         (base, review, finding, undo, sidebar) = (nil, nil, nil, nil, false)
     }
 
@@ -189,6 +192,7 @@ private struct SceneView: View {
     func leaveService() {
         if today?.isAway == true { today = nil }
         if shelf?.isAway == true { shelf = nil }
+        if visit?.isAway == true { visit = nil }
         if case .report(let key) = review, key.isAway { review = nil }
         if case .session = review { review = nil }
         if base?.list == .shared || base?.owned == .others || base?.source.isEmpty == false { base = nil }
@@ -200,6 +204,7 @@ private struct SceneView: View {
         guard finding == nil else { return false }
         switch tab {
         case .today where today == key: today = other
+        case .shelf where visit == key: visit = other
         case .shelf where shelf == key: shelf = other
         default: return false
         }

@@ -85,7 +85,7 @@ struct ShelfView: View {
                         let unread = connection.unread(of: filter) ?? 0
                         row(filter, unread > 0 ? "\(unread.words) 篇未读" : "\((connection.count(of: filter) ?? 0).words) 篇")
                     }
-                    if !isPhone, !place.showsColumn { row(ShelfFilter(list: .recent)) }
+                    if !isPhone { row(ShelfFilter(list: .recent)) }
                     row(ShelfFilter(), "\(facets.total.words) 篇", isLast: !connection.canWrite)
                     if connection.canWrite { trash }
                 } header: {

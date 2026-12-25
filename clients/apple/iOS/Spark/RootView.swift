@@ -73,15 +73,18 @@ struct RootView: View {
             view.size.width + (height == .regular ? view.safeAreaInsets.leading + view.safeAreaInsets.trailing : 0) >= Place.notesColumn
         } action: { place.roomy = $0 }
         // With the insets, so that the keyboard does not make a tall window a wide one.
-        .onGeometryChange(for: Bool.self) { view in
+        .onGeometryChange(for: Bool.self) { [height] view in
             let width = view.size.width + view.safeAreaInsets.leading + view.safeAreaInsets.trailing
-            return width >= Place.columnWindow && width > view.size.height + view.safeAreaInsets.top + view.safeAreaInsets.bottom
+            // A phone on its side is wide enough and too low.
+            return height == .regular && width >= Place.columnWindow && width > view.size.height + view.safeAreaInsets.top + view.safeAreaInsets.bottom
         } action: { place.column = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.size.width + $0.safeAreaInsets.leading + $0.safeAreaInsets.trailing } action: { windowWidth = $0 }
         .task(id: windowWidth) {
             // A window that is being dragged has many widths. The pages are laid out again for the one it comes to rest at.
             try? await Task.sleep(for: .milliseconds(300))
-            if !Task.isCancelled { place.settledWidth = windowWidth }
+            guard !Task.isCancelled, windowWidth != place.settledWidth else { return }
+            if place.settledWidth > 0 { place.relaid += 1 }
+            place.settledWidth = windowWidth
         }
         .onFold { place.fold = $0 }
         .onChange(of: phase) {

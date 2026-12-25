@@ -66,7 +66,7 @@ struct ReaderView: View {
     private var roomy: Bool { place.roomy || hasSide }
     /// A column on the right for the chapters, and for the notes while they are asked for.
     private var hasSide: Bool { place.column && width >= Place.columnWindow && page.document != nil }
-    private var showsSide: Bool { hasSide && !place.columnHidden }
+    private var showsSide: Bool { hasSide && place.showsColumn }
     private var sideWidth: Double { min(284, max(248, width * 0.22)) }
 
     private var look: Look {
@@ -88,7 +88,7 @@ struct ReaderView: View {
             // A search found something beside the text.
             .onChange(of: page.aside, initial: true) {
                 switch page.aside {
-                case .notes: panel = true
+                case .notes: showNotes()
                 case .words(let place): (part, saying) = (place, true)
                 case nil: return
                 }
@@ -103,7 +103,7 @@ struct ReaderView: View {
             // Only somebody who asked for a place in the text leaves what was said. A new text does not.
             .onChange(of: page.jumps) { saying = false }
             .sheet(isPresented: $outlining) {
-                ContentsView(page: page, chapters: page.chapters(in: language), here: whereabouts.chapter, hasRelated: !kin.isEmpty, go: go) { panel = true }
+                ContentsView(page: page, chapters: page.chapters(in: language), whereabouts: whereabouts, hasRelated: !kin.isEmpty, go: go) { showNotes() }
             }
             .task(id: [page.document?.rev, page.offlineSince == nil ? 0 : 1]) {
                 // Without the service there are none to be had. Those that are here stay.
@@ -272,6 +272,9 @@ struct ReaderView: View {
         return (connection.joint ?? connection).trashWords([page.leaving], syncs: session.librarySync?.isOn == true)
     }
 
+    /// Brings the column back where the notes would stand in it.
+    private func showNotes() { (panel, place.columnHidden) = (true, false) }
+
     private func toggleContents() {
         if !hasSide { outlining = true } else if panel { (panel, place.columnHidden) = (false, false) } else { place.columnHidden.toggle() }
     }
@@ -294,7 +297,7 @@ struct ReaderView: View {
                     if panel {
                         NotesPanel(page: page) {}
                     } else {
-                        ContentsView(page: page, chapters: page.chapters(in: language), here: whereabouts.chapter, hasRelated: !kin.isEmpty, go: go, openNotes: { panel = true }, isBeside: true)
+                        ContentsView(page: page, chapters: page.chapters(in: language), whereabouts: whereabouts, hasRelated: !kin.isEmpty, go: go, openNotes: { showNotes() }, isBeside: true)
                     }
                 }
                 .frame(minWidth: 0, idealWidth: hasSide ? sideWidth : 340, maxWidth: beside == nil ? (hasSide ? sideWidth : 340) : .infinity)
@@ -350,7 +353,7 @@ struct ReaderView: View {
                 if roomy { Button("笔记", image: .notes) { if hasSide, place.columnHidden { (place.columnHidden, panel) = (false, true) } else { panel.toggle() } }.disabled(styling) }
                 Menu("更多", systemImage: "ellipsis.circle") {
                     if page.bilingual(in: page.text) != nil, !saying, !languageInBar { languages.pickerStyle(.inline) }
-                    if !roomy { Button("笔记") { panel = true } }
+                    if !roomy { Button("笔记") { showNotes() } }
                     if page.canTag { Button("标签") { tagging = true } }
                     if canAsk { Button("追问…") { asking = true } }
                     Toggle("稍后再读", isOn: Binding(get: { state.later == true }, set: { page.set(.later, $0) }))
@@ -417,7 +420,7 @@ struct ReaderView: View {
                 lines(asSummary: false)
                 Color.clear.frame(height: 1).id(Mark.last).onAppear { ending = true }.onDisappear { ending = false }.accessibilityHidden(true)
                     .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < ($0.bounds(of: .scrollView)?.height ?? 0) / 2 } action: { whereabouts.isAtEnd = $0 }
-                ReadingEnd(page: page, openNotes: { panel = true }, openTags: { tagging = true }, ask: canAsk ? { asking = true } : nil).modifier(reports(nil, as: .end, mark: Mark.end)).modifier(measured(Mark.end)).id(Mark.end)
+                ReadingEnd(page: page, openNotes: { showNotes() }, openTags: { tagging = true }, ask: canAsk ? { asking = true } : nil).modifier(reports(nil, as: .end, mark: Mark.end)).modifier(measured(Mark.end)).id(Mark.end)
                 if !kin.isEmpty { RelatedRows(kin: kin) { cited = lists?.page($0) }.modifier(reports(nil, as: .end, mark: Mark.related)).modifier(measured(Mark.related)).id(Mark.related) }
                 PageEnd { position.end = $0 }.frame(height: 60).accessibilityHidden(true)
             }

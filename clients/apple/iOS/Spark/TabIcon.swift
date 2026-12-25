@@ -46,7 +46,7 @@ private struct TabPage: ViewModifier {
             // The system leaves an article at its old width when the window turns under such a page, so it is laid out anew.
             // The article, what is open and the place in the text are kept above and are found again.
             // Only an iPad does this. A folding phone follows by itself and keeps all of the page.
-            .id(UIDevice.current.userInterfaceIdiom == .pad ? place.settledWidth : 0)
+            .id(UIDevice.current.userInterfaceIdiom == .pad ? place.relaid : 0)
             .environment(\.horizontalSizeClass, .compact)
             .background { SolidTabBar(fill: .tone(.bar), names: .tone(.muted)) }
             // Nothing but the text while somebody reads.
