@@ -841,6 +841,8 @@ struct WorkspaceView: View {
         case .publicSubscriptions:
             PublicSubscriptionViews(workspace: workspace)
                 .frame(width: min(940, max(480, hostSize.width - 96)))
+        case .captionRelay:
+            CaptionRelayPanel(links: workspace.services.filter(\.info.canUseRelays))
         case .closing(let id):
             if let link = workspace.services.first(where: { $0.id == id && $0.info.service == "cloud" }) {
                 if link.info.canManageAccount {

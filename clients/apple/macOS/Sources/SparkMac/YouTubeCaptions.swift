@@ -107,7 +107,7 @@ enum YouTubeCaptions {
         if manual.keys.allSatisfy({$0=="live_chat"}) && automatic.isEmpty,
            let formats=info["formats"] as? [Any],!formats.isEmpty,
            ["not_live","was_live"].contains(info["live_status"] as? String ?? ""),
-           info["availability"] as? String == "public" {throw NoTracks()}
+           ["public","unlisted"].contains(info["availability"] as? String ?? "") {throw NoTracks()}
         throw LibraryWriter.Failure("无法确认可用字幕格式，请稍后重试。")
     }
 
@@ -137,7 +137,7 @@ enum YouTubeCaptions {
         }
     }
 
-    private static func duration(_ data:Data) -> Int? {
+    static func duration(_ data:Data) -> Int? {
         guard let obj = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
               let duration = obj["duration"] as? Double, (1...864000).contains(duration) else {return nil}
         return Int(duration.rounded())

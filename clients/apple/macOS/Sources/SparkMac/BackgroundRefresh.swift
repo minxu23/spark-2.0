@@ -100,6 +100,8 @@ import ServiceManagement
             await EpisodeWorker.run()
         } else if CommandLine.arguments.contains("--refresh-subscriptions") {
             await BackgroundRefresh.runUntilStopped { await BackgroundRefresh.run(.standard) }
+        } else if CommandLine.arguments.contains(CaptionRelayAgent.argument) {
+            await CaptionRelayAgent.run()
         } else { SparkMacApp.main() }
     }
 }

@@ -258,6 +258,10 @@ struct ProfilePage: View {
                 ProfileRow(title: "云端账号", subtitle: ProfileIdentity(link: link).detail(in: workspace),
                            symbol: "person.crop.circle", id: "profile.account." + link.id) { path.append(.account(link.id)) }
             }
+            if workspace.services.contains(where: \.info.canUseRelays) || CaptionRelayStore.own.settings != nil {
+                ProfileRow(title: "用这台 Mac 代取字幕", subtitle: CaptionRelayStore.own.settings == nil ? "未开启" : "已开启",
+                           symbol: "captions.bubble", id: "profile.captionRelay") { present(.captionRelay) }
+            }
             ProfileRow(title: "公共订阅", symbol: "dot.radiowaves.left.and.right",
                        id: "profile.publicSubscriptions") { navigate(.subscriptions) }
             if !workspace.services.isEmpty {
@@ -364,6 +368,10 @@ struct ProfilePage: View {
             heading("账号管理")
             ProfileRow(title: "退出当前连接…", subtitle: "结束当前窗口对该空间的访问", symbol: "rectangle.portrait.and.arrow.right",
                        id: "profile.signOut") { confirmingExit = true }
+            if account.link.info.canUseRelays {
+                ProfileRow(title: "用这台 Mac 代取字幕…", subtitle: "YouTube 拒绝 Cloud 时，由这台 Mac 去取", symbol: "captions.bubble",
+                           id: "profile.account.captionRelay") { present(.captionRelay) }
+            }
             ProfileRow(title: account.link.info.canManageAccount ? "导出与注销…" : "注销前须知…",
                        subtitle: account.link.info.canManageAccount ? "下载个人资料、查看或撤回申请" : "当前连接不支持自助注销", symbol: "exclamationmark.shield",
                        id: "profile.closing") { present(.closing(account.link.id)) }
