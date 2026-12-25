@@ -429,7 +429,11 @@ class Episodes internal constructor(
                 wait(error.message.orEmpty())
                 continue
             }
-            (interruption(error) ?: if (pausing) "已暂停，打开 Spark 时接着做" else null)?.let { return wait(it) }
+            (interruption(error) ?: if (pausing) "已暂停，打开 Spark 时接着做" else null)?.let { words ->
+                // The others stop for the same reason.
+                state.value.jobs.filter { it.step == Job.Step.WAITING && it.words == QUEUED && it.id != id }.forEach { other -> change(other.id) { it.copy(words = words) } }
+                return wait(words)
+            }
             if (error is Gone) { change(id) { it.copy(step = Job.Step.DONE, words = "这篇已经不在资料库里") }; continue }
             if (error is Captions.Blocked) {
                 // Nobody can do anything about it now, and it says nothing about the others.

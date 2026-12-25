@@ -132,6 +132,8 @@ class Hearing(private val context: Context, private val isOffline: () -> Boolean
         /** Samples that a recognizer has taken, or that wait for it in the pipe. */
         @Volatile var sent = 0L
         @Volatile var isAllSent = false
+        /** Everything is written. Whoever asks once more wants it anew. */
+        var isDone = false
         /** What was taken when the last words came. */
         var heard = 0L
         /** A recognizer has read more than fits into the pipe, so it does know files. */
@@ -140,7 +142,7 @@ class Hearing(private val context: Context, private val isOffline: () -> Boolean
 
         /** Waits, so call it from a thread of its own, with the [lines] of the main thread. */
         fun keep(folder: File, lines: List<Transcript.Part> = this.lines) = try {
-            val text = JSONObject().put("audio", audio).put("language", language).put("at", heard).put("lines", JSONArray(lines.map { JSONArray(listOf(it.at, it.text)) })).toString()
+            val text = JSONObject().put("audio", audio).put("language", language).put("at", if (isDone) 0 else heard).put("lines", JSONArray((if (isDone) emptyList() else lines).map { JSONArray(listOf(it.at, it.text)) })).toString()
             File(folder, "kept.json").replace(text.toByteArray())
         } catch (_: IOException) {
             // Then the next start begins again.
@@ -191,14 +193,14 @@ class Hearing(private val context: Context, private val isOffline: () -> Boolean
                 val isHeard = end == End.Over || error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                 if (isHeard) {
                     progress.heard = progress.sent
-                    if (progress.isAllSent) return progress.lines
+                    if (progress.isAllSent) { progress.isDone = true; return progress.lines }
                 }
                 if (progress.heard - best >= SpeechSound.RATE) { best = progress.heard; idle = 0 } else idle += 1
                 when {
                     end == End.Deaf -> { forget(); throw Listener.Refused("这台设备自带的语音识别不能转写音频文件。") }
                     isHeard -> if (idle == 5) throw Listener.Refused("系统的语音识别一再中断，没有写完。重试会接着写。")
                     // It took everything and then said nothing more, twice.
-                    end == End.Stuck && progress.isAllSent && idle >= 2 -> return progress.lines
+                    end == End.Stuck && progress.isAllSent && idle >= 2 -> { progress.isDone = true; return progress.lines }
                     end == End.Stuck -> if (idle == 5) throw Listener.Refused("系统的语音识别没有回应。重试会接着写。") else now = open(progress.heard - PIPE)
                     end == End.Broken -> {
                         if (idle == 5) throw Listener.Refused("音频文件有一段读不出来，没有写完。")
@@ -290,16 +292,22 @@ class Hearing(private val context: Context, private val isOffline: () -> Boolean
             val feeder = launch(Dispatchers.IO) {
                 try {
                     val pipe = arrayOf(StructPollfd().apply { fd = input.fileDescriptor; events = OsConstants.POLLOUT.toShort() })
+                    val start = System.nanoTime()
+                    var given = 0L
                     while (true) {
                         val part = sound.next { ensureActive() } ?: break
                         var place = 0
                         while (place < part.size) {
                             // Never waits inside a write, because the other side may hold the pipe without reading it.
                             if (!isActive) { sound.back(part.copyOfRange(place, part.size)); return@launch }
+                            // A recognizer that gets the sound faster than it can follow leaves out whole sentences and does not say so.
+                            val early = given * 1000 / (SpeechSound.RATE * PACE) - (System.nanoTime() - start) / 1_000_000
+                            if (early > 0) { try { delay(minOf(early, 200)) } catch (_: CancellationException) {}; continue }
                             if (Os.poll(pipe, 200) == 0) continue
                             val size = try { Os.write(input.fileDescriptor, part, place, minOf(4096, part.size - place)) } catch (_: ErrnoException) { sound.back(part.copyOfRange(place, part.size)); return@launch }
                             place += size
                             progress.sent += size / 2
+                            given += size / 2
                         }
                     }
                     progress.isAllSent = true
@@ -441,6 +449,8 @@ class Hearing(private val context: Context, private val isOffline: () -> Boolean
 
     companion object {
         private const val UNKNOWN = "这个音频文件打不开，没有转写。"
+        /** How many times faster than it is spoken the sound goes to the recognizer. */
+        private const val PACE = 2
         /** Samples. A pipe holds 65,536 bytes. */
         private const val PIPE = 32_768 + 8_192
         /** Milliseconds until a recognizer has begun to read. */
