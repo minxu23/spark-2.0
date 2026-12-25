@@ -436,6 +436,7 @@ class Edition(unittest.TestCase):
         english = "So the thing that we have to do is ship it and then listen to the people"
         heard = {1: english, 2: "Аз і аргу і май блогпост.", 3: "The angle is π here.", 4: "Авич експленс."}
         made = []
+        again = {2: "As I argue in my blog post.", 4: "它解释了"}
 
         def model(name):
             made.append(name)
@@ -443,13 +444,14 @@ class Edition(unittest.TestCase):
 
         def segments(path, start=None, seconds=None):
             for at in heard:
-                yield at * 10, at * 10 + 9, at
+                yield at * 10, at * 10 + 9, [at]
             yield 50, None, None
 
         def read(recognizer, samples):
+            at = int(samples[0])
             if recognizer == speech.PARAKEET:
-                return heard[samples]
-            return english if len(made) == 1 else {2: "As I argue in my blog post.", 4: ""}[samples]
+                return heard[at]
+            return english if len(made) == 1 else again[at]
 
         with patch.object(speech, "installed", return_value=True), patch.object(speech, "_duration", return_value=50), \
                 patch.object(speech, "_recognizer", model), patch.object(speech, "_segments", segments), patch.object(speech, "_read", read):
@@ -484,6 +486,9 @@ class Captions(unittest.TestCase):
         self.assertEqual(captions.select(self.info(language="ar", formats=formats, subtitles={"en": track, "zh-Hans": track}))[0], "en")
         # A translation of the uploader comes after what was said, and is better than none.
         chinese = dict(language="en", subtitles={"zh-Hans": track})
+        # Without a mark, several recognitions leave the language of the listing in doubt, so written subtitles count.
+        doubtful = {code: track for code in ("ar-orig", "en-orig", "en")}
+        self.assertEqual(captions.select(self.info(language="ar", subtitles={"en": track}, automatic_captions=doubtful))[:2], ("en", True))
         self.assertEqual(captions.select(self.info(**chinese, automatic_captions={"en-orig": track, "en": track}))[:2], ("en-orig", False))
         self.assertEqual(captions.select(self.info(**chinese))[:2], ("zh-Hans", True))
         # A video with one voice carries no such mark.

@@ -84,7 +84,8 @@ enum YouTubeCaptions {
                       || (item["format_note"] as? String)?.lowercased().contains("original") == true else { continue }
             if spoken[family(code)] == nil { spoken[family(code)] = code }
         }
-        let reported = (spoken.count == 1 ? spoken.first?.value : nil) ?? (info["language"] as? String).map(normalize)
+        let marked = spoken.count == 1 ? spoken.first?.value : nil
+        let reported = marked ?? (info["language"] as? String).map(normalize)
         let originalFamilies = Set(candidates.compactMap { track -> String? in
             let code = normalize(track.code)
             guard !track.manual, code.hasSuffix("-orig") else { return nil }
@@ -107,7 +108,9 @@ enum YouTubeCaptions {
             guard let priority = preferredFamilies.firstIndex(of: group) else { return nil }
             let variant = language == preferences[priority] ? 0 : 1
             // A translation that the uploader wrote comes after every track of what was said.
-            let translated = sourceFamily != nil && group != sourceFamily
+            // Only when the source is certain: without a mark, the language of the listing can be that of a dub.
+            let translated = sourceFamily != nil && (marked != nil || originalFamilies == Set([sourceFamily].compactMap { $0 }))
+                && group != sourceFamily
             if track.manual { return (track, (translated ? 3 : 0, priority, variant, track.code)) }
             if isOriginal {
                 // Other -orig tracks can be recognition of dubbed audio.

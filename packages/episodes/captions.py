@@ -132,7 +132,8 @@ def select(info):
             if form:
                 tracks.append((code, written, form))
     # The language of the whole listing is that of the format yt-dlp would download, which can be a dub.
-    reported = _spoken(info) or (_normal(info["language"]) if isinstance(info.get("language"), str) else "")
+    spoken = _spoken(info)
+    reported = spoken or (_normal(info["language"]) if isinstance(info.get("language"), str) else "")
     originals = {_family(_normal(code)) for code, written, _ in tracks if not written and _normal(code).endswith("-orig")}
     # An unlabeled listing can identify the source only when its recognition tracks agree.
     if re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", reported) and reported != "und":
@@ -157,7 +158,8 @@ def select(info):
         priority = families.index(group)
         variant = int(language != wanted[priority])
         # A translation that the uploader wrote comes after every track of what was said.
-        translated = family is not None and group != family
+        # Only when the source is certain: without a mark, the language of the listing can be that of a dub.
+        translated = (spoken is not None or originals == {family}) and group != family
         if written:
             rank = (3 if translated else 0, priority, variant)
         elif original:

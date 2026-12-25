@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 from . import captions
 from .captions import Failure
@@ -122,6 +123,9 @@ _OTHERS = {"id", "tr", "vi", "tl", "sw"}
 _OWN_LETTERS = {"ru", "uk", "bg", "el"}
 # Parakeet picks a language for each stretch by itself, and now and then writes English with Cyrillic or Greek letters.
 # A single Greek letter is a name in mathematics.
+_FOREIGN = re.compile(r"[^\W\d_a-zA-Z\u00aa\u00ba\u00c0-\u024f\u0370-\u03ff\u1e00-\u1eff]")
+# So many stretches, about 300 MB of sound, are kept for the second model at most.
+_MOST_ODD = 200
 _ASTRAY = re.compile(r"[\u0400-\u04ff]|[\u0370-\u03ff]{3}")
 
 
@@ -140,7 +144,7 @@ def _reread(recognizer, texts, odd, progress):
     for count, (at, samples) in enumerate(odd):
         progress(f"正在复核，{count + 1} / {len(odd)} 段")
         text = _read(recognizer, samples)
-        if any(map(str.isalnum, text)) and not _ASTRAY.search(text):
+        if any(map(str.isalnum, text)) and not _ASTRAY.search(text) and not _FOREIGN.search(text):
             texts[at] = text
 
 
@@ -167,8 +171,9 @@ def recognize(path, expected=0, progress=lambda words: None):
             break
         text = _read(recognizer, samples)
         if any(map(str.isalnum, text)):
-            if language and language not in _OWN_LETTERS and _ASTRAY.search(text):
-                odd.append((len(lines), samples))
+            if language and language not in _OWN_LETTERS and _ASTRAY.search(text) and len(odd) < _MOST_ODD:
+                import numpy
+                odd.append((len(lines), numpy.asarray(samples, dtype=numpy.float32)))
             lines.append(text)
             starts.append(int(start))
             last = int(end)
@@ -182,5 +187,9 @@ def recognize(path, expected=0, progress=lambda words: None):
         raise Failure("captions_incomplete")
     if odd:
         del recognizer
-        _reread(_recognizer(QWEN), lines, odd, progress)
+        try:
+            _reread(_recognizer(QWEN), lines, odd, progress)
+        except Exception:
+            # The transcript is complete without the second reading.
+            print("复核没有完成", file=sys.stderr)
     return lines, starts, int(length)
