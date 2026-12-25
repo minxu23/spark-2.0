@@ -1,5 +1,7 @@
 """Figures about reviews and committee memos. Mirrors InvestmentReview in SparkCore."""
 
+from . import investment_rules as rules
+
 # What a reader of two versions of a memo wants to know about. The rest is noise there.
 COMPARED = ("option", "calculation", "thesis", "condition", "task", "round", "opinion", "observation", "promise", "outlook")
 WRITTEN = ("title", "request", "amount", "option", "strategy", "worst", "plan", "summary")
@@ -22,22 +24,27 @@ def tally(target, review):
     the round had opened doesn't count."""
     opinions = [item for item in target.current("opinion") if item["data"]["round"] == review["id"]
                 and "to" not in item["data"] and item["data"]["state"] == "submitted"]
+    challenged = [item for item in opinions if item["data"]["role"] == rules.CHALLENGER]
     late = sorted(item["id"] for item in opinions if "model" in item["data"] and not target.waiting(review, item))
-    opinions = [item for item in opinions if item["id"] not in late]
+    heard = [item for item in opinions if item["id"] not in late]
+    # Being asked to object is no vote against.
+    opinions = [item for item in heard if item not in challenged]
+    asked = sum(item["role"] == rules.CHALLENGER for item in review["data"]["reviewers"])
     models = lambda items: len({model_name(item["data"]["model"]) for item in items if "model" in item["data"]})
     stances = {}
     for stance in ("support", "conditional", "oppose", "undecided"):
         here = [item for item in opinions if item["data"]["stance"] == stance]
         stances[stance] = [sum("model" not in item["data"] for item in here), models(here)]
     cited, passages = {}, []
-    for item in opinions:
+    for item in heard:
         for index, point in enumerate(item["data"]["points"]):
             cited.update({key: target.cited_as(key, item["seq"]) for key in point.get("evidence", ())})
             if "material" in point:
                 passages.append(dict(id=f"{item['id']}.{index}", data=dict(material=point["material"])))
     evidence = [item for _, item in sorted(cited.items()) if item] + passages
     return dict(people=sum("model" not in item["data"] for item in opinions), models=models(opinions),
-                stances=stances, evidence=len(evidence), sources=len(target.sources(evidence)), late=late)
+                stances=stances, evidence=len(evidence), sources=len(target.sources(evidence)), late=late,
+                **(dict(challenged=[len(challenged), asked]) if asked else {}))
 
 
 def model_name(value):
@@ -53,7 +60,7 @@ def compiled(target, memo):
     # Support that somebody contradicted afterwards is disputed as well.
     disputed = {item["data"]["to"] for item in opinions if item["data"].get("reply") in ("partly", "reject")}
     dissent = [item for item in opinions if "to" not in item["data"] and (
-        item["data"]["stance"] in DISSENT or item["id"] in disputed or any(point["kind"] == "question" for point in item["data"]["points"]))]
+        item["data"]["role"] == rules.CHALLENGER or item["data"]["stance"] in DISSENT or item["id"] in disputed or any(point["kind"] == "question" for point in item["data"]["points"]))]
     heard = {item["id"] for item in dissent}
     return dict(
         options=keys(pointed("option")), outlooks=keys(pointed("outlook")), valuations=keys(pointed("calculation")),

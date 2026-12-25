@@ -539,7 +539,7 @@ class Workspace:
             return continuity.call(c, op, user, data, now, workspace_id, device_label=device_label)
         if paired:
             require(op in ("capabilities", "read", "search", "versions", "pull", "put", "archive", "restore",
-                           "preview", "submit", "jobs", "status", "cancel", "retry", "pause", "resume", "job_batch"), 403, "primary_only")
+                           "preview", "submit", "jobs", "status", "cancel", "retry", "recollect", "pause", "resume", "job_batch"), 403, "primary_only")
         if op in ("pair", "devices", "unpair", "pair_allow", "pair_deny"):
             require(role != "guest", 403, "read_only")
             return devices.manage(c, op, me, data, now)
@@ -599,7 +599,7 @@ class Workspace:
         if op in ("invite", "invitations", "revoke", "recover_member", "audit", "members", "withdraw", "guest_access"):
             require(role == "owner", 403, "owner_only")
             return self.manage_membership(c, op, me, data, now)
-        if op in ("preview", "jobs", "submit", "status", "cancel", "retry", "pause", "resume", "job_batch"):
+        if op in ("preview", "jobs", "submit", "status", "cancel", "retry", "recollect", "pause", "resume", "job_batch"):
             require(role != "guest", 403, "read_only")
             if op == "job_batch":
                 from .tasks import batch
@@ -819,7 +819,7 @@ class Workspace:
             return tasks.recent(self, c, me, now)
         if op=="preview":
             return tasks.preview(self, c, me, data, self.remaining(c,me,now))
-        if op in ("submit", "resume", "retry"):
+        if op in ("submit", "resume", "retry", "recollect"):
             tasks.require_local_terms()
         if op=="submit":
             request=string(data,"request")
@@ -841,7 +841,7 @@ class Workspace:
             key=string(data,"id")
         row=c.execute("SELECT * FROM jobs WHERE id=? AND owner=?",(key,me)).fetchone()
         require(row,404,"unknown_job")
-        state=row["state"]
+        state=before=row["state"]
         if op in ("pause", "resume"):
             require(set(data) == {"id"})
         if op == "pause":
@@ -852,14 +852,16 @@ class Workspace:
                 state = "paused"
             else:
                 require(state in ("pausing", "paused"), 409, "not_pausable")
-        if op in ("resume", "retry") and state in ("paused", "failed", "cancelled", "done"):
+        if op in ("resume", "retry", "recollect") and state in ("paused", "failed", "cancelled", "done"):
             require(not storage.full(c, me), 413, "storage_limit")
         if op == "resume":
             require(state == "paused", 409, "not_paused")
             state = "queued"
         if op == "cancel":
             cancel_jobs(c, me, key)
-            state = c.execute("SELECT state FROM jobs WHERE id=?", (key,)).fetchone()[0]
+            # A task whose captions were asked for again has its former manuscript back.
+            row = c.execute("SELECT * FROM jobs WHERE id=?", (key,)).fetchone()
+            state = row["state"]
         if op=="retry":
             require(state in ("failed","cancelled") or tasks.unfinished(self, c, me, row),409,"not_retryable")
             self.check_quota(c,me,now)
@@ -868,7 +870,17 @@ class Workspace:
             tasks.agree(self, c, me, key, data.get("model"))
             require(state != "done" or tasks.agreed(self, c, me, key), 409, "terms_changed")
             state="queued"
-        if state!=row["state"]:
+        if op == "recollect":
+            require(tasks.recollectable(self, row), 409, "not_recollectable")
+            self.check_quota(c, me, now)
+            tasks.agree(self, c, me, key, data.get("model"))
+            tasks.recollect(self, c, key)
+            row = c.execute("SELECT * FROM jobs WHERE id=?", (key,)).fetchone()
+            state = before = "queued"
+            # It costs the same as a retry, and counts as one.
+            emit(c, me, "retry", key)
+            created = True
+        if state != before:
             if op != "cancel":
                 c.execute("UPDATE jobs SET state=?,error=NULL WHERE id=?",(state,key))
             emit(c,me,op,key)
@@ -877,9 +889,10 @@ class Workspace:
         result["execution"] = tasks.waiting(self, c, me, key, now, tasks.execution(self, state, result["stage"], row["error"],
             self.remaining(c, me, now), has_text(row["transcript"]) or has_text(row["summary"])))
         result.update(tasks.progress(self, key))
+        result["canRecollect"] = tasks.recollectable(self, {**row, "state": state})
         result["canSummarize"] = state == "done" and tasks.unfinished(self, c, me, {**row, "state": state})
         result["revision"] = tasks.revision(c, key)
-        if created or state != row["state"]:
+        if created or state != before:
             from . import continuity
             continuity.record_activity(c, me, "task", "job", key, result["revision"], 0, now, device_label)
         title = c.execute("SELECT title FROM job_titles WHERE job=?", (key,)).fetchone()

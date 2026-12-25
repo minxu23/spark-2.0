@@ -48,6 +48,24 @@ struct YouTubeCaptionSelectionTests {
         #expect(try YouTubeCaptions.select(data).code == "ko")
     }
 
+    @Test(arguments: ["ar", "bn"])
+    func originalVoiceWinsOverTheDubOfTheDefaultFormat(dub: String) throws {
+        // As YouTube answered for v12aSIZIXUs on 2026-12-25.
+        var info = try #require(JSONSerialization.jsonObject(with: listing(language: dub, automatic: [
+            "\(dub)-orig": "vtt", dub: "vtt", "en": "vtt", "en-orig": "vtt", "zh-Hans": "vtt"
+        ])) as? [String: Any])
+        info["formats"] = [
+            ["format_id": "18", "language": dub, "language_preference": -1, "acodec": "mp4a.40.2"],
+            ["format_id": "140-20", "language": "en-US", "language_preference": 10, "format_note": "English (US) original (default), medium"]
+        ]
+        #expect(try YouTubeCaptions.select(JSONSerialization.data(withJSONObject: info)) == .init(code: "en-orig", manual: false))
+    }
+
+    @Test func writtenTrackOfTheSourceWinsOverAWrittenTranslation() throws {
+        let data = try listing(language: "en-US", manual: ["en": "vtt", "zh-Hans": "vtt"])
+        #expect(try YouTubeCaptions.select(data) == .init(code: "en", manual: true))
+    }
+
     @Test func infersUnlistedLanguageFromUniqueOriginalFamily() throws {
         let data = try listing(manual: ["fr": "vtt"],
                                automatic: ["ja-orig": "vtt", "ja-JP-orig": "vtt", "en": "vtt"])

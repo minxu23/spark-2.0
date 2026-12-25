@@ -391,6 +391,7 @@ const plainReasons = {
   nickname_limit: "你用过的昵称已经达到上限，没有发布。请沿用以前的昵称，或请管理员处理。",
   nickname_invalid: "昵称里没有能看见的文字。请换一个。",
   relay_limit: "最多添加 5 台电脑，请先撤销不用的。",
+  not_recollectable: "这期节目现在不能重新取字幕。",
   terms_changed: "整理用的模型已经更换，请刷新后重新确认。",
   item_changed: "选中的条目里，有的刚刚已经收录、开始处理或改了状态，请重新选择。",
   inbox_changed: "选中的条目刚刚有变化，或来源已取消订阅，请重新选择。",
@@ -2437,6 +2438,7 @@ function renderReader(reader, focusAction) {
       ${ownArticle(reader) ? button(editor.drafted(reader.id) ? "继续编辑" : "编辑正文", "reader-edit", reader.id) +
         (editor.labels() && data.labels ? button("分类与来源", "reader-label", reader.id) : "") : ""}
       ${ownArticle(reader) && articleModel() && !isOrganized(data.body) ? button("翻译并写小结", "article-ask", reader.id) : ""}
+      ${original && video && canProcessEpisodes ? button("重新取字幕", "reader-recollect", reader.id) : ""}
       ${isGuest() ? "" : button("整篇加入复盘", "reader-pick-all")}
       ${button("下载 Markdown", "reader-download")}
       ${button("下载，附上划线和笔记", "reader-download", "notes")}
@@ -3372,6 +3374,7 @@ function canJobAction(action, job, batch = false) {
   if (action === "retry" && !canRetry) return false;
   // Writing the missing summary of a finished manuscript. It takes the member's own model, so it is asked for one by one.
   if (action === "retry" && !batch && job.canSummarize === true) return true;
+  if (action === "recollect") return !batch && canProcessEpisodes && job.canRecollect === true;
   if (action === "reader" && (capabilities?.reading !== true || job.state !== "done")) return false;
   if (capabilities?.taskExecution !== true) return action === "status";
   return Array.isArray(job.execution?.actions) && job.execution.actions.includes(action);
@@ -3385,7 +3388,7 @@ let shownModel = null;
 const showModel = terms => { shownModel = ownModel(terms) ? terms.model : null; return shownModel; };
 
 async function requestJob(operation, id) {
-  const job = await post(operation, { id, ...(operation === "retry" && shownModel ? { model: shownModel } : {}) });
+  const job = await post(operation, { id, ...(["retry", "recollect"].includes(operation) && shownModel ? { model: shownModel } : {}) });
   if (job.id !== id || typeof job.state !== "string") throw new APIError(502, "任务状态格式不匹配");
   return job;
 }
@@ -4259,7 +4262,8 @@ function showJob(job) {
   const wait = typeof reason === "string" ? (reason ? waitReasons.get(reason) ?? reason : "无") : "服务未提供";
   const actions = [
     ["status", "刷新状态", "job"], ["pause", "暂停任务", "pause"], ["resume", "恢复任务", "resume"],
-    ["cancel", "取消任务", "cancel"], ["retry", state === "done" ? "写小结" : "重试", "prepare-retry"], ["reader", "打开阅读器", "job-reader"]
+    ["cancel", "取消任务", "cancel"], ["retry", state === "done" ? "写小结" : "重试", "prepare-retry"],
+    ["recollect", "重新取字幕", "prepare-recollect"], ["reader", "打开阅读器", "job-reader"]
   ].filter(([action]) => canJobAction(action, job)).map(([, label, action]) =>
     button(label, action, id, action === "job-reader" ? "primary" : "")).join("");
   modal(jobTitle(job), `<p>${esc(jobProgress(job))}</p>
@@ -4268,6 +4272,7 @@ function showJob(job) {
       <div><dt>等待原因</dt><dd>${esc(wait)}</dd></div>
     </dl>
     ${state === "pausing" ? "<p>当前采集步骤结束后暂停。</p>" : ""}
+    ${job.canRecollect && job.summary && reason ? `<p class="error">没有取到新字幕，已恢复原来的整理稿。${esc(jobFailure(reason))}</p>` : ""}
     ${job.error ? `<p class="error">失败原因 · ${esc(jobFailure(job.error))}</p>` : ""}
     ${job.summary ? `<h3>小结</h3><pre tabindex="0">${esc(job.summary)}</pre>` : ""}
     ${job.transcript ? `<h3>整理稿</h3><pre tabindex="0">${esc(job.transcript)}</pre>` : ""}
@@ -4278,26 +4283,37 @@ function showJob(job) {
   $("dialog-title").focus();
 }
 
-async function prepareRetry(id) {
+async function prepareRetry(id, operation = "retry") {
   const current = activeJob;
-  if (current?.id !== id || !canJobAction("retry", current)) return;
+  const again = operation === "recollect";
+  if (current?.id !== id || !canJobAction(operation, current)) return;
   await run(async () => {
     const job = canJobAction("status", current) ? await requestJob("status", id) : current;
     if (!$("dialog").open) return;
     showJob(job);
-    if (!canJobAction("retry", job)) {
+    if (!canJobAction(operation, job)) {
       notify("任务状态已更新。");
       return;
     }
     const caps = await post("capabilities");
-    if (!adoptCapabilities(caps) || !$("dialog").open || !canJobAction("retry", job)) return;
+    if (!adoptCapabilities(caps) || !$("dialog").open || !canJobAction(operation, job)) return;
     const known = Number.isInteger(caps.remaining) && caps.remaining >= 0;
-    modal("确认重试任务", `<p>${esc(jobTitle(job))} · ${esc(id)}</p>
-      ${showModel(caps.episodeTerms) ? `<p>由 ${esc(shownModel)} 翻译和写小结，费用由模型服务商向你收取。</p>` : ""}
-      <p>${known ? `当前剩余额度 ${caps.remaining} 次。重试会消耗 1 次额度。` : "当前剩余额度无法确认，请稍后再试。"}</p>`,
+    modal(again ? "重新取字幕" : "确认重试任务", `<p>${esc(jobTitle(job))} · ${esc(id)}</p>
+      ${again ? "<p>适合字幕语言不对或内容残缺的节目。取到新字幕后会替换现在的整理稿和小结，旧稿上的划线和批注不会带过来。没有取到时，旧稿会恢复。整理期间，这期节目暂时不在书架上。</p>" : ""}
+      ${showModel(caps.episodeTerms) ? `<p>由 ${esc(shownModel)} 翻译和写小结，费用由模型服务商向你收取。</p>` :
+        again && job.summary ? "<p>现在没有选模型，取到新字幕后只有文字稿，旧的小结和译文会去掉。</p>" : ""}
+      <p>${known ? `当前剩余额度 ${caps.remaining} 次。${again ? "重新取字幕" : "重试"}会消耗 1 次额度。` : "当前剩余额度无法确认，请稍后再试。"}</p>`,
       button("返回任务", canJobAction("status", job) ? "job" : "back-job", id) +
-      button("确认重试", "retry", id, "primary", !known || caps.remaining === 0));
+      button(again ? "重新取字幕" : "确认重试", operation, id, "primary", !known || caps.remaining === 0));
   });
+}
+
+async function recollectFromReader(id) {
+  let job = null;
+  await run(async () => { showJob(job = await requestJob("status", id)); });
+  if (!job) return;
+  if (canJobAction("recollect", job)) await prepareRetry(id, "recollect");
+  else notify("这期节目现在不能重新取字幕。", true);
 }
 
 async function verifyProcessing(action, count = 1, batch = false) {
@@ -4305,7 +4321,7 @@ async function verifyProcessing(action, count = 1, batch = false) {
   if (!adoptCapabilities(caps)) return false;
   const valid = (action === "cancel" || (action === "pause" && !batch) || canProcessEpisodes) && (!batch || canBatch) &&
     (!["pause", "resume"].includes(action) || canPause) &&
-    (action !== "retry" || (Number.isSafeInteger(caps.remaining) && caps.remaining >= count));
+    (!["retry", "recollect"].includes(action) || (Number.isSafeInteger(caps.remaining) && caps.remaining >= count));
   if (!valid) {
     if ($("dialog").open) $("dialog").close();
     notify("费用、权限或额度已变化，请刷新后重试。", true);
@@ -5681,6 +5697,8 @@ document.addEventListener("click", event => {
       return;
     case "back-job": if (activeJob?.id === value) showJob(activeJob); return;
     case "prepare-retry": prepareRetry(value); return;
+    case "prepare-recollect": prepareRetry(value, "recollect"); return;
+    case "reader-recollect": returnFromReader(() => recollectFromReader(value)); return;
     case "cancel":
       if (activeJob?.id !== value || !canJobAction("cancel", activeJob)) return;
       modal("确认取消任务", "<p>取消后，此任务将停止后续处理。</p>",
@@ -5688,7 +5706,7 @@ document.addEventListener("click", event => {
         button("确认取消", "confirm-cancel", value, "primary"));
       return;
     case "confirm-cancel": changeJob("cancel", value); return;
-    case "pause": case "resume": case "retry": changeJob(action, value); return;
+    case "pause": case "resume": case "retry": case "recollect": changeJob(action, value); return;
     default: return;
   }
   render();

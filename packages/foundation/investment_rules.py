@@ -38,6 +38,8 @@ FINAL = ("decision", "preview", "memo")
 RESPONSES = ("track", "adjust", "respond")
 # The terms of these sites forbid use with a model. The same list is in contracts/schemas/investment/sources.json.
 CLOSED_HOSTS = ("hkexnews.hk", "hkex.com.hk")
+# A reviewer who was asked to argue against the proposal. Counted apart from the others.
+CHALLENGER = "challenger"
 STEP_PLAN = ("key", "question", "kind", "materials", "query", "round")
 MOVES = {"draft": ("draft", "approved"), "approved": ("approved", "running", "stopped"),
          "running": ("running", "paused", "completed", "stopped"), "paused": ("paused", "running", "stopped"),
@@ -212,6 +214,12 @@ def _relations(kind, data, path=""):
         need(data["kind"] == "resolution" or "memo" not in data, path + "memo")
         if data.get("conclusion") == "diligence":
             need(data.get("tasks"), path + "tasks")
+        for key in ("proposer", "owner", "renews"):
+            need(data["kind"] == "resolution" or key not in data, path + key)
+        # Whoever renews a decision says what they would do without the earlier one.
+        need(("renews" in data) == ("afresh" in data), path + "afresh")
+        for key in ("stands", "process"):
+            need(data["kind"] == "outcome" or key not in data, path + key)
     elif kind == "expectation":
         need("low" not in data or "high" not in data or decimal(data["low"]) <= decimal(data["high"]), path + "high")
     elif kind == "preview":
@@ -241,6 +249,8 @@ def _relations(kind, data, path=""):
     elif kind == "round":
         members = [item["member"] for item in data["reviewers"]]
         need(members and len(set(members)) == len(members), path + "reviewers")
+        # Somebody has to say what they think themselves.
+        need(any(item["role"] != CHALLENGER for item in data["reviewers"]), path + "reviewers")
     elif kind == "point":
         need(("material" in data) == ("position" in data), path + "position")
     elif kind == "opinion":
@@ -248,7 +258,7 @@ def _relations(kind, data, path=""):
 
 
 def _opinion(data, path):
-    reply, model = "to" in data, "model" in data
+    reply, model, challenger = "to" in data, "model" in data, data.get("role") == CHALLENGER
     need(reply == ("point" in data), path + "point")
     need(reply == ("reply" in data), path + "reply")
     need(reply != ("role" in data), path + "role")
@@ -258,12 +268,15 @@ def _opinion(data, path):
     need(not (model and reply), path + "model")
     need(model == bool(data.get("materials")), path + "materials")
     need(model or "cost" not in data, path + "cost")
+    # Objections somebody was asked to look for aren't their own conclusion, and a model needs no such duty.
+    need(not (challenger and model), path + "role")
+    need(not (challenger and "stance" in data), path + "stance")
     need(all(item.get("material") in data.get("materials", ()) for item in data["points"] if "material" in item), path + "points")
     need(not model or data["state"] == "submitted", path + "state")
     if reply:
         need(len(data["points"]) == 1 and data["points"][0].get("evidence"), path + "points")
     elif data["state"] == "submitted":
-        need("stance" in data, path + "stance")
+        need(challenger or "stance" in data, path + "stance")
         need(data["points"], path + "points")
 
 
@@ -891,6 +904,9 @@ class Project:
             need(data["kind"] != "resolution" or self.kind == "enterprise", "kind")
             need(data["kind"] != "diary" or self.kind != "enterprise", "kind")
             need("action" not in data or (data["action"] in RESPONSES) == (self.kind == "competition"), "action")
+            if "renews" in data:
+                earlier = self.record("decision", data["renews"])
+                need(earlier["data"]["kind"] == "resolution" and earlier["seq"] < record["seq"], "renews")
             if data.get("conclusion") == "approved" and self.blocking():
                 raise Refused(409, "blocking_open", records=map(_key, self.blocking()))
         if kind == "finding" and (old is None or any(old.get(key) != data[key] for key in ("investigation", "step"))):
@@ -1289,6 +1305,30 @@ class Project:
                     produced.append(self._restate(item, "withdrawn", now))
         return produced
 
+    # Looking back
+
+    def _settled(self):
+        """Decisions that were looked back on. An outcome can set another day, which ends when the next one is written.
+        Correcting a decision isn't looking back on it."""
+        found, latest = set(), {}
+        for item in self.current("decision"):
+            if item["data"]["kind"] == "outcome":
+                about = item["data"]["about"]
+                found |= {about, latest.get(about)}
+                latest[about] = item["id"]
+        return found - {None}
+
+    def passed(self):
+        """The last resolution when it was a no or not yet, with the last look back and the day of the next one."""
+        decisions = self.current("decision")
+        # Older resolutions may be entered after newer ones.
+        last = max((item for item in decisions if item["data"]["kind"] == "resolution"),
+                   key=lambda item: (item["data"].get("date") or day(item["at"], self.zone), item["seq"]), default=None)
+        if last is None or last["data"]["conclusion"] not in ("rejected", "deferred"):
+            return None
+        outcome = next((item for item in reversed(decisions) if item["data"]["kind"] == "outcome" and item["data"]["about"] == last["id"]), None)
+        return dict(decision=last, outcome=outcome, next=(outcome or last)["data"].get("nextReview", ""))
+
     # Due items
 
     def due(self, today, viewer=None):
@@ -1319,9 +1359,9 @@ class Project:
                     and any(other["member"] == viewer for other in item["data"]["reviewers"])
                     and all(other["author"] != viewer for other in self.submitted(item))):
                 found.append(dict(record=item, date=item["data"]["due"], key=f"due:{_key(item)}:{item['data']['due']}"))
-        reviewed = {item["data"].get("about") for item in self.current("decision")}
+        settled = self._settled()
         for item in self.current("decision"):
-            if item["id"] not in reviewed:
+            if item["id"] not in settled:
                 add(item, "nextReview")
         return sorted(found, key=lambda item: (item["date"], item["key"]))
 
