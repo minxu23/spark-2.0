@@ -11,7 +11,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal val json = Json { ignoreUnknownKeys = true }
 
-/** Null for anything that is not the expected JSON. The text itself never reaches a message. */
 /** Reads what somebody else wrote. The parser goes one call deeper for every bracket and keeps an object for every value, so a small file could otherwise end the app. */
 internal fun elementOrNull(text: String): JsonElement? {
     var depth = 0
@@ -32,6 +31,7 @@ internal fun elementOrNull(text: String): JsonElement? {
     return try { json.parseToJsonElement(text) } catch (_: SerializationException) { null }
 }
 
+/** Null for anything that is not the expected JSON. The text itself never reaches a message. */
 internal inline fun <reified T> decodeOrNull(text: String): T? = try {
     json.decodeFromString<T>(text)
 } catch (_: SerializationException) {
@@ -60,6 +60,9 @@ data class ServiceRoute(val addresses: List<String>, val certificate: String? = 
             throw LinkProblem(LinkProblem.Kind.DAMAGED)
         }
     }
+
+    /** Tells one service from another. The names that a service gives itself prove nothing. */
+    internal val place get() = certificate ?: addresses.map { it.toHttpUrlOrNull()?.let { url -> url.host + ":" + url.port }.orEmpty() }.toSortedSet().joinToString(",")
 
     val hosts get() = addresses.map { it.toHttpUrlOrNull()?.host.orEmpty() }
 

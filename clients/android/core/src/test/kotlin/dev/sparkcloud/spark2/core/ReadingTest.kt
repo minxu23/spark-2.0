@@ -101,10 +101,11 @@ class ReadingTest {
         assertFalse(open.state.value.loading)
     }
 
-    @Test fun leavingAPageWhileItLoadsLetsItLoadAgain() = runTest {
+    @Test fun leavingAPageWhileItLoadsLetsItArrive() = runTest {
+        val answer = kotlinx.coroutines.CompletableDeferred<Unit>()
         val stuck = object : Transport {
             override suspend fun send(message: Transport.Message): Transport.Reply {
-                if (message.url.endsWith("reader") && service.documents.isEmpty()) kotlinx.coroutines.awaitCancellation()
+                if (message.url.endsWith("reader")) answer.await()
                 return service.send(message)
             }
         }
@@ -119,8 +120,12 @@ class ReadingTest {
         view.cancel()
         runCurrent()
         service.documents["a"] = document("a", "正文")
-        open.open()
+        val again = launch { open.open() }
+        runCurrent()
+        answer.complete(Unit)
+        again.join()
         assertEquals("正文", open.state.value.document?.body)
+        assertFalse(open.state.value.loading)
     }
 
     @Test fun eachDraftKeepsItsOwnPlace() = runTest {
@@ -182,7 +187,7 @@ class ReadingTest {
         connection.page(item("p")).open()
         session.disconnect().join()
         assertEquals(setOf("redeem", "pair_status", "capabilities", "shelf", "reader", "pair_leave"), service.operations.toSet())
-        assertEquals(setOf("capabilities", "shelf", "shelf_facets", "brief", "reader", "read", "pair_status", "pair_leave"),
+        assertEquals(setOf("capabilities", "shelf", "shelf_facets", "brief", "reader", "read", "personal_get", "continuity_list", "report_get", "versions", "pull", "pair_status", "pair_leave"),
                      ReadingClient.Operation.entries.map { it.key }.toSet())
     }
 

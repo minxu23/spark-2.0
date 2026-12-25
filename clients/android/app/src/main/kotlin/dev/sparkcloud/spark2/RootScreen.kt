@@ -61,8 +61,8 @@ import kotlinx.coroutines.launch
 
 /** Where the person is on one connection. Another account gets a new one, so nothing of the earlier one can stay on the screen. */
 class Place {
-    enum class Tab(val title: String, val icon: Int) {
-        TODAY("今天", R.drawable.tab_today), SHELF("书架", R.drawable.tab_shelf), MINE("我的", R.drawable.tab_mine)
+    enum class Tab(val title: String, val icon: Int, val chosen: Int) {
+        TODAY("今天", R.drawable.tab_today, R.drawable.tab_today_on), SHELF("书架", R.drawable.tab_shelf, R.drawable.tab_shelf_on), MINE("我的", R.drawable.tab_mine, R.drawable.tab_mine_on)
     }
 
     /** What lies over the lists and the article. */
@@ -240,11 +240,11 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
 }
 
 @Composable
-private fun Tabs(place: Place) = NavigationBar(containerColor = Spark.colors.paper, tonalElevation = 0.dp) {
+private fun Tabs(place: Place) = NavigationBar(containerColor = Spark.colors.side, tonalElevation = 0.dp) {
     Place.Tab.entries.forEach { tab ->
         NavigationBarItem(
             place.tab == tab, { place.tab = tab },
-            icon = { Icon(painterResource(tab.icon), null, Modifier.size(24.dp)) },
+            icon = { Icon(painterResource(if (place.tab == tab) tab.chosen else tab.icon), null, Modifier.size(24.dp)) },
             label = { Text(tab.title, fontWeight = if (place.tab == tab) FontWeight.Bold else FontWeight.Medium) },
             colors = NavigationBarItemDefaults.colors(
                 selectedIconColor = Spark.colors.accent, selectedTextColor = Spark.colors.accent, indicatorColor = Spark.colors.soft,

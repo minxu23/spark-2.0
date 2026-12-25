@@ -88,6 +88,8 @@ fun TodayScreen(connection: Connection, place: Place, covered: Boolean) {
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
     val shown by list.state.collectAsStateWithLifecycle()
     val changes by connection.changes.collectAsStateWithLifecycle()
+    val asksLibrary = asksForLibrarySync(session)
+    val asksNotes = connection.store.syncs.collectAsStateWithLifecycle().value == null && remember(stamp) { connection.sync.asks }
     // It may have been read to its end or moved to the trash.
     LaunchedEffect(connection, stamp, changes, shown.items) { resumed = connection.resumed() }
     LaunchedEffect(connection) { if (connection.hasBrief) connection.brief.load() }
@@ -110,6 +112,8 @@ fun TodayScreen(connection: Connection, place: Place, covered: Boolean) {
         }, empty = {
             Note(if (connection.isLocal) "最近一周还没有新内容。点右上角的加号存一个网页或写一条随手记，也可以在其他应用里分享到 Spark。" else "最近一周还没有更新的资料。", "看全部资料") { place.open(ShelfFilter()) }
         }, show = { place.today = it.key }) {
+            if (asksLibrary) item("sync") { Inset { LibrarySyncQuestion(session) } }
+            if (!connection.isLocal && asksNotes) item("notes sync") { Inset { NoteSyncQuestion(connection) } }
             if (connection.isLocal) session.subscriptions?.let { item("feeds") { FeedStatus(it) { place.over = Place.Over.Feeds } } }
             if (connection.isLocal) session.episodes?.let { item("episodes") { EpisodeStatus(it) { place.over = Place.Over.Jobs } } }
             if (hasBrief) {

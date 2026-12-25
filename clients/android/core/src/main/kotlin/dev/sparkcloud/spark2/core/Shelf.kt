@@ -3,12 +3,12 @@ package dev.sparkcloud.spark2.core
 import kotlinx.serialization.Serializable
 
 /** What a list keeps to. The names are those of `contracts/api/书架列表与简报.md`. */
-data class ShelfFilter(val category: String = "", val source: String = "", val list: Collected = Collected.ALL) {
+data class ShelfFilter(val category: String = "", val source: String = "", val list: Collected = Collected.ALL, /** Only the articles that belong to the person. */ val isMine: Boolean = false) {
     enum class Collected(val key: String) { ALL(""), STARRED("starred"), LATER("later"), UNREAD("unread"), NOTES("notes") }
 
     /** Only what is chosen, because an older service would ignore a filter and send everything. */
     internal val payload: Map<String, String>
-        get() = mapOf("category" to category, "source" to source, "list" to list.key).filterValues { it.isNotEmpty() }
+        get() = mapOf("category" to category, "source" to source, "list" to list.key, "owned" to if (isMine) "mine" else "").filterValues { it.isNotEmpty() }
 
     val title: String
         get() = when (list) {

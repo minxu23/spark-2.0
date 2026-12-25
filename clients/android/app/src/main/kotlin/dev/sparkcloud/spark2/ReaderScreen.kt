@@ -40,7 +40,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -56,12 +58,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import dev.sparkcloud.spark2.core.ArticleFacts
 import dev.sparkcloud.spark2.core.ArticleText
 import dev.sparkcloud.spark2.core.Clipper
@@ -71,7 +76,9 @@ import dev.sparkcloud.spark2.core.ReaderPage
 import dev.sparkcloud.spark2.core.ReadingRecord
 import dev.sparkcloud.spark2.core.ReadingSection
 import dev.sparkcloud.spark2.core.ResourceKind
+import dev.sparkcloud.spark2.core.confirmPlace
 import dev.sparkcloud.spark2.core.firstPoints
+import dev.sparkcloud.spark2.core.leave
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -88,6 +95,17 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
     BackHandler(!covered, back)
     // Also when the app comes back, because the article may have been changed or withdrawn.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { open() }
+    val session = (LocalContext.current.applicationContext as SparkApp).session
+    val owner = LocalLifecycleOwner.current
+    // Another device may write about it meanwhile.
+    LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { connection.sync.watch(page) } }
+    DisposableEffect(page) {
+        page.isOpen = true
+        onDispose {
+            page.isOpen = false
+            session.work { page.leave() }
+        }
+    }
     // The editor may have stored a new text while it covered this page.
     LaunchedEffect(covered) { if (!covered) page.open() }
     LaunchedEffect(state.asksNotes, covered) { if (state.asksNotes && !covered) { page.openedNotes(); place.over = Place.Over.Notes(page) } }
@@ -137,6 +155,10 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
                 entry("编辑") { place.over = Place.Over.Edit(page.item.id) }
             }
             if (clipper != null) session.episodes?.let { EpisodeActions(page, it, place, { listening = true }) { menu = false } }
+            if (!connection.isLocal && connection.canChoose) {
+                HorizontalDivider(color = Spark.colors.rule)
+                ItemActions(connection, connection.merged(page.item)) { menu = false }
+            }
             // What others own is not handed on from here.
             if (connection.isLocal) {
                 entry("分享文章") { state.document?.let { context.share(it.title, state.original?.let { link -> "${it.title}\n$link" } ?: "${it.title}\n\n${it.body}") } }
@@ -260,16 +282,55 @@ private fun LimitedField(text: String, change: (String) -> Unit, name: String, h
     if (count > limit * 9 / 10) Meta("$count/$limit")
 }
 
+/** A look at the service brings nothing new into words that somebody is writing. */
+@Composable
+private fun Writing(page: ReaderPage) = DisposableEffect(page) {
+    page.writing += 1
+    onDispose { page.writing -= 1 }
+}
+
+/** Words that are being written, and that another device may change under them. */
+internal class Words(kept: String) {
+    var text by mutableStateOf(kept)
+        private set
+    /** What was typed and has not come back from the store. It arrives late, and must not take away the letters after it. */
+    private val typed = ArrayDeque(listOf(kept))
+
+    fun type(new: String) {
+        text = new
+        typed += new
+    }
+
+    /** Everything typed is kept at once, so what was not typed here came from elsewhere, and may hold these words already. */
+    fun arrive(kept: String) {
+        val place = typed.indexOf(kept)
+        if (place >= 0) repeat(place) { typed.removeFirst() } else {
+            typed.clear()
+            type(kept)
+        }
+    }
+}
+
+@Composable
+private fun rememberWords(key: Any?, kept: String): Words {
+    val words = remember(key) { Words(kept) }
+    LaunchedEffect(words, kept) { words.arrive(kept) }
+    return words
+}
+
 /** The note of one highlight. Leaving in any way keeps what was written. */
 @Composable
 fun MarkScreen(page: ReaderPage, id: String, isNew: Boolean, close: () -> Unit) {
     val state by page.state.collectAsStateWithLifecycle()
-    val highlight = state.record.highlights.firstOrNull { it.id == id }
-    var words by remember(id) { mutableStateOf(highlight?.note.orEmpty()) }
+    val present = state.record.highlights.firstOrNull { it.id == id }
+    // Another device may take it away while somebody writes here. Then writing on brings it back.
+    val highlight = remember(id, present) { present } ?: remember(id) { page.state.value.record.highlights.firstOrNull { it.id == id } }
+    val words = rememberWords(id, present?.note ?: highlight?.note.orEmpty())
+    Writing(page)
     var deleting by remember(id) { mutableStateOf(false) }
     val leave = {
         // It was made only for the note that was not written.
-        if (isNew && words.isBlank()) page.removeHighlight(id)
+        if (isNew && words.text.isBlank()) page.removeHighlight(id)
         close()
     }
     BackHandler(onBack = leave)
@@ -277,11 +338,27 @@ fun MarkScreen(page: ReaderPage, id: String, isNew: Boolean, close: () -> Unit) 
         if (highlight == null) return@Sheet
         (state.spots[id]?.quote ?: highlight.quote)?.let { Text(it.take(600), Modifier.background(Spark.colors.mark)) }
         Trouble(page)
-        LimitedField(words, { words = it; page.setNote(id, it) }, "笔记", "写下想法", Highlight.NOTE_LIMIT)
-        PlainButton("删除划线", Spark.colors.warm) { if (words.isBlank()) { page.removeHighlight(id); close() } else deleting = true }
+        if (id in state.moved) Moved(page, id)
+        else trouble(state, present)?.let { Text(it, color = Spark.colors.warm) }
+        LimitedField(words.text, { words.type(it); page.setNote(id, it) }, "笔记", "写下想法", Highlight.NOTE_LIMIT)
+        PlainButton("删除划线", Spark.colors.warm) { if (words.text.isBlank()) { page.removeHighlight(id); close() } else deleting = true }
         if (deleting) AlertDialog({ deleting = false }, { PlainButton("删除", Spark.colors.warm) { deleting = false; page.removeHighlight(id); close() } }, containerColor = Spark.colors.paper,
                                   dismissButton = { PlainButton("取消") { deleting = false } }, title = { Text("删除这处划线？") }, text = { Text("写在这里的笔记会一起删除，不能恢复。") })
     }
+}
+
+/** What the person should look at. */
+private fun trouble(state: ReaderPage.State, highlight: Highlight?): String? = when {
+    highlight == null -> null
+    highlight.doubled -> "两台设备都改过这条笔记，两份都留着，请核对。"
+    highlight.id in state.stuck -> "这一处没能同步，只在这台手机上。"
+    else -> null
+}
+
+@Composable
+private fun Moved(page: ReaderPage, id: String) {
+    Text("原文改过，这一处的位置变了，请核对。", color = Spark.colors.warm, style = Spark.meta)
+    PlainButton("位置对，就放在这里") { page.confirmPlace(id) }
 }
 
 /** All highlights of one article with a thought about the whole. */
@@ -289,13 +366,14 @@ fun MarkScreen(page: ReaderPage, id: String, isNew: Boolean, close: () -> Unit) 
 fun NotesScreen(page: ReaderPage, close: () -> Unit) {
     val state by page.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var reflection by remember(page) { mutableStateOf(state.record.reflection) }
+    val reflection = rememberWords(page, state.record.reflection)
+    Writing(page)
     var editing by remember(page) { mutableStateOf<String?>(null) }
     editing?.let { return MarkScreen(page, it, false) { editing = null } }
     BackHandler(onBack = close)
     Sheet("笔记", "关闭", close) {
         Trouble(page)
-        LimitedField(reflection, { reflection = it; page.setReflection(it) }, "读后想法", "读后想法", ReadingRecord.REFLECTION_LIMIT)
+        LimitedField(reflection.text, { reflection.type(it); page.setReflection(it) }, "读后想法", "读后想法", ReadingRecord.REFLECTION_LIMIT)
         if (state.highlights.isEmpty()) Meta("还没有划线。长按正文里的文字，选「划线」或「写笔记」。")
         state.highlights.forEach { highlight ->
             val spot = state.spots[highlight.id]
@@ -303,12 +381,22 @@ fun NotesScreen(page: ReaderPage, close: () -> Unit) {
                 Text(spot?.quote ?: highlight.quote ?: "这处划线在新的正文里没有找到。", Modifier.background(Spark.colors.mark))
                 if (highlight.note.isNotEmpty()) Text(highlight.note)
                 if (spot == null) Meta("正文改过，找不到这处的位置。")
+                if (highlight.id in state.moved) Moved(page, highlight.id) else trouble(state, highlight)?.let { Text(it, color = Spark.colors.warm, style = Spark.meta) }
                 Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                     if (spot != null) PlainButton("看原文") { page.go(highlight.section, spot.path.first(), spot.start); close() }
                     PlainButton(if (highlight.note.isEmpty()) "写笔记" else "改笔记") { editing = highlight.id }
                 }
             }
         }
+        val marks = state.document?.marks.orEmpty()
+        if (marks.isNotEmpty()) SectionTitle("段落批注")
+        marks.forEach { mark ->
+            Panel {
+                state.quote(mark)?.let { Text(it.take(300), color = Spark.colors.muted, maxLines = 4, overflow = TextOverflow.Ellipsis) }
+                Text(mark.note)
+            }
+        }
+        if (marks.isNotEmpty()) Meta("段落批注在 Mac 或网页版写下，这里只能看。")
         if (state.notesText.isNotEmpty()) PlainButton("分享全部笔记") { context.share(state.document?.title.orEmpty(), state.notesText) }
     }
 }

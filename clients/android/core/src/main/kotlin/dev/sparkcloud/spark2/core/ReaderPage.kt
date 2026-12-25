@@ -1,14 +1,16 @@
 package dev.sparkcloud.spark2.core
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** One open article or episode draft. */
-class ReaderPage internal constructor(val item: ShelfItem, private val connection: Connection) {
+class ReaderPage internal constructor(val item: ShelfItem, internal val connection: Connection) {
     enum class Pictures { NONE, LOADING, FAILED, READY }
 
     data class Heading(val block: Int, val level: Int, val title: String)
@@ -46,6 +48,10 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
         val asksNotes: Boolean = false,
         /** A search led to this part of the transcript. */
         val asksWords: Int? = null,
+        /** Highlights whose words stand somewhere else since an edit. The person confirms the new place. */
+        val moved: Set<String> = emptySet(),
+        /** Highlights that cannot be named in the Markdown, or that the service did not take. They stay on this phone. */
+        val stuck: Set<String> = emptySet(),
     ) {
         /** The drafts that have text, in reading order. */
         val sections get() = ReadingSection.entries.filter { !blocks[it].isNullOrEmpty() }
@@ -55,7 +61,7 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
 
         /** The highlights inside one text on the screen. */
         fun marks(path: List<Int>): List<Marked> = record.highlights.mapNotNull { highlight ->
-            spots[highlight.id]?.takeIf { highlight.section == section && it.path == path }?.let { Marked(highlight, it) }
+            spots[highlight.id]?.takeIf { highlight.section == section }?.all?.firstOrNull { it.path == path }?.let { Marked(highlight, it) }
         }
 
         /** The same inside one part of a paragraph, counted from its beginning. */
@@ -82,12 +88,16 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
             first.zip(second).firstOrNull { it.first != it.second }?.let { it.first.compareTo(it.second) } ?: first.size.compareTo(second.size)
         }
 
+        /** The words that a note on a whole paragraph belongs to. */
+        fun quote(mark: ReadingMark): String? = paragraphs[mark.section]?.getOrNull(mark.paragraph)?.let(ArticleText::plain)
+
         fun footnote(label: String): String? = current.firstNotNullOfOrNull { (it.kind as? ArticleBlock.Kind.Footnote)?.takeIf { note -> note.label == label }?.text }
 
         /** All notes of this article as Markdown, to copy or to give to another app. Empty when there are none. */
         val notesText: String get() {
             val parts = mutableListOf<String>()
             if (record.reflection.isNotEmpty()) parts += record.reflection
+            document?.marks?.forEach { mark -> quote(mark)?.let { parts += "> " + it.replace("\n", "\n> ") }; parts += mark.note }
             for (highlight in highlights) {
                 (spots[highlight.id]?.quote ?: highlight.quote)?.let { parts += "> " + it.replace("\n", "\n> ") }
                 if (highlight.note.isNotEmpty()) parts += highlight.note
@@ -100,22 +110,56 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
             document: ReaderDocument? = this.document, loading: Boolean = this.loading, problem: String? = this.problem,
             section: ReadingSection = this.section, pictures: Pictures = this.pictures, files: Map<String, ByteArray> = this.files,
             record: ReadingRecord = this.record, spots: Map<String, Spot> = this.spots, jump: Jump? = this.jump, asksNotes: Boolean = this.asksNotes, asksWords: Int? = this.asksWords,
-        ) = State(document, loading, problem, section, blocks, rows, outlines, paragraphs, pictures, files, record, spots, jump, original, facts, asksNotes, asksWords)
+            moved: Set<String> = this.moved, stuck: Set<String> = this.stuck,
+        ) = State(document, loading, problem, section, blocks, rows, outlines, paragraphs, pictures, files, record, spots, jump, original, facts, asksNotes, asksWords, moved, stuck)
     }
 
-    private val store get() = connection.store
+    internal val store get() = connection.store
     private val _state = MutableStateFlow(State(record = connection.store.record(item.key)))
     val state: StateFlow<State> = _state.asStateFlow()
     /** The first visible row of each draft. */
     private val places = mutableMapOf<ReadingSection, Int>()
+    /** The reading state that the service has now. Saving a place does not touch the document on the screen. */
+    internal var saved: ReaderDocument? = null
+    /** The digest of the text, without its title. */
+    internal var digest = ""
+        private set
+    internal var reporting: Job? = null
+    internal var isReporting = false
+    /** Whether it is on the screen. */
+    var isOpen = false
+    /** How many screens show words of this article that somebody may be writing. */
+    var writing = 0
+        set(count) {
+            field = count
+            // The notes of the other side waited for that.
+            if (count == 0) connection.session.librarySync.value?.soon()
+        }
+    /** New places that the person confirmed and the service does not know yet. */
+    internal val confirming = mutableSetOf<String>()
+    /** Why the last reading did not work. */
+    internal var failure: ReadingProblem? = null
+        private set
+    /** Null until the service said it. What others wrote stands in a report too. */
+    private var isReport: Boolean? = null
+    /** Highlights that another device took away while this page was open. Somebody may be writing on one of them. */
+    private val gone = mutableMapOf<String, Highlight>()
     /** The last paragraph that was recognized, because a long one takes a while. */
     private var sealed: Pair<String, PassageSeal>? = null
     /** Whether the person may mark this text and write about it here. */
-    val canNote get() = connection.isLocal
+    val canNote get() = connection.isLocal || connection.sync.isPossible
+    /** The paragraph at the top of the screen. */
+    internal val place: Int? get() = state.value.let { now -> places[now.section]?.let { now.lines.getOrNull(it) }?.let { now.current[it.block].paragraph } }
     /** Set while notes cannot be read or stored. */
     val notesProblem get() = store.problem
 
     fun place(section: ReadingSection): Int? = places[section]
+
+    /** Another device read on in drafts that are not on the screen. */
+    internal fun goesOn(taken: Map<ReadingSection, ReadingPlace>) {
+        val now = state.value
+        for ((section, place) in taken) block(place, now.paragraphs[section], now.blocks[section])?.let { places[section] = now.row(section, it, place.offset) }
+    }
 
     fun keepPlace(section: ReadingSection, row: Int) {
         val now = state.value
@@ -126,8 +170,10 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
         val text = now.paragraphs[section]?.getOrNull(paragraph) ?: return
         val seal = sealed?.takeIf { it.first === text }?.second ?: PassageSeal.of(text).also { sealed = text to it }
         store.change(item.key, shows = false) {
-            it.copy(places = it.places + (section to ReadingPlace(paragraph, seal, line.part?.start ?: 0)), section = section, moved = connection.session.now())
+            val new = it.copy(places = it.places + (section to ReadingPlace(paragraph, seal, line.part?.start ?: 0)), section = section, moved = connection.session.now())
+            if (connection.isLocal) new else new.of(digest).copy(seen = (saved ?: now.document).version, unsent = connection.sync.isOn)
         }
+        if (!connection.isLocal) reportSoon()
     }
 
     fun show(section: ReadingSection) {
@@ -190,14 +236,42 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
 
     /** Also asks again for a page that was read before, because its owner may have changed or withdrawn it. */
     suspend fun open() {
-        if (connection.ended || state.value.loading) return
+        read()
+        val document = state.value.document ?: return
+        if (connection.isLocal || state.value.problem != null) return
+        if (isReport == null && item.kind == ResourceKind.DOC && document.owner == connection.info.member) isReport = try {
+            connection.info.reports.version == 1 && connection.client.isReport(item.id)
+        } catch (_: ReadingProblem) { null }
+        // Some of its words may belong to others, who can take them back.
+        if (isReport == true) store.dropQuotes(item.key)
+        connection.sync.settle(item.key, this)
+    }
+
+    /** The article changed. An answer that is on its way may still have the earlier text. */
+    internal suspend fun renew() {
+        arriving?.join()
+        open()
+    }
+
+    private var arriving: Job? = null
+
+    /** Whoever comes while the text is on its way waits for the same one. */
+    internal suspend fun read() {
+        if (connection.ended) return
+        (arriving?.takeIf { it.isActive } ?: connection.session.scope.launch { fetch() }.also { arriving = it }).join()
+    }
+
+    private suspend fun fetch() {
         _state.update { it.copy(loading = true, problem = null) }
+        failure = null
         try {
             val new = connection.client.reader(item.key)
             val old = state.value.document
-            if (new == old) return
+            if (new == (saved ?: old)) return
             val record = store.record(item.key)
-            val next = withContext(connection.session.background) { parsed(new, record) }
+            val (next, digest) = withContext(connection.session.background) { parsed(new, record) to fingerprint((new.summary + "\u0000" + new.body).toByteArray()) }
+            // The place of another device counts when it read later.
+            val follows = !connection.isLocal && isLaterElsewhere(new, digest, record)
             if (connection.ended) return
             val changed = old != null && old.rev != new.rev
             val now = state.value
@@ -206,22 +280,43 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
             if (changed) places.clear()
             kept?.places?.forEach { (section, place) -> block(place, next.paragraphs[section], next.blocks[section])?.let { places[section] = next.row(section, it, place.offset) } }
             // Without a place of this phone, start where another device stopped.
-            val wanted = if (old != null) now.section else record.section ?: new.section
+            val wanted = if (follows) new.section else if (old != null) now.section else record.section ?: new.section
             val section = if (wanted in next.sections) wanted else next.sections.firstOrNull() ?: ReadingSection.BODY
-            if (old == null && record.places.isEmpty() && new.paragraph > 0 && section == new.section) {
+            if ((follows || old == null && record.places.isEmpty()) && section == new.section) {
                 val block = next.blocks.getValue(section).indexOfFirst { it.paragraph >= new.paragraph }
-                if (block >= 0) places[section] = next.row(section, block)
+                if (new.paragraph > 0 && block >= 0) places[section] = next.row(section, block) else if (follows) places.remove(section)
             }
-            _state.value = next.copy(section = section, loading = true, pictures = if (changed) Pictures.NONE else now.pictures,
-                                     files = if (changed) emptyMap() else now.files, jump = places[section]?.takeIf { changed }?.let { Jump(section, it) })
+            saved = null
+            this.digest = digest
+            if (changed) confirming.clear()
+            _state.value = next.copy(section = section, loading = true, pictures = if (changed) Pictures.NONE else now.pictures, files = if (changed) emptyMap() else now.files,
+                                     jump = if (changed || follows && old != null) Jump(section, places[section] ?: 0).takeIf { follows || section in places } else null,
+                                     // What the service said about a place holds as long as the text does.
+                                     spots = if (changed || old == null) next.spots else next.spots + now.spots.filterKeys { id -> record.highlights.any { it.id == id && it.agreed != null } },
+                                     moved = if (changed) emptySet() else now.moved, stuck = if (changed) emptySet() else now.stuck)
             // Something may have been marked while the new text was read.
             refresh()
             followSought()
         } catch (problem: ReadingProblem) {
+            failure = problem
             failed(problem)
         } finally {
             _state.update { it.copy(loading = false) }
         }
+    }
+
+    /** The number of the service tells that another device moved, but not whether this phone went on after that. */
+    private suspend fun isLaterElsewhere(new: ReaderDocument, digest: String, record: ReadingRecord): Boolean {
+        // Every text has its own count.
+        val isSame = record.text == null || record.text == digest
+        val shown = if (this.digest == digest) (saved ?: state.value.document)?.version ?: 0 else 0
+        if (new.version <= maxOf(if (isSame) record.seen else 0, shown)) return false
+        // The place that this phone reported itself, although the reply was lost.
+        if (isSame && record.reported == SentPlace(new.section, new.paragraph)) return false
+        val moved = record.moved ?: return true
+        if (!connection.info.continuity.hasRecent) return true
+        val recent = try { connection.client.recent() } catch (_: ReadingProblem) { return true }
+        return recent.firstOrNull { it.target.kind == item.kind.key && it.target.id == item.id }?.let { it.confirmedAt > moved } ?: true
     }
 
     private fun parsed(new: ReaderDocument, record: ReadingRecord): State {
@@ -231,7 +326,7 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
                      record = record, spots = located(record.highlights, blocks), original = original(new.body), facts = ArticleFacts.of(new.body).let { ArticleFacts(new.author ?: it.author, new.published ?: it.published, new.seconds ?: it.seconds) })
     }
 
-    private fun located(highlights: List<Highlight>, blocks: Map<ReadingSection, List<ArticleBlock>>) =
+    internal fun located(highlights: List<Highlight>, blocks: Map<ReadingSection, List<ArticleBlock>>) =
         highlights.groupBy { it.section }.flatMap { (section, group) -> Highlight.locate(group, blocks[section].orEmpty()).entries }.associate { it.toPair() }
 
     /** Takes over what was changed in the reading state. */
@@ -240,16 +335,33 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
         val record = store.record(item.key)
         if (record.highlights == now.record.highlights) return _state.update { it.copy(record = record) }
         val known = record.highlights.filter { it.id in now.spots }.associate { it.id to now.spots.getValue(it.id) }
+        // Only another device can have done that. What the person takes away here is forgotten in `removeHighlight`.
+        now.record.highlights.filter { one -> record.highlights.none { it.id == one.id } }.forEach { gone[it.id] = it }
         val fresh = record.highlights.filter { one -> now.record.highlights.none { it.id == one.id } && one.id !in known }
         _state.update { it.copy(record = record, spots = known + located(fresh, now.blocks)) }
     }
 
-    private suspend fun failed(problem: ReadingProblem) {
+    /** Shows where the service sees the marks. */
+    internal fun placed(spots: Map<String, Spot>, moved: Set<String>) = _state.update { it.copy(record = store.record(item.key), spots = spots, moved = moved - confirming) }
+    internal fun stuck(ids: Collection<String>) = _state.update { it.copy(stuck = it.stuck + ids) }
+    internal fun confirmed(ids: Collection<String>) {
+        confirming -= ids.toSet()
+        _state.update { it.copy(moved = it.moved - ids.toSet()) }
+    }
+
+    internal suspend fun failed(problem: ReadingProblem) {
         val words = MobileSession.message(problem)
         if (problem.hidesContent) {
             // Nothing of it may stay readable.
+            reporting?.cancel()
             places.clear()
-            _state.value = State(problem = words)
+            confirming.clear()
+            gone.clear()
+            saved = null
+            isReport = null
+            // Thirty days are over, but the access to the article is not.
+            if (!connection.isLocal && !problem.isExpiry) store.dropQuotes(item.key)
+            _state.value = State(problem = words, record = store.record(item.key))
             connection.forget(item.key)
         } else {
             _state.update { it.copy(problem = words) }
@@ -270,28 +382,43 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
         if (!SparkText.hasVisibleText(quote)) return null
         val time = connection.session.now()
         val new = Highlight(section = now.section, paragraph = passage.paragraph, leaf = passage.leaf, start = start, seal = PassageSeal.of(text, start, end),
-                            quote = quote, created = time, updated = time)
+                            quote = quote.takeIf { keepsWords }, created = time, updated = time)
         if (!store.change(item.key) { it.copy(highlights = it.highlights + new) }) return null
         _state.update { it.copy(record = store.record(item.key), spots = it.spots + (new.id to Spot(path, start, end, quote))) }
         return new.id
     }
 
+    /** The words of other people never reach the disk. A report of this person may quote them. */
+    internal val keepsWords get() = connection.isLocal || state.value.document?.owner == connection.info.member && (item.kind != ResourceKind.DOC || connection.info.reports.version != 1 || isReport == false || isReport == null && item.key in connection.sync.own)
+
     fun setNote(id: String, text: String) = change { record ->
         val note = text.firstPoints(Highlight.NOTE_LIMIT)
-        record.copy(highlights = record.highlights.map { if (it.id == id && it.note != note) it.copy(note = note, updated = connection.session.now()) else it })
+        // Another device took it away while the person was writing. The words count.
+        val lost = gone.remove(id)?.takeIf { old -> note.isNotEmpty() && note != old.note && record.highlights.none { it.id == id } }?.copy(note = note, updated = connection.session.now(), agreed = null, sent = null)
+        // Whoever edits one of two copies has looked at them.
+        record.copy(highlights = record.highlights.map { if (it.id == id && it.note != note) it.copy(note = note, updated = connection.session.now(), doubled = false) else it } + listOfNotNull(lost))
     }
 
     /** Returns what was taken away, so that the person can put it back. */
     fun removeHighlight(id: String): Highlight? {
         val old = store.record(item.key).highlights.firstOrNull { it.id == id } ?: return null
-        return old.takeIf { change { record -> record.copy(highlights = record.highlights.filter { it.id != id }) } }
+        val isDone = change { record ->
+            val notes = listOfNotNull(old.agreed, old.sent)
+            record.copy(highlights = record.highlights.filter { it.id != id }, removed = if (notes.isEmpty()) record.removed else record.removed + (old.key to notes))
+        }
+        gone.remove(id)
+        return old.takeIf { isDone }
     }
 
     fun putBack(highlight: Highlight) = change { record ->
-        if (record.highlights.any { it.id == highlight.id }) record else record.copy(highlights = record.highlights + highlight)
+        // The removal may have reached the service or be on its way, so this counts as a new one.
+        if (record.highlights.any { it.id == highlight.id }) record else record.copy(highlights = record.highlights + highlight.copy(agreed = null, sent = null), removed = record.removed - highlight.key)
     }
 
-    fun setReflection(text: String) = change { it.copy(reflection = text.firstPoints(ReadingRecord.REFLECTION_LIMIT)) }
+    fun setReflection(text: String) = change {
+        // What is written after that is the person's own.
+        it.copy(reflection = text.firstPoints(ReadingRecord.REFLECTION_LIMIT), reflectionOrigin = it.reflectionOrigin.takeIf { SparkText.hasVisibleText(text) })
+    }
 
     private fun change(edit: (ReadingRecord) -> ReadingRecord): Boolean {
         if (!canNote) return false
@@ -301,7 +428,7 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
     /** The end of a draft came on the screen. The end of a summary says nothing about the text it sums up. */
     fun reachedEnd() {
         val now = state.value
-        if (canNote && now.document != null && now.section == now.sections.lastOrNull() && store.record(item.key).read == null) connection.set(ReadingFlag.READ, true, item.key)
+        if (canNote && now.document != null && now.section == now.sections.lastOrNull() && store.record(item.key).read == null && connection.merged(item).read != true) connection.set(ReadingFlag.READ, true, item.key)
     }
 
     // Pictures
