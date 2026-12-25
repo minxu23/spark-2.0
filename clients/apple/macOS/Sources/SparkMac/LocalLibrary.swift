@@ -189,7 +189,8 @@ struct LocalLibrary: Sendable {
 
     /// Reads every file again and checks it. Files are read side by side, because one after another took ten seconds and more
     /// with 5400 articles. Without `indexing` the search index is left out and `Workspace` makes it afterwards.
-    static func load(_ preview: LibraryPreview, replacing old:LocalLibrary? = nil, indexing: Bool = true) async throws -> LocalLibrary {
+    /// With `zeros`, texts that hold null characters are read without them. Only to copy: an edit needs the text as it lies in the file.
+    static func load(_ preview: LibraryPreview, replacing old:LocalLibrary? = nil, indexing: Bool = true, zeros: Bool = false) async throws -> LocalLibrary {
         let location = preview.location
         guard try LibraryLocation(location.folder) == location else { throw LibraryIssue.changed }
         let fd = open(location.folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
@@ -219,7 +220,7 @@ struct LocalLibrary: Sendable {
                         for i in stride(from: lower + lane, to: upper, by: lanes) {
                             try Task.checkCancellation()
                             let entry = files[i]
-                            if let item = autoreleasepool(invoking: { read(entry, root: fd, limit: limit, previous: previous[entry.relative]) }) {
+                            if let item = autoreleasepool(invoking: { read(entry, root: fd, limit: limit, zeros: zeros, previous: previous[entry.relative]) }) {
                                 result.append((i, item))
                             }
                         }
@@ -252,7 +253,7 @@ struct LocalLibrary: Sendable {
         let reused: Bool
     }
 
-    private static func read(_ entry: LibraryPreview.Entry, root: Int32, limit: Int, previous: LibraryIndex.Record?) -> Reading? {
+    private static func read(_ entry: LibraryPreview.Entry, root: Int32, limit: Int, zeros: Bool, previous: LibraryIndex.Record?) -> Reading? {
         // 确认期间可能发生替换。按目录句柄打开，拒绝路径中任何一层的新符号链接。
         let fd = openat(root, entry.relative, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW_ANY)
         guard fd >= 0 else { return nil }
@@ -261,8 +262,9 @@ struct LocalLibrary: Sendable {
         var st = stat()
         guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, UInt64(st.st_ino) == entry.inode,
               st.st_size <= limit, let data = try? handle.read(upToCount: limit + 1) ?? Data(), data.count <= limit,
-              !data.withUnsafeBytes({ bytes in bytes.baseAddress.map { memchr($0, 0, bytes.count) != nil } ?? false }),
-              let text = String(data: data, encoding: .utf8) else { return nil }
+              case let hasZeros = data.withUnsafeBytes({ bytes in bytes.baseAddress.map { memchr($0, 0, bytes.count) != nil } ?? false }),
+              zeros || !hasZeros,
+              let text = String(data: hasZeros ? data.filter { $0 != 0 } : data, encoding: .utf8) else { return nil }
         let digest=SHA256.hash(data:data)
         let kept = previous.flatMap { $0.date == entry.date && $0.digest == digest ? $0.article : nil }
         return Reading(record: .init(inode: entry.inode, digest: digest, date: entry.date, article: kept ?? Article.local(entry, text: text)),
