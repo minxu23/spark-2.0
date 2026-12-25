@@ -150,11 +150,11 @@ private enum IsolatedWorker {
             }
         }
 
-        @MainActor func grant() throws {
+        @MainActor func grant() async throws {
             let prefs = WorkerPreferences(root)
             let jobs = LibraryJobs(location, defaults: prefs)
             jobs.subscriptions = feeds
-            try BackgroundRefresh.configure(true, library: location, defaults: prefs) { enabled in
+            try await BackgroundRefresh.configure(true, library: location, defaults: prefs) { enabled in
                 try #require(enabled)
                 try #require(BackgroundRefresh.target(WorkerPreferences(root)) == location)
             }
@@ -190,27 +190,27 @@ private enum IsolatedWorker {
         }
     }
 
-    @Test func loginItemScheduleConfiguration() throws {
-        let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-        let plist = package.appendingPathComponent("LaunchAgents/local.spark2.refresh.plist")
-        let data = try Data(contentsOf: plist)
-        let parsed = try PropertyListSerialization.propertyList(from: data, format: nil)
-        let config = try #require(parsed as? [String: Any])
-        #expect(config["Label"] as? String == "local.spark2.refresh")
-        #expect(config["BundleProgram"] as? String == "Contents/MacOS/SparkMac")
+    @Test func backgroundScheduleConfiguration() throws {
+        let config = BackgroundRefresh.job.configuration(executable: "/x/Spark 2.0.app/Contents/MacOS/SparkMac", bundle: "a")
+        #expect(PropertyListSerialization.propertyList(config, isValidFor: .xml))
+        #expect((config["Label"] as? String)?.hasSuffix(".refresh") == true)
+        #expect(config["Label"] as? String != "local.spark2.refresh")
+        #expect(config["Program"] as? String == "/x/Spark 2.0.app/Contents/MacOS/SparkMac")
         #expect(config["ProgramArguments"] as? [String] == ["SparkMac", "--refresh-subscriptions"])
         #expect(config["ProcessType"] as? String == "Background")
         #expect(config["RunAtLoad"] as? Bool == true)
         #expect(config["StartCalendarInterval"] as? [String: Int] == ["Minute": 0])
         #expect(config["StartInterval"] == nil && config["KeepAlive"] == nil)
         #expect(config["ExitTimeOut"] as? Int == 30)
+        // Without this file macOS could not remove a registration of an earlier build.
+        let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        #expect(FileManager.default.fileExists(atPath: package.appendingPathComponent("LaunchAgents/local.spark2.refresh.plist").path))
     }
 
-    @Test func registrationRollbackAndQuit() throws {
+    @Test func registrationRollbackAndQuit() async throws {
         let fixture = try Fixture()
         let other = try Fixture()
-        try fixture.grant()
+        try await fixture.grant()
         let initial = try #require(BackgroundRefresh.authorization(WorkerPreferences(fixture.root)))
         let exit = ServiceExit()
         var didQuit = false
@@ -223,8 +223,8 @@ private enum IsolatedWorker {
 
         // Reopen the stored grant before testing rollback with the same preference cache.
         let current = WorkerPreferences(fixture.root)
-        #expect(throws: URLError.self) {
-            try BackgroundRefresh.configure(true, library: other.location, defaults: current) { _ in
+        await #expect(throws: URLError.self) {
+            try await BackgroundRefresh.configure(true, library: other.location, defaults: current) { _ in
                 #expect(BackgroundRefresh.target(WorkerPreferences(fixture.root)) == other.location)
                 throw URLError(.unknown)
             }
@@ -239,7 +239,7 @@ private enum IsolatedWorker {
         let jobs = LibraryJobs(fixture.location, defaults: prefs)
         jobs.weekly = true
         if interrupted { jobs.subscriptions = [fixture.feeds[0]] }
-        try BackgroundRefresh.configure(true, library: fixture.location, defaults: prefs) { _ in }
+        try await BackgroundRefresh.configure(true, library: fixture.location, defaults: prefs) { _ in }
 
         let calendar = Calendar.current
         let date = try #require(calendar.date(from: DateComponents(year: 2026, month: 1, day: 8)))
@@ -272,7 +272,7 @@ private enum IsolatedWorker {
         let fixture = try Fixture()
         _ = try await fixture.wake("offline")
         #expect(try await fixture.content().isEmpty && fixture.unfinished.isEmpty)
-        try fixture.grant()
+        try await fixture.grant()
         let child = try IsolatedWorker.launch(fixture.root, operation: "hold")
         defer { IsolatedWorker.stopIfRunning(child) }
         try await IsolatedWorker.wait("等待第二项进入中断点") { fixture.has("ready") || !child.isRunning }
@@ -300,7 +300,7 @@ private enum IsolatedWorker {
         #expect(fixture.unfinished.isEmpty)
 
         let prefs = WorkerPreferences(fixture.root)
-        try BackgroundRefresh.configure(false, library: fixture.location, defaults: prefs) { enabled in
+        try await BackgroundRefresh.configure(false, library: fixture.location, defaults: prefs) { enabled in
             #expect(!enabled && BackgroundRefresh.target(WorkerPreferences(fixture.root)) == nil)
         }
         _ = try await fixture.wake("offline")
@@ -314,7 +314,7 @@ private enum IsolatedWorker {
         let seconds = try #require(Int(value))
         try #require(seconds > 0)
         let fixture = try Fixture(soak: true)
-        try fixture.grant()
+        try await fixture.grant()
         _ = try await fixture.wake("soak")
         let baseline = try await fixture.content()
         let initial=fixture.discovered

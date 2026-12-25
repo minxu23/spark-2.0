@@ -184,6 +184,10 @@ def _finish(db, args, rows):
         item["summary"] = _excerpt(text)
         item["notes"] = db.execute(f"SELECT {_NOTES} FROM (SELECT :row_kind kind,:row_id id) x",
                                    dict(me=args["me"], row_kind=item["kind"], row_id=item["id"])).fetchone()[0]
+        # Tells another device that something changed, such as a remark, which nothing else here shows.
+        state = db.execute("SELECT version FROM personal_state WHERE member=? AND kind=? AND resource=?",
+                           (args["me"], item["kind"], item["id"])).fetchone()
+        item["personal"] = state["version"] if state else 0
         items.append(item)
     return items
 

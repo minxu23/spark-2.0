@@ -192,7 +192,7 @@ struct WorkspaceView: View {
             while !Task.isCancelled {
                 do { try await Task.sleep(for:.seconds(3600)) } catch { return }
                 if let library = workspace.local, BackgroundRefresh.target(.standard) == library.location,
-                   BackgroundRefresh.service.status == .enabled {
+                   BackgroundRefresh.job.status == .enabled {
                     if !jobs.busy, let fresh = try? await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:library) { workspace.reload(fresh) }
                     continue
                 }
@@ -689,8 +689,8 @@ struct WorkspaceView: View {
                 management(route).id(route.isPublic ? .subscriptions : route)
             } else if workspace.route.project == InvestmentPortfolioPage.route {
                 InvestmentPortfolioPage(workspace: workspace)
-            } else if workspace.route.project == VaultPanel.route {
-                VaultPanel(library: workspace.local?.location.folder, session: workspace.vault, isPage: true)
+            } else if workspace.route.project == VaultPanel.route, let vault = workspace.vault {
+                VaultPanel(library: workspace.local?.location.folder, session: vault)
                     .id(ObjectIdentifier(workspace))
             } else if let project = workspace.route.project {
                 InvestmentPage(workspace: workspace, id: project).id(project)
@@ -841,6 +841,8 @@ struct WorkspaceView: View {
         case .publicSubscriptions:
             PublicSubscriptionViews(workspace: workspace)
                 .frame(width: min(940, max(480, hostSize.width - 96)))
+        case .captionRelay(let id):
+            CaptionRelayPanel(links: workspace.services.filter(\.info.canUseRelays), account: id)
         case .closing(let id):
             if let link = workspace.services.first(where: { $0.id == id && $0.info.service == "cloud" }) {
                 if link.info.canManageAccount {

@@ -1,3 +1,4 @@
+import enum SparkMobile.ForeignJSON
 import Foundation
 
 /// One recorded session of a meeting, before it is collected.
@@ -106,7 +107,7 @@ struct MeetingAgenda: Sendable {
         struct Row { let start: Double, place: Place }
         var zone = TimeZone(identifier: "UTC")!, rows = [String: Row]()
         for literal in Self.literals(script) {
-            guard let value = try? JSONSerialization.jsonObject(with: Data(literal.utf8)) else { continue }
+            guard let value = try? ForeignJSON.object(Data(literal.utf8)) else { continue }
             if let name = (value as? [String: Any])?["time_zone_id"] as? String {
                 guard let found = TimeZone(identifier: name) else { throw LibraryWriter.Failure("无法识别议程的时区：" + name.prefix(60)) }
                 zone = found
@@ -358,7 +359,7 @@ struct MeetingSource: Sendable {
     }
 
     mutating func add(_ data: Data, from url: URL) throws {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw LibraryWriter.Failure("没有读到视频列表。") }
+        guard let object = try? ForeignJSON.object(data) as? [String: Any] else { throw LibraryWriter.Failure("没有读到视频列表。") }
         let entries = object["entries"] as? [[String: Any]]
         if entries != nil, title.isEmpty { title = object["title"] as? String ?? "" }
         var hidden = 0

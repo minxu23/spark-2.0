@@ -72,7 +72,7 @@ class LibraryCases:
         rows = {item["id"]: item for item in self.device("shelf")["items"]}
         self.assertEqual({k: v for k, v in rows["a"].items() if k not in ("updated", "rev")}, dict(
             kind="doc", id="a", title="a", owner=self.me, shared=False, category="论文", source="arXiv",
-            summary="第一段重点，见原文。 第二段。", read=True, starred=True, later=False, notes=2))
+            summary="第一段重点，见原文。 第二段。", read=True, starred=True, later=False, notes=2, personal=1))
         self.assertEqual((rows["episode"]["category"], rows["episode"]["summary"]), ("播客", "节目小结。"))
 
     def test_old_client_edit_keeps_labels_and_empty_text_clears_them(self):
@@ -149,6 +149,14 @@ class LibraryCases:
         self.put("c", base=1, body="改稿")
         self.assertEqual(self.ids(list="notes"), [])
 
+    def test_a_remark_alone_shows_in_the_version(self):
+        self.put("a")
+        self.assertEqual([row["personal"] for row in self.device("shelf")["items"]], [0])
+        self.patch("a", remark="读后感")
+        row, = self.device("shelf")["items"]
+        self.assertEqual((row["personal"], row["notes"]), (1, 0))
+        self.assertEqual(self.device("personal_get", target=dict(kind="doc", id="a"))["version"], row["personal"])
+
     def test_sharing_hides_the_source_and_every_personal_state(self):
         doc = self.put("a", category="信息", source="我的私人订阅")
         self.patch("a", starred=True, read=True)
@@ -158,10 +166,11 @@ class LibraryCases:
                     members=[session("capabilities")["member"] for session in (other, guest)])
         mine, = self.device("shelf", owned="mine")["items"]
         self.assertEqual((mine["shared"], mine["notes"], mine["source"]), (True, 1, "我的私人订阅"))
+        self.assertEqual(mine["personal"], 1)
         for session in (other, guest):
             row, = session("shelf", owned="others")["items"]
-            self.assertEqual((row["owner"], row["category"], row["source"], row["starred"], row["read"], row["notes"]),
-                             (self.me, "信息", "", False, False, 0))
+            self.assertEqual((row["owner"], row["category"], row["source"], row["starred"], row["read"], row["notes"], row["personal"]),
+                             (self.me, "信息", "", False, False, 0, 0))
             self.assertEqual(session("shelf", source="我的私人订阅")["items"], [])
             self.assertEqual(session("reader", kind="doc", id="a")["labels"], dict(category="信息", source=""))
             self.assertEqual(session("shelf", owned="mine")["items"], [])

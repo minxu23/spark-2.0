@@ -96,7 +96,7 @@ private final class RecoveryPreferences: UserDefaults, @unchecked Sendable {
         let (location,defaults)=try fixture()
         let jobs=LibraryJobs(location,defaults:defaults)
         jobs.weekly=true
-        try BackgroundRefresh.configure(true,library:location,defaults:defaults){_ in}
+        try await BackgroundRefresh.configure(true,library:location,defaults:defaults){_ in}
         let calendar=Calendar.current
         let date=try #require(calendar.date(from:DateComponents(year:2026,month:3,day:20)))
         let start=try #require(calendar.dateInterval(of:.weekOfYear,for:date)?.start)

@@ -1,3 +1,4 @@
+import enum SparkMobile.ForeignJSON
 import SparkIngestion
 import Foundation
 import NaturalLanguage
@@ -123,7 +124,7 @@ extension EpisodeNotes {
             }
             let (bytes,response)=try await session.data(for:req)
             guard (response as? HTTPURLResponse)?.statusCode==200,
-                  let json=try JSONSerialization.jsonObject(with:bytes) as? [String:Any] else {throw URLError(.badServerResponse)}
+                  let json=try ForeignJSON.object(bytes) as? [String:Any] else {throw URLError(.badServerResponse)}
             return json
         }
         guard let installed=try await request("tags")["models"] as? [[String:Any]],

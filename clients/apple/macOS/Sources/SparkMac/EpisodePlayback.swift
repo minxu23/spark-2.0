@@ -1,3 +1,4 @@
+import enum SparkMobile.ForeignJSON
 import CoreFoundation
 import Foundation
 
@@ -95,6 +96,6 @@ extension Article {
         let prefix = "spark_chapter_labels:"
         let rows = text[..<end.lowerBound].split(separator: "\n").filter { $0.hasPrefix(prefix) }
         guard rows.count == 1, let row = rows.first else { return nil }
-        return (try? JSONSerialization.jsonObject(with: Data(row.dropFirst(prefix.count).utf8))) as? [Any]
+        return (try? ForeignJSON.object(Data(row.dropFirst(prefix.count).utf8))) as? [Any]
     }
 }

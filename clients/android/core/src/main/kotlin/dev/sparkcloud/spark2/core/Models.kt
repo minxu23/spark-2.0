@@ -30,10 +30,23 @@ data class PairingStatus(val id: String, val state: State, val digits: String? =
 
 @Serializable
 data class Capabilities(val version: Int, val workspace: String, val service: String, val member: String, val role: String, val paired: Boolean,
-                        val library: Lists? = null) {
+                        val library: Lists? = null, val continuity: Continuity = Continuity(), val reports: Reports = Reports()) {
     /** What the lists of this service can do beyond showing everything. */
     @Serializable
     data class Lists(val version: Int = 1, val labels: Boolean = false, val filters: Boolean = false, val lists: Boolean = false, val brief: Boolean = false)
+
+    /** What the service keeps of the reading of one person. An older service names none of it. */
+    @Serializable
+    data class Continuity(val version: Int = 0, val recent: Boolean = false, val personal: Boolean = false, val exactMarks: Boolean = false) {
+        val hasRecent get() = version == 1 && recent
+        val hasPersonal get() = version == 1 && personal
+        val hasExactMarks get() = version == 1 && exactMarks
+    }
+
+    @Serializable
+    data class Reports(val version: Int = 0)
+
+    val mayWrite get() = role == "owner" || role == "member"
 
     val roleTitle
         get() = when (role) {
@@ -51,6 +64,8 @@ data class ShelfItem(
     val category: String? = null, val source: String? = null, val summary: String? = null,
     val read: Boolean? = null, val starred: Boolean? = null, val later: Boolean? = null, val notes: Int? = null,
     val author: String? = null, /** Unix seconds. */ val published: Long? = null, val link: String? = null,
+    val owner: String? = null, /** Other people can read it. */ val shared: Boolean? = null,
+    /** The version of what this person keeps about it. */ val personal: Int? = null,
 ) {
     /** An article and an episode may carry the same id. */
     data class Key(val kind: ResourceKind, val id: String) {
@@ -67,6 +82,8 @@ data class ShelfItem(
     val categoryTitle get() = category.orEmpty().ifEmpty { "未分类" }
 
     val key get() = Key(kind, id)
+
+    internal operator fun get(flag: ReadingFlag) = when (flag) { ReadingFlag.READ -> read; ReadingFlag.STARRED -> starred; ReadingFlag.LATER -> later }
 }
 
 @Serializable
@@ -88,10 +105,50 @@ data class ReaderDocument(
     val author: String? = null,
     val published: Long? = null,
     val seconds: Int? = null,
+    /** Notes on whole paragraphs. */
+    val marks: List<ReadingMark> = emptyList(),
+    /** Counts the changes of the place and of these notes. */
+    val version: Int = 0,
+    val owner: String? = null,
+    val shared: Boolean? = null,
 )
 
 @Serializable
-internal class DocumentContent(val id: String, val rev: Int, val archived: Boolean, val attachments: List<Attachment>? = null) {
+data class ReadingMark(val section: ReadingSection, val paragraph: Int, val note: String)
+
+@Serializable
+internal class DocumentContent(val id: String, val rev: Int, val archived: Boolean, val attachments: List<Attachment>? = null, val title: String = "", val body: String? = null,
+                               val owner: String? = null, val shared: Boolean? = null) {
     @Serializable
     class Attachment(val name: String, val data: String, val sha256: String)
+}
+
+/** What another client may have changed: choices, places, a remark and exact marks. */
+@Serializable
+internal class PersonalState(val version: Int, val fields: Fields = Fields(), /** The revision that the places of the marks belong to. */ val rev: Int? = null,
+                             /** Another value after every restore of the service from a backup. */ val restored: String? = null) {
+    @Serializable
+    class Fields(val read: Boolean? = null, val starred: Boolean? = null, val later: Boolean? = null, val remark: String? = null,
+                 val positions: Map<String, Position> = emptyMap(), @SerialName("marksByID") val marks: Map<String, ExactMark> = emptyMap())
+}
+
+@Serializable
+internal data class Position(val section: ReadingSection? = null, val paragraph: Int? = null, val page: Int? = null)
+
+/** A mark on exact words. Positions count the characters of the Markdown paragraph, not of what a screen shows. */
+@Serializable
+internal data class ExactMark(val section: ReadingSection, val state: State, val paragraph: Int? = null, val start: Int? = null, val end: Int? = null,
+                              /** Missing when another member took the words out of the article. */ val quote: String? = null,
+                              val note: String, val updatedAt: Long? = null) {
+    @Serializable
+    enum class State { @SerialName("current") CURRENT, @SerialName("moved") MOVED, @SerialName("changed") CHANGED }
+
+    val isPlaced get() = state != State.CHANGED && paragraph != null && start != null && end != null && start in 0 until end
+}
+
+/** The last article that a device of this person had open. */
+@Serializable
+internal class Activity(val target: Target, /** Unix seconds. */ val confirmedAt: Long) {
+    @Serializable
+    class Target(val kind: String, val id: String? = null)
 }

@@ -218,7 +218,8 @@ final class Workspace {
             journal = ReadingJournal(local.location, defaults: defaults)
             catalog.configure(local,defaults:defaults)
             jobs = LibraryJobs(local.location,defaults:defaults)
-            vault = VaultSession(near: local.location.folder)
+            vault = VaultSession(near: local.location.folder,
+                                 memory: (defaults ?? .standard, "spark2.vault." + local.location.storageID))
             restoreReading()
             research.attach(local)
             research.subscriptions = { [weak self] in self?.jobs }
@@ -297,6 +298,21 @@ final class Workspace {
         if let id = route.articleID, !ids.contains(id) { go(.library) }
     }
     @ObservationIgnored private var unscannedSaves = 0
+
+    @ObservationIgnored private var indexing: Task<Void, Never>?
+
+    /// Makes the search index of a library that opened without one. Until then a search reads all texts.
+    func indexText(previous: TextIndex? = nil) {
+        guard let local, local.index == nil else { return }
+        let articles = local.articles, generation = local.generation
+        indexing?.cancel()
+        indexing = Task { [weak self] in
+            let work = Task.detached(priority: .utility) { try? TextIndex(articles, previous: previous) }
+            let index = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            guard !Task.isCancelled, let self, self.local?.generation == generation else { return }
+            self.local?.index = index
+        }
+    }
 
     /// A file was added while a task held the library. Shows it once the task has ended.
     func rescanWhenIdle() {

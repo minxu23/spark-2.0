@@ -66,7 +66,7 @@ private final class WeeklyReplayPreferences: UserDefaults, @unchecked Sendable {
 
         @MainActor func firstWake() async throws {
             defaults.set(true, forKey: "spark2.subscriptions." + LibraryWriter.hash(location.storageID) + ".weekly")
-            try BackgroundRefresh.configure(true, library: location, defaults: defaults) { _ in }
+            try await BackgroundRefresh.configure(true, library: location, defaults: defaults) { _ in }
             await run(at: start.addingTimeInterval(7200))
         }
 

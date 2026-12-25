@@ -27,11 +27,13 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.sparkcloud.spark2.core.Clip
+import dev.sparkcloud.spark2.core.DeviceStore
 import dev.sparkcloud.spark2.core.ModelChoice
 import dev.sparkcloud.spark2.core.ModelKeys
 import dev.sparkcloud.spark2.core.NamedFile
 import dev.sparkcloud.spark2.core.ShelfItem
 import dev.sparkcloud.spark2.core.ResourceKind
+import dev.sparkcloud.spark2.core.SavedDevice
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -47,6 +49,14 @@ import org.robolectric.annotation.GraphicsMode
 
 /** The real app, with keys in memory because there is no key store here. */
 class TrialApp : SparkApp() {
+    val service = TrialService()
+    override val transport = service
+    override val devices = object : DeviceStore {
+        private var kept: SavedDevice? = null
+        override fun load() = kept
+        override fun save(device: SavedDevice): Boolean { kept = device; return true }
+        override fun clear(): Boolean { kept = null; return true }
+    }
     override val keys = object : ModelKeys {
         private val all = mutableMapOf<String, String>()
         override fun key(name: String) = all[name]
@@ -482,5 +492,61 @@ let x = 1
         waitFor("1 篇正文太短")
         shot("60-plan")
         assertEquals(0, app.session.episodes!!.state.value.jobs.size)
+    }
+
+    private fun pair() {
+        screen.runOnUiThread { app.session.open(TrialService.LINK); app.session.confirmPairing("合成手机", remember = true) }
+        wait { app.session.connection.value != null }
+    }
+
+    @Test fun aServiceIsAskedAboutBeforeAnythingIsSent() {
+        val service = (app as TrialApp).service
+        service.put("far", "服务上的文章", "第一段，说说同步。\n\n第二段。")
+        service.put("open", "共享给别人的文章", "旧的正文", isShared = true)
+        start()
+        val id = collect("手机上的随手记", "这一条要存到服务。")
+        pair()
+        waitFor("让这台手机和 Spark Team 保持一致？")
+        waitFor("服务上的文章")
+        shot("70-sync-question")
+        assertEquals(null, service.body(id))
+        screen.onNodeWithText("开始同步").performClick()
+        wait { service.body(id) == "这一条要存到服务。" }
+        waitFor("保持一致", gone = true)
+
+        // Its text can only be changed in the library of the phone, and somebody else reads it on the service.
+        screen.runOnUiThread { app.session.work { app.session.openLibrary()!!.editor("open")!!.run { open(); change(body = "新的正文"); save() }; app.session.librarySync.value!!.run(whole = false) } }
+        wait { app.session.librarySync.value!!.state.value.held.size == 1 }
+        screen.onNodeWithText("我的").performClick()
+        waitFor("停止共享并同步")
+        shot("71-mine-sync")
+        screen.onNodeWithText("停止共享并同步").performScrollTo().performClick()
+        waitFor("其他人将看不到这篇")
+        shot("72-end-sharing")
+        screen.onAllNodesWithText("停止共享并同步")[1].performClick()
+        wait { service.body("open") == "新的正文" }
+
+        // What another device wrote about an article shows on the page of the service.
+        service.marks("far", """{"m1":{"section":"body","state":"moved","paragraph":1,"start":0,"end":3,"quote":"第二段","note":"别的手机写的","updatedAt":5}}""")
+        screen.onNodeWithText("今天").performClick()
+        screen.onNodeWithText("服务上的文章").performClick()
+        wait { texts().any { "说说同步" in it.text } }
+        waitFor("正在读取", gone = true)
+        wait { app.session.connection.value!!.page(ShelfItem.Key(ResourceKind.DOC, "far"))!!.state.value.moved.isNotEmpty() }
+        shot("73-service-page")
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        screen.onNodeWithText("加星标").performClick()
+        screen.onNodeWithContentDescription("笔记").performClick()
+        waitFor("原文改过，这一处的位置变了，请核对。")
+        shot("74-service-notes")
+        screen.onNodeWithText("位置对，就放在这里").performClick()
+        waitFor("请核对", gone = true)
+        wait { service.isStarred("far") }
+        screen.onNodeWithText("改笔记").performClick()
+        screen.onNode(hasSetTextAction() and hasText("别的手机写的")).performTextReplacement("这台手机改的")
+        // It goes up once the typing rests.
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+        wait { service.note("far", "m1") == "这台手机改的" }
+        shot("75-service-mark")
     }
 }

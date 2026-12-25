@@ -68,7 +68,20 @@ data class Highlight(
     /** Unix seconds. */
     val created: Long,
     val updated: Long,
+    /** The name on the service, when another client chose it. */
+    internal val name: String? = null,
+    /** The note as this phone and the service last had it in common. Null until the service has the highlight. */
+    internal val agreed: String? = null,
+    /** The note of the last attempt, whose reply may have been lost. */
+    internal val sent: String? = null,
+    /** Two devices changed the note, so both were kept. */
+    val doubled: Boolean = false,
+    /** The account whose words the note has, in the library of this phone. They do not go on to another one. */
+    internal val origin: String? = null,
 ) {
+    internal val key get() = name ?: id
+    val waits get() = agreed != note
+
     companion object {
         /** As many characters as the service takes for one note. */
         const val NOTE_LIMIT = 2000
@@ -104,7 +117,10 @@ data class Highlight(
 }
 
 /** Where a highlight stands in the text as it is now. */
-data class Spot(val path: List<Int>, val start: Int, val end: Int, val quote: String)
+data class Spot(val path: List<Int>, val start: Int, val end: Int, val quote: String, internal val leaf: Int = 0,
+                /** One that another client made can go on in the next texts of its paragraph. */ internal val more: List<Spot> = emptyList()) {
+    internal val all get() = listOf(this) + more
+}
 
 /** One text on the screen that can be marked: a paragraph, an item, a cell or a line inside a quote. */
 internal class Passage(

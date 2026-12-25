@@ -34,7 +34,15 @@ class Connection internal constructor(
     val shelf get() = list(ShelfFilter())
     private val lists = mutableMapOf<ShelfFilter, ShelfList>()
     val facets = Remote(this) { it.facets() }
-    val brief = Remote(this) { it.brief(ShelfList.midnight(java.time.Instant.now())) }
+    val brief = Remote(this) { client ->
+        val asked = session.now()
+        client.brief(ShelfList.midnight(java.time.Instant.now())).also { remember(it.items, asked) }
+    }
+    internal val writer = WritingClient(client.route, token, client.transport, session.background)
+    /** Brings the notes and choices of a service here and back. */
+    val sync = ReadingSync(this)
+    /** The items as the service listed them last. */
+    private val known = mutableMapOf<ShelfItem.Key, ShelfItem>()
     internal val pages = mutableMapOf<ShelfItem.Key, ReaderPage>()
     internal var ended = false
     private val _changes = MutableStateFlow(0)
@@ -60,11 +68,30 @@ class Connection internal constructor(
     fun page(key: ShelfItem.Key): ReaderPage? =
         pages[key] ?: (known(key) ?: if (isLocal) ShelfItem(key.kind, key.id, "", 0, 0) else null)?.let(::page)
 
-    private fun known(key: ShelfItem.Key): ShelfItem? = (lists.values.map { it.state.value.items } + listOf(today.state.value.items, brief.state.value.value?.let { it.items + listOfNotNull(it.edition) }.orEmpty()))
+    /** A list asked for after a choice was taken over knows it, or knows of a later one. */
+    internal fun remember(items: List<ShelfItem>, asked: Long) {
+        // The library itself has the choices from the store.
+        if (isLocal || ended) return
+        for (item in items) {
+            known[item.key] = item
+            val old = ReadingFlag.entries.filter { flag -> store.record(item.key)[flag]?.let { own -> own.agreed?.let { it < asked } == true && item[flag]?.let { it != own.value } == true } == true }
+            if (old.isNotEmpty()) store.change(item.key, tells = false) { record -> old.fold(record) { all, flag -> all.with(flag, null) } }
+        }
+    }
+
+    internal fun listed(item: ShelfItem) = known[item.key] ?: item
+
+    /** The person saved this article here, which made it private. */
+    internal fun renamed(key: ShelfItem.Key, title: String, rev: Int) {
+        known[key]?.let { known[key] = it.copy(title = title, rev = rev, updated = session.now(), shared = false) }
+    }
+
+    private fun known(key: ShelfItem.Key): ShelfItem? = known[key] ?: (lists.values.map { it.state.value.items } + listOf(today.state.value.items, brief.state.value.value?.let { it.items + listOfNotNull(it.edition) }.orEmpty()))
         .firstNotNullOfOrNull { rows -> rows.firstOrNull { it.key == key } }
 
     /** An item that was removed or is no longer shared leaves the lists too. */
     internal fun forget(key: ShelfItem.Key) {
+        known -= key
         today.remove(key)
         lists.values.forEach { it.remove(key) }
     }
@@ -101,7 +128,7 @@ class Connection internal constructor(
 
     /** The article that this phone read last and did not finish. */
     suspend fun resumed(): ShelfItem? {
-        val latest = store.all.entries.filter { it.value.moved != null && it.value.read != true }.sortedByDescending { it.value.moved }.map { it.key }
+        val latest = store.all.entries.filter { it.value.moved != null && it.value.read?.value != true }.sortedByDescending { it.value.moved }.map { it.key }
         // Some of them may lie in the trash.
         for (key in latest.take(20)) (try { if (library == null) known(key) else library.item(key.id) } catch (_: LocalLibrary.Problem) { null })?.let { return it }
         return null
@@ -114,16 +141,21 @@ class Connection internal constructor(
 
     /** An item with the choices made on this phone since the list was read. */
     fun merged(item: ShelfItem): ShelfItem {
-        if (!isLocal) return item
+        val listed = listed(item)
         val record = store.record(item.key)
-        return item.copy(read = record.read == true, starred = record.starred == true, later = record.later == true)
+        // The library itself got these from the record, so a missing one means no.
+        fun chosen(flag: ReadingFlag) = record[flag]?.value ?: if (isLocal) false else listed[flag]
+        return listed.copy(read = chosen(ReadingFlag.READ), starred = chosen(ReadingFlag.STARRED), later = chosen(ReadingFlag.LATER))
     }
 
     fun set(flag: ReadingFlag, on: Boolean, key: ShelfItem.Key) {
-        if (!isLocal || ended) return
-        store.change(key) { it.with(flag, on) }
+        if (!canChoose || ended) return
+        store.set(flag, on, listed(ShelfItem(key.kind, key.id, "", 0, 0)))
         pages[key]?.refresh()
     }
+
+    /** Whether the person may mark something as read, starred or for later here. */
+    val canChoose get() = isLocal || sync.isPossible
 
     /** Stores something and starts to read its page. Returns the new article. */
     suspend fun collect(clip: Clip, later: Boolean = false): String = whole {
@@ -205,7 +237,7 @@ class Connection internal constructor(
 
     /** An article got new words here. */
     internal suspend fun changed(id: String) {
-        pages[ShelfItem.Key(ResourceKind.DOC, id)]?.open()
+        pages[ShelfItem.Key(ResourceKind.DOC, id)]?.renew()
         refreshSoon()
     }
 
@@ -295,6 +327,28 @@ class MobileSession(
     val episodes: Episodes? = standalone?.let { Episodes(it.library, Assistant(it.library.root, it.keys, it.models), it.feeds, it.listener, this) }
     private var showsLocal = false
 
+    private val _librarySync = MutableStateFlow<LibrarySync?>(null)
+    /** Keeps the library of this phone and the connected service alike. */
+    val librarySync: StateFlow<LibrarySync?> = _librarySync.asStateFlow()
+
+    private fun startLibrarySync(connection: Connection) {
+        val library = library ?: return
+        val local = openLibrary() ?: return
+        val sync = LibrarySync(library, connection, local)
+        _librarySync.value = sync
+        if (!sync.isPossible) return
+        local.store.changed = { sync.soon() }
+        library.changed = { scope.launch { sync.soon() } }
+        scope.launch { sync.resume() }
+    }
+
+    private fun stopLibrarySync() {
+        _librarySync.value?.stop()
+        _librarySync.value = null
+        local?.store?.changed = null
+        library?.changed = null
+    }
+
     private fun choose() { _current.value = if (showsLocal) local else _connection.value }
 
     /** The library of this phone, also while a service is on the screen. */
@@ -303,7 +357,7 @@ class MobileSession(
         local?.let { return it }
         val info = LocalLibrary.INFO
         val store = ReadingStore(parts.library.notes, ReadingStore.Identity("local", info.workspace, info.member), scope, background)
-        val new = Connection(ReadingClient(LocalLibrary.ROUTE, "local", parts.library.transport(store::states)), "local", info, ServiceMode.TEAM, Long.MAX_VALUE,
+        val new = Connection(ReadingClient(LocalLibrary.ROUTE, "local", parts.library.transport(store::states), background), "local", info, ServiceMode.TEAM, Long.MAX_VALUE,
                              this, store, parts.library)
         new.clipper = Clipper(parts.library, parts.reader, parts.loader, parts.fitter, scope, background) { new.changed(it.id) }
         local = new
@@ -324,6 +378,9 @@ class MobileSession(
         work { episodes?.resume() }
     }
 
+    /** Whether this phone belongs to a service, also before that has answered. */
+    val isPaired get() = _connection.value != null || store.load() != null
+
     /** Something was stored from another app. Whoever has no service finds it when Spark opens. */
     fun stored() {
         if (_connection.value == null && store.load() == null) library?.wasOpen = true
@@ -343,6 +400,27 @@ class MobileSession(
             local?.clipper?.run()
             begin()
         }
+        reconnect()
+    }
+
+    /** The network or the person came back. What waited for the service goes on. */
+    fun reconnect() {
+        val connection = _connection.value
+        if (connection == null) {
+            if (_restoreProblem.value != null && !_restoring.value) restore()
+            return
+        }
+        scope.launch { connection.sync.resume() }
+        _librarySync.value?.let { scope.launch { it.resume() } }
+    }
+
+    /** What the reader did last goes to the service before the app sleeps. */
+    suspend fun leave() {
+        flush()
+        val connection = _connection.value ?: return
+        for (page in connection.pages.values.toList()) if (page.isOpen && page.state.value.document != null) page.leave()
+        connection.sync.drain()
+        flush()
     }
 
     /** Work that must not stop when its screen closes. */
@@ -390,7 +468,7 @@ class MobileSession(
         work?.cancel()
         work = scope.launch {
             try {
-                val paired = ReadingClient.pair(link, name.ifEmpty { "手机" }, chosen, transport)
+                val paired = ReadingClient.pair(link, name.ifEmpty { "手机" }, chosen, transport, background)
                 wait(paired.client, paired.token, link.service, paired.status, remember)
                 // The person has just asked for this service.
                 if (_connection.value?.token == paired.token) showService()
@@ -448,10 +526,14 @@ class MobileSession(
             _remembers.value = !store.clear()
         }
         // This phone reads one space at a time, so it gives the earlier one back.
-        withdraw(old?.client ?: replaced?.let { ReadingClient(it.route, it.token, transport) })
-        old?.end()
-        _connection.value = Connection(client, token, info, service, status.expires, this,
-                                       ReadingStore(notes, ReadingStore.Identity(service.key, info.workspace, info.member), scope, background))
+        withdraw(old?.client ?: replaced?.let { ReadingClient(it.route, it.token, transport, background) })
+        stopLibrarySync()
+        val identity = ReadingStore.Identity(service.key, info.workspace, info.member)
+        old?.end(keepsQuotes = old.store.identity == identity)
+        ReadingStore.dropQuotes(notes, scope, except = identity)
+        val new = Connection(client, token, info, service, status.expires, this, ReadingStore(notes, identity, scope, background))
+        new.store.meet(client.route.place)
+        _connection.value = new
         choose()
         waiting = null
         replaced = null
@@ -461,9 +543,14 @@ class MobileSession(
         _restoring.value = false
         _restoreProblem.value = null
         _notice.value = if (remember && !_remembers.value) NOT_KEPT else null
+        new.sync.start()
+        startLibrarySync(new)
     }
 
-    private fun Connection.end() {
+    /** Words of the person's own material stay when only the thirty days are over. */
+    private fun Connection.end(keepsQuotes: Boolean) {
+        sync.stop()
+        if (!keepsQuotes) store.dropQuotes()
         store.flush()
         ended = true
         pages.clear()
@@ -508,8 +595,8 @@ class MobileSession(
         work = null
         val client = when (page) {
             // It may have been registered, so withdraw it with the credential it would have.
-            is Pairing.Sending -> ReadingClient(page.link.route, credential, transport)
-            is Pairing.Uncertain -> ReadingClient(page.link.route, credential, transport)
+            is Pairing.Sending -> ReadingClient(page.link.route, credential, transport, background)
+            is Pairing.Uncertain -> ReadingClient(page.link.route, credential, transport, background)
             else -> waiting?.client
         }
         withdraw(client, after = stopped)
@@ -526,7 +613,7 @@ class MobileSession(
         _restoreProblem.value = null
         _remembers.value = true
         replaced = saved.earlier
-        val client = ReadingClient(saved.route, saved.token, transport)
+        val client = ReadingClient(saved.route, saved.token, transport, background)
         work = scope.launch {
             try {
                 val status = client.status()
@@ -547,8 +634,13 @@ class MobileSession(
                     store.save(earlier)
                     work = null
                     return@launch restore()
+                } else if (problem.isExpiry) {
+                    // Kept, so that a new pairing gives this device back.
+                    _remembers.value = false
+                    _notice.value = EXPIRED
                 } else if (problem.endsSession) {
                     store.clear()
+                    ReadingStore.dropQuotes(notes, scope)
                     _remembers.value = false
                     _notice.value = ENDED
                 } else {
@@ -573,14 +665,14 @@ class MobileSession(
     fun disconnect(): Job {
         val connection = _connection.value
         val saved = store.load()
-        val client = connection?.client ?: saved?.let { ReadingClient(it.route, it.token, transport) }
+        val client = connection?.client ?: saved?.let { ReadingClient(it.route, it.token, transport, background) }
         // Given up as well, or a pairing that fails later would bring it back.
         val earlier = (saved?.earlier ?: replaced)?.takeIf { !busy }
         if (!busy) replaced = null
         forget(connection?.token ?: saved?.token, null)
         return scope.launch {
             // Its service may not answer for a long time.
-            earlier?.let { launch { try { ReadingClient(it.route, it.token, transport).leave() } catch (_: ReadingProblem) {} } }
+            earlier?.let { launch { try { ReadingClient(it.route, it.token, transport, background).leave() } catch (_: ReadingProblem) {} } }
             try {
                 client?.leave()
             } catch (problem: ReadingProblem) {
@@ -589,19 +681,21 @@ class MobileSession(
         }
     }
 
-    private fun forget(token: String?, message: String?) {
+    private fun forget(token: String?, message: String?, isExpired: Boolean = false) {
         // A new pairing in progress does not depend on the connection that ended.
         if (!busy) {
             work?.cancel()
             work = null
         }
-        _connection.value?.end()
+        stopLibrarySync()
+        _connection.value?.end(keepsQuotes = isExpired)
+        if (!isExpired) ReadingStore.dropQuotes(notes, scope)
         _connection.value = null
         choose()
         _restoring.value = false
         _restoreProblem.value = null
         if (replaced?.token == token) replaced = null
-        if (store.load()?.token == token) store.clear()
+        if (store.load()?.token == token && !isExpired) store.clear()
         _remembers.value = false
         _notice.value = message
     }
@@ -621,17 +715,20 @@ class MobileSession(
         if (!problem.endsSession || _connection.value !== failed) return
         // Not in the scope of the page that asked: closing the page must not stop the check.
         scope.launch {
+            var isExpired = false
             try {
                 if (failed.client.status().state == PairingStatus.State.ALLOWED) return@launch
             } catch (again: ReadingProblem) {
                 if (!again.endsSession) return@launch
+                isExpired = again.isExpiry
             }
-            if (_connection.value === failed) forget(failed.token, ENDED)
+            if (_connection.value === failed) forget(failed.token, if (isExpired) EXPIRED else ENDED, isExpired)
         }.join()
     }
 
     internal companion object {
         const val NOT_KEPT = "无法在这台设备上安全保存凭据，退出 App 后需要重新配对。"
+        const val EXPIRED = "这台设备的授权满 30 天，已经到期。重新配对同一个账号后，这里的划线、笔记和阅读位置都还在。"
         const val ENDED = "这台设备的授权已结束，可能已过期或被解除。请重新配对。"
 
         fun pairingMessage(problem: ReadingProblem, link: PairingLink): String = when {
@@ -654,6 +751,7 @@ class MobileSession(
             Kind.WRONG_SERVICE -> "服务的类型与配对时不一致。"
             Kind.UNREADABLE -> UNREADABLE
             Kind.REFUSED -> when (problem.status) {
+                413 -> if (problem.reason == "storage_limit") "你的存储空间已满，请联系管理员提高上限。" else UNREADABLE
                 404 -> "找不到这份资料，它可能已被移除，或不再与你共享。"
                 409 -> "资料刚刚更新过，请重新打开。"
                 429 -> "请求太频繁，请稍后再试。"

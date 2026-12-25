@@ -80,7 +80,7 @@ class NotesTest {
         // Taking it back is remembered, or the end of the text would set it again.
         again.set(ReadingFlag.READ, false, back.item.key)
         back.reachedEnd()
-        assertEquals(false, again.store.record(back.item.key).read)
+        assertEquals(false, again.store.record(back.item.key).read?.value)
     }
 
     @Test fun aFileOfANewerSparkIsLeftAlone() = runTest {

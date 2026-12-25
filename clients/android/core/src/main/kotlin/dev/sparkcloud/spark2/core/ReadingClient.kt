@@ -2,34 +2,41 @@ package dev.sparkcloud.spark2.core
 
 import dev.sparkcloud.spark2.core.ReadingProblem.Kind
 import java.util.Base64
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * Everything a phone may ask in the read-only release. No operation here writes documents, reading state or tasks,
- * and there is no way to name another one.
+ * Everything a phone may ask. No operation here writes documents, reading state or tasks, and there is no way to name
+ * another one. [WritingClient] holds those that do.
  */
-class ReadingClient(val route: ServiceRoute, private val token: String, private val transport: Transport) {
+class ReadingClient(val route: ServiceRoute, private val token: String, internal val transport: Transport, private val background: CoroutineContext = EmptyCoroutineContext) {
     internal enum class Operation(val key: String) {
-        CAPABILITIES("capabilities"), SHELF("shelf"), FACETS("shelf_facets"), BRIEF("brief"), READER("reader"), READ("read"), STATUS("pair_status"), LEAVE("pair_leave")
+        CAPABILITIES("capabilities"), SHELF("shelf"), FACETS("shelf_facets"), BRIEF("brief"), READER("reader"), READ("read"), STATUS("pair_status"), LEAVE("pair_leave"),
+        PERSONAL("personal_get"), RECENT("continuity_list"), REPORT("report_get"), VERSIONS("versions"), PULL("pull")
     }
 
     // Used from the main thread only, like the session that owns it.
     private var preferred = 0
     private var answered: Int? = null
 
-    private suspend inline fun <reified T> call(operation: Operation, vararg fields: Pair<String, JsonPrimitive>): T {
+    private suspend inline fun <reified T> call(operation: Operation, vararg fields: Pair<String, JsonElement>): T {
         // Start with the address that answered last. All of these only read, so asking again is safe.
         var problem = ReadingProblem(Kind.UNREACHABLE)
         val first = preferred
         for (index in route.addresses.indices.map { (first + it) % route.addresses.size }) {
             try {
                 val tried = route.addresses.size == 1 || index == answered
-                val reply = transport.send(message(route, index, operation.key, token, fields.toMap(), tried, once = false))
+                val reply = transport.send(withContext(background) { message(route, index, operation.key, token, fields.toMap(), tried, once = false) })
                 preferred = index
                 answered = index
-                return decode(reply)
+                // Pictures make it long.
+                return withContext(background) { decode<T>(reply) }
             } catch (failure: ReadingProblem) {
                 when (failure.kind) {
                     Kind.UNREACHABLE -> if (index == answered) answered = null
@@ -94,25 +101,67 @@ class ReadingClient(val route: ServiceRoute, private val token: String, private 
         }.toMap()
     }
 
+    /** What this person keeps about one item. */
+    internal suspend fun personal(item: ShelfItem.Key): PersonalState = call(Operation.PERSONAL, "target" to target(item))
+
+    @Serializable
+    private class Recent(val items: List<Activity>)
+
+    /** What this person opened last, on any device. */
+    internal suspend fun recent(): List<Activity> =
+        call<Recent>(Operation.RECENT, "type" to JsonPrimitive("reading"), "limit" to JsonPrimitive(20), "after" to JsonPrimitive("")).items
+
+    @Serializable
+    private class Named(val id: String)
+
+    /** Reports may quote what others shared. */
+    internal suspend fun isReport(id: String): Boolean =
+        try { call<Named>(Operation.REPORT, "id" to JsonPrimitive(id)); true } catch (problem: ReadingProblem) { if (problem.status == 404) false else throw problem }
+
+    /** The article as it is stored. [reader] may write some characters in another way. */
+    internal suspend fun content(id: String): DocumentContent =
+        call<DocumentContent>(Operation.READ, "id" to JsonPrimitive(id)).also { if (it.id != id || it.body == null) throw ReadingProblem(Kind.UNREADABLE) }
+
+    /** The revisions of those articles that this person may still read. Archived ones are missing too. */
+    internal suspend fun versions(ids: List<String>): Map<String, Int> =
+        ids.chunked(500).fold(emptyMap()) { all, some -> all + call<Map<String, Int>>(Operation.VERSIONS, "ids" to JsonArray(some.map(::JsonPrimitive))) }
+
+    @Serializable
+    private class Pulled(val items: List<DocumentContent>, val next: String? = null)
+
+    /** Everything of this person that lies in the trash, with its revision. The service lists it only together with the rest. */
+    internal suspend fun archived(member: String): Map<String, Int> {
+        val found = mutableMapOf<String, Int>()
+        var after = ""
+        repeat(10_000) {
+            val page = call<Pulled>(Operation.PULL, "after" to JsonPrimitive(after))
+            page.items.filter { it.archived && it.owner == member }.forEach { found[it.id] = it.rev }
+            after = page.next?.takeIf { it > after } ?: return found
+        }
+        throw ReadingProblem(Kind.UNREADABLE)
+    }
+
     companion object {
+        internal fun target(item: ShelfItem.Key) = JsonObject(mapOf("kind" to JsonPrimitive(item.kind.key), "id" to JsonPrimitive(item.id)))
+
         internal fun limits(operation: String, tried: Boolean): Transport.Limits {
             // `read` carries every attachment as base64, about 14 MB. The other clients wait as long.
-            val total = when (operation) { "read" -> 180L; "reader" -> 90L; else -> 30L }
+            val total = when (operation) { "read", "put" -> 180L; "reader" -> 90L; else -> 30L }
             return Transport.Limits(connect = if (tried) 30 else 8, total = total)
         }
 
-        private fun message(route: ServiceRoute, index: Int, operation: String, bearer: String, fields: Map<String, JsonPrimitive>,
+        internal fun message(route: ServiceRoute, index: Int, operation: String, bearer: String, fields: Map<String, JsonElement>,
                             tried: Boolean, once: Boolean) =
             Transport.Message(route.addresses[index].trimEnd('/') + "/v1/" + operation, bearer, JsonObject(fields).toString(),
                               route.certificate, limits(operation, tried), once)
 
         @Serializable
-        private class Refusal(val error: String? = null)
+        internal class Refusal(val error: String? = null, val expired: Boolean = false)
 
-        private inline fun <reified T> decode(reply: Transport.Reply): T {
+        internal inline fun <reified T> decode(reply: Transport.Reply): T {
             if (reply.status != 200) {
-                val reason = reply.body.takeIf { it.length <= 4096 }?.let { decodeOrNull<Refusal>(it) }?.error
-                throw ReadingProblem(Kind.REFUSED, reply.status, reason)
+                val refusal = reply.body.takeIf { it.length <= 4096 }?.let { decodeOrNull<Refusal>(it) }
+                throw ReadingProblem(Kind.REFUSED, reply.status, if (refusal?.expired == true) ReadingProblem.EXPIRED else refusal?.error)
             }
             return decodeOrNull<T>(reply.body) ?: throw ReadingProblem(Kind.UNREADABLE)
         }
@@ -121,8 +170,8 @@ class ReadingClient(val route: ServiceRoute, private val token: String, private 
         private class Receipt(val token: String)
 
         /** Exchanges the one-time code. Pass the same [credential] when the person tries again after `LOST`. */
-        suspend fun pair(link: PairingLink, label: String, credential: String, transport: Transport): Paired {
-            fun client(token: String, index: Int) = ReadingClient(link.route, token, transport).also { it.preferred = index }
+        suspend fun pair(link: PairingLink, label: String, credential: String, transport: Transport, background: CoroutineContext = EmptyCoroutineContext): Paired {
+            fun client(token: String, index: Int) = ReadingClient(link.route, token, transport, background).also { it.preferred = index }
             var problem = ReadingProblem(Kind.UNREACHABLE)
             for (index in link.route.addresses.indices) {
                 try {

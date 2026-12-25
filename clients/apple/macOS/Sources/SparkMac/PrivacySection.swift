@@ -13,7 +13,6 @@ struct PrivacySection: View {
     @State private var services = false
     @State private var tasks = false
     @State private var models = false
-    @State private var vault = false
     @State private var rebuild: Task<Void, Never>?
     @State private var confirmRebuild = false
     @State private var indexMessage = ""
@@ -88,10 +87,6 @@ struct PrivacySection: View {
         .background(Theme.paper)
         .foregroundStyle(Theme.ink).tint(prefs.control)
         .sheet(isPresented: $services) { ServicePanel(workspace: workspace) }
-        .sheet(isPresented: $vault) {
-            VaultPanel(library: currentLibrary.location.folder,
-                       session: workspace.local?.location == currentLibrary.location ? workspace.vault : nil)
-        }
         .sheet(isPresented: $models) {
             if let jobs = workspace.jobs { PrivacyModelSettings(jobs: jobs) }
         }
@@ -120,7 +115,10 @@ struct PrivacySection: View {
                 navigation(.storage, "books.vertical", currentLibrary.location.folder.lastPathComponent)
                 navigation(.backup, "clock.arrow.circlepath", "创建本机副本，或校验备份后恢复到新文件夹")
                 navigation(.cleanup, "photo.stack", "找出没有文章在用的图片和重复图片，确认后移进废纸篓")
-                Button { vault = true } label: {
+                Button {
+                    dismiss()
+                    workspace.open(project: VaultPanel.route)
+                } label: {
                     row("lock", "保险箱", "输入 1.0 的密码后只读查看。排除在索引、备份和导出之外")
                 }
                 .buttonStyle(.plain).accessibilityLabel("保险箱").accessibilityIdentifier("privacy.open.vault")
@@ -191,8 +189,7 @@ struct PrivacySection: View {
                      ? "原件与附件来自 Spark 和同级 output。其他同级目录排除在扫描范围外。"
                      : "原件与附件保存在所选文件夹内。")
                 Text("划线、批注和阅读进度保存在本机偏好设置。保险箱、废纸篓及其他受保护目录排除在资料索引之外。")
-                Text("标准资料库的可重建磁盘缓存位于 ~/Library/Caches/Spark2/Index，由常规打开和刷新维护。")
-                    .textSelection(.enabled)
+                Text("搜索索引只在打开资料库后留在内存里，不写入磁盘。")
             }
             Section("连接与任务") {
                 navigation(.permissions, "externaldrive.connected.to.line.below", "管理资料来源、连接与同步")
@@ -278,7 +275,7 @@ struct PrivacySection: View {
 
     private func localServices(_ jobs: LibraryJobs) -> some View {
         let background = PrivacyBackgroundStatus(
-            location: library.location, grant: backgroundGrant, registration: BackgroundRefresh.service.status
+            location: library.location, grant: backgroundGrant, registration: BackgroundRefresh.job.status
         )
         return Section("本机服务与模型") {
             LabeledContent("后台刷新", value: background.rawValue)
