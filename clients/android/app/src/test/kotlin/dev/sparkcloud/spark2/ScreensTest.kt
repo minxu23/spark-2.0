@@ -354,6 +354,21 @@ let x = 1
         wait { texts().any { it.text.toString() == "正文" } }
     }
 
+    @Test fun aQuestionThatWasNotSentOutlivesTheApp() {
+        val discussion = app.session.episodes!!.discussion(null)
+        val place = Place()
+        place.rows(discussion).seen = 8
+        discussion.draft = "还没有发出的问题"
+        val kept = place.saved()
+        // As after a new start, where nobody remembers it.
+        discussion.draft = ""
+        val unopened = Place().also { it.restore(kept) }.saved()
+        val rows = Place().also { it.restore(unopened) }.rows(discussion)
+        assertEquals("还没有发出的问题", discussion.draft)
+        assertEquals(Triple(8, 0, 0), rows.left)
+        discussion.draft = ""
+    }
+
     @Test fun aFormThatIsBeingFilledInComesBackAndDoesNotFillInAnotherOne() {
         start()
         waitFor("最近一周还没有新内容")
@@ -667,6 +682,7 @@ let x = 1
         screen.onNodeWithText("取消").performClick()
         screen.onNodeWithText("剪藏复盘").performClick()
         waitFor("先选一个模型")
+        waitFor("会用到 1 篇")
         screen.onNodeWithText("先选一个模型").performClick()
         waitFor("模型服务")
         screen.runOnUiThread { app.session.episodes!!.assistant.save(ModelChoice(ModelChoice.Provider.OPEN_ROUTER, "maker/trial-model"), "synthetic") }

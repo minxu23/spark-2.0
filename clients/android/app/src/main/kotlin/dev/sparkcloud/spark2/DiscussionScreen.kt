@@ -79,9 +79,9 @@ fun DiscussionScreen(discussion: Discussion, episodes: Episodes, place: Place, c
     val isLibrary = discussion.article == null
     var clearing by rememberSaveable { mutableStateOf(false) }
     // The field belongs to this page, and the words to the conversation. They are taken back only when they were answered.
+    val mine = remember(place, discussion) { place.rows(discussion) }
     var text by remember(discussion) { mutableStateOf(discussion.draft) }
     val focus = LocalFocusManager.current
-    val mine = remember(place, discussion) { place.rows(discussion) }
     val rows = mine.list
     LaunchedEffect(discussion) { discussion.load() }
     // What a screen reader says when an answer or a problem has come.
@@ -89,6 +89,13 @@ fun DiscussionScreen(discussion: Discussion, episodes: Episodes, place: Place, c
     LaunchedEffect(state.turns.size, state.asking, state.problem, state.kept) {
         text = discussion.draft
         val count = state.turns.size
+        // The answers are read from their file first.
+        mine.left?.let { (all, row, offset) ->
+            if (count < all) return@LaunchedEffect
+            mine.left = null
+            rows.scrollToItem(row, offset)
+            mine.seen = count
+        }
         val seen = mine.seen
         val tells = state.isBusy || state.problem != null || state.status.isNotEmpty()
         val told = Triple(state.isBusy, state.problem, state.status.isNotEmpty())
