@@ -70,6 +70,9 @@ object WebAddress {
     }
 
     /** The same for two addresses of one page: without the marks of advertising and the place in the page. */
+    /** It names a whole site and no page of it. */
+    internal fun isSite(address: String): Boolean = address.trim().toHttpUrlOrNull()?.let { it.encodedPath == "/" && it.encodedQuery.isNullOrEmpty() && it.encodedFragment.isNullOrEmpty() } == true
+
     fun identity(address: String): String {
         video(address)?.let { return "video:$it" }
         val url = address.trim().toHttpUrlOrNull() ?: return address

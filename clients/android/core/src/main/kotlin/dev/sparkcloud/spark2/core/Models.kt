@@ -66,10 +66,25 @@ data class ShelfItem(
     val author: String? = null, /** Unix seconds. */ val published: Long? = null, val link: String? = null,
     val owner: String? = null, /** Other people can read it. */ val shared: Boolean? = null,
     /** The version of what this person keeps about it. */ val personal: Int? = null,
+    /** The revision that brought the present text. Sharing raises only [rev]. */ val textRev: Int? = null,
+    /** Set in the lists of this phone, for what only the connected service has. */ val away: Away? = null,
 ) {
-    /** An article and an episode may carry the same id. */
-    data class Key(val kind: ResourceKind, val id: String) {
+    enum class Away {
+        /** The person's own article, whose text is not on this phone yet. */
+        OWN,
+        /** A report of the service, which stays there. */
+        REPORT,
+        /** Somebody else shared it. */
+        SHARED,
+        /** It is on this phone too, but the service has the later text. */
+        VERSION,
+    }
+
+    /** An article and an episode may carry the same id. So may an article of this phone and one of the service, which has [isAway]. */
+    data class Key(val kind: ResourceKind, val id: String, val isAway: Boolean = false) {
         internal val name get() = kind.key + "/" + id
+        /** As the service itself names it. */
+        internal val there get() = if (isAway) copy(isAway = false) else this
 
         internal companion object {
             fun of(name: String): Key? {
@@ -81,7 +96,7 @@ data class ShelfItem(
 
     val categoryTitle get() = category.orEmpty().ifEmpty { "未分类" }
 
-    val key get() = Key(kind, id)
+    val key get() = Key(kind, id, away != null)
 
     internal operator fun get(flag: ReadingFlag) = when (flag) { ReadingFlag.READ -> read; ReadingFlag.STARRED -> starred; ReadingFlag.LATER -> later }
 }

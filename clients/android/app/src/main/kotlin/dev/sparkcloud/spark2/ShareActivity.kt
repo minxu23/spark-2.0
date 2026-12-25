@@ -5,7 +5,6 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -53,10 +52,10 @@ import kotlinx.coroutines.launch
 class ShareActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        dress()
         val library = (application as SparkApp).session.openLibrary() ?: return finish()
         setContent {
-            SparkTheme {
+            Dressed(::dress) {
                 var shared by remember { mutableStateOf<Incoming?>(null) }
                 LaunchedEffect(Unit) { shared = Incoming.from(intent, this@ShareActivity) }
                 Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClick = ::finish).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)), Alignment.BottomCenter) {
@@ -77,7 +76,7 @@ class ShareActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        enableEdgeToEdge()
+        dress()
     }
 }
 

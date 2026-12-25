@@ -7,19 +7,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,8 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -49,12 +45,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -71,15 +65,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-/** One line on 「今天」: when the sources were asked last and what came, or how far the round is. */
-@Composable
-fun FeedStatus(subscriptions: Subscriptions, open: () -> Unit) {
-    val state by subscriptions.state.collectAsStateWithLifecycle()
-    LaunchedEffect(subscriptions) { subscriptions.open() }
-    if (state.feeds.isEmpty() && state.problem == null) return
-    StatusLine(state.problem ?: state.status, state.progress != null, state.problem != null, "打开订阅", open)
-}
 
 private val Subscriptions.State.status: String
     get() {
@@ -100,7 +85,8 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
     var words by rememberSaveable { mutableStateOf("") }
     /** Groups that the person opened or closed by hand. */
     var turned by remember { mutableStateOf(emptySet<String>()) }
-    var adding by rememberSaveable { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(place.want == Place.Want.FEED) }
+    LaunchedEffect(Unit) { place.want = null }
     var changing by rememberSaveable { mutableStateOf<String?>(null) }
     var listing by remember { mutableStateOf<Subscriptions.Listing?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -133,15 +119,13 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
             .groupBy { it.group.ifEmpty { it.kind } }.mapValues { state.sorted(it.value, look.feedOrder) }
             .toList().sortedWith(compareBy<Pair<String, List<Feed>>, Any>(java.text.Collator.getInstance(java.util.Locale.CHINA)) { it.first }.thenBy { it.first })
     }
-    Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.paper).safeDrawingPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(start = 21.dp, end = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            PlainButton("关闭", run = close)
-            Text("订阅", Modifier.weight(1f).padding(start = 18.dp).semantics { heading() }, fontWeight = FontWeight.SemiBold)
-            if (state.progress != null) PlainButton("停止", run = subscriptions::stop)
-            else if (state.feeds.isNotEmpty()) IconButton({ check(null) }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.refresh), "全部检查", tint = Spark.colors.accent) }
-            IconButton({ adding = true }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.add), "添加订阅", tint = Spark.colors.accent) }
+    SheetFrame("订阅", "返回", close, {
+        Buttons {
+            if (state.progress != null) PictureButton(R.drawable.clear, "停止检查", subscriptions::stop)
+            else if (state.feeds.isNotEmpty()) PictureButton(R.drawable.refresh, "全部检查") { check(null) }
+            PictureButton(R.drawable.add, "添加订阅") { adding = true }
             Box {
-                IconButton({ menu = true }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.more), "更多操作", tint = Spark.colors.accent) }
+                PictureButton(R.drawable.more, "更多操作") { menu = true }
                 DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.soft) {
                     OrderItems(Subscriptions.Order.entries, look.feedOrder, { it.title }) { look.feedOrder = it; menu = false }
                     HorizontalDivider(color = Spark.colors.rule)
@@ -149,7 +133,8 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
                 }
             }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    }) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             item("head") {
                 Inset {
                     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
@@ -174,7 +159,7 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
                 item("group $name") {
                     Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(end = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                         val unread = state.unread(feeds)
-                        FoldingTitle(name, if (unread > 0) "$unread 篇没读" else "${feeds.size} 个", isOpen, Modifier.weight(1f)) { if (wanted.isEmpty()) turned = if (name in turned) turned - name else turned + name }
+                        FoldingTitle(name, if (unread > 0) "$unread 篇未读" else "${feeds.size} 个", isOpen, Modifier.weight(1f)) { if (wanted.isEmpty()) turned = if (name in turned) turned - name else turned + name }
                         var more by remember { mutableStateOf(false) }
                         Box {
                             IconButton({ more = true }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.more), "「$name」这一组", tint = Spark.colors.accent) }
@@ -194,8 +179,8 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
                             Text(detail(feed, tally), color = if (feed.failure == null) Spark.colors.muted else Spark.colors.warm, style = Spark.meta)
                         }
                         val unread = tally?.unread ?: 0
-                        if (unread > 0) Text("$unread", Modifier.background(Spark.colors.control, CircleShape).padding(horizontal = 8.dp, vertical = 1.dp).semantics { contentDescription = "$unread 篇没读" },
-                                             color = Spark.colors.onControl, style = Spark.meta, fontWeight = FontWeight.SemiBold)
+                        if (unread > 0) Text("$unread", Modifier.background(Spark.colors.side, CircleShape).padding(horizontal = 8.dp, vertical = 1.dp).semantics { contentDescription = "$unread 篇未读" },
+                                             color = Spark.colors.accent, style = Spark.meta, fontWeight = FontWeight.SemiBold)
                         IconButton({ changing = feed.id }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.more), "「${feed.title}」的设置", tint = Spark.colors.muted) }
                     }
                 }
@@ -245,7 +230,7 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
         SelectionContainer { Meta(feed.address) }
         PlainButton("退订", Spark.colors.warm) { removing = true }
     }
-    if (removing) AlertDialog({ removing = false }, { PlainButton("退订", Spark.colors.warm) { removing = false; session.work { subscriptions.remove(feed.id) }; close() } }, containerColor = Spark.colors.paper,
+    if (removing) Question({ removing = false }, { PlainButton("退订", Spark.colors.warm) { removing = false; session.work { subscriptions.remove(feed.id) }; close() } },
                               dismissButton = { PlainButton("取消") { removing = false } }, title = { Text("退订「${feed.title}」？") }, text = { Text("已经收到的文章会留在资料库里。") })
 }
 

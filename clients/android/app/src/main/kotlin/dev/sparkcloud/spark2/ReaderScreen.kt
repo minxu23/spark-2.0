@@ -14,7 +14,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,7 +42,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -54,7 +52,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -101,11 +98,11 @@ import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.Highlight
 import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.ReaderPage
-import dev.sparkcloud.spark2.core.ShelfItem
 import dev.sparkcloud.spark2.core.ReadingRecord
 import dev.sparkcloud.spark2.core.ReadingSection
 import dev.sparkcloud.spark2.core.ReadingStyle
 import dev.sparkcloud.spark2.core.ResourceKind
+import dev.sparkcloud.spark2.core.ShelfItem
 import dev.sparkcloud.spark2.core.confirmPlace
 import dev.sparkcloud.spark2.core.firstPoints
 import dev.sparkcloud.spark2.core.leave
@@ -120,6 +117,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered: Boolean, back: () -> Unit) = key(page) {
     val state by page.state.collectAsStateWithLifecycle()
+    // The text may lie on the service, while the lists are those of this phone.
+    val host = page.host
     val scope = rememberCoroutineScope()
     val open: () -> Unit = { scope.launch { page.open() } }
     var outline by remember { mutableStateOf(false) }
@@ -132,9 +131,9 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
     val session = (LocalContext.current.applicationContext as SparkApp).session
     val owner = LocalLifecycleOwner.current
     // Another device may write about it meanwhile.
-    LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { connection.sync.watch(page) } }
+    LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { host.sync.watch(page) } }
     // Who only glanced at it did not read it.
-    if (connection.isLocal) LaunchedEffect(owner, state.document != null) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { delay(ReadingRecord.STAY * 1000); page.stayed() } }
+    if (host.isLocal) LaunchedEffect(owner, state.document != null) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { delay(ReadingRecord.STAY * 1000); page.stayed() } }
     DisposableEffect(page) {
         page.isOpen = true
         onDispose {
@@ -150,16 +149,23 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
     var showsBoth by remember { mutableStateOf(false) }
     val language = if (showsBoth) Bilingual.Language.BOTH else appearance.language
     val choose: (Bilingual.Language) -> Unit = { appearance.language = it; showsBoth = false }
-    val dark = isSystemInDarkTheme()
+    val dark = isNight()
     val style = appearance.style
-    val night = if (style.sheet == ReadingStyle.Sheet.THEME) dark else style.sheet == ReadingStyle.Sheet.NIGHT
-    if (!covered && !place.isRoomy && night != dark) BarsOver(night, dark, styling)
-    Themed(colors(appearance.palette, style.sheet, dark), night) {
+    val colors = colors(appearance.palette, style.sheet, dark)
+    if (!covered && !place.isRoomy && colors.isDark != dark) BarsOver(colors.isDark, dark, styling)
+    Themed(colors) {
         CompositionLocalProvider(LocalReadingLook provides ReadingLook(style)) {
             Column(Modifier.fillMaxSize().background(Spark.colors.paper).statusBarsPadding()) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                     BackButton(back)
-                    Box(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Alignment.Center) { if (state.sections.size > 1) Drafts(state, page) }
+                    val changes by connection.changes.collectAsStateWithLifecycle()
+                    val versions = remember(page, changes) { connection.versions(page.key) }
+                    Box(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Alignment.Center) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (versions.isNotEmpty()) Versions(versions, page.key, place::turn)
+                            if (state.sections.size > 1) Drafts(state, page)
+                        }
+                    }
                     if (state.document != null) {
                         IconButton({ styling = !styling }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.text_size), "阅读与外观", tint = Spark.colors.accent) }
                         if (page.canNote) IconButton(notes, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.notes), "笔记", tint = Spark.colors.accent) }
@@ -170,7 +176,7 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when {
                         state.document != null -> key(state.section) {
-                            Article(connection, page, state, place, language, choose, { showsBoth = true }, { id, made -> place.over = Place.Over.Mark(page, id, made) }, notes, open)
+                            Article(host, page, state, place, language, choose, { showsBoth = true }, { id, made -> place.over = Place.Over.Mark(page, id, made) }, notes, open)
                         }
                         problem != null -> Page { Note(problem, "重试", open) }
                         else -> Box(Modifier.fillMaxSize(), Alignment.Center) { Working("正在读取…") }
@@ -190,7 +196,7 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
             Page { StyleChoices(appearance) }
         }
     }
-    if (outline) AlertDialog({ outline = false }, { PlainButton("关闭") { outline = false } }, containerColor = Spark.colors.paper, title = { Text("目录") }, text = {
+    if (outline) Question({ outline = false }, { PlainButton("关闭") { outline = false } }, title = { Text("目录") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             state.outline(language).forEach { heading ->
                 Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { outline = false; page.go(state.section, heading.block) }
@@ -221,7 +227,8 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
     val session = (context.applicationContext as SparkApp).session
     var menu by remember { mutableStateOf(false) }
     var listening by rememberSaveable { mutableStateOf(false) }
-    val clipper = connection.clipper?.takeIf { connection.isLocal && page.item.kind == ResourceKind.DOC }
+    val host = page.host
+    val clipper = host.clipper?.takeIf { page.item.kind == ResourceKind.DOC }
     Box {
         IconButton({ menu = true }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.more), "更多操作", tint = Spark.colors.accent) }
         DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.soft) {
@@ -236,16 +243,16 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
             }
             if (clipper != null && session.episodes != null && state.current.isNotEmpty()) entry("追问…") { place.over = Place.Over.Ask(page.item.id) }
             if (clipper != null) session.episodes?.let { EpisodeActions(page, it, place, { listening = true }) { menu = false } }
-            if (!connection.isLocal && connection.canChoose) {
+            if (!host.isLocal && host.canChoose) {
                 HorizontalDivider(color = Spark.colors.rule)
-                ItemActions(connection, connection.merged(page.item)) { menu = false }
+                ItemActions(connection, connection.merged(page.listed), place) { menu = false }
             }
             // What others own is not handed on from here.
-            if (connection.isLocal) {
+            if (host.isLocal) {
                 entry("分享文章") { state.document?.let { context.share(it.title, state.original?.let { link -> "${it.title}\n$link" } ?: "${it.title}\n\n${it.body}") } }
                 if (state.notesText.isNotEmpty()) entry("分享笔记") { context.share(state.document?.title.orEmpty(), state.notesText) }
                 HorizontalDivider(color = Spark.colors.rule)
-                ItemActions(connection, connection.merged(page.item), archived = back) { menu = false }
+                ItemActions(connection, connection.merged(page.item), place, archived = back) { menu = false }
             }
         }
         if (listening) session.episodes?.let { episodes -> ListenQuestion(episodes.state.collectAsStateWithLifecycle().value.offers[page.item.id], { listening = false }) { language -> session.work { episodes.start(page.item.id, state.document?.title ?: page.item.title, language) } } }
@@ -260,6 +267,18 @@ private fun Drafts(state: ReaderPage.State, page: ReaderPage) = Segments(state.s
         else -> "正文"
     }
 }, page::show)
+
+/** The same article as this phone and as the service has it. */
+@Composable
+private fun Versions(all: List<Connection.Version>, now: ShelfItem.Key, turn: (ShelfItem.Key) -> Unit) = Box {
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = "换一个版本") { open = true }.heightIn(min = 44.dp).padding(vertical = 6.dp).clip(CircleShape).background(Spark.colors.side).heightIn(min = 32.dp).padding(horizontal = 14.dp),
+        Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+        Text(all.firstOrNull { it.key == now }?.title ?: all[0].title, style = Spark.meta, fontWeight = FontWeight.SemiBold)
+        Icon(painterResource(R.drawable.down), null, Modifier.size(13.dp), Spark.colors.muted)
+    }
+    DropdownMenu(open, { open = false }, containerColor = Spark.colors.soft) { OrderItems(all, all.firstOrNull { it.key == now }, { it?.title.orEmpty() }) { open = false; it?.let { turn(it.key) } } }
+}
 
 @Composable
 private fun <T> Segments(all: List<T>, now: T, title: (T) -> String, choose: (T) -> Unit) =
@@ -379,7 +398,7 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
                 val document = state.document
                 val title = look.title(1.42f)
                 SelectionContainer {
-                    Heading(document?.title ?: page.item.title, Spark.title.copy(
+                    Heading(document?.title ?: page.item.title, Spark.article.copy(
                         color = if (title.tone == Look.Tone.ACCENT) Spark.colors.accent else Spark.colors.ink, fontSize = title.size.sp, lineHeight = (title.size * 1.4f).sp,
                         fontFamily = if (title.font == ReadingStyle.SYSTEM) null else FontFamily(app.appearance.fonts.typeface(title.font))))
                 }
@@ -421,19 +440,19 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
         item { Box(column.heightIn(min = 1.dp)) { if (page.canNote && section == state.sections.lastOrNull()) ReadingEnd(state, notes, if (connection.isLocal && page.item.kind == ResourceKind.DOC && session.episodes != null) ({ place.over = Place.Over.Ask(page.item.id) }) else null) } }
     }
     undo?.let { ids ->
-        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp + bottom).clip(CircleShape).background(Spark.colors.control).semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 18.dp),
+        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp + bottom).clip(CircleShape).background(Spark.colors.soft).semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 18.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text("已划线", color = Spark.colors.onControl)
+            Text("已划线")
             Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { page.removeHighlights(ids); undo = null }.padding(horizontal = 18.dp), Alignment.Center) {
-                Text("撤销", color = Spark.colors.onControl, fontWeight = FontWeight.SemiBold)
+                Text("撤销", color = Spark.colors.accent, fontWeight = FontWeight.SemiBold)
             }
         }
     }
     formula?.let { tex ->
-        AlertDialog({ formula = null }, { PlainButton("关闭") { formula = null } }, containerColor = Spark.colors.paper, title = { Text("公式") }, text = { FormulaView(tex, Modifier) })
+        Question({ formula = null }, { PlainButton("关闭") { formula = null } }, title = { Text("公式") }, text = { FormulaView(tex, Modifier) })
     }
     footnote?.let { label ->
-        AlertDialog({ footnote = null }, { PlainButton("关闭") { footnote = null } }, containerColor = Spark.colors.paper, title = { Text("注释 $label") },
+        Question({ footnote = null }, { PlainButton("关闭") { footnote = null } }, title = { Text("注释 $label") },
                     text = { SelectionContainer(Modifier.verticalScroll(rememberScrollState())) { Text(state.footnote(label)?.let(ArticleText::plain) ?: "文中没有这条注释。") } })
     }
 }
@@ -465,7 +484,7 @@ private fun ReportSources(page: ReaderPage, place: Place) {
     LaunchedEffect(page, open) { sources = library.sources(page.item.id) }
     if (sources.isEmpty()) return
     PlainButton("用到的原文 ${sources.size} 篇") { open = true }
-    if (open) AlertDialog({ open = false }, { PlainButton("关闭") { open = false } }, containerColor = Spark.colors.paper, title = { Text("用到的原文") }, text = {
+    if (open) Question({ open = false }, { PlainButton("关闭") { open = false } }, title = { Text("用到的原文") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             sources.forEach { source ->
                 val title = source.title
@@ -577,7 +596,7 @@ fun MarkScreen(page: ReaderPage, id: String, made: List<String>, close: () -> Un
         LimitedField(words.text, { words.type(it); page.setNote(id, it) }, "笔记", "写下想法", Highlight.NOTE_LIMIT)
         quote?.let { PlainButton("复制文字") { context.copy(it) } }
         PlainButton("删除划线", Spark.colors.warm) { if (words.text.isBlank()) { page.removeHighlights(ids); close() } else deleting = true }
-        if (deleting) AlertDialog({ deleting = false }, { PlainButton("删除", Spark.colors.warm) { deleting = false; page.removeHighlights(ids); close() } }, containerColor = Spark.colors.paper,
+        if (deleting) Question({ deleting = false }, { PlainButton("删除", Spark.colors.warm) { deleting = false; page.removeHighlights(ids); close() } },
                                   dismissButton = { PlainButton("取消") { deleting = false } }, title = { Text("删除这处划线？") }, text = { Text("写在这里的笔记会一起删除，不能恢复。") })
     }
 }

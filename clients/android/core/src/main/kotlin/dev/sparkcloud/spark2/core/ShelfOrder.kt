@@ -7,7 +7,7 @@ import java.time.ZoneId
 import java.util.Locale
 
 enum class ShelfOrder(val title: String) {
-    NEWEST("最新收到"), OLDEST("最早收到"), PUBLISHED("发表时间"), NAME("名称");
+    NEWEST("最近更新"), OLDEST("最早更新"), PUBLISHED("发表时间"), NAME("名称"), UNREAD("未读优先");
 
     internal val key get() = name.lowercase(Locale.ROOT)
 }

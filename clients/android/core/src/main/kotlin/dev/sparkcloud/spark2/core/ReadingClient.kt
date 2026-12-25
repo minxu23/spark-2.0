@@ -73,11 +73,13 @@ class ReadingClient(val route: ServiceRoute, private val token: String, internal
         return info
     }
 
-    suspend fun shelf(query: String = "", today: Long = 0, after: String = "", filter: ShelfFilter = ShelfFilter(), order: ShelfOrder = ShelfOrder.NEWEST): ShelfPage =
+    suspend fun shelf(query: String = "", today: Long = 0, after: String = "", filter: ShelfFilter = ShelfFilter(), order: ShelfOrder = ShelfOrder.NEWEST,
+                      /** What the service found for the same words. Only the library of this phone is told. */ also: Set<String> = emptySet()): ShelfPage =
         call(Operation.SHELF, "query" to JsonPrimitive(query), "today" to JsonPrimitive(today), "after" to JsonPrimitive(after),
              *filter.payload.map { it.key to JsonPrimitive(it.value) }.toTypedArray(),
              // Only the library of this phone knows another order.
-             *(if (order == ShelfOrder.NEWEST) emptyArray() else arrayOf("order" to JsonPrimitive(order.key))))
+             *(if (order == ShelfOrder.NEWEST) emptyArray() else arrayOf("order" to JsonPrimitive(order.key))),
+             *(if (also.isEmpty()) emptyArray() else arrayOf("also" to JsonArray(also.map(::JsonPrimitive)))))
 
     suspend fun facets(): ShelfFacets = call(Operation.FACETS)
 
