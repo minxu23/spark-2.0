@@ -22,7 +22,7 @@ struct ReaderView: View {
     @State private var column = 0.0
     @State private var whereabouts = Whereabouts()
     @State private var kin = [Kin]()
-    @State private var visiting = false
+    @State private var visiting: OriginalView.Address?
     @State private var tagging = false
     @Environment(\.accessibilityVoiceOverEnabled) private var spoken
     @State private var marking = Marking()
@@ -153,7 +153,7 @@ struct ReaderView: View {
                 Task { await page.leave() }
             }
             .sheet(isPresented: $listing) { FilesView(page: page) }
-            .fullScreenCover(isPresented: $visiting) { if let address = page.original, let inside = Clipper.inside(address) { OriginalView(item: page.item, address: inside, original: address) } }
+            .fullScreenCover(item: $visiting) { OriginalView(item: page.item, address: $0) }
             .sheet(isPresented: $asking) {
                 if let episodes = page.episodes {
                     NavigationStack {
@@ -297,7 +297,7 @@ struct ReaderView: View {
                     if let since = page.offlineSince { offline(since) }
                     ReaderTools(page: page, whereabouts: saying ? nil : whereabouts, style: { styling = true }, contents: { outlining = true }).disabled(styling)
                 }
-                .background { LinearGradient(colors: [paper.opacity(0), paper], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.6)).ignoresSafeArea().allowsHitTesting(false) }
+                .background { LinearGradient(colors: [paper.opacity(0), paper], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.45)).ignoresSafeArea().allowsHitTesting(false) }
             }
         } else if let problem = page.problem {
             // Another text may lie on this phone. The capsule above leads there.
@@ -329,7 +329,7 @@ struct ReaderView: View {
                     }
                     if let episodes = page.episodes { EpisodeActions(page: page, episodes: episodes, listen: { listening = true }, again: { rewriting = true }) }
                     if let original = page.original {
-                        if page.item.kind == .doc, Clipper.inside(original) != nil { Button("原网页") { visiting = true } } else {
+                        if page.item.kind == .doc, let address = OriginalView.Address(original) { Button("原网页") { visiting = address } } else {
                             Link(page.item.kind == .job || Clipper.isVideo(original) ? "在浏览器打开视频" : "在浏览器打开原网页", destination: original)
                         }
                         // The page itself and nothing of the text, which others may have shared with this person only.
@@ -369,11 +369,12 @@ struct ReaderView: View {
                         SummaryBar(isOpen: nil, paper: paper) {}
                         lines(asSummary: true)
                     }
-                    Color.tone(.rule).frame(height: 1).padding(.top, folds && !unfolded ? 22 : 4).padding(.bottom, 20).modifier(measured(Mark.line)).id(Mark.line).accessibilityHidden(true)
+                    Color.tone(.rule).frame(height: 1).padding(.top, folds && !unfolded ? 22 : 4).padding(.bottom, textGap).modifier(measured(Mark.line)).id(Mark.line).accessibilityHidden(true)
                 }
                 if page.sections.isEmpty { Note(text: "这份资料没有可读的文字。") }
                 lines(asSummary: false)
                 Color.clear.frame(height: 1).id(Mark.last).onAppear { ending = true }.onDisappear { ending = false }.accessibilityHidden(true)
+                    .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < ($0.bounds(of: .scrollView)?.height ?? 0) / 2 } action: { whereabouts.isAtEnd = $0 }
                 ReadingEnd(page: page, openNotes: { panel = true }, openTags: { tagging = true }, ask: canAsk ? { asking = true } : nil).modifier(reports(nil, as: .end)).modifier(measured(Mark.end)).id(Mark.end)
                 if !kin.isEmpty { RelatedRows(kin: kin) { cited = lists?.page($0) }.modifier(reports(nil, as: .end)).modifier(measured(Mark.related)).id(Mark.related) }
             }
@@ -397,7 +398,8 @@ struct ReaderView: View {
 
     private func fold() {
         // The page would stand somewhere in the text when the summary above it is gone.
-        position.target = Mark.bar
+        // Lines of the summary may still tell where they are while they leave.
+        (position.target, position.landing) = (Mark.bar, nil)
         unfolded = false
         page.stands(at: nil)
         turns += 1
@@ -411,7 +413,7 @@ struct ReaderView: View {
 
     /// Goes back to where the page rested, after everything on it has moved.
     private func stay() {
-        guard position.landing != nil, position.rested else { return }
+        guard position.rested else { return }
         // Blocks from far away pass by while the lines break anew.
         placed = false
         page.stands(at: position.rest)
@@ -562,7 +564,7 @@ struct ReaderView: View {
         whereabouts.chapters = page.chapters(in: language)
         let target = position.target, stand = page.takeGoal() ?? (target == nil ? page.stand : nil)
         (position.target, position.landing, position.skipped) = (nil, landing, target == Mark.end || target == Mark.related)
-        if target == nil { (position.rest, position.rested) = (stand, true) }
+        if !position.skipped { (position.rest, position.rested) = (stand, true) }
         var goal = target, part = target == Mark.bar && unfolded ? Whereabouts.Part.summary : target == Mark.end || target == Mark.related ? .end : .head, isCovered = false
         if let stand {
             let isSummary = page.isSummary(stand.block, in: stand.section)
@@ -604,40 +606,49 @@ struct ReaderView: View {
         placed = true
     }
 
+    /// Below the line above the text. A heading brings its own.
+    private var textGap: Double {
+        if case .heading? = page.shown(asSummary: false, in: language).first?.kind { return 0 }
+        return 20
+    }
+
     private var heading: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(simplified: page.facts.joined(separator: "，")).font(.meta).foregroundStyle(Color.tone(.muted)).padding(.bottom, 4)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(simplified: page.facts.joined(separator: "，")).font(.meta).foregroundStyle(Color.tone(.muted)).padding(.bottom, 16)
             ArticleTitle(text: page.document?.title ?? page.item.title)
-            if page.bilingual(in: page.text) != nil { languages.pickerStyle(.segmented).controlSize(.large).fixedSize() }
-            if let origin = page.origin, !origin.sources.isEmpty || origin.previous != nil {
-                Button(origin.sources.isEmpty ? "上一版" : "引用的原文 \(origin.sources.count) 处") { citing = true }.buttonStyle(RoomyButton()).font(.callout)
-            }
-            if page.canEdit, page.hasDraft { Note(text: "这篇有没保存的修改。", action: ("接着改", { editor = page.editor() })) }
-            if let archiveProblem { Note(text: archiveProblem) }
-            if page.lostQuote { Note(text: "原文已经改动，没有找到引用的那一段。") }
-            if let problem = page.problem { Note(text: problem, action: ("重试", { Task { await page.open() } })) }
-            if let clipper = page.clipper, let state = clipper.states[page.item.id] {
-                switch state {
-                case .reading: HStack(spacing: 10) { ProgressView(); Text("正在读取正文…") }.font(.callout).foregroundStyle(Color.tone(.muted))
-                case .waiting: Note(text: SitePages.notice(for: page.original?.absoluteString) ?? (page.original == nil ? "还没有取出 PDF 里的文字。" : "连上网络后会读取网页正文。"),
-                                    action: ("现在读取", { Task { await clipper.retry(page.item.id) } }))
-                case .failed(let reason):
-                    Note(text: reason, action: ("重新读取", { Task { await clipper.retry(page.item.id) } }))
-                    if clipper.proof(for: page.original) != nil { Button("打开网页自己验证") { proving = true }.buttonStyle(RoomyButton()).font(.callout) }
+            Group {
+                if page.bilingual(in: page.text) != nil { languages.pickerStyle(.segmented).controlSize(.large).fixedSize() }
+                if let origin = page.origin, !origin.sources.isEmpty || origin.previous != nil {
+                    Button(origin.sources.isEmpty ? "上一版" : "引用的原文 \(origin.sources.count) 处") { citing = true }.buttonStyle(RoomyButton()).font(.callout)
                 }
+                if page.canEdit, page.hasDraft { Note(text: "这篇有没保存的修改。", action: ("接着改", { editor = page.editor() })) }
+                if let archiveProblem { Note(text: archiveProblem) }
+                if page.lostQuote { Note(text: "原文已经改动，没有找到引用的那一段。") }
+                if let problem = page.problem { Note(text: problem, action: ("重试", { Task { await page.open() } })) }
+                if let clipper = page.clipper, let state = clipper.states[page.item.id] {
+                    switch state {
+                    case .reading: HStack(spacing: 10) { ProgressView(); Text("正在读取正文…") }.font(.callout).foregroundStyle(Color.tone(.muted))
+                    case .waiting: Note(text: SitePages.notice(for: page.original?.absoluteString) ?? (page.original == nil ? "还没有取出 PDF 里的文字。" : "连上网络后会读取网页正文。"),
+                                        action: ("现在读取", { Task { await clipper.retry(page.item.id) } }))
+                    case .failed(let reason):
+                        Note(text: reason, action: ("重新读取", { Task { await clipper.retry(page.item.id) } }))
+                        if clipper.proof(for: page.original) != nil { Button("打开网页自己验证") { proving = true }.buttonStyle(RoomyButton()).font(.callout) }
+                    }
+                }
+                if let clipper = page.clipper {
+                    if clipper.fetching.contains(page.item.id) {
+                        HStack(spacing: 10) { ProgressView(); Text("正在取图片…") }.font(.callout).foregroundStyle(Color.tone(.muted))
+                    } else if let note = clipper.notes[page.item.id] { Note(text: note, action: page.hasWebPictures ? ("再取一次", { Task { await clipper.fetchPictures(page.item.id) } }) : nil) }
+                }
+                if let problem = page.notesProblem { Note(text: problem) }
             }
-            if let clipper = page.clipper {
-                if clipper.fetching.contains(page.item.id) {
-                    HStack(spacing: 10) { ProgressView(); Text("正在取图片…") }.font(.callout).foregroundStyle(Color.tone(.muted))
-                } else if let note = clipper.notes[page.item.id] { Note(text: note, action: page.hasWebPictures ? ("再取一次", { Task { await clipper.fetchPictures(page.item.id) } }) : nil) }
-            }
+            .padding(.top, 12)
             if let episodes = page.episodes, page.document != nil { EpisodeBar(page: page, episodes: episodes) }
-            if let problem = page.notesProblem { Note(text: problem) }
         }
-        .foregroundStyle(Color.tone(.ink))
+        .foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 24).padding(.bottom, 24)
         .overlay(alignment: .bottom) { Color.tone(.rule).frame(height: 1) }
-        .padding(.bottom, page.summary == nil ? 20 : 4)
+        .padding(.bottom, page.summary == nil ? textGap : 4)
     }
 }
 

@@ -5,11 +5,22 @@ import WebKit
 
 /// The page that an article was made of: its text as it reads now, or the page itself. Nothing of it is stored.
 struct OriginalView: View {
+    struct Address: Identifiable {
+        /// Always an encrypted one.
+        let inside: URL
+        /// As the article has it, for the browser.
+        let original: URL
+        var id: URL { original }
+
+        /// Nil for what only the browser may open.
+        init?(_ original: URL) {
+            guard let inside = Clipper.inside(original) else { return nil }
+            (self.inside, self.original) = (inside, original)
+        }
+    }
+
     let item: ShelfItem
-    /// Always an encrypted one.
-    let address: URL
-    /// As the article has it, for the browser.
-    let original: URL
+    let address: Address
     /// Nil until the text was read.
     @State private var found: (title: String, page: ReaderPage)?
     @State private var problem: String?
@@ -25,7 +36,7 @@ struct OriginalView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if isWhole { SitePage(address: address) } else if let found { text(found.title, found.page) } else if let problem {
+                if isWhole { SitePage(address: address.inside) } else if let found { text(found.title, found.page) } else if let problem {
                     ScrollView { Note(text: problem, action: ("重试", { tries += 1 })).padding(21) }
                 } else { ProgressView("正在提取正文…").frame(maxWidth: .infinity, maxHeight: .infinity) }
             }
@@ -33,11 +44,11 @@ struct OriginalView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(paper, for: .navigationBar).toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("返回", systemImage: "chevron.left") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("返回", systemImage: "chevron.left") { dismiss() }.tint(Color.tone(.ink)) }
                 ToolbarItem(placement: .principal) {
                     Picker("看什么", selection: $isWhole) { Text("正文").tag(false); Text("网页").tag(true) }.pickerStyle(.segmented).fixedSize()
                 }
-                ToolbarItem(placement: .confirmationAction) { Link(destination: original) { Label("在浏览器中打开", systemImage: "safari").labelStyle(.iconOnly) } }
+                ToolbarItem(placement: .topBarTrailing) { Link(destination: address.original) { Label("在浏览器中打开", systemImage: "safari").labelStyle(.iconOnly) } }
             }
         }
         // A cover takes the appearance of the window, and not that of the paper.
@@ -46,7 +57,7 @@ struct OriginalView: View {
         .task(id: tries) {
             guard found == nil else { return }
             problem = nil
-            do { found = try await Clipper.glance(at: address, of: item) } catch {
+            do { found = try await Clipper.glance(at: address.inside, of: item) } catch {
                 guard !Task.isCancelled else { return }
                 if (error as NSError).domain == NSURLErrorDomain, [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorDataNotAllowed].contains((error as NSError).code) {
                     problem = "没有网络，联网后再打开。"
@@ -59,7 +70,7 @@ struct OriginalView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text(verbatim: address.host() ?? address.absoluteString).font(.meta).foregroundStyle(Color.tone(.muted))
+                    Text(verbatim: address.inside.host() ?? address.inside.absoluteString).font(.meta).foregroundStyle(Color.tone(.muted))
                     ArticleTitle(text: title.isEmpty ? item.title : title)
                 }
                 .padding(.vertical, 24)
@@ -84,7 +95,8 @@ private struct SitePage: View {
     @State private var guide = Guide()
 
     var body: some View {
-        Group {
+        // Not a group: an empty one never appears, and takes the bars of the page with it.
+        ZStack {
             if guide.isBroken { ScrollView { Note(text: "这个网页在这里打不开。可以重试，或用右上角的按钮在浏览器中打开。", action: ("重试", load)).padding(21) } }
             else if let view { WebHolder(view: view).ignoresSafeArea(edges: .bottom) }
         }

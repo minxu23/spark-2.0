@@ -26,16 +26,16 @@ struct EpisodeBar: View {
                     Spacer(minLength: 0)
                     Button("停止") { episodes.remove(id) }.buttonStyle(RoomyButton())
                 }
-                .font(.callout).foregroundStyle(Color.tone(.muted))
+                .font(.callout).foregroundStyle(Color.tone(.muted)).padding(.top, 12)
             } else if let offer = episodes.offers[id] {
                 let failed = episodes.job(id).flatMap { $0.state == .failed ? $0 : nil }
                 if let failed {
                     let listens = failed.isWordless && offer.hasAudio && Listener.isPossible
-                    Note(text: failed.words, action: listens ? ("转写", { listening = true }) : ("重试", { withModel { episodes.retry(id) } }))
+                    Note(text: failed.words, action: listens ? ("转写", { listening = true }) : ("重试", { withModel { episodes.retry(id) } })).padding(.top, 12)
                 }
                 if offer.writer == nil, offer.kind == .audio, failed == nil {
                     if Listener.isPossible { Button("转写并整理") { listening = true }.buttonStyle(RoomyButton()).font(.callout) } else {
-                        Note(text: "这一期只有音频。这台设备不能在本机转写：需要 iOS 26 或更新的系统，而且部分机型不支持。")
+                        Note(text: "这一期只有音频。这台设备不能在本机转写：需要 iOS 26 或更新的系统，而且部分机型不支持。").padding(.top, 12)
                     }
                 }
                 HStack(spacing: 18) {

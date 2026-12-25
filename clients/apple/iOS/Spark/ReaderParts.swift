@@ -42,12 +42,16 @@ struct VersionCapsule: View {
     /// The chapter, by its block.
     private(set) var chapter: Int?
     @ObservationIgnored var chapters = [ReaderPage.Heading]()
+    /// The end of the text stands in the upper half of the screen, where the last lines may still be the first ones in view.
+    @ObservationIgnored var isAtEnd = false { didSet { if isAtEnd != oldValue { move(to: part) } } }
+    @ObservationIgnored private var part = Part.head
 
     enum Part { case head, summary, text(Int), end }
 
     func move(to part: Part) {
+        self.part = part
         var found: Int?, words = "目录"
-        switch part {
+        switch isAtEnd ? .end : part {
         case .head: break
         case .summary: words = "摘要"
         case .end: (found, words) = (chapters.last?.id, "文末")
@@ -139,7 +143,7 @@ struct FoldedSummary: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10 + look.lead) {
             if let sentence = summary.sentence { words(sentence, .semibold) }
             if !summary.rest.isEmpty { words(summary.rest, .regular).lineLimit(4) }
         }
