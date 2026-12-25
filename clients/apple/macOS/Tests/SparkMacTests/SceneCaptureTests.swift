@@ -755,7 +755,7 @@ import WebKit
             let popup = try await surface("筛选资料", near: window)
             try await run.capture(id, popup, "筛选资料", "全部书架的位置与归属筛选。合成库只有本机位置。")
         case "capture":
-            ws.tools("收录")
+            ws.tools("随手记")
             let panel = try await sheet(of: window)
             try await run.capture(id, panel, "保存到资料库", "本机收录原生表单。未读取网页或选择文件。")
         case "article":

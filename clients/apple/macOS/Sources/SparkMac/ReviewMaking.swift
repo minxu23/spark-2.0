@@ -324,6 +324,6 @@ extension Workspace {
         jobs.reportTitle = draft.title
         drop(draft)
         show(.page(.reports), fresh: true)
-        tools("收录")
+        tools("随手记")
     }
 }

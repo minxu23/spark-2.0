@@ -189,7 +189,7 @@ final class Workspace {
     var jobs: LibraryJobs?
     /// The vault of 1.0 beside the open library, shared by its page and the privacy settings.
     private(set) var vault: VaultSession?
-    var toolTab = "收录"
+    var toolTab = "网页链接"
     var showTools = false
     func tools(_ tab:String) { toolTab = tab; showTools = true }
     /// The local article whose sharing page is open. Opening the page sends nothing.

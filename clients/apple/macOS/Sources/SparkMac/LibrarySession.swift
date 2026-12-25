@@ -219,7 +219,7 @@ struct LibraryCommands: Commands {
                 .disabled(openConfiguration == nil)
         }
         CommandGroup(after: .newItem) {
-            Button("新建随手记"){session?.workspace.tools("收录")}
+            Button("新建随手记"){session?.workspace.tools("随手记")}
                 .keyboardShortcut("n",modifiers:[.command,.shift]).disabled(session?.workspace.local==nil)
             Button("新建研究项目…") { session?.workspace.research.creating = true }
                 .disabled(session?.workspace.local == nil || session?.welcome != false)

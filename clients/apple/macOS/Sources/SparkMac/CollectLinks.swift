@@ -1,0 +1,269 @@
+import SwiftUI
+
+/// The links in a text, one on each line: pages, and videos or playlists whose words are collected.
+struct LinkIntake: Equatable {
+    private(set) var pages = [URL]()
+    private(set) var episodes = [URL]()
+    /// The first line that can't be read, in words for the person.
+    private(set) var problem = ""
+
+    init(_ text: String) {
+        var seen = Set<String>()
+        for line in text.split(whereSeparator: \.isNewline).map({ $0.trimmingCharacters(in: .whitespaces) }) where !line.isEmpty {
+            let short = line.count > 28 ? line.prefix(28) + "…" : line[...]
+            guard let url = URL(string: line), LocalTasks.valid(url) else {
+                if problem.isEmpty { problem = "「\(short)」不是网页链接，地址以 https:// 开头" }
+                continue
+            }
+            if YouTubeGate.handles(url) {
+                guard let episode = MeetingSource.links(line).first else {
+                    if problem.isEmpty { problem = "「\(short)」不是视频或播放列表" }
+                    continue
+                }
+                if seen.insert(episode.absoluteString).inserted { episodes.append(episode) }
+            } else if seen.insert(EpisodeIndex.address(line) ?? line).inserted { pages.append(url) }
+        }
+    }
+
+    var isReady: Bool { problem.isEmpty && !(pages.isEmpty && episodes.isEmpty) }
+
+    var summary: String {
+        if !problem.isEmpty { return problem }
+        let lists = episodes.filter { $0.path == "/playlist" }.count, videos = episodes.count - lists
+        let parts = [pages.isEmpty ? "" : "\(pages.count) 个网页", videos == 0 ? "" : "\(videos) 期节目", lists == 0 ? "" : "\(lists) 个播放列表"]
+        return isReady ? parts.filter { !$0.isEmpty }.joined(separator: "，") : "每行一个链接"
+    }
+
+    /// A PDF is kept as a paper, with the file beside the text.
+    static func isPaper(_ url: URL) -> Bool {
+        let host = url.host?.lowercased() ?? ""
+        return url.pathExtension.lowercased() == "pdf" || (host == "arxiv.org" || host.hasSuffix(".arxiv.org")) && url.path.hasPrefix("/pdf/")
+    }
+}
+
+/// How the links of one submission are kept.
+struct LinkFiling {
+    var kind = "剪藏", source = "", keepsPictures = false
+    var episodeKind = "播客", show = "", mode = EpisodeMode.subtitles, summarizes = true
+
+    /// The model that gets the words of the episodes, when it is not on this Mac.
+    @MainActor func approval(_ jobs: LibraryJobs) -> ModelConnection? {
+        summarizes && mode != .link && jobs.episodeTarget.provider != .local ? jobs.episodeTarget : nil
+    }
+}
+
+extension LibraryJobs {
+    /// Collects pages one after the other, then the episodes. What could not be read goes back into the draft of links.
+    func collect(_ links: LinkIntake, _ filing: LinkFiling, workspace: Workspace, approval: ModelConnection?,
+                 read: @escaping @MainActor (URL) async throws -> WebCapture.Page = { try await WebCapture().capture($0, requiresBody: true) },
+                 videos: @escaping MeetingSource.List = MeetingSource.list) {
+        guard let library = workspace.local, accepts(library.location), links.isReady else { return }
+        guard links.episodes.isEmpty || filing.approval(self) == approval else { importSummary = "模型已变化，请重新确认。"; return }
+        busy = true
+        total = 0
+        importSummary = ""
+        importProgress = "正在读取链接"
+        task = Task {
+            let unread = await collectPages(links.pages, filing, library: library, read: read)
+            var found: MeetingSource?
+            if let first = links.episodes.first, !Task.isCancelled {
+                importProgress = "正在读取节目"
+                do {
+                    let source = try await MeetingSource.read(links.episodes, list: videos, progress: { self.importProgress = $0 })
+                    for problem in source.problems { log.insert(problem, at: 0) }
+                    if source.topics.isEmpty { throw LibraryWriter.Failure("没有找到可以收录的节目。") }
+                    found = source
+                } catch {
+                    log.insert((first.host ?? "") + " · " + error.localizedDescription, at: 0)
+                    keepLinks(links.episodes)
+                }
+            }
+            keepLinks(unread)
+            if !links.pages.isEmpty, service.permits(library.location), workspace.jobs === self {
+                // Shows what was saved, also after stopping.
+                let fresh = try? await Task { try await LocalLibrary.load(LocalLibrary.scan(library.location), replacing: library) }.value
+                if let fresh, workspace.jobs === self { workspace.reload(fresh) }
+            }
+            saveStatus()
+            let stopped = Task.isCancelled
+            busy = false
+            importProgress = ""
+            task = nil
+            // The episodes are a task of their own, which starts in the same turn.
+            guard let found, let first = links.episodes.first, !stopped, workspace.jobs === self else { return }
+            let show = filing.show.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = show.isEmpty ? (found.title.isEmpty ? "单期节目" : found.title) : show
+            collectMeeting(found.topics, name: name, source: first, mode: filing.mode, workspace: workspace, approval: approval,
+                           feed: Subscription(title: name, kind: filing.episodeKind, url: first, format: "youtube"), summarizes: filing.summarizes)
+        }
+    }
+
+    private func keepLinks(_ links: [URL]) {
+        linkDraft = ((linkDraft.isEmpty ? [] : [linkDraft]) + links.map(\.absoluteString)).joined(separator: "\n")
+    }
+
+    /// Returns the links that were not saved.
+    private func collectPages(_ pages: [URL], _ filing: LinkFiling, library: LocalLibrary,
+                              read: @MainActor (URL) async throws -> WebCapture.Page) async -> [URL] {
+        let known = Set(library.articles.compactMap { $0.meta.episodeURL.flatMap { EpisodeIndex.address($0.absoluteString) } })
+        var unread = [URL](), saved = 0, old = 0
+        for (number, url) in pages.enumerated() {
+            if Task.isCancelled || !service.permits(library.location) { unread += pages[number...]; break }
+            importProgress = "正在收录 \(number + 1) / \(pages.count)　" + (url.host ?? "")
+            if let address = EpisodeIndex.address(url.absoluteString), known.contains(address) { old += 1; continue }
+            do {
+                try await collectPage(url, filing, library: library, read: read)
+                saved += 1
+            } catch {
+                unread.append(url)
+                if !Task.isCancelled { log.insert((url.host ?? "") + " · 没有收录：" + error.localizedDescription, at: 0) }
+            }
+        }
+        if !pages.isEmpty {
+            importSummary = (Task.isCancelled ? "已停止 · " : "") + "网页：已收录 \(saved) · 原来就有 \(old) · 未完成 \(unread.count)"
+            log.insert(importSummary, at: 0)
+        }
+        return unread
+    }
+
+    private func collectPage(_ url: URL, _ filing: LinkFiling, library: LocalLibrary,
+                             read: @MainActor (URL) async throws -> WebCapture.Page) async throws {
+        let isPaper = LinkIntake.isPaper(url)
+        let kind = isPaper ? "论文" : filing.kind
+        let given = filing.source.trimmingCharacters(in: .whitespacesAndNewlines), source = given.isEmpty ? url.host ?? "" : given
+        func place(_ title: String) -> LibraryWriter.ArchiveDestination {
+            LibraryWriter.archiveDestination(library, kind: kind, title: title, source: source)
+        }
+        if isPaper {
+            let file = try await OfflineCapture.download(url, type: "application/pdf", limit: 50_000_000)
+            let paper = try await Task.detached { try OfflineCapture.paper(file) }.value
+            let title = paper.0.isEmpty ? url.deletingPathExtension().lastPathComponent : paper.0
+            let destination = place(title)
+            try Task.checkCancellation()
+            let link = try OfflineCapture.storeAttachment(file, title: title, at: destination.path, library: library)
+            let text = LibraryWriter.document(title, kind: kind, source: source, body: paper.1, link: url.absoluteString)
+            _ = try destination.create("---\npdf: \(link)\n" + text.dropFirst(4))
+            return
+        }
+        let page = try await read(url)
+        let title = page.title.isEmpty ? url.host ?? "网页" : page.title
+        let destination = place(title)
+        var text = LibraryWriter.document(title, kind: kind, source: source, body: page.markdown, link: page.url.absoluteString)
+        if filing.keepsPictures { text = try await OfflineCapture.images(in: text, origin: page.url, path: destination.path, library: library) }
+        try Task.checkCancellation()
+        guard service.permits(library.location) else { throw LibraryIssue.changed }
+        _ = try destination.create(text)
+    }
+}
+
+/// A text field of several lines in a form.
+struct FormEditor: View {
+    let label: String
+    var prompt = ""
+    @Binding var text: String
+    var height: CGFloat = 110
+
+    var body: some View {
+        TextEditor(text: $text).font(.system(size: 14)).scrollContentBackground(.hidden).padding(6).frame(minHeight: height)
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty, !prompt.isEmpty {
+                    Text(prompt).font(.system(size: 14)).foregroundStyle(Theme.muted).padding(.leading, 11).padding(.top, 6).allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.field) }
+            .accessibilityLabel(label)
+    }
+}
+
+/// 收录, the first pane: one link on each line.
+struct CollectLinks: View {
+    let workspace: Workspace
+    @Bindable var jobs: LibraryJobs
+    /// Reads one page into the note, to be checked and changed before it is saved.
+    let review: (URL) -> Void
+    let done: () -> Void
+    @State private var filing = LinkFiling()
+    @State private var more = false
+
+    var body: some View {
+        let links = LinkIntake(jobs.linkDraft)
+        let approval = links.episodes.isEmpty ? nil : filing.approval(jobs)
+        VStack(alignment: .leading, spacing: 14) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        FormEditor(label: "链接", prompt: "https://", text: $jobs.linkDraft).accessibilityIdentifier("collect.links")
+                        Text(links.summary).font(.callout).foregroundStyle(links.problem.isEmpty ? Theme.muted : Theme.gold)
+                            .accessibilityIdentifier("collect.links.summary")
+                    }
+                    if !links.episodes.isEmpty { episodes(approval) }
+                    if !links.pages.isEmpty || links.episodes.isEmpty {
+                        DisclosureGroup("更多设置", isExpanded: $more) { pages(links).padding(.top, 10) }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 12)
+            }
+            if !jobs.importSummary.isEmpty, !jobs.busy { Text(jobs.importSummary).font(.callout).foregroundStyle(Theme.muted) }
+            HStack {
+                if jobs.hasServiceWork {
+                    Text("正在处理其他任务，结束后可以收录。链接保留在这里。").font(.callout).foregroundStyle(Theme.muted)
+                }
+                Spacer()
+                PageButton(approval == nil ? "收录" : "发送并收录") {
+                    let sent = jobs.linkDraft
+                    jobs.linkDraft = ""
+                    jobs.collect(links, filing, workspace: workspace, approval: approval)
+                    if jobs.busy { done() } else { jobs.linkDraft = sent }
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(!links.isReady || jobs.hasServiceWork).accessibilityIdentifier("collect.links.start")
+            }
+        }
+    }
+
+    @ViewBuilder private func episodes(_ approval: ModelConnection?) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("节目").font(.headline)
+            HStack(alignment: .top, spacing: 14) {
+                InvestmentLabelled("分类") {
+                    Picker("节目分类", selection: $filing.episodeKind) { ForEach(["播客", "会议"], id: \.self) { Text($0) } }
+                        .secondaryPicker().labelsHidden().fixedSize()
+                }
+                InvestmentLabelled("内容") {
+                    Picker("内容", selection: $filing.mode) { ForEach(EpisodeMode.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                        .secondaryPicker().labelsHidden().fixedSize()
+                }
+            }
+            InvestmentLabelled(filing.episodeKind == "会议" ? "会议名称" : "节目名称") {
+                TextField("节目名称", text: $filing.show, prompt: Text("选填")).textFieldStyle(.roundedBorder).labelsHidden()
+            }
+            if filing.mode != .link {
+                Toggle("翻译并写小结", isOn: $filing.summarizes)
+                if filing.summarizes {
+                    Text(approval?.disclosure ?? "由本机的 \(jobs.episodeTarget.description) 处理，内容不离开这台 Mac。")
+                        .font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if filing.mode == .fallback { Text("无字幕时下载音轨并在本机转写，每个视频最多 120 MiB。").font(.caption).foregroundStyle(Theme.muted) }
+            Text("请只收录你有权保存的节目。").font(.caption).foregroundStyle(Theme.muted)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func pages(_ links: LinkIntake) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 14) {
+                InvestmentLabelled("分类") {
+                    Picker("网页分类", selection: $filing.kind) { ForEach(["剪藏", "信息", "论文", "随手记", "会议", "播客"], id: \.self) { Text($0) } }
+                        .secondaryPicker().labelsHidden().fixedSize()
+                }
+                InvestmentLabelled("来源名称") {
+                    TextField("来源名称", text: $filing.source, prompt: Text("默认为网站地址")).textFieldStyle(.roundedBorder).labelsHidden()
+                }
+            }
+            Toggle("保存同站图片", isOn: $filing.keepsPictures)
+            Text("论文的 PDF 链接会连同原件一起保存。").font(.caption).foregroundStyle(Theme.muted)
+            if let url = links.pages.first, links.pages.count == 1, links.episodes.isEmpty, links.problem.isEmpty, !LinkIntake.isPaper(url) {
+                Button("读取正文，核对后再保存") { review(url) }.buttonStyle(.link)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

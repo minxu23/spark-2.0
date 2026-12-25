@@ -392,7 +392,7 @@ struct InvestmentStoreTests {
                                                CGSize(width: name == "决策复盘" ? 800 : 720, height: 660), folder, "表单-\(name)" + (dark ? "-深色" : ""), dark: dark)
             }
         }
-        try await ShelfTests().capture(InvestmentInfoForm(store: f.store, entry: nil) { _ in }.environment(prefs), CGSize(width: 520, height: 660), folder, "表单-新建项目")
+        try await ShelfTests().capture(InvestmentInfoForm(store: f.store, entry: nil) { _ in }.environment(prefs), CGSize(width: 600, height: 660), folder, "表单-新建项目")
         try await ShelfTests().capture(InvestmentProfile(workspace: f.workspace).padding(30).environment(prefs), CGSize(width: 740, height: 500), folder, "我的-研究项目")
         let capture = InvestmentCapture(articles: [article], part: 0, quote: "上年同期为 41%")
         try await ShelfTests().capture(InvestmentCaptureSheet(workspace: f.workspace, capture: capture).environment(prefs), CGSize(width: 600, height: 660), folder, "加入研究项目")

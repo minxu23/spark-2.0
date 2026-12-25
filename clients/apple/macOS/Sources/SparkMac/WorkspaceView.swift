@@ -418,8 +418,7 @@ struct WorkspaceView: View {
         if hasPageSearch { searchField.frame(width: min(280, width * 0.34)) }
         Menu {
             if workspace.isLocal {
-                Button("链接或随手记…") { workspace.tools("收录") }
-                Button("添加订阅…") { workspace.tools("订阅") }
+                ForEach(LibraryTools.panes, id: \.self) { pane in Button(pane + "…") { workspace.tools(pane) } }
             } else { Button("链接…") { showCapture = true } }
         } label: { ToolbarIcon(symbol: "plus").frame(width: 36, height: 36).contentShape(Rectangle()) }
         .menuStyle(.button).menuIndicator(.hidden).fixedSize().accessibilityLabel("收录").help("收录")

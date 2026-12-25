@@ -466,6 +466,7 @@ struct InvestmentInfoForm: View {
     @State private var secrets = ""
     /// Template questions to add to a new project.
     @State private var asked = Set<String>()
+    @State private var more = false
     @State private var base = 0
     @State private var error = ""
     @State private var saving = false
@@ -480,33 +481,7 @@ struct InvestmentInfoForm: View {
     }
 
     var body: some View {
-        InvestmentFrame(entry == nil ? "新建研究项目" : "项目信息", error: error) {
-            InvestmentLabelled("研究类型") {
-                Picker("研究类型", selection: topic) {
-                    Text("不设定").tag("")
-                    ForEach(InvestmentLabel.topics, id: \.self) { Text($0).tag($0) }
-                    Text("其他…").tag(Self.other)
-                }.secondaryPicker().labelsHidden().fixedSize()
-                if ownTopic {
-                    TextField("研究类型的名称", text: text("topic"), prompt: Text("例如：政策研究")).textFieldStyle(.roundedBorder).labelsHidden()
-                }
-            }
-            if entry == nil {
-                InvestmentLabelled("用途") {
-                    Picker("用途", selection: $kind) {
-                        ForEach(kinds, id: \.self) { Text(InvestmentLabel.value("kind", $0)).tag($0) }
-                    }.secondaryPicker().pickerStyle(.segmented).labelsHidden()
-                }
-                let places = store.places
-                if places.count > 1 {
-                    InvestmentLabelled("保存在") {
-                        Picker("保存在", selection: $place) { ForEach(places) { Text($0.name).tag($0.id) } }.secondaryPicker().labelsHidden().fixedSize()
-                    }
-                } else if let only = places.first, !only.id.isEmpty { Text("保存在 " + only.name).foregroundStyle(Theme.muted) }
-                Text(["enterprise": "比较几个方案，最后录入决议。", "competition": "日记写结论、依据和下一步。"][kind] ?? "只供自己研究，写研究日记。").font(.caption).foregroundStyle(Theme.muted)
-                Text(note(places.first { $0.id == place })).font(.caption).foregroundStyle(Theme.muted)
-                if kind == "enterprise" { Text("会自动加入一条「维持现状或暂缓」的方案，用来和其他方案对照。").font(.caption).foregroundStyle(Theme.muted) }
-            }
+        InvestmentFrame(entry == nil ? "新建研究项目" : "项目信息", width: entry == nil ? 600 : 520, error: error) {
             line("名称", text("name"))
             VStack(alignment: .leading, spacing: 5) {
                 Text("要回答的问题").font(.system(size: 12, weight: .medium))
@@ -514,35 +489,39 @@ struct InvestmentInfoForm: View {
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.field)).accessibilityLabel("要回答的问题")
                 if let template { Text("例如：" + template.aim).font(.caption).foregroundStyle(Theme.muted) }
             }
-            if entry == nil, let template {
-                InvestmentLabelled("先查清哪些问题") { InvestmentQuestionList(topic: template, existing: [], chosen: $asked) }
-            }
-            line(kind == "enterprise" ? "评估对象" : "研究对象", detail("name"))
-            if listed {
-                HStack { line("市场", detail("market")); line("代码", detail("code")); line("币种", detail("currency")) }
-            }
-            if subject["id"] != nil {
-                Text("改名后，属于这个对象的指标和设想跟着新名称。要换成另一家公司，请在「指标」页的「管理对象」里新增。").font(.caption).foregroundStyle(Theme.muted)
-            }
-            InvestmentLabelled("复核周期") {
-                Picker("复核周期", selection: Binding(get: { data.text("cycle") }, set: { data = data.setting("cycle", .text($0)) })) {
-                    Text("不设定").tag("")
-                    ForEach(["weekly", "monthly", "quarterly", "semiannual", "yearly"], id: \.self) { Text(InvestmentLabel.value("cycle", $0)).tag($0) }
-                }.secondaryPicker().labelsHidden().fixedSize()
-            }
-            line("时区", text("timezone"))
-            Text("到期日按这个时区计算，例如 Asia/Shanghai。").font(.caption).foregroundStyle(Theme.muted)
-            if entry?.analysis == true {
-                Theme.rule.frame(height: 1)
-                Toggle("允许调查查询外部公开数据", isOn: Binding(get: { data["external"]?.flag == true }, set: { data = data.setting("external", $0 ? true : nil) }))
-                Text("目前只有 SEC。查询只含公司编号和科目名称，每次都会在计划里列出，由你批准。").font(.caption).foregroundStyle(Theme.muted)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("保密词").font(.system(size: 12, weight: .medium)).accessibilityHidden(true)
-                    TextEditor(text: $secrets).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 44, maxHeight: 90).padding(4)
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.field)).accessibilityLabel("保密词")
-                    Text("每行一个，例如项目代号、未公开的交易对方。外部查询里出现这些词就不会发出。").font(.caption).foregroundStyle(Theme.muted)
+            HStack(alignment: .top, spacing: 14) {
+                InvestmentLabelled("研究类型") {
+                    Picker("研究类型", selection: topic) {
+                        Text("不设定").tag("")
+                        ForEach(InvestmentLabel.topics, id: \.self) { Text($0).tag($0) }
+                        Text("其他…").tag(Self.other)
+                    }.secondaryPicker().labelsHidden().fixedSize()
+                    if ownTopic {
+                        TextField("研究类型的名称", text: text("topic"), prompt: Text("例如：政策研究")).textFieldStyle(.roundedBorder).labelsHidden()
+                    }
+                }
+                if entry == nil {
+                    InvestmentLabelled("用途") {
+                        Picker("用途", selection: $kind) {
+                            ForEach(kinds, id: \.self) { Text(InvestmentLabel.value("kind", $0)).tag($0) }
+                        }.secondaryPicker().labelsHidden().fixedSize()
+                    }
                 }
             }
+            if entry == nil {
+                Text(["enterprise": "比较几个方案，最后录入决议。会自动加入一条「维持现状或暂缓」的方案，用来和其他方案对照。",
+                      "competition": "日记写结论、依据和下一步。"][kind] ?? "只供自己研究，写研究日记。")
+                    .font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                if let template {
+                    InvestmentLabelled("先查清的问题") { InvestmentQuestionList(topic: template, existing: [], chosen: $asked) }
+                }
+                DisclosureGroup("更多设置", isExpanded: $more) {
+                    VStack(alignment: .leading, spacing: 14) { details; location }.padding(.top, 10)
+                }
+                if !more, let chosen = store.places.first(where: { $0.id == place }), !chosen.id.isEmpty {
+                    Text("保存在 " + chosen.name).font(.caption).foregroundStyle(Theme.muted)
+                }
+            } else { details }
         } actions: {
             Button(entry == nil ? "建立" : "保存", action: save).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(prefs.control)
                 .disabled(saving || !SparkText.hasVisibleText(data.text("name")))
@@ -559,6 +538,46 @@ struct InvestmentInfoForm: View {
             subject = data["subjects"]?.array.first ?? .object([:])
             secrets = data.strings("secrets").joined(separator: "\n")
             ownTopic = data["topic"]?.string.map { !InvestmentLabel.topics.contains($0) } ?? false
+        }
+    }
+
+    /// Where a new project is kept. It can't move later.
+    @ViewBuilder private var location: some View {
+        let places = store.places
+        if places.count > 1 {
+            InvestmentLabelled("保存在") {
+                Picker("保存在", selection: $place) { ForEach(places) { Text($0.name).tag($0.id) } }.secondaryPicker().labelsHidden().fixedSize()
+            }
+        } else if let only = places.first, !only.id.isEmpty { Text("保存在 " + only.name).foregroundStyle(Theme.muted) }
+        Text(note(places.first { $0.id == place })).font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var details: some View {
+        line(kind == "enterprise" ? "评估对象" : "研究对象", detail("name"))
+        if listed {
+            HStack { line("市场", detail("market")); line("代码", detail("code")); line("币种", detail("currency")) }
+        }
+        if subject["id"] != nil {
+            Text("改名后，属于这个对象的指标和设想跟着新名称。要换成另一家公司，请在「指标」页的「管理对象」里新增。").font(.caption).foregroundStyle(Theme.muted)
+        }
+        InvestmentLabelled("复核周期") {
+            Picker("复核周期", selection: Binding(get: { data.text("cycle") }, set: { data = data.setting("cycle", .text($0)) })) {
+                Text("不设定").tag("")
+                ForEach(["weekly", "monthly", "quarterly", "semiannual", "yearly"], id: \.self) { Text(InvestmentLabel.value("cycle", $0)).tag($0) }
+            }.secondaryPicker().labelsHidden().fixedSize()
+        }
+        line("时区", text("timezone"))
+        Text("到期日按这个时区计算，例如 Asia/Shanghai。").font(.caption).foregroundStyle(Theme.muted)
+        if entry?.analysis == true {
+            Theme.rule.frame(height: 1)
+            Toggle("允许调查查询外部公开数据", isOn: Binding(get: { data["external"]?.flag == true }, set: { data = data.setting("external", $0 ? true : nil) }))
+            Text("目前只有 SEC。查询只含公司编号和科目名称，每次都会在计划里列出，由你批准。").font(.caption).foregroundStyle(Theme.muted)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("保密词").font(.system(size: 12, weight: .medium)).accessibilityHidden(true)
+                TextEditor(text: $secrets).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 44, maxHeight: 90).padding(4)
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.field)).accessibilityLabel("保密词")
+                Text("每行一个，例如项目代号、未公开的交易对方。外部查询里出现这些词就不会发出。").font(.caption).foregroundStyle(Theme.muted)
+            }
         }
     }
 
