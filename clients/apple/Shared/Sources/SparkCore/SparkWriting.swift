@@ -4,7 +4,7 @@ import Foundation
 /// Reading state follows what the person did, while syncing is on.
 public actor WritingClient {
     enum Operation: String {
-        case put, archive, restore, preview, submit, pause, resume, cancel, retry
+        case put, archive, restore, visit, preview, submit, pause, resume, cancel, retry
         case personal = "personal_patch"
         case reading = "reading_save"
         case handoff = "handoff_issue"
@@ -90,6 +90,13 @@ public actor WritingClient {
         let written: Written = try await call(.put, payload)
         guard written.id == id, written.rev > base else { throw ReadingProblem.unreadable }
         return written.rev
+    }
+
+    /// When this device was here before, and nil the first time. The service remembers that it is here now.
+    public func visit() async throws -> Int? {
+        struct Visit: Decodable { let since: Int? }
+        let visit: Visit = try await call(.visit, [:])
+        return visit.since
     }
 
     /// Moves the person's own article into the trash or back. Either one ends the sharing.

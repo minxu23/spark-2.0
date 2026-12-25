@@ -86,6 +86,10 @@ import SparkCore
     public private(set) var problem: String?
     private(set) var meld = Meld()
     /// Everything the person may read there, by its name in the lists of this phone.
+    /// When this phone was here before. Nil the first time, and where the service does not say it.
+    public private(set) var since: Int?
+    /// How many of the person's own articles the service has, and how many of them came or changed since then.
+    public private(set) var tally: (all: Int, new: Int) = (0, 0)
     @ObservationIgnored private var rows = [ShelfItem.Key: ShelfItem]() { didSet { generation += 1 } }
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var reading: Task<Void, Never>?
@@ -117,7 +121,7 @@ import SparkCore
     func stop() {
         isGone = true
         reading?.cancel()
-        (rows, meld, loading) = ([:], Meld(), false)
+        (rows, meld, loading, since, tally) = ([:], Meld(), false, nil, (0, 0))
     }
 
     /// Reads the whole list again, unless that was done a moment ago. With `anew` one that is on its way is not enough.
@@ -147,6 +151,7 @@ import SparkCore
             for item in page.items.compactMap(shown) where withdrawn[item.key, default: 0] <= earlier { found[item.key] = item }
             return page.next
         }
+        if service.info.library?.visits == true, service.canWrite, let known = try? await service.writer.visit(), !isGone { since = known }
         do {
             for page in 1...Self.pages {
                 let next = try await read()
@@ -198,7 +203,11 @@ import SparkCore
     func join() async {
         let now = generation
         guard let new = try? await library.meld(Array(rows.values), service.session?.librarySync?.links() ?? [:], member: service.info.member) else { return }
-        if !isGone, now == generation { meld = new }
+        guard !isGone, now == generation else { return }
+        meld = new
+        let since = since
+        guard let count = try? await library.cloudTally(new, since: since), !isGone, meld.id == new.id else { return }
+        tally = count
     }
 
     func row(_ key: ShelfItem.Key) -> ShelfItem? { rows[key] }
@@ -449,6 +458,8 @@ extension LocalLibrary {
         var places = [String: [String]](), trash = [String: [String]]()
         for entry in entries.values {
             guard let address = address(entry.link, entry.category, entry.title) else { continue }
+            // An episode that was downloaded and thrown away here is still there.
+            if entry.archived, entry.origin == LibrarySync.episodes { continue }
             if entry.archived { trash[address, default: []].append(entry.id) } else { places[address, default: []].append(entry.id) }
         }
         let known = Dictionary(links.map { ($0.value.remote, $0.key) }) { first, _ in first }
@@ -465,6 +476,9 @@ extension LocalLibrary {
             if row.kind == .doc {
                 // Another account of this person may have brought it there.
                 id = isMine(row) ? known[row.id] ?? (entries[row.id] == nil ? nil : row.id) : entries[row.id]?.archived == false ? row.id : nil
+            } else if case let entry? = entries[LibrarySync.name(ofEpisode: row.id)], entry.origin == LibrarySync.episodes, !entry.archived {
+                // This phone took it from there. Not every episode has an address that would tell.
+                id = LibrarySync.name(ofEpisode: row.id)
             }
             if let id {
                 if let entry = entries[id], !entry.archived { twins[id, default: []].append(row) }

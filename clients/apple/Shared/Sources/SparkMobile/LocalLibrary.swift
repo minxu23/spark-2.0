@@ -1080,7 +1080,7 @@ public actor LocalLibrary {
         let choices: [String: Any] = ["read": state.read, "starred": state.starred, "later": state.later, "notes": state.notes]
         if let there {
             let facts: [String: Any?] = ["owner": there.owner, "shared": there.shared, "category": there.category, "source": there.source, "summary": there.summary,
-                                         "author": there.author, "published": there.published, "link": there.link, "away": there.away?.rawValue]
+                                         "author": there.author, "published": there.published, "link": there.link, "away": there.away?.rawValue, "size": there.size]
             return ["kind": there.kind.rawValue, "id": there.id, "title": there.title, "rev": there.rev, "updated": there.updated]
                 .merging(facts.compactMapValues { $0 }) { $1 }.merging(choices) { $1 }
         }
@@ -1157,6 +1157,7 @@ public actor LocalLibrary {
             case "unread": !state.read
             case "notes": state.notes > 0
             case "shared": lists.shared.contains(entry.id)
+            case "cloud": lists.own(entry.id) != nil
             default: true
             }
         }

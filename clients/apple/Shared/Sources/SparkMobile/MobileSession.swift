@@ -382,7 +382,7 @@ import SparkCore
         case .starred: record.starred?.value == false
         case .later: record.later?.value == false
         case .unread: record.read?.value == true
-        case .all, .notes, .recent, .shared: false
+        case .all, .notes, .recent, .shared, .cloud: false
         }
     }
 
@@ -394,7 +394,7 @@ import SparkCore
             case .starred: $0.value.starred?.value == true
             case .later: $0.value.later?.value == true
             case .notes: hasLists && sync.isOn ? $0.value.hasOwnNotes : $0.value.hasNotes
-            case .all, .unread, .recent, .shared: false
+            case .all, .unread, .recent, .shared, .cloud: false
             }
         }.keys.sorted { $0.name < $1.name }
     }
@@ -408,7 +408,7 @@ import SparkCore
             case .starred: known[key]?.starred
             case .later: known[key]?.later
             case .notes: known[key]?.notes.map { $0 > 0 }
-            case .all, .unread, .recent, .shared: nil
+            case .all, .unread, .recent, .shared, .cloud: nil
             }
         }
         // What the service took over before it counted is in its number.
@@ -1001,6 +1001,7 @@ public extension ShelfItem {
         connection?.ended = true
         // At once, and not after the next reading.
         local?.dismiss()
+        if !expired { librarySync?.cancelDownload() }
         librarySync?.stop()
         librarySync = nil
         connection?.clear(keepsQuotes: expired)
