@@ -104,6 +104,26 @@ import Testing
         #expect(Set(page.marked.map(\.ids)) == Set([ids, [old]] + others.map { [$0] }))
     }
 
+    @Test func theNotesOfAnArticleAreReadWithoutIt() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "第一段文字\n\n第二段文字") }
+        let connection = try await connection(service)
+        let page = connection.page(.sample("a"))
+        await page.open()
+        let blocks = page.current
+        let second = try #require(page.highlight(0..<3, at: [blocks[1].id])), first = try #require(page.highlight(0..<2, at: [blocks[0].id]))
+        page.setNote(first, "想法")
+        page.setReflection("> 引文\n批注 **原样**")
+        let notes = connection.notes(.sample("a"))
+        #expect(notes.reflection == "> 引文\n批注 **原样**")
+        #expect(notes.quotes.map(\.mark) == [first, second] && notes.quotes[0].note == "想法")
+        #expect(notes.remarks == 1 && notes.latest != nil)
+        // Only a highlight with a note can stand at the top, also when it was the one shown last.
+        #expect([notes].saying()?.mark == first && [notes].saying(after: first)?.mark == first)
+        page.setNote(second, "又一个想法")
+        #expect([connection.notes(.sample("a"))].saying(after: first)?.mark == second)
+    }
+
     /// The sheet of a new one opens before its note is written.
     @Test func aNewOneDoesNotTakeInWhatWasMarkedBehindIt() async throws {
         let service = FakeService()
