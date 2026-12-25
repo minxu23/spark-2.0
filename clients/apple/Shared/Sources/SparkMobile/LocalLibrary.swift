@@ -226,6 +226,25 @@ public actor LocalLibrary {
         changed?()
     }
 
+    /// Articles that came from the Mac before `excerpt` knew the facts of Spark 1.0 show these in the lists. Everything else of them stays.
+    func mendSummaries() async throws {
+        try load()
+        let ids = entries.values.filter { $0.origin == PhoneCopy.origin && $0.summary.starts(with: /时长：约|视频链接：/) }.map(\.id)
+        for start in stride(from: 0, to: ids.count, by: 50) {
+            var mended = [String: Entry]()
+            for id in ids[start..<min(start + 50, ids.count)] {
+                guard var entry = entries[id], let words = (try? text(entry)).map(Self.excerpt), !words.isEmpty, words != entry.summary else { continue }
+                entry.summary = words
+                do { try JSONEncoder().encode(entry).write(to: folder(id).appending(path: "entry.json"), options: Self.options) } catch { throw Problem.disk }
+                mended[id] = entry
+            }
+            if !mended.isEmpty { entries.merge(mended) { $1 } }
+            // A page or a list may be asked for meanwhile.
+            await Task.yield()
+        }
+        if !ids.isEmpty { changed?() }
+    }
+
     func create(_ entry: Entry, body: String, files: [Data]) throws {
         guard !FileManager.default.fileExists(atPath: folder(entry.id).path) else { throw Problem.disk }
         let making = documents.appending(path: ".new-" + UUID().uuidString)
@@ -264,6 +283,12 @@ public actor LocalLibrary {
     static func excerpt(_ body: String) -> String {
         var lines = body.split(whereSeparator: \.isNewline).prefix(200)
         if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") { lines = lines[(end + 1)...] }
+        // Talks and episodes of Spark 1.0 begin with a list of facts. Behind it stands one line that says it all, or the talk itself.
+        if lines.contains(where: { $0.hasPrefix("- 时长：约") }), let start = lines.firstIndex(where: { $0.hasPrefix("## ") }) {
+            let isGist = lines[start] == "## 议题小结"
+            lines = lines[(start + 1)...]
+            if isGist, let line = lines.first, line.hasPrefix("**") { lines = lines.prefix(1) }
+        }
         var words = ""
         for line in lines where words.count < 160 {
             guard !line.hasPrefix("#"), !line.hasPrefix("!["), !ArticleFacts.isFact(String(line)), !line.hasPrefix("```"), line != placeholder, line != unread else { continue }

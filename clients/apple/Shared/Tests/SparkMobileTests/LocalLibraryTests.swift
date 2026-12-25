@@ -51,6 +51,26 @@ import Testing
         #expect(session.connection == nil)
     }
 
+    @Test func talksOfSparkOneShowWhatTheySayInTheLists() async throws {
+        let facts = "发表于：2026-01-02\n\n原网页：https://example.com/v\n\n- 时长：约 0:00\n- 播出时间：2026-01-02\n- 说明：本文由 AI 整理\n\n"
+        #expect(LocalLibrary.excerpt(facts + "## 议题小结\n\n**一句话。**\n\n- 背景：别的\n\n## 整理稿\n\n正文") == "一句话。")
+        #expect(LocalLibrary.excerpt(facts + "## 议题小结\n\n## 整理稿\n\n正文") == "正文")
+        #expect(LocalLibrary.excerpt(facts + "## 整理稿\n\n**某人**：开场。") == "某人：开场。")
+        #expect(LocalLibrary.excerpt("- 说明：自己写的\n\n## 一\n\n二") == "说明：自己写的 二")
+
+        let session = session(), inbox = inbox
+        _ = try await opened(session)
+        let store = try #require(session.library), id = try #require(inbox.store(title: "演讲", text: facts + "## 议题小结\n\n**一句话。**"))
+        #expect(await session.collect(id, from: inbox))
+        let name = id.uuidString.lowercased()
+        var entry = try #require(try await store.entry(name))
+        (entry.origin, entry.summary) = (PhoneCopy.origin, "时长：约 0:00 播出时间：2026-01-02")
+        try await store.save(entry)
+        try await store.mendSummaries()
+        let mended = try await store.entry(name)
+        #expect(mended?.summary == "一句话。" && mended?.rev == entry.rev && mended?.updated == entry.updated)
+    }
+
     /// Larger than what an answer of a service may hold.
     @Test func aLargePaperOpensFromTheLibrary() async throws {
         let session = session(), inbox = inbox, library = try await opened(session), store = try #require(session.library)
