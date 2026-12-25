@@ -60,6 +60,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Connection
+import dev.sparkcloud.spark2.core.Discussion
 import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.NoteDraft
 import dev.sparkcloud.spark2.core.ReaderPage
@@ -107,8 +108,8 @@ class Place {
     var open: ShelfItem.Key?
         get() = when (tab) { Tab.TODAY -> today; Tab.SHELF -> shelf; Tab.REVIEW -> review; Tab.MINE -> null }
         set(new) = when (tab) { Tab.TODAY -> today = new; Tab.SHELF -> shelf = new; Tab.REVIEW -> review = new; Tab.MINE -> Unit }
-    /** An article that was opened from a report, and that report. */
-    private var followed: Pair<ShelfItem.Key, ShelfItem.Key>? = null
+    /** On each tab an article that was opened from a report, and that report. */
+    private val followed = mutableMapOf<Tab, Pair<ShelfItem.Key, ShelfItem.Key>>()
     /** The part of the shelf that is open. Null shows the overview. */
     var part by mutableStateOf<ShelfFilter?>(null)
     var search by mutableStateOf("")
@@ -122,6 +123,7 @@ class Place {
     val wish = PlanWish()
     val todayRows = LazyListState()
     private val rows = mutableMapOf<ShelfFilter, LazyListState>()
+    private val talkRows = mutableMapOf<Discussion, TalkRows>()
 
     /** Files that the person chose, until the page for adding takes them. */
     var picked by mutableStateOf<List<Uri>?>(null)
@@ -135,6 +137,7 @@ class Place {
         put("shelf", shelf)
         put("review", review)
         box.putBoolean("talks", talks)
+        for ((tab, way) in followed) box.putStringArray("followed ${tab.name}", way.toList().flatMap { listOf(it.kind.name, it.id) }.toTypedArray())
         part?.let { box.putStringArray("part", arrayOf(it.category, it.source, it.list.name)) }
         box.putString("search", search)
         when (val now = over) {
@@ -157,6 +160,7 @@ class Place {
         shelf = key("shelf")
         review = key("review")
         talks = box.getBoolean("talks")
+        for (tab in Tab.entries) box.getStringArray("followed ${tab.name}")?.let { (kind, id, from, report) -> followed[tab] = ShelfItem.Key(ResourceKind.valueOf(kind), id) to ShelfItem.Key(ResourceKind.valueOf(from), report) }
         part = box.getStringArray("part")?.let { (category, source, list) -> ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)) }
         search = box.getString("search").orEmpty()
         over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "style" -> Over.Style; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); "ask" -> box.getString("id")?.let(Over::Ask); else -> null }
@@ -167,6 +171,16 @@ class Place {
 
     /** Days that the person closed, by list. */
     val closed = mutableStateMapOf<ShelfList, Set<String>>()
+
+    /** Where the person was in a conversation, also after a look at an article that it names. */
+    class TalkRows(val list: LazyListState = LazyListState()) {
+        /** The answers that the person was brought to. Negative before the first time. */
+        var seen = -1
+        /** What stood below the answers then: whether a question was open, what went wrong, and whether something was reported. */
+        var told: Triple<Boolean, String?, Boolean>? = null
+    }
+
+    fun rows(discussion: Discussion) = talkRows.getOrPut(discussion) { TalkRows() }
 
     fun rows(part: ShelfFilter) = rows.getOrPut(part) { LazyListState() }
 
@@ -179,13 +193,12 @@ class Place {
 
     /** Opens an article that a report was made of. [leave] comes back to the report. */
     fun follow(key: ShelfItem.Key) {
-        followed = open?.let { key to it }
+        open?.let { followed[tab] = key to it }
         open = key
     }
 
     fun leave() {
-        open = followed?.takeIf { it.first == open }?.second
-        followed = null
+        open = followed.remove(tab)?.takeIf { it.first == open }?.second
     }
 
     fun open(filter: ShelfFilter?, search: Boolean = false) {

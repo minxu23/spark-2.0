@@ -747,8 +747,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     /** All that the article says, every sentence once. For a report also the articles that it was made of. Null when it is gone. */
     internal suspend fun readable(id: String): Readable? {
         val (entry, originals) = work { entries[id]?.takeIf { !it.archived }?.let { entry -> entry to entry.sources.orEmpty().mapNotNull { entries[it]?.takeIf { source -> !source.archived } } } } ?: return null
-        val accounts = accounts(listOf(id) + entry.sources.orEmpty(), emptyMap())
-        return withContext(context) {
+        val ids = listOf(id) + entry.sources.orEmpty()
+        val before = accounts(ids, emptyMap())
+        val (text, isShortened) = withContext(context) {
             val own = LibraryText(entry, folder(id)).whole(Int.MAX_VALUE)?.let(ArticleTranslation::original).orEmpty().trim()
             val each = ReviewPrompt.share(entry.sources.orEmpty().size)
             var isShortened = false
@@ -757,8 +758,10 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                 if (all.codePointCount(0, all.length) > each) isShortened = true
                 "《${source.title}》\n" + DiscussPrompt.cut(all, each)
             }
-            Readable(entry.title, own + if (parts.isEmpty()) "" else "\n\n===== 原文 =====\n" + parts.joinToString("\n\n"), entry.category == "论文", isShortened, accounts)
+            own + (if (parts.isEmpty()) "" else "\n\n===== 原文 =====\n" + parts.joinToString("\n\n")) to isShortened
         }
+        // A sync may have replaced a text while it was read.
+        return Readable(entry.title, text, entry.category == "论文", isShortened, before + accounts(ids, emptyMap()))
     }
 
     // Answering like a service

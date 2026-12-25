@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -38,7 +37,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -54,6 +52,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -82,16 +81,25 @@ fun DiscussionScreen(discussion: Discussion, episodes: Episodes, place: Place, c
     // The field belongs to this page, and the words to the conversation. They are taken back only when they were answered.
     var text by remember(discussion) { mutableStateOf(discussion.draft) }
     val focus = LocalFocusManager.current
-    val rows = rememberLazyListState()
+    val mine = remember(place, discussion) { place.rows(discussion) }
+    val rows = mine.list
     LaunchedEffect(discussion) { discussion.load() }
-    var seen by remember(discussion) { mutableIntStateOf(-1) }
+    // What a screen reader says when an answer or a problem has come.
+    var heard by remember(discussion) { mutableStateOf("") }
     LaunchedEffect(state.turns.size, state.asking, state.problem, state.kept) {
         text = discussion.draft
         val count = state.turns.size
-        // A new answer is read from its beginning. Everything else is told below the last one.
-        if (count > 0 && (seen < 0 && !state.isBusy || seen in 0 until count)) rows.scrollToItem(count - 1)
-        else if (seen >= 0 && (state.isBusy || state.problem != null || state.status.isNotEmpty())) rows.animateScrollToItem(count)
-        seen = count
+        val seen = mine.seen
+        val tells = state.isBusy || state.problem != null || state.status.isNotEmpty()
+        val told = Triple(state.isBusy, state.problem, state.status.isNotEmpty())
+        // A new answer is read from its beginning. Everything else is told below the last one. Whoever comes back finds the same place.
+        if (count > 0 && (seen < 0 && !tells || seen in 0 until count)) rows.scrollToItem(count - 1)
+        else if (tells && told != mine.told) rows.animateScrollToItem(count)
+        if (seen in 0 until count && mine.told?.first == true) heard = "回答写好了"
+        state.problem?.let { heard = it }
+        if (state.isBusy) heard = ""
+        mine.seen = count
+        mine.told = told
     }
     fun send() {
         focus.clearFocus()
@@ -101,7 +109,11 @@ fun DiscussionScreen(discussion: Discussion, episodes: Episodes, place: Place, c
     Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.paper).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 9.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
             BackButton(close)
-            Text(if (isLibrary) "讨论" else "追问", Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.SemiBold)
+            Text(if (isLibrary) "讨论" else "追问", Modifier.weight(1f).semantics {
+                heading()
+                liveRegion = LiveRegionMode.Polite
+                if (heard.isNotEmpty()) stateDescription = heard
+            }, fontWeight = FontWeight.SemiBold)
             if (state.turns.isNotEmpty()) {
                 PlainButton(if (isLibrary) "存成复盘" else "存进本文", if (state.canKeep) Spark.colors.accent else Spark.colors.muted) { if (state.canKeep) discussion.keep() }
                 IconButton({ clearing = true }, Modifier.size(48.dp), enabled = !state.isBusy) { Icon(painterResource(R.drawable.refresh), "重新开始", tint = if (state.isBusy) Spark.colors.muted else Spark.colors.accent) }

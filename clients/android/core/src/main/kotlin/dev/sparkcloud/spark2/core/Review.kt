@@ -1,7 +1,6 @@
 package dev.sparkcloud.spark2.core
 
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
@@ -65,7 +64,8 @@ data class Review(
         const val MOST_PICKED = ReviewPrompt.MOST_PICKED
 
         internal fun stamp(now: Long, model: String): String {
-            val time = LocalTime.ofInstant(Instant.ofEpochSecond(now), ZoneId.systemDefault())
+            // LocalTime.ofInstant is missing before Android 12.
+            val time = Instant.ofEpochSecond(now).atZone(ZoneId.systemDefault())
             return "${ReviewLead.date(day(now))} ${"%02d:%02d".format(java.util.Locale.ROOT, time.hour, time.minute)}（在手机上生成，$model）"
         }
     }

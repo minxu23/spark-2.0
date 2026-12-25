@@ -5,11 +5,13 @@ import java.io.IOException
 import java.nio.file.Files
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
@@ -199,8 +201,12 @@ class ReviewTest {
             }
             val session = session()
             if (round == 1) session.work.start(Review(Review.Kind.TOPIC, topic = "早晨")) else session.work.goOn()
-            runCurrent()
-            session.work.finished()
+            // The list of jobs comes from a real file, so the work may begin a moment later.
+            repeat(400) {
+                runCurrent()
+                session.work.finished()
+                if (count < 2 && session.work.jobs.singleOrNull()?.step != Episodes.Job.Step.DONE) withContext(Dispatchers.IO) { Thread.sleep(5) }
+            }
             val job = session.work.jobs.single()
             if (job.step == Episodes.Job.Step.DONE) break
             assertEquals(Episodes.Job.Step.WAITING, job.step)
