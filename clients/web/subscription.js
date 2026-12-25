@@ -37,7 +37,7 @@ let editor = null;
 let answers = null;
 let lookback = null;
 let comfort = null;
-const readingViews = new Set(["today", "shelf", "review", "brief", "lookback"]);
+const readingViews = new Set(["today", "shelf", "review", "brief", "browse", "lookback"]);
 const workbenchViews = new Map([["inbox", "待处理"], ["overview", "工作概览"], ["sources", "管理来源"],
   ["jobs", "任务中心"], ["results", "成果"], ["research", "研究项目"], ["members", "成员管理"]]);
 // A guest has no private space, only the articles that others shared with this account.
@@ -45,9 +45,9 @@ const isGuest = () => capabilities?.role === "guest";
 const guestViews = new Set(["shelf", "profile"]);
 const canOpenView = name => isGuest() && !guestViews.has(name) ? false :
   name === "sources" ? canManage : name === "research" ? Boolean(research?.available()) : name === "members" ? access.manages() : name === "trash" ? editor.available() :
-  name === "lookback" && !lookback.available() ? false :
+  name === "lookback" && !lookback.available() ? false : name === "browse" && !shelf.canBrowse() ? false :
   !readingViews.has(name) || capabilities?.reading === true;
-const mainView = name => name === "brief" ? "today" : name === "review" && lookback.available() ? "lookback" : publicViews.has(name) ? "shelf" : workbenchViews.has(name) ? "profile" : name;
+const mainView = name => name === "brief" ? "today" : name === "browse" ? "shelf" : name === "review" && lookback.available() ? "lookback" : publicViews.has(name) ? "shelf" : workbenchViews.has(name) ? "profile" : name;
 const currentTab = () => $("workbench-navigation").querySelector('[aria-current="page"]') ?? $("navigation").querySelector('[aria-current="page"]');
 // Either nothing costs anything, or a member asks the own model with the own key.
 const ownModel = terms => terms?.paidModel === true && terms.payer === "member" && typeof terms.model === "string" && terms.model !== "";
@@ -131,6 +131,9 @@ function renderDevicesSection() {
   </section>`;
 }
 
+let profileTab = "sync";
+const profileTabs = [["sync", "同步"], ["feeds", "订阅"], ["tasks", "任务"], ["prefs", "偏好"], ["account", "账号"]];
+
 function renderProfile(caps) {
   const role = new Map([
     ["owner", "所有者"],
@@ -156,6 +159,12 @@ function renderProfile(caps) {
   const workbenchLinks = [...workbenchViews].filter(([name]) => canOpenView(name))
     .map(([name, label]) => [name === "sources" ? `${label} · ${sourceCount} 个` : label, name]);
 
+  // A guest has no private space, so only what belongs to the account is left.
+  const sync = guest ? "" : (hasMainMemberIdentity(caps) ? renderDevicesSection() : "") + access.renderRelays() + (research?.renderOrphans() ?? "");
+  const tabs = guest ? profileTabs.filter(([key]) => ["prefs", "account"].includes(key)) : profileTabs.filter(([key]) => key !== "sync" || sync);
+  const tab = tabs.some(([key]) => key === profileTab) ? profileTab : guest ? "account" : tabs[0][0];
+  const panel = (key, html) => html ? `<div class="profile-panel" data-panel="${key}" ${tab === key ? "" : "hidden"}>${html}</div>` : "";
+
   return `<article class="profile-page" aria-label="我的">
     <header class="profile-header">
       <div>
@@ -166,9 +175,10 @@ function renderProfile(caps) {
       </div>
       <p class="profile-scope">${esc(serviceName(caps?.service))}。${guest ? "只能阅读单独共享给你的文章" : "私人订阅与任务仅自己可见"}</p>
     </header>
-    <div class="profile-columns">
-      ${guest ? "" : `<div class="profile-column">
-        <section class="profile-section" aria-labelledby="profile-workbench">
+    <div class="shelf-tabs" role="group" aria-label="我的">${tabs.map(([key, name]) =>
+      `<button type="button" data-action="profile-tab" data-value="${key}" aria-pressed="${tab === key}">${name}</button>`).join("")}</div>
+    <div class="profile-panels">
+      ${guest ? "" : `${panel("feeds", `<section class="profile-section" aria-labelledby="profile-workbench">
           <h3 id="profile-workbench">工作台</h3>
           <ul class="profile-links">
             ${workbenchLinks.map(([label, value]) => `<li>${button(label, "view", value)}</li>`).join("")}
@@ -178,11 +188,9 @@ function renderProfile(caps) {
           <h3 id="profile-public">公共内容</h3>
           <ul class="profile-links">${[...publicViews].map(([key, name]) => `<li>${button(name, "view", key)}</li>`).join("")}</ul>
         </section>` : ""}
-        ${hasMainMemberIdentity(caps) ? renderDevicesSection() : ""}
-        ${research?.renderOrphans() ?? ""}
-      </div>`}
-      <div class="profile-column">
-        ${guest ? "" : `<section class="profile-section" aria-labelledby="profile-permissions">
+`)}
+        ${panel("sync", sync)}
+        ${panel("tasks", `<section class="profile-section" aria-labelledby="profile-permissions">
           <h3 id="profile-permissions">节目额度与权限</h3>
           <p class="profile-balance">
             <strong>${hasRemaining ? `剩余 ${remaining} 次` : "剩余额度待确认"}</strong>
@@ -194,20 +202,16 @@ function renderProfile(caps) {
               return `<div><dt>${label}</dt><dd>${status}</dd></div>`;
             }).join("")}
           </dl>
-        </section>`}
-        ${access.renderModel()}
-        ${access.renderRelays()}
-        ${access.renderAccount()}
-        ${comfort.section()}
-        <section class="profile-section" aria-labelledby="profile-session">
+        </section>`)}`}
+      ${panel("prefs", access.renderModel() + comfort.section())}
+      ${panel("account", `${access.renderAccount()}<section class="profile-section" aria-labelledby="profile-session">
           <h3 id="profile-session">会话</h3>
           <p class="muted">${guest ? "断开后清空本页内容。" : "断开后清空本页选材和报告。"}</p>
           <div class="actions profile-session-actions">
             ${button("刷新状态", "profile-refresh")}
             ${button("断开会话", "profile-disconnect")}
           </div>
-        </section>
-      </div>
+        </section>`)}
     </div>
   </article>`;
 }
@@ -603,12 +607,14 @@ function fillColumn(html) {
   $("column-toggle").hidden = !html || !columnFits();
   $("column-toggle").setAttribute("aria-pressed", String(columns.side));
 }
+// The pages besides the lists that put something beside themselves.
+const hasSideColumn = () => ["lookback", "brief", "browse", "research"].includes(view) || asksHere();
 // Whether there was room for the column when the page was drawn last.
 let fitted = columnFits();
 window.addEventListener("resize", () => {
   if (fitted === columnFits()) return;
   if (isShelf() && inbox && shelfPage) renderShelf();
-  else if (inbox && (view === "lookback" || asksHere())) render();
+  else if (inbox && hasSideColumn()) render();
 });
 function render() {
   $("connection").hidden = Boolean(inbox);
@@ -635,11 +641,11 @@ function render() {
   if (view === "lookback" && ["notes", "reports"].includes(lookback.tab())) $("navigation").querySelector('[data-value="lookback"]').setAttribute("aria-current", "false");
   renderSide();
   document.body.classList.toggle("on-shelf", isShelf());
-  document.body.classList.toggle("on-page", isShelf() || ["brief", "lookback"].includes(view) || asksHere());
-  if (!isShelf() && view !== "lookback" && !asksHere()) fillColumn("");
+  document.body.classList.toggle("on-page", isShelf() || ["brief", "browse", "lookback"].includes(view) || asksHere());
+  if (!isShelf() && !["brief", "browse", "lookback"].includes(view) && !asksHere()) fillColumn("");
   const isInbox = view === "inbox";
   const isJobs = view === "jobs";
-  $("workspace-title").textContent = publicViews.get(view) ?? (view === "profile" ? "我的" : view === "review" ? asksHere() ? "提问" : "复盘" : view === "lookback" ? lookback.title() : view === "today" ? "今天" : view === "brief" ? "今日简报" : view === "shelf" ? shelf.title() : view === "research" ? "研究项目" : view === "members" ? "成员管理" : view === "trash" ? "废纸篓" : "订阅工作台");
+  $("workspace-title").textContent = publicViews.get(view) ?? (view === "profile" ? "我的" : view === "review" ? asksHere() ? "提问" : "复盘" : view === "lookback" ? lookback.title() : view === "today" ? "今天" : view === "brief" ? "今日简报" : view === "browse" ? "来源" : view === "shelf" ? shelf.title() : view === "research" ? "研究项目" : view === "members" ? "成员管理" : view === "trash" ? "废纸篓" : "订阅工作台");
   $("shelf-form").hidden = !canOpenView("shelf");
   $("import-panel").hidden = view !== "shelf" || !canImport(capabilities);
   if ($("import-panel").hidden) clearImport();
@@ -650,7 +656,7 @@ function render() {
   const groups = new Map(inbox.sources.map(source => [groupKey(source), source.group || "未分组"]));
   fillSelect($("group"), option("", "全部分组") + [...groups].sort((a, b) => a[1].localeCompare(b[1], "zh-CN")).map(([key, name]) => option(key, name)).join(""));
   fillSelect($("source"), option("", "全部来源") + filteredSources().map(source => option(source.id, source.name)).join(""));
-  $("check-actions").innerHTML = isShelf() || publicViews.has(view) || ["brief", "profile", "review", "lookback", "research", "trash"].includes(view) ? "" : view === "members" ? button("刷新", "access-refresh") : isJobs ? button("刷新任务", "reload-jobs") : button(view === "overview" ? "刷新概览" : "刷新清单", "reload") +
+  $("check-actions").innerHTML = isShelf() || publicViews.has(view) || ["brief", "browse", "profile", "review", "lookback", "research", "trash"].includes(view) ? "" : view === "members" ? button("刷新", "access-refresh") : isJobs ? button("刷新任务", "reload-jobs") : button(view === "overview" ? "刷新概览" : "刷新清单", "reload") +
     button("单次收录", "clip") + (inbox.sources.length ? checkButton() : "");
   const failures = inbox.sources.filter(source => source.error);
   $("failures").innerHTML = (isInbox || view === "sources") && failures.length ? `<section class="warning" aria-label="检查未成功的来源">
@@ -664,6 +670,7 @@ function render() {
   const items = isInbox ? visibleItems() : [];
   if (isShelf()) renderShelf();
   else if (view === "brief") $("main-list").innerHTML = shelf.briefPage();
+  else if (view === "browse") $("main-list").innerHTML = shelf.sourcesPage();
   else if (view === "profile") $("main-list").innerHTML = renderProfile(capabilities);
   else if (view === "review") drawReview();
   else if (view === "lookback") lookback.draw();
@@ -1514,7 +1521,7 @@ function materials() {
 }
 
 // Begins with a question from another page. What the person chose by hand is used as it is.
-function askLibrary(question, scope, topic) {
+function askLibrary(question, scope, topic, sought) {
   if (!canOpenView("review") || answering()) return false;
   if (content.messages.length && question) {
     if (reviewDirty() && !window.confirm("这里还有没保存的问答或草稿。开始新的提问会清空它们，继续？")) return false;
@@ -1527,7 +1534,7 @@ function askLibrary(question, scope, topic) {
   }
   setView("review");
   remember();
-  answers.begin(question, scope, topic);
+  answers.begin(question, scope, topic, sought);
   listReviews();
   if (picks.length || !question) verifyReview();
   else answers.gather();
@@ -3943,6 +3950,7 @@ function enter(name) {
   else if (name === "members") access.enter();
   else if (name === "trash") editor.loadBin();
   else if (name === "brief") { render(); shelf.loadFacets(); shelf.loadBrief(); }
+  else if (name === "browse") { render(); shelf.loadFacets(); shelf.loadHome(); shelf.loadSources(); }
   else if (isShelf()) loadShelf();
   else if (["jobs", "overview", "results"].includes(name)) run(loadJobs);
   else return false;
@@ -4661,7 +4669,11 @@ exact = globalThis.createExactMarks({
 shelf = globalThis.createShelf({
   $, esc, button, option, post, notify, errorText,
   // A late reply must not redraw a page on which something is being typed.
-  rerender: () => { if (inbox) isShelf() || ["brief", "lookback"].includes(view) ? render() : renderSide(); },
+  rerender: () => { if (inbox) isShelf() || ["brief", "browse", "lookback"].includes(view) ? render() : renderSide(); },
+  fillColumn,
+  // Subscriptions that are not checked on a schedule, and the daily schedule that starts them again.
+  paused: () => canSchedule ? inbox.sources.filter(source => !source.id.startsWith("single-") && canAutomate(source) && !minutes(source)) : [],
+  resume: (id, back) => changeInterval(getSource(id), 1440, back),
   sharing, lookback: () => lookback.available(), page: () => view === "lookback" ? lookback.tab() : "",
   capabilities: () => capabilities, marks: canSyncPersonal,
   lost: () => disconnect("会话已失效，请重新连接。", true),
@@ -4675,6 +4687,7 @@ shelf = globalThis.createShelf({
   canCheck: () => canManage && inbox.sources.length > 0,
   canCollect: () => canManage, canNote: () => editor.available(), canOpen: name => canOpenView(name),
   desk: () => isGuest() ? [] : [
+    ["来源", canOpenView("browse") ? [{ name: "浏览来源", view: "browse", sign: "feed" }] : []],
     ["研究", research?.available() ? [{ name: "研究项目", view: "research", sign: "research" }] : []],
     ["工作台", [{ name: "订阅与待处理", view: "inbox", sign: "feed", count: inbox.items.filter(item => item.state === "new").length },
       { name: "任务中心", view: "jobs", sign: "tasks" },
@@ -4804,6 +4817,7 @@ editor = globalThis.createEditor({
     $("import-panel").open = true;
     $("import-file").focus();
   },
+  canSubscribe: () => canManage, subscribe: () => sourceForm(),
   preview: editorPreview,
   added: addedToShelf,
   removed: id => { discardUnavailableReading("doc", new Set([id])); addedToShelf(id); },
@@ -4816,7 +4830,7 @@ research = globalThis.createInvestment?.({
   $, esc, button, option, modal, notify, post, errorText, disconnect, paragraphs, download,
   offline: connectionFailure, link: (url, label) => externalLink(url, label) || esc(label),
   capabilities: () => capabilities, sources: () => inbox?.sources.filter(source => !source.id.startsWith("single-")) ?? [],
-  rerender: render, showing: () => view === "research",
+  fillColumn, rerender: render, showing: () => view === "research",
   show: () => {
     if ($("dialog").open) $("dialog").close();
     stopReading();
@@ -4869,7 +4883,7 @@ function connect(last = null) {
     const home = isGuest() ? "shelf" : "today";
     const { view: wanted } = last ?? {};
     choices = Array.isArray(last?.choices) ? last.choices : [];
-    const start = (["shelf", "profile", "trash", "lookback"].includes(wanted) || workbenchViews.has(wanted)) && canOpenView(wanted) ? wanted : home;
+    const start = (["shelf", "profile", "trash", "lookback", "browse"].includes(wanted) || workbenchViews.has(wanted)) && canOpenView(wanted) ? wanted : home;
     stepping = true;
     if (canOpenView(start)) setView(start);
     if (start === "shelf" && wanted === "shelf") shelf.choose(choiceOf(last));
@@ -5532,6 +5546,10 @@ document.addEventListener("click", event => {
   if (publicAction(action, value) || access.act(action, value) || exact.act(action, value) || research?.act(action, value) || shelf.act(action, value) || lookback.act(action, value, control) || answers.act(action, value) || comfort.act(action) || editor.act(action, value)) return;
   switch (action) {
     case "profile-disconnect": leaveSession(); return;
+    case "profile-tab":
+      profileTab = value; render();
+      $("main-list").querySelector(`[data-action="profile-tab"][data-value="${value}"]`)?.focus();
+      return;
     case "profile-refresh":
       refreshProfile(true); return;
     case "device-pair":
@@ -5595,6 +5613,7 @@ document.addEventListener("click", event => {
     case "nav": case "column": {
       toggleColumn(action === "nav" ? "nav" : "side");
       if (isShelf()) renderShelf();
+      else if (inbox && hasSideColumn()) render();
       return;
     }
     case "reader-edit":

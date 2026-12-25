@@ -160,7 +160,23 @@ globalThis.createLookBack = host => {
       ${button("按文章列表", "shelf-list", "notes", "link")}</div></div>${listed(noted, remarked ? "暂无批注。" : "暂无笔记。阅读时选中文字，可以划线和写批注。")}`;
   }
 
-  const reportsPage = () => host.week() + block("历史报告", listed(host.row, "写好的报告会列在这里。"),
+  // Each kind is a question to the member's own model. The page that asks lists the materials first, so they can be left out.
+  const reportKinds = [["阅读复盘", "一段时间的阅读与收获", "recent"], ["剪藏复盘", "剪藏文章的内容归纳", "recent"],
+    ["来龙去脉", "主题的演变过程", ""], ["观点检验", "对过往判断的检验", ""]];
+  let subject = "";
+  document.addEventListener("input", ({ target }) => { if (target.id === "report-topic") subject = target.value; });
+  const maker = () => host.canAsk() ? block("生成报告", `<label>主题或判断<input id="report-topic" value="${esc(subject)}" maxlength="200" placeholder="例如：电网接入" autocomplete="off"></label>
+    ${grid(reportKinds.map(([name, detail]) => line(name, detail, "lookback-report")))}
+    <p class="muted">下一步列出将使用的资料，可以逐篇去掉，确认后才发给模型。写好的回答可以存为报告。</p>`) : "";
+  function generate(key) {
+    const [name, detail, scope] = reportKinds.find(entry => entry[0] === key) ?? [];
+    const topic = $("report-topic")?.value.trim();
+    if (!name) return;
+    if (!topic) { notify("请先写一个主题或判断。", true); return $("report-topic")?.focus(); }
+    host.ask(`${topic}。请按「${name}」写一份报告：${detail}，只根据所给资料，写明出处。`, scope, "", topic);
+  }
+
+  const reportsPage = () => host.week() + maker() + block("历史报告", listed(host.row, "写好的报告会列在这里。"),
     Number.isInteger(host.reports()) ? `<small class="muted">${host.reports()} 篇</small>` : "");
 
   const topicLine = (topic, detail = `${topic.count} 篇`) => line(topic.name, detail, "lookback-topic");
@@ -213,7 +229,7 @@ globalThis.createLookBack = host => {
   }
 
   // Draws the page without interrupting what is being typed or taking the focus away.
-  const fields = ["lookback-question", "lookback-words"];
+  const fields = ["lookback-question", "lookback-words", "report-topic"];
   function draw() {
     if (composing) { waiting = true; return; }
     const held = document.activeElement, field = fields.includes(held?.id) ? held : null;
@@ -292,6 +308,7 @@ globalThis.createLookBack = host => {
     switch (action) {
       case "lookback-tab": if (Object.hasOwn(tabs, value ?? "")) open({ tab: value ?? "" }); break;
       case "lookback-topic": open({ topic: value }); break;
+      case "lookback-report": generate(value); break;
       case "lookback-marks": open({ marks: value }); break;
       case "lookback-reload": load(); redraw(); break;
       case "lookback-more": loadList(true); break;
@@ -386,6 +403,6 @@ globalThis.createLookBack = host => {
     // Everything whose words stand here, so that a withdrawn text disappears.
     documents: () => [...(list?.items ?? []), ...(reports ?? []), ...(overview?.quotes ?? [])].filter(item => item.kind === "doc" && host.readable(item)).map(item => item.id),
     clear: () => { chosen = blank(); list = null; words = ""; remarked = false; shown = step; merged = null; },
-    reset: () => { ticket++; chosen = blank(); overview = topics = beside = list = reports = merged = null; trouble = {}; question = scope = words = ""; remarked = merging = composing = waiting = false; kind = kinds[0]; quote = 0; shown = step; }
+    reset: () => { ticket++; chosen = blank(); overview = topics = beside = list = reports = merged = null; trouble = {}; subject = question = scope = words = ""; remarked = merging = composing = waiting = false; kind = kinds[0]; quote = 0; shown = step; }
   };
 };

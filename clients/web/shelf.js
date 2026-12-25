@@ -23,6 +23,9 @@ globalThis.createShelf = host => {
   // The sources that this member keeps in the side bar, on every device. `marking` is the day being marked as read.
   let pins = [], pinning = false, marking = null, writing = false;
   const saving = new Set();
+  // The sources that the member's materials came from, for the page that browses them.
+  let origins = null, originsError = "", askedOrigins = 0, originCategory = "";
+  const shownPaused = 5;
 
   const can = feature => {
     const library = host.capabilities()?.library;
@@ -181,6 +184,47 @@ globalThis.createShelf = host => {
     redraw();
   }
 
+  async function loadSources() {
+    if (!can("sources")) return;
+    const active = ticket, turn = ++askedOrigins;
+    try {
+      const reply = await post("sources", {});
+      if (active !== ticket || turn !== askedOrigins || !Array.isArray(reply?.items)) return;
+      origins = reply.items;
+      originsError = "";
+    } catch (error) {
+      if (active !== ticket || turn !== askedOrigins) return;
+      if (error.status === 401) return host.lost();
+      originsError = host.errorText(error);
+    }
+    redraw();
+  }
+
+  // ---- 浏览来源
+
+  function sourcesPage() {
+    const add = host.canCollect() ? `<div class="actions">${button("添加订阅", "add")}</div>` : "";
+    const paused = host.paused();
+    const stopped = paused.length ? `<section><div class="side-head"><h2>未定期更新</h2></div>${paused.slice(0, shownPaused).map(source =>
+      `<div class="side-item"><span>${esc(source.name)}</span> <button type="button" class="link" data-action="shelf-resume" data-value="${esc(source.id)}" aria-label="每天更新 ${esc(source.name)}">每天更新</button></div>`).join("")}
+      ${paused.length > shownPaused ? `<p>${button(`全部 ${paused.length} 个`, "view", "sources", "link")}</p>` : ""}</section>` : "";
+    host.fillColumn(sideList("最近打开", (home?.recent ?? []).filter(host.readable)) + stopped);
+    if (!origins) return originsError ? `<div class="empty"><p role="status">${esc(originsError)}</p><div class="actions">${button("重试", "shelf-sources")}</div></div>` :
+      '<p class="empty muted" role="status">正在读取来源…</p>';
+    const kinds = categories.filter(name => origins.some(entry => entry.category === name));
+    if (!kinds.includes(originCategory)) originCategory = "";
+    const tab = name => `<button type="button" data-action="shelf-origin" data-value="${esc(name)}" aria-pressed="${originCategory === name}">${esc(name || "全部")}</button>`;
+    const rows = origins.filter(entry => !originCategory || entry.category === originCategory);
+    const off = new Set(paused.map(source => source.name));
+    return `<div class="shelf-page">${kinds.length > 1 ? `<div class="shelf-tabs" role="group" aria-label="分类">${["", ...kinds].map(tab).join("")}</div>` : ""}
+      <div class="page-status"><span>${rows.length} 个来源</span>${add}</div>
+      <section class="reading-list" aria-labelledby="workspace-title">${rows.map(entry => `<div class="row shelf-row"><div class="title">
+        <h3>${button(entry.name, "shelf-source", entry.name, "open")}</h3>
+        <p class="excerpt">最新：${opener(entry.latest, entry.latest.title || "未命名")}</p>
+        <small>${[entry.category || "未分类", `${entry.count} 篇`, entry.unread ? `${entry.unread} 篇未读` : "", off.has(entry.name) ? "仅手动更新" : ""].filter(Boolean).map(esc).join("，")}</small></div></div>`).join("") ||
+        '<p class="empty muted">还没有订阅带来的资料。</p>'}</section></div>`;
+  }
+
   // ---- One line per material
 
   const openAction = kind => kind === "doc" ? "document" : "episode-reader";
@@ -254,21 +298,30 @@ globalThis.createShelf = host => {
 
   // The brief has a page of its own.
   function briefPage() {
-    if (!brief) return briefError ? `<div class="empty"><p role="status">${esc(briefError)}</p><div class="actions">${button("重试", "shelf-brief")}</div></div>` :
-      '<p class="empty muted" role="status">正在读取资料…</p>';
+    if (!brief) {
+      host.fillColumn("");
+      return briefError ? `<div class="empty"><p role="status">${esc(briefError)}</p><div class="actions">${button("重试", "shelf-brief")}</div></div>` :
+        '<p class="empty muted" role="status">正在读取资料…</p>';
+    }
     const { total, unread, edition } = brief;
     // An article may have been opened or withdrawn since the brief was made.
     const items = brief.items.filter(host.readable);
+    const issued = edition && host.readable(edition);
+    const shown = issued ? [edition] : items;
+    host.fillColumn(sideList("本期内容", shown));
     const waiting = host.waiting();
     const more = waiting ? `<p>${button(`${waiting} 条新内容等你挑选`, "attention", "", "link")}</p>` : "";
-    if (edition && host.readable(edition)) return `<section class="brief" aria-label="今日简报">
+    const back = `<div class="actions">${button("读完，返回今天", "view", "today")}</div>`;
+    if (issued) return `<div class="shelf-page"><section class="brief" aria-label="今日简报">
       <p class="brief-line"><strong>${esc(edition.source || "简报")}</strong><span>${edition.read ? "读过" : when(edition.updated)}</span></p>
-      <h2>${opener(edition, edition.title)}</h2><p class="excerpt">${esc(edition.summary)}</p>${more}</section>`;
-    return `<section class="brief" aria-label="今日简报">
+      <h2>${opener(edition, edition.title)}</h2><p class="excerpt">${esc(edition.summary)}</p>${more}</section>${back}</div>`;
+    return `<div class="shelf-page"><section class="brief" aria-label="今日简报">
       <p class="brief-line"><strong>${total ? `今天更新了 ${total} 篇` : "今天暂无更新"}</strong>
         <span>${total ? unread ? `${unread} 篇没读` : "都读过了" : ""}</span></p>
-      ${items.map(item => `<div class="brief-item"><small>${esc(item.source || item.category || "文章")}</small>${opener(item, item.title)}</div>`).join("")}
-      ${more || (!total && host.canCheck() ? `<p>${button("检查更新", "check", "", "link")}</p>` : "")}</section>`;
+      ${items.map(item => `<article class="brief-item"><small>${esc(item.source || item.category || "文章")}</small>${opener(item, item.title)}
+        ${item.points?.length ? `<p class="muted">原文要点</p><ul>${item.points.map(point => `<li>${esc(point)}</li>`).join("")}</ul>` :
+          item.summary ? `<p class="excerpt">${esc(item.summary)}</p>` : ""}</article>`).join("")}
+      ${more || (!total && host.canCheck() ? `<p>${button("检查更新", "check", "", "link")}</p>` : "")}</section>${back}</div>`;
   }
 
   // ---- 今天
@@ -395,7 +448,7 @@ globalThis.createShelf = host => {
   const drawGroups = groups => groups.map(([name, lines]) => `<section><h2>${name}</h2>${lines.join("")}</section>`).join("");
   const side = view => drawGroups(groupsOf(view));
   // A phone has no side bar. There the entries stand on the shelf itself.
-  const phoneEntries = () => `<div class="phone-entries">${drawGroups(groupsOf("shelf").filter(([name]) => !name.endsWith("来源")))}</div>`;
+  const phoneEntries = () => `<div class="phone-entries">${drawGroups(groupsOf("shelf").filter(([name]) => !["固定来源", "常看来源"].includes(name)))}</div>`;
 
   function groupsOf(view) {
     const line = (name, action, value, sign, current, count) =>
@@ -619,6 +672,9 @@ globalThis.createShelf = host => {
       case "shelf-shared": open({ owned: "others" }); return true;
       case "shelf-go": open({ category: value }); return true;
       case "shelf-brief": briefError = ""; redraw(); loadBrief(); return true;
+      case "shelf-sources": originsError = ""; redraw(); loadSources(); return true;
+      case "shelf-origin": originCategory = value; redraw(); return true;
+      case "shelf-resume": host.resume(value, () => redraw()); return true;
       case "shelf-others": others(); return true;
       case "shelf-filter":
         filtering = !(filtering || filtered());
@@ -679,9 +735,9 @@ globalThis.createShelf = host => {
   }
 
   return {
-    available: () => can("filters"), row, opener, when, weekTool, count: name => entryOf(name)?.count, filters, sources: () => (facets?.sources ?? []).map(({ name }) => name), loadFacets, loadBrief, loadHome, loadPins, render, briefPage, related, relatedList, side, title, collected, narrowed, act, note, choice, choose, find: host.find,
+    available: () => can("filters"), canBrowse: () => can("sources"), loadSources, sourcesPage, row, opener, when, weekTool, count: name => entryOf(name)?.count, filters, sources: () => (facets?.sources ?? []).map(({ name }) => name), loadFacets, loadBrief, loadHome, loadPins, render, briefPage, related, relatedList, side, title, collected, narrowed, act, note, choice, choose, find: host.find,
     pick: (name, value) => { if (["source", "owned", "category", "sort"].includes(name)) change({ [name]: value }); },
     clear: () => { chosen = blank(); root = "category"; filtering = false; },
-    reset: () => { ticket++; chosen = blank(); root = "category"; facets = brief = marking = home = null; briefError = ""; passed = []; allSeries = pinning = writing = choosing = filtering = false; pins = []; saving.clear(); }
+    reset: () => { ticket++; chosen = blank(); root = "category"; facets = brief = marking = home = origins = null; originsError = originCategory = briefError = ""; passed = []; allSeries = pinning = writing = choosing = filtering = false; pins = []; saving.clear(); }
   };
 };

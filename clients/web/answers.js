@@ -16,6 +16,8 @@ globalThis.createAnswers = host => {
   const paid = "已经发出的请求可能产生费用。";
 
   let question = "", kind = "answer";
+  // What the materials are looked for with, when the question itself carries instructions too.
+  let about = "";
   let scope = "", topic = "", gathering = false; // where the service looks for paragraphs
   let asking = null;          // { body, review, sent, stopping, trouble, timer }
   const reports = new Map();  // What was saved as a report on this page, by its text and sources.
@@ -79,7 +81,7 @@ globalThis.createAnswers = host => {
   }
 
   async function gather() {
-    const words = question.trim();
+    const words = about || question.trim();
     if (!words) { notify("请先写下问题。", true); return $("review-question")?.focus(); }
     if (gathering || asking) return;
     const turn = ++searched;
@@ -122,7 +124,7 @@ globalThis.createAnswers = host => {
     }
   }
 
-  document.addEventListener("input", ({ target }) => { if (target.id === "review-question") question = target.value; });
+  document.addEventListener("input", ({ target }) => { if (target.id === "review-question") { question = target.value; about = ""; } });
   document.addEventListener("change", ({ target }) => { if (target.id === "review-kind" && Object.hasOwn(kinds, target.value)) kind = target.value; if (target.id === "review-scope") scope = target.value; });
 
   // ---- Asking
@@ -502,13 +504,13 @@ globalThis.createAnswers = host => {
 
   return {
     act, form, askForm, sendLine, gather, turns,
-    begin(words, where, about) { if (words) question = words; topic = about; scope = about ? "topic" : where; },
+    begin(words, where, tag, sought) { if (words) question = words; topic = tag; scope = tag ? "topic" : where; about = sought ?? ""; },
      drawn, drop, hide,
     found: () => search && $("find-results") ? search.found.filter(({ data }) => data.kind === "doc").map(({ data }) => data.id) : [], basisPanel, loadBasis,
     excerpt: () => saves() ? reportButton(host.reportKey(""), "excerpt-report") : "",
     asking: () => Boolean(asking), written: () => Boolean(question.trim()),
     isReport: reader => reader.kind === "doc" && reader.data?.labels?.category === "报告" && Boolean(host.capabilities()?.reports),
     gone(ids) { for (const [key, { id }] of reports) if (ids.has(id)) reports.delete(key); },
-    reset() { clearTimeout(asking?.timer); asking = proposed = null; question = scope = topic = ""; kind = "answer"; gathering = false; ticket++; searched++; reports.clear(); abandoned.clear(); writing = search = null; }
+    reset() { clearTimeout(asking?.timer); asking = proposed = null; question = scope = topic = about = ""; kind = "answer"; gathering = false; ticket++; searched++; reports.clear(); abandoned.clear(); writing = search = null; }
   };
 };

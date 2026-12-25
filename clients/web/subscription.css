@@ -421,15 +421,7 @@ dialog .reader-tabs, dialog .reader-tools { justify-content: flex-start; margin-
   color: var(--muted);
   font-size: .9rem;
 }
-.profile-columns {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-}
-.profile-column {
-  min-width: 0;
-  padding: clamp(1rem, 2.6vw, 1.8rem);
-}
-.profile-column + .profile-column { border-inline-start: 1px solid var(--rule); }
+.profile-panel { max-width: 640px; }
 .profile-section + .profile-section {
   margin-top: 1.5rem;
   padding-top: 1.4rem;
@@ -532,11 +524,6 @@ dialog .reader-tabs, dialog .reader-tools { justify-content: flex-start; margin-
 .continuity-recent h2 { font-size: 1rem; margin: 0 0 .5rem; }
 
 @media (max-width: 640px) {
-  .profile-columns { grid-template-columns: minmax(0, 1fr); }
-  .profile-column + .profile-column {
-    border-inline-start: 0;
-    border-top: 1px solid var(--rule);
-  }
 }
 
 /* Keep labels and text fields aligned when the review toolbar wraps. */
@@ -867,3 +854,11 @@ dialog:has(#edit-form) { width: min(56rem, 100% - 2rem); }
 }
 :is(.ask-box, .send-line) .link-choice select { text-align: start; text-align-last: start; field-sizing: content; }
 .look-block > h2 + .actions { margin-block: 10px; }
+
+dialog:has(.editor-tabs) { width: min(600px, calc(100vw - 32px)); }
+.profile-panels { padding: 4px 24px 8px; }
+.profile-page .shelf-tabs { margin: 0; padding: 10px 14px; }
+article.brief-item { display: block; border-bottom: 1px solid var(--rule); }
+article.brief-item small { display: block; }
+article.brief-item .open { display: block; font-size: 17px; font-weight: 600; text-align: start; }
+article.brief-item ul { margin: 4px 0 0; padding-inline-start: 1.2em; }

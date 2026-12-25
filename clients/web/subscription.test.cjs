@@ -7595,3 +7595,21 @@ test("复盘：共享撤回后划线马上消失，读完返回时列表不缩�
   assert.doesNotMatch(list(), /文章d1|第一句划线/);
   assert.match(list(), /文章d2/);
 });
+
+test("浏览来源、我的分页、生成报告和收录里的订阅", async () => {
+  const caps = { ...shelfCaps, library: { ...shelfCaps.library, sources: true, home: true, lookBack: true } };
+  const source = (name, extra = {}) => ({ name, category: "信息", count: 2, unread: 1, updated: 1760000000, latest: { kind: "doc", id: "d1", title: "最新一篇" }, ...extra });
+  const app = page(fixture(), op => ({ capabilities: caps, shelf_facets: shelfFacets, sources: { items: [source("源甲"), source("源乙", { category: "论文" })] },
+    home: { picks: [], recent: [], resume: null } })[op] ?? null);
+  await app.connect();
+  await app.click("view", "browse");
+  assert.equal(app.$("workspace-title").textContent, "来源");
+  assert.match(app.$("main-list").textContent, /源甲[\s\S]*最新一篇[\s\S]*源乙/);
+  await app.click("shelf-origin", "论文");
+  assert.doesNotMatch(app.$("main-list").textContent, /源甲/);
+  await app.click("view", "profile");
+  const panel = () => [...app.$("main-list").querySelectorAll(".profile-panel")].filter(el => !el.hidden).map(el => el.dataset.panel);
+  assert.deepEqual(panel(), ["sync"]);
+  await app.click("profile-tab", "account");
+  assert.deepEqual(panel(), ["account"]);
+});

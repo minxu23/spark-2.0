@@ -24,7 +24,7 @@ COMPARING = Turns()
 DISK_RESERVE = 512 * 1024 * 1024
 # Requests that change nothing. They run side by side and never wait for a write.
 READING = frozenset({
-    "capabilities", "search", "versions", "pull", "read", "sharing", "shelf", "reader", "reading_earlier", "shelf_facets", "brief", "home", "related",
+    "capabilities", "search", "versions", "pull", "read", "sharing", "shelf", "reader", "reading_earlier", "shelf_facets", "brief", "home", "sources", "related",
     "look_back", "noted", "topics", "review_find",
     "report_get", "personal_get", "continuity_list", "review_get", "handoff_resolve", "jobs", "status", "preview", "storage",
     "public_sources", "public_latest", "public_marks", "subscription_sources", "subscription_inbox",

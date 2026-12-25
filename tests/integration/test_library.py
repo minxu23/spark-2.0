@@ -245,6 +245,7 @@ class LibraryCases:
         self.job("episode", self.me, at=now - 60)
         brief = self.device("brief", today=now - 3600)
         self.assertEqual([item["id"] for item in brief["items"]], ["busy0", "paper", "episode"])
+        self.assertEqual(brief["items"][0]["points"], [])
         self.assertEqual((brief["total"], brief["unread"], brief["edition"]), (9, 8, None))
         self.put("issue", category="简报")
         brief = self.device("brief", today=now - 3600)
@@ -254,6 +255,25 @@ class LibraryCases:
                          dict(today=now + 60, total=0, unread=0, items=[], edition=None))
         for bad in ({}, dict(today=0), dict(today=True), dict(today=1, x=1)):
             self.reject(400, "invalid_request", self.device, "brief", **bad)
+
+    def test_sources_list_what_each_brought_newest_first(self):
+        now = int(time.time())
+        for key, source, age in (("a", "源甲", 90), ("b", "源甲", 30), ("c", "源乙", 10), ("d", "", 1)):
+            self.put(key, category="信息" if source else "随手记", source=source)
+            self.move(key, now - age)
+        self.patch("a", read=True)
+        items = self.device("sources")["items"]
+        self.assertEqual([(item["name"], item["count"], item["unread"], item["latest"]["id"]) for item in items],
+                         [("源乙", 1, 1, "c"), ("源甲", 2, 1, "b")])
+        self.reject(400, "invalid_request", self.device, "sources", x=1)
+        self.reject(403, "read_only", self.join("guest"), "sources")
+
+    def test_points_come_from_lists_in_the_text_only(self):
+        from packages.foundation import library
+        now = int(time.time())
+        self.put("a", body="---\ntags:\n  - AI\n---\n```yaml\n- name: x\n```\n- - -\n- [ ] 待办\n- 要点", category="信息", source="源")
+        self.move("a", now)
+        self.assertEqual(self.device("brief", today=now - 60)["items"][0]["points"], ["待办", "要点"])
 
     def test_series_name_the_shows_and_conferences_of_the_reader(self):
         now = int(time.time())
@@ -424,10 +444,10 @@ class LibraryCases:
         self.reject(400, "invalid_request", self.device, "shelf_facets", x=1)
 
     def test_capabilities_and_revoked_device(self):
-        everything = dict(version=1, labels=True, filters=True, lists=True, brief=True, related=True, series=True, pins=True, markRead=True, home=True, lookBack=True)
+        everything = dict(version=1, labels=True, filters=True, lists=True, brief=True, related=True, series=True, pins=True, markRead=True, sources=True, home=True, lookBack=True)
         for session in (self.owner, self.member, self.device):
             self.assertEqual(session("capabilities")["library"], everything)
-        self.assertEqual(self.join("guest")("capabilities")["library"], dict(everything, labels=False, lists=False, pins=False, markRead=False, home=False, lookBack=False))
+        self.assertEqual(self.join("guest")("capabilities")["library"], dict(everything, labels=False, lists=False, pins=False, markRead=False, sources=False, home=False, lookBack=False))
         self.member("unpair", id=self.member("devices")["items"][0]["id"])
         for op, data in (("shelf", {}), ("shelf_facets", {}), ("brief", dict(today=1))):
             self.reject(403, "access_denied", self.device, op, **data)

@@ -7,7 +7,7 @@ from urllib.parse import parse_qsl, urlsplit
 from . import reading
 from .workspace import require
 
-OPERATIONS = ("shelf_facets", "brief", "label", "related", "mark_read", "home") + ("look_back", "noted", "topics", "topic_merge", "topic_restore", "review_find")
+OPERATIONS = ("shelf_facets", "brief", "label", "related", "mark_read", "home") + ("look_back", "noted", "topics", "topic_merge", "topic_restore", "review_find", "sources")
 CATEGORIES = ("播客", "会议", "信息", "论文", "剪藏", "简报", "随手记", "报告")
 LISTS = ("starred", "later", "unread", "notes", "recent")
 SORTS = ("", "title", "unread")
@@ -18,6 +18,7 @@ COMPARED = 1000       # the newest ones that are looked at for it
 PICKS = 3             # materials recommended at once
 OPENED = 3            # materials named as opened last
 GIFT_DAYS = 7         # for so long a shared article counts as just received
+SOURCES = 400         # sources listed on the page that browses them
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS material_labels(
@@ -137,7 +138,7 @@ def capabilities(available, mode, role):
     enabled = bool(available and mode in ("team", "cloud"))
     return dict(version=1, labels=enabled and role != "guest", filters=enabled,
                 lists=enabled and role != "guest", brief=enabled, related=enabled, series=enabled, pins=enabled and role != "guest",
-                markRead=enabled and role != "guest", home=enabled and role != "guest", lookBack=enabled and role != "guest")
+                markRead=enabled and role != "guest", sources=enabled and role != "guest", home=enabled and role != "guest", lookBack=enabled and role != "guest")
 
 
 def mark_read(db, data, args):
@@ -164,11 +165,15 @@ def _content_hash(body, summary):
     return reading.content_key(reading.normalized(body), reading.normalized(summary))
 
 
+def _prose(text):
+    """A text without its front matter and code blocks."""
+    text = re.sub(r"\A\ufeff?---\n.*?\n---\n", "", text, flags=re.S)
+    return re.sub(r"^ {0,3}(```|~~~).*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", "", text, flags=re.S | re.M)
+
+
 def _excerpt(text, limit=EXCERPT):
     """The first words a reader would see: no front matter, headings, pictures, quote marks or link addresses."""
-    text = reading.normalized(text)
-    text = re.sub(r"\A\ufeff?---\n.*?\n---\n", "", text, flags=re.S)
-    text = re.sub(r"^ {0,3}(```|~~~).*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", "", text, flags=re.S | re.M)
+    text = _prose(reading.normalized(text))
     text = re.sub(r"!\[\[[^\[\]\n]{0,300}\]\]|!\[[^\[\]]{0,300}\]\([^)]{0,6000}\)", "", text)
     text = re.sub(r"\[\[(?:[^\[\]|\n]{0,300}\|)?([^\[\]|\n]{0,300})\]\]", r"\1", text)
     text = re.sub(r"\[([^\[\]]{0,2000})\]\([^)]{0,6000}\)", r"\1", text)
@@ -342,6 +347,40 @@ def _facets(db, data, args):
     return result
 
 
+def _points(db, item):
+    """The first items of a list that the text itself holds. Nothing is made up for a text without one."""
+    text, = db.execute("SELECT substr(body,1,6000) FROM docs WHERE id=?" if item["kind"] == "doc" else
+                       "SELECT substr(CASE WHEN has_text(summary) THEN summary ELSE transcript END,1,6000) FROM jobs WHERE id=?",
+                       (item["id"],)).fetchone()
+    found = []
+    for line in _prose(reading.normalized(text)).split("\n"):
+        if re.fullmatch(r"\s*(?:[-*_]\s*){3,}", line):
+            continue
+        match = re.match(r" {0,3}(?:[-*+]|\d{1,2}[.)])\s+(?:\[[ xX]\]\s*)?(.+)", line)
+        words = _excerpt(match[1]) if match else ""
+        if words:
+            found.append(words)
+        if len(found) == 3:
+            break
+    return found
+
+
+def _sources(db, data, args):
+    """The sources the member's own materials came from, the one with the newest first."""
+    require(not args["guest"], 403, "read_only")
+    require(not data)
+    _prepare(db, args)
+    rows = db.execute(f"""SELECT kind,id,title,category,source,updated,read FROM ({_ROWS}) x
+                          WHERE owner=:me AND source<>'' ORDER BY updated DESC,kind,id""", args).fetchall()
+    found = {}
+    for row in rows:
+        entry = found.setdefault(row["source"], dict(name=row["source"], category=row["category"], count=0, unread=0,
+                                 updated=row["updated"], latest=dict(kind=row["kind"], id=row["id"], title=row["title"])))
+        entry["count"] += 1
+        entry["unread"] += not row["read"]
+    return dict(items=list(found.values())[:SOURCES])
+
+
 def _brief(db, data, args):
     """Today's unread materials, taking turns between sources so that one busy feed cannot fill the brief."""
     require(set(data) == {"today"} and type(data["today"]) is int and 0 < data["today"] < 2**63)
@@ -357,7 +396,10 @@ def _brief(db, data, args):
         turns.append((seen[group], row))
     chosen = [row for _, row in sorted(turns, key=lambda pair: pair[0])[:BRIEF_ITEMS]]
     edition = next((row for row in rows if row["category"] == "简报" and row["owner"] == args["me"]), None)
-    return dict(today=data["today"], total=len(fresh), unread=len(unread), items=_finish(db, args, chosen),
+    items = _finish(db, args, chosen)
+    for item in items:
+        item["points"] = _points(db, item)
+    return dict(today=data["today"], total=len(fresh), unread=len(unread), items=items,
                 edition=_finish(db, args, [edition])[0] if edition else None)
 
 
@@ -606,6 +648,8 @@ def call(db, op, data, args):
         return mark_read(db, data, args)
     if op == "home":
         return _home(db, data, args)
+    if op == "sources":
+        return _sources(db, data, args)
     if op == "label":
         return relabel(db, data, args)
     return _facets(db, data, args) if op == "shelf_facets" else _brief(db, data, args)
