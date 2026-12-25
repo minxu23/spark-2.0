@@ -157,6 +157,7 @@ class Hearing(private val context: Context, private val isOffline: () -> Boolean
                 val lines = kept.optJSONArray("lines") ?: return new
                 for (place in 0 until lines.length()) lines.optJSONArray(place)?.let { new.lines += Transcript.Part(it.optDouble(0, 0.0), it.optString(1)) }
                 new.heard = kept.optLong("at")
+                new.isRead = new.heard > 0
                 return new
             }
         }
@@ -167,43 +168,61 @@ class Hearing(private val context: Context, private val isOffline: () -> Boolean
         class Failed(val error: Int) : End
         /** The recognizer does not read what it is given. */
         data object Deaf : End
+        /** It has not moved for a long time. */
+        data object Stuck : End
+        /** The file could not be decoded any further. */
+        data object Broken : End
     }
 
     private suspend fun write(file: File, language: String, progress: Progress, tell: (String) -> Unit): List<Transcript.Part> {
-        // Some words of the last two seconds may come twice, which is better than a hole.
-        val sound = try { withContext(Dispatchers.IO) { Sound(file, maxOf(0, progress.heard - PIPE)) } } catch (refused: Listener.Refused) { forget(); throw refused }
-        progress.sent = sound.start
-        fun share() { if (sound.seconds > 0) tell("正在转写，${(progress.seconds * 100 / sound.seconds).toInt().coerceIn(0, 99)}%") }
+        var sound: Sound? = null
+        /** Some words of the last two seconds may come twice, which is better than a hole. */
+        suspend fun open(from: Long) = withContext(Dispatchers.IO) { sound?.close(); Sound(file, maxOf(0, from)) }.also { sound = it; progress.sent = it.start; progress.isAllSent = false }
         try {
+            var now = try { open(progress.heard - PIPE) } catch (refused: Listener.Refused) { forget(); throw refused }
+            fun share() { if (now.seconds > 0) tell("正在转写，${(progress.seconds * 100 / now.seconds).toInt().coerceIn(0, 99)}%") }
+            var best = progress.heard
             var idle = 0
             while (true) {
                 share()
-                val before = progress.sent
-                val end = listen(sound, language, progress, ::share)
-                if (end == End.Deaf) { forget(); throw Listener.Refused("这台设备自带的语音识别不能转写音频文件。") }
-                if (progress.isAllSent) return progress.lines
-                idle = if (progress.sent - before < SpeechSound.RATE) idle + 1 else 0
-                when (val error = (end as? End.Failed)?.error) {
-                    // A long pause or music ends a session of some recognizers, and the rest is still to come.
-                    null, SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> if (idle == 5) throw Listener.Refused("系统的语音识别一再中断，没有写完。重试会接着写。")
-                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> throw Listener.Refused(words(error))
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                val end = listen(now, language, progress, ::share)
+                val error = (end as? End.Failed)?.error
+                // A long pause or music ends a session of some recognizers, and the rest is still to come.
+                val isHeard = end == End.Over || error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                if (isHeard) {
+                    progress.heard = progress.sent
+                    if (progress.isAllSent) return progress.lines
+                }
+                if (progress.heard - best >= SpeechSound.RATE) { best = progress.heard; idle = 0 } else idle += 1
+                when {
+                    end == End.Deaf -> { forget(); throw Listener.Refused("这台设备自带的语音识别不能转写音频文件。") }
+                    isHeard -> if (idle == 5) throw Listener.Refused("系统的语音识别一再中断，没有写完。重试会接着写。")
+                    // It took everything and then said nothing more, twice.
+                    end == End.Stuck && progress.isAllSent && idle >= 2 -> return progress.lines
+                    end == End.Stuck -> if (idle == 5) throw Listener.Refused("系统的语音识别没有回应。重试会接着写。") else now = open(progress.heard - PIPE)
+                    end == End.Broken -> {
+                        if (idle == 5) throw Listener.Refused("音频文件有一段读不出来，没有写完。")
+                        // Some seconds of the file may be damaged.
+                        val place = progress.sent + if (idle > 1) (idle - 1) * 5L * SpeechSound.RATE else 0
+                        if (idle > 1) progress.heard = place
+                        now = open(place)
+                    }
+                    error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> throw Listener.Refused(words(error))
+                    error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
                         if (isInFront() || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) throw Listener.Refused(words(error))
                         else throw Listener.Paused("系统只让前面的应用转写，回到 Spark 时接着做")
                     else -> {
-                        if (idle == 5) throw Listener.Refused(words(error))
-                        // It may be busy with another app, or start again after a fault.
+                        if (idle == 5) throw Listener.Refused(words(error ?: 0))
+                        // It may be busy with another app, or start again after a fault. What it took and did not tell comes again.
                         delay(idle * 3_000L)
+                        now = open(progress.heard - PIPE)
                     }
                 }
             }
-        } catch (refused: Listener.Refused) {
-            if (refused.message == UNKNOWN) forget()
-            throw refused
         } finally {
             val lines = progress.lines.toList()
             withContext(NonCancellable + Dispatchers.IO) {
-                sound.close()
+                sound?.close()
                 if (file.exists()) progress.keep(folder, lines)
             }
         }
@@ -285,7 +304,7 @@ class Hearing(private val context: Context, private val isOffline: () -> Boolean
                     }
                     progress.isAllSent = true
                     input.close()
-                } catch (refused: Listener.Refused) { done.completeExceptionally(refused) }
+                } catch (_: Listener.Refused) { done.complete(End.Broken) }
             }
             val watch = launch {
                 delay(DEAF)
@@ -294,7 +313,7 @@ class Hearing(private val context: Context, private val isOffline: () -> Boolean
                     val sent = progress.sent
                     val count = progress.lines.size
                     delay(STUCK)
-                    if (progress.sent == sent && progress.lines.size == count) done.complete(if (progress.isAllSent) End.Over else End.Failed(SpeechRecognizer.ERROR_SPEECH_TIMEOUT))
+                    if (progress.sent == sent && progress.lines.size == count) done.complete(End.Stuck)
                 }
             }
             try { done.await() } finally {

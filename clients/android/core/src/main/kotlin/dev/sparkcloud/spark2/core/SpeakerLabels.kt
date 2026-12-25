@@ -36,7 +36,7 @@ internal object SpeakerLabels {
         return SINGLE_NAME.find(text)?.groupValues?.get(1)?.trim()?.takeIf { it.split(Regex("\\s+")).size in 1..5 }
     }
 
-    /** Null when they cannot be told. An error of the model costs only the names. */
+    /** Null when they cannot be told, also because the model does not want to. Any other failure is thrown. */
     suspend fun label(title: String, texts: List<String>, about: String, show: String, isShow: Boolean, ask: Ask): Found? {
         if (texts.isEmpty()) return null
         if (!isShow) {
@@ -44,7 +44,7 @@ internal object SpeakerLabels {
             if (session(title) != true) return null
         }
         val labels = try { guess(title, texts, about, show, ask) } catch (problem: Exception) {
-            if (SpeechScript.isEnd(problem)) throw problem
+            if ((problem as? ModelClient.Failure)?.isAboutText != true) throw problem
             return null
         }
         val speakers = texts.indices.map { labels[it + 1] ?: UNKNOWN }

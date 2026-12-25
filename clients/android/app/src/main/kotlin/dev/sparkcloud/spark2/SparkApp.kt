@@ -7,6 +7,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Bundle
 import android.os.Handler
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -27,6 +28,7 @@ open class SparkApp : Application() {
     /** Whether the person sees Spark. */
     var isInFront = false
         private set
+    private var began = 0L
     protected open val keys: ModelKeys by lazy { KeystoreKeys(this) }
 
     /** Belongs to the process, so that turning the phone or closing the window does not end a pairing or the reading of a page. */
@@ -38,13 +40,15 @@ open class SparkApp : Application() {
 
     fun shown(on: Boolean) {
         isInFront = on
+        began = SystemClock.elapsedRealtime()
         // The network came back while the person was reading.
         val networks = getSystemService(ConnectivityManager::class.java)
         if (on) networks.registerDefaultNetworkCallback(network, Handler(mainLooper)) else networks.unregisterNetworkCallback(network)
     }
 
     private val network = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) { session.work { session.episodes?.resume() } }
+        // The system also tells of the network that was there all along, just after Spark has begun its work.
+        override fun onAvailable(network: Network) { if (SystemClock.elapsedRealtime() - began > 5_000) session.work { session.episodes?.resume() } }
     }
     val look by lazy { ListLook(getSharedPreferences("look", MODE_PRIVATE)) }
     val note by lazy { NoteDraft(root) }

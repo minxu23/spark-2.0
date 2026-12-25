@@ -56,6 +56,8 @@ class Episodes internal constructor(
         internal val delayed: Long? = null,
         /** How often work on it began since it last got any further. It stays when Spark is ended in the middle. */
         internal val begun: Int = 0,
+        /** It has its place among the automatic work of a day. */
+        internal val isCounted: Boolean = false,
         val changed: Long = 0,
     ) {
         @Serializable
@@ -310,7 +312,7 @@ class Episodes internal constructor(
         if (old.step == Job.Step.RUNNING) current?.cancel()
         if (old.lacksTranslation) lacking += id
         set(now.jobs.filter { it.id != id })
-        if (old.isHeard && old.step != Job.Step.RUNNING) session.work { listener?.forget() }
+        if (old.isHeard && now.jobs.none { it.isHeard }) session.work { listener?.forget() }
     }
 
     fun clearDone() {
@@ -319,8 +321,9 @@ class Episodes internal constructor(
         if (now.jobs.none { it.isHeard }) session.work { listener?.forget() }
     }
 
+    /** The person has read why the work stopped. */
     fun goOn() {
-        spent = emptyList()
+        if (spent.size >= MOST_AUTOMATIC) spent = emptyList()
         halt(null)
         write()
         session.work { resume() }
@@ -370,8 +373,7 @@ class Episodes internal constructor(
             if (next.isAutomatic) {
                 spent = spent.filter { abs(session.now() - it) < 24 * 3600 }
                 // A source may bring any number of episodes, and each one costs money.
-                if (spent.size >= MOST_AUTOMATIC && next.begun == 0) { stop("一天内已经自动整理了 $MOST_AUTOMATIC 篇，先停下了，免得多花钱。"); continue }
-                if (next.begun == 0) spent += session.now()
+                if (spent.size >= MOST_AUTOMATIC && !next.isCounted) { stop("一天内已经自动整理了 $MOST_AUTOMATIC 篇，先停下了，免得多花钱。"); continue }
             }
             change(id, keeps = false) { it.copy(step = Job.Step.RUNNING, words = "正在准备", begun = it.begun + 1) }
             files.withLock { store() }
@@ -420,6 +422,12 @@ class Episodes internal constructor(
             if (error is ModelClient.Interrupted && error.isBroken) {
                 change(id) { it.copy(broken = it.broken + 1) }
                 if ((job(id)?.broken ?: 0) >= 3) error = ModelClient.Failure("和模型服务的连接连续断了 3 次，先不再试，免得重复付费。请检查网络后重试。")
+            }
+            if (error is Listener.Paused && !pausing) {
+                // The others need no recognizer.
+                later += next.wish
+                wait(error.message.orEmpty())
+                continue
             }
             (interruption(error) ?: if (pausing) "已暂停，打开 Spark 时接着做" else null)?.let { return wait(it) }
             if (error is Gone) { change(id) { it.copy(step = Job.Step.DONE, words = "这篇已经不在资料库里") }; continue }
@@ -478,7 +486,16 @@ class Episodes internal constructor(
         if (job.listens != null && material.audio != null) {
             // Who asks for the audio does so because the words are missing or no good.
             if (listener == null) throw ModelClient.Failure("这台设备不能在本机转写。")
-            val parts = listener.hear(material.audio, job.listens) { words -> session.work { if (job(id)?.wish == job.wish) step(id, words) } }
+            var told = 0
+            val parts = listener.hear(material.audio, job.listens) { words ->
+                session.work {
+                    if (job(id)?.wish != job.wish) return@work
+                    told += 1
+                    // It gets on, and what is heard is kept, so this is no file that ends Spark.
+                    if (told == 5 && (job(id)?.begun ?: 0) > 1) change(id) { it.copy(begun = 1) }
+                    step(id, words)
+                }
+            }
             if (parts.sumOf { it.text.length } < 50) throw ModelClient.Failure("音频里没有听出文字。请核对选的语言。")
             return keep(Transcript(Transcript.parts(parts.map { Transcript.Line(it.at, it.text) }), job.listens, Transcript.Origin.HEARD), id)
         }
@@ -529,6 +546,12 @@ class Episodes internal constructor(
             if (!library.isKept(id)) throw Gone()
             // The longest episode needs less. A text can be made so that every answer leaves something open.
             if (paid.incrementAndGet() > MOST_QUESTIONS) throw ModelClient.Failure("这一篇已经问了模型 $MOST_QUESTIONS 次还没有做完，先停下了，免得多花钱。", isRefusal = true)
+            job(id)?.let {
+                if (it.isAutomatic && !it.isCounted) {
+                    spent += session.now()
+                    change(id) { job -> job.copy(isCounted = true) }
+                }
+            }
             val answer = client.complete(prompt, limit, seconds)
             // It is paid for, whatever happens now.
             withContext(NonCancellable) { library.keepAnswer(answer, question, id) }
@@ -546,6 +569,7 @@ class Episodes internal constructor(
         val kept = question("kept " + fingerprint(json.encodeToString(words).toByteArray()), client)
         val before = library.answer(kept, id)?.let { decodeOrNull<Kept>(it) }
         val title = before?.title ?: heading
+        var failure: Exception? = null
         val seconds = if (material.seconds > 0) material.seconds else words.seconds
         // A short one is read as fast as its summary.
         val isShort = material.isSubscribed && seconds in 1..180
@@ -561,14 +585,22 @@ class Episodes internal constructor(
         else if (speakers == null && !isShort && !isTooLong && words.parts.size <= 4000) {
             step(id, "正在分辨发言人")
             val about = words.about.ifEmpty { withContext(session.background) { ArticleText.plain(material.text.take(20_000)) } }
-            speakers = SpeakerLabels.label(title, words.parts.map { it.text }, about, if (material.isSubscribed) material.source else words.show, material.isSubscribed, ask)
+            try { speakers = SpeakerLabels.label(title, words.parts.map { it.text }, about, if (material.isSubscribed) material.source else words.show, material.isSubscribed, ask) } catch (problem: Exception) {
+                if (SpeechScript.isEnd(problem) || interruption(problem) != null) throw problem
+                // The names stand in every question about the text, so they come first. The second time it goes on without them.
+                val nameless = question("nameless", client)
+                if (library.answer(nameless, id) == null) {
+                    library.keepAnswer("1", nameless, id)
+                    failure = problem
+                }
+            }
         }
-        if (before == null) library.keepAnswer(json.encodeToString(Kept(title, speakers?.isConversation, speakers?.speakers)), kept, id)
+        if (before == null && failure == null) library.keepAnswer(json.encodeToString(Kept(title, speakers?.isConversation, speakers?.speakers)), kept, id)
         step(id, "正在写整理稿")
         var script: SpeechScript.Result? = null
         val asking = onMain(ask)
-        var failure: Exception? = null
-        if (!isTooLong) try {
+        if (failure != null) { if (material.writer != null) throw failure }
+        else if (!isTooLong) try {
             script = withContext(session.background) { SpeechScript.generate(title, words.parts, words.language, speakers, asking) }
         } catch (problem: Exception) {
             // An answer that was no use must not come again. The others are paid for and stay.

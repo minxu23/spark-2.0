@@ -57,14 +57,14 @@ class EpisodeTest {
 
     @After fun clean() { root.deleteRecursively() }
 
-    private fun TestScope.session(listens: Boolean = true) = StandardTestDispatcher(testScheduler).let { here ->
+    private fun TestScope.session(listens: Boolean = true, listener: Listener? = null) = StandardTestDispatcher(testScheduler).let { here ->
         MobileSession(MemoryStore(), FakeService(), backgroundScope, here, File(root, "Reading"),
             Standalone(LocalLibrary(File(root, "Local"), here) { time }, { throw PageReader.Offline() }, { _, _ -> throw IOException("gone") }, { PictureFitter.Answer.Missing }, load, keys, { question ->
                 val body = json.parseToJsonElement(question.body).jsonObject
                 val prompt = body["messages"]!!.jsonArray[0].jsonObject["content"]!!.jsonPrimitive.content
                 asked += prompt
                 ModelClient.Reply(200, """{"choices":[{"finish_reason":"stop","message":{"content":${json.encodeToString(model(prompt))}}}]}""")
-            }, if (listens) Listener { _, language, _ -> heard(language) } else null)) { time }.also { it.showLibrary() }
+            }, listener ?: if (listens) Listener { _, language, _ -> heard(language) } else null)) { time }.also { it.showLibrary() }
     }
 
     private val MobileSession.work get() = episodes!!
@@ -428,19 +428,65 @@ class EpisodeTest {
         assertTrue(session.work.job(id)!!.words, "免得多花钱" in session.work.job(id)!!.words)
     }
 
-    @Test fun theNamesOfTheFirstAttemptStay() = runTest {
+    @Test fun theNamesComeBeforeTheTextOrNotAtAll() = runTest {
         web["https://example.com/1.srt"] = "1\n00:00:01,000 --> 00:00:05,000\n${SPOKEN.repeat(20)}\n"
         val session = session()
         session.choose()
         val id = session.podcast(transcript = "https://example.com/1.srt")
+        model = { if ("你是转写编辑" in it) throw InterruptedIOException() else GOOD(it) }
+        session.work.run(id)
+        assertTrue(session.work.job(id)!!.words, session.work.job(id)!!.words.startsWith("已写好小结。整理稿没有写成"))
+        assertEquals(listOf(1, 2), listOf(count("你是转写编辑"), asked.size))
+        // The second time it goes on without them, and that stays so.
         model = { if ("你是转写编辑" in it) throw InterruptedIOException() else if ("单集标题：" in it) GOOD(it) else throw ModelClient.Broken() }
         session.work.run(id)
-        assertEquals(1, count("你是转写编辑"))
         model = GOOD
         session.work.resume()
         session.work.finished()
         assertEquals("已写好小结和整理稿", session.work.job(id)!!.words)
-        assertEquals(1, count("你是转写编辑"))
+        assertEquals(2, count("你是转写编辑"))
+        assertEquals(1, count("单集标题："))
+    }
+
+    @Test fun waitingForATranscriptIsNoPaidWork() = runTest {
+        broken["https://example.com/1.srt"] = WebLoader.Refused(503)
+        val session = session()
+        session.choose()
+        session.work.assistant.setAutomatic(true)
+        session.work.arrived(session.podcast(transcript = "https://example.com/1.srt"), "新的一期")
+        repeat(35) { session.work.resume(); session.work.finished() }
+        assertNull(session.work.state.value.halt)
+        assertTrue(asked.isEmpty())
+    }
+
+    @Test fun leavingOneTranscriptionKeepsTheAudioOfAnother() = runTest {
+        val forgotten = mutableListOf<Int>()
+        val gate = CompletableDeferred<Unit>()
+        val session = session(listener = object : Listener {
+            override suspend fun hear(audio: String, language: String, tell: (String) -> Unit): List<Transcript.Part> { gate.await(); throw Listener.Paused("等一等") }
+            override suspend fun forget() { forgotten += 1 }
+        })
+        session.choose()
+        assertTrue(session.work.open())
+        forgotten.clear()
+        val first = session.podcast()
+        val second = session.taken(FeedItem("第二期", "https://example.com/2", "简介。", published = time, key = "2", audio = "https://example.com/2.mp3", seconds = 60))
+        val article = session.article()
+        session.work.start(first, "一", "zh")
+        session.work.start(second, "二", "zh")
+        session.work.start(article, "三")
+        session.work.remove(second)
+        runCurrent()
+        assertTrue(forgotten.isEmpty())
+        gate.complete(Unit)
+        session.work.finished()
+        // What has to wait for the recognizer holds nothing else back.
+        assertEquals("等一等", session.work.job(first)!!.words)
+        assertEquals(Episodes.Job.Step.DONE, session.work.job(article)!!.step)
+        assertTrue(forgotten.isEmpty())
+        session.work.remove(first)
+        runCurrent()
+        assertEquals(1, forgotten.size)
     }
 
     @Test fun oneDayHasAnEndForWorkThatNobodyAskedFor() = runTest {

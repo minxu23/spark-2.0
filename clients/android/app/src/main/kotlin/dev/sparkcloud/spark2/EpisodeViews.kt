@@ -78,7 +78,7 @@ fun EpisodeBar(page: ReaderPage, episodes: Episodes, place: Place) {
     LaunchedEffect(job?.isOpen == true) { if (job?.isOpen == true) worked = true else if (worked) { worked = false; page.open(); episodes.look(id) } }
     if (job?.isOpen == true) return Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.weight(1f)) { if (job.step == Episodes.Job.Step.RUNNING) Working(job.words) else Text(job.words, color = Spark.colors.muted) }
-        if (state.running == null) PlainButton("继续") { episodes.goOn() }
+        if (state.running == null) PlainButton("继续") { episodes.retry(id) }
         PlainButton("停止") { episodes.remove(id) }
     }
     val offer = state.offers[id] ?: return
@@ -221,7 +221,7 @@ fun JobsScreen(episodes: Episodes, place: Place, close: () -> Unit) {
                             if (episodes.canHear(job, state.offers[job.id])) PlainButton("转写") { listening = job.id }
                             else PlainButton("重试") { episodes.withModel(place) { episodes.retry(job.id) } }
                         }
-                        if (job.step == Episodes.Job.Step.WAITING && state.running == null && state.halt == null) PlainButton("继续") { episodes.goOn() }
+                        if (job.step == Episodes.Job.Step.WAITING && state.running == null) PlainButton("继续") { episodes.retry(job.id) }
                         PlainButton(if (job.isOpen) "停止" else "移除", if (job.isOpen) Spark.colors.accent else Spark.colors.muted) { episodes.remove(job.id) }
                     }
                     HorizontalDivider(color = Spark.colors.rule)
