@@ -13,6 +13,8 @@ struct VaultPanel: View {
     @State private var isShown = false
     @State private var selection: String?
     @State private var showsPDF = false
+    /// The one a link in the text means. Without it, the first.
+    @State private var pdfPath: String?
     @State private var exported: URL?
     @State private var monitor: Any?
     @State private var host = HostWindow()
@@ -86,6 +88,7 @@ struct VaultPanel: View {
         .onChange(of: selection) { _, id in
             exported = nil
             showsPDF = false
+            pdfPath = nil
             if let id { Task { await session.open(id) } }
         }
     }
@@ -182,7 +185,8 @@ struct VaultPanel: View {
     }
 
     private func article(_ item: VaultItem) -> some View {
-        let pdf = item.files.dropFirst().first { $0.path.lowercased().hasSuffix(".pdf") }
+        let pdfs = item.files.dropFirst().filter { $0.path.lowercased().hasSuffix(".pdf") }
+        let pdf = pdfs.first { $0.path == pdfPath } ?? pdfs.first
         return VStack(spacing: 0) {
             HStack {
                 if pdf != nil {
@@ -200,7 +204,12 @@ struct VaultPanel: View {
             }.padding(.horizontal, 18).padding(.vertical, 10)
             if !session.message.isEmpty { Text(session.message).foregroundStyle(Theme.gold).padding(.bottom, 6) }
             Divider()
-            if showsPDF, let pdf { VaultPDF(bytes: pdf.bytes) } else { VaultArticle(item: item) { showsPDF = true }.id(item.id) }
+            if showsPDF, let pdf { VaultPDF(bytes: pdf.bytes).id(pdf.path) } else {
+                VaultArticle(item: item) {
+                    pdfPath = $0.path
+                    showsPDF = true
+                }.id(item.id)
+            }
         }
     }
 

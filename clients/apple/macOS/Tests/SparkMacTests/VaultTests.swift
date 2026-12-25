@@ -101,21 +101,23 @@ struct VaultTests {
         let dot = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4,
                                                 hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         let picture = try #require(dot.representation(using: .png, properties: [:]))
-        let body = "# 合成\n\n第一段。\n\n## 小标题\n\n第二段 [链接](https://example.com/a)。\n\n- 一\n- 二\n\n![图](attachments/a.png)\n\n![网图](https://example.com/b.png)\n"
-        let files = [("Spark/剪藏/合成.md", Data(body.utf8)), ("Spark/剪藏/attachments/a.png", picture)]
+        let body = "\n# 合成\n\n第一段。\n\n## 小标题\n\n第二段 [链接](https://example.com/a)。\n\n- 一\n- 二\n\n![图](attachments/a.png)\n\n![扫描](attachments/b.tiff)\n\n[第 3 页](attachments/two.pdf#page=3)\n\n![网图](https://example.com/b.png)\n"
+        let files = [("Spark/剪藏/合成.md", Data(body.utf8)), ("Spark/剪藏/attachments/a.png", picture),
+                     ("Spark/剪藏/attachments/b.tiff", try #require(dot.tiffRepresentation)),
+                     ("Spark/剪藏/attachments/one.pdf", Data("%PDF-1".utf8)), ("Spark/剪藏/attachments/two.pdf", Data("%PDF-2".utf8))]
         let package = try JSONSerialization.data(withJSONObject: [
             "format": "spark-vault-item", "version": 1, "title": "合成", "kind": "clip", "source": "样例", "date": "2026-01-02",
             "files": files.map { ["path": $0.0, "data": $0.1.base64EncodedString()] },
-            "records": ["excerpts": ["## 2026-01-03\n\n> 摘录一句"], "remark": ["note": "合成备注"]] as [String: Any]
+            "records": ["excerpts": ["## 2026-01-03\n\n> 摘录一句[^1]\n\n[^1]: 注甲\n\n```\n没有收尾", "> 摘录二句[^1]\n\n[^1]: 注乙"], "remark": ["note": "合成备注\n第二行"]] as [String: Any]
         ] as [String: Any])
         let item = try VaultItem(id: "0123456789abcdef", package: package)
         var layout = ReaderPreferences.Layout()
         layout.size = 20
         layout.line = 2
         layout.gap = 1.5
-        var external: URL?
+        var external: URL?, opened: String?
         let style = RichArticle.appearance(kind: "剪藏", style: layout, green: false, palette: .cloud, night: false, trialFonts: [:])
-        let page = VaultPage(item: item, sheet: .white, appearance: style, trialFonts: [:], openPDF: {},
+        let page = VaultPage(item: item, sheet: .white, appearance: style, trialFonts: [:], openPDF: { opened = $0.path },
                              external: Binding(get: { external }, set: { external = $0 }), failed: .constant(false))
         let coordinator = page.makeCoordinator(), web = coordinator.makeView()
         web.frame = NSRect(x: 0, y: 0, width: 820, height: 600)
@@ -131,9 +133,14 @@ struct VaultTests {
             """) as? String
         #expect(look == "20px,40px,30px")
         #expect(try await web.evaluateJavaScript("document.querySelectorAll('h1').length") as? Int == 1)
-        #expect(try await web.evaluateJavaScript("[...document.images].filter(i => i.naturalWidth > 0).length") as? Int == 1)
+        #expect(try await web.evaluateJavaScript("[...document.images].filter(i => i.naturalWidth > 0).length") as? Int == 2)
         let text = try await web.evaluateJavaScript("document.querySelector('main').textContent") as? String ?? ""
-        for part in ["合成备注", "摘录一句", "未加载外部图片", "样例"] { #expect(text.contains(part)) }
+        for part in ["合成备注", "摘录一句", "注甲", "注乙", "未加载外部图片", "样例"] { #expect(text.contains(part)) }
+        #expect(try await web.evaluateJavaScript("[...document.querySelectorAll('blockquote')].length") as? Int == 2)
+        #expect(try await web.evaluateJavaScript("document.querySelector('header > p.meta').innerText") as? String == "备注　合成备注\n第二行")
+        _ = try await web.evaluateJavaScript("[...document.querySelectorAll('article a')].find(a => a.textContent === '第 3 页').click(); true")
+        for _ in 0..<100 where opened == nil { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(opened == "Spark/剪藏/attachments/two.pdf")
         // Selected text offers no marks, because there is no place to keep them.
         let hidden = try await web.evaluateJavaScript("""
             getSelection().selectAllChildren(document.querySelector('article > p'))

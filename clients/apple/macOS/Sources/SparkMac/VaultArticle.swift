@@ -5,7 +5,7 @@ import WebKit
 /// about the reading is recorded.
 struct VaultArticle: View {
     let item: VaultItem
-    let openPDF: () -> Void
+    let openPDF: (VaultItem.File) -> Void
     @Environment(ReaderPreferences.self) private var prefs
     @Environment(\.colorScheme) private var scheme
     @State private var external: URL?
@@ -48,22 +48,22 @@ struct VaultPage: NSViewRepresentable {
     let sheet: NSColor
     let appearance: [String: String]
     let trialFonts: [String: ReaderPreferences.TrialFont]
-    let openPDF: () -> Void
+    let openPDF: (VaultItem.File) -> Void
     @Binding var external: URL?
     @Binding var failed: Bool
 
-    /// What the page of other articles expects. The excerpts follow as a second part, with their headings below its own.
+    /// What the page of other articles expects. Each excerpt is a part of its own, so that a footnote or an open code
+    /// block in one leaves the others alone. Their headings go below the one that is put above them.
     var model: [String: Any] {
         let summary = item.summary
         // As in the library, a first heading that repeats the title is left out.
-        let first = item.body.prefix { $0 != "\n" }
+        let body = item.body.trimmingCharacters(in: .newlines), first = body.prefix { $0 != "\n" }
         let repeated = first.hasPrefix("# ")
             && first.dropFirst(2).trimmingCharacters(in: .whitespaces) == summary.title.trimmingCharacters(in: .whitespaces)
-        var docs = [["markdown": repeated ? String(item.body.dropFirst(first.count)) : item.body, "label": ""]]
-        if !item.excerpts.isEmpty {
-            let excerpts = item.excerpts.joined(separator: "\n\n")
-                .replacingOccurrences(of: "(?m)^(#{1,4} )", with: "##$1", options: .regularExpression)
-            docs.append(["markdown": excerpts, "label": "摘录"])
+        var docs = [["markdown": repeated ? String(body.dropFirst(first.count)) : body, "label": ""]]
+        for (index, excerpt) in item.excerpts.enumerated() {
+            docs.append(["markdown": excerpt.replacingOccurrences(of: "(?m)^(#{1,4} )", with: "##$1", options: .regularExpression),
+                         "label": index == 0 ? "摘录" : ""])
         }
         return ["title": summary.title, "kind": summary.kind, "docs": docs, "style": appearance, "remark": item.remark ?? "",
                 "trialFaces": trialFonts.values.map(\.resource), "personal": docs.map { _ in [Any]() }, "tags": "",
@@ -161,11 +161,15 @@ struct VaultPage: NSViewRepresentable {
                     return
                 }
                 guard let file = parent.item.attachment(link) else { replyHandler(nil, "附件不可用"); return }
-                if let mime = LibraryAsset.pictureKind(file.bytes) {
-                    replyHandler(["bytes": file.bytes.base64EncodedString(), "mime": mime], nil)
-                } else if !inline, file.path.lowercased().hasSuffix(".pdf") {
-                    parent.openPDF()
+                if !inline, file.path.lowercased().hasSuffix(".pdf") {
+                    parent.openPDF(file)
                     replyHandler(["action": "open"], nil)
+                } else if let mime = LibraryAsset.pictureKind(file.bytes) {
+                    replyHandler(["bytes": file.bytes.base64EncodedString(), "mime": mime], nil)
+                } else if let tiff = NSImage(data: file.bytes)?.tiffRepresentation,
+                          let bytes = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                    // Kinds that the page can't name, such as TIFF.
+                    replyHandler(["bytes": bytes.base64EncodedString(), "mime": "image/png"], nil)
                 } else { replyHandler(nil, "附件不可用") }
             // Positions and notes are not kept.
             default: replyHandler(true, nil)
