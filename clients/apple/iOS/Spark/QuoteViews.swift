@@ -13,13 +13,14 @@ struct QuoteRecord: View {
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 16
 
     var body: some View {
-        let all = QuoteMarkup.blocks(words ?? "")
+        let marked = QuoteMarkup.isMarked(words ?? "")
+        let all = marked ? QuoteMarkup.blocks(words ?? "") : QuoteMarkup.literal(words ?? "")
         let folded = QuoteMarkup.folded(all)
         VStack(alignment: .leading, spacing: 0) {
             if let open {
-                Button(action: open) { text(expanded ? all : folded.blocks) }.buttonStyle(.plain)
+                Button(action: open) { text(expanded ? all : folded.blocks, marked) }.buttonStyle(.plain)
             } else {
-                text(expanded ? all : folded.blocks)
+                text(expanded ? all : folded.blocks, marked)
             }
             if folded.cut {
                 Button(expanded ? "收起" : "展开") { expanded.toggle() }
@@ -31,12 +32,12 @@ struct QuoteRecord: View {
         .onHover { hovered = $0 }
     }
 
-    private func text(_ blocks: [QuoteMarkup.Block]) -> some View {
+    private func text(_ blocks: [QuoteMarkup.Block], _ marked: Bool) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Circle().fill(Color.quoteDot).frame(width: 7, height: 7).padding(.top, size * 0.45).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: size * 0.4) {
-                    ForEach(blocks.indices, id: \.self) { line(blocks[$0]) }
+                    ForEach(blocks.indices, id: \.self) { line(blocks[$0], marked) }
                 }
                 .font(.system(size: size)).lineSpacing(size * 0.35).foregroundStyle(Color.tone(.ink))
                 if !note.isEmpty { CommentBox(text: note, size: size - 1.5) }
@@ -51,8 +52,8 @@ struct QuoteRecord: View {
         return words
     }
 
-    @ViewBuilder private func line(_ block: QuoteMarkup.Block) -> some View {
-        let words = Text(chinese(QuoteMarkup.inline(block.text)))
+    @ViewBuilder private func line(_ block: QuoteMarkup.Block, _ marked: Bool) -> some View {
+        let words = Text(chinese(marked ? QuoteMarkup.inline(block.text) : AttributedString(block.text)))
         if case .item(let marker) = block.kind {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(marker).frame(minWidth: 12, alignment: .trailing)

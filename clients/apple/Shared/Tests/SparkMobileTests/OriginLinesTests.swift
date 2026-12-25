@@ -10,6 +10,12 @@ import Testing
         #expect(OriginLines(blocks, kept: [blocks[0].id], year: 2025)?.hidden.count == 2)
     }
 
+    @Test func aQuoteOfThePhoneKeepsItsSigns() {
+        #expect(!QuoteMarkup.isMarked("if a == b and *c* # install"))
+        #expect(QuoteMarkup.literal("# install\na == b").map(\.text) == ["# install", "a == b"])
+        #expect(QuoteMarkup.isMarked("**重点**") && QuoteMarkup.isMarked("- 一项") && QuoteMarkup.isMarked("### 结论"))
+    }
+
     @Test func aListThatSaysSomethingElseStays() {
         #expect(OriginLines(ArticleBlock.parse("- 来源：城市笔记\n- 别的")) == nil)
         #expect(OriginLines(ArticleBlock.parse("- 发布时间：[今天](https://example.org)")) == nil)

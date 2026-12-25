@@ -37,6 +37,20 @@ public enum QuoteMarkup {
         return value
     }
 
+    /// What was marked on a phone is the words as they were shown, and a star or a sign in them is one of theirs.
+    /// Only a quote that shows signs a reader would not see on the screen is read as Markdown.
+    public static func isMarked(_ source: String) -> Bool {
+        source.contains(/\*\*\S|\]\(https?:|\[\^[^\]\s]+\]|(?:^|\n)\s*(?:#{2,6}|>|[-*+])[ \t]/)
+    }
+
+    /// The lines as they are.
+    public static func literal(_ source: String) -> [Block] {
+        source.split(whereSeparator: \.isNewline).compactMap { line in
+            let text = line.trimmingCharacters(in: .whitespaces)
+            return text.isEmpty ? nil : Block(kind: .paragraph, text: text)
+        }
+    }
+
     public static func plain(_ source: String) -> String {
         blocks(source).map { String(inline($0.text).characters) }.joined(separator: " ")
     }

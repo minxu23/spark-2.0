@@ -139,7 +139,8 @@ import SparkCore
 
     /// The list at the start of the text that the line below the title says instead. An episode keeps its text.
     public var originLines: OriginLines? {
-        guard item.kind != .job else { return nil }
+        // A page that was only just read has no line below a title, and would lose what its list says.
+        guard item.kind != .job, document != nil, !["播客", "简报"].contains(item.category ?? "") else { return nil }
         let marked = Set(record.highlights.compactMap { highlight in highlight.section == text ? spots[highlight.id]?.path.first : nil })
         return OriginLines(blocks[text] ?? [], kept: marked)
     }
@@ -149,7 +150,7 @@ import SparkCore
         guard let origin = originLines, let document else { return facts }
         let written = Self.written(document), kind = item.category.flatMap { $0.isEmpty ? nil : $0 } ?? "文章"
         var seen = Set<String>()
-        return [kind, origin.source ?? item.source ?? "", written.author ?? "", origin.published ?? written.published.map { Self.day($0) + "发布" } ?? "", origin.collected ?? ""]
+        return [kind, origin.source ?? item.source ?? "", written.author ?? "", origin.published ?? written.published.map { Self.day($0) + "发布" } ?? "", origin.collected ?? "", written.seconds.map(ArticleFacts.duration) ?? ""]
             .filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
@@ -282,7 +283,8 @@ import SparkCore
             go(to: highlight.section, block: spot.path[0])
         case .body, nil:
             // Only the title may have them, and then the article opens where it was left. To know that, all of it is read.
-            let parts = sections.map { ($0, blocks[$0] ?? []) }, rev = document?.rev, jumps = jumps, section = section
+            let hidden = originLines?.hidden ?? [], text = text
+            let parts = sections.map { part in (part, (blocks[part] ?? []).filter { part != text || !hidden.contains($0.id) }) }, rev = document?.rev, jumps = jumps, section = section
             seeking = Task {
                 let found = await Task.detached { parts.lazy.compactMap { part in part.1.first { $0.holds(words) }.map { (part.0, $0.id) } }.first }.value
                 // The person went elsewhere meanwhile, or the text is another one.

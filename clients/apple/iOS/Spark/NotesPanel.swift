@@ -119,9 +119,9 @@ struct NotesPanel: View {
     private func former(_ note: EarlierNotes.Item) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if let quote = note.quote {
-                QuoteRecord(words: quote, note: note.note)
+                QuoteRecord(words: quote, note: note.note).textSelection(.enabled)
             } else if !note.note.isEmpty {
-                CommentBox(text: note.note)
+                CommentBox(text: note.note).textSelection(.enabled)
             }
             HStack(spacing: 24) {
                 if note.places.count == 1, let place = note.places.first {
@@ -159,10 +159,18 @@ struct NotesPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             if let quote {
                 QuoteRecord(words: quote, note: note, open: open)
+                if let remark { Text(remark).font(.meta).foregroundStyle(Color.tone(.warm)) }
             } else {
-                Button(action: open) { CommentBox(text: note).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(.plain)
+                // The words were not found again. The row still opens what was written.
+                Button(action: open) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !note.isEmpty { CommentBox(text: note) }
+                        if let remark { Text(remark).font(.meta).foregroundStyle(Color.tone(.warm)) }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
             }
-            if let remark { Text(remark).font(.meta).foregroundStyle(Color.tone(.warm)) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .plainRow()
