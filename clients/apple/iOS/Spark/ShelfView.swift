@@ -177,7 +177,7 @@ struct ShelfView: View {
         var all = [part(.starred, Image(.star), lists.map { connection.count(.starred, service: $0.starred).words }),
                    part(.later, Image(.later), lists.map { connection.count(.later, service: $0.later).words }),
                    Tile(title: "保险箱", icon: Image(systemName: vault.isOpen ? "lock.open" : "lock"), count: "", isOpen: false, open: {
-                       (place.base, place.shelf, place.topics, place.vault) = (nil, nil, false, true)
+                       (place.base, place.shelf, place.visit, place.topics, place.vault) = (nil, nil, nil, false, true)
                    }, state: vault.isOpen ? "已解锁" : "已锁上")]
         if episodes != nil {
             all.append(Tile(title: "主题", icon: Image(systemName: "line.3.horizontal.decrease"), count: topics?.words ?? "", isOpen: place.topics && width != .compact) {
