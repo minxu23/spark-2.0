@@ -651,4 +651,63 @@ let x = 1
         wait { service.note("far", "m1") == "这台手机改的" }
         shot("75-service-mark")
     }
+
+    @Test fun asksTheLibraryAndWritesReviews() {
+        start()
+        // As if a model had answered on an earlier day.
+        val folder = File(app.filesDir, "Library/Questions/all.library").apply { mkdirs() }
+        val id = collect("怎样过早晨", "早晨要留白，不要排满。".repeat(60))
+        collect("A quiet morning", "# A quiet morning\n\n" + "People plan a quiet morning and leave most things out of it, which surprised the author a lot.\n\n".repeat(6))
+        File(folder, "turns").writeText("""{"turns":[{"question":"早晨怎么过比较好？","answer":"几篇都说要**留白** [1]：\n\n- 不要排满\n- 先喝茶，再看消息","cited":[{"number":1,"title":"怎样过早晨","id":"$id","kind":"剪藏","day":"2026-12-24","source":"剪藏"}],"model":"trial-model","writer":"试用"}],"kept":0}""")
+        screen.onNodeWithText("复盘").performClick()
+        waitFor("写好的复盘会列在这里")
+        shot("60-review")
+        screen.onNodeWithText("阅读复盘").performClick()
+        waitFor("近 7 天没有阅读记录")
+        screen.onNodeWithText("取消").performClick()
+        screen.onNodeWithText("剪藏复盘").performClick()
+        waitFor("先选一个模型")
+        screen.onNodeWithText("先选一个模型").performClick()
+        waitFor("模型服务")
+        screen.runOnUiThread { app.session.episodes!!.assistant.save(ModelChoice(ModelChoice.Provider.OPEN_ROUTER, "maker/trial-model"), "synthetic") }
+        screen.onNodeWithText("关闭").performClick()
+        waitFor("会把这 2 篇的标题")
+        shot("61-write")
+        screen.onNodeWithText("取消").performClick()
+        screen.onNodeWithText("讨论").performClick()
+        waitFor("几篇都说要留白")
+        shot("62-discussion")
+        screen.onNodeWithText("怎样过早晨").performClick()
+        wait { texts().any { "早晨要留白" in it.text } }
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("存成复盘")
+        screen.onNodeWithText("存成复盘").performClick()
+        waitFor("已存成一篇复盘")
+        screen.onNodeWithText("打开").performClick()
+        waitFor("用到的原文 1 篇")
+        shot("63-report")
+        screen.onNodeWithText("用到的原文 1 篇").performClick()
+        screen.onNodeWithText("怎样过早晨").performClick()
+        wait { texts().any { "早晨要留白" in it.text } }
+        repeat(3) { screen.onNodeWithContentDescription("返回").performClick(); screen.waitForIdle() }
+        waitFor("复盘和报告")
+        waitFor("讨论：早晨怎么过比较好？")
+        shot("64-reviews")
+        screen.onNodeWithText("书架").performClick()
+        screen.onNodeWithText("全部资料").performClick()
+        waitFor("A quiet morning")
+        screen.onNodeWithText("A quiet morning").performClick()
+        waitFor("翻译成中文")
+        shot("65-foreign")
+        screen.onNodeWithText("翻译成中文").performClick()
+        waitFor("还没有译文的 6 段")
+        shot("66-translate")
+        screen.onNodeWithText("取消").performClick()
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        screen.onNodeWithText("追问…").performClick()
+        waitFor("根据这一篇的内容回答")
+        screen.onNode(hasSetTextAction() and hasText("输入问题")).performTextInput("作者为什么惊讶？")
+        shot("67-follow-up")
+        assertEquals("作者为什么惊讶？", app.session.episodes!!.discussion(app.session.openLibrary()!!.list(dev.sparkcloud.spark2.core.ShelfFilter()).state.value.items.first { it.title == "A quiet morning" }.id).draft)
+    }
 }

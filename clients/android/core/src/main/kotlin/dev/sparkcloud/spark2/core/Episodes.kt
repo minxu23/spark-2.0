@@ -94,6 +94,8 @@ class Episodes internal constructor(
     ) {
         val running get() = jobs.firstOrNull { it.step == Job.Step.RUNNING }
         val open get() = jobs.filter { it.isOpen }
+        /** Something was sent, or will be, and its answer is waited for. */
+        val isAwaited get() = running != null || asking > 0
         fun job(id: String) = jobs.firstOrNull { it.id == id }
     }
 

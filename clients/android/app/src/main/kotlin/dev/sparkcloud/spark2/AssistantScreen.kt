@@ -90,7 +90,7 @@ fun AssistantScreen(assistant: Assistant, saved: () -> Unit, close: () -> Unit) 
             Field(model, { model = it; changed() }, "模型名", hint = "模型名", keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
             // The names of OpenRouter carry their maker.
             Pills(provider.suggestions.map { it to it.substringAfterLast('/') }, model) { model = it; changed() }
-            Meta("小结和整理稿都用这个模型。用到时，会把相关文章的正文或节目的文字稿发给这个模型服务。Spark 不会自动换成别的。")
+            Meta("小结、翻译、提问和复盘都用这个模型。用到时，会把相关文章的正文、笔记或节目的文字稿发给这个模型服务。Spark 不会自动换成别的。")
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (test != null) Working("正在测试…") else PlainButton("测试一下") {
@@ -113,7 +113,7 @@ fun AssistantScreen(assistant: Assistant, saved: () -> Unit, close: () -> Unit) 
 
 /** A few choices beside each other, over as many lines as they need. */
 @Composable
-private fun <T> Pills(choices: List<Pair<T, String>>, chosen: T, choose: (T) -> Unit) =
+fun <T> Pills(choices: List<Pair<T, String>>, chosen: T, choose: (T) -> Unit) =
     FlowRow(Modifier.selectableGroup(), Arrangement.spacedBy(8.dp)) {
         choices.forEach { (value, name) ->
             val on = value == chosen

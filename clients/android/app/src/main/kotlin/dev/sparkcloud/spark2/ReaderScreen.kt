@@ -98,7 +98,9 @@ import dev.sparkcloud.spark2.core.Bilingual
 import dev.sparkcloud.spark2.core.Clipper
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.Highlight
+import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.ReaderPage
+import dev.sparkcloud.spark2.core.ShelfItem
 import dev.sparkcloud.spark2.core.ReadingRecord
 import dev.sparkcloud.spark2.core.ReadingSection
 import dev.sparkcloud.spark2.core.ReadingStyle
@@ -130,6 +132,8 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
     val owner = LocalLifecycleOwner.current
     // Another device may write about it meanwhile.
     LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { connection.sync.watch(page) } }
+    // Who only glanced at it did not read it.
+    if (connection.isLocal) LaunchedEffect(owner, state.document != null) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { delay(ReadingRecord.STAY * 1000); page.stayed() } }
     DisposableEffect(page) {
         page.isOpen = true
         onDispose {
@@ -229,6 +233,7 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
                 if (page.hasWebPictures) entry("把图片存到手机") { session.work { clipper.fetchPictures(page.item.id); page.open() } }
                 entry("编辑") { place.over = Place.Over.Edit(page.item.id) }
             }
+            if (clipper != null && session.episodes != null && state.current.isNotEmpty()) entry("追问…") { place.over = Place.Over.Ask(page.item.id) }
             if (clipper != null) session.episodes?.let { EpisodeActions(page, it, place, { listening = true }) { menu = false } }
             if (!connection.isLocal && connection.canChoose) {
                 HorizontalDivider(color = Spark.colors.rule)
@@ -385,6 +390,7 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
                 if (connection.isLocal && page.item.kind == ResourceKind.DOC) {
                     Clipping(connection, page)
                     session.episodes?.let { EpisodeBar(page, it, place) }
+                    ReportSources(page, place)
                 }
                 if (state.current.isEmpty()) Note("这份资料没有可读的文字。")
             }
@@ -409,7 +415,7 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
             }
         }
         // The end of a summary is not the end of the article.
-        item { Box(column.heightIn(min = 1.dp)) { if (page.canNote && section == state.sections.lastOrNull()) ReadingEnd(state, notes) } }
+        item { Box(column.heightIn(min = 1.dp)) { if (page.canNote && section == state.sections.lastOrNull()) ReadingEnd(state, notes, if (connection.isLocal && page.item.kind == ResourceKind.DOC && session.episodes != null) ({ place.over = Place.Over.Ask(page.item.id) }) else null) } }
     }
     undo?.let { ids ->
         Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp + bottom).clip(CircleShape).background(Spark.colors.control).semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 18.dp),
@@ -428,7 +434,7 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
 
 /** Below the last paragraph: what stays from the article, and the way to its notes. */
 @Composable
-private fun ReadingEnd(state: ReaderPage.State, open: () -> Unit) = Column(Modifier.padding(top = 36.dp), Arrangement.spacedBy(12.dp)) {
+private fun ReadingEnd(state: ReaderPage.State, open: () -> Unit, ask: (() -> Unit)?) = Column(Modifier.padding(top = 36.dp), Arrangement.spacedBy(12.dp)) {
     HorizontalDivider(color = Spark.colors.rule)
     val reflection = state.record.reflection
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Spark.colors.soft).clickable(role = Role.Button, onClick = open).padding(16.dp), Arrangement.spacedBy(6.dp)) {
@@ -441,6 +447,28 @@ private fun ReadingEnd(state: ReaderPage.State, open: () -> Unit) = Column(Modif
         Text("这篇的笔记")
         Text("${all.size} 处划线" + if (notes > 0) "，$notes 条笔记" else "", color = Spark.colors.muted)
     }
+    if (ask != null) PlainButton("追问这一篇", run = ask)
+}
+
+/** The articles that a report of this phone was made of. */
+@Composable
+private fun ReportSources(page: ReaderPage, place: Place) {
+    val library = (LocalContext.current.applicationContext as SparkApp).session.library ?: return
+    var sources by remember { mutableStateOf(emptyList<LocalLibrary.Source>()) }
+    var open by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(page, open) { sources = library.sources(page.item.id) }
+    if (sources.isEmpty()) return
+    PlainButton("用到的原文 ${sources.size} 篇") { open = true }
+    if (open) AlertDialog({ open = false }, { PlainButton("关闭") { open = false } }, containerColor = Spark.colors.paper, title = { Text("用到的原文") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            sources.forEach { source ->
+                val title = source.title
+                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(title != null, "打开这一篇", Role.Button) { open = false; place.follow(ShelfItem.Key(ResourceKind.DOC, source.id)) }.padding(vertical = 8.dp), Alignment.CenterStart) {
+                    Text(title ?: "已经不在资料库里", color = if (title == null) Spark.colors.muted else Spark.colors.ink)
+                }
+            }
+        }
+    })
 }
 
 /** What is still missing of a page that was collected here. */
