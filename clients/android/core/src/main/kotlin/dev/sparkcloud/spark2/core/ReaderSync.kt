@@ -76,6 +76,7 @@ internal suspend fun ReaderPage.join(service: PersonalState): Boolean {
     if (connection.ended || state.value.document?.rev != document.rev || store.record(item.key).version != version) return false
     val listed = connection.listed(item)
     val time = connection.session.now()
+    val taken = mutableMapOf<ReadingSection, ReadingPlace>()
     store.change(item.key, tells = false) { old ->
         // The service was set back. Its numbers go on from the backup, so a lower one shows that only for a while.
         var new = if (old.version != null && (service.version < old.version || service.restored != old.restored)) old.startedOver() else old
@@ -89,10 +90,13 @@ internal suspend fun ReaderPage.join(service: PersonalState): Boolean {
             val own = new.places[section]?.paragraph
             val text = before.paragraphs[section]?.getOrNull(paragraph)
             if (section == before.section || text == null || own == paragraph || own != null && own != new.filed[section]) continue
-            new = new.copy(places = new.places + (section to ReadingPlace(paragraph, PassageSeal.of(text))), filed = new.filed + (section to paragraph))
+            val place = ReadingPlace(paragraph, PassageSeal.of(text))
+            taken[section] = place
+            new = new.copy(places = new.places + (section to place), filed = new.filed + (section to paragraph))
         }
         new.copy(version = service.version, restored = service.restored)
     }
+    goesOn(taken)
     refresh()
     if (takesMarks) {
         // Where the service knows a highlight, its place counts. The others are looked for here.

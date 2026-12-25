@@ -38,7 +38,7 @@ class Connection internal constructor(
         val asked = session.now()
         client.brief(ShelfList.midnight(java.time.Instant.now())).also { remember(it.items, asked) }
     }
-    internal val writer = WritingClient(client.route, token, client.transport)
+    internal val writer = WritingClient(client.route, token, client.transport, session.background)
     /** Brings the notes and choices of a service here and back. */
     val sync = ReadingSync(this)
     /** The items as the service listed them last. */
@@ -237,7 +237,7 @@ class Connection internal constructor(
 
     /** An article got new words here. */
     internal suspend fun changed(id: String) {
-        pages[ShelfItem.Key(ResourceKind.DOC, id)]?.open()
+        pages[ShelfItem.Key(ResourceKind.DOC, id)]?.renew()
         refreshSoon()
     }
 
@@ -357,7 +357,7 @@ class MobileSession(
         local?.let { return it }
         val info = LocalLibrary.INFO
         val store = ReadingStore(parts.library.notes, ReadingStore.Identity("local", info.workspace, info.member), scope, background)
-        val new = Connection(ReadingClient(LocalLibrary.ROUTE, "local", parts.library.transport(store::states)), "local", info, ServiceMode.TEAM, Long.MAX_VALUE,
+        val new = Connection(ReadingClient(LocalLibrary.ROUTE, "local", parts.library.transport(store::states), background), "local", info, ServiceMode.TEAM, Long.MAX_VALUE,
                              this, store, parts.library)
         new.clipper = Clipper(parts.library, parts.reader, parts.loader, parts.fitter, scope, background) { new.changed(it.id) }
         local = new
@@ -468,7 +468,7 @@ class MobileSession(
         work?.cancel()
         work = scope.launch {
             try {
-                val paired = ReadingClient.pair(link, name.ifEmpty { "手机" }, chosen, transport)
+                val paired = ReadingClient.pair(link, name.ifEmpty { "手机" }, chosen, transport, background)
                 wait(paired.client, paired.token, link.service, paired.status, remember)
                 // The person has just asked for this service.
                 if (_connection.value?.token == paired.token) showService()
@@ -526,7 +526,7 @@ class MobileSession(
             _remembers.value = !store.clear()
         }
         // This phone reads one space at a time, so it gives the earlier one back.
-        withdraw(old?.client ?: replaced?.let { ReadingClient(it.route, it.token, transport) })
+        withdraw(old?.client ?: replaced?.let { ReadingClient(it.route, it.token, transport, background) })
         stopLibrarySync()
         val identity = ReadingStore.Identity(service.key, info.workspace, info.member)
         old?.end(keepsQuotes = old.store.identity == identity)
@@ -595,8 +595,8 @@ class MobileSession(
         work = null
         val client = when (page) {
             // It may have been registered, so withdraw it with the credential it would have.
-            is Pairing.Sending -> ReadingClient(page.link.route, credential, transport)
-            is Pairing.Uncertain -> ReadingClient(page.link.route, credential, transport)
+            is Pairing.Sending -> ReadingClient(page.link.route, credential, transport, background)
+            is Pairing.Uncertain -> ReadingClient(page.link.route, credential, transport, background)
             else -> waiting?.client
         }
         withdraw(client, after = stopped)
@@ -613,7 +613,7 @@ class MobileSession(
         _restoreProblem.value = null
         _remembers.value = true
         replaced = saved.earlier
-        val client = ReadingClient(saved.route, saved.token, transport)
+        val client = ReadingClient(saved.route, saved.token, transport, background)
         work = scope.launch {
             try {
                 val status = client.status()
@@ -665,14 +665,14 @@ class MobileSession(
     fun disconnect(): Job {
         val connection = _connection.value
         val saved = store.load()
-        val client = connection?.client ?: saved?.let { ReadingClient(it.route, it.token, transport) }
+        val client = connection?.client ?: saved?.let { ReadingClient(it.route, it.token, transport, background) }
         // Given up as well, or a pairing that fails later would bring it back.
         val earlier = (saved?.earlier ?: replaced)?.takeIf { !busy }
         if (!busy) replaced = null
         forget(connection?.token ?: saved?.token, null)
         return scope.launch {
             // Its service may not answer for a long time.
-            earlier?.let { launch { try { ReadingClient(it.route, it.token, transport).leave() } catch (_: ReadingProblem) {} } }
+            earlier?.let { launch { try { ReadingClient(it.route, it.token, transport, background).leave() } catch (_: ReadingProblem) {} } }
             try {
                 client?.leave()
             } catch (problem: ReadingProblem) {

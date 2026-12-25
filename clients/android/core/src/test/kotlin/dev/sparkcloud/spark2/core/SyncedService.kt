@@ -14,6 +14,9 @@ import kotlinx.serialization.json.jsonPrimitive
 
 /** A service that keeps the articles and the personal state of one member by the rules of `workspace.py`, `continuity.py` and `exact_marks.py`. */
 class SyncedService : Transport {
+    /** What an episode says besides its text. */
+    var summary = ""
+
     class Article(var title: String, var body: String, var rev: Int = 1, var archived: Boolean = false, var shared: Boolean = false, var category: String = "", var source: String = "",
                   var files: List<Map<String, String>> = emptyList(), starred: Boolean = false, remark: String = "") {
         var version = 0
@@ -112,7 +115,7 @@ class SyncedService : Transport {
                                     "body" to article.body, "attachments" to article.files))
             }
             "reader" -> if (article == null || article.archived) refusal(404, "not_found") else
-                reply(mapOf("kind" to "doc", "id" to id, "title" to article.title, "rev" to article.rev, "updated" to 100, "body" to article.body, "summary" to "", "section" to "body",
+                reply(mapOf("kind" to "doc", "id" to id, "title" to article.title, "rev" to article.rev, "updated" to 100, "body" to article.body, "summary" to summary, "section" to "body",
                             "paragraph" to article.paragraph, "marks" to article.notes, "version" to article.readingVersion, "owner" to "owner", "shared" to article.shared))
             "reading_save" -> {
                 if (number("version") != article!!.readingVersion || number("rev") != article.rev) return conflict()

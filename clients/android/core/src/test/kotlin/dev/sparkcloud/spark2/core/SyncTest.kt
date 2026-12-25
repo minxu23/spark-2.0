@@ -491,6 +491,39 @@ class SyncTest {
         assertEquals(false, connection.merged(connection.shelf.state.value.items.single()).starred)
         assertNotNull(connection.shelf.state.value.items.single().starred)
     }
+
+    @Test fun aFullArticleSaysWhyAHighlightStaysHere() = runTest {
+        val page = phone().open()
+        service.most = 0
+        val id = page.highlight(listOf(1), 0, 3)!!
+        until("refused") { id in page.state.value.stuck }
+        assertTrue("500 条" in page.connection.sync.problem.value!!)
+    }
+
+    @Test fun thePlaceInTheOtherDraftIsTakenOver() = runTest {
+        service.summary = "小结一\n\n小结二\n\n小结三"
+        there.fields["positions"] = json.parseToJsonElement("""{"summary":{"section":"summary","paragraph":2}}""")
+        there.version += 1
+        val page = phone().open()
+        assertEquals(ReadingSection.BODY, page.state.value.section)
+        assertEquals(2, page.place(ReadingSection.SUMMARY))
+    }
+
+    @Test fun aScreenThatClosesDoesNotHoldANoteBack() = runTest {
+        val connection = phone()
+        val page = connection.page(item("a"))
+        service.slow = 1000
+        val screen = launch { page.open() }
+        runCurrent()
+        advanceTimeBy(100)
+        runCurrent()
+        page.setReflection("刚写的")
+        val leaving = launch { page.leave() }
+        runCurrent()
+        screen.cancel()
+        until("sent") { there.remark == "刚写的" }
+        leaving.cancel()
+    }
 }
 
 private val kotlinx.serialization.json.JsonElement.jsonPrimitiveContent get() = (this as JsonPrimitive).content

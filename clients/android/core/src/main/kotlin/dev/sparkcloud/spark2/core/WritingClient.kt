@@ -3,6 +3,8 @@ package dev.sparkcloud.spark2.core
 import dev.sparkcloud.spark2.core.ReadingProblem.Kind
 import java.util.Base64
 import java.util.UUID
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -11,7 +13,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.encodeToJsonElement
 
 /** What a phone may change on the service, while the person has syncing on. */
-internal class WritingClient(private val route: ServiceRoute, private val token: String, private val transport: Transport) {
+internal class WritingClient(private val route: ServiceRoute, private val token: String, private val transport: Transport, private val background: CoroutineContext) {
     private enum class Operation(val key: String) {
         PUT("put"), ARCHIVE("archive"), RESTORE("restore"), PERSONAL("personal_patch"), READING("reading_save")
     }
@@ -29,9 +31,9 @@ internal class WritingClient(private val route: ServiceRoute, private val token:
         var problem = ReadingProblem(Kind.UNREACHABLE)
         for (index in route.addresses.indices.map { (preferred + it) % route.addresses.size }) {
             try {
-                val reply = transport.send(ReadingClient.message(route, index, operation.key, token, fields, tried = false, once = true))
+                val reply = transport.send(withContext(background) { ReadingClient.message(route, index, operation.key, token, fields, tried = false, once = true) })
                 preferred = index
-                return ReadingClient.decode(reply)
+                return withContext(background) { ReadingClient.decode<T>(reply) }
             } catch (failure: ReadingProblem) {
                 when (failure.kind) {
                     Kind.UNREACHABLE -> Unit
@@ -61,9 +63,9 @@ internal class WritingClient(private val route: ServiceRoute, private val token:
     private fun text(id: String, base: Int, title: String, body: String) = mapOf(
         "id" to JsonPrimitive(id), "base" to JsonPrimitive(base), "request" to JsonPrimitive(UUID.randomUUID().toString()), "title" to JsonPrimitive(title), "body" to JsonPrimitive(body))
 
-    private fun fields(files: List<NamedFile>) = JsonArray(files.map {
-        JsonObject(mapOf("name" to JsonPrimitive(it.name), "data" to JsonPrimitive(Base64.getEncoder().encodeToString(it.data)), "sha256" to JsonPrimitive(fingerprint(it.data))))
-    })
+    private suspend fun fields(files: List<NamedFile>) = withContext(background) {
+        JsonArray(files.map { JsonObject(mapOf("name" to JsonPrimitive(it.name), "data" to JsonPrimitive(Base64.getEncoder().encodeToString(it.data)), "sha256" to JsonPrimitive(fingerprint(it.data)))) })
+    }
 
     /** Moves the person's own article into the trash or back. Either one ends the sharing. */
     suspend fun setArchived(archived: Boolean, id: String, rev: Int) {

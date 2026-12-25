@@ -38,6 +38,8 @@ class ReadingSync internal constructor(private val connection: Connection) {
     internal var isCutOff = false
         private set
     private var countsChanged = false
+    /** Articles of this person that were found to be no reports. */
+    internal val own = mutableSetOf<ShelfItem.Key>()
 
     /** Whether this service and this person can sync at all. */
     val isPossible get() = !connection.isLocal && connection.info.mayWrite && connection.info.continuity.hasPersonal
@@ -101,7 +103,7 @@ class ReadingSync internal constructor(private val connection: Connection) {
             if (key in fresh) continue
             settle(key)
             // Without a network the others would only wait as well.
-            if (isCutOff) return
+            if (isCutOff && !stillAnswers()) return
         }
         sendPlaces()
     }
@@ -111,7 +113,7 @@ class ReadingSync internal constructor(private val connection: Connection) {
     /** Where the person read on without a network. A device that read later wins, as it does when the article is opened. */
     private suspend fun sendPlaces() {
         for ((key, _) in store.all.entries.filter { it.value.unsent && it.key !in skipped }.sortedByDescending { it.value.moved ?: 0 }.take(10).map { it.toPair() }) {
-            if (!isOn || isCutOff) return
+            if (!isOn || isCutOff && !stillAnswers()) return
             connection.pages[key]?.takeIf { it.state.value.document != null }?.let { it.report(); continue }
             val page = quiet(key)
             page.read()
@@ -120,7 +122,7 @@ class ReadingSync internal constructor(private val connection: Connection) {
                 if (page.place == null) store.change(key, shows = false) { it.copy(unsent = false) }
                 page.report()
                 settle(key, page, leaving = true)
-            } else if (isUnreadable(page, key)) return
+            } else isUnreadable(page, key)
         }
     }
 
@@ -134,15 +136,18 @@ class ReadingSync internal constructor(private val connection: Connection) {
             while (leaving && isOn && key in running) delay(20)
             return
         }
-        try {
-            do {
-                again -= key
-                val isDone = round(key, on, this.leaving.remove(key))
-            } while (isDone && key in again && isOn)
-        } finally {
-            running -= key
-            rest()
-        }
+        // A screen that closes meanwhile must not end it, because others count on it.
+        scope.launch {
+            try {
+                do {
+                    again -= key
+                    val isDone = round(key, on, this@ReadingSync.leaving.remove(key))
+                } while (isDone && key in again && isOn)
+            } finally {
+                running -= key
+                rest()
+            }
+        }.join()
     }
 
     /** Shows what another device changes in an article while it stays on the screen. Ends with the task that called it. */
@@ -197,10 +202,11 @@ class ReadingSync internal constructor(private val connection: Connection) {
                 if (!isOn) return false
                 // The places of the marks belong to the present text, not to the one that is open here.
                 if (page.state.value.document?.rev != document.rev || (state.rev ?: document.rev) != document.rev || !page.join(state)) return@repeat
-                send(page, document, state.version, leaving)
                 isCutOff = false
                 skipped -= key
                 if (skipped.isEmpty()) _problem.value = null
+                // What it says about the limit stays.
+                send(page, document, state.version, leaving)
                 return true
             } catch (problem: ReadingProblem) {
                 // The article or another device moved on. Read both again.
@@ -213,12 +219,17 @@ class ReadingSync internal constructor(private val connection: Connection) {
         return false
     }
 
-    /** True when the service cannot be reached at all. */
-    private fun isUnreadable(page: ReaderPage, key: ShelfItem.Key): Boolean {
+    /** After one article did not get through: whether the service is there for the others. */
+    internal suspend fun stillAnswers(): Boolean {
+        try { connection.client.status() } catch (_: ReadingProblem) { return false }
+        isCutOff = false
+        return true
+    }
+
+    private fun isUnreadable(page: ReaderPage, key: ShelfItem.Key) {
         val failure = page.failure
         if (failure != null && !failure.isPassing) skipped += key else later()
         if (failure?.isPassing == true) isCutOff = true
-        return failure?.isPassing == true
     }
 
     private suspend fun send(page: ReaderPage, document: ReaderDocument, base: Int, leaving: Boolean) {

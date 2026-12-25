@@ -222,6 +222,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             File(making, "entry.json").replace(json.encodeToString(entry).toByteArray())
             if (folder(entry.id).exists()) throw FileAlreadyExistsException(entry.id)
             Files.move(making.toPath(), folder(entry.id).toPath(), StandardCopyOption.ATOMIC_MOVE)
+            // It is back, so an earlier deletion says nothing any more.
+            grave(entry.id).delete()
         } catch (_: IOException) {
             making.deleteRecursively()
             throw Problem(Problem.Kind.DISK)
@@ -450,7 +452,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     /** Refuses when the article is no longer the one that was opened. */
     suspend fun save(id: String, base: Int, title: String, body: String): Int = work {
         val entry = named(id, present = true)
-        val clean = title.trim().firstPoints(TITLE_LIMIT)
+        // The service allows longer ones. Nobody shortened it here.
+        val clean = title.trim().let { if (it == entry.title) it else it.firstPoints(TITLE_LIMIT) }
         when {
             // The same again, after the app was ended before it heard of the first time.
             entry.title == clean && text(entry) == body -> entry.rev

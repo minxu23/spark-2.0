@@ -2,6 +2,9 @@ package dev.sparkcloud.spark2.core
 
 import dev.sparkcloud.spark2.core.ReadingProblem.Kind
 import java.util.Base64
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -12,7 +15,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * Everything a phone may ask. No operation here writes documents, reading state or tasks, and there is no way to name
  * another one. [WritingClient] holds those that do.
  */
-class ReadingClient(val route: ServiceRoute, private val token: String, internal val transport: Transport) {
+class ReadingClient(val route: ServiceRoute, private val token: String, internal val transport: Transport, private val background: CoroutineContext = EmptyCoroutineContext) {
     internal enum class Operation(val key: String) {
         CAPABILITIES("capabilities"), SHELF("shelf"), FACETS("shelf_facets"), BRIEF("brief"), READER("reader"), READ("read"), STATUS("pair_status"), LEAVE("pair_leave"),
         PERSONAL("personal_get"), RECENT("continuity_list"), REPORT("report_get"), VERSIONS("versions"), PULL("pull")
@@ -29,10 +32,11 @@ class ReadingClient(val route: ServiceRoute, private val token: String, internal
         for (index in route.addresses.indices.map { (first + it) % route.addresses.size }) {
             try {
                 val tried = route.addresses.size == 1 || index == answered
-                val reply = transport.send(message(route, index, operation.key, token, fields.toMap(), tried, once = false))
+                val reply = transport.send(withContext(background) { message(route, index, operation.key, token, fields.toMap(), tried, once = false) })
                 preferred = index
                 answered = index
-                return decode(reply)
+                // Pictures make it long.
+                return withContext(background) { decode<T>(reply) }
             } catch (failure: ReadingProblem) {
                 when (failure.kind) {
                     Kind.UNREACHABLE -> if (index == answered) answered = null
@@ -166,8 +170,8 @@ class ReadingClient(val route: ServiceRoute, private val token: String, internal
         private class Receipt(val token: String)
 
         /** Exchanges the one-time code. Pass the same [credential] when the person tries again after `LOST`. */
-        suspend fun pair(link: PairingLink, label: String, credential: String, transport: Transport): Paired {
-            fun client(token: String, index: Int) = ReadingClient(link.route, token, transport).also { it.preferred = index }
+        suspend fun pair(link: PairingLink, label: String, credential: String, transport: Transport, background: CoroutineContext = EmptyCoroutineContext): Paired {
+            fun client(token: String, index: Int) = ReadingClient(link.route, token, transport, background).also { it.preferred = index }
             var problem = ReadingProblem(Kind.UNREACHABLE)
             for (index in link.route.addresses.indices) {
                 try {

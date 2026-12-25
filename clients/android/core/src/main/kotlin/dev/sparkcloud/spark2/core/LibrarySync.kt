@@ -110,6 +110,8 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
     private val file = File(File(library.root, "Sync"), account)
     private val way = File(file.path + ".sending")
     private var contents = Contents(identity = connection.store.identity)
+    /** What the file holds. */
+    private var written = contents
     private var pairs = mutableMapOf<String, Pair>()
     private var loaded = false
     private var unsaved = 0
@@ -147,6 +149,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         if (loaded) return true
         val data = try { file.contents() } catch (_: IOException) { return false }
         if (data != null) contents = decodeOrNull<Contents>(String(data))?.takeIf { it.version == 1 && it.identity == contents.identity } ?: return false
+        written = contents
         pairs = contents.pairs.toMutableMap()
         val place = connection.route.place
         if (contents.place != place) {
@@ -166,8 +169,13 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
 
     private fun write() {
         contents = contents.copy(pairs = pairs.toMap())
+        store(contents)
+    }
+
+    private fun store(new: Contents) {
         file.parentFile.makeFolder()
-        file.replace(json.encodeToString(contents).toByteArray())
+        file.replace(json.encodeToString(new).toByteArray())
+        written = new
     }
 
     private fun writeWay() {
@@ -211,7 +219,11 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         if (!load()) return _state.update { it.copy(problem = "同步记录暂时读不出来，内容还在。请稍后再试。") }
         contents = contents.copy(on = on)
         _state.update { it.copy(isOn = on, isAnswered = true, problem = null) }
-        try { save(always = true) } catch (problem: Problem) { _state.update { it.copy(problem = problem.words) } }
+        try { save(always = true) } catch (problem: Problem) {
+            // The answer counts, although the notes cannot be written now.
+            val isKept = try { store(written.copy(on = on)); true } catch (_: IOException) { false }
+            _state.update { it.copy(problem = if (isKept) problem.words else "这个开关没有存下来，下次打开 Spark 时可能要再设一次。") }
+        }
         if (on) scope.launch { run(whole = true) } else {
             timer?.cancel()
             unread = emptyList(); unsent = emptyList(); unjoined = emptyList()
@@ -309,7 +321,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
                 if (connection.ended) return
                 val isAway = failure is ReadingProblem && (failure.kind == ReadingProblem.Kind.UNREACHABLE || failure.isLost)
                 _state.update { it.copy(problem = if (isAway) "连不上服务，连上后接着同步。" else words(failure)) }
-                if (isAway) waitForService(whole)
+                if (isAway || failure is ReadingProblem && failure.isPassing) waitForService(whole)
                 if (failure is ReadingProblem) session.check(failure, connection)
                 return
             }
@@ -333,9 +345,19 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
     /** After a restore the same number may stand for another text, and notes that are missing were not taken away. */
     private suspend fun noticeRestore(): Boolean {
         if (!connection.info.continuity.hasPersonal || pairs.isEmpty()) return false
-        val one = connection.client.versions(pairs.values.filter { !it.archived && !it.gone }.map { it.remote }).keys.minOrNull() ?: return false
-        val now = try { connection.client.personal(ShelfItem.Key(ResourceKind.DOC, one)).restored.orEmpty() } catch (problem: ReadingProblem) { if (problem.isRefusal(404)) return false else throw problem }
+        val some = connection.client.versions(pairs.values.filter { !it.archived && !it.gone }.map { it.remote }).keys.sorted().take(5)
+        if (some.isEmpty()) return false
+        var now: String? = null
+        for ((place, one) in some.withIndex()) {
+            check()
+            try { now = connection.client.personal(ShelfItem.Key(ResourceKind.DOC, one)).restored.orEmpty() } catch (problem: ReadingProblem) {
+                // One article that fails says nothing about the others.
+                if (!problem.isRefusal(404) && (!problem.isPassing || problem.kind == ReadingProblem.Kind.UNREACHABLE || place == some.lastIndex)) throw problem
+            }
+            if (now != null) break
+        }
         check()
+        if (now == null) return false
         val before = contents.restored
         contents = contents.copy(restored = now)
         if (before == null || before == now) return false
@@ -356,11 +378,12 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         val found = mutableListOf<ShelfItem>()
         val cursors = mutableSetOf<String>()
         var after = ""
-        while (found.size < LIMIT) {
-            val page = client.shelf(after = after, filter = ShelfFilter(isMine = true))
+        for (page in 1..PAGES) {
+            if (found.size >= LIMIT) break
+            val shelf = client.shelf(after = after, filter = ShelfFilter(isMine = true))
             check()
-            found += page.items.filter { it.kind == ResourceKind.DOC && it.owner == connection.info.member && it.category != "报告" }
-            after = page.next?.takeIf(cursors::add) ?: break
+            found += shelf.items.filter { it.kind == ResourceKind.DOC && it.owner == connection.info.member && it.category != "报告" }
+            after = shelf.next?.takeIf(cursors::add) ?: break
         }
         connection.remember(found, asked)
         rows = found.associateBy { it.id }
@@ -413,15 +436,16 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         val trash = connection.client.archived(connection.info.member)
         check()
         for ((id, pair) in missing) {
+            check()
             val there = trash[pair.remote]
             if (there == null) {
                 // The text of this phone goes there again.
                 pairs.remove(id)
-            } else if (pair.unsure && there < pair.rev) {
+            } else if (there < pair.rev) {
                 // It lay in the trash when the backup was made, and was taken out later.
                 connection.writer.setArchived(false, pair.remote, there)
                 check()
-                note(id) { it.copy(rev = there + 1) }
+                note(id) { it.copy(rev = there + 1, unsure = true) }
                 again = true
             } else try { bury(id, there) } catch (problem: Problem) { if (problem.kind == Problem.Kind.MISSING) hold(pair.remote, INCOMPLETE) else throw problem }
         }
@@ -436,9 +460,11 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         val pair = pairs[id] ?: return
         val entry = library.entry(id)
         if (entry != null && !entry.archived && isOurs(entry)) {
+            val present = try { library.whole(id) } catch (problem: Problem) { if (problem.kind == Problem.Kind.MISSING) null else throw problem }
             library.bury(id, pair.digest, copied(entry.title))
             local.forget(ShelfItem.Key(ResourceKind.DOC, id))
-            note(id) { it.copy(own = entry.rev, title = entry.title) }
+            // Taken out of the trash again, a text that the service never had still has to go there.
+            note(id) { it.copy(own = entry.rev, title = entry.title, digest = present?.digest ?: it.digest, fileDigest = present?.fileDigest ?: it.fileDigest) }
             again = true
         }
         note(id) { it.copy(archived = true, rev = rev, shared = false) }
@@ -492,7 +518,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
             // The notes here went away together with the article. Nobody took them off the text.
             if (over == null) note(id) { it.copy(state = null, listed = null) }
             agree(id, rev)
-            local.pages[ShelfItem.Key(ResourceKind.DOC, id)]?.open()
+            local.pages[ShelfItem.Key(ResourceKind.DOC, id)]?.renew()
             return true
         }
 
@@ -502,6 +528,13 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         val own = id?.let { library.whole(it) }
         val pair = known?.second
         if (id == null || entry == null || own == null) {
+            val went = id?.let { outgoing[it] }
+            if (pair == null && went != null && went.remote == remote && went.digest == there.digest && went.fileDigest == there.fileDigest && library.deleted(id) != null) {
+                // It arrived, this phone heard no answer, and the person deleted it. The deletion follows.
+                agree(id, went.own)
+                again = true
+                return false
+            }
             val isAsBefore = pair != null && pair.digest == there.digest && pair.fileDigest == there.fileDigest
             if (isAsBefore && !pair!!.archived && library.deleted(known.first) != null) {
                 // Deleted here, and only its number moved on there. The deletion still has to go there.
@@ -609,10 +642,12 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
     private suspend fun follow(id: String): Held? {
         var pair = pairs[id]?.takeIf { !it.gone } ?: return null
         if (library.entry(id) != null) return null
+        // One that cannot be read stays as it is.
+        if (library.isBroken(id)) return null
         val title = library.deleted(id)
         if (title == null) {
-            // Nobody deleted it. One that cannot be read stays as it is, and one that is lost comes from the service again.
-            if (!library.isBroken(id)) pairs.remove(id)
+            // Nobody deleted it, and one that is lost comes from the service again.
+            pairs.remove(id)
             return null
         }
         if (pair.unsure && !pair.archived) {
@@ -639,6 +674,8 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         // Its own name there, or another one when a second member of the workspace stored it before.
         var remote = outgoing[entry.id]?.remote ?: entry.id
         while (true) {
+            // It may have been switched off while the first name was refused.
+            check()
             try {
                 sending(entry.id, remote, whole, entry.rev)
                 connection.writer.create(remote, whole.title, whole.body, entry.category, label(entry.source), whole.files)
@@ -710,8 +747,10 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
                 check()
                 connection.writer.setArchived(false, pair.remote, rev)
                 rev += 1
-                note(id) { it.copy(archived = false, gone = false, rev = rev, shared = false) }
-                if (digest(content) != pair.digest || fileDigest(content) != pair.fileDigest) {
+                val isOther = digest(content) != pair.digest || fileDigest(content) != pair.fileDigest
+                // Reading it may fail now. Its number alone must not say that both have the same.
+                note(id) { it.copy(archived = false, gone = false, rev = rev, shared = false, unsure = it.unsure || isOther) }
+                if (isOther) {
                     take(pair.remote)
                     save()
                     return true
@@ -729,7 +768,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
             }
             allowed.remove(id)
             connection.renamed(ShelfItem.Key(ResourceKind.DOC, pair.remote), whole.title, rev)
-            connection.pages[ShelfItem.Key(ResourceKind.DOC, pair.remote)]?.open()
+            connection.pages[ShelfItem.Key(ResourceKind.DOC, pair.remote)]?.renew()
         } catch (problem: ReadingProblem) {
             if (!problem.isRefusal(409) && !problem.isLost) throw problem
             compare(id)
@@ -796,10 +835,17 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
             val foreign = foreign(here.record(own))
             val record = there.record(far)
             if (personal(here.record(own), null, null).without(foreign) == base.without(foreign) &&
-                (record == ReadingRecord() || personal(record, row, base).without(foreign) == base.without(foreign)) && (listed == null || listed == (pair.listed ?: Listed()))) continue
+                (record == ReadingRecord() || personal(record, row, base).without(foreign) == base.without(foreign)) && (listed == null || listed == (pair.listed ?: Listed().takeIf { pair.state == null || pair.state == Personal() }))) continue
+            // Its pair says that it is no report.
+            sync.own += far
             sync.settle(far)
             check()
-            if (sync.isCutOff) throw ReadingProblem(ReadingProblem.Kind.UNREACHABLE)
+            if (sync.isCutOff) {
+                // One article that does not get through must not stop the others.
+                if (!sync.stillAnswers()) throw ReadingProblem(ReadingProblem.Kind.UNREACHABLE)
+                isSlow = true
+                continue
+            }
             // Only a reading of this article tells what the service has.
             if (there.record(far).version == null) continue
             // Deleted for good meanwhile, its notes are gone here too. That must not reach those of the service.
@@ -875,8 +921,10 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
                 else if (source.places.isEmpty()) new.copy(moved = moved) else new.copy(moved = moved, places = source.places, section = source.section, unsent = origin == null)
             }
         }
-        write(local.store, own, mine, ShelfItem(ResourceKind.DOC, own.id, "", 0, 0), other, account)
-        write(connection.store, far, theirs, row ?: ShelfItem(ResourceKind.DOC, far.id, "", 0, 0), one, null)
+        // The store learns from the item what holds without a choice of its own.
+        fun item(key: ShelfItem.Key, now: Personal) = ShelfItem(ResourceKind.DOC, key.id, "", 0, 0, read = ReadingFlag.READ in now.flags, starred = ReadingFlag.STARRED in now.flags, later = ReadingFlag.LATER in now.flags)
+        write(local.store, own, mine, item(own, mine), other, account)
+        write(connection.store, far, theirs, row ?: item(far, theirs), one, null)
         // What stayed out of this was still agreed once.
         return Personal(flags, if (foreign.reflection) known?.reflection.orEmpty() else reflection, notes + foreign.notes.mapNotNull { name -> known?.notes?.get(name)?.let { name to it } },
                         listOfNotNull(mine.moved, theirs.moved).maxOrNull())
@@ -885,6 +933,8 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
     companion object {
         /** The latest articles of the service that come to this phone. */
         const val LIMIT = 1000
+        /** A list that never ends must not hold the rest. */
+        private const val PAGES = 200
         private const val FULL = "你的存储空间已满，请联系管理员提高上限。"
         private const val INCOMPLETE = "这一篇在这台设备上的文件不完整，没有同步。请重新收录一次。"
         private const val REFUSED = "服务没有收下这一篇。请把内容另存为一篇新的随手记。"

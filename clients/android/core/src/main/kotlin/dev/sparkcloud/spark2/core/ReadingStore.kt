@@ -151,7 +151,8 @@ class ReadingStore internal constructor(folder: File?, internal val identity: Id
             for ((name, record) in contents.records) ShelfItem.Key.of(name)?.let { records[it] = record }
             _syncs.value = contents.syncs
             place = contents.place
-            contents.mark?.let { mark = it }
+            // An older Spark wrote none. The new one is only worth something once it is kept.
+            contents.mark?.let { mark = it } ?: run { dirty = true }
         }
         loaded = true
         _problem.value = null

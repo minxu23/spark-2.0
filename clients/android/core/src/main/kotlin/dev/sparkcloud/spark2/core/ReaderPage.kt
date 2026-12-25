@@ -150,6 +150,12 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
 
     fun place(section: ReadingSection): Int? = places[section]
 
+    /** Another device read on in drafts that are not on the screen. */
+    internal fun goesOn(taken: Map<ReadingSection, ReadingPlace>) {
+        val now = state.value
+        for ((section, place) in taken) block(place, now.paragraphs[section], now.blocks[section])?.let { places[section] = now.row(section, it, place.offset) }
+    }
+
     fun keepPlace(section: ReadingSection, row: Int) {
         val now = state.value
         if (now.document == null || places[section] == row) return
@@ -234,6 +240,12 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         // Some of its words may belong to others, who can take them back.
         if (isReport == true) store.dropQuotes(item.key)
         connection.sync.settle(item.key, this)
+    }
+
+    /** The article changed. An answer that is on its way may still have the earlier text. */
+    internal suspend fun renew() {
+        arriving?.join()
+        open()
     }
 
     private var arriving: Job? = null
@@ -372,7 +384,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     }
 
     /** The words of other people never reach the disk. A report of this person may quote them. */
-    internal val keepsWords get() = connection.isLocal || state.value.document?.owner == connection.info.member && (item.kind != ResourceKind.DOC || connection.info.reports.version != 1 || isReport == false)
+    internal val keepsWords get() = connection.isLocal || state.value.document?.owner == connection.info.member && (item.kind != ResourceKind.DOC || connection.info.reports.version != 1 || isReport == false || isReport == null && item.key in connection.sync.own)
 
     fun setNote(id: String, text: String) = change { record ->
         val note = text.firstPoints(Highlight.NOTE_LIMIT)

@@ -117,7 +117,8 @@ class HttpsTransport : Transport {
     }
 
     private class Body(text: String, private val once: Boolean) : RequestBody() {
-        private val bytes = text.toByteArray()
+        // Not on the thread that asks.
+        private val bytes by lazy { text.toByteArray() }
         override fun contentType(): MediaType = "application/json".toMediaType()
         override fun contentLength() = bytes.size.toLong()
         override fun isOneShot() = once
