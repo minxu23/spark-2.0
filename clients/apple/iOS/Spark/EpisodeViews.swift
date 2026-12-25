@@ -175,33 +175,29 @@ struct WordsOfEpisode: View {
 /// One line on 「今天」 while summaries are being written or when they stopped.
 struct EpisodeStatus: View {
     let episodes: Episodes
-    @State private var showing = false
+    let words: String
+    let open: () -> Void
 
     var body: some View {
-        // Around it, because the last job may end while the page is open.
-        VStack(spacing: 0) { if let words { line(words) } }
-            .sheet(isPresented: $showing) {
-                NavigationStack { JobsView(episodes: episodes).toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showing = false } } } }
+        Button(action: open) {
+            HStack(spacing: 8) {
+                if episodes.isWorking { ProgressView().controlSize(.small) }
+                Text(simplified: words).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").imageScale(.small).accessibilityHidden(true)
             }
+            .font(.meta).foregroundStyle(Color.tone(episodes.halt == nil ? .muted : .warm)).frame(minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain).accessibilityHint("打开整理任务")
     }
+}
 
-    private func line(_ words: String) -> some View {
-            Button { showing = true } label: {
-                HStack(spacing: 8) {
-                    if episodes.isWorking { ProgressView().controlSize(.small) }
-                    Text(simplified: words).lineLimit(2).multilineTextAlignment(.leading)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").imageScale(.small).accessibilityHidden(true)
-                }
-                .font(.meta).foregroundStyle(Color.tone(episodes.halt == nil ? .muted : .warm)).frame(minHeight: 44).contentShape(.rect)
-            }
-            .buttonStyle(.plain).accessibilityHint("打开整理任务")
-    }
-
-    private var words: String? {
-        if let halt = episodes.halt { return halt }
-        guard let first = episodes.running ?? episodes.open.first else { return nil }
-        return first.words + "：" + first.title + (episodes.open.count > 1 ? "，还有 \(episodes.open.count - 1) 篇" : "")
+extension Episodes {
+    /// Nil when nothing is being worked on or waits.
+    var status: String? {
+        if let halt { return halt }
+        guard let first = running ?? open.first else { return nil }
+        return first.words + "：" + first.title + (open.count > 1 ? "，还有 \(open.count - 1) 篇" : "")
     }
 }
 

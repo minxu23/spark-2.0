@@ -6,36 +6,49 @@ import UniformTypeIdentifiers
 /// One line on 「今天」: when the sources were asked last and what came, or how far the round is.
 struct FeedStatus: View {
     let subscriptions: Subscriptions
-    @State private var showing = false
+    let open: () -> Void
 
     var body: some View {
-        // Around it, because the last subscription may leave while the page is open.
-        VStack(spacing: 0) { if !subscriptions.feeds.isEmpty || subscriptions.problem != nil { line } }
-            .sheet(isPresented: $showing) {
-                NavigationStack {
-                    SubscriptionsView(subscriptions: subscriptions) { showing = false }
-                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showing = false } } }
+        Button(action: open) {
+            HStack(spacing: 8) {
+                if subscriptions.progress != nil { ProgressView().controlSize(.small) }
+                Text(simplified: subscriptions.problem ?? subscriptions.status).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").imageScale(.small).accessibilityHidden(true)
+            }
+            .font(.meta).foregroundStyle(Color.tone(subscriptions.problem == nil ? .muted : .warm)).frame(minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain).accessibilityHint("打开订阅")
+    }
+}
+
+/// What a line at the head of 「今天」 leads to.
+enum StatusPage: Identifiable {
+    case feeds, jobs
+    var id: Self { self }
+}
+
+struct StatusSheet: View {
+    let page: StatusPage
+    @Environment(MobileSession.self) private var session
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                switch page {
+                case .feeds: if let subscriptions = session.subscriptions { SubscriptionsView(subscriptions: subscriptions) { dismiss() } }
+                case .jobs: if let episodes = session.episodes { JobsView(episodes: episodes) }
                 }
             }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+        }
     }
-
-    private var line: some View {
-            Button { showing = true } label: {
-                HStack(spacing: 8) {
-                    if subscriptions.progress != nil { ProgressView().controlSize(.small) }
-                    Text(simplified: words).multilineTextAlignment(.leading)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").imageScale(.small).accessibilityHidden(true)
-                }
-                .font(.meta).foregroundStyle(Color.tone(subscriptions.problem == nil ? .muted : .warm)).frame(minHeight: 44).contentShape(.rect)
-            }
-            .buttonStyle(.plain).accessibilityHint("打开订阅")
-    }
-
-    private var words: String { subscriptions.problem ?? subscriptions.status }
 }
 
 extension Subscriptions {
+    var hasStatus: Bool { !feeds.isEmpty || problem != nil }
+
     var status: String {
         if let progress { return "正在检查订阅，\(progress.done)/\(progress.total)" }
         guard let lastChecked else { return "订阅还没有检查过" }

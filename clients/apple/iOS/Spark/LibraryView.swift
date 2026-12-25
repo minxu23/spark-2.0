@@ -165,6 +165,8 @@ struct ShelfListing: View {
     /// Goes up at midnight, when the titles of the days change.
     @State private var midnights = 0
     @State private var work = RowWork()
+    /// What the person looks into from the head of 「今天」. The page stays open when its line leaves the list.
+    @State private var status: StatusPage?
     @AppStorage("shelf.order") private var order = ShelfOrder.newest
 
     @ViewBuilder var body: some View {
@@ -212,6 +214,10 @@ struct ShelfListing: View {
         }
     }
 
+    /// What the head of 「今天」 tells about.
+    private var subscriptions: Subscriptions? { list.onlyToday && connection.isLocal ? session.subscriptions : nil }
+    private var episodes: Episodes? { list.onlyToday && connection.isLocal ? session.episodes : nil }
+
     private var isNotes: Bool { !list.onlyToday && list.query.isEmpty && list.filter.category == "随手记" }
 
     /// Where everything stands together, a folded source is one row.
@@ -225,8 +231,9 @@ struct ShelfListing: View {
         // While several are being chosen no row may open its article.
         return List(selection: work.picked == nil ? $selection : .constant(selection)) {
             if list.onlyToday { ExpiryNote(); SyncQuestion(connection: connection); LibrarySyncQuestion() }
-            if list.onlyToday, connection.isLocal, let subscriptions = session.subscriptions { FeedStatus(subscriptions: subscriptions).plainRow() }
-            if list.onlyToday, connection.isLocal, let episodes = session.episodes { EpisodeStatus(episodes: episodes).plainRow() }
+            // A row with nothing in it would still be as high as any other.
+            if let subscriptions, subscriptions.hasStatus { FeedStatus(subscriptions: subscriptions) { status = .feeds }.plainRow() }
+            if let episodes, let words = episodes.status { EpisodeStatus(episodes: episodes, words: words) { status = .jobs }.plainRow() }
             if list.onlyToday, connection.hasFilters {
                 header.plainRow()
                 TodaySections(connection: connection, marks: marks, selection: selection)
@@ -298,6 +305,7 @@ struct ShelfListing: View {
             if !subscriptions.tallies.isEmpty, (try? await Task.sleep(for: .milliseconds(500))) == nil { return }
             await subscriptions.count()
         }
+        .sheet(item: $status) { StatusSheet(page: $0) }
         .sheet(isPresented: $adding) { AddView(connection: connection, writes: isNotes) }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
