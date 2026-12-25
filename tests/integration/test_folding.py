@@ -91,6 +91,26 @@ class FoldingCases:
         self.assertEqual(found[self.episode], {"kind": "short"})
         self.assertEqual(found[self.plain[0]]["name"], "长文")
 
+    def test_stopping_one_column_leaves_the_others(self):
+        self.fill()
+        self.prefer({"off": [{"source": "甲", "title": "ev"}]})
+        self.assertTrue(all(self.shelf()[key] for key in self.columns))
+
+    def test_a_job_is_short_by_its_length_or_its_address(self):
+        import sqlite3
+        self.count = 100
+        jobs = {"long": ("cccccccccc1", 600), "brief": ("cccccccccc2", 120), "linked": ("cccccccccc3", 0)}
+        me = self.member("capabilities")["member"]
+        with sqlite3.connect(self.path) as db:
+            for key, (video, seconds) in jobs.items():
+                db.execute("INSERT INTO jobs(id,owner,state,created,payload,transcript,summary) VALUES(?,?,'done',1,?,'正文','')",
+                           (key, me, json.dumps({"video": video})))
+                db.execute("INSERT INTO job_media VALUES(?,?,'[]')", (key, seconds))
+                db.execute("INSERT INTO material_labels VALUES('job',?,'播客','节目')", (key,))
+            db.execute("INSERT INTO feed_items VALUES('s','yt:cccccccccc3','','t','https://www.youtube.com/shorts/cccccccccc3','','cccccccccc3','new')")
+        found = self.shelf()
+        self.assertEqual({key for key in jobs if found[key]}, {"brief", "linked"})
+
     def test_most_of_a_source_is_not_hidden(self):
         keys = [self.put(f"Devlog {n:03}", "乙") for n in (1, 2, 3, 4)]
         self.assertFalse(any(self.shelf()[key] for key in keys))

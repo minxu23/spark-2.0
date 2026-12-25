@@ -27,7 +27,7 @@ globalThis.createShelf = host => {
   const saving = new Set();
   // What the member said about short videos and columns, the sides of the source that is open, the lines that are
   // unfolded, and the last change, which can be taken back.
-  let said = {}, sides = null, unfolded = new Set(), undo = null, deciding = false;
+  let said = {}, sides = null, unfolded = new Set(), undo = null;
   // The sources that the member's materials came from, for the page that browses them.
   let origins = null, originsError = "", askedOrigins = 0, originCategory = "";
   const shownPaused = 5;
@@ -424,7 +424,7 @@ globalThis.createShelf = host => {
         ${open ? `<div class="tray-open">${members.map(item => `<div class="tray-item${item.read ? " read" : ""}">${opener(item, item.title || "未命名")}
           <small>${esc([item.source, when(item.updated)].filter(Boolean).join(" · "))}</small></div>`).join("")}
           <div class="tray-foot">${fresh && can("markRead") && host.marks() ? `<button type="button" class="link" data-action="shelf-tray-read" data-value="${esc(JSON.stringify(members.map(item => [item.kind, item.id])))}">全部标为已读</button>` : ""}
-            ${short ? button("今后和单集一起显示", "shelf-together", "*", "link") : button("不再合订", "shelf-off", JSON.stringify([fold.source, fold.title, fold.name]), "link")}</div></div>` : ""}`;
+            ${short ? button("今后和单集一起显示", "shelf-together", JSON.stringify([...new Set(members.map(item => item.source).filter(Boolean))]), "link") : button("不再合订", "shelf-off", JSON.stringify([fold.source, fold.title, fold.name]), "link")}</div></div>` : ""}`;
     }).join("")}</div>`;
   }
 
@@ -456,20 +456,47 @@ globalThis.createShelf = host => {
     const column = sides.columns.find(entry => chosen.part === `column:${entry.title}`);
     const tab = (part, name, count) => `<button type="button" data-action="shelf-part" data-value="${esc(part)}" aria-pressed="${chosen.part === part}">${esc(name)}<small>${count}</small></button>`;
     const parted = sides.short || sides.columns.length || chosen.part !== "main";
-    const apart = said.together?.some(name => name === "*" || name === chosen.source);
+    const apart = said.together?.includes(chosen.source);
     return `<div class="fold-sides">${parted ? `<div class="shelf-tabs" role="group" aria-label="这个来源">${tab("main", show ? "单集" : "文章", sides.main)}
         ${sides.short ? tab("short", "短视频", sides.short) : ""}${sides.columns.map(entry => tab(`column:${entry.title}`, entry.name, entry.count)).join("")}</div>` : ""}
       <div class="fold-tools">${column ? `<span class="muted">标题含「${esc(column.title)}」</span>${button("不再合订", "shelf-off", JSON.stringify([column.source, column.title, column.name]), "link")}` : ""}
-        ${chosen.part === "short" ? button("短视频和单集一起显示", "shelf-together", chosen.source, "link") : ""}
+        ${chosen.part === "short" ? button("短视频和单集一起显示", "shelf-together", JSON.stringify([chosen.source]), "link") : ""}
         ${apart ? button("短视频单独收起", "shelf-apart", chosen.source, "link") : ""}
         ${button("按标题合订", "shelf-new-column", "", "link")}</div></div>`;
   }
 
+  const sameRule = (a, b) => a.source === b.source && a.title === b.title;
+
+  // Takes one change back from what is stored now, and leaves what was decided elsewhere meanwhile.
+  function reverted(now, before, after) {
+    const result = structuredClone(now);
+    const has = (list, entry) => list.some(other => typeof entry === "string" ? other === entry : sameRule(other, entry));
+    for (const name of ["series", "off", "together"]) {
+      const old = before[name] ?? [], made = after[name] ?? [];
+      const kept = (result[name] ?? []).filter(entry => has(old, entry) || !has(made, entry));
+      result[name] = [...kept, ...old.filter(entry => !has(made, entry) && !has(kept, entry))];
+    }
+    result.items = { ...result.items };
+    for (const key of new Set([...Object.keys(before.items ?? {}), ...Object.keys(after.items ?? {})])) {
+      const old = before.items?.[key];
+      if (old === after.items?.[key]) continue;
+      if (old === undefined) delete result.items[key];
+      else result.items[key] = old;
+    }
+    return result;
+  }
+
   // Every change is made to what the service holds now, because another device may have written meanwhile.
-  async function decide(change, message) {
-    if (!can("folding") || deciding) return;
+  // Changes made in quick succession wait for one another.
+  let waiting = Promise.resolve();
+  function decide(change, message) {
     const active = ticket;
-    deciding = true;
+    waiting = waiting.then(() => active === ticket && saveChoice(change, message));
+    return waiting;
+  }
+  async function saveChoice(change, message) {
+    if (!can("folding")) return;
+    const active = ticket;
     askedPins++;
     try {
       for (let again = false; ; again = true) {
@@ -485,34 +512,34 @@ globalThis.createShelf = host => {
         if (active !== ticket) return;
         said = next;
         askedPins++;
-        undo = message ? { message, before } : null;
+        undo = message ? { message, before, after: next } : null;
         break;
       }
-      // The column that was open may be gone.
-      if (chosen.source) chosen.part = "main";
-      sides = null;
       loadFacets();
       loadHome();
-      host.load();
+      // The reader keeps the page and the place, unless the side that was open may be gone.
+      const gone = chosen.part.startsWith("column:") ? !(said.series ?? []).some(entry => `column:${entry.title}` === chosen.part) || (said.off ?? []).some(entry => `column:${entry.title}` === chosen.part) :
+        chosen.part === "short" && said.together?.includes(chosen.source);
+      if (gone) {
+        chosen.part = "main";
+        host.load();
+      } else host.reread();
       redraw();
     } catch (error) {
       if (active !== ticket) return;
       if (error.status === 401) return host.lost();
       notify(host.errorText(error), true);
-    } finally {
-      if (active === ticket) deciding = false;
     }
   }
 
-  const sameRule = (a, b) => a.source === b.source && a.title === b.title;
   const stop = (source, title, name) => decide(value => {
     const own = (value.series ?? []).filter(entry => !sameRule(entry, { source, title }));
     // A column that was found by itself is also kept from being found again.
     return { ...value, series: own, off: [...(value.off ?? []).filter(entry => !sameRule(entry, { source, title })), { source, title }].slice(-200) };
   }, `「${name}」不再合订`);
-  const together = name => decide(value => ({ ...value, together: [...new Set([...(value.together ?? []), name])].slice(-200) }),
+  const together = names => decide(value => ({ ...value, together: [...new Set([...(value.together ?? []), ...names])].slice(-200) }),
     "短视频改为和单集一起显示");
-  const apart = name => decide(value => ({ ...value, together: (value.together ?? []).filter(other => other !== name && other !== "*") }), "");
+  const apart = name => decide(value => ({ ...value, together: (value.together ?? []).filter(other => other !== name) }), "");
   const move = (kind, id, to) => decide(value => ({ ...value, items: { ...(value.items ?? {}), [`${kind}:${id}`]: to } }),
     to === "short" ? "已归入短视频" : "已移回单集");
   const addColumns = (entries, message) => decide(value => {
@@ -544,10 +571,12 @@ globalThis.createShelf = host => {
     for (const rule of rules) {
       const where = rule?.where ?? {};
       const title = typeof where.title_contains === "string" ? where.title_contains.trim().slice(0, 200) : "";
-      const part = String(typeof where.folder === "string" ? where.folder.split("/").filter(Boolean)[1] ?? "" : where.source_contains ?? "").trim().toLowerCase();
+      const folder = typeof where.folder === "string" ? where.folder.split("/").filter(Boolean) : null;
+      const part = String((folder ? folder[1] : where.source_contains) ?? "").trim().toLowerCase();
       const sources = part ? names.filter(name => name.toLowerCase().includes(part)) : [""];
       // Without words from the title there is nothing to tell a column by, and paid articles are not marked here.
-      if (!title || where.paid === true || !sources.length) { skipped++; continue; }
+      // A rule for a whole category or by web address would gather more here than it did there.
+      if (!title || where.paid === true || where.domains || folder && !part || !sources.length) { skipped++; continue; }
       for (const source of sources) entries.push({ source, title, name: String(rule.name || title).slice(0, 40) });
     }
     return { entries: entries.slice(0, 200), skipped };
@@ -624,7 +653,7 @@ globalThis.createShelf = host => {
     const isToday = view === "today" && !page?.query, isFirst = !page || page.cursors.length === 1;
     const line = item => row(item), left = resumed(), chosenOnes = recommended();
     // A page that already is one side of a source, a search and the collected lists gather nothing.
-    gathering = can("folding") && !page?.query && !chosen.list && !(chosen.source && chosen.part);
+    gathering = can("folding") && !page?.query && ["", "unread"].includes(chosen.list) && !(chosen.source && chosen.part);
     const picks = home ? sideList("推荐", chosenOnes, more()) : "";
     const items = page?.items ?? [];
     if (isToday) {
@@ -708,7 +737,7 @@ globalThis.createShelf = host => {
 
   // Marks what the person sees of one day. What arrived since then stays unread.
   const readDay = day => readItems(host.items().filter(item => !item.read && new Date(item.updated * 1000).setHours(0, 0, 0, 0) / 1000 === day).slice(0, 100), day);
-  async function readItems(items, day) {
+  async function readItems(items, day, tray) {
     if (!items.length || marking || !can("markRead") || !host.marks()) return;
     const active = ticket, held = $("main-list").contains(document.activeElement);
     marking = { day };
@@ -730,7 +759,9 @@ globalThis.createShelf = host => {
         marking = null;
         redraw();
         // The button of this day is back after a failure and gone after a success. Then the next day follows.
-        if (held && lost()) {
+        if (held && lost() && tray) {
+          [...$("main-list").querySelectorAll('[data-action="shelf-tray"]')].find(el => el.dataset.value === tray)?.focus({ preventScroll: true });
+        } else if (held && lost()) {
           const left = [...$("main-list").querySelectorAll('[data-action="shelf-read"]')];
           (left.find(el => Number(el.dataset.value) <= day) ?? left[0] ?? $("main-list").querySelector(".shelf-day .open"))?.focus();
         }
@@ -921,17 +952,18 @@ globalThis.createShelf = host => {
       case "shelf-tray": unfolded.has(value) ? unfolded.delete(value) : unfolded.add(value); redraw(); return true;
       case "shelf-tray-read": {
         const wanted = new Set(JSON.parse(value).map(([kind, id]) => keyOf({ kind, id })));
-        readItems(host.items().filter(item => !item.read && wanted.has(keyOf(item))).slice(0, 100), null);
+        const line = document.activeElement?.closest?.(".tray-open")?.previousElementSibling?.dataset.value;
+        readItems(host.items().filter(item => !item.read && wanted.has(keyOf(item))).slice(0, 100), null, line);
         return true;
       }
       case "shelf-part": change({ part: value }); return true;
       case "shelf-off": stop(...JSON.parse(value)); return true;
-      case "shelf-together": together(value); return true;
+      case "shelf-together": together(JSON.parse(value)); return true;
       case "shelf-apart": apart(value); return true;
       case "shelf-move": move(...JSON.parse(value)); return true;
       case "shelf-new-column": newColumn(); return true;
       case "shelf-rules": importRules(); return true;
-      case "shelf-undo": if (undo) { const { before } = undo; decide(() => before, ""); } return true;
+      case "shelf-undo": if (undo) { const { before, after } = undo; undo = null; decide(now => reverted(now, before, after), ""); } return true;
       case "shelf-read": readDay(Number(value)); return true;
       case "shelf-week": week(); return true;
       case "shelf-unread": change({ list: chosen.list === "unread" ? "" : "unread" }); return true;
@@ -976,6 +1008,6 @@ globalThis.createShelf = host => {
     available: () => can("filters"), canBrowse: () => can("sources"), loadSources, sourcesPage, row, opener, when, weekTool, count: name => entryOf(name)?.count, filters, sources: () => (facets?.sources ?? []).map(({ name }) => name), loadFacets, loadBrief, loadHome, loadPins, render, briefPage, related, relatedList, side, title, collected, narrowed, act, note, choice, choose, find: host.find,
     pick: (name, value) => { if (["source", "owned", "category", "sort"].includes(name)) change({ [name]: value }); },
     clear: () => { undo = null; chosen = blank(); root = "category"; filtering = false; },
-    reset: () => { ticket++; chosen = blank(); root = "category"; facets = brief = marking = home = origins = null; originsError = originCategory = briefError = ""; passed = []; said = {}; sides = undo = null; deciding = false; unfolded = new Set(); allSeries = pinning = writing = choosing = filtering = false; pins = []; saving.clear(); }
+    reset: () => { ticket++; chosen = blank(); root = "category"; facets = brief = marking = home = origins = null; originsError = originCategory = briefError = ""; passed = []; said = {}; sides = undo = null; unfolded = new Set(); allSeries = pinning = writing = choosing = filtering = false; pins = []; saving.clear(); }
   };
 };

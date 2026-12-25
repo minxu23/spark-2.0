@@ -61,7 +61,7 @@ def _signals(prefix, titles):
     return found
 
 
-@functools.lru_cache(maxsize=2048)
+@functools.lru_cache(maxsize=256)
 def columns(titles):
     """The columns among the titles of one source, as (opening words, positions of the members), longest first."""
     groups = {}
@@ -137,9 +137,8 @@ def chosen(db, member):
 
 
 def _same_column(entry, source, title):
-    """Whether a rule of the member speaks about this column."""
-    mine, theirs = fold_text(entry["title"]).rstrip(_TRAIL), fold_text(title).rstrip(_TRAIL)
-    return entry["source"] in ("", source) and (mine in theirs or theirs in mine)
+    """Whether the member said this of just this column."""
+    return entry["source"] in ("", source) and fold_text(entry["title"]).rstrip(_TRAIL) == fold_text(title).rstrip(_TRAIL)
 
 
 def marks(rows, shorts, value):
@@ -153,7 +152,7 @@ def marks(rows, shorts, value):
         if own == "plain":
             continue
         short = own == "short" or (key in shorts and row["category"] == "播客" and bool(row["source"]))
-        if short and (own == "short" or not together & {"*", row["source"]}):
+        if short and (own == "short" or row["source"] not in together):
             result[key] = {"kind": "short"}
         elif row["source"]:
             sources.setdefault(row["source"], []).append(row)
