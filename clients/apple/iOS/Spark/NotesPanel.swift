@@ -21,19 +21,19 @@ struct NotesPanel: View {
     @FocusState private var writing: Bool
 
     var body: some View {
-        let own = page.highlightsInOrder, others = page.document?.marks ?? []
+        let own = page.marked, others = page.document?.marks ?? [], all = page.notesText
         List {
             if let problem = page.notesProblem { Note(text: problem).plainRow() }
-            if !page.notesText.isEmpty {
+            if !all.isEmpty {
                 HStack(spacing: 24) {
                     Button(copied ? "已复制" : "复制全部笔记") {
-                        UIPasteboard.general.string = page.notesText
+                        UIPasteboard.general.string = all
                         copied = true
                     }
-                    ShareLink("分享", item: page.notesText)
+                    ShareLink("分享", item: all)
                 }
                 .buttonStyle(RoomyButton()).font(.callout).labelStyle(.titleOnly).plainRow()
-                .onChange(of: page.notesText) { copied = false }
+                .onChange(of: all) { copied = false }
             }
             Section {
                 TextField("读完有什么想法？", text: $reflection, axis: .vertical).lineLimit(2...12)
@@ -51,20 +51,20 @@ struct NotesPanel: View {
             }
             Section {
                 if own.isEmpty { Note(text: "在正文里选中文字，就能划线或写笔记。").plainRow() }
-                ForEach(own) { highlight in
-                    let spot = page.spots[highlight.id]
-                    row(quote: spot?.quote ?? highlight.quote, note: highlight.note,
-                        remark: remark(highlight, spot)) {
+                ForEach(own) { marked in
+                    let highlight = marked.last, spot = page.spots[marked.id]
+                    row(quote: marked.quote, note: highlight.note,
+                        remark: marked.parts.lazy.compactMap { remark($0, page.spots[$0.id]) }.first) {
                         if let spot { page.go(to: highlight.section, block: spot.path[0]); follow() } else { marking.note = .init(id: highlight.id) }
                     }
                     .swipeActions {
-                        Button("删除", role: .destructive) { marking.remove(highlight.id, from: page) }.tint(Color.tone(.warm))
+                        Button("删除", role: .destructive) { marking.remove(marked.ids, from: page) }.tint(Color.tone(.warm))
                         Button("编辑") { marking.note = .init(id: highlight.id) }.tint(Color.tone(.control))
                     }
                     .contextMenu {
                         if page.moved.contains(highlight.id) { Button("确认新位置") { page.confirmPlace(highlight.id) } }
                         Button("编辑笔记") { marking.note = .init(id: highlight.id) }
-                        Button("删除", role: .destructive) { marking.remove(highlight.id, from: page) }
+                        Button("删除", role: .destructive) { marking.remove(marked.ids, from: page) }
                     }
                     if page.moved.contains(highlight.id) {
                         Button("位置对，就放在这里") { page.confirmPlace(highlight.id) }.buttonStyle(RoomyButton()).font(.callout).plainRow()
@@ -179,6 +179,8 @@ struct NoteEditor: View {
     let marking: Marking
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
+    /// What belongs together when the sheet opens. Without its note a highlight would also join the next one.
+    @State private var marked: ReaderPage.Marked?
     @FocusState private var writing: Bool
     @Environment(\.dynamicTypeSize) private var size
 
@@ -186,7 +188,7 @@ struct NoteEditor: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 // Very large letters need the room for the note.
-                if !size.isAccessibilitySize, let quote = page.spots[id]?.quote ?? highlight?.quote {
+                if !size.isAccessibilitySize, let quote = (marked ?? page.marked(endingWith: id))?.quote ?? highlight?.quote {
                     ScrollView { Text(simplified: quote).foregroundStyle(Color.tone(.muted)).frame(maxWidth: .infinity, alignment: .leading) }
                         .frame(maxHeight: 110).fixedSize(horizontal: false, vertical: true)
                 }
@@ -210,7 +212,7 @@ struct NoteEditor: View {
             .navigationTitle("笔记").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("删除划线", role: .destructive) { marking.remove(id, from: page); dismiss() }.foregroundStyle(Color.tone(.warm))
+                    Button("删除划线", role: .destructive) { marking.remove(marked?.ids ?? [id], from: page); dismiss() }.foregroundStyle(Color.tone(.warm))
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
@@ -218,6 +220,7 @@ struct NoteEditor: View {
         .presentationDetents([.medium, .large])
         .onAppear {
             page.beginNote(id)
+            marked = page.marked(endingWith: id)
             text = highlight?.note ?? ""
             writing = text.isEmpty
         }

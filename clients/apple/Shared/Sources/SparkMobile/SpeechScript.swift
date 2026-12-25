@@ -243,7 +243,8 @@ enum SpeechScript {
                 let again = trim(try await ask(prompt + "\n（上一次整理只剩原文的一小部分，删得太多了。这是整理不是摘要：原文约 \(source) 字，整理后应该在 \(Int(Double(source) * 0.8)) 字以上，逐段保留每一句有内容的话。）", maxTokens, timeout))
                 if cjkCount(again) > cjkCount(out) { out = again }
             }
-            return trim(replace(edgeNote, in: out, with: ""))
+            // Each answer by itself, or a block that one leaves open would take in the next ones.
+            return EpisodePrompt.contained(trim(replace(edgeNote, in: out, with: "")))
         }
         return parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
@@ -273,7 +274,7 @@ enum SpeechScript {
                                   instruction: instruction, maxTokens: maxTokens, timeout: timeout, split: false, ask: ask)
         let tail = try await tidy(tailLines.joined(separator: "\n"), title: title, note: note, template: template, langName: langName,
                                   instruction: instruction, maxTokens: maxTokens, timeout: timeout, split: false, ask: ask)
-        return (prompt, [head.text, tail.text].filter { !$0.isEmpty }.joined(separator: "\n\n"))
+        return (prompt, [head.text, tail.text].map(EpisodePrompt.contained).filter { !$0.isEmpty }.joined(separator: "\n\n"))
     }
 
     static func rawChunkText(_ chunk: String) -> String {
@@ -391,7 +392,7 @@ enum SpeechScript {
         }
         for part in parts {
             for (i, fixed) in part {
-                let old = paras[i - 1], new = trim(fixed)
+                let old = paras[i - 1], new = EpisodePrompt.contained(trim(fixed))
                 if cjkCount(new) >= cjkCount(old), linkTargets(new) == linkTargets(old) {
                     paras[i - 1] = zhPunctuation(keepSpeakerLabel(trim(old), new))
                 }
@@ -470,7 +471,7 @@ enum SpeechScript {
 
     static func translationBlock(_ original: String, _ translation: String) -> String {
         let t = keepSpeakerLabel(original, zhPunctuation(translation))
-        return t.isEmpty ? "" : t.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n").map { "> \($0)" }.joined(separator: "\n")
+        return t.isEmpty ? "" : t.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "<!--", with: "< !--").components(separatedBy: .newlines).map { "> \($0)" }.joined(separator: "\n")
     }
 
     static func interleave(_ paras: [String], _ translations: [Int: String]) -> String {

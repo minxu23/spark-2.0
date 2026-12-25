@@ -12,6 +12,9 @@ struct ReaderView: View {
     @State private var turns = 0
     /// How far below the top edge the block stands that the page is going to.
     @State private var offset: CGFloat?
+    /// The block the page went to last, which begins a row of its own.
+    @State private var start: Int?
+    @Environment(\.accessibilityVoiceOverEnabled) private var spoken
     @State private var marking = Marking()
     @State private var panel = false
     @State private var own = UUID()
@@ -27,6 +30,7 @@ struct ReaderView: View {
     @State private var listening = false
     @State private var asking = false
     @State private var citing = false
+    @State private var proving = false
     @State private var outlining = false
     /// The same for every article that has translations.
     @AppStorage("reading.language") private var chosen = Bilingual.Language.both
@@ -115,6 +119,9 @@ struct ReaderView: View {
             .task(id: phase == .active && page.document != nil) {
                 guard phase == .active, page.isLocal, page.document != nil, (try? await Task.sleep(for: ReaderPage.stay)) != nil else { return }
                 page.stayed()
+            }
+            .sheet(isPresented: $proving) {
+                if let clipper = page.clipper, let address = clipper.proof(for: page.original) { ProofView(clipper: clipper, id: page.item.id, address: address) }
             }
             .sheet(isPresented: $citing) {
                 OriginView(page: page) { chosen in
@@ -273,15 +280,14 @@ struct ReaderView: View {
                 if page.current.isEmpty {
                     Note(text: "这份资料没有可读的文字。")
                 }
-                ForEach(page.current.filter { page.shows($0.id, in: language) }) { block in
-                    piece(block)
+                ForEach(rows) { row in
+                    piece(row)
                         .background {
-                            if !placed, block.id == page.placeID.map({ page.visible($0, in: language) }) {
+                            if !placed, row.id == page.placeID.map({ page.visible($0, in: language) }) {
                                 Color.clear.onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).minY } action: { offset = $0 }
                                     .onDisappear { offset = nil }
                             }
                         }
-                        .modifier(reports(block.id))
                 }
                 Color.clear.frame(height: 1).id(-2).onAppear { ending = true }.onDisappear { ending = false }.accessibilityHidden(true)
                 // The end of a summary is not the end of the article.
@@ -297,16 +303,35 @@ struct ReaderView: View {
         .id(page.section)
         .opacity(placed ? 1 : 0)
         .task(id: landing) { await land() }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in
-            guard position.landing?.section == page.section, let rest = position.rest else { return }
-            // Blocks from far away pass by while the lines break anew.
-            placed = false
-            page.placeID = rest
-            turns += 1
-        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in stay() }
+        // The page holds the top of a row. Inside of one that has many paragraphs it would slip.
+        .onChange(of: look) { if let rest = position.rest, !rows.contains(where: { $0.id == rest }) { stay() } }
+        .onChange(of: spoken) { stay() }
         // On its way to its place a page may pass the end.
         .onChange(of: placed && ending) { if $1 { page.reachedEnd() } }
         .task(id: page.document?.rev) { await page.loadPictures() }
+    }
+
+    /// Goes back to where the page rested, after everything on it has moved.
+    private func stay() {
+        guard position.landing?.section == page.section, let rest = position.rest else { return }
+        // Blocks from far away pass by while the lines break anew.
+        placed = false
+        page.placeID = rest
+        turns += 1
+    }
+
+    /// VoiceOver reads and marks one paragraph after the other, so there each stays a view of its own.
+    private var rows: [ReadingRow] {
+        let shown = page.current.lazy.filter { page.shows($0.id, in: language) }
+        return spoken ? shown.map(ReadingRow.block) : ReadingRow.rows(shown, start: start) { language == .chinese ? page.bilingual?.body(of: $0) : nil }
+    }
+
+    @ViewBuilder private func piece(_ row: ReadingRow) -> some View {
+        switch row {
+        case .block(let block): piece(block).modifier(reports(block.id))
+        case .run(let pieces): Run(pieces: pieces, page: page) { reports(row.id, $0) }
+        }
     }
 
     @ViewBuilder private func piece(_ block: ArticleBlock) -> some View {
@@ -369,9 +394,22 @@ struct ReaderView: View {
         return Binding { position.landing?.section == section ? position.top : nil } set: { _ in }
     }
 
-    private func reports(_ block: Int) -> FirstVisible {
+    /// Keeps to itself where its texts begin. The page would draw every row again for each one that comes into view.
+    private struct Run: View {
+        let pieces: [ReadingRow.Piece]
+        let page: ReaderPage
+        let reports: ([(block: Int, top: CGFloat)]) -> FirstVisible
+        @State private var tops = [CGFloat]()
+
+        var body: some View {
+            RunView(pieces: pieces, page: page) { tops = $0 }
+                .modifier(reports(tops.count == pieces.count ? zip(pieces, tops).map { ($0.block, $1) } : []))
+        }
+    }
+
+    private func reports(_ block: Int, _ parts: [(block: Int, top: CGFloat)] = []) -> FirstVisible {
         let landing = landing
-        return FirstVisible(line: look.size * 1.5) {
+        return FirstVisible(line: look.size * 1.5, block: block, parts: parts) { block in
             guard placed, position.landing == landing else { return }
             page.placeID = block
             position.resting?.cancel()
@@ -397,7 +435,7 @@ struct ReaderView: View {
             placed = true
             return
         }
-        (placed, offset) = (false, nil)
+        (placed, offset, start) = (false, nil, place)
         var last: CGFloat?
         for _ in 0..<12 {
             move(to: nil)
@@ -436,9 +474,12 @@ struct ReaderView: View {
             if let problem = page.problem { Note(text: problem, action: ("重试", { Task { await page.open() } })) }
             if let clipper = page.clipper, let state = clipper.states[page.item.id] {
                 switch state {
-                case .reading: HStack(spacing: 10) { ProgressView(); Text("正在读取网页正文…") }.font(.callout).foregroundStyle(Color.tone(.muted))
-                case .waiting: Note(text: "连上网络后会读取网页正文。", action: ("现在读取", { Task { await clipper.run() } }))
-                case .failed(let reason): Note(text: reason, action: ("重新读取", { Task { await clipper.retry(page.item.id) } }))
+                case .reading: HStack(spacing: 10) { ProgressView(); Text("正在读取正文…") }.font(.callout).foregroundStyle(Color.tone(.muted))
+                case .waiting: Note(text: SitePages.notice(for: page.original?.absoluteString) ?? (page.original == nil ? "还没有取出 PDF 里的文字。" : "连上网络后会读取网页正文。"),
+                                    action: ("现在读取", { Task { await clipper.retry(page.item.id) } }))
+                case .failed(let reason):
+                    Note(text: reason, action: ("重新读取", { Task { await clipper.retry(page.item.id) } }))
+                    if clipper.proof(for: page.original) != nil { Button("打开网页自己验证") { proving = true }.buttonStyle(RoomyButton()).font(.callout) }
                 }
             }
             if let clipper = page.clipper {
@@ -501,15 +542,19 @@ private struct OriginView: View {
 
 /// Tells when a block becomes the first one that can be read. The position of the scroll view already names the next
 /// block when half of this one is gone, and a page that went there would lose the lines that were still in view.
-private struct FirstVisible: ViewModifier {
+fileprivate struct FirstVisible: ViewModifier {
     let line: Double
-    let action: () -> Void
+    let block: Int
+    /// The blocks inside a row that has several, and how far below its top they begin.
+    let parts: [(block: Int, top: CGFloat)]
+    let action: (Int) -> Void
 
     func body(content: Content) -> some View {
-        content.onGeometryChange(for: Bool.self) {
+        content.onGeometryChange(for: Int?.self) { [line, block, parts] in
             let frame = $0.frame(in: .scrollView)
-            return frame.minY <= line && frame.maxY > line || abs(frame.minY) <= 1
-        } action: { if $0 { action() } }
+            guard frame.minY <= line && frame.maxY > line || abs(frame.minY) <= 1 else { return nil }
+            return parts.last { frame.minY + $0.top <= line }?.block ?? block
+        } action: { if let block = $0 { action(block) } }
     }
 }
 

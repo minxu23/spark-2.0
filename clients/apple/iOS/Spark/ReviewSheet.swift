@@ -205,7 +205,7 @@ struct ReviewJobRow: View {
             HStack(spacing: 18) {
                 // This one keeps its place, or the second of two quick taps on the other would throw the work away.
                 Button(job.isOpen ? "停止" : "移除") { episodes.remove(job.id) }
-                if job.state == .waiting, episodes.halt == nil, !episodes.isWorking { Button("继续", action: episodes.resume) }
+                if job.state == .waiting, episodes.halt == nil || episodes.isFull, !episodes.isWorking { Button("继续", action: episodes.resume) }
                 if job.state == .failed { Button("重试") { episodes.retry(job.id) } }
             }
             .buttonStyle(RoomyButton()).font(.callout)

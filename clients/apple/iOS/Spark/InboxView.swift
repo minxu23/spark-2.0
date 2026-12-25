@@ -182,7 +182,7 @@ private struct SubmitView: View {
             }
             .fontWeight(.semibold).disabled(collecting || busy || blank)
         } footer: {
-            FormWords((session.librarySync?.isOn == true ? "存在这台设备上。你打开了资料库同步，所以也会存到 \(session.connection?.service.title ?? "服务")，只有你能看到。" : "只存在这台设备上，不会发给任何服务。") + (item?.address != nil && item?.text.isEmpty == true && item?.video == nil ? "会读取网页正文。" : ""))
+            FormWords((session.librarySync?.isOn == true ? "存在这台设备上。你打开了资料库同步，所以也会存到 \(session.connection?.service.title ?? "服务")，只有你能看到。" : "只存在这台设备上，不会发给任何服务。") + (item?.address == nil && item?.files.count == 1 && item?.files[0].name.lowercased().hasSuffix(".pdf") == true ? "PDF 第一页印着 arXiv 编号的，会用编号向 arXiv 查作者和日期。" : "") + (item?.address != nil && item?.text.isEmpty == true && item?.video == nil ? "会读取网页正文。" + (SitePages.notice(for: item?.address) ?? "") : ""))
         }
     }
 
@@ -276,14 +276,15 @@ struct AddView: View {
                     // Its own button of the system, so nothing is read from the clipboard before the tap.
                     if trimmed.isEmpty { PasteButton(payloadType: String.self) { texts in Task { @MainActor in inbox.draft = texts.first ?? "" } }.labelStyle(.titleAndIcon).tint(Color.tone(.accent)) }
                 } footer: {
-                    FormWords(address == nil ? "没写完也会留在这里。" : (remark.isEmpty ? "会作为链接收录。" : "会收录里面的链接，旁边的文字记成备注。") + (known.map { "资料库里已经有这一篇：「\($0)」。" } ?? ""))
+                    FormWords(address == nil ? "没写完也会留在这里。" : (remark.isEmpty ? "会作为链接收录。" : "会收录里面的链接，旁边的文字记成备注。") + (known.map { "资料库里已经有这一篇：「\($0)」。" } ?? "")
+                        + (connection.isLocal ? SitePages.notice(for: address) ?? "" : ""))
                 }
                 .listRowBackground(Color.tone(.soft))
                 Section {
                     ForEach(files, id: \.self) { Text(verbatim: $0.lastPathComponent) }.onDelete { files.remove(atOffsets: $0) }
                     Button("选择文件") { picking = true }
                 } footer: {
-                    FormWords("文件合计不超过 10 MB，点「存下」后才会留在这台设备上。")
+                    FormWords("文件合计不超过 10 MB，点「存下」后才会留在这台设备上。" + (connection.isLocal ? "单独存一份 PDF，会在手机上取出文字，记成论文。第一页印着 arXiv 编号的，会用编号向 arXiv 查作者和日期。" : ""))
                 }
                 .listRowBackground(Color.tone(.soft))
                 if let problem = problem ?? inbox.problem { Section { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }.listRowBackground(Color.tone(.soft)) }

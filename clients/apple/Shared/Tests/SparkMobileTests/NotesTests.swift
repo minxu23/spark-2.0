@@ -54,6 +54,79 @@ import Testing
         #expect(await service.operations.allSatisfy { ["redeem", "pair_status", "capabilities", "reader", "pair_leave"].contains($0) })
     }
 
+    @Test func wordsOfSeveralParagraphsReadAsOne() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "First words here\n\n> 第一段译文\n\nSecond words here\n\n> 第二段译文\n\nThird words here\n\n> 第三段译文\n\n## 题\n\n第四段\n\n> 别人的话\n\n第五段") }
+        let page = try await connection(service).page(.sample("a"))
+        await page.open()
+        let blocks = page.current.map(\.id), parts = [RunMap.Part(path: [blocks[0]], range: 6..<16), .init(path: [blocks[2]], range: 0..<17), .init(path: [blocks[4]], range: 0..<5)]
+        let ids = page.highlight(parts)
+        // Each paragraph has its own, so other devices need to know nothing new. A translation between them does not part them.
+        #expect(ids.count == 3 && page.record.highlights.map(\.paragraph) == [0, 2, 4] && page.highlight(parts) == ids)
+        #expect(page.marked.map(\.ids) == [ids] && page.marked[0].quote == "words here\nSecond words here\nThird" && page.marked[0].last.id == ids[2])
+        page.setNote(ids[2], "想法")
+        #expect(page.marked.count == 1 && page.marked[0].note == "想法" && page.notesText.contains("> words here\n> Second words here\n> Third\n\n想法"))
+
+        // One that ends before the end of its paragraph, or stands behind a heading, is another one.
+        let other = try #require(page.highlight(0..<3, at: [blocks[7]]))
+        #expect(page.marked.map(\.ids) == [ids, [other]])
+        // A note ends what was marked in one go.
+        page.setNote(ids[0], "先前的")
+        #expect(page.marked.map(\.ids) == [[ids[0]], [ids[1], ids[2]], [other]])
+        page.setNote(ids[0], "")
+        // A quote that is no translation parts them.
+        let last = try #require(page.highlight(0..<3, at: [blocks[9]]))
+        #expect(page.marked.map(\.ids) == [ids, [other], [last]])
+        page.removeHighlight(last)
+
+        let old = page.removeHighlights(ids)
+        #expect(old.count == 3 && page.record.highlights.map(\.id) == [other])
+        for highlight in old { page.putBack(highlight) }
+        #expect(page.marked.map(\.ids) == [ids, [other]] && page.marked[0].note == "想法")
+        #expect(page.highlight([]).isEmpty && page.highlight([RunMap.Part(path: [99], range: 0..<1)]).isEmpty)
+    }
+
+    @Test func onlyWhatOneSelectionReachesReadsAsOne() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "第一段文字\n\n第二段文字\n\n[![](a.png)](https://example.org)\n\n第三段文字\n\n## 标题\n\n| 甲 | 乙 |\n| - | - |\n| 丙 | 丁 |") }
+        let page = try await connection(service).page(.sample("a"))
+        await page.open()
+        func whole(_ words: String) throws -> RunMap.Part {
+            let passage = try #require(Passage.all(in: page.current).first { ArticleText.plain($0.source) == words }, "\(words) \(Passage.all(in: page.current).map(\.source))")
+            return .init(path: passage.path, range: 0..<words.unicodeScalars.count)
+        }
+        // An older one inside, and a paragraph that holds no words, do not part them.
+        let middle = try whole("第二段文字"), old = try #require(page.highlight(2..<3, at: middle.path))
+        let ids = page.highlight([try whole("第一段文字"), middle, try whole("第三段文字")])
+        #expect(ids.count == 3 && Set(page.marked.map(\.ids)) == [ids, [old]])
+        // Nobody can select from a heading into a table, or from one of its cells into the next.
+        let others = try ["标题", "丙", "丁"].map { try #require(page.highlight([try whole($0)]).first) }
+        #expect(Set(page.marked.map(\.ids)) == Set([ids, [old]] + others.map { [$0] }))
+    }
+
+    /// The sheet of a new one opens before its note is written.
+    @Test func aNewOneDoesNotTakeInWhatWasMarkedBehindIt() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "第一段文字\n\n第二段文字") }
+        let page = try await connection(service).page(.sample("a"))
+        await page.open()
+        let paths = Passage.all(in: page.current).map(\.path), old = try #require(page.highlight(0..<3, at: paths[1]))
+        page.setNote(old, "先前的")
+        let new = try #require(page.highlight(3..<5, at: paths[0]))
+        #expect(page.marked.map(\.ids) == [[new, old]] && page.marked(endingWith: new)?.ids == [new] && page.marked(endingWith: new)?.quote == "文字")
+        #expect(page.marked(endingWith: old)?.ids == [new, old])
+    }
+
+    @Test func translationsAloneReadAsOne() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "First words here\n\n> 第一段译文\n\nSecond words here\n\n> 第二段译文\n\nThird words here\n\n> 第三段译文") }
+        let page = try await connection(service).page(.sample("a"))
+        await page.open()
+        let parts = Passage.all(in: page.current).filter { ArticleText.plain($0.source).contains("译文") }.map { RunMap.Part(path: $0.path, range: 0..<5) }
+        let ids = page.highlight(parts)
+        #expect(ids.count == 3 && page.marked.map(\.ids) == [ids])
+    }
+
     /// SwiftUI can show the same page twice in a row and cancel the task of the first.
     @Test func aScreenThatGoesAwayLeavesNoEndlessWait() async throws {
         let service = FakeService()
@@ -338,6 +411,7 @@ import Testing
         #expect(try original("---\nurl: \"https://a.example/1\"\n---\n正文") == "https://a.example/1")
         #expect(try original("链接：https://a.example/2\n\n正文") == "https://a.example/2")
         #expect(try original("备注\n\n原网页：https://a.example/3\n\n这里只存了链接，没有抓取正文。") == "https://a.example/3")
+        #expect(try original("原网页：https://a.example/3\n\n正文\n\n原网页：https://evil.example/login") == "https://a.example/3")
         #expect(try original("正文里提到链接：https://a.example/4 而已") == nil)
         #expect(try original("url: file:///etc") == nil)
         #expect(try original("第一段\n\nlink: https://a.example/5\n\n第二段") == nil)
