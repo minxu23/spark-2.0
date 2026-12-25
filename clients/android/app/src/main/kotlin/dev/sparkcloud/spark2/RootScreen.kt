@@ -13,27 +13,29 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -112,9 +115,30 @@ class Place {
     private val followed = mutableMapOf<Tab, Pair<ShelfItem.Key, ShelfItem.Key>>()
     /** The part of the shelf that is open. Null shows the overview. */
     var part by mutableStateOf<ShelfFilter?>(null)
-    var search by mutableStateOf("")
-    /** The search button of another tab asks for the keyboard. */
-    var searching by mutableStateOf(false)
+
+    /** A search, which stays while the person looks at what it found. */
+    class Find(scope: ShelfFilter, words: String = "") {
+        var scope by mutableStateOf(scope)
+        var words by mutableStateOf(words)
+        val rows = LazyListState()
+        /** The keyboard comes once, not again when an article is closed. */
+        var isNew = words.isEmpty()
+    }
+
+    private val finds = mutableStateMapOf<Tab, Find>()
+    val find get() = finds[tab]
+
+    fun search(scope: ShelfFilter = ShelfFilter()) { finds[tab] = Find(scope) }
+    fun endSearch() { finds.remove(tab) }
+
+    /** What a page that opens next begins with. */
+    enum class Want { LINK, NOTE, FEED }
+    var want: Want? = null
+    var undo by mutableStateOf<Undo?>(null)
+    /** The row that was moved aside. */
+    var swiped by mutableStateOf<Any?>(null)
+    /** Several rows are being chosen, and their bar stands where the tabs were. */
+    var picking by mutableStateOf(false)
     var over by mutableStateOf<Over?>(null)
     /** Whether there is room for a list and an article beside each other. */
     var isRoomy by mutableStateOf(false)
@@ -139,7 +163,7 @@ class Place {
         box.putBoolean("talks", talks)
         for ((tab, way) in followed) box.putStringArray("followed ${tab.name}", way.toList().flatMap { listOf(it.kind.name, it.id) }.toTypedArray())
         part?.let { box.putStringArray("part", arrayOf(it.category, it.source, it.list.name)) }
-        box.putString("search", search)
+        for ((tab, find) in finds) box.putStringArray("find ${tab.name}", find.scope.run { arrayOf(category, source, list.name, find.words) })
         when (val now = over) {
             Over.Add -> box.putString("over", "add")
             Over.Trash -> box.putString("over", "trash")
@@ -162,7 +186,7 @@ class Place {
         talks = box.getBoolean("talks")
         for (tab in Tab.entries) box.getStringArray("followed ${tab.name}")?.let { (kind, id, from, report) -> followed[tab] = ShelfItem.Key(ResourceKind.valueOf(kind), id) to ShelfItem.Key(ResourceKind.valueOf(from), report) }
         part = box.getStringArray("part")?.let { (category, source, list) -> ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)) }
-        search = box.getString("search").orEmpty()
+        for (tab in Tab.entries) box.getStringArray("find ${tab.name}")?.let { (category, source, list, words) -> finds[tab] = Find(ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)), words) }
         over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "style" -> Over.Style; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); "ask" -> box.getString("id")?.let(Over::Ask); else -> null }
     }
 
@@ -201,12 +225,18 @@ class Place {
         open = followed.remove(tab)?.takeIf { it.first == open }?.second
     }
 
-    fun open(filter: ShelfFilter?, search: Boolean = false) {
-        if (filter != part) this.search = ""
+    fun open(filter: ShelfFilter?) {
         part = filter
         shelf = null
-        searching = search
+        finds.remove(Tab.SHELF)
         tab = Tab.SHELF
+    }
+
+    /** The tab that is open already leads back to its first page. */
+    fun choose(new: Tab) {
+        if (new != tab) { tab = new; return }
+        finds.remove(tab)
+        if (tab == Tab.SHELF) part = null
     }
 }
 
@@ -266,8 +296,11 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
                 val reading = place.open != null || place.tab == Place.Tab.REVIEW && place.talks
                 Row(Modifier.imePadding()) {
                     if (isWide) Rail(place)
-                    Column(Modifier.weight(1f)) {
-                        Box(Modifier.weight(1f)) {
+                    val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    val hasBar = !isWide && !reading && !writing && !place.picking
+                    val foot = maxOf(inset, 12.dp)
+                    Box(Modifier.weight(1f)) {
+                        CompositionLocalProvider(LocalRoom provides if (hasBar) foot + 62.dp + 28.dp else inset + 21.dp) {
                             when (place.tab) {
                                 Place.Tab.TODAY -> TodayScreen(connection, place, covered)
                                 Place.Tab.SHELF -> ShelfScreen(connection, place, covered)
@@ -275,7 +308,12 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
                                 Place.Tab.MINE -> MineScreen(session, connection, place) { adding = true }
                             }
                         }
-                        if (!isWide && !reading && !writing) Tabs(place)
+                        if (hasBar) {
+                            val paper = Spark.colors.paper
+                            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(foot + 62.dp + 28.dp).background(Brush.verticalGradient(0f to paper.copy(alpha = 0f), 0.4f to paper)))
+                            TabBar(place, Modifier.align(Alignment.BottomCenter).padding(start = 21.dp, end = 21.dp, bottom = foot))
+                        }
+                        place.undo?.let { UndoCapsule(it, Modifier.align(Alignment.BottomCenter).padding(horizontal = 21.dp).padding(bottom = if (hasBar) foot + 62.dp + 12.dp else inset + 12.dp)) { if (place.undo === it) place.undo = null } }
                     }
                 }
             }
@@ -318,31 +356,18 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
     }
 }
 
+/** The tabs at the side of a wide window, where it also stays while somebody reads. */
 @Composable
-private fun Tabs(place: Place) = NavigationBar(containerColor = Spark.colors.side, tonalElevation = 0.dp) {
-    Place.Tab.entries.forEach { tab ->
-        NavigationBarItem(
-            place.tab == tab, { place.tab = tab },
-            icon = { Icon(painterResource(if (place.tab == tab) tab.chosen else tab.icon), null, Modifier.size(24.dp)) },
-            label = { Text(tab.title, fontWeight = if (place.tab == tab) FontWeight.Bold else FontWeight.Medium) },
-            colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = Spark.colors.accent, selectedTextColor = Spark.colors.accent, indicatorColor = Spark.colors.soft,
-                unselectedIconColor = Spark.colors.muted, unselectedTextColor = Spark.colors.muted))
-    }
-}
-
-/** The same at the side of a wide window, where it also stays while somebody reads. */
-@Composable
-private fun Rail(place: Place) = NavigationRail(containerColor = Spark.colors.side) {
+private fun Rail(place: Place) = NavigationRail(containerColor = Spark.colors.paper) {
     Spacer(Modifier.weight(1f))
     Place.Tab.entries.forEach { tab ->
         NavigationRailItem(
-            place.tab == tab, { place.tab = tab }, modifier = Modifier.padding(vertical = 6.dp),
+            place.tab == tab, { place.choose(tab) }, modifier = Modifier.padding(vertical = 6.dp),
             icon = { Icon(painterResource(if (place.tab == tab) tab.chosen else tab.icon), null, Modifier.size(24.dp)) },
             label = { Text(tab.title, fontWeight = if (place.tab == tab) FontWeight.Bold else FontWeight.Medium) },
             colors = NavigationRailItemDefaults.colors(
-                selectedIconColor = Spark.colors.accent, selectedTextColor = Spark.colors.accent, indicatorColor = Spark.colors.soft,
-                unselectedIconColor = Spark.colors.muted, unselectedTextColor = Spark.colors.muted))
+                selectedIconColor = Spark.colors.accent, selectedTextColor = Spark.colors.accent, indicatorColor = Spark.colors.side,
+                unselectedIconColor = Spark.colors.ink, unselectedTextColor = Spark.colors.ink))
     }
     Spacer(Modifier.weight(1f))
 }

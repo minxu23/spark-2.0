@@ -9,6 +9,7 @@ import java.text.Normalizer
 import java.util.Base64
 import java.util.UUID
 import kotlin.coroutines.CoroutineContext
+import kotlin.math.abs
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.async
@@ -713,6 +714,12 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     /** Reports that nobody waits for any more. */
     internal suspend fun forgetReports(wanted: Set<String>) = work { File(root, "Reports").listFiles().orEmpty().filter { it.name !in wanted }.forEach { it.deleteRecursively() } }
 
+    /** What 「推荐」 chooses from. */
+    internal suspend fun picks(states: Map<String, State>, without: Set<String>, isReady: (String) -> Boolean = { true }): List<Pick> = work {
+        val all = present().filter { it.category !in SUMMARIES }
+        Picks(all.map { Picks.Article(it.id, it.category, it.source, it.updated, it.page == null && it.category != "随手记" && it.id !in without && isReady(it.id), states[it.id] ?: State()) }).choose()
+    }.mapNotNull { (id, reason) -> item(id)?.let { Pick(it, reason) } }
+
     /** What reports and questions may use. Reports themselves are left out, or they would quote each other. */
     internal suspend fun texts(): List<LibraryText> = work { present().filter { it.page == null && it.category !in SUMMARIES }.map { LibraryText(it, folder(it.id)) } }
 
@@ -831,7 +838,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     private fun moment(entry: Entry, order: ShelfOrder) = if (order == ShelfOrder.PUBLISHED) entry.published ?: entry.updated else entry.updated
 
     private fun sorting(order: ShelfOrder): Comparator<Entry> = when (order) {
-        ShelfOrder.NEWEST, ShelfOrder.PUBLISHED -> compareByDescending<Entry> { moment(it, order) }
+        ShelfOrder.NEWEST, ShelfOrder.PUBLISHED, ShelfOrder.UNREAD -> compareByDescending<Entry> { moment(it, order) }
         ShelfOrder.OLDEST -> compareBy { it.updated }
         ShelfOrder.NAME -> compareBy(NameOrder()) { it.title }
     }.thenBy { it.id }
@@ -854,7 +861,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                     "notes" -> (state?.notes ?: 0) > 0
                     else -> true
                 }
-        }
+        }.let { rows -> if (order == ShelfOrder.UNREAD) rows.partition { states[it.id]?.read != true }.let { (unread, read) -> unread + read } else rows }
     }
 
     private fun shelf(input: JsonObject, states: Map<String, State>): ShelfPage {
@@ -867,10 +874,16 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             val number = if (order == ShelfOrder.NAME) 0 else value.toLongOrNull() ?: throw Refused(400, "bad_cursor")
             val last = Entry(id = after.substringAfterLast(' '), title = value, rev = 1, created = 0, updated = number, published = number)
             val sorting = sorting(order)
-            rows = rows.dropWhile { sorting.compare(it, last) <= 0 }
+            // Those that were not read come first, each part from the newest on. The cursor of a read one begins with a minus.
+            fun isRead(entry: Entry) = states[entry.id]?.read == true
+            rows = if (order == ShelfOrder.UNREAD) rows.filter { if (isRead(it) != number < 0) isRead(it) else sorting.compare(it, last.copy(updated = abs(number))) > 0 }
+                   else rows.dropWhile { sorting.compare(it, last) <= 0 }
         }
         val next = rows.getOrNull(PAGE - 1)?.takeIf { rows.size > PAGE }
-        return ShelfPage(rows.take(PAGE).map { row(it, states[it.id]) }, next?.let { (if (order == ShelfOrder.NAME) it.title else moment(it, order).toString()) + " " + it.id })
+        return ShelfPage(rows.take(PAGE).map { row(it, states[it.id]) }, next?.let {
+            val place = if (order == ShelfOrder.NAME) it.title else (moment(it, order) * if (order == ShelfOrder.UNREAD && states[it.id]?.read == true) -1 else 1).toString()
+            place + " " + it.id
+        })
     }
 
     /** Articles with the words in their titles come first. The rest keeps its order. The texts are read without holding up the library. */
@@ -910,12 +923,12 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     private fun facets(states: Map<String, State>): ShelfFacets {
         val all = present()
-        val categories = all.groupingBy { it.category }.eachCount()
+        val categories = all.groupBy { it.category }
         val sources = all.filter { it.source.isNotEmpty() }.groupingBy { it.source }.eachCount()
         fun count(matches: (State?) -> Boolean) = all.count { matches(states[it.id]) }
         return ShelfFacets(
             all.size, all.size,
-            (CATEGORIES + "").mapNotNull { name -> categories[name]?.let { ShelfFacets.Count(name, it) } },
+            (CATEGORIES + "").mapNotNull { name -> categories[name]?.let { rows -> ShelfFacets.Count(name, rows.size, rows.count { states[it.id]?.read != true }) } },
             sources.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).take(200).map { ShelfFacets.Count(it.key, it.value) },
             ShelfFacets.Lists(count { it?.starred == true }, count { it?.later == true }, count { it?.read != true }, count { (it?.notes ?: 0) > 0 }))
     }
@@ -970,7 +983,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         private const val PAGE = 100
         /** Nobody reads on after that many, and looking on would take long for a common word. */
         internal const val MOST_FOUND = 150
-        private val CATEGORIES = listOf("播客", "会议", "信息", "论文", "剪藏", "简报", "随手记", "报告")
+        private val CATEGORIES = ShelfFilter.CATEGORIES + "简报"
         private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
         internal val ROUTE = ServiceRoute(listOf("https://library.invalid"))
         internal val INFO = Capabilities(1, "local", "team", MEMBER, "owner", true, Capabilities.Lists(1, labels = true, filters = true, lists = true, brief = true))

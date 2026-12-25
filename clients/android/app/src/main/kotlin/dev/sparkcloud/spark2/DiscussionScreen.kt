@@ -29,7 +29,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -151,7 +150,7 @@ fun DiscussionScreen(discussion: Discussion, episodes: Episodes, place: Place, c
         }
     }
     if (clearing) (state.turns.size - state.kept).let { left ->
-        AlertDialog({ clearing = false }, { PlainButton("清空", Spark.colors.warm) { clearing = false; discussion.clear() } }, containerColor = Spark.colors.paper,
+        Question({ clearing = false }, { PlainButton("清空", Spark.colors.warm) { clearing = false; discussion.clear() } },
                     dismissButton = { PlainButton("取消") { clearing = false } }, title = { Text("清空这次对话？") }, text = { Text(if (left > 0) "有 $left 组问答还没有存，清空后找不回来。" else "存过的内容不受影响。") })
     }
 }

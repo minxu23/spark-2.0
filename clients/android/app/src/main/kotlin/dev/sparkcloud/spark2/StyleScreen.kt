@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,10 +12,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Slider
@@ -107,7 +106,7 @@ fun StyleChoices(appearance: Appearance) {
     PlainButton("恢复默认版式") { appearance.style = ReadingStyle() }
     Meta("版式只存在这台手机上。文字大小还会跟随系统设置。")
     removing?.let { face ->
-        AlertDialog({ removing = null }, { PlainButton("删除", Spark.colors.warm) { appearance.remove(face); removing = null } }, containerColor = Spark.colors.paper,
+        Question({ removing = null }, { PlainButton("删除", Spark.colors.warm) { appearance.remove(face); removing = null } },
                     dismissButton = { PlainButton("取消") { removing = null } }, title = { Text("删除字体「${face.title}」？") }, text = { Text("以后要用，需要重新加入。") })
     }
 }

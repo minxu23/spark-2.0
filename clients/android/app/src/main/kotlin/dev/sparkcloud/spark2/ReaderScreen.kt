@@ -43,7 +43,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -54,7 +53,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -100,11 +98,11 @@ import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.Highlight
 import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.ReaderPage
-import dev.sparkcloud.spark2.core.ShelfItem
 import dev.sparkcloud.spark2.core.ReadingRecord
 import dev.sparkcloud.spark2.core.ReadingSection
 import dev.sparkcloud.spark2.core.ReadingStyle
 import dev.sparkcloud.spark2.core.ResourceKind
+import dev.sparkcloud.spark2.core.ShelfItem
 import dev.sparkcloud.spark2.core.confirmPlace
 import dev.sparkcloud.spark2.core.firstPoints
 import dev.sparkcloud.spark2.core.leave
@@ -189,7 +187,7 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
             Page { StyleChoices(appearance) }
         }
     }
-    if (outline) AlertDialog({ outline = false }, { PlainButton("关闭") { outline = false } }, containerColor = Spark.colors.paper, title = { Text("目录") }, text = {
+    if (outline) Question({ outline = false }, { PlainButton("关闭") { outline = false } }, title = { Text("目录") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             state.outline(language).forEach { heading ->
                 Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { outline = false; page.go(state.section, heading.block) }
@@ -237,14 +235,14 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
             if (clipper != null) session.episodes?.let { EpisodeActions(page, it, place, { listening = true }) { menu = false } }
             if (!connection.isLocal && connection.canChoose) {
                 HorizontalDivider(color = Spark.colors.rule)
-                ItemActions(connection, connection.merged(page.item)) { menu = false }
+                ItemActions(connection, connection.merged(page.item), place) { menu = false }
             }
             // What others own is not handed on from here.
             if (connection.isLocal) {
                 entry("分享文章") { state.document?.let { context.share(it.title, state.original?.let { link -> "${it.title}\n$link" } ?: "${it.title}\n\n${it.body}") } }
                 if (state.notesText.isNotEmpty()) entry("分享笔记") { context.share(state.document?.title.orEmpty(), state.notesText) }
                 HorizontalDivider(color = Spark.colors.rule)
-                ItemActions(connection, connection.merged(page.item), archived = back) { menu = false }
+                ItemActions(connection, connection.merged(page.item), place, archived = back) { menu = false }
             }
         }
         if (listening) session.episodes?.let { episodes -> ListenQuestion(episodes.state.collectAsStateWithLifecycle().value.offers[page.item.id], { listening = false }) { language -> session.work { episodes.start(page.item.id, state.document?.title ?: page.item.title, language) } } }
@@ -378,7 +376,7 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
                 val document = state.document
                 val title = look.title(1.42f)
                 SelectionContainer {
-                    Heading(document?.title ?: page.item.title, Spark.title.copy(
+                    Heading(document?.title ?: page.item.title, Spark.article.copy(
                         color = if (title.tone == Look.Tone.ACCENT) Spark.colors.accent else Spark.colors.ink, fontSize = title.size.sp, lineHeight = (title.size * 1.4f).sp,
                         fontFamily = if (title.font == ReadingStyle.SYSTEM) null else FontFamily(app.appearance.fonts.typeface(title.font))))
                 }
@@ -419,19 +417,19 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
         item { Box(column.heightIn(min = 1.dp)) { if (page.canNote && section == state.sections.lastOrNull()) ReadingEnd(state, notes, if (connection.isLocal && page.item.kind == ResourceKind.DOC && session.episodes != null) ({ place.over = Place.Over.Ask(page.item.id) }) else null) } }
     }
     undo?.let { ids ->
-        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp + bottom).clip(CircleShape).background(Spark.colors.control).semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 18.dp),
+        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp + bottom).clip(CircleShape).background(Spark.colors.soft).semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 18.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text("已划线", color = Spark.colors.onControl)
+            Text("已划线")
             Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { page.removeHighlights(ids); undo = null }.padding(horizontal = 18.dp), Alignment.Center) {
-                Text("撤销", color = Spark.colors.onControl, fontWeight = FontWeight.SemiBold)
+                Text("撤销", color = Spark.colors.accent, fontWeight = FontWeight.SemiBold)
             }
         }
     }
     formula?.let { tex ->
-        AlertDialog({ formula = null }, { PlainButton("关闭") { formula = null } }, containerColor = Spark.colors.paper, title = { Text("公式") }, text = { FormulaView(tex, Modifier) })
+        Question({ formula = null }, { PlainButton("关闭") { formula = null } }, title = { Text("公式") }, text = { FormulaView(tex, Modifier) })
     }
     footnote?.let { label ->
-        AlertDialog({ footnote = null }, { PlainButton("关闭") { footnote = null } }, containerColor = Spark.colors.paper, title = { Text("注释 $label") },
+        Question({ footnote = null }, { PlainButton("关闭") { footnote = null } }, title = { Text("注释 $label") },
                     text = { SelectionContainer(Modifier.verticalScroll(rememberScrollState())) { Text(state.footnote(label)?.let(ArticleText::plain) ?: "文中没有这条注释。") } })
     }
 }
@@ -463,7 +461,7 @@ private fun ReportSources(page: ReaderPage, place: Place) {
     LaunchedEffect(page, open) { sources = library.sources(page.item.id) }
     if (sources.isEmpty()) return
     PlainButton("用到的原文 ${sources.size} 篇") { open = true }
-    if (open) AlertDialog({ open = false }, { PlainButton("关闭") { open = false } }, containerColor = Spark.colors.paper, title = { Text("用到的原文") }, text = {
+    if (open) Question({ open = false }, { PlainButton("关闭") { open = false } }, title = { Text("用到的原文") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             sources.forEach { source ->
                 val title = source.title
@@ -575,7 +573,7 @@ fun MarkScreen(page: ReaderPage, id: String, made: List<String>, close: () -> Un
         LimitedField(words.text, { words.type(it); page.setNote(id, it) }, "笔记", "写下想法", Highlight.NOTE_LIMIT)
         quote?.let { PlainButton("复制文字") { context.copy(it) } }
         PlainButton("删除划线", Spark.colors.warm) { if (words.text.isBlank()) { page.removeHighlights(ids); close() } else deleting = true }
-        if (deleting) AlertDialog({ deleting = false }, { PlainButton("删除", Spark.colors.warm) { deleting = false; page.removeHighlights(ids); close() } }, containerColor = Spark.colors.paper,
+        if (deleting) Question({ deleting = false }, { PlainButton("删除", Spark.colors.warm) { deleting = false; page.removeHighlights(ids); close() } },
                                   dismissButton = { PlainButton("取消") { deleting = false } }, title = { Text("删除这处划线？") }, text = { Text("写在这里的笔记会一起删除，不能恢复。") })
     }
 }

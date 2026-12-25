@@ -258,7 +258,8 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         val text = now.paragraphs[section]?.getOrNull(paragraph) ?: return
         val seal = sealed?.takeIf { it.first === text }?.second ?: PassageSeal.of(text).also { sealed = text to it }
         store.change(item.key, shows = false) {
-            val new = it.copy(places = it.places + (section to ReadingPlace(paragraph, seal, line.part?.start ?: 0)), section = section, moved = connection.session.now())
+            val new = it.copy(places = it.places + (section to ReadingPlace(paragraph, seal, line.part?.start ?: 0)), section = section, moved = connection.session.now(),
+                              part = row.toFloat() / now.rows.getValue(section).size)
             if (connection.isLocal) new else new.of(digest).copy(seen = (saved ?: now.document).version, unsent = connection.sync.isOn)
         }
         if (!connection.isLocal) reportSoon()

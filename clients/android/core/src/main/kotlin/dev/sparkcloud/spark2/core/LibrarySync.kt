@@ -952,7 +952,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
                 // Whoever read later knows where the reading goes on.
                 val moved = source.moved
                 if (moved == null || moved <= (old.moved ?: 0)) new
-                else if (source.places.isEmpty()) new.copy(moved = moved) else new.copy(moved = moved, places = source.places, section = source.section, unsent = origin == null)
+                else if (source.places.isEmpty()) new.copy(moved = moved) else new.copy(moved = moved, places = source.places, part = source.part, section = source.section, unsent = origin == null)
             }
         }
         // The store learns from the item what holds without a choice of its own.

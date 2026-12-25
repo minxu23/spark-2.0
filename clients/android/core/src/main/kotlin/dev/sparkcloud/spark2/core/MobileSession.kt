@@ -30,7 +30,7 @@ class Connection internal constructor(
     val route get() = client.route
     val isLocal get() = library != null
     val title get() = if (isLocal) "本机资料库" else service.title
-    val today = ShelfList(onlyToday = true, this)
+    val today = ShelfList(this, keepsOrder = true)
     val shelf get() = list(ShelfFilter())
     private val lists = mutableMapOf<ShelfFilter, ShelfList>()
     val facets = Remote(this) { it.facets() }
@@ -59,7 +59,12 @@ class Connection internal constructor(
     val hasLists get() = info.library?.lists == true
     val hasBrief get() = info.library?.brief == true
 
-    fun list(filter: ShelfFilter): ShelfList = lists.getOrPut(filter) { ShelfList(onlyToday = false, this, filter) }
+    fun list(filter: ShelfFilter): ShelfList = lists.getOrPut(filter) { ShelfList(this, filter) }
+
+    private val searches = mutableMapOf<ShelfFilter, ShelfList>()
+
+    /** What is found within [filter]. The list itself stays as it is. */
+    fun search(filter: ShelfFilter): ShelfList = searches.getOrPut(filter) { ShelfList(this, filter) }
 
     /** The reading page of one item, with the place kept while this connection lasts. */
     fun page(item: ShelfItem): ReaderPage = pages.getOrPut(item.key) { ReaderPage(item, this) }
@@ -86,14 +91,14 @@ class Connection internal constructor(
         known[key]?.let { known[key] = it.copy(title = title, rev = rev, updated = session.now(), shared = false) }
     }
 
-    private fun known(key: ShelfItem.Key): ShelfItem? = known[key] ?: (lists.values.map { it.state.value.items } + listOf(today.state.value.items, brief.state.value.value?.let { it.items + listOfNotNull(it.edition) }.orEmpty()))
+    private fun known(key: ShelfItem.Key): ShelfItem? = known[key] ?: ((lists.values + searches.values).map { it.state.value.items } + listOf(today.state.value.items, brief.state.value.value?.let { it.items + listOfNotNull(it.edition) }.orEmpty()))
         .firstNotNullOfOrNull { rows -> rows.firstOrNull { it.key == key } }
 
     /** An item that was removed or is no longer shared leaves the lists too. */
     internal fun forget(key: ShelfItem.Key) {
         known -= key
         today.remove(key)
-        lists.values.forEach { it.remove(key) }
+        (lists.values + searches.values).forEach { it.remove(key) }
     }
 
     /** What was read before, read again after an article came or went. */
@@ -105,6 +110,7 @@ class Connection internal constructor(
         if (facets.state.value.let { it.value != null || it.loading }) facets.load()
         if (brief.state.value.let { it.value != null || it.loading }) brief.load()
         if (isLocal) session.subscriptions?.count()
+        dropPicks()
     }
 
     private var refreshing: Job? = null
@@ -133,6 +139,44 @@ class Connection internal constructor(
         // Some of them may lie in the trash.
         for (key in latest.take(20)) (try { if (library == null) known(key) else library.item(key.id) } catch (_: LocalLibrary.Problem) { null })?.let { return it }
         return null
+    }
+
+    private val _picks = MutableStateFlow<List<Pick>?>(null)
+    /** Three articles to begin with. They stay until the person wants others, so nothing moves while they are read. */
+    val picks: StateFlow<List<Pick>?> = _picks.asStateFlow()
+    /** Those that were shown and passed over. */
+    private val passed = mutableSetOf<String>()
+
+    /** With [others] the present ones go back to the rest, still unread. */
+    suspend fun pick(others: Boolean = false) {
+        val library = library ?: return
+        val now = _picks.value.orEmpty()
+        val open = now.filter { merged(it.item).read != true }
+        if (others) passed += now.map { it.item.id } else if (now.size == 3 && open.isNotEmpty()) return
+        val resumed = setOfNotNull(resumed()?.id)
+        suspend fun choose() = try { library.picks(store.freshStates(), passed + resumed) } catch (_: LocalLibrary.Problem) { emptyList() }
+        var new = choose()
+        // With so few articles there may be room for one that came since.
+        if (!others && open.isNotEmpty()) new = (open + new.filter { one -> open.none { it.item.id == one.item.id } }).take(3)
+        // After the last ones it begins anew.
+        if (others && new.size < 3 && passed.isNotEmpty()) {
+            passed.clear()
+            if (new.isEmpty()) new = choose()
+        }
+        _picks.value = new
+    }
+
+    /** An article that is gone leaves the choice, and the others stay where they are. */
+    private suspend fun dropPicks() { _picks.value?.let { all -> _picks.value = all.filter { !isGone(it.item.key) } } }
+
+    /** What was opened last, with the newest first. */
+    suspend fun opened(most: Int = 3): List<ShelfItem> {
+        val found = mutableListOf<ShelfItem>()
+        for (key in store.all.entries.filter { it.value.moved != null }.sortedByDescending { it.value.moved }.map { it.key }.take(20)) {
+            if (found.size == most) break
+            (try { if (library == null) known(key) else library.item(key.id) } catch (_: LocalLibrary.Problem) { null })?.let { found += merged(it) }
+        }
+        return found
     }
 
     // Changing the library of this phone

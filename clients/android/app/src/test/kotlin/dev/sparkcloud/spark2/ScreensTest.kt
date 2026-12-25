@@ -34,6 +34,7 @@ import dev.sparkcloud.spark2.core.ModelChoice
 import dev.sparkcloud.spark2.core.ModelKeys
 import dev.sparkcloud.spark2.core.NamedFile
 import dev.sparkcloud.spark2.core.Palette
+import dev.sparkcloud.spark2.core.ReadingFlag
 import dev.sparkcloud.spark2.core.ReadingSection
 import dev.sparkcloud.spark2.core.ReadingStyle
 import dev.sparkcloud.spark2.core.ResourceKind
@@ -97,7 +98,7 @@ class ScreensTest {
 
     private fun start() {
         screen.onNodeWithText("直接使用").performClick()
-        waitFor("本机资料库")
+        waitFor("书架")
     }
 
     private fun collect(title: String, text: String, files: List<NamedFile> = emptyList(), link: String? = null): String {
@@ -111,7 +112,7 @@ class ScreensTest {
     @Test fun writesANoteAndReadsItAgain() {
         shot("01-welcome")
         start()
-        waitFor("最近一周还没有新内容")
+        waitFor("粘贴链接")
         shot("02-today-empty")
         screen.onNodeWithContentDescription("收录").performClick()
         screen.onNode(hasSetTextAction() and hasText("想到什么写什么", substring = true)).performTextInput("第一条随手记\n\n这里是正文。")
@@ -178,12 +179,12 @@ let x = 1
         screen.onNodeWithContentDescription("笔记").performClick()
         waitFor("值得再看")
         shot("13-notes")
-        screen.onNodeWithText("关闭").performClick()
+        screen.onNodeWithContentDescription("返回").performClick()
         screen.onNodeWithContentDescription("更多操作").performClick()
         waitFor("移到废纸篓")
         shot("14-menu")
         screen.onNodeWithText("移到废纸篓").performClick()
-        waitFor("最近一周还没有新内容")
+        waitFor("粘贴链接")
         screen.onNodeWithText("书架").performClick()
         waitFor("废纸篓")
         shot("15-shelf")
@@ -191,7 +192,7 @@ let x = 1
         waitFor("恢复")
         screen.onNodeWithText("恢复").performClick()
         waitFor("废纸篓是空的")
-        screen.onNodeWithText("关闭").performClick()
+        screen.onNodeWithContentDescription("返回").performClick()
         screen.onNodeWithText("全部资料").performClick()
         waitFor("阅读样式")
         shot("16-list")
@@ -272,7 +273,7 @@ let x = 1
         screen.onNodeWithContentDescription("更多操作").performClick()
         screen.onNodeWithText("附件").performClick()
         waitFor("a.png")
-        screen.onNodeWithText("关闭").performClick()
+        screen.onNodeWithContentDescription("返回").performClick()
         shot("66-end")
         screen.onNodeWithContentDescription("返回").performClick()
         screen.onNodeWithText("我的").performClick()
@@ -356,7 +357,7 @@ let x = 1
 
     @Test fun aFormThatIsBeingFilledInComesBackAndDoesNotFillInAnotherOne() {
         start()
-        waitFor("最近一周还没有新内容")
+        waitFor("粘贴链接")
         screen.onNodeWithContentDescription("收录").performClick()
         fun ask(address: String, before: String = "https://…") {
             screen.onNode(hasSetTextAction() and hasText(before, substring = true)).performTextReplacement(address)
@@ -426,11 +427,11 @@ let x = 1
         start()
         shared("新闻一篇", "正文", "news.example.com")
         waitFor("新闻一篇")
-        waitFor("检查过订阅")
-        shot("30-today-feeds")
-        screen.onNodeWithText("检查过订阅", substring = true).performClick()
+                shot("30-today-feeds")
+        screen.onNodeWithText("我的").performClick()
+        screen.onNodeWithText("订阅").performScrollTo().performClick()
         waitFor("blog.example.org")
-        waitFor("1 篇没读")
+        waitFor("1 篇未读")
         shot("31-subscriptions")
         screen.onNodeWithContentDescription("「技术」这一组").performClick()
         waitFor("只检查这一组")
@@ -476,25 +477,30 @@ let x = 1
         screen.onNodeWithText("今天，", substring = true).performClick()
         waitFor("甲篇")
         screen.runOnUiThread { app.session.openLibrary()!!.folded!!.set("news.example.com", true) }
-        waitFor("2 篇没读")
+        waitFor("2 篇未读")
         shot("41-folded")
-        screen.onNodeWithText("2 篇没读", substring = true).performClick()
+        screen.onNodeWithText("news.example.com").performClick()
         waitFor("甲篇")
-        screen.onNodeWithContentDescription("列表操作").performClick()
+        screen.onNodeWithText("最近更新").performClick()
         waitFor("不再折成一行")
         shot("42-menu")
         screen.onNodeWithText("不再折成一行").performClick()
+        screen.onNodeWithContentDescription("搜索").performClick()
         screen.onNode(hasSetTextAction()).performTextInput("量子计算机")
-        waitFor("找到 1 篇")
+        waitFor("1 篇")
         waitFor("这里说到量子计算机。")
         shot("43-search")
         screen.onNodeWithText("甲篇").performClick()
         wait { texts().any { "量子计算机" in it.text } }
         screen.onNodeWithContentDescription("返回").performClick()
-        waitFor("清除")
-        screen.onNodeWithText("清除").performClick()
+        // The search is still there, and what was looked for is kept.
+        waitFor("这里说到量子计算机。")
+        screen.onNodeWithContentDescription("清空").performClick()
+        waitFor("最近搜索")
+        shot("43b-recent")
+        screen.onNodeWithText("取消").performClick()
         waitFor("乙篇")
-        screen.onNodeWithContentDescription("列表操作").performClick()
+        screen.onNodeWithText("最近更新").performClick()
         screen.onNodeWithText("选择多篇").performClick()
         waitFor("已选 0 篇")
         screen.onNodeWithText("全选").performClick()
@@ -575,6 +581,94 @@ let x = 1
         shot("59-words")
     }
 
+    @Test fun todayChoosesAndTheShelfLeadsThrough() {
+        val now = System.currentTimeMillis() / 1000
+        val titles = listOf("播客" to "和一位灯塔看守人聊独处", "会议" to "从机柜到电网，重新计算 AI 的成本，以及数据中心怎样和城市共用电力", "信息" to "模型开始规划自己的推理过程", "信息" to "电网接入为什么要排队",
+                            "剪藏" to "一座城市怎样决定拆掉高架桥", "论文" to "小模型如何从老师的错误中学习", "播客" to "为什么我们需要无聊", "剪藏" to "成本之外，算力还缺什么")
+        titles.forEachIndexed { index, (category, title) ->
+            val id = "2222222$index-1111-4111-8111-111111111111"
+            val folder = File(app.filesDir, "Library/Documents/$id").apply { mkdirs() }
+            File(folder, "entry.json").writeText("""{"id":"$id","title":"$title","rev":1,"created":$now,"updated":${now - index * 30_000},"category":"$category","source":"来源$index","summary":"这一篇讲了什么，用一两句话说明。"}""")
+            File(folder, "body-1.md").writeText((0..40).joinToString("\n\n") { "第 $it 段，有几句话。" })
+        }
+        start()
+        waitFor("8 篇未读")
+        waitFor("换一批")
+        val connection = app.session.openLibrary()!!
+        wait { connection.picks.value?.size == 3 }
+        val key = ShelfItem.Key(ResourceKind.DOC, "22222227-1111-4111-8111-111111111111")
+        var isKept = false
+        screen.runOnUiThread { app.session.work { connection.page(key)!!.let { page -> page.open(); page.keepPlace(page.state.value.section, 20) }; isKept = true } }
+        wait { isKept }
+        screen.onNodeWithText("复盘").performClick()
+        screen.waitForIdle()
+        screen.onNodeWithText("今天").performClick()
+        waitFor("继续阅读")
+        shot("80-today")
+        val first = connection.picks.value!!.map { it.item.id }
+        screen.onNodeWithText("换一批").performClick()
+        wait { connection.picks.value!!.none { it.item.id in first } }
+
+        // To the right for the star, to the left for the trash.
+        val pick = connection.picks.value!!.first().item
+        fun pull(by: Float) = screen.onAllNodesWithText(pick.title)[0].performTouchInput { down(center); repeat(8) { moveBy(androidx.compose.ui.geometry.Offset(by, 0f)); advanceEventTime(40) }; up() }
+        val middle = screen.onAllNodesWithText(pick.title)[0].fetchSemanticsNode().boundsInRoot.center.y
+        fun press(x: Float) { screen.waitForIdle(); screen.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(if (x < 0) width + x else x, middle)) }; screen.waitForIdle() }
+        pull(50f)
+        shot("81-swiped")
+        press(60f)
+        wait { connection.store.record(pick.key).starred?.value == true }
+        pull(-50f)
+        press(-60f)
+        waitFor("已移到废纸篓")
+        assertTrue(connection.picks.value!!.none { it.item.id == pick.id })
+        screen.onNodeWithText("撤销").performClick()
+        waitFor("8 篇未读")
+        screen.runOnUiThread { app.isOnline.value = false }
+        waitFor("离线")
+        shot("82-offline")
+        screen.runOnUiThread { app.isOnline.value = true }
+
+        screen.onNodeWithText("书架").performClick()
+        waitFor("2 篇未读")
+        shot("83-shelf")
+        screen.onNodeWithText("剪藏").performClick()
+        waitFor("2 篇，2 篇未读")
+        shot("84-category")
+        screen.onNodeWithText("论文").performClick()
+        waitFor("小模型如何")
+        waitFor("成本之外", gone = true)
+        screen.onNodeWithContentDescription("搜索").performClick()
+        waitFor("最近打开")
+        screen.activityRule.scenario.recreate()
+        waitFor("最近打开")
+        screen.onNodeWithText("取消").performClick()
+        waitFor("小模型如何")
+        // Everything read leaves what was put aside.
+        screen.onNodeWithText("今天").performClick()
+        screen.runOnUiThread { titles.indices.forEach { connection.set(ReadingFlag.READ, true, ShelfItem.Key(ResourceKind.DOC, "2222222$it-1111-4111-8111-111111111111")) }; connection.set(ReadingFlag.LATER, true, key) }
+        waitFor("全部已读")
+        waitFor("稍后再读")
+        shot("85-done")
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h640dp-night-xhdpi") fun largeLettersAtNightFitOnASmallPhone() {
+        org.robolectric.RuntimeEnvironment.setFontScale(2f)
+        shared("一篇标题比较长的文章，看它怎样折行", "正文", "news.example.com")
+        start()
+        waitFor("标题比较长")
+        shot("86-large-today")
+        for (tab in listOf("今天", "书架", "复盘", "我的")) screen.onAllNodesWithText(tab).let { it[it.fetchSemanticsNodes().size - 1] }.assertIsDisplayed()
+        screen.onNodeWithText("书架").performClick()
+        waitFor("稍后再读")
+        shot("87-large-shelf")
+        screen.onNodeWithText("稍后再读").performClick()
+        waitFor("这里还没有资料")
+        shot("88-large-part")
+        screen.onNodeWithText("我的").performClick()
+        shot("89-large-mine")
+    }
+
     @Test fun severalArticlesArePlannedBeforeAnythingIsSent() {
         start()
         val assistant = app.session.episodes!!.assistant
@@ -585,7 +679,7 @@ let x = 1
         waitFor("全部资料")
         screen.onNodeWithText("全部资料").performClick()
         waitFor("长文章")
-        screen.onNodeWithContentDescription("列表操作").performClick()
+        screen.onNodeWithText("最近更新").performClick()
         screen.onNodeWithText("选择多篇").performClick()
         screen.onNodeWithText("全选").performClick()
         screen.onNodeWithText("处理").performClick()
@@ -670,7 +764,7 @@ let x = 1
         screen.onNodeWithText("先选一个模型").performClick()
         waitFor("模型服务")
         screen.runOnUiThread { app.session.episodes!!.assistant.save(ModelChoice(ModelChoice.Provider.OPEN_ROUTER, "maker/trial-model"), "synthetic") }
-        screen.onNodeWithText("关闭").performClick()
+        screen.onNodeWithContentDescription("返回").performClick()
         waitFor("会把这 1 篇的标题")
         shot("61-write")
         screen.onNodeWithText("取消").performClick()

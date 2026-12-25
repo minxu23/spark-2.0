@@ -43,6 +43,8 @@ data class ReadingRecord internal constructor(
     val section: ReadingSection? = null,
     /** Unix seconds of the last reading here. */
     val moved: Long? = null,
+    /** How much of the text lies above the screen, from 0 to 1. Only this phone knows it. */
+    val part: Float? = null,
     /** When somebody last had it on the screen long enough to have read some of it. */
     internal val stayed: Long? = null,
     val read: LocalFlag? = null,

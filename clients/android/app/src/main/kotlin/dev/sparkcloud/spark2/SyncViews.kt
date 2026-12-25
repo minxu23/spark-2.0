@@ -3,7 +3,6 @@ package dev.sparkcloud.spark2
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -84,7 +83,7 @@ fun LibrarySyncPanel(session: MobileSession) {
     }
     asked?.let { held ->
         val isDeleted = held.reason == Reason.SHARED_AND_DELETED
-        AlertDialog({ asked = null }, { PlainButton(if (isDeleted) "停止共享并移到废纸篓" else "停止共享并同步", Spark.colors.warm) { asked = null; session.work { sync.allow(held) } } }, containerColor = Spark.colors.paper,
+        Question({ asked = null }, { PlainButton(if (isDeleted) "停止共享并移到废纸篓" else "停止共享并同步", Spark.colors.warm) { asked = null; session.work { sync.allow(held) } } },
                     dismissButton = { PlainButton("取消") { asked = null } },
                     title = { Text(if (isDeleted) "在 $service 上也删除「${held.title}」？" else "停止共享「${held.title}」？") },
                     text = { Text(if (isDeleted) "它会移到 $service 的废纸篓，其他人也看不到了。" else "其他人将看不到这篇。需要时可以在 Mac 或网页版重新共享。") })

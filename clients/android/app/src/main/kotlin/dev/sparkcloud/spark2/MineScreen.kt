@@ -1,7 +1,8 @@
 package dev.sparkcloud.spark2
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -9,54 +10,60 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.MobileSession
 
 @Composable
 fun MineScreen(session: MobileSession, connection: Connection, place: Place, add: () -> Unit) {
+    Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        MainTop("我的")
+        Page(Modifier.weight(1f)) { Panels(session, connection, place, add) }
+    }
+}
+
+@Composable
+private fun Panels(session: MobileSession, connection: Connection, place: Place, add: () -> Unit) {
     val notice by session.notice.collectAsStateWithLifecycle()
     val service by session.connection.collectAsStateWithLifecycle()
     val restoring by session.restoring.collectAsStateWithLifecycle()
     val problem by session.restoreProblem.collectAsStateWithLifecycle()
-    Page(Modifier.statusBarsPadding()) {
-        Heading("我的", Spark.title)
-        notice?.let { Note(it) }
-        LibrarySyncQuestion(session)
-        service?.let { NoteSyncQuestion(it) }
-        if (connection.isLocal) LibraryPanel(connection, place) else Panel {
-            Text("本机资料库", fontWeight = FontWeight.SemiBold)
-            Meta("收录网页、写随手记、更新订阅、整理节目，不联网也能读。")
-            PlainButton("打开本机资料库", run = session::showLibrary)
-        }
-        Panel {
-            Text("阅读与外观", fontWeight = FontWeight.SemiBold)
-            Meta("字体、字号、行距和颜色。")
-            PlainButton("打开") { place.over = Place.Over.Style }
-        }
-        LibrarySyncPanel(session)
-        val now = service
-        when {
-            now != null -> {
-                NoteSyncPanel(now)
-                ServicePanel(session, now, connection === now, add)
-            }
-            restoring -> Panel { Working("正在连接上次的服务…") }
-            else -> Panel {
-                Text("Spark Team 或 Spark Cloud", fontWeight = FontWeight.SemiBold)
-                Meta("连接后可以阅读里面的文章和节目，也可以让本机资料库和它保持一致。同步前会先问你。")
-                problem?.let {
-                    Note(it, "重新连接", session::restore)
-                    PlainButton("放弃这个连接", Spark.colors.warm) { session.disconnect() }
-                }
-                PlainButton("扫码连接", run = add)
-            }
-        }
-        Meta("版本 ${BuildConfig.VERSION_NAME}")
+    notice?.let { Note(it) }
+    LibrarySyncQuestion(session)
+    service?.let { NoteSyncQuestion(it) }
+    if (connection.isLocal) LibraryPanel(connection, place) else Panel {
+        Text("本机资料库", fontWeight = FontWeight.SemiBold)
+        Meta("收录网页、写随手记、更新订阅、整理节目，不联网也能读。")
+        PlainButton("打开本机资料库", run = session::showLibrary)
     }
+    Panel {
+        Text("阅读与外观", fontWeight = FontWeight.SemiBold)
+        Meta("字体、字号、行距和颜色。")
+        PlainButton("打开") { place.over = Place.Over.Style }
+    }
+    LibrarySyncPanel(session)
+    val now = service
+    when {
+        now != null -> {
+            NoteSyncPanel(now)
+            ServicePanel(session, now, connection === now, add)
+        }
+        restoring -> Panel { Working("正在连接上次的服务…") }
+        else -> Panel {
+            Text("Spark Team 或 Spark Cloud", fontWeight = FontWeight.SemiBold)
+            Meta("连接后可以阅读里面的文章和节目，也可以让本机资料库和它保持一致。同步前会先问你。")
+            problem?.let {
+                Note(it, "重新连接", session::restore)
+                PlainButton("放弃这个连接", Spark.colors.warm) { session.disconnect() }
+            }
+            PlainButton("扫码连接", run = add)
+        }
+    }
+    Meta("版本 ${BuildConfig.VERSION_NAME}")
 }
 
 @Composable
@@ -99,7 +106,7 @@ private fun ServicePanel(session: MobileSession, service: Connection, isShown: B
         PlainButton("断开连接", Spark.colors.warm) { leaving = true }
     }
     if (leaving) {
-        AlertDialog({ leaving = false }, { PlainButton("断开连接", Spark.colors.warm) { leaving = false; session.disconnect() } },
+        Question({ leaving = false }, { PlainButton("断开连接", Spark.colors.warm) { leaving = false; session.disconnect() } },
                     dismissButton = { PlainButton("取消") { leaving = false } },
                     title = { Text("断开 ${service.service.title}？") },
                     text = { Text("服务会解除这台设备的授权。再次使用时需要重新配对，服务上的资料不受影响。已经同步到本机资料库的文章会留在这台手机上。") })

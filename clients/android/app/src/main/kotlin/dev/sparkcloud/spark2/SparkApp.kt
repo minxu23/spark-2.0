@@ -23,6 +23,7 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 
 open class SparkApp : Application() {
     private val root by lazy { File(filesDir, "Library") }
@@ -30,6 +31,8 @@ open class SparkApp : Application() {
     /** Whether the person sees Spark. */
     var isInFront = false
         private set
+    /** Whether there is a network at all. Only told while the person sees Spark. */
+    val isOnline = MutableStateFlow(true)
     private var began = 0L
     protected open val devices: DeviceStore by lazy { KeystoreStore(this) }
     protected open val transport: Transport by lazy { HttpsTransport() }
@@ -47,12 +50,15 @@ open class SparkApp : Application() {
         began = SystemClock.elapsedRealtime()
         // The network came back while the person was reading.
         val networks = getSystemService(ConnectivityManager::class.java)
+        if (on) isOnline.value = networks.activeNetwork != null
         if (on) networks.registerDefaultNetworkCallback(network, Handler(mainLooper)) else networks.unregisterNetworkCallback(network)
     }
 
     private val network = object : ConnectivityManager.NetworkCallback() {
+        override fun onLost(network: Network) { isOnline.value = false }
+
         // The system also tells of the network that was there all along, just after Spark has begun its work.
-        override fun onAvailable(network: Network) { if (SystemClock.elapsedRealtime() - began > 5_000) { session.work { session.episodes?.resume() }; session.reconnect() } }
+        override fun onAvailable(network: Network) { isOnline.value = true; if (SystemClock.elapsedRealtime() - began > 5_000) { session.work { session.episodes?.resume() }; session.reconnect() } }
     }
     val look by lazy { ListLook(getSharedPreferences("look", MODE_PRIVATE)) }
     val appearance by lazy { Appearance(getSharedPreferences("appearance", MODE_PRIVATE), FontShelf(File(filesDir, "Fonts"))) }

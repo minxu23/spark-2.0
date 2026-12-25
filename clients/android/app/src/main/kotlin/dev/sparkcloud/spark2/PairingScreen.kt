@@ -14,7 +14,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -28,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -35,10 +35,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -83,7 +83,7 @@ fun PairingScreen(session: MobileSession, pairing: Pairing) {
         }
     }
     if (stopping && pairing.isBusy) {
-        AlertDialog({ stopping = false }, { PlainButton("取消配对", Spark.colors.warm, session::cancelPairing) },
+        Question({ stopping = false }, { PlainButton("取消配对", Spark.colors.warm, session::cancelPairing) },
                     dismissButton = { PlainButton("继续等待") { stopping = false } },
                     title = { Text("取消这次配对？") }, text = { Text("再次配对需要重新生成二维码。") })
     }
@@ -127,11 +127,12 @@ fun Toggle(title: String, detail: String, on: Boolean, enabled: Boolean = true, 
 
 @Composable
 fun Field(text: String, change: (String) -> Unit, name: String, modifier: Modifier = Modifier, hint: String? = null,
-          style: TextStyle = Spark.body, keyboard: KeyboardOptions = KeyboardOptions.Default, lines: Int = 1, locked: Boolean = false, isSecret: Boolean = false, actions: KeyboardActions = KeyboardActions.Default, trailing: (@Composable () -> Unit)? = null) =
+          style: TextStyle = Spark.body, keyboard: KeyboardOptions = KeyboardOptions.Default, lines: Int = 1, locked: Boolean = false, isSecret: Boolean = false, actions: KeyboardActions = KeyboardActions.Default, trailing: (@Composable () -> Unit)? = null,
+          leading: (@Composable () -> Unit)? = null, ground: Color = Spark.colors.soft, shape: Shape = RoundedCornerShape(14.dp)) =
     TextField(text, change, modifier.fillMaxWidth().semantics { contentDescription = name }, singleLine = lines == 1, maxLines = lines, textStyle = style,
-              placeholder = hint?.let { { Text(it, color = Spark.colors.muted) } }, trailingIcon = trailing, visualTransformation = if (isSecret) PasswordVisualTransformation() else VisualTransformation.None,
+              placeholder = hint?.let { { Text(it, color = Spark.colors.muted) } }, trailingIcon = trailing, leadingIcon = leading, visualTransformation = if (isSecret) PasswordVisualTransformation() else VisualTransformation.None,
               keyboardOptions = if (isSecret) KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password) else keyboard, keyboardActions = actions, readOnly = locked,
-              shape = RoundedCornerShape(14.dp),
+              shape = shape,
               colors = TextFieldDefaults.colors(
-                  focusedContainerColor = Spark.colors.soft, unfocusedContainerColor = Spark.colors.soft,
+                  focusedContainerColor = ground, unfocusedContainerColor = ground,
                   focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
