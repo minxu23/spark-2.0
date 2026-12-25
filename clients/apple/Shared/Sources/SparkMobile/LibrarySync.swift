@@ -326,17 +326,22 @@ import SparkCore
 
     private func takeWished() async throws {
         let now = wished
-        wished = [:]
         guard let client = connection?.client else { return }
         var changed = false
         misses = 0
         for (remote, row) in now {
             rows[remote] = row
+            wished[remote] = nil
             do { changed = try await take(remote) || changed } catch ReadingProblem.refused(let status, _) where [400, 403, 404, 409].contains(status) {
                 _ = try await client.status()
             } catch let error where Self.isAboutOne(error) {
                 _ = try await client.status()
-            } catch { if try await endsStep(after: error, of: remote) { break } }
+            } catch {
+                // It waits with the rest until the service answers again.
+                wished[remote] = row
+                if try await endsStep(after: error, of: remote) { break }
+                wished[remote] = nil
+            }
             try check()
         }
         if changed { await connection?.session?.local?.refreshLists() }

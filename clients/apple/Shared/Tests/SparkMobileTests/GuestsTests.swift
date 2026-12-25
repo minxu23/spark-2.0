@@ -310,6 +310,57 @@ import Testing
         let own = try await one(local, "同一个网页")
         #expect(own.away == nil && local.versions(of: own.key).map(\.title) == ["手机上的版本", "别人分享的版本"])
         #expect(local.versions(of: try await one(local, "别的网页").key).map(\.title) == ["别人分享的版本", "别人分享的版本 2"])
+        await service.set { $0.articles["two"]!.summary = "一" }
+        await local.refreshGuests()
+        #expect(local.versions(of: try await one(local, "别的网页").key).isEmpty)
+    }
+
+    @Test func whatNoListHasShownYetOpensToo() async throws {
+        let session = session(), local = try await connect(session)
+        var item = InboxItem(title: "很早的一篇", text: "正文")
+        item.address = "https://example.com/x"
+        let id = try await #require(session.library).collect(item, files: [])
+        #expect(local.page(ShelfItem.Key(kind: .doc, id: id)) == nil)
+        await local.pick()
+        #expect(local.picks?.map(\.item.id) == [id])
+        #expect(local.page(ShelfItem.Key(kind: .doc, id: id)) != nil)
+    }
+
+    /// Several of them at once, while the list is on its way.
+    @Test func whatIsTakenBackDuringARefreshStays() async throws {
+        await service.set { for one in 1...5 { $0.articles["a\(one)"] = .init(title: "第 \(one) 篇", body: "正文") } }
+        let session = session(), local = try await connect(session), all = await rows(local), discarded = local.discarding(all)
+        async let reading: Void = local.refreshGuests()
+        #expect(await local.archive(all) == nil)
+        #expect(await titles(local) == [])
+        #expect(await local.putBack(discarded) == nil)
+        await reading
+        #expect(await titles(local).count == 5)
+        await local.refreshGuests()
+        #expect(await titles(local).count == 5)
+    }
+
+    @Test func withoutANetworkTheKeptArticlesCanBeOpened() async throws {
+        await service.set {
+            $0.articles["own"] = .init(title: "自己的", body: "离线也要能读")
+            $0.articles["given"] = .init(title: "别人的", body: "正文", shared: true, owner: "friend")
+        }
+        let store = MemoryStore(), first = session(store), local = try await connect(first, remember: true)
+        first.connection?.offline.turn(true)
+        for row in await rows(local) { await local.page(row.key)?.open() }
+        #expect(local.savedOfGuests.isEmpty)
+        await service.set { $0.away = true }
+        let second = session(store)
+        second.restore()
+        #expect(await until { !second.restoring && second.local?.guests != nil })
+        let later = try #require(second.local)
+        await later.refreshGuests()
+        #expect(later.savedOfGuests.map(\.title) == ["自己的"])
+        let page = try #require(later.page(ShelfItem.Key(kind: .doc, id: "own", isAway: true)))
+        await page.open()
+        #expect(page.document?.body == "离线也要能读")
+        await second.disconnect()
+        #expect(later.savedOfGuests.isEmpty && later.page(ShelfItem.Key(kind: .doc, id: "own", isAway: true)) == nil)
     }
 
     /// Answers that are on their way while the connection ends.

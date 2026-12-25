@@ -300,6 +300,6 @@ struct FoldedRow: View {
         .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityHint("打开这个来源的全部文章")
         .linedRow(isLast: isLast)
         .contextMenu { Button("不再折成一行") { fold(false) } }
-        .swipeActions { Button("展开") { fold(false) }.tint(Color.tone(.swipe)) }
+        .swipeActions(edge: .leading) { Button("展开") { fold(false) }.tint(Color.tone(.swipe)) }
     }
 }

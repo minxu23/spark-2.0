@@ -308,15 +308,16 @@ struct ShelfListing: View {
                     if list.unlisted > 0 { Text("还有 \(list.unlisted) 篇的笔记里有这个词，没有列出。多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
                 } header: { SectionTitle("这台设备上的笔记里") }
             }
-            if list.problem != nil, !connection.offline.entries.isEmpty {
+            let isWhole = list.onlyToday || list.base == ShelfFilter(), saved = !list.query.isEmpty ? [] : list.problem != nil ? connection.offline.entries : isWhole ? connection.savedOfGuests : []
+            if !saved.isEmpty {
                 TitledSection {
-                    ForEach(connection.offline.entries, id: \.key) { entry in
-                        let chosen = marks && selection == entry.key
+                    ForEach(saved, id: \.key) { entry in
+                        let key = connection.isLocal ? entry.key.away : entry.key, chosen = marks && selection == key
                         PlainRow(entry.title, isBold: chosen)
-                            .accessibilityAddTraits(.isButton).itemRow(entry.key, selected: chosen)
+                            .accessibilityAddTraits(.isButton).itemRow(key, selected: chosen)
                     }
                 } header: {
-                    SectionTitle("离线可读")
+                    SectionTitle(connection.guests.map { "\($0.name) 上离线可读的" } ?? "离线可读")
                 }
             }
             if !local.isEmpty {
@@ -329,7 +330,7 @@ struct ShelfListing: View {
                 }
             }
         }
-        .modifier(RowQuestions(connection: connection, work: work, items: picks.map(\.item) + open + noted + local))
+        .modifier(RowQuestions(connection: connection, work: work, items: [connection.resumed?.item].compactMap { $0 } + picks.map(\.item) + laters + open + noted + local))
         .task(id: Counted(stamp: connection.stamp, rows: list.items.count, folded: connection.foldedNames)) {
             guard connection.isLocal, !connection.foldedNames.isEmpty, let subscriptions = session.subscriptions else { return }
             // Every letter of a note counts as a change.
@@ -431,6 +432,11 @@ struct ShelfListing: View {
         return (connection.picks ?? []).map { var pick = $0; pick.item = connection.merged($0.item); return pick }
     }
 
+    private var laters: [ShelfItem] {
+        guard list.onlyToday, connection.isLocal else { return [] }
+        return Array(connection.list(ShelfFilter(list: .later)).items.map(connection.merged).filter { $0.later == true }.prefix(5))
+    }
+
     /// Nothing has been collected yet.
     private var isBlank: Bool { list.onlyToday && connection.isLocal && list.loaded && list.items.isEmpty && connection.facets.value?.total == 0 }
 
@@ -443,11 +449,12 @@ struct ShelfListing: View {
                     .modifier(ItemActions(connection: connection, item: connection.merged(resumed.item), work: work))
             } header: { SectionTitle("继续阅读") }
         }
-        if !picks.isEmpty {
+        // The last ones that were read give way as well.
+        if !picks.isEmpty, unread != 0 {
             TitledSection {
                 ForEach(picks, id: \.item.key) { line($0.item, isUnderDay: false, isLast: $0.item.key == picks.last?.item.key, reason: $0.reason) }
             } header: {
-                SectionTitle("推荐", action: unread ?? 0 > picks.count ? ("换一批", { Task { await connection.pick(others: true) } }) : nil)
+                SectionTitle("推荐", action: unread ?? 0 > picks.count { $0.item.read != true } ? ("换一批", { Task { await connection.pick(others: true) } }) : nil)
             }
         } else if isBlank {
             TitledSection {
@@ -466,15 +473,20 @@ struct ShelfListing: View {
                     }
                 }
             } header: { SectionTitle("开始") }
-        } else if connection.picks != nil, unread == 0 {
-            let later = connection.list(ShelfFilter(list: .later)), items = later.items.map(connection.merged).filter { $0.later == true }.prefix(5)
+        } else if connection.picks != nil {
+            // Reports and notes may still be unread, but nothing is left to recommend.
+            let later = connection.list(ShelfFilter(list: .later)), items = laters
             TitledSection {
                 ForEach(items, id: \.key) { line($0, isUnderDay: false, isLast: $0.key == items.last?.key) }
                 if later.loaded, items.isEmpty { Text("暂无文章").lettered(.summary).foregroundStyle(Color.tone(.muted)).plainRow() }
             } header: {
                 SectionTitle("稍后再读", action: ("全部", { (place.shelf, place.base, place.tab) = (nil, ShelfFilter(list: .later), .shelf) }))
             }
-            .task { if !later.loaded { await later.reload() } }
+            .task(id: connection.stamp) {
+                // Every letter of a note counts as a change.
+                if later.loaded, (try? await Task.sleep(for: .milliseconds(400))) == nil { return }
+                await later.reload()
+            }
         }
     }
 

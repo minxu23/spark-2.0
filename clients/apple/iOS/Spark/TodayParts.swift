@@ -2,7 +2,7 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
-/// The line under the title of 「今天」. It is always one line, so nothing below it moves.
+/// The line under the title of 「今天」. It is one line, so nothing below it moves. Only the largest text sizes may take two.
 struct TodayStatus: View {
     let connection: Connection
     let open: (StatusPage) -> Void
@@ -128,7 +128,7 @@ extension View {
     func adds(_ adding: Binding<Adding?>, to connection: Connection) -> some View { modifier(Adds(adding: adding, connection: connection)) }
 
     /// Shows for a moment how the last step can be taken back.
-    func undoes() -> some View { modifier(Undoes()) }
+    func undoes(speaks: Bool = true) -> some View { modifier(Undoes(speaks: speaks)) }
 }
 
 private struct Adds: ViewModifier {
@@ -160,6 +160,8 @@ struct UndoToast: View {
 }
 
 private struct Undoes: ViewModifier {
+    /// The page below a cover says it already.
+    let speaks: Bool
     @Environment(Place.self) private var place
     @Environment(\.tabRoom) private var room
     @Environment(\.accessibilityVoiceOverEnabled) private var spoken
@@ -173,7 +175,7 @@ private struct Undoes: ViewModifier {
                 }
                 .padding(.bottom, place.isFull ? 0 : room)
                 .task(id: undo.id) {
-                    if spoken { AccessibilityNotification.Announcement(undo.text + "，可以撤销").post() }
+                    if spoken, speaks { AccessibilityNotification.Announcement(undo.text + "，可以撤销").post() }
                     guard (try? await Task.sleep(for: .seconds(spoken ? 15 : 5))) != nil else { return }
                     if place.undo?.id == undo.id { place.undo = nil }
                 }

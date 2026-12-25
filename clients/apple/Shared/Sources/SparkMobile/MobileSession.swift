@@ -163,6 +163,9 @@ import SparkCore
     }
 
     /// A list asked for after a choice was taken over knows it, or knows of a later one.
+    /// So that a tap opens them, also when no list has come that far.
+    func know(_ items: [ShelfItem]) { for item in items where item.away == nil { known[item.key] = item } }
+
     func remember(_ items: [ShelfItem], asked: Date) {
         // What lies away is known to its service, and leaves with it.
         for item in items where item.away == nil {
@@ -488,7 +491,7 @@ import SparkCore
 
     /// The page of an item that a list showed or that is already open.
     public func page(_ key: ShelfItem.Key) -> ReaderPage? {
-        if key.isAway { return guests.flatMap { all in all.service.pages[key.there] ?? all.row(key).map { all.service.page($0.there) } } }
+        if key.isAway { return guests.flatMap { all in all.service.pages[key.there] ?? all.row(key).map { all.service.page($0.there) } ?? all.service.page(key.there) } }
         if let page = pages[key] { return page }
         let briefed = (brief.value?.items ?? []) + [brief.value?.edition].compactMap { $0 }
         if let item = known[key] ?? briefed.first(where: { $0.key == key }) { return page(item) }

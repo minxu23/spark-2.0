@@ -32,6 +32,8 @@ import SparkCore
         /// Every name that belongs to an article, for each of them.
         let groups: [ShelfItem.Key: [ShelfItem.Key]]
 
+        private init(_ twins: [String: Twin], _ guests: [String: Alone], _ groups: [ShelfItem.Key: [ShelfItem.Key]]) { (self.twins, self.guests, self.groups) = (twins, guests, groups) }
+
         init(twins: [String: Twin] = [:], guests: [String: Alone] = [:]) {
             (self.twins, self.guests) = (twins, guests)
             let all = twins.map { id, twin in [ShelfItem.Key(kind: .doc, id: id)] + twin.rows.map(\.key) } + guests.values.map { [$0.row.key] + $0.others.map(\.key) }
@@ -40,14 +42,21 @@ import SparkCore
 
         func without(_ key: ShelfItem.Key) -> Meld {
             func rest(_ rows: [ShelfItem]) -> [ShelfItem] { rows.filter { $0.key != key } }
-            let twins = twins.compactMapValues { twin -> Twin? in
+            // Only what belongs to it is touched, as many may go one after another.
+            var (twins, guests, groups) = (twins, guests, groups)
+            let names = groups[key] ?? [key], left = names.filter { $0 != key }
+            for name in names { groups[name] = left.count > 1 && name != key ? left : nil }
+            if let id = names.first(where: { !$0.isAway })?.id, let twin = twins[id] {
                 let rows = rest(twin.rows)
-                return rows.isEmpty ? nil : Twin(rows: rows, differing: rest(twin.differing), later: twin.later?.key == key ? nil : twin.later)
+                twins[id] = rows.isEmpty ? nil : Twin(rows: rows, differing: rest(twin.differing), later: twin.later?.key == key ? nil : twin.later)
             }
-            return Meld(twins: twins, guests: guests.values.reduce(into: [:]) { result, one in
+            for name in names {
+                guard let one = guests.removeValue(forKey: name.name) else { continue }
                 let rows = rest([one.row] + one.others)
-                if let first = rows.first { result[first.key.name] = Alone(row: first, others: Array(rows.dropFirst())) }
-            })
+                if let first = rows.first { guests[first.key.name] = Alone(row: first, others: Array(rows.dropFirst())) }
+                break
+            }
+            return Meld(twins, guests, groups)
         }
     }
 
@@ -80,6 +89,7 @@ import SparkCore
     @ObservationIgnored private var rows = [ShelfItem.Key: ShelfItem]() { didSet { generation += 1 } }
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var reading: Task<Void, Never>?
+    @ObservationIgnored private var settling: Task<Void, Never>?
     @ObservationIgnored private(set) var isGone = false
     /// What went away while the list was being read.
     @ObservationIgnored private var withdrawn = Set<ShelfItem.Key>()
@@ -109,8 +119,9 @@ import SparkCore
         (rows, meld, loading) = ([:], Meld(), false)
     }
 
-    /// Reads the whole list again, unless that was done a moment ago.
-    func refresh(always: Bool = true) async {
+    /// Reads the whole list again, unless that was done a moment ago. With `anew` one that is on its way is not enough.
+    func refresh(always: Bool = true, anew: Bool = false) async {
+        if anew, let reading { await reading.value }
         guard !isGone, always || problem != nil || last.map({ Date().timeIntervalSince($0) > Self.fresh }) ?? true else { return }
         if let reading { return await reading.value }
         let task = Task {
@@ -205,8 +216,17 @@ import SparkCore
         // Until the lists are read again.
         meld = meld.without(away)
         local?.withdraw(away)
-        Task { await local?.refreshLists() }
+        // It left the screen already. When many go, the lists are not read again for each.
+        guard settling == nil else { return }
+        settling = Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            settling = nil
+            await local?.refreshLists()
+        }
     }
+
+    /// They came out of the trash. A list that is being read may lack them.
+    func welcomeBack(_ ids: [String]) { withdrawn.subtract(ids.map { ShelfItem.Key(kind: .doc, id: $0, isAway: true) }) }
 
     /// The names of what the service finds in its texts, and whether there is more.
     func search(_ query: String) async throws -> (names: Set<String>, isCut: Bool) {
@@ -233,7 +253,7 @@ import SparkCore
             let record = item.value
             result[item.key.away.name] = Choice(read: record.read?.value, starred: record.starred?.value, later: record.later?.value, state: record.state)
         }
-        return Snapshot(meld: meld, choices: choices, isReachable: problem == nil && last != nil && !service.unconfirmed, now: Int(Date().timeIntervalSince1970))
+        return Snapshot(meld: meld, choices: choices, isReachable: problem == nil && last != nil && !service.unconfirmed && service.session?.isOffline != true, now: Int(Date().timeIntervalSince1970))
     }
 
     /// Whether two beginnings may be of the same text. This phone and the service shorten them in their own ways.
@@ -419,7 +439,7 @@ extension LocalLibrary {
             if let id {
                 if let entry = entries[id], !entry.archived { twins[id, default: []].append(row) }
                 // The person took it away here. It comes back when it changes there.
-                else if let link = links[id], row.rev > link.rev { guests[row.key.name] = .init(row: row) }
+                else if links[id].map({ row.rev > $0.rev }) ?? (row.updated > buried(id)) { guests[row.key.name] = .init(row: row) }
                 continue
             }
             let address = addresses[row.key].flatMap { counts[owned(row, $0)] == 1 ? $0 : nil }

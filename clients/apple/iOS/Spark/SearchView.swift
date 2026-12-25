@@ -42,7 +42,7 @@ struct SearchView: View {
                 if let page = connection.page(key) { ReaderView(page: page) } else { Note(text: "这篇已经不在了。").padding(21) }
             }
         }
-        .undoes()
+        .undoes(speaks: false)
         .task(id: Wish(words: words, scope: scope)) {
             guard !words.isEmpty, !list.answers(words) else { return }
             if list.loaded, (try? await Task.sleep(for: .milliseconds(300))) == nil { return }
@@ -64,7 +64,7 @@ struct SearchView: View {
                     .autocorrectionDisabled().textInputAutocapitalization(.never)
                     .foregroundStyle(Color.tone(.ink)).frame(minHeight: 44)
                 if !typed.isEmpty {
-                    Button("清空", systemImage: "xmark.circle.fill") { typed = ""; typing = true }.labelStyle(.iconOnly).buttonStyle(.plain).frame(minWidth: 32, minHeight: 44).contentShape(.rect)
+                    Button("清空", systemImage: "xmark.circle.fill") { typed = ""; typing = true }.labelStyle(.iconOnly).buttonStyle(.plain).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
                 }
             }
             .foregroundStyle(Color.tone(.muted))

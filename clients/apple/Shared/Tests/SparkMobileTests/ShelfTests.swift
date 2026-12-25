@@ -449,9 +449,9 @@ import Testing
     @Test func aFoldedSourceIsOneRowAndStaysSo() throws {
         let items = [("a", "甲"), ("b", "乙"), ("c", "甲"), ("d", "")].map { ShelfItem(kind: .doc, id: $0.0, title: $0.0, rev: 1, updated: 1, source: $0.1) }
         let folded = FoldedSources(folder: root, name: "a.json")
-        #expect(folded.fold(items).count == 4)
+        #expect(Connection.fold(items, folded.names).count == 4)
         folded.set("甲", true)
-        #expect(folded.fold(items).map(\.id) == ["a", "b", "d"] && items.map(folded.holds) == [true, false, true, false])
+        #expect(Connection.fold(items, folded.names).map(\.id) == ["a", "b", "d"])
         folded.set("", true)
         #expect(FoldedSources(folder: root, name: "a.json").names == ["甲"])
         FoldedSources.erase(in: root)

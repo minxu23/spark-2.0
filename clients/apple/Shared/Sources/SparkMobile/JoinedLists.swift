@@ -37,11 +37,11 @@ extension Connection {
     }
 
     /// Asks the service again for its list.
-    public func refreshGuests(always: Bool = true) async {
+    public func refreshGuests(always: Bool = true, anew: Bool = false) async {
         guard let service = guests?.service else { return }
         if service.unconfirmed { await service.session?.recheck() }
         guard let guests, !guests.service.unconfirmed else { return }
-        async let list: Void = guests.refresh(always: always)
+        async let list: Void = guests.refresh(always: always, anew: anew)
         async let reading: Void = service.hasRecent ? service.reading.load() : ()
         _ = await (list, reading)
         await refreshResumed()
@@ -113,7 +113,8 @@ extension Connection {
             // Whoever reads another one of the service still sees where it lies.
             there = twin.differing + twin.rows.filter { row in row.key == key && !twin.differing.contains { $0.key == key } }
         } else {
-            there = names(key).compactMap(guests.row)
+            // Several people may share one text, and it is enough to name it once.
+            for row in names(key).compactMap(guests.row) where !there.contains(where: { $0.title == row.title && Guests.agree($0.summary ?? "", row.summary ?? "") }) { there.append(row) }
             guard there.count > 1 else { return [] }
         }
         var used = [String: Int](), all = twin == nil ? [] : [Version(title: "手机上的版本", key: .init(kind: .doc, id: id!))]
@@ -137,6 +138,15 @@ extension Connection {
     /// How many places of the article the person marked, on either side.
     public func marks(of item: ShelfItem) -> Int { names(item.key).map { host($0)?.store.record($0.there).highlights.count ?? 0 }.max() ?? 0 }
 
+    // MARK: Without a network
+
+    /// What the service lets this phone keep for a time, until its list has come.
+    public var savedOfGuests: [OfflineShelf.Entry] {
+        guard let guests, guests.last == nil, guests.problem != nil || guests.service.unconfirmed || session?.isOffline == true else { return [] }
+        let synced = Set((session?.librarySync?.links() ?? [:]).values.map(\.remote))
+        return guests.service.offline.entries.filter { !synced.contains($0.id) }
+    }
+
     // MARK: 「今天」
 
     func refreshJoinedToday() async {
@@ -152,6 +162,7 @@ extension Connection {
         guard let library = session?.library, !keys.isEmpty else { return [:] }
         let there = guests
         let found = (try? await library.listed(keys, store.states, there?.snapshot)) ?? [:]
+        know(Array(found.values))
         return there === guests ? found : found.filter { $0.value.away == nil }
     }
 
@@ -212,6 +223,7 @@ extension Connection {
         }
         // Others were asked for meanwhile, or one of these went to the trash.
         guard others || (picks ?? []) == now else { return }
+        know(new.map(\.item))
         picks = there === guests ? new : new.filter { $0.item.away == nil }
     }
 
@@ -235,8 +247,9 @@ extension Connection {
     public func isFolded(_ item: ShelfItem) -> Bool { item.source.map(foldedNames.contains) == true }
 
     /// Only the first row of every folded source, which stands for all of them.
-    public func fold(_ items: [ShelfItem]) -> [ShelfItem] {
-        let names = foldedNames
+    public func fold(_ items: [ShelfItem]) -> [ShelfItem] { Self.fold(items, foldedNames) }
+
+    nonisolated static func fold(_ items: [ShelfItem], _ names: Set<String>) -> [ShelfItem] {
         guard !names.isEmpty else { return items }
         var seen = Set<String>()
         return items.filter { item in item.source.map { !names.contains($0) || seen.insert($0).inserted } ?? true }

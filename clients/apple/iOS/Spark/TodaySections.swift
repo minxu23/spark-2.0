@@ -96,7 +96,7 @@ struct SectionTitle: View {
                 title(Text(title)).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button(action.title, action: action.run).font(.subheadline.weight(.semibold)).foregroundStyle(Color.tone(.accent)).buttonStyle(.plain)
-                    .padding(.vertical, 12).contentShape(.rect).padding(.vertical, -12)
+                    .frame(minWidth: 44, alignment: .trailing).padding(.vertical, 13).contentShape(.rect).padding(.vertical, -13)
             }
             .textCase(nil).listRowInsets(Self.insets)
         } else { plain }

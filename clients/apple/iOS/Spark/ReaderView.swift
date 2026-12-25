@@ -253,10 +253,26 @@ struct ReaderView: View {
                 .safeAreaInset(edge: .bottom, spacing: 0) { if let since = page.offlineSince { offline(since) } }
         } else if let problem = page.problem {
             ScrollView {
-                Note(text: problem, action: ("重试", { Task { await page.open() } })).padding(21)
+                VStack(alignment: .leading, spacing: 14) {
+                    Note(text: problem, action: ("重试", { Task { await page.open() } }))
+                    // Another text may lie on this phone.
+                    versionMenu
+                }
+                .padding(21)
             }
         } else {
             ProgressView("正在读取…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder private var versionMenu: some View {
+        if versions.count > 1 {
+            Menu { versionPicker } label: {
+                HStack(spacing: 4) { Text(versions.first { $0.key == name }?.title ?? "版本"); Image(systemName: "chevron.down").imageScale(.small).accessibilityHidden(true) }
+                    .font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.accent)).padding(.horizontal, 14).frame(minHeight: 32).background(Color.chosen, in: Capsule())
+                    .frame(minHeight: 44).contentShape(.rect)
+            }
+            .accessibilityHint("切换版本")
         }
     }
 
@@ -490,14 +506,7 @@ struct ReaderView: View {
                 .textSelection(.enabled)
             // Wide spaces, as in Spark 1.0.
             Text(verbatim: page.facts.joined(separator: "　")).font(.meta).foregroundStyle(Color.tone(.muted))
-            if versions.count > 1 {
-                Menu { versionPicker } label: {
-                    HStack(spacing: 4) { Text(versions.first { $0.key == name }?.title ?? "版本"); Image(systemName: "chevron.down").imageScale(.small).accessibilityHidden(true) }
-                        .font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.accent)).padding(.horizontal, 14).frame(minHeight: 32).background(Color.chosen, in: Capsule())
-                        .frame(minHeight: 44).contentShape(.rect)
-                }
-                .accessibilityHint("切换版本")
-            }
+            versionMenu
             if page.sections.count > 1 {
                 drafts.pickerStyle(.segmented).controlSize(.large).fixedSize()
             }

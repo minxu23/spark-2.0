@@ -68,8 +68,9 @@ extension Connection {
         }
         await back(items.here, self)
         await back(items.there, guests?.service)
+        guests?.welcomeBack(items.there)
         await refreshLists()
-        if !items.there.isEmpty { await refreshGuests() }
+        if !items.there.isEmpty { await refreshGuests(anew: true) }
         return problem
     }
 
@@ -162,14 +163,6 @@ extension ReadingRecord {
             try? FileManager.default.removeItem(at: folder.appending(path: name))
         }
     }
-
-    /// Only the first row of every folded source, which stands for all of them.
-    public func fold(_ items: [ShelfItem]) -> [ShelfItem] {
-        var seen = Set<String>()
-        return items.filter { item in !holds(item) || seen.insert(item.source ?? "").inserted }
-    }
-
-    public func holds(_ item: ShelfItem) -> Bool { item.source.map(names.contains) == true }
 
     public func set(_ name: String, _ on: Bool) {
         load()

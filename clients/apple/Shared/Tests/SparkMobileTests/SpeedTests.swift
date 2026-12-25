@@ -50,7 +50,7 @@ import Testing
         for order in [ShelfOrder.name, .published, .newest] { await measure("sorted by \(order.rawValue)") { await list.reload(order: order) } }
         await measure("all pages") { while list.hasMore { await list.loadMore() } }
         await measure("days of all rows") { #expect(!ShelfDays.of(list.items, moment: list.moment).isEmpty) }
-        await measure("rows as shown") { #expect(!connection.folded.fold(list.items.map(connection.merged)).isEmpty) }
+        await measure("rows as shown") { #expect(!connection.fold(list.items.map(connection.merged)).isEmpty) }
         await measure("reload with all rows") { await list.reload() }
         for words in ["藏在最后的话", "没有这些字", "nothing like this", "Résumé", "合成", "test"] {
             await measure("search \(words)") { await list.reload(query: words) }
@@ -110,7 +110,7 @@ import Testing
         await measure("list after the star") { await list.reload() }
         await measure("counts") { await local.facets.load() }
         await measure("today") { await local.refreshToday() }
-        await measure("rows as shown") { #expect(!local.folded.fold(list.items.map(local.merged)).isEmpty) }
+        await measure("rows as shown") { #expect(!local.fold(list.items.map(local.merged)).isEmpty) }
         await measure("search") { await local.search(ShelfFilter(), on: "search").reload(query: "没有这些字") }
     }
 }

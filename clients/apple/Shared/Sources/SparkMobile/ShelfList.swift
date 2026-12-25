@@ -203,6 +203,7 @@ import SparkCore
             guard round == self.round, connection.guests === guests else { return }
             var seen = Set<ShelfItem.Key>()
             items = page.items.filter { seen.insert($0.key).inserted }
+            connection.know(items)
             (hits, isCut) = (places(page, isWhole: true), page.isCut == true || found.isCut)
         } catch {
             guard round == self.round, connection.guests === guests, !(error is CancellationError), !Task.isCancelled else { return }
