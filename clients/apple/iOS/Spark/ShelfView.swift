@@ -91,20 +91,9 @@ struct ShelfView: View {
     private var overview: some View {
         @Bindable var place = place
         return List(selection: $place.base) {
+            top
             if let problem = connection.facets.problem {
                 Note(text: problem, action: ("重试", { Task { await connection.facets.load() } })).plainRow()
-            }
-            // Before anything is counted as well, so that nothing moves.
-            if connection.hasLists || connection.isLocal {
-                tiles(connection.facets.value).plainRow().listRowInsets(EdgeInsets(top: 9, leading: 21, bottom: 0, trailing: 21))
-            }
-            if isPhone {
-                Button { place.search(ShelfFilter(), isPhone: true) } label: {
-                    HStack(spacing: 10) { Image(.search).accessibilityHidden(true); Text("搜索"); Spacer(minLength: 0) }
-                        .foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).frame(minHeight: 46)
-                        .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23)).contentShape(.rect)
-                }
-                .buttonStyle(.plain).plainRow().listRowInsets(EdgeInsets(top: 9, leading: 21, bottom: 0, trailing: 21))
             }
             if let facets = connection.facets.value {
                 TitledSection {
@@ -129,9 +118,27 @@ struct ShelfView: View {
         .task(id: TopicsKey(connection, session)) { if let episodes { topics = await episodes.topics()?.all.count } }
         .sheet(isPresented: $trashing) { TrashView(connection: connection, other: connection.guests?.service) }
         .adds($adding, to: connection)
-        .mainPage("书架") { AddMenu(adding: $adding) } tools: {
+        .bluePage("书架") {
             ToolbarItem(placement: .topBarTrailing) { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: false) } }
             ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding) }
+        }
+    }
+
+    /// The blue part: on a phone the box to search in, and the buttons, which grow where there are few.
+    private var top: some View {
+        BlueTop("书架") { AddMenu(adding: $adding) } lines: { TopSpines() } content: {
+            VStack(spacing: 12) {
+                if isPhone {
+                    Button { place.search(ShelfFilter(), isPhone: true) } label: {
+                        HStack(spacing: 10) { Image(.search).accessibilityHidden(true); Text("搜索"); Spacer(minLength: 0) }
+                            .foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).frame(minHeight: 46)
+                            .background(Color.blueField, in: .rect(cornerRadius: 23)).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+                // Before anything is counted as well, so that nothing moves.
+                if connection.hasLists || connection.isLocal { tiles(connection.facets.value) }
+            }
         }
     }
 
@@ -164,23 +171,20 @@ struct ShelfView: View {
         let fixed = all.count
         // 「云端」 stands here, before what was shared, once the service says how much is new there.
         if connection.guests != nil || !connection.isLocal, connection.hasLists { all.append(part(.shared, Image(systemName: "person.2"), lists?.shared ?? 0)) }
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: textSize.isAccessibilitySize ? 1 : 2)
+        let columns = textSize.isAccessibilitySize ? 1 : 2, isOffline = connection.guests?.problem != nil
         return VStack(spacing: 10) {
-            ForEach([Array(all.prefix(fixed)), Array(all.dropFirst(fixed))].filter { !$0.isEmpty }, id: \.first!.id) { group in
-                LazyVGrid(columns: columns, spacing: 10) {
-                    ForEach(group) { tile in
-                        Button(action: tile.open) {
-                            HStack(spacing: 10) {
-                                tile.icon.font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).frame(width: 22).accessibilityHidden(true)
-                                Text(tile.title).font(.callout.weight(.semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(1)
-                                Spacer(minLength: 0)
-                                Text(tile.count).font(.subheadline).monospacedDigit().foregroundStyle(Color.tone(.muted)).layoutPriority(1)
-                            }
-                            .padding(.horizontal, 14).frame(minHeight: 56)
-                            .background(Color.tone(tile.isOpen ? .side : .soft), in: RoundedRectangle(cornerRadius: 16)).contentShape(.rect)
+            ForEach(Array(all.enumerated().map { ($0.offset < fixed, $0.element) }.chunked(columns, breakingAt: fixed).enumerated()), id: \.offset) { _, row in
+                HStack(spacing: 10) {
+                    ForEach(row, id: \.1.id) { isFixed, tile in
+                        let button = Button(action: tile.open) { BlueTileLabel(tile.title, image: tile.icon, words: isOffline && tile.title == "云端" ? "离线" : tile.count.isEmpty ? nil : tile.count) }
+                        Group {
+                            if isFixed { button.buttonStyle(FixedTileStyle()) } else { button.buttonStyle(JoinedTileStyle(isOffline: isOffline)) }
                         }
-                        .buttonStyle(.plain).accessibilityLabel("\(tile.title)，\(tile.count)").accessibilityAddTraits(tile.isOpen ? .isSelected : [])
+                        .overlay { if tile.isOpen { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.tone(.ink), lineWidth: 2) } }
+                        .accessibilityLabel("\(tile.title)，\(tile.count)").accessibilityAddTraits(tile.isOpen ? .isSelected : [])
                     }
+                    // A button alone keeps to its column.
+                    ForEach(row.count..<columns, id: \.self) { _ in Color.clear }
                 }
             }
         }
@@ -400,5 +404,14 @@ extension Connection {
     /// Nil where nobody counts them.
     func unread(of filter: ShelfFilter) -> Int? {
         filter == ShelfFilter() ? facets.value?.lists?.unread : filter == ShelfFilter(category: filter.category) ? category(filter)?.unread : nil
+    }
+}
+
+private extension Array {
+    /// Rows of `size` at most. A new row begins at `boundary`, where the second group does.
+    func chunked(_ size: Int, breakingAt boundary: Int) -> [[Element]] {
+        [self[..<Swift.min(boundary, count)], self[Swift.min(boundary, count)...]].flatMap { group in
+            stride(from: group.startIndex, to: group.endIndex, by: size).map { Array(group[$0..<Swift.min($0 + size, group.endIndex)]) }
+        }
     }
 }
