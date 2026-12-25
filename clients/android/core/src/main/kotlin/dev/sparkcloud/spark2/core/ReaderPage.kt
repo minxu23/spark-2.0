@@ -130,6 +130,11 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     var isOpen = false
     /** How many screens show words of this article that somebody may be writing. */
     var writing = 0
+        set(count) {
+            field = count
+            // The notes of the other side waited for that.
+            if (count == 0) connection.session.librarySync.value?.soon()
+        }
     /** New places that the person confirmed and the service does not know yet. */
     internal val confirming = mutableSetOf<String>()
     /** Why the last reading did not work. */
