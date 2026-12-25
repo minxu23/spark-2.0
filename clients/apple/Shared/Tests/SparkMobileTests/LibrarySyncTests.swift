@@ -1165,7 +1165,10 @@ private actor ArticleService {
         }
         let (session, sync) = try await connected(), store = try #require(session.local?.store)
         #expect(sync.isOn)
-        store.set(.starred, false, of: ShelfItem(kind: .doc, id: "a", title: "", rev: 0, updated: 0, starred: true))
+        let item = ShelfItem(kind: .doc, id: "a", title: "甲", rev: 1, updated: 0, starred: true)
+        // A screen has shown it, and the sync has not read the list yet.
+        session.connection?.remember([item], asked: Date())
+        store.set(.starred, false, of: item)
         await sync.run(whole: false)
         #expect(await service.articles["a"]?.starred == false)
         await sync.run(whole: true)

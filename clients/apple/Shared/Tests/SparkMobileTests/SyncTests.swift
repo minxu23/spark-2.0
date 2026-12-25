@@ -308,8 +308,9 @@ private actor PersonalService {
         let asked = await service.asked, look = Task { await sync.settle(page.item.key, on: page) }
         #expect(await until { await service.asked > asked })
         page.setReflection("关闭前写的")
-        look.cancel()
         let leaving = Task { await page.leave() }
+        try await Task.sleep(for: .milliseconds(20))
+        look.cancel()
         try await Task.sleep(for: .milliseconds(20))
         await service.set { $0.slow = false }
         await leaving.value
