@@ -22,7 +22,7 @@ p{margin:var(--gap) 0;text-align:var(--align)}li p{margin:0}li+li{margin-top:.27
 ol,ul{padding-left:1.55em}li:has(>input[type=checkbox]){list-style:none}
 hr{border:none;border-top:1px solid var(--rule);margin:2em 0}
 blockquote{margin:1.3em 0;padding:0 0 0 1.2em;border-left:3px solid var(--rule);color:var(--muted)}
-mark{background:linear-gradient(transparent 60%,var(--mark) 60%,var(--mark) 94%,transparent 94%);color:inherit;cursor:pointer}
+mark{background:var(--mark);color:inherit;cursor:pointer;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 sup a{font-family:system-ui;font-weight:600;padding:0 3px}
 a,button{color:var(--accent);cursor:pointer;text-decoration:none}a:hover,button:hover{text-decoration:underline}
 button{font:inherit;background:none;border:none;padding:0}nav{display:flex;gap:18px;flex-wrap:wrap;margin-top:18px}
@@ -40,6 +40,10 @@ img,video,audio{display:block;max-width:100%;max-height:80vh;margin:1em auto;bor
 /* Shows where a jump landed. A wash that fades, because a frame on every line looked like a selection. */
 .focused{border-radius:3px;animation:landed 1.6s ease-in forwards}
 @keyframes landed{0%,45%{background-color:color-mix(in srgb,var(--mark) 55%,transparent)}to{background-color:transparent}}
+/* A highlight is yellow already, so it turns darker for the moment and stays yellow. */
+mark.focused{animation-name:landed-mark}
+@keyframes landed-mark{0%,45%{background-color:color-mix(in srgb,var(--accent) 24%,var(--mark))}to{background-color:var(--mark)}}
+header .source.folded,li.folded,ul.folded{display:none}
 @media(max-width:540px){main{width:calc(100% - 38px);padding-top:26px}header h1{font-size:calc(28px * var(--scale))}}
 
 

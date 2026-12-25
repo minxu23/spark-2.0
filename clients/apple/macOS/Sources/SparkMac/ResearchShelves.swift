@@ -95,7 +95,7 @@ extension ShelfPage {
                 } label:{
                     VStack(alignment:.leading,spacing:6) {
                         Text(resume.title).font(.system(size:14,weight:.semibold)).lineLimit(2)
-                        Text(ws.extracts(resume).first?.text ?? (resume.remark.isEmpty ? resume.summary:resume.remark))
+                        Text(ws.extracts(resume).first.map { QuoteMarkup.plain($0.text) } ?? (resume.remark.isEmpty ? resume.summary:resume.remark))
                             .font(.system(size:12)).foregroundStyle(Theme.muted).lineLimit(2)
                     }.multilineTextAlignment(.leading).padding(10)
                 }.padding(.top,12)

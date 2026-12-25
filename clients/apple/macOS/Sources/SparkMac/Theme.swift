@@ -30,6 +30,9 @@ enum Theme {
     @MainActor static var selection: Color { adaptive(PaletteSelection.app.value.selection, 0x363A40) }
     static let gold = adaptive(0x914B29, 0xF3B48C)
     static let mark = adaptive(0xF4DFAD, 0x63512D)
+    /// The dot before a quoted highlight, and the grey of the row under the pointer.
+    static let dot = adaptive(0xE3B84F, 0xC79F45)
+    static let hover = adaptive(0xEDEEF2, 0x2C2F35)
 }
 
 extension View {
