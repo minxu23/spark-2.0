@@ -38,9 +38,12 @@ struct InvestmentReviews: View {
     }
 }
 
-private struct InvestmentRoundView: View {
+struct InvestmentRoundView: View {
     let context: InvestmentContext
     let round: InvestmentRecord
+
+    /// What somebody was asked to look for comes after what people think themselves.
+    static func ordered(_ opinions: [InvestmentRecord]) -> [InvestmentRecord] { opinions.filter { !$0.challenges } + opinions.filter(\.challenges) }
 
     var body: some View {
         let project = context.project, state = project.state(of: round, at: InvestmentStore.today), live = context.current
@@ -87,7 +90,8 @@ private struct InvestmentRoundView: View {
                 if live, let tally = state.tally { InvestmentTallyView(tally: tally, total: state.total) }
                 if live, !submitted, let mine { Text("你的草稿没有在截止前提交，只有你能看到。").font(.callout).foregroundStyle(Theme.gold); InvestmentOpinionView(context: context, opinion: mine, replies: [], answering: false) }
                 let opinions = project.current("opinion").filter { $0.text("round") == round.id && $0.text("state") == "submitted" }
-                ForEach(opinions.filter { $0.data?["to"] == nil }) { opinion in
+                let first = opinions.filter { $0.data?["to"] == nil }
+                ForEach(Self.ordered(first)) { opinion in
                     InvestmentOpinionView(context: context, opinion: opinion, replies: opinions.filter { $0.text("to") == opinion.id },
                                           answering: context.editable || role != nil)
                 }
@@ -96,10 +100,27 @@ private struct InvestmentRoundView: View {
     }
 }
 
-/// Counts, never a verdict. People and models are kept apart.
-private struct InvestmentTallyView: View {
+/// Counts, never a verdict. People, models and those asked to object are kept apart.
+struct InvestmentTallyView: View {
+    struct Line: Equatable {
+        enum Tone { case plain, muted, warning }
+        let text: String
+        var tone = Tone.plain
+    }
     let tally: InvestmentTally
     let total: Int
+
+    var lines: [Line] {
+        let counts = tally.challenged ?? [], objected = counts.first ?? 0, asked = counts.count > 1 ? counts[1] : 0, voters = total - asked
+        var result = [Line(text: "评审人 \(tally.people) / \(voters)　" + line(0))]
+        if asked > 0 { result.append(.init(text: "反方 \(objected) / \(asked)，由评审发起时指定，不计入上面的人数")) }
+        if tally.models > 0 { result.append(.init(text: "模型 \(tally.models)　" + line(1))) }
+        result.append(.init(text: "引用证据 \(tally.evidence) 条，来自 \(tally.sources) 个独立来源", tone: .muted))
+        if !tally.late.isEmpty { result.append(.init(text: "另有 \(tally.late.count) 份模型意见在开启后补充，没有计入。", tone: .muted)) }
+        if tally.people < voters { result.append(.init(text: "有 \(voters - tally.people) 人没有在截止前提交。", tone: .warning)) }
+        if objected < asked { result.append(.init(text: "指定的反方没有在截止前提交，这一轮缺少专门的反对意见。", tone: .warning)) }
+        return result
+    }
 
     private func line(_ index: Int) -> String {
         InvestmentSchema.choices("opinion", "stance").compactMap { stance in
@@ -110,11 +131,7 @@ private struct InvestmentTallyView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("评审人 \(tally.people) / \(total)　" + line(0))
-            if tally.models > 0 { Text("模型 \(tally.models)　" + line(1)) }
-            Text("引用证据 \(tally.evidence) 条，来自 \(tally.sources) 个独立来源").foregroundStyle(Theme.muted)
-            if !tally.late.isEmpty { Text("另有 \(tally.late.count) 份模型意见在开启后补充，没有计入。").foregroundStyle(Theme.muted) }
-            if tally.people < total { Text("有 \(total - tally.people) 人没有在截止前提交。").foregroundStyle(Theme.gold) }
+            ForEach(lines, id: \.text) { Text($0.text).foregroundStyle($0.tone == .muted ? Theme.muted : $0.tone == .warning ? Theme.gold : Theme.ink) }
         }.font(.callout).monospacedDigit().padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.soft, in: .rect(cornerRadius: 8))
     }
 }
@@ -134,7 +151,7 @@ private struct InvestmentOpinionView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(InvestmentLabel.value("role", opinion.text("role"))).fontWeight(.semibold)
-                InvestmentChip(text: InvestmentLabel.value("stance", opinion.text("stance")), strong: opinion.text("stance") == "oppose")
+                if !opinion.challenges { InvestmentChip(text: InvestmentLabel.value("stance", opinion.text("stance")), strong: opinion.text("stance") == "oppose") }
                 if opinion.text("state") == "draft" { InvestmentChip(text: "草稿") }
                 if project.told?.rounds[opinion.text("round")]?.tally?.late.contains(opinion.id) ?? lateLocally { InvestmentChip(text: "开启后补充") }
                 Text([model.map { "模型 " + $0 } ?? context.entry.name(opinion.author), opinion.data?["cost"]?.string.map { "这次调用 " + $0 },
@@ -232,7 +249,16 @@ struct InvestmentRoundForm: View {
         }.map(entry.name).sorted()
     }
 
+    /// Somebody has to give a conclusion of their own.
+    static func reviewed(_ roles: [String: String]) -> Bool { roles.values.contains { $0 != InvestmentSchema.challenger } }
+
+    /// One person alone can't be asked to object to their own proposal.
+    static func choices(_ entry: InvestmentStore.Entry) -> [String] {
+        InvestmentSchema.choices("reviewer", "role").filter { $0 != InvestmentSchema.challenger || entry.renewal && entry.members.count > 1 }
+    }
+
     var body: some View {
+        let choices = Self.choices(entry)
         InvestmentFrame("发起独立评审", width: 600, error: error) {
             Text("问题、材料、评审人和截止日期在发起后不能修改，只能取消重来。").foregroundStyle(Theme.muted)
             InvestmentLabelled("请大家回答的问题") {
@@ -245,11 +271,14 @@ struct InvestmentRoundForm: View {
                         Text(member.value).frame(width: 160, alignment: .leading)
                         Picker(member.value, selection: Binding(get: { roles[member.key] ?? "" }, set: { roles[member.key] = $0.isEmpty ? nil : $0 })) {
                             Text("不参加").tag("")
-                            ForEach(InvestmentSchema.choices("reviewer", "role"), id: \.self) { Text(InvestmentLabel.value("role", $0)).tag($0) }
+                            ForEach(choices, id: \.self) { Text(InvestmentLabel.value("role", $0)).tag($0) }
                         }.secondaryPicker().labelsHidden().fixedSize()
                     }
                 }
-                if entry.shared { Text("只能查看项目的参与人也可以当评审人。").font(.caption).foregroundStyle(Theme.muted) }
+                if entry.shared {
+                    Text("只能查看项目的参与人也可以当评审人。" + (choices.contains(InvestmentSchema.challenger) ? "「反方」专门找反对的理由，意见单独列出，不计入支持和反对的人数。" : ""))
+                        .font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                }
             }
             InvestmentLabelled("截止日期") {
                 InvestmentDateField(label: "截止日期", value: $due, required: true)
@@ -265,6 +294,7 @@ struct InvestmentRoundForm: View {
             }
         } actions: {
             Button("发起") {
+                guard Self.reviewed(roles) else { error = "除了反方，还要有一位评审人写自己的结论。"; return }
                 let order = entry.project.availableMaterials.map(\.id).filter(materials.contains)
                 let data: InvestmentValue = [
                     "question": .text(question), "materials": .list(order.map { .text($0) }), "due": .text(due), "timezone": .text(entry.project.info.zone.identifier),
@@ -360,11 +390,15 @@ struct InvestmentOpinionForm: View {
                     Text("你的角色是「" + InvestmentLabel.value("role", role) + "」。提交后不能修改。所有人提交或截止之后，其他人才能看到。").foregroundStyle(Theme.muted)
                     let materials = (round.data?.strings("materials") ?? []).map { entry.project.materials[$0]?.title ?? InvestmentLabel.unseen }
                     if !materials.isEmpty { Text("供评审的材料：" + materials.joined(separator: "、")).font(.callout) }
-                    InvestmentLabelled("结论") {
-                        Picker("结论", selection: $stance) {
-                            Text("请选择").tag("")
-                            ForEach(InvestmentSchema.choices("opinion", "stance"), id: \.self) { Text(InvestmentLabel.value("stance", $0)).tag($0) }
-                        }.secondaryPicker().labelsHidden().fixedSize()
+                    if role == InvestmentSchema.challenger {
+                        Text("请找出最有力的反对理由，并尽量引用证据。这是指定的任务，不代表你本人的结论，也不计入支持和反对的人数。").fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        InvestmentLabelled("结论") {
+                            Picker("结论", selection: $stance) {
+                                Text("请选择").tag("")
+                                ForEach(InvestmentSchema.choices("opinion", "stance"), id: \.self) { Text(InvestmentLabel.value("stance", $0)).tag($0) }
+                            }.secondaryPicker().labelsHidden().fixedSize()
+                        }
                     }
                     ForEach($rows) { $row in
                         VStack(alignment: .leading, spacing: 8) {
@@ -384,7 +418,7 @@ struct InvestmentOpinionForm: View {
                 } actions: {
                     Button("存为草稿") { save("draft", role) }.disabled(saving || !filled)
                     Button("提交") { save("submitted", role) }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(prefs.control)
-                        .disabled(saving || !filled || stance.isEmpty)
+                        .disabled(saving || !filled || stance.isEmpty && role != InvestmentSchema.challenger)
                 }
                 .interactiveDismissDisabled()
                 .keepsUnsaved("没有保存的评审意见", when: filled)
@@ -409,12 +443,21 @@ struct InvestmentOpinionForm: View {
     private func restore(_ entry: InvestmentStore.Entry) {
         guard base == 0 else { return }
         guard let draft = entry.opinion(in: round) else {
-            if entry.role(in: round) == "risk" { rows = Self.risks.map { Row(kind: $0) } }
+            rows = Self.kinds(entry.role(in: round) ?? "").map { Row(kind: $0) }
             return
         }
         (key, base, stance) = (draft.id, draft.rev, draft.text("stance"))
         rows = (draft.data?["points"]?.array ?? []).map { Row(kind: $0.text("kind"), text: $0.text("text"), evidence: $0.strings("evidence")) }
         if rows.isEmpty { rows = [Row()] }
+    }
+
+    /// What a role is asked for. Leaving one empty is possible.
+    static func kinds(_ role: String) -> [String] { role == "risk" ? risks : role == InvestmentSchema.challenger ? ["failure"] : ["reason"] }
+
+    /// Objections somebody was asked to look for aren't their own conclusion, so they carry none.
+    static func opinion(_ round: String, _ role: String, _ state: String, stance: String, _ points: [InvestmentValue]) -> InvestmentValue {
+        let data: InvestmentValue = ["round": .text(round), "state": .text(state), "role": .text(role), "points": .list(points)]
+        return data.setting("stance", stance.isEmpty || role == InvestmentSchema.challenger ? nil : .text(stance))
     }
 
     private func save(_ state: String, _ role: String) {
@@ -428,13 +471,13 @@ struct InvestmentOpinionForm: View {
             error = "风险评审通常还要写：" + missing.map { InvestmentLabel.value("point", $0) }.joined(separator: "、") + "。确实没有的话，再点一次「提交」。"
             return
         }
-        let data: InvestmentValue = ["round": .text(round.id), "state": .text(state), "role": .text(role), "points": .list(points)]
+        let data = Self.opinion(round.id, role, state, stance: stance, points)
         saving = true
         error = ""
         Task {
             defer { saving = false }
             do {
-                try await store.write(project, [.init("opinion", key, base: base, data.setting("stance", stance.isEmpty ? nil : .text(stance)))])
+                try await store.write(project, [.init("opinion", key, base: base, data)])
                 dismiss()
             } catch {
                 self.error = InvestmentMessage.text(error, store.entry(project)?.project)
@@ -519,7 +562,7 @@ struct InvestmentCritiqueSheet: View {
                 Text(round.text("question")).font(.headline)
                 InvestmentLabelled("角色") {
                     Picker("角色", selection: $role) {
-                        ForEach(InvestmentSchema.choices("reviewer", "role"), id: \.self) { Text(InvestmentLabel.value("role", $0)).tag($0) }
+                        ForEach(InvestmentCritique.roles, id: \.self) { Text(InvestmentLabel.value("role", $0)).tag($0) }
                     }.secondaryPicker().labelsHidden().fixedSize()
                 }
                 InvestmentLabelled("交给模型的材料") {

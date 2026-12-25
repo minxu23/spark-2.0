@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import SparkCore
+import SwiftUI
 import Testing
 @testable import SparkMac
 
@@ -384,6 +386,55 @@ struct InvestmentRemoteTests {
         #expect(seen.current("opinion").map { $0.data?["points"]?.array.first?.text("text") } == ["订单没有约定数量", "回报太低"])
         await b.store.load(open: id)
         #expect(b.store.entry(id)?.project.current("opinion").count == 2)
+    }
+
+    /// One of the two is asked to object. What they write is counted apart and carries no conclusion.
+    @Test func anObjectionIsAskedForAndADecisionLookedBackOn() async throws {
+        let a = try await Person("A"), b = try await Person("B"), id = try await both(a, b, access: "edit"), lead = a.link.info.member, guest = b.link.info.member
+        let mine = try #require(a.store.entry(id))
+        #expect(mine.renewal && mine.records && InvestmentRoundForm.choices(mine).contains("challenger"))
+        let due = InvestmentClock.day(InvestmentStore.today + 3 * 86_400, in: .gmt)
+        try await a.store.write(id, [.init("option", "a1", ["name": "暂缓", "baseline": true]), .init("thesis", "t1", ["statement": "订单会来", "status": "pending", "owner": .text(lead)])])
+        try await a.store.write(id, [.init("round", "r1", ["question": "要不要扩产？", "materials": [], "due": .text(due), "timezone": "Asia/Shanghai",
+                                                           "reviewers": [["member": .text(guest), "role": "challenger"], ["member": .text(lead), "role": "finance"]]])])
+        await b.store.load(open: id)
+        #expect(try !#require(b.store.entry(id)).records)
+        if let path = ProcessInfo.processInfo.environment["SPARK_RENEWAL_SNAPSHOT"] {
+            _ = NSApplication.shared
+            let folder = URL(fileURLWithPath: path, isDirectory: true), prefs = ReaderPreferences(defaults: nil, selection: .app)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let workspace = Workspace()
+            workspace.research.connect([b.link])
+            await workspace.research.load(open: id)
+            for dark in [false, true] {
+                let round = try #require(b.store.entry(id)?.project.record("round", "r1")), tail = dark ? "-深色" : ""
+                try await ShelfTests().capture(InvestmentOpinionForm(workspace: workspace, project: id, round: round).environment(prefs), CGSize(width: 700, height: 660), folder, "反方写意见" + tail, dark: dark)
+                try await ShelfTests().capture(InvestmentRoundForm(store: a.store, entry: mine).environment(prefs), CGSize(width: 700, height: 660), folder, "发起评审" + tail, dark: dark)
+                try await ShelfTests().capture(InvestmentForm(store: a.store, project: id, request: .init(type: "decision", preset: ["kind": "resolution", "conclusion": "deferred"], title: "录入决议")).environment(prefs),
+                                               CGSize(width: 700, height: 900), folder, "录入决议" + tail, dark: dark)
+            }
+        }
+        try await b.store.write(id, [.init("opinion", "o1", InvestmentOpinionForm.opinion("r1", "challenger", "submitted", stance: "", [["kind": "failure", "text": "订单可能不来"]]))])
+        await a.store.load(open: id)
+        try await a.store.write(id, [.init("opinion", "o2", InvestmentOpinionForm.opinion("r1", "finance", "submitted", stance: "support", [["kind": "reason", "text": "回报够高"]]))])
+        var seen = try #require(a.store.entry(id)).project
+        let state = seen.state(of: try #require(seen.record("round", "r1")), at: InvestmentStore.today)
+        #expect(state.total == 2 && state.tally?.people == 1 && state.tally?.challenged == [1, 1])
+
+        try await a.store.write(id, [.init("decision", "d1", ["kind": "resolution", "conclusion": "rejected", "reason": "没有订单", "proposer": .text(guest), "owner": .text(lead), "nextReview": "2026-01-31"])])
+        try await a.store.write(id, [.init("decision", "d2", ["kind": "outcome", "about": "d1", "reason": "仍然没有", "stands": "yes", "process": "sound", "nextReview": "2026-02-28"])])
+        var passed = try #require(await a.store.lessons().passed.first { $0.id == id })
+        #expect(passed.due && passed.next == "2026-02-28" && passed.outcome?.id == "d2" && passed.decision.text("proposer") == guest)
+        try await a.store.write(id, [.init("thesis", "t1", base: 1, ["statement": "订单会在明年来", "status": "pending", "owner": .text(lead), "reason": "客户改期"])])
+        seen = try #require(a.store.entry(id)).project
+        let request = InvestmentRenewForm.request(try #require(seen.record("decision", "d1")), "会先做一期")
+        var data: InvestmentValue = ["reason": "再等一个季度"]
+        for (key, value) in request.preset where value != .null { data = data.setting(key, value) }
+        try await a.store.write(id, [.init("decision", "d3", data)])
+        let entry = try #require(a.store.entry(id)), first = try #require(entry.project.record("decision", "d1")), third = try #require(entry.project.record("decision", "d3"))
+        #expect(entry.changes(since: first, until: third).first?.contains("订单会来 → 订单会在明年来") == true)
+        passed = try #require(await a.store.lessons().passed.first { $0.id == id })
+        #expect(passed.decision.id == "d3" && !passed.due && passed.outcome == nil)
     }
 
     /// Someone who may not see a material gets neither its name nor what rests on it, also when that is decided later.

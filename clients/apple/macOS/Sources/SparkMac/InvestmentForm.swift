@@ -5,6 +5,8 @@ import SwiftUI
 struct InvestmentField {
     enum Control {
         case line, text, decimal, choice, date, flag, period, member, subject
+        /// A member, or nobody.
+        case someone
         case one(String), many(String)
     }
     let key: String
@@ -84,12 +86,16 @@ struct InvestmentField {
         case "decision": [
             .init("action", "动作", .choice, shown: { $0.text("kind") == "diary" }),
             .init("conclusion", "结论", .choice, shown: { $0.text("kind") == "resolution" }),
+            .init("proposer", "提出人", .someone, shown: { $0.text("kind") == "resolution" }),
+            .init("owner", "担责人", .someone, "对这项决议的结果负责。录入的人不一定是担责人", shown: { $0.text("kind") == "resolution" }),
             .init("reason", "理由", .text), .init("dissent", "不同意见", .text, shown: { $0.text("kind") == "resolution" }),
             .init("conditions", "附带条件", .many("condition"), shown: { ["diary", "resolution"].contains($0.text("kind")) }),
             .init("tasks", "后续待办", .many("task"), shown: { $0.text("kind") == "resolution" }),
             .init("date", "决定日期", .date),
-            .init("nextReview", "下次复核日", .date, shown: { ["diary", "resolution"].contains($0.text("kind")) }),
+            .init("nextReview", "下次复核日", .date, "到这一天会提醒回看", shown: { ["diary", "resolution", "outcome"].contains($0.text("kind")) }),
             .init("external", "外部审批编号", .line, shown: { $0.text("kind") == "resolution" }),
+            .init("stands", "当时的理由现在还成立吗", .choice, shown: { $0.text("kind") == "outcome" }),
+            .init("process", "当时的过程", .choice, "只看当时能知道的信息和该做的核实，不看结果好坏", shown: { $0.text("kind") == "outcome" }),
             .init("memo", "依据的决策材料", .one("memo"), shown: { $0.text("kind") == "resolution" }),
             .init("cause", "和预想不同的主要原因", .choice, "结果符合预想时不填", shown: { $0.text("kind") == "outcome" }),
             .init("lesson", "以后可以沿用的经验", .text, "会出现在「组合与复盘」里", shown: { $0.text("kind") == "outcome" })
@@ -185,7 +191,9 @@ struct InvestmentFields: View {
     }
 
     func hidden(_ field: InvestmentField) -> Bool {
+        if type == "decision", !entry.renewal, ["proposer", "owner", "stands", "process"].contains(field.key) || field.key == "nextReview" && draft.text("kind") == "outcome" { return true }
         if case .member = field.control { return entry.members.count < 2 }
+        if case .someone = field.control { return entry.members.count < 2 }
         // One that has been removed stays in sight, so that the record can be put right.
         if case .subject = field.control { return !entry.outlook || entry.project.subjects.isEmpty && draft[field.key] == nil }
         if field.key == "informant" { return !entry.outlook }
@@ -224,8 +232,9 @@ struct InvestmentFields: View {
         case .flag:
             Toggle(field.label, isOn: Binding(get: { draft[field.key]?.flag == true }, set: { draft = draft.setting(field.key, .bool($0)) }))
         case .period: InvestmentPeriodField(value: value(field.key))
-        case .member:
+        case .member, .someone:
             Picker(field.label, selection: text(field.key)) {
+                if case .someone = field.control { Text("不填").tag("") }
                 ForEach(entry.members.sorted { $0.value < $1.value }, id: \.key) { Text($0.value).tag($0.key) }
             }.secondaryPicker().labelsHidden().fixedSize().accessibilityLabel(field.label)
         case .one(let kind):
@@ -402,6 +411,8 @@ struct InvestmentForm: View {
     @State private var other: InvestmentRecord?
     @State private var saving = false
     @State private var newID = ""
+    /// What became different since the resolution that is decided afresh.
+    @State private var changes: [String] = []
     @Environment(\.dismiss) private var dismiss
     @Environment(ReaderPreferences.self) private var prefs
 
@@ -416,6 +427,7 @@ struct InvestmentForm: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         if let other { comparison(other, entry) }
+                        if request.type == "decision" { earlier(entry) }
                         InvestmentFields(type: request.type, fields: InvestmentField.all(request.type, editing: request.record != nil),
                                          draft: $draft, entry: entry)
                         if request.type == "decision" {
@@ -454,7 +466,19 @@ struct InvestmentForm: View {
         if let record = request.record, record.type == "observation", entry.project.isLocked(record) { value = value.setting("value", nil) }
         for (key, field) in request.preset { value = value.setting(key, field) }
         draft = value
-        opened = value
+        // Written in the step before this one, so it isn't saved yet.
+        opened = value.setting("afresh", nil)
+        if let renewed = entry.project.record("decision", value.text("renews")) { changes = entry.changes(since: renewed) }
+    }
+
+    /// Shown before anything is written, so that it is judged by what was known then.
+    @ViewBuilder private func earlier(_ entry: InvestmentStore.Entry) -> some View {
+        if let renewed = entry.project.record("decision", draft.text("renews")) {
+            InvestmentRenewal(entry: entry, afresh: draft.text("afresh"), decision: renewed, changes: changes)
+            Theme.rule.frame(height: 1)
+        } else if entry.renewal, draft.text("kind") == "outcome", let decision = entry.project.record("decision", draft.text("about")) {
+            InvestmentReasoned(entry: entry, decision: decision)
+        }
     }
 
     private func comparison(_ other: InvestmentRecord, _ entry: InvestmentStore.Entry) -> some View {
@@ -543,20 +567,31 @@ enum InvestmentHistory {
         "investigation": "调查", "used": "已采用", "materials": "引用的材料", "asOf": "资料截至", "period": "期间", "timezone": "时区",
         "reviewers": "评审人", "due": "截止日期", "cancelled": "取消原因", "points": "意见", "stance": "结论", "role": "角色", "to": "针对的意见", "point": "第几条", "reply": "回应",
         "memo": "决策材料", "cause": "主要原因", "lesson": "经验", "request": "决策请求", "amount": "金额及用途", "strategy": "战略依据", "worst": "最坏情景", "plan": "执行计划", "summary": "摘要",
-        "subject": "对象", "calculation": "测算"
+        "subject": "对象", "calculation": "测算", "renews": "重新论证的决议", "afresh": "如果今天第一次看"
     ]
 
     /// Describes what one version says differently from an earlier one.
     static func differences(_ new: InvestmentRecord, _ old: InvestmentRecord?, in entry: InvestmentStore.Entry) -> [String] {
         guard let data = new.data else { return ["已删除"] }
-        let keys = Set(data.fields.keys).union(old?.data?.fields.keys.map { $0 } ?? []).subtracting(["snapshot", "result", "device", "lease"])
+        return changed(new, old).map { key, title in title + "：" + (data[key].map { show(key, $0, new, entry) } ?? "清除") }
+    }
+
+    /// The same with both versions side by side, by field.
+    static func compared(_ new: InvestmentRecord, _ old: InvestmentRecord, in entry: InvestmentStore.Entry) -> [(key: String, line: String)] {
+        changed(new, old).map { key, title in
+            let texts = [old, new].map { item in item.data?[key].map { show(key, $0, item, entry) } ?? "—" }
+            // A figure this person may not see reads the same in both.
+            return (key, title + "：" + (texts[0] == texts[1] ? texts[1] : texts.joined(separator: " → ")))
+        }
+    }
+
+    private static func changed(_ new: InvestmentRecord, _ old: InvestmentRecord?) -> [(key: String, title: String)] {
+        let keys = Set(new.data?.fields.keys.map { $0 } ?? []).union(old?.data?.fields.keys.map { $0 } ?? []).subtracting(["snapshot", "result", "device", "lease"])
         let order = InvestmentField.all(new.type, editing: true).map(\.key)
         let labels = Dictionary(InvestmentField.all(new.type, editing: true).map { ($0.key, $0.label) }, uniquingKeysWith: { a, _ in a })
-        return keys.filter { data[$0] != old?.data?[$0] }
+        return keys.filter { new.data?[$0] != old?.data?[$0] }
             .sorted { (order.firstIndex(of: $0) ?? 99, $0) < (order.firstIndex(of: $1) ?? 99, $1) }
-            .map { key in
-                (labels[key] ?? names[key] ?? key) + "：" + (data[key].map { show(key, $0, new, entry) } ?? "清除")
-            }
+            .map { ($0, labels[$0] ?? names[$0] ?? $0) }
     }
 
     /// One entry of a list, such as an input of a valuation or a step of a plan.
@@ -579,11 +614,11 @@ enum InvestmentHistory {
         case .bool(let on): return on ? "是" : "否"
         case .int(let number): return String(key == "point" ? number + 1 : number)
         case .text(let text):
-            if key == "owner" { return entry.name(text) }
+            if ["owner", "proposer"].contains(key) { return entry.name(text) }
             if key == "value", record.type == "observation", project.isLocked(record) { return project.withheld(record) }
             if key == "metric" { return project.metricName(text) }
             if key == "subject", ["metric", "outlook"].contains(record.type) { return project.subjectName(text) }
-            if key == "about" { return project.label("decision:" + text) }
+            if ["about", "renews"].contains(key) { return project.label("decision:" + text) }
             if key == "signal" { return project.label("signal:" + text) }
             if key == "evidence", record.type == "link" { return project.label("evidence:" + text) }
             if key == "material" { return project.materials[text]?.title ?? InvestmentLabel.unseen }

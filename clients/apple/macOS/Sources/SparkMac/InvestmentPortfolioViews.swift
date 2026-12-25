@@ -10,6 +10,7 @@ struct InvestmentPortfolioPage: View {
     @State private var settings = false
     @State private var removing: InvestmentHolding?
     @State private var lessons: [InvestmentStore.Lesson]?
+    @State private var passed: [InvestmentStore.Passed] = []
     @State private var missing: [String] = []
     @State private var error = ""
     @Environment(ReaderPreferences.self) private var prefs
@@ -41,7 +42,7 @@ struct InvestmentPortfolioPage: View {
         .task(id: store.libraryTurn) { await store.loadPortfolio() }
         .task {
             await store.reloadIfOld()
-            (lessons, missing) = await store.lessons()
+            (lessons, passed, missing) = await store.lessons()
         }
         .confirmationDialog("删除这项资产记录？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
             Button("删除「" + item.name + "」", role: .destructive) { remove(item) }
@@ -203,6 +204,7 @@ struct InvestmentPortfolioPage: View {
         InvestmentHeading("跨项目复盘")
         if let lessons {
             if !missing.isEmpty { Text("没有读到 " + missing.joined(separator: "、") + " 上的项目，下面可能不完整。").font(.callout).foregroundStyle(Theme.gold).padding(.bottom, 6) }
+            if !passed.isEmpty { InvestmentPassedList(items: passed) { workspace.open(project: $0) } }
             if lessons.isEmpty { Text("在项目里记录决策的结果，或说明预算和实际的偏差，这里会按原因归在一起。").foregroundStyle(Theme.muted) }
             ForEach(InvestmentSchema.choices("decision", "cause") + [""], id: \.self) { cause in
                 let items = lessons.filter { $0.cause == cause }

@@ -7,7 +7,7 @@ enum InvestmentSheet: Identifiable {
     case members, track(InvestmentTrack?), export, suggest, questions
     case sources, importing, intake, starters, subjects, assign, preview, calculation(InvestmentRecord?), plan(InvestmentRecord?)
     case round, cancelRound(InvestmentRecord), opinion(InvestmentRecord), critique(InvestmentRecord), reply(InvestmentRecord, Int)
-    case writeMemo, memo(InvestmentRecord)
+    case writeMemo, memo(InvestmentRecord), renew(InvestmentRecord), renewed(InvestmentRecord)
 
     var id: String {
         switch self {
@@ -43,6 +43,8 @@ enum InvestmentSheet: Identifiable {
         case .reply(let item, let point): "reply" + item.id + String(point)
         case .writeMemo: "writeMemo"
         case .memo(let item): "memo" + item.id
+        case .renew(let item): "renew" + item.id
+        case .renewed(let item): "renewed" + item.id
         }
     }
 }
@@ -487,7 +489,8 @@ struct InvestmentDueRow: View {
             if due.record.type == "round" { Button("写意见…") { context.present(.opinion(due.record)) } }
             else if context.editable {
                 if due.record.type == "decision" {
-                    Button("记录结果…") { context.form("decision", preset: ["kind": "outcome", "about": .text(due.record.id), "action": .null], title: "记录后来的结果") }
+                    // The next look back is on the decision itself, not on the last look back.
+                    Button("记录结果…") { context.form("decision", preset: ["kind": "outcome", "about": .text(due.record.about), "action": .null], title: "记录后来的结果") }
                 } else { Button("处理…") { context.form(due.record.type, due.record) } }
                 Button("明天再说") {
                     let tomorrow = InvestmentClock.day(InvestmentStore.today + 86_400, in: context.zone)
@@ -986,8 +989,12 @@ private struct InvestmentReports: View {
                         if context.editable {
                             Button("更正…") { context.form("decision", preset: ["kind": "correction", "about": .text(decision.id), "action": .null], title: "更正决策") }
                             Button("记录结果…") { context.form("decision", preset: ["kind": "outcome", "about": .text(decision.id), "action": .null], title: "记录后来的结果") }
+                            if project.info.enterprise, context.entry.records, context.entry.renewal, decision.text("kind") == "resolution" {
+                                Button("重新论证…") { context.present(.renew(decision)) }
+                            }
                         }
                     }
+                    InvestmentDuties(context: context, decision: decision)
                     Text(decision.text("reason")).lineSpacing(4).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     if let dissent = decision.data?["dissent"]?.string { Text("不同意见：" + dissent).textSelection(.enabled) }
                     ForEach(["conditions", "tasks"], id: \.self) { field in
@@ -1000,7 +1007,7 @@ private struct InvestmentReports: View {
                     ForEach(decisions.filter { $0.text("about") == decision.id }) { later in
                         Text(InvestmentLabel.value("kind", later.text("kind")) + "（" + InvestmentClock.day(later.at, in: context.zone) + "）：" + later.text("reason")
                              + (later.data?["cause"]?.string.map { "\n主要原因：" + InvestmentLabel.value("cause", $0) } ?? "")
-                             + (later.data?["lesson"]?.string.map { "\n经验：" + $0 } ?? ""))
+                             + (later.data?["lesson"]?.string.map { "\n经验：" + $0 } ?? "") + later.lookedBack().map { "\n" + $0 }.joined())
                             .padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Theme.soft, in: .rect(cornerRadius: 6)).textSelection(.enabled)
                     }
                 }.padding(.vertical, 14)

@@ -15,6 +15,8 @@ struct InvestmentCapability: Decodable, Sendable {
     var categories: Bool?
     /// What could go right and wrong, who was interviewed, and subjects that records can name.
     var outlook: Bool?
+    /// Who answers for a resolution, who argues against it, looking back on a no, and deciding afresh.
+    var renewal: Bool?
 }
 
 struct InvestmentParticipant: Decodable, Equatable, Identifiable, Sendable {
@@ -91,8 +93,14 @@ struct InvestmentLessons: Decodable, Sendable {
         let corrections: [Correction]?
     }
     struct Correction: Decodable, Sendable { let reason: String }
+    /// Its last resolution was a no or not yet.
+    struct Passed: Decodable, Sendable {
+        let record: InvestmentRecord, corrections: [Correction], memo: String, outcome: InvestmentRecord?
+        let next: String, due: Bool
+    }
     let id, name, kind, state, timezone: String
     let found: [Found]
+    var passed: Passed?
 }
 
 struct InvestmentOrphan: Decodable, Identifiable, Sendable {

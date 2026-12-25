@@ -38,6 +38,10 @@ final class InvestmentStore {
         var sorts: Bool { remote.map { $0.link.info.investment?.categories == true } ?? true }
         /// They also refuse outlooks, kinds of informants and the subject of a metric.
         var outlook: Bool { remote.map { $0.link.info.investment?.outlook == true } ?? true }
+        /// And for who answers for a resolution, who argues against it, looking back and deciding afresh.
+        var renewal: Bool { remote.map { $0.link.info.investment?.renewal == true } ?? true }
+        /// Only the recorder enters a resolution or corrects one.
+        var records: Bool { remote.map { $0.participants.contains { $0.member == me && $0.duties.contains("recorder") } } ?? true }
         /// The same for reviews, committee memos and limits on who sees a material.
         var reviews: Bool { remote.map { $0.link.info.investment?.review == true } ?? true }
         /// The part this person has in a round. Reading rights are enough to write an opinion.
@@ -712,15 +716,48 @@ final class InvestmentStore {
         var cause: String { record.text("cause") }
     }
 
-    /// How decisions turned out and why results differed, newest first. Also names the services that could not say.
-    func lessons() async -> (found: [Lesson], missing: [String]) {
-        var found: [Lesson] = [], missing: [String] = []
+    /// A project whose last resolution was a no or not yet. Archived ones are included, since nothing else reminds of them.
+    struct Passed: Identifiable, Sendable {
+        /// Id of the entry, as each project has at most one.
+        let id: String
+        let name: String
+        let zone: TimeZone
+        let archived: Bool
+        let decision: InvestmentRecord
+        let corrections: [String]
+        /// Title of the committee memo it rested on.
+        let memo: String
+        /// The last look back.
+        let outcome: InvestmentRecord?
+        /// The day of the next one, empty when none is set.
+        let next: String
+        let due: Bool
+    }
+
+    /// The ones to look at now come first, and those without a day last.
+    nonisolated static func sorted(_ items: [Passed]) -> [Passed] {
+        items.sorted { a, b in
+            if a.due != b.due { return a.due }
+            if a.next != b.next { return !a.next.isEmpty && (b.next.isEmpty || a.next < b.next) }
+            return (a.decision.at, a.id) > (b.decision.at, b.id)
+        }
+    }
+
+    /// How decisions turned out and why results differed, newest first, and what was turned down. Also names the services that could not say.
+    func lessons() async -> (found: [Lesson], passed: [Passed], missing: [String]) {
+        var found: [Lesson] = [], passed: [Passed] = [], missing: [String] = []
         for entry in entries where entry.remote == nil {
             let project = entry.project
             for item in project.current("decision").filter({ $0.text("kind") == "outcome" }) + project.current("variance") {
                 found.append(.init(id: entry.id + item.key, project: entry.id, name: project.info.name, zone: project.info.zone,
                                    about: item.type == "variance" ? project.label(item) : project.answered(item)?.text("reason") ?? "", record: item,
                                    corrections: project.corrections(of: item).map { $0.text("reason") }))
+            }
+            if let item = project.passed {
+                passed.append(.init(id: entry.id, name: project.info.name, zone: project.info.zone, archived: project.info.archived, decision: item.decision,
+                                    corrections: project.corrections(of: item.decision).map { $0.text("reason") },
+                                    memo: project.record("memo", item.decision.text("memo"))?.text("title") ?? "", outcome: item.outcome, next: item.next,
+                                    due: !item.next.isEmpty && item.next <= InvestmentClock.day(Self.today, in: project.info.zone)))
             }
         }
         for link in links {
@@ -732,9 +769,13 @@ final class InvestmentStore {
                           about: $0.record.type == "variance" ? $0.about + "　" + InvestmentLabel.period($0.record.data?["period"]) + "的偏差" : $0.about, record: $0.record,
                           corrections: ($0.corrections ?? []).map(\.reason))
                 }
+                if let last = item.passed {
+                    passed.append(.init(id: project, name: item.name, zone: TimeZone(identifier: item.timezone) ?? .current, archived: item.state == "archived", decision: last.record,
+                                        corrections: last.corrections.map(\.reason), memo: last.memo, outcome: last.outcome, next: last.next, due: last.due))
+                }
             }
         }
-        return (found.sorted { ($0.record.at, $0.id) > ($1.record.at, $1.id) }, missing)
+        return (found.sorted { ($0.record.at, $0.id) > ($1.record.at, $1.id) }, Self.sorted(passed), missing)
     }
 
     func trackRemotely(_ id: String, source: String, keywords: [String], enabled: Bool) async throws {
