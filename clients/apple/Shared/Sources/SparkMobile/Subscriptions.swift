@@ -12,7 +12,7 @@ import SparkCore
         /// The address to ask from now on. A detour that the server calls a passing one does not count.
         let lasting: URL
 
-        init(_ data: Data, _ address: URL, lasting: URL? = nil) { (self.data, self.address, self.lasting) = (data, address, lasting ?? address) }
+        public init(_ data: Data, _ address: URL, lasting: URL? = nil) { (self.data, self.address, self.lasting) = (data, address, lasting ?? address) }
     }
 
     public typealias Load = @Sendable (URLRequest) async throws -> Answer
