@@ -81,6 +81,7 @@ struct StyleView: View {
             }
             .tint(Color.tone(.muted))
             .listRowBackground(Color.tone(.soft))
+            IconChoice()
             Section {
                 Button("恢复默认版式") { appearance.style = ReadingStyle() }
             } footer: {
