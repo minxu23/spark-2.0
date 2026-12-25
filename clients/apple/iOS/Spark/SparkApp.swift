@@ -113,7 +113,11 @@ private struct SceneView: View {
     var base: ShelfFilter?
     /// The research that is open on 「今天」, in the place of an article. It is only in memory, like what its pages show.
     var research: ResearchSpot?
-    var review: ReviewChoice?
+    /// What is open on top of the research projects under 「复盘」. Kept here, so that turning an iPad keeps it.
+    var studies = [ResearchSpot]()
+    /// The page of each project that was looked at last.
+    var parts = [String: ResearchPart]()
+    var review: ReviewChoice? { didSet { if review != .research { studies = [] } } }
     var search = ""
     var searching = false
     /// The search of a phone, which lies over everything.
@@ -158,7 +162,7 @@ private struct SceneView: View {
     nonisolated static let columnWindow = 900.0
 
     /// Whether the article, or the article and its notes, leave no room for the list on this tab.
-    func leavesList(on tab: Tab) -> Bool { notesOwners[tab] != nil && !wide || narrow && (reads(on: tab) || tab == .today && research != nil) }
+    func leavesList(on tab: Tab) -> Bool { notesOwners[tab] != nil && !wide || narrow && reads(on: tab) }
 
     /// The articles on the screen. Under 「我的」 no selection tells of them.
     var readers = 0
@@ -188,7 +192,7 @@ private struct SceneView: View {
 
     func reset() {
         (tab, today, shelf, visit, search, searching) = (.today, nil, nil, nil, "", false)
-        (base, review, finding, undo, sidebar, research) = (nil, nil, nil, nil, false, nil)
+        (base, review, finding, undo, sidebar, research, parts) = (nil, nil, nil, nil, false, nil, [:])
     }
 
     /// The service was left. What came from it closes, and so does a step that only it could take back.
@@ -200,7 +204,7 @@ private struct SceneView: View {
         if case .session = review { review = nil }
         if review == .research { review = nil }
         if base?.list == .shared || base?.owned == .others || base?.source.isEmpty == false { base = nil }
-        (finding, undo, research) = (nil, nil, nil)
+        (finding, undo, research, parts) = (nil, nil, nil, [:])
     }
 
     /// Another text of the same article. False when the open tab shows it on top of something else.

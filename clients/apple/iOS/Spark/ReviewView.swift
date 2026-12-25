@@ -76,8 +76,7 @@ struct ReviewView: View {
                     .id(choice)
             }
         case .research:
-            NavigationStack { ResearchProjects().besidePages(.research) }
-                .besideFold()
+            ResearchStack().besideFold()
         case nil:
             ContentUnavailableView(connection.isLocal ? "选一项复盘内容" : "选一次讨论或一篇报告", systemImage: Place.Tab.review.symbol)
                 .foregroundStyle(Color.tone(.muted))

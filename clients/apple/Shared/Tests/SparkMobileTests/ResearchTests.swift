@@ -366,6 +366,12 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
         #expect(await file.addEvidence(chosen, from: source, for: "t", relation: "supports", isTold: true) == nil)
     }
 
+    @Test func aStoredTextReadsWithoutItsSigns() {
+        #expect(ResearchPassages.plain("> **一**句引用\n") == "一句引用")
+        #expect(ResearchPassages.plain("```python\ndef a():\n    return 1\n```") == "def a():\n    return 1")
+        #expect(ResearchPassages.plain("| 平台 | 状态 |\n|---|---|\n| iPhone | **可用** |") == "平台，状态\niPhone，可用")
+    }
+
     /// Otherwise an open page would wait for ever.
     @Test func anOpenProjectSaysWhyItIsEmpty() async throws {
         let (_, research, file) = try await file()

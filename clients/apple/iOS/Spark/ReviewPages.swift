@@ -161,14 +161,20 @@ struct ReviewEntry: View {
     var isDue = false
     var isLast = false
     let open: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
+        // Large words need the whole width.
+        let words = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 12))
         Button(action: open) {
             HStack(spacing: 12) {
                 icon.font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).frame(width: 22).accessibilityHidden(true)
-                Text(title).lettered(.shelf).foregroundStyle(Color.tone(.ink))
-                Spacer(minLength: 0)
-                if let detail { Text(detail).lettered(.status).foregroundStyle(Color.tone(isDue ? .accent : .muted)).monospacedDigit() }
+                words {
+                    Text(title).lettered(.shelf).foregroundStyle(Color.tone(.ink))
+                    if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
+                    if let detail { Text(detail).lettered(.status).foregroundStyle(Color.tone(isDue ? .accent : .muted)).monospacedDigit() }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Chevron()
             }
             .frame(minHeight: 44).contentShape(.rect)

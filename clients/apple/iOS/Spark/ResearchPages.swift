@@ -2,9 +2,9 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
-/// What 「今天」 opened of a research project.
+/// A page of research.
 nonisolated enum ResearchSpot: Hashable {
-    case project(String, ResearchPart)
+    case project(String)
     case judgement(project: String, id: String)
 }
 
@@ -24,46 +24,45 @@ nonisolated enum ResearchPart: CaseIterable, Hashable {
 }
 
 extension View {
-    /// Opens research on top of 「今天」. Only a phone needs that: elsewhere it stands in the second column.
+    /// Opens research on top of 「今天」. A tab shows one page at a time on every screen, so an iPad needs it as well.
     func opensResearch(if isToday: Bool) -> some View { modifier(OpensResearch(isToday: isToday)) }
 }
 
 private struct OpensResearch: ViewModifier {
     let isToday: Bool
     @Environment(Place.self) private var place
-    @Environment(\.isPhone) private var isPhone
 
     func body(content: Content) -> some View {
-        let isHere = isToday && isPhone
-        content.navigationDestination(item: Binding(get: { isHere ? place.research : nil }, set: { if isHere { place.research = $0 } })) { ResearchPage(spot: $0) }
-    }
-}
-
-/// The second column of a wide window while research is open.
-struct ResearchColumn: View {
-    let spot: ResearchSpot
-    @Environment(Place.self) private var place
-
-    var body: some View {
-        NavigationStack {
-            ResearchPage(spot: spot)
-                .toolbar { ToolbarItem(placement: .topBarLeading) { Button("关闭") { place.research = nil } } }
-        }
-        .id(spot)
+        content.navigationDestination(item: Binding(get: { isToday ? place.research : nil }, set: { if isToday { place.research = $0 } })) { ResearchPage(spot: $0) }
     }
 }
 
 private struct ResearchPage: View {
     let spot: ResearchSpot
+    /// Opens a page on top of this one. Without it the page does so itself.
+    var open: ((ResearchSpot) -> Void)?
     @Environment(MobileSession.self) private var session
 
     var body: some View {
         if let research = session.connection?.research {
             switch spot {
-            case .project(let id, let part): ProjectPage(file: research.file(id), part: part)
+            case .project(let id): ProjectPage(file: research.file(id), open: open)
             case .judgement(let project, let id): JudgementPage(file: research.file(project), id: id)
             }
         } else { NoResearch().researchPage("研究") }
+    }
+}
+
+/// 「研究项目」 under 「复盘」, with all that is opened from there.
+struct ResearchStack: View {
+    @Environment(Place.self) private var place
+
+    var body: some View {
+        @Bindable var place = place
+        NavigationStack(path: $place.studies) {
+            ResearchProjects { place.studies.append(.project($0)) }.besidePages(.research)
+                .navigationDestination(for: ResearchSpot.self) { ResearchPage(spot: $0) { place.studies.append($0) } }
+        }
     }
 }
 
@@ -157,7 +156,8 @@ struct ResearchReviews: View {
             TitledSection {
                 ForEach(reviews) { one in
                     ResearchRow(kind: "研究，\(one.name)", state: one.count > 1 ? "\(one.count) 项待复核" : "今天复核", title: one.first.label ?? "判断").leading(isLast: one.id == reviews.last?.id) {
-                        place.study(one.count > 1 ? .project(one.id, .judgements) : .judgement(project: one.id, id: one.first.id))
+                        if one.count > 1 { place.parts[one.id] = .judgements }
+                        place.study(one.count > 1 ? .project(one.id) : .judgement(project: one.id, id: one.first.id))
                     }
                 }
             } header: { SectionTitle("研究复核") }
@@ -189,22 +189,21 @@ private struct ProjectRow: View {
     private var state: some View { Text(due > 0 ? "\(due) 项待复核" : shortDay(project.updated) + "更新").foregroundStyle(Color.tone(due > 0 ? .accent : .muted)).monospacedDigit() }
 }
 
-/// All projects, as a part of 「复盘」. Whoever shows it gives it a title and a `NavigationStack`, into which it opens the projects.
+/// All projects. Whoever shows them gives them a title, and opens the one that was chosen.
 /// The buttons for a new project and for the search are its own.
 struct ResearchProjects: View {
+    let open: (String) -> Void
     @State private var isSearching = false
     @State private var typed = ""
     @FocusState private var typing: Bool
     @State private var adding = false
-    @State private var opened: String?
     @Environment(MobileSession.self) private var session
 
     var body: some View {
         Group { if let research = session.connection?.research { list(research) } else { NoResearch() } }
             .pageList().centred().solidTop()
-            .navigationDestination(item: $opened) { id in if let research = session.connection?.research { ProjectPage(file: research.file(id), part: .overview) } }
             // It belongs to the service that was left.
-            .onChange(of: session.connection?.id) { (opened, adding, isSearching, typed) = (nil, false, false, "") }
+            .onChange(of: session.connection?.id) { (adding, isSearching, typed) = (false, false, "") }
     }
 
     private func list(_ research: Research) -> some View {
@@ -215,7 +214,7 @@ struct ResearchProjects: View {
             if let shown {
                 if shown.isEmpty { Note(text: words.isEmpty ? "暂无项目。" : "没找到「\(words)」").plainRow() }
                 ForEach(shown) { project in
-                    Button { opened = project.id } label: { ProjectRow(project: project, due: research.reviews.first { $0.id == project.id }?.count ?? 0) }
+                    Button { open(project.id) } label: { ProjectRow(project: project, due: research.reviews.first { $0.id == project.id }?.count ?? 0) }
                         .buttonStyle(.plain).linedRow(isLast: project.id == shown.last?.id)
                 }
             }
@@ -230,7 +229,7 @@ struct ResearchProjects: View {
         .overlay { if research.projects == nil, research.problem == nil { ProgressView("正在读取…") } }
         .refreshable { await research.load() }
         .task { await research.load() }
-        .sheet(isPresented: $adding) { NewProjectForm(research: research) { opened = $0 } }
+        .sheet(isPresented: $adding) { NewProjectForm(research: research) { open($0) } }
     }
 
     private var field: some View {
@@ -295,11 +294,17 @@ private struct FileState: View {
 /// One of the five pages of a project.
 private struct ProjectPage: View {
     let file: ResearchFile
-    @State var part: ResearchPart
+    /// Opens a page on top of this one. Without it the page does so itself.
+    var open: ((ResearchSpot) -> Void)?
+    @Environment(Place.self) private var place
     @State private var sheet: ResearchSheet?
     @State private var judgement: String?
     /// The figures of which all periods show.
     @State private var unfolded = Set<String>()
+
+    private var part: ResearchPart { place.parts[file.id] ?? .overview }
+
+    private func show(_ thesis: String) { if let open { open(.judgement(project: file.id, id: thesis)) } else { judgement = thesis } }
 
     var body: some View {
         List {
@@ -323,7 +328,7 @@ private struct ProjectPage: View {
         .pageList().centred()
         .navigationTitle(part.title).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .principal) { Siblings(pages: ResearchPart.allCases.map { ($0.title, $0) }, current: part) { part = $0 } }
+            ToolbarItem(placement: .principal) { Siblings(pages: ResearchPart.allCases.map { ($0.title, $0) }, current: part) { place.parts[file.id] = $0 } }
             if let project = file.contents?.project, project.isOpen {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu("新增", systemImage: "plus") {
@@ -378,7 +383,7 @@ private struct ProjectPage: View {
     private func row(_ one: InvestmentRecord, _ contents: ResearchContents, isLast: Bool = false) -> some View {
         let next = one.text("nextReview"), count = contents.proofs(of: one.id).count
         return ResearchRow(kind: ResearchWords.status(one.text("status")), state: next.isEmpty || !contents.isActive(one) ? "" : contents.isDue(one) ? "今天复核" : researchDay(next) + "复核",
-                           title: one.text("statement"), about: count == 0 ? "" : "\(count) 条证据").leading(isLast: isLast) { judgement = one.id }
+                           title: one.text("statement"), about: count == 0 ? "" : "\(count) 条证据").leading(isLast: isLast) { show(one.id) }
     }
 
     @ViewBuilder private func figure(_ figure: ResearchContents.Figure, _ contents: ResearchContents) -> some View {
@@ -401,7 +406,7 @@ private struct ProjectPage: View {
 
     private func day(_ day: ResearchContents.Day, isLast: Bool) -> some View {
         let open: (() -> Void)? = switch day.record.type {
-        case "thesis": { judgement = day.record.id }
+        case "thesis": { show(day.record.id) }
         case "task": { sheet = .close(day.record) }
         default: nil
         }
@@ -501,6 +506,7 @@ private struct MaterialView: View {
     let material: String
     let position: InvestmentValue?
     @State private var passages: ResearchPassages?
+    @ScaledMetric(relativeTo: .body) private var textSize: CGFloat = 17
     @State private var problem: String?
     @Environment(\.dismiss) private var dismiss
 
@@ -516,7 +522,7 @@ private struct MaterialView: View {
                             Text(simplified: passages.title).font(.pageTitle).padding(.bottom, 12).accessibilityAddTraits(.isHeader)
                             ForEach(passages.parts.indices, id: \.self) { index in
                                 let isQuoted = passages.quoted?.contains(index) == true
-                                Text(simplified: passages.parts[index]).lineSpacing(7).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                                Text(simplified: passages.parts[index]).font(.passage(textSize)).lineSpacing(7).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.vertical, 8).background(isQuoted ? Color.tone(.mark) : .clear).accessibilityHint(isQuoted ? "引用的段落" : "")
                             }
                         } else if let problem { Note(text: problem) } else { ProgressView("正在读取…").frame(maxWidth: .infinity).padding(.top, 60) }

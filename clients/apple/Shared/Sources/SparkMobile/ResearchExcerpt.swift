@@ -88,6 +88,17 @@ public struct ResearchPassages: Sendable {
         quoted = first.flatMap { first in last.flatMap { last in first <= last && parts.indices.contains(first) && parts.indices.contains(last) ? first...last : nil } }
     }
 
-    /// Words of a stored text without the signs of its format.
-    public static func plain(_ text: String) -> String { ArticleText.plain(text.replacing(/^[ \t]*(?:>[ \t]?|#{1,6}[ \t]+|[-*+][ \t]+)+/.anchorsMatchLineEndings(), with: "")) }
+    /// Words of a stored text without the signs of its format. Code keeps its lines, and a table has one line for each row.
+    public static func plain(_ text: String) -> String {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines), lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        if text.hasPrefix("```") { return lines.dropFirst().prefix { !$0.hasPrefix("```") }.joined(separator: "\n") }
+        if lines.count > 1, lines.allSatisfy({ $0.hasPrefix("|") }) {
+            return lines.filter { $0.contains { !"|-: \t".contains($0) } }.map { row in
+                row.split(separator: "|").map { words($0.trimmingCharacters(in: .whitespaces)) }.filter { !$0.isEmpty }.joined(separator: "，")
+            }.joined(separator: "\n")
+        }
+        return words(text)
+    }
+
+    private static func words(_ text: String) -> String { ArticleText.plain(text.replacing(/^[ \t]*(?:>[ \t]?|#{1,6}[ \t]+|[-*+][ \t]+)+/.anchorsMatchLineEndings(), with: "")).trimmingCharacters(in: .whitespacesAndNewlines) }
 }

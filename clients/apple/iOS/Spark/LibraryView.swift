@@ -19,10 +19,10 @@ struct LibraryView: View {
                 .paperBehindTabs()
                 .listWidth(upTo: place.fold)
         } detail: {
-            ReadingColumn(connection: connection, selection: selection, research: list.onlyToday ? place.research : nil)
+            ReadingColumn(connection: connection, selection: selection)
         }
         .navigationSplitViewStyle(.balanced)
-        .columns($columns, fitting: place.leavesList(on: list.onlyToday ? .today : .shelf) ? .detailOnly : .all, article: selection.map(AnyHashable.init) ?? (list.onlyToday ? place.research : nil).map(AnyHashable.init))
+        .columns($columns, fitting: place.leavesList(on: list.onlyToday ? .today : .shelf) ? .detailOnly : .all, article: selection)
         .task { if list.onlyToday, !list.loaded { await connection.refreshToday() } }
         .reads(list.onlyToday ? nil : list, of: connection)
         // Back from an article on a phone, or on to another one.
@@ -128,8 +128,6 @@ private struct ListReading: ViewModifier {
 struct ReadingColumn: View {
     let connection: Connection
     let selection: ShelfItem.Key?
-    /// Stands here instead while no article is open.
-    var research: ResearchSpot?
 
     var body: some View {
         article.besideFold()
@@ -140,8 +138,6 @@ struct ReadingColumn: View {
             // An article opens others on top of itself. Without a stack of its own the column would ignore that.
             NavigationStack { ReaderView(page: page) }
                 .id(selection)
-        } else if let research {
-            ResearchColumn(spot: research)
         } else {
             ContentUnavailableView("选一篇开始读", systemImage: Place.Tab.shelf.symbol).foregroundStyle(Color.tone(.muted))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
