@@ -183,7 +183,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     /** The articles of these sources that were not read, for writing summaries of them. */
     suspend fun unread(sources: Set<String>): List<String> {
         val local = session.openLibrary() ?: return emptyList()
-        return try { library.unread(sources, local.store.states()) } catch (_: LocalLibrary.Problem) { emptyList() }
+        return try { library.unread(sources, local.store.states(), local.guests?.snapshot()) } catch (_: LocalLibrary.Problem) { emptyList() }
     }
 
     fun forgetProblem() = _state.update { it.copy(problem = null) }
@@ -191,7 +191,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     /** Counts the articles again. */
     suspend fun count() {
         val local = session.openLibrary() ?: return
-        val new = try { library.tallies(local.store.states()) } catch (_: LocalLibrary.Problem) { return }
+        val new = try { library.tallies(local.store.states(), local.guests?.snapshot()) } catch (_: LocalLibrary.Problem) { return }
         _state.update { if (it.tallies == new) it else it.copy(tallies = new) }
     }
 

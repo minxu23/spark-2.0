@@ -10,9 +10,11 @@ import kotlinx.coroutines.flow.update
 
 /** A list the service sends page by page, newest first. */
 class ShelfList internal constructor(
-    val onlyToday: Boolean, private val connection: Connection,
+    private val connection: Connection,
     /** What this list always keeps to, such as one category. */
     val base: ShelfFilter = ShelfFilter(),
+    /** 「今天」 goes by time, whatever the shelf is sorted by. */
+    private val keepsOrder: Boolean = false,
 ) {
     data class State(
         val items: List<ShelfItem> = emptyList(),
@@ -34,7 +36,7 @@ class ShelfList internal constructor(
     ) {
         val hasMore get() = next != null
         /** Whether the rows stand under their days, as opposed to names and results of a search. */
-        val hasDays get() = order != ShelfOrder.NAME && query.isEmpty()
+        val hasDays get() = order != ShelfOrder.NAME && order != ShelfOrder.UNREAD && query.isEmpty()
         /** The moment that decides the place of a row. */
         fun moment(item: ShelfItem) = if (order == ShelfOrder.PUBLISHED) item.published ?: item.updated else item.updated
     }
@@ -43,7 +45,6 @@ class ShelfList internal constructor(
     val state: StateFlow<State> = _state.asStateFlow()
     private val cursors = mutableSetOf<String>()
     private var round = 0
-    private var start = 0L
     private var stamp = 0
     /** What the person looks for, also while the answer is on its way. */
     private var wanted = ""
@@ -52,6 +53,9 @@ class ShelfList internal constructor(
     /** The person marked or read something since, which can bring articles into this list or take them out. */
     val isStale get() = isSearch && connection.isLocal && state.value.loaded && state.value.change != connection.changes.value || state.value.loaded && state.value.filter.list != ShelfFilter.Collected.ALL && stamp != connection.store.stamp.value
 
+    /** The rows on screen answer an earlier search. */
+    val isBehind get() = wanted != state.value.query
+
     internal val isSearch get() = wanted.isNotEmpty()
 
     /** Whether the list is the answer to this search, and no other one is on its way. */
@@ -59,11 +63,11 @@ class ShelfList internal constructor(
         state.value.let { it.loaded && it.problem == null && it.query == query && it.order == order } && wanted == query && wantedOrder == order
 
     /** Reads the first page. The current list stays until the new one arrives. */
-    suspend fun reload(query: String = wanted, now: Instant = Instant.now(), order: ShelfOrder = wantedOrder) {
+    suspend fun reload(query: String = wanted, order: ShelfOrder = wantedOrder) {
         round += 1
         wanted = query
-        wantedOrder = if (connection.isLocal && !onlyToday) order else ShelfOrder.NEWEST
-        load(query, "", if (onlyToday) week(now) else 0, round, wantedOrder)
+        wantedOrder = if (connection.isLocal && !keepsOrder) order else ShelfOrder.NEWEST
+        load(query, "", round, wantedOrder)
     }
 
     /** Rows of the earlier choice leave at once, so they never stand under the new one. */
@@ -76,47 +80,48 @@ class ShelfList internal constructor(
     suspend fun loadMore() {
         val now = state.value
         if (now.loading || now.next == null) return
-        load(now.query, now.next, start, round, now.order)
+        load(now.query, now.next, round, now.order)
     }
 
-    /** Yesterday's list must not stay under the title of today. */
-    suspend fun refreshAfterMidnight(now: Instant = Instant.now()) {
-        if (onlyToday && state.value.loaded && start != week(now)) reload(now = now)
-    }
+    /** Nothing of a service may stay on the screen when its connection ended. */
+    internal fun removeAway() = _state.update { old -> old.copy(items = old.items.filter { it.away == null }) }
 
     internal fun remove(key: ShelfItem.Key) = _state.update { old -> old.copy(items = old.items.filter { it.key != key }) }
 
-    private suspend fun load(query: String, after: String, start: Long, round: Int, order: ShelfOrder) {
+    private suspend fun load(query: String, after: String, round: Int, order: ShelfOrder) {
         if (connection.ended) return
         _state.update { it.copy(loading = true, problem = null) }
         val before = state.value
         val stamp = connection.store.stamp.value
         val change = connection.changes.value
         val asked = connection.session.now()
+        val guests = connection.guests
         try {
-            val page = connection.client.shelf(query, start, after, before.filter, order)
+            val page = connection.client.shelf(query, 0, after, before.filter, order)
             var rows = page.items
             var next = page.next
             // Something arrived in the library of this phone while the person was further down. The place must not be lost.
-            val shown = if (after.isEmpty() && connection.isLocal && before.loaded && query == before.query && order == before.order && start == this.start) before.items.size else 0
+            val shown = if (after.isEmpty() && connection.isLocal && before.loaded && query == before.query && order == before.order) before.items.size else 0
             while (rows.size < shown && next != null && round == this.round) {
-                val more = connection.client.shelf(query, start, next, before.filter, order)
+                val more = connection.client.shelf(query, 0, next, before.filter, order)
                 rows = rows + more.items
                 next = more.next?.takeIf { it != next }
             }
             if (round != this.round || connection.ended) return
+            // The connection may have ended since. Nothing of it may come back.
+            if (connection.guests !== guests) rows = rows.filter { it.away == null }
             connection.remember(rows, asked)
             if (after.isEmpty()) {
                 cursors.clear()
-                this.start = start
                 this.stamp = stamp
             }
             _state.update { old ->
                 val items = (if (after.isEmpty()) emptyList() else old.items) + rows
                 // A repeated cursor would go round for ever.
                 State(items.distinctBy { it.key }, loaded = true, query = query, filter = old.filter, next = next?.takeIf(cursors::add), order = order,
-                      hits = page.hits.associateBy { ShelfItem.Key(ResourceKind.DOC, it.id) }, isCut = page.isCut, change = if (after.isEmpty()) change else old.change)
+                      hits = page.hits.associateBy { Guests.key(it.id) }, isCut = page.isCut, change = if (after.isEmpty()) change else old.change)
             }
+            if (after.isEmpty() && query.isNotEmpty()) searchThere(query, before.filter, order, round)
         } catch (stopped: CancellationException) {
             if (round == this.round) {
                 wanted = state.value.query
@@ -132,10 +137,24 @@ class ShelfList internal constructor(
         }
     }
 
-    internal companion object {
-        /** 「今天」 shows a week, day by day, as in Spark 1.0. */
-        fun week(now: Instant, zone: ZoneId = ZoneId.systemDefault()): Long = now.atZone(zone).toLocalDate().minusDays(6).atStartOfDay(zone).toEpochSecond()
+    /** The words may stand in texts that only the service has. What this phone found is on the screen meanwhile. */
+    private suspend fun searchThere(query: String, filter: ShelfFilter, order: ShelfOrder, round: Int) {
+        val guests = connection.guests ?: return
+        _state.update { it.copy(loading = true) }
+        val found = try { guests.search(query) } catch (problem: ReadingProblem) {
+            if (round == this.round) _state.update { it.copy(loading = false, problem = "没有搜索 ${guests.name} 上的正文。" + MobileSession.message(problem)) }
+            return
+        }
+        if (round != this.round) return
+        val page = if (found.names.isEmpty() || connection.guests !== guests) null else connection.client.shelf(query, 0, "", filter, order, found.names)
+        if (round != this.round) return
+        _state.update { old ->
+            if (page == null || connection.guests !== guests) old.copy(loading = false)
+            else old.copy(loading = false, items = page.items.distinctBy { it.key }, hits = page.hits.associateBy { Guests.key(it.id) }, isCut = page.isCut || found.isCut)
+        }
+    }
 
+    internal companion object {
         /** Local midnight, as the service only knows moments. */
         fun midnight(now: Instant, zone: ZoneId = ZoneId.systemDefault()): Long =
             now.atZone(zone).toLocalDate().atStartOfDay(zone).toEpochSecond()

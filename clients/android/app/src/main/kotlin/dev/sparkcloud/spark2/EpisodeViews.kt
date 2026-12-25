@@ -1,12 +1,10 @@
 package dev.sparkcloud.spark2
 
 import android.Manifest
-import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,18 +16,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,12 +34,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -97,7 +87,7 @@ fun EpisodeBar(page: ReaderPage, episodes: Episodes, place: Place) {
         if (sums) PlainButton(if (offer.kind == Episodes.Offer.Kind.ARTICLE) "写小结" else "整理") { episodes.withModel(place) { session.work { episodes.start(id, title) } } }
         if (translates) PlainButton(if (reading.bilingual == null) "翻译成中文" else "补上译文") { episodes.withModel(place) { translating = true } }
     }
-    if (translating) AlertDialog({ translating = false }, { PlainButton("翻译") { translating = false; session.work { episodes.translate(id, title) } } }, containerColor = Spark.colors.paper,
+    if (translating) Question({ translating = false }, { PlainButton("翻译") { translating = false; session.work { episodes.translate(id, title) } } },
                                  dismissButton = { PlainButton("取消") { translating = false } }, title = { Text("翻译这一篇？") },
                                  text = { Text("还没有译文的 ${offer.untranslated} 段会分批发给 ${episodes.assistant.state.value.choice?.model ?: "模型"}，可能产生费用。译文写在每段原文下面，原文不变。") })
     if (listening) ListenQuestion(offer, { listening = false }) { language -> session.work { episodes.start(id, title, language) } }
@@ -121,14 +111,14 @@ fun ListenQuestion(offer: Episodes.Offer?, close: () -> Unit, start: (String) ->
     val isAllowed = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     val size = (offer?.seconds ?: 0) / 60
     val all = listOf("zh" to "中文", "en" to "英语")
-    AlertDialog(close, {
+    Question(close, {
         Column(horizontalAlignment = Alignment.End) {
             for ((code, name) in if (offer?.language?.startsWith("zh") == true) all else all.reversed()) PlainButton("按${name}转写") {
                 if (isAllowed) { close(); start(code) } else { wanted = code; asker.launch(Manifest.permission.RECORD_AUDIO) }
             }
             PlainButton("取消", Spark.colors.muted, close)
         }
-    }, containerColor = Spark.colors.paper, title = { Text("下载音频并转写？") }, text = {
+    }, title = { Text("下载音频并转写？") }, text = {
         Text((if (size > 0) "音频大约 $size MB，" else "") + "转写在这台设备上完成，要一段时间，最好留在 Spark 里，离开后可能停下，回来接着写。写好后删除音频。选过模型的话，接着写小结和整理稿。" +
              if (isAllowed) "" else "\n\nAndroid 把转写归在「麦克风」权限里，所以会先问你一次。Spark 只读下载的音频，不会打开麦克风。")
     })
@@ -166,9 +156,9 @@ fun WordsScreen(page: ReaderPage, episodes: Episodes, start: Int?, close: () -> 
         isMissing = words == null
     }
     BackHandler(onBack = close)
-    ListSheet("文字记录", close) {
+    SheetFrame("文字记录", "关闭", close) {
         val found = words
-        if (found == null) return@ListSheet Inset { if (isMissing) Note("文字记录没有读出来。") else Working("正在读取…") }
+        if (found == null) return@SheetFrame Inset { if (isMissing) Note("文字记录没有读出来。") else Working("正在读取…") }
         val hasTimes = remember(found) { found.parts.any { it.at > 0 } }
         val video = original?.takeIf { android.net.Uri.parse(it).run { host?.endsWith("youtube.com") == true && isHierarchical && getQueryParameter("v") != null } }
         LazyColumn(Modifier.fillMaxSize(), rows, PaddingValues(bottom = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -190,16 +180,6 @@ fun WordsScreen(page: ReaderPage, episodes: Episodes, start: Int?, close: () -> 
 
 private fun clock(seconds: Double): String = seconds.toInt().let { if (it < 3600) "%02d:%02d".format(it / 60, it % 60) else "%d:%02d:%02d".format(it / 3600, it / 60 % 60, it % 60) }
 
-/** One line on 「今天」 while summaries are being written or when they stopped. */
-@Composable
-fun EpisodeStatus(episodes: Episodes, open: () -> Unit) {
-    val state by episodes.state.collectAsStateWithLifecycle()
-    state.problem?.let { return StatusLine(it, false, true, "打开整理任务", open) }
-    val first = state.running ?: state.open.firstOrNull()
-    val words = state.halt ?: first?.let { it.words.trimEnd('。') + "：" + it.title + if (state.open.size > 1) "，还有 ${state.open.size - 1} 篇" else "" } ?: return
-    StatusLine(words, state.running != null, state.halt != null, "打开整理任务", open)
-}
-
 /** 「整理任务」: what is being worked on, what waits and what came of the rest. */
 @Composable
 fun JobsScreen(episodes: Episodes, place: Place, close: () -> Unit) {
@@ -212,7 +192,7 @@ fun JobsScreen(episodes: Episodes, place: Place, close: () -> Unit) {
     }
     BackHandler(onBack = close)
     val ended = state.jobs.filter { !it.isOpen }.reversed()
-    ListSheet("整理任务", close, if (ended.isEmpty()) null else ({ PlainButton("清除已结束的", run = episodes::clearDone) })) {
+    SheetFrame("整理任务", "关闭", close, if (ended.isEmpty()) null else ({ PlainButton("清除已结束的", run = episodes::clearDone) })) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             state.problem?.let { item("problem") { Inset { Note(it) } } }
             state.halt?.let { item("halt") { Inset { Note(it, "继续", episodes::goOn) } } }
@@ -247,7 +227,7 @@ private fun PlanQuestion(episodes: Episodes, plan: Episodes.Plan, close: () -> U
     val model by episodes.assistant.state.collectAsStateWithLifecycle()
     val count = plan.articles.size
     val skipped = if (plan.skipped.isEmpty()) "" else (if (count == 0) "" else "不整理的：") + plan.skipped + "。"
-    AlertDialog(close, { if (count == 0) PlainButton("好", run = close) else PlainButton("整理") { close(); start() } }, containerColor = Spark.colors.paper,
+    Question(close, { if (count == 0) PlainButton("好", run = close) else PlainButton("整理") { close(); start() } },
                 dismissButton = if (count == 0) null else ({ PlainButton("取消", run = close) }),
                 title = { Text(if (count == 0) "没有可以整理的文章" else "整理 $count 篇？") },
                 text = { Text(if (count == 0) skipped else "文字会一篇一篇发给 ${model.choice?.model ?: "模型"}，可能产生费用。节目写小结和整理稿，文章只写小结。$skipped") })
@@ -273,24 +253,3 @@ fun PlanQuestion(wish: PlanWish) {
     wish.plan?.let { found -> PlanQuestion(episodes, found, { wish.plan = null }) { wish.started(); session.work { episodes.start(found.articles) } } }
 }
 
-/** One line that leads to more, over a list. */
-@Composable
-fun StatusLine(words: String, works: Boolean, isProblem: Boolean, action: String, open: () -> Unit) =
-    Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().clickable(onClickLabel = action, role = Role.Button, onClick = open).heightIn(min = 48.dp).padding(horizontal = 21.dp, vertical = 6.dp),
-        Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        if (works) CircularProgressIndicator(Modifier.size(16.dp), color = Spark.colors.control, strokeWidth = 2.dp)
-        Text(words, Modifier.weight(1f), color = if (isProblem) Spark.colors.warm else Spark.colors.muted, style = Spark.meta, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        Icon(painterResource(R.drawable.chevron), null, Modifier.size(18.dp), Spark.colors.muted)
-    }
-
-/** A page over the others that holds a long list. */
-@Composable
-private fun ListSheet(title: String, close: () -> Unit, action: (@Composable () -> Unit)? = null, content: @Composable () -> Unit) =
-    Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.paper).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp), verticalAlignment = Alignment.CenterVertically) {
-            PlainButton("关闭", run = close)
-            Text(title, Modifier.weight(1f).padding(start = 18.dp).semantics { heading() }, fontWeight = FontWeight.SemiBold)
-            action?.invoke()
-        }
-        content()
-    }

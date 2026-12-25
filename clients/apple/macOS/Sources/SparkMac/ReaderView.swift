@@ -31,7 +31,7 @@ struct ReaderView: View {
         GeometryReader { geometry in
             let items = suggestions.map { PeriodicReview.Related(item: $0, reason: reason($0)) }
             let rail = ReaderRecommendations.railWidth(geometry.size.width, textWidth: style.width, count: items.count)
-            let column = ReaderSurface.columnWidth(geometry.size.width, textWidth: style.width, rail: rail)
+            let column = ReaderSurface.columnWidth(geometry.size.width, rail: rail)
             let placement = items.isEmpty ? "" : rail > 0 ? "推荐在右侧" : "推荐在文末"
             HStack(alignment: .top, spacing: 0) {
                 ScrollView {
@@ -216,8 +216,9 @@ enum ReaderSurface {
         column > 540 ? 44 : 26
     }
 
-    static func columnWidth(_ available: CGFloat, textWidth: CGFloat, rail: CGFloat) -> CGFloat {
-        rail > 0 ? min(available - rail, textWidth + 88) : available
+    /// 正文栏占满推荐以外的宽度，推荐因此贴住窗口右边。文字宽度由正文自己限制。
+    static func columnWidth(_ available: CGFloat, rail: CGFloat) -> CGFloat {
+        available - rail
     }
 }
 
@@ -242,12 +243,12 @@ struct ReaderRecommendations: View {
     func rail(width: CGFloat, height: CGFloat, topInset: CGFloat) -> some View {
         ScrollView {
             self.padding(.leading, 25).padding(.trailing, 28)
-                .overlay(alignment: .leading) { Rectangle().fill(Theme.rule).frame(width: 1) }
                 .padding(.vertical, topInset)
         }
         .scrollIndicators(.never)
         .frame(width: width, height: height)
         .scrollContentBackground(.hidden)
+        .overlay(alignment: .leading) { Rectangle().fill(Theme.rule).frame(width: 1) }
     }
 
     var body: some View {

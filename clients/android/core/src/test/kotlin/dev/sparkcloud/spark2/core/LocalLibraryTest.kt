@@ -225,8 +225,8 @@ class LocalLibraryTest {
         connection.set(ReadingFlag.READ, true, key(two))
         connection.facets.load()
         val facets = connection.facets.state.value.value!!
-        assertEquals(listOf(ShelfFacets.Count("剪藏", 1), ShelfFacets.Count("随手记", 1)), facets.categories)
-        assertEquals(listOf(ShelfFacets.Count("b.example", 1)), facets.sources)
+        assertEquals(listOf(ShelfFacets.Count("随手记", 1, 1), ShelfFacets.Count("剪藏", 1, 0)), facets.categories)
+        assertEquals(listOf(ShelfFacets.Count("b.example", 1, 0)), facets.sources)
         assertEquals(ShelfFacets.Lists(1, 0, 1, 0), facets.lists)
         assertEquals(listOf(one), connection.ids(ShelfFilter(list = ShelfFilter.Collected.STARRED)))
         assertEquals(listOf(one), connection.ids(ShelfFilter(list = ShelfFilter.Collected.UNREAD)))
@@ -284,15 +284,15 @@ class LocalLibraryTest {
         val id = session.current.value!!.collect(Clip("自己的", text = "一"))
         service.state = "allowed"
         session.pair()
-        until("connected") { session.current.value?.isLocal == false }
-        assertFalse(session.library!!.wasOpen)
-        assertFalse(session.current.value!!.page(item("a")).canNote)
+        until("connected") { session.connection.value != null }
+        // The library stays on the screen, and shows what the service has too.
+        val local = session.current.value!!
+        assertTrue(local.isLocal && local.guests != null)
+        assertFalse(session.connection.value!!.page(item("a")).canNote)
+        assertEquals(listOf(id), local.ids())
         session.disconnect().join()
-        assertNull(session.current.value)
-        session.showLibrary()
+        assertNull(local.guests)
         assertEquals(listOf(id), session.current.value!!.ids())
-        // Nothing of the library was asked from the service.
-        assertTrue(service.operations.none { it == "shelf" })
         // The next start opens the library again.
         val next = session()
         next.resume()

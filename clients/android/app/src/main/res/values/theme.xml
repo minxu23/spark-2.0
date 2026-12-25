@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="paper">#F0EEE9</color>
+    <color name="paper">#F7F6F2</color>
     <!-- What shows before the first frame. -->
     <style name="Spark" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/paper</item>

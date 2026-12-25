@@ -51,7 +51,7 @@ struct LibraryReader: View {
         GeometryReader { geometry in
             let width = geometry.size.width
             let rail: CGFloat = article.kind == "播客" ? 0 : ReaderRecommendations.railWidth(width, textWidth: style.width, count: items.count)
-            let column = ReaderSurface.columnWidth(width, textWidth: style.width, rail: rail)
+            let column = ReaderSurface.columnWidth(width, rail: rail)
             HStack(alignment: .top, spacing: 0) {
                 content(style: style, night: night, footer: rail > 0 ? [] : items)
                     .frame(width: column, height: geometry.size.height)

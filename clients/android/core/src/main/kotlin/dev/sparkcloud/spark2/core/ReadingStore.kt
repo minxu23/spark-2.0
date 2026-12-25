@@ -43,6 +43,8 @@ data class ReadingRecord internal constructor(
     val section: ReadingSection? = null,
     /** Unix seconds of the last reading here. */
     val moved: Long? = null,
+    /** How much of the text lies above the screen, from 0 to 1. Only this phone knows it. */
+    val part: Float? = null,
     /** When somebody last had it on the screen long enough to have read some of it. */
     internal val stayed: Long? = null,
     val read: LocalFlag? = null,
@@ -282,6 +284,9 @@ class ReadingStore internal constructor(folder: File?, internal val identity: Id
         stated?.let { (at, states) -> if (at == now) return states }
         return records.states().also { stated = now to it }
     }
+
+    /** The other side of a merged list changed, so whoever shows this one looks again. */
+    internal fun touch() { _stamp.value += 1 }
 
     /** Also with what was only opened since, which no list shows. */
     internal fun freshStates() = records.states()

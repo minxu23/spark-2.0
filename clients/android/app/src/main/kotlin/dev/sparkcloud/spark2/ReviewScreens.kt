@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -63,9 +62,9 @@ class ReviewWish(val kind: Review.Kind, val articles: List<String> = emptyList()
 @Composable
 fun ReviewScreen(connection: Connection, place: Place, covered: Boolean) {
     val session = session
-    val episodes = session.episodes?.takeIf { connection.isLocal }
+    val episodes = session.episodes
     val talk: (@Composable () -> Unit)? = if (place.talks && episodes != null) ({ DiscussionScreen(remember(episodes) { episodes.discussion(null) }, episodes, place, covered) { place.talks = false } }) else null
-    Panes(connection, place, place.review?.let(connection::page), covered, place::leave, talk) {
+    Listing(connection, place, covered, talk) {
         val list = connection.list(ShelfFilter(category = "报告"))
         val state = episodes?.state?.collectAsStateWithLifecycle()?.value
         val writing = state?.jobs.orEmpty().filter { it.review != null && it.step != Episodes.Job.Step.DONE }
@@ -74,9 +73,9 @@ fun ReviewScreen(connection: Connection, place: Place, covered: Boolean) {
         // What was interrupted goes on, as on the page of all tasks.
         LaunchedEffect(episodes) { episodes?.resume() }
         Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Bar("复盘", connection, place, null)
-            Rows(connection, list, place, remember(connection) { place.rows(list.base) }, Modifier.weight(1f), today = false, work = work, covered = covered, reload = { list.reload() },
-                 empty = { Note(if (connection.isLocal) "写好的复盘会列在这里。" else "${connection.service.title} 上还没有报告。") }, show = { place.review = it.key }) {
+            MainTop("复盘") { PictureButton(R.drawable.search, "搜索") { place.search() } }
+            Rows(connection, list, place, remember(connection) { place.rows(list.base) }, Modifier.weight(1f), today = false, work = work, covered = covered, reload = { list.reload(); connection.refreshGuests() },
+                 empty = { Note("写好的复盘会列在这里。") }, show = { place.review = it.key }) {
                 if (episodes == null) return@Rows
                 item("tiles") { Inset { Tiles({ place.over = Place.Over.Write(ReviewWish(it)) }) { place.talks = true } } }
                 val halt = state?.halt
