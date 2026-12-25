@@ -39,16 +39,21 @@ private struct ResearchPage: View {
     }
 }
 
-/// 「研究项目」 under 「复盘」, with all that is opened from there.
+/// 「研究项目」 under 「复盘」, or one project or judgement of it, with all that is opened from there.
 struct ResearchStack: View {
     @Environment(Place.self) private var place
 
     var body: some View {
         @Bindable var place = place
         NavigationStack(path: $place.studies) {
-            ResearchProjects { place.studies.append(.project($0)) }.besidePages(.research)
-                .navigationDestination(for: ResearchSpot.self) { ResearchPage(spot: $0) { place.studies.append($0) } }
+            Group {
+                if let spot = place.studied { ResearchPage(spot: spot) { place.studies.append($0) } } else {
+                    ResearchProjects { place.studies.append(.project($0)) }.besidePages(.research)
+                }
+            }
+            .navigationDestination(for: ResearchSpot.self) { ResearchPage(spot: $0) { place.studies.append($0) } }
         }
+        .id(place.studied)
     }
 }
 

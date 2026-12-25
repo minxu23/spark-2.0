@@ -25,6 +25,7 @@ public struct ResearchLead: Sendable {
     public let supports, opposes: Int?
     /// In the order in which the evidence came: whether it supports the judgement. What is only context is left out.
     public let evidence: [Bool]
+    /// What of it came since the last review of this judgement.
     public let fresh: Int
 }
 
@@ -36,6 +37,14 @@ extension ResearchContents {
 
     /// Nobody reviewed anything yet, so nothing came since.
     var fresh: Int { confirmed.map { one in records.values.count { $0.type == "evidence" && $0.data != nil && $0.seq > one.seq } } ?? 0 }
+
+    /// What was found for or against one judgement since its own last review.
+    func fresh(for thesis: InvestmentRecord) -> Int { thesis.rev > 1 ? proofs(of: thesis.id).count { $0.relation != "context" && $0.link.seq > thesis.seq } : 0 }
+
+    /// The active judgement with new evidence that is reviewed next.
+    var stirred: InvestmentRecord? {
+        judgements.filter { isActive($0) && fresh(for: $0) > 0 }.min { (Self.sortable($0), -$0.seq) < (Self.sortable($1), -$1.seq) }
+    }
 
     static func sortable(_ thesis: InvestmentRecord) -> String { thesis.text("nextReview").isEmpty ? "9999" : thesis.text("nextReview") }
 }
@@ -84,15 +93,16 @@ extension Research {
             return top(project, contents, id: due.first.id, statement: one?.text("statement") ?? due.first.label ?? "", day: due.first.date, isDue: true)
         }
         let known = outlines.filter { $0.next != nil }
-        guard let one = known.first(where: { $0.fresh > 0 }) ?? known.first, let next = one.next else { return nil }
-        return top(one.project, file(one.id).contents, id: next.id, statement: next.text("statement"), day: next.text("nextReview"), isDue: false)
+        let new = known.lazy.compactMap { one in self.file(one.id).contents?.stirred.map { (project: one.project, next: $0) } }.first
+        guard let (project, next) = new ?? known.first.flatMap({ one in one.next.map { (project: one.project, next: $0) } }) else { return nil }
+        return top(project, file(project.id).contents, id: next.id, statement: next.text("statement"), day: next.text("nextReview"), isDue: false)
     }
 
     private func top(_ project: ResearchProject, _ contents: ResearchContents?, id: String, statement: String, day: String, isDue: Bool) -> ResearchLead {
         let proofs = (contents?.proofs(of: id) ?? []).filter { $0.relation != "context" }.sorted { $0.link.seq < $1.link.seq }.map { $0.relation == "supports" }
         let isRead = contents != nil
         return ResearchLead(project: project, thesis: id, statement: statement, day: day, isDue: isDue, supports: isRead ? proofs.count { $0 } : nil, opposes: isRead ? proofs.count { !$0 } : nil,
-                            evidence: proofs, fresh: contents?.fresh ?? 0)
+                            evidence: proofs, fresh: contents.flatMap { all in all.record("thesis", id).map(all.fresh(for:)) } ?? 0)
     }
 
     /// All judgements of the first page were read, and there is none.
