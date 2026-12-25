@@ -398,6 +398,18 @@ class Stage18(unittest.TestCase):
 
     # Permissions
 
+    def test_the_page_of_an_article_becomes_its_address(self):
+        def copy(body):
+            draft = public_text.prepare("题", body)
+            return draft["url"], draft["text"]
+        page = "https://a.example/x?p=1"
+        self.assertEqual(copy(f"原网页：{page}\n\n正文"), (page, "正文"))
+        self.assertEqual(copy(f"作者：甲\n\n> 引言\n\n原网页：{page}\n\n正文"), (page, "作者：甲\n\n> 引言\n\n正文"))
+        # An address that lets everybody in who has it stays private.
+        self.assertEqual(copy("原网页：https://a.example/x?token=1\n\n正文"), ("", "正文"))
+        for body in ("见 原网页：https://a.example/x", "原网页：https://a.example/x\n\n原网页：https://b.example/y"):
+            self.assertEqual(copy(body), ("", body))
+
     # Pictures
 
     def attach(self, files, base=0, token=None, key="doc"):

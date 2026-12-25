@@ -11,6 +11,8 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -25,6 +27,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -146,6 +149,20 @@ class VaultTest {
         assertFalse(again.unlock("不对"))
         assertEquals(0, again.wait())
         assertEquals(listOf(0, 30, 60, 120, 240, 480, 600, 600), listOf(4, 5, 6, 7, 8, 9, 10, 999).map(Vault::cost))
+    }
+
+    @Test fun whoeverLeavesWhileItOpensCanTryAgain() = runTest {
+        val vault = vault()
+        vault.bringTwo()
+        // It stands at its first wait.
+        val leaving = launch(start = CoroutineStart.UNDISPATCHED) { vault.unlock(password) }
+        assertTrue(vault.state.value.busy)
+        // Nothing was brought, so nobody may be told that it was.
+        assertNotNull(vault.bring(Given()))
+        leaving.cancel()
+        leaving.join()
+        assertFalse(vault.state.value.busy)
+        assertTrue(vault.unlock(password))
     }
 
     @Test fun locksAMinuteAfterLeaving() = runTest {

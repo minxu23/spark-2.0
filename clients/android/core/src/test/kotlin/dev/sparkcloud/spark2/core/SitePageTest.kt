@@ -211,6 +211,13 @@ class SitePageTest {
         assertEquals("plain 〇", Paper.letters("plain 〇"))
     }
 
+    @Test fun aPdfWithoutAnyNameInItsAddressIsReadToo() = runTest {
+        val address = "https://example.com//"
+        web[address] = String(PDF)
+        pdf = listOf(LONG)
+        assertTrue(Paper.hidden(address, tools)!!.title.isNotEmpty())
+    }
+
     @Test fun aPdfThatCannotBeReadSaysWhy() = runTest {
         suspend fun reason(data: ByteArray = PDF) = try { Paper.words(data, tools, 200.milliseconds); "" } catch (refused: PageReader.Refused) { refused.message }
         pdf = listOf("", "")
@@ -250,6 +257,10 @@ class SitePageTest {
         read = { throw IOException("gone") }
         val second = Paper.read(address, tools, reader)!!
         assertTrue("the end of the page" in second.text && second.files.size == 1)
+        assertFalse("没有存为附件" in first.text + second.text)
+        web[file] = String(PDF) + " ".repeat(8 * 1024 * 1024)
+        val large = Paper.read(address, tools, reader)!!
+        assertTrue(large.files.isEmpty() && large.text.endsWith("> PDF 超过 8 MB，没有存为附件。"))
         web -= file
         val third = Paper.read(address, tools, reader)!!
         assertTrue("只存了 arXiv 上的摘要" in third.text && third.text.endsWith("Short.") && third.files.isEmpty())
