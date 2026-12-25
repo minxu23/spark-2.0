@@ -197,7 +197,7 @@ private struct NotesSection: View {
                 .confirmationDialog("删除这台设备上的笔记和进度？", isPresented: $erasing, titleVisibility: .visible) {
                     Button(connection.store.problem == nil ? "删除 \(connection.store.noted) 篇的笔记和全部进度" : "删除全部笔记和进度", role: .destructive) { connection.store.erase(); export = nil }
                 } message: {
-                    Text(connection.store.problem == nil ? connection.sync.isOn || connection.isLocal && session.librarySync?.isOn == true && session.connection?.sync.isOn == true
+                    Text(simplified: connection.store.problem == nil ? connection.sync.isOn || connection.isLocal && session.librarySync?.isOn == true && session.connection?.sync.isOn == true
                          ? "只删除这台设备上的。已经同步的仍在服务上，打开文章时会再次显示。还没有同步的不能恢复。" : "删除后不能恢复。需要的话，先导出笔记。服务上的资料不受影响。"
                          : "读不出来的笔记也会删掉，不能恢复。服务上的资料不受影响。")
                 }
@@ -268,7 +268,7 @@ private struct ServiceSettings: View {
                 .confirmationDialog("断开 \(connection.service.title)？", isPresented: $leaving, titleVisibility: .visible) {
                     Button("断开连接", role: .destructive) { Task { await session.disconnect() } }
                 } message: {
-                    Text("服务会解除这台设备的授权。再次使用时需要重新配对，服务上的资料不受影响。"
+                    Text(simplified: "服务会解除这台设备的授权。再次使用时需要重新配对，服务上的资料不受影响。"
                          + (connection.drafts.drafts.isEmpty ? "" : "这台设备上有 \(connection.drafts.drafts.count) 篇没保存的修改，会一起删掉。"))
                 }
         } footer: {
