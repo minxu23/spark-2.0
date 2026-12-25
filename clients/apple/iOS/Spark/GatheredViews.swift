@@ -11,9 +11,7 @@ struct GatheredListing: View {
     let marks: Bool
     @Binding var selection: ShelfItem.Key?
     @State private var model = GatheredModel()
-    @State private var opening = Opening()
-    @State private var meeting: String?
-    @State private var show: String?
+    @Environment(Place.self) private var place
     @State private var shown = Gathered.page
     @AppStorage("shelf.meetings.order") private var byUpdate = false
     @AppStorage("shelf.podcasts.order") private var byTime = false
@@ -41,23 +39,23 @@ struct GatheredListing: View {
         }
         .modifier(RowQuestions(connection: connection, work: work, items: []))
         .gathers(model, category, of: connection, rows: list.items.count)
-        .navigationDestination(item: $meeting) { MeetingPage(connection: connection, model: model, name: $0, marks: marks, selection: $selection) }
-        .navigationDestination(item: $show) { ShowPage(connection: connection, model: model, name: $0, marks: marks, selection: $selection) }
-        .opensTalks(opening, connection: connection, model: model)
+        .navigationDestination(item: Bindable(place).steps.meeting) { MeetingPage(connection: connection, model: model, name: $0, marks: marks, selection: $selection) }
+        .navigationDestination(item: Bindable(place).steps.show) { ShowPage(connection: connection, model: model, name: $0, marks: marks, selection: $selection) }
+        .opensTalks(at: .list, connection: connection, model: model)
     }
 
-    private func open(_ talk: Talk) { opening.open(talk, of: connection, beside: marks ? $selection : nil) }
+    private func open(_ talk: Talk) { place.open(talk, at: .list, of: connection, beside: marks ? $selection : nil) }
 
     // MARK: Meetings
 
     @ViewBuilder private var meetings: some View {
         if let first = groups.first {
-            Button { meeting = first.name } label: { MeetingCard(gathering: first) }
+            Button { place.steps.meeting = first.name } label: { MeetingCard(gathering: first) }
                 .buttonStyle(.plain).cardRow()
             figures("\(groups.count) 场，\(groups.reduce(0) { $0 + $1.talks.count }) 个议题",
                     choice: $byUpdate, off: "按会议时间", on: "最近更新")
             ForEach(groups.dropFirst()) { group in
-                Button { meeting = group.name } label: {
+                Button { place.steps.meeting = group.name } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(simplified: group.title).lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(2)
                         Text("\(Gatherings.span(group.first, group.last))，\(group.talks.count) 个议题").lettered(.meta).foregroundStyle(Color.tone(.muted))
@@ -81,13 +79,13 @@ struct GatheredListing: View {
     @ViewBuilder private var podcasts: some View {
         let first = newest
         if let first {
-            ShowCard(show: first.show, talk: first.talk) { show = first.show.name } read: { open(first.talk) }.cardRow()
+            ShowCard(show: first.show, talk: first.talk) { place.steps.show = first.show.name } read: { open(first.talk) }.cardRow()
         }
         figures("\(groups.count) 个节目，\(count) 期", choice: $byTime, off: "按节目", on: "按时间")
         if byTime { times(without: first?.talk.id) } else {
             let others = groups.filter { $0.name != first?.show.name }
             ForEach(others) { group in
-                Button { show = group.name } label: {
+                Button { place.steps.show = group.name } label: {
                     let latest = group.latest ?? group.shorts.first
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(alignment: .firstTextBaseline) {
@@ -145,9 +143,21 @@ struct GatheredListing: View {
 @MainActor @Observable final class GatheredModel {
     private(set) var groups: [Gathering]?
 
+    @ObservationIgnored private var reading: Task<Void, Never>?
+
     func load(_ category: String, of connection: Connection) async {
         guard let new = await connection.gathered(category), !Task.isCancelled else { return }
         groups = new
+    }
+
+    /// Read in a task of its own: the one of a column is cancelled as the column slides in, and does not start again.
+    func reload(_ category: String, of connection: Connection) {
+        reading?.cancel()
+        reading = Task {
+            // Every letter of a note counts as a change.
+            if groups != nil, (try? await Task.sleep(for: .milliseconds(400))) == nil { return }
+            await load(category, of: connection)
+        }
     }
 
     func group(_ name: String) -> Gathering? { groups?.first { $0.name == name } }
@@ -160,25 +170,40 @@ struct GatheredListing: View {
     }
 }
 
-/// The article that a page of its own shows, where there is no room beside the list.
-@MainActor @Observable final class Opening {
-    var key: ShelfItem.Key?
+/// How far into the meetings and programmes someone has gone. Kept with the window, not with a view,
+/// which is made anew when an iPad is turned.
+struct GatheredSteps: Equatable {
+    var meeting: String?
+    var track: String?
+    var show: String?
+    /// The article that a page of its own shows, where there is no room beside the list, and the page that opened it.
+    var article: ShelfItem.Key?
+    var from = Level.list
 
-    func open(_ talk: Talk, of connection: Connection, beside selection: Binding<ShelfItem.Key?>?) {
+    enum Level { case list, page, track }
+}
+
+extension Place {
+    fileprivate func open(_ talk: Talk, at level: GatheredSteps.Level, of connection: Connection, beside selection: Binding<ShelfItem.Key?>?) {
         // No list of articles may have come to it, so its page is made here.
         _ = connection.page(connection.merged(talk.item))
-        if let selection { selection.wrappedValue = talk.id } else { key = talk.id }
+        self.talk = talk.id
+        if let selection { selection.wrappedValue = talk.id } else { (steps.from, steps.article) = (level, talk.id) }
     }
 }
 
 private struct OpensTalks: ViewModifier {
-    @Bindable var opening: Opening
+    let level: GatheredSteps.Level
     let connection: Connection
     let model: GatheredModel
     @Environment(Place.self) private var place
 
+    private var opened: Binding<ShelfItem.Key?> {
+        Binding { place.steps.from == level ? place.steps.article : nil } set: { if place.steps.from == level { place.steps.article = $0 } }
+    }
+
     func body(content: Content) -> some View {
-        content.onChange(of: opening.key) { place.talk = $1 }.navigationDestination(item: $opening.key) { key in
+        content.navigationDestination(item: opened) { key in
             if let page = connection.page(key) ?? model.item(key).map({ connection.page(connection.merged($0)) }) {
                 // The tabs make room for the article, as for one that was chosen in a list.
                 ReaderView(page: page).id(key).onAppear { place.pushed += 1 }.onDisappear { place.pushed -= 1 }
@@ -196,10 +221,8 @@ private struct Gathers: ViewModifier {
     private struct Counted: Equatable { let stamp, rows: Int; let total: Int? }
 
     func body(content: Content) -> some View {
-        content.task(id: Counted(stamp: connection.stamp, rows: rows, total: connection.facets.value?.total)) {
-            // Every letter of a note counts as a change.
-            if model.groups != nil, (try? await Task.sleep(for: .milliseconds(400))) == nil { return }
-            await model.load(category, of: connection)
+        content.onChange(of: Counted(stamp: connection.stamp, rows: rows, total: connection.facets.value?.total), initial: true) {
+            model.reload(category, of: connection)
         }
     }
 }
@@ -209,8 +232,8 @@ private extension View {
         modifier(Gathers(model: model, category: category, connection: connection, rows: rows))
     }
 
-    func opensTalks(_ opening: Opening, connection: Connection, model: GatheredModel) -> some View {
-        modifier(OpensTalks(opening: opening, connection: connection, model: model))
+    func opensTalks(at level: GatheredSteps.Level, connection: Connection, model: GatheredModel) -> some View {
+        modifier(OpensTalks(level: level, connection: connection, model: model))
     }
 
     func cardRow() -> some View {
@@ -306,15 +329,14 @@ private struct MeetingPage: View {
     let name: String
     let marks: Bool
     @Binding var selection: ShelfItem.Key?
-    @State private var opening = Opening()
+    @Environment(Place.self) private var place
     @State private var work = RowWork()
-    @State private var track: String?
     @State private var words = ""
     @State private var byDate = false
     @State private var isOpen = false
     @State private var shown = Gathered.page
 
-    private func open(_ talk: Talk) { opening.open(talk, of: connection, beside: marks ? $selection : nil) }
+    private func open(_ talk: Talk) { place.open(talk, at: .page, of: connection, beside: marks ? $selection : nil) }
 
     var body: some View {
         List {
@@ -330,9 +352,9 @@ private struct MeetingPage: View {
         }
         .pageList()
         .scrollDismissesKeyboard(.immediately)
-        .navigationDestination(item: $track) { TrackPage(connection: connection, model: model, meeting: name, track: $0, marks: marks, selection: $selection) }
+        .navigationDestination(item: Bindable(place).steps.track) { TrackPage(connection: connection, model: model, meeting: name, track: $0, marks: marks, selection: $selection) }
         .modifier(RowQuestions(connection: connection, work: work, items: []))
-        .opensTalks(opening, connection: connection, model: model)
+        .opensTalks(at: .page, connection: connection, model: model)
         .gatheredPage(model.group(name)?.title ?? "会议")
     }
 
@@ -395,7 +417,7 @@ private struct MeetingPage: View {
                 .pickerStyle(.segmented).plainRow().listRowInsets(EdgeInsets(top: 14, leading: 21, bottom: 6, trailing: 21))
             if byDate { days(group) } else {
                 ForEach(tracks, id: \.name) { one in
-                    Button { track = one.name } label: {
+                    Button { place.steps.track = one.name } label: {
                         HStack(alignment: .firstTextBaseline) {
                             Text(simplified: one.name).lettered(.title).foregroundStyle(Color.tone(.ink))
                             Spacer(minLength: 8)
@@ -439,10 +461,10 @@ private struct TrackPage: View {
     let meeting, track: String
     let marks: Bool
     @Binding var selection: ShelfItem.Key?
-    @State private var opening = Opening()
+    @Environment(Place.self) private var place
     @State private var work = RowWork()
 
-    private func open(_ talk: Talk) { opening.open(talk, of: connection, beside: marks ? $selection : nil) }
+    private func open(_ talk: Talk) { place.open(talk, at: .track, of: connection, beside: marks ? $selection : nil) }
 
     var body: some View {
         let group = model.group(meeting), talks = group?.talks.filter { $0.track == track } ?? []
@@ -462,7 +484,7 @@ private struct TrackPage: View {
         }
         .pageList()
         .modifier(RowQuestions(connection: connection, work: work, items: []))
-        .opensTalks(opening, connection: connection, model: model)
+        .opensTalks(at: .track, connection: connection, model: model)
         .gatheredPage(track)
     }
 }
@@ -475,12 +497,12 @@ private struct ShowPage: View {
     let name: String
     let marks: Bool
     @Binding var selection: ShelfItem.Key?
-    @State private var opening = Opening()
+    @Environment(Place.self) private var place
     @State private var work = RowWork()
     @State private var isShort = false
     @State private var shown = Gathered.page
 
-    private func open(_ talk: Talk) { opening.open(talk, of: connection, beside: marks ? $selection : nil) }
+    private func open(_ talk: Talk) { place.open(talk, at: .page, of: connection, beside: marks ? $selection : nil) }
 
     var body: some View {
         List {
@@ -504,7 +526,7 @@ private struct ShowPage: View {
         }
         .pageList()
         .modifier(RowQuestions(connection: connection, work: work, items: []))
-        .opensTalks(opening, connection: connection, model: model)
+        .opensTalks(at: .page, connection: connection, model: model)
         .gatheredPage(model.group(name)?.title ?? "节目")
     }
 }

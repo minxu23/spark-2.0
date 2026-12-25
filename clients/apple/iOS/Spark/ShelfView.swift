@@ -53,9 +53,9 @@ struct ShelfView: View {
         // The system's own choice hides the overview where all three fit, and the list as well where they do not.
         .columns($columns, fitting: fitting, article: place.shelf)
         // A page of 「会议」 or 「播客」 had pushed it, and that page is built anew.
-        .onChange(of: width) { if $1 != .compact, place.pushed > 0, let talk = place.talk { place.shelf = talk } }
+        .onChange(of: width) { if $1 != .compact, place.pushed > 0, let talk = place.talk { (place.shelf, place.steps.article) = (talk, nil) } }
         .onChange(of: place.base) {
-            place.talk = nil
+            (place.talk, place.steps) = (nil, GatheredSteps())
             // Every part of the shelf keeps its own search words.
             (place.shelf, place.search) = (nil, connection.list(place.base ?? ShelfFilter()).query)
             // There the overview lies over the list, so it leaves once something is chosen.

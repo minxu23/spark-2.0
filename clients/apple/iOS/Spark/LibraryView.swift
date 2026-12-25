@@ -212,23 +212,32 @@ struct ShelfListing: View {
                     ToolbarItem(placement: .topBarTrailing) { Menu("更多", systemImage: "ellipsis.circle") { choosing } }
                 }
         } else if isPhone {
-            part
-                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    if let pages = connection.siblings(of: list.base) {
-                        ToolbarItem(placement: .principal) { Siblings(pages: pages.map { ($0.title, $0) }, current: list.base) { place.base = $0 } }
-                    } else {
-                        SmallTitle(title: title)
-                    }
-                    ToolbarItem(placement: .topBarTrailing) { Button("搜索\(title)", image: .search) { place.search(list.base, isPhone: true) }.tint(Color.tone(.ink)) }
-                }
-                .subPage()
+            if gathers {
+                // Without a stack of their own, the pages behind a meeting would make the split view update itself without end.
+                NavigationStack { onPhone }
+            } else {
+                onPhone
+            }
         } else if gathers {
             // The pages of a meeting and of a programme open within this column, beside the article.
             NavigationStack { wide }
         } else {
             wide
         }
+    }
+
+    @ViewBuilder private var onPhone: some View {
+        part
+            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if let pages = connection.siblings(of: list.base) {
+                    ToolbarItem(placement: .principal) { Siblings(pages: pages.map { ($0.title, $0) }, current: list.base) { place.base = $0 } }
+                } else {
+                    SmallTitle(title: title)
+                }
+                ToolbarItem(placement: .topBarTrailing) { Button("搜索\(title)", image: .search) { place.search(list.base, isPhone: true) }.tint(Color.tone(.ink)) }
+            }
+            .subPage()
     }
 
     @ViewBuilder private var wide: some View {

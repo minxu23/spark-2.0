@@ -163,6 +163,7 @@ private struct SceneView: View {
     var pushed = 0
     /// The last of them, which stays open beside the list when the window widens.
     var talk: ShelfItem.Key?
+    var steps = GatheredSteps()
     /// The lists of which several rows are being chosen. Their bar takes the place of the tabs.
     var pickers = Set<ObjectIdentifier>()
     var isPicking: Bool { !pickers.isEmpty }
@@ -189,7 +190,7 @@ private struct SceneView: View {
 
     func reset() {
         (tab, today, shelf, visit, search, searching) = (.today, nil, nil, nil, "", false)
-        (base, review, finding, undo, sidebar, talk) = (nil, nil, nil, nil, false, nil)
+        (base, review, finding, undo, sidebar, talk, steps) = (nil, nil, nil, nil, false, nil, GatheredSteps())
     }
 
     /// The service was left. What came from it closes, and so does a step that only it could take back.
