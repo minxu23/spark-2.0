@@ -6,6 +6,8 @@ enum LibraryExport {
   struct Preview: Sendable, Equatable {
     let source: LibraryLocation
     let entries: [Entry]
+    /// Whether holdings were asked for. Checked again with the same choice before the file is written.
+    var holdings = false
     var markdownCount: Int { entries.count(where: \.markdown) }
   }
 
@@ -54,7 +56,8 @@ enum LibraryExport {
   ]
 
   private static func isHoldings(_ path: String) -> Bool {
-    path.split(separator: "/").suffix(2).map(String.init) == [InvestmentFiles.folder, InvestmentFiles.holdings]
+    let parts = path.split(separator: "/").suffix(2).map(String.init)
+    return parts.first == InvestmentFiles.folder && parts.last.map(InvestmentFiles.personal.contains) == true
   }
 
   private static func exportable(_ path: String) -> Bool {
@@ -93,7 +96,7 @@ enum LibraryExport {
       }
     }
     try LibraryWriter.requireCurrentParent(source, path: "export.md", matching: root.fileDescriptor)
-    return Preview(source: source, entries: entries.sorted { $0.path < $1.path })
+    return Preview(source: source, entries: entries.sorted { $0.path < $1.path }, holdings: holdings)
   }
 
   static func write(
@@ -113,7 +116,7 @@ enum LibraryExport {
     var existing = stat()
     guard fstatat(parentFD, filename, &existing, AT_SYMLINK_NOFOLLOW) != 0 else { throw collision }
     guard errno == ENOENT else { throw LibraryIssue.unavailable }
-    guard try await preview(approved.source) == approved else { throw changed }
+    guard try await preview(approved.source, holdings: approved.holdings) == approved else { throw changed }
 
     let temporaryRoot = try LibraryLocation(temporaryDirectory)
     try requireLocalVolume(temporaryRoot)
@@ -144,7 +147,7 @@ enum LibraryExport {
         inventory.discard(snapshotName, in: workspace)
       }
     }
-    guard try await preview(approved.source) == approved else { throw changed }
+    guard try await preview(approved.source, holdings: approved.holdings) == approved else { throw changed }
 
     let stage = ".spark-export-" + UUID().uuidString
     guard mkdirat(parentFD, stage, 0o700) == 0 else { throw LibraryIssue.unavailable }
@@ -372,7 +375,7 @@ struct LibraryExportPanel: View {
       Text("隐藏项目、保险箱、废纸篓、凭据与订阅设置也留在本机。")
       Text("研究项目按原样导出，包括标为不能导出的材料，以及撤回材料时保留的摘录。").font(.caption).foregroundStyle(.secondary)
       Text("原文会照原样保存，ZIP 未加密。").font(.caption).foregroundStyle(.secondary)
-      Toggle("包含资产记录和以前保存的版本", isOn: Binding(get: { holdings }, set: { holdings = $0; prepare() })).disabled(operation != nil)
+      Toggle("包含资产记录、估价记录和以前保存的版本", isOn: Binding(get: { holdings }, set: { holdings = $0; prepare() })).disabled(operation != nil)
       if let preview {
         if preview.entries.isEmpty {
           Text("此资料库没有可导出的文稿或附件。")

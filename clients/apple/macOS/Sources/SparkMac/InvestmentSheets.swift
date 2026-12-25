@@ -411,6 +411,10 @@ private struct InvestmentSnapshotSheet: View {
                         Text(project.outlookLines(item, then: then).joined(separator: "；")).textSelection(.enabled)
                         change(item, project)
                     }
+                    ForEach(records.filter { $0.type == "tranche" }) { item in
+                        Text(InvestmentLabel.type(item.type) + "：" + project.trancheLine(item, then: then)).textSelection(.enabled)
+                        change(item, project)
+                    }
                     if records.isEmpty { Text("当时没有其他记录").foregroundStyle(Theme.muted) }
                 }
                 column("实际做了什么") {

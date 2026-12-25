@@ -40,6 +40,8 @@ final class InvestmentStore {
         var outlook: Bool { remote.map { $0.link.info.investment?.outlook == true } ?? true }
         /// And for who answers for a resolution, who argues against it, looking back and deciding afresh.
         var renewal: Bool { remote.map { $0.link.info.investment?.renewal == true } ?? true }
+        /// And for the money of a proposal in stages.
+        var funding: Bool { remote.map { $0.link.info.investment?.funding == true } ?? true }
         /// The same for reviews, committee memos and limits on who sees a material.
         var reviews: Bool { remote.map { $0.link.info.investment?.review == true } ?? true }
         /// Only the recorder enters a resolution or corrects one.
@@ -111,6 +113,10 @@ final class InvestmentStore {
     /// Grows each time a library is opened or scanned.
     private(set) var libraryTurn = 0
     @ObservationIgnored private var savedPortfolio: InvestmentPortfolio?
+    /// What each holding was thought to be worth, by its id. Some can belong to a holding that an older Mac deleted.
+    private(set) var worth: [String: InvestmentWorth] = [:]
+    private(set) var worthProblem = ""
+    @ObservationIgnored private var savedWorth: [String: InvestmentWorth]?
     var positions: [String: String] = [:]
     var creating = false
     /// The sheet that makes several projects from a list.
@@ -170,11 +176,12 @@ final class InvestmentStore {
     func entry(_ id: String?) -> Entry? { entries.first { $0.id == id } }
 
     func attach(_ library: LocalLibrary?) {
-        let before = files.map { ($0.location, $0.prefix) }
+        let before = self.library
         files = library.map { InvestmentFiles($0.location, prefix: $0.prefix) }
         texts = [:]
         // Reading the same library again keeps the holdings on the page until they are read again too.
-        if before.map({ $0.0 == library?.location && $0.1 == library?.prefix }) != true {
+        if before == nil || before != self.library {
+            (worth, savedWorth, worthProblem) = ([:], nil, "")
             (portfolio, savedPortfolio, portfolioProblem, portfolioLoaded) = (InvestmentPortfolio(), nil, "", false)
         }
         libraryTurn += 1
@@ -683,23 +690,79 @@ final class InvestmentStore {
 
     func loadPortfolio() async {
         guard let files else { return }
-        do {
-            let turn = libraryTurn, found = try await Task.detached { try files.portfolio() }.value
-            guard turn == libraryTurn else { return }
-            savedPortfolio = found
-            portfolio = found ?? InvestmentPortfolio()
-            portfolioProblem = ""
-        } catch { portfolioProblem = error.localizedDescription }
+        let turn = libraryTurn
+        let (found, records) = await Task.detached { (Result { try files.portfolio() }, Result { try files.worth() }) }.value
+        guard turn == libraryTurn else { return }
+        // Each file has its own problem, so that one that can't be read leaves the other in use.
+        switch found {
+        case .success(let found): (savedPortfolio, portfolio, portfolioProblem) = (found, found ?? InvestmentPortfolio(), "")
+        case .failure(let error): portfolioProblem = error.localizedDescription
+        }
+        switch records {
+        case .success(let records): (savedWorth, worth, worthProblem) = (records, records ?? [:], "")
+        case .failure(let error): worthProblem = error.localizedDescription
+        }
         portfolioLoaded = true
     }
 
+    /// The library a form was opened in, so that nothing entered for one library is saved in another.
+    struct Library: Equatable {
+        let location: LibraryLocation
+        let prefix: String
+    }
+    var library: Library? { files.map { Library(location: $0.location, prefix: $0.prefix) } }
+
     /// Holdings stay in the library on this Mac. No service and no model ever gets them.
-    func save(_ next: InvestmentPortfolio) async throws {
-        guard let files, portfolioProblem.isEmpty else { throw LibraryIssue.unavailable }
-        let before = savedPortfolio, now = Self.now
+    func save(_ next: InvestmentPortfolio, in opened: Library? = nil) async throws {
+        let files = try writable(portfolioProblem, opened), here = library, before = savedPortfolio, now = Self.now
         try await Task.detached { try files.save(next, expected: before, at: now) }.value
+        guard library == here else { return }
         savedPortfolio = next
         portfolio = next
+    }
+
+    /// Valuations and returned cash of one holding. They stay on this Mac as well.
+    func save(_ next: InvestmentWorth, of holding: String, in opened: Library?) async throws {
+        let files = try writable(worthProblem, opened)
+        let here = library, before = savedWorth, now = Self.now
+        var all = worth
+        all[holding] = next.isEmpty ? nil : next
+        try await Task.detached { [all] in try files.save(all, expected: before, at: now) }.value
+        guard library == here else { return }
+        (savedWorth, worth) = (all, all)
+    }
+
+    private func writable(_ problem: String, _ opened: Library?) throws -> InvestmentFiles {
+        guard let files, problem.isEmpty else { throw LibraryIssue.unavailable }
+        guard opened == nil || opened == library else { throw LibraryWriter.Failure("打开这个窗口后，资料库已经切换，这次没有保存。") }
+        return files
+    }
+
+    /// Both files or neither. It finishes in the library it began in, even when another one is opened meanwhile.
+    func remove(_ holding: InvestmentHolding, in opened: Library?) async throws {
+        guard worthProblem.isEmpty else { throw LibraryWriter.Failure("这项资产没有删除，因为它的估价记录现在读不出来。" + worthProblem) }
+        let files = try writable(portfolioProblem, opened), here = library, before = savedPortfolio, records = savedWorth, now = Self.now
+        var next = portfolio, kept = worth
+        next.holdings.removeAll { $0.id == holding.id }
+        let forgets = kept.removeValue(forKey: holding.id) != nil
+        do {
+            try await Task.detached { [next, kept] in
+                try files.save(next, expected: before, at: now)
+                guard forgets else { return }
+                do { try files.save(kept, expected: records, at: now) } catch {
+                    guard let before, (try? files.save(before, expected: next, at: now)) != nil else {
+                        throw LibraryWriter.Failure("资产已经删除，但它的估价记录还留在文件里：" + error.localizedDescription)
+                    }
+                    throw LibraryWriter.Failure("这项资产没有删除，因为它的估价记录删不掉：" + error.localizedDescription)
+                }
+            }.value
+        } catch {
+            if library == here { await loadPortfolio() }
+            throw error
+        }
+        guard library == here else { return }
+        (savedPortfolio, portfolio) = (next, next)
+        if forgets { (savedWorth, worth) = (kept, kept) }
     }
 
     struct Lesson: Identifiable, Sendable {
@@ -778,6 +841,25 @@ final class InvestmentStore {
         return (found.sorted { ($0.record.at, $0.id) > ($1.record.at, $1.id) }, Self.sorted(passed), missing)
     }
 
+    var localFunding: [InvestmentFundingSummary.Item] { entries.filter { $0.remote == nil }.compactMap(InvestmentFundingSummary.Item.init) }
+
+    /// Changes with the services that can be asked and with what is known of their projects.
+    var fundingTurn: [String] {
+        links.filter { $0.info.investment?.funding == true }.map(\.connectionSession.description) + entries.compactMap { entry in entry.remote.map { entry.id + " \($0.rev)" } }
+    }
+
+    /// A service that can't be reached has no entries, but what it holds is missing from the totals.
+    var hasFunding: Bool { entries.contains { $0.funding && $0.project.info.enterprise } || links.contains { $0.info.investment?.funding == true } }
+
+    /// Asked for, since archived projects are not read before someone opens them.
+    func remoteFunding() async -> InvestmentFundingSummary {
+        var result = InvestmentFundingSummary()
+        for link in links where link.info.investment?.funding == true {
+            do { result.items += try await link.api.researchFunding().map { try $0.item(in: link.id) } } catch { result.missing.append(link.name) }
+        }
+        return result
+    }
+
     func trackRemotely(_ id: String, source: String, keywords: [String], enabled: Bool) async throws {
         guard let remote = entry(id)?.remote else { return }
         try await remotely(id, remote) { try await remote.link.api.trackResearch(remote.key, source: source, keywords: keywords, enabled: enabled) }
@@ -812,7 +894,7 @@ extension InvestmentProject {
         case "thesis": return record.text("statement")
         case "condition": return record.text("text")
         case "metric": return owned(record.text("name"), record)
-        case "option": return record.text("name")
+        case "option", "tranche": return record.text("name")
         case "observation":
             return metricName(record.text("metric")) + "　" + InvestmentLabel.period(record.data?["period"])
         case "evidence": return materials[record.text("material")]?.title ?? "证据"

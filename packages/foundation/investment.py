@@ -12,7 +12,7 @@ from .workspace import Workspace, emit, fingerprint, require, string, uid
 
 OPERATIONS = tuple("investment_" + name for name in (
     "list", "create", "get", "history", "write", "project_save", "members", "material_add", "material_read",
-    "material_save", "material_withdraw", "context", "track", "today", "mark", "export", "memo_export", "lessons", "orphans"))
+    "material_save", "material_withdraw", "context", "track", "today", "mark", "export", "memo_export", "lessons", "funding", "orphans"))
 
 # `seq` in investment_projects belongs to the project's own details, `rev` counts every write in it.
 SCHEMA = """
@@ -71,7 +71,7 @@ MAX_SEQ = 1 << 53
 MAX_MOMENT = 253_370_764_800
 LEVELS = {"none": 0, "local": 1, "external": 2}
 # What Today needs. Loading only this keeps it fast with many projects.
-AGENDA = ("thesis", "condition", "task", "event", "decision", "signal", "promise", "variance", "round", "opinion")
+AGENDA = ("thesis", "condition", "task", "event", "decision", "signal", "promise", "variance", "round", "opinion", "tranche")
 UNSEEN = "存在你无权查看的材料"
 NOT_EXPORTED = "依据的材料不允许导出"
 
@@ -91,7 +91,8 @@ def capabilities(available, mode):
     # `excerpts` says that quoted passages can stay when a material is withdrawn.
     # `outlook` covers what could go right and wrong, who was interviewed, and subjects side by side.
     # `renewal` covers who answers for a resolution, who argues against it, looking back on a no, and deciding afresh.
-    return dict(version=1, projects=available, outlook=available, renewal=available, analysis=available, review=available, excerpts=available, categories=available, competition=available, participants=available and mode == "team", tracking=available)
+    # `funding` covers the money of a proposal in stages.
+    return dict(version=1, projects=available, outlook=available, renewal=available, funding=available, analysis=available, review=available, excerpts=available, categories=available, competition=available, participants=available and mode == "team", tracking=available)
 
 
 def limit(ok):
@@ -432,7 +433,7 @@ def derived(target, now, me, full):
     return dict(conditions=conditions, sources=independent, today=today, due=agenda(target, today, me),
                 reviews=review.reviews(full, now), memos={item["id"]: review.compiled(target, item) for item in target.current("memo")},
                 blocking=[item["type"] + ":" + item["id"] for item in full.blocking()],
-                locked=target.locked_figures(), analysis=dict(
+                funding=target.funding(), locked=target.locked_figures(), analysis=dict(
                     previews={item["id"]: target.compare(item) for item in target.current("preview")}, plan=target.plan(),
                     outdated=[item["id"] for item in target.current("calculation") if target.outdated(item)],
                     sealed=[[item["id"], item["rev"]] for key, versions in target.history.items() if key[0] == "calculation"
@@ -1054,7 +1055,7 @@ def today(c, me, data, now):
 
 def label(item):
     data = item["data"]
-    return next(data[key] for key in ("topic", "statement", "question", "title", "reason") if key in data)[:200]
+    return next(data[key] for key in ("topic", "statement", "question", "title", "reason", "name") if key in data)[:200]
 
 
 # Export
@@ -1177,6 +1178,24 @@ def lessons(c, me, data, now):
     return dict(items=items, next=rows[49]["id"] if len(rows) > 50 else None)
 
 
+def funding(c, me, data):
+    """Money of the proposals this person takes part in. Totals across them would tell of projects nobody told them about,
+    so there is no other sum. What was only planned in an archived project is no longer planned."""
+    fields(data, (), ("after",))
+    after = data.get("after", "")
+    need(isinstance(after, str), "after")
+    rows = c.execute("""SELECT p.* FROM investment_projects p JOIN investment_members m ON m.project=p.id
+                        WHERE m.member=? AND p.kind='enterprise' AND p.id>? ORDER BY p.id LIMIT 51""", (me, after)).fetchall()
+    items = []
+    for row in rows[:50]:
+        found = load(c, row, ("tranche",)).funding()
+        if row["state"] == "archived":
+            found = [dict(item, planned="0", reserved="0") for item in found]
+        if any(item[name] != "0" for item in found for name in rules.FUNDED):
+            items.append(dict(id=row["id"], name=json.loads(row["data"])["name"], state=row["state"], funding=found))
+    return dict(items=items, next=rows[49]["id"] if len(rows) > 50 else None)
+
+
 def turned_down(target, now):
     """A project that ended in a no or not yet. Also when it is archived, where nothing else reminds of it."""
     found = target.passed()
@@ -1251,4 +1270,6 @@ def call(c, op, user, data, now, mode):
         return memo_export(c, me, data, now)
     if name == "lessons":
         return lessons(c, me, data, now)
+    if name == "funding":
+        return funding(c, me, data)
     return orphans(c, me, user["role"], data, now, mode)

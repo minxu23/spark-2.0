@@ -29,7 +29,7 @@ READING = frozenset({
     "public_sources", "public_latest", "public_marks", "subscription_sources", "subscription_inbox",
     "model_settings", "relays", "articles",
     "investment_list", "investment_get", "investment_history", "investment_material_read",
-    "investment_context", "investment_today", "investment_lessons",
+    "investment_context", "investment_today", "investment_lessons", "investment_funding",
 })
 # These open one thing and are done in milliseconds.
 QUICK = frozenset({"capabilities", "read", "versions", "sharing", "reader", "personal_get", "status", "preview",
