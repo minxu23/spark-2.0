@@ -62,6 +62,7 @@ struct LibraryPreview: Sendable {
         let relative: String
         let date: Date
         let inode: UInt64
+        var size = 0
     }
     var sparkPrefix: String?
     var files: [Entry] = []
@@ -178,7 +179,7 @@ struct LocalLibrary: Sendable {
                 continue
             }
             result.files.append(.init(relative: relative.joined(separator: "/"),
-                                      date: info.contentModificationDate ?? .distantPast, inode: UInt64(st.st_ino)))
+                                      date: info.contentModificationDate ?? .distantPast, inode: UInt64(st.st_ino), size: Int(st.st_size)))
         }
         if errors > 0 && result.files.isEmpty { throw LibraryIssue.unavailable }
         result.skipped += errors
@@ -203,9 +204,14 @@ struct LocalLibrary: Sendable {
         var cache=[String:LibraryIndex.Record]()
         var reused=0
         var available = total
-        let files = preview.files, lanes = min(max(ProcessInfo.processInfo.activeProcessorCount, 2), 16), batch = 512
-        for lower in stride(from: 0, to: files.count, by: batch) {
-            let upper = min(lower + batch, files.count), limit = min(available, perFile)
+        let files = preview.files, lanes = min(max(ProcessInfo.processInfo.activeProcessorCount, 2), 16)
+        var next = 0
+        while next < files.count {
+            // Few enough bytes at a time that a folder of huge files does not fill the memory before the limit is counted.
+            let lower = next
+            var bytes = 0
+            repeat { bytes += files[next].size; next += 1 } while next < files.count && next - lower < 512 && bytes < 4 * perFile
+            let upper = next, limit = min(available, perFile)
             let read = try await withThrowingTaskGroup(of: [(Int, Reading)].self) { group in
                 for lane in 0..<lanes {
                     group.addTask {

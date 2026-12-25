@@ -92,6 +92,7 @@ final class LibrarySession {
     private func activate(_ preview: LibraryPreview) async throws {
         try Task.checkCancellation()
         phase = .loading
+        let index = workspace.local?.location == preview.location ? workspace.local?.index : nil
         let library = try await LocalLibrary.load(preview, replacing: workspace.local, indexing: false)
         try Task.checkCancellation()
         guard !ServiceExit.isQuitting else { return }
@@ -123,7 +124,7 @@ final class LibrarySession {
         welcome = false
         defaults?.set(saved, forKey: Self.key)
         phase = nil
-        workspace.indexText()
+        workspace.indexText(previous: index)
         if defaults === UserDefaults.standard, !ReaderPreferences.preview { Self.removeOldCache() }
     }
 

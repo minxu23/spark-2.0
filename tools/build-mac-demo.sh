@@ -13,7 +13,7 @@ python3 "$project/tools/verify-baseline.py" begin "$snapshots/inputs.json"
 SPARK_SNAPSHOT_DIR="$snapshots" swift test --package-path "$package" --scratch-path "$scratch"
 python3 "$project/tools/check-mac-layout.py" "$snapshots"
 printf '本次样例窗口保存在 %s\n' "$snapshots"
-# 不优化的版本打开大资料库要多花一倍时间。
+# 不优化的版本打开大资料库要多花一倍时间。优化后的版本不含 --verify-installed-windows，那项检查要另建调试版。
 swift build -c release --package-path "$package" --scratch-path "$scratch"
 binary_dir="$(swift build -c release --package-path "$package" --scratch-path "$scratch" --show-bin-path)"
 release_dir="$(mktemp -d "$output/demo.XXXXXX")"
