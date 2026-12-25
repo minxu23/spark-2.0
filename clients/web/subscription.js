@@ -961,7 +961,7 @@ async function rereadShelf() {
   const page = shelfPage, { generation } = documentAccess;
   if (!page || page.loading || !isShelf()) return;
   try {
-    const response = await post("shelf", { query: page.query, after: page.cursors.at(-1), today: page.today, ...shelf.filters() });
+    const response = await post("shelf", { query: page.query, after: page.cursors.at(-1), today: page.today, ...shelf.filters(page.query) });
     if (shelfPage !== page || !isShelf()) return;
     fillShelf(page, response, generation);
     renderShelf();
@@ -994,7 +994,7 @@ async function loadShelf(cursors = [""], query = $("shelf-query").value.trim(), 
   }
   if (cursors.length === 1) { shelf.loadFacets(); shelf.loadPins(); if (!query) shelf.loadHome(); }
   try {
-    const response = await post("shelf", { query, after: cursors.at(-1), today, ...shelf.filters() });
+    const response = await post("shelf", { query, after: cursors.at(-1), today, ...shelf.filters(query) });
     if (shelfPage !== page) return;
     fillShelf(page, response, generation);
   } catch (error) {
@@ -2183,7 +2183,7 @@ function readerHTML(reader, index) {
 
 const paragraphBlock = index => $(`reader-p-${index}`);
 const counterparts = new WeakMap();
-const outOfSight = block => block.classList.contains("reader-away");
+const outOfSight = block => block.classList.contains("reader-away") || block.classList.contains("reader-meta");
 // The paragraph itself, or the translation beside it when its own language is hidden.
 function nearestShown(block) {
   if (!block || !outOfSight(block)) return block;
@@ -2441,8 +2441,7 @@ function drawRemarks(reader) {
     Number(a.section === "body") - Number(b.section === "body") || a.paragraph - b.paragraph);
   place.hidden = !marks.length;
   const html = marks.length ? `<h3>整段批注 ${marks.length}</h3><ul>${marks.map(({ section, paragraph, note }) =>
-    `<li><button type="button" class="side-note" title="看原文" data-action="reader-remark" data-value="${section}:${paragraph}">${note ? `<span class="exact-words">${esc(note)}</span>` : ""}
-      <small>${esc(readerView.text(reader.sections[section]?.[paragraph] ?? "", 0, readerView.survey([reader.sections[section]?.[paragraph] ?? ""])).trim().slice(0, 300))}</small></button></li>`).join("")}</ul>` : "";
+    `<li>${readerView.quote({ words: reader.sections[section]?.[paragraph] ?? "", note: note ?? "", go: ["reader-remark", `${section}:${paragraph}`], missing: "原文已不在文章里" })}</li>`).join("")}</ul>` : "";
   if (place.drawn === html) return;
   const held = place.contains(document.activeElement) ? document.activeElement.dataset.value : undefined;
   place.innerHTML = place.drawn = html;
@@ -2540,11 +2539,16 @@ function renderReader(reader, focusAction) {
         ${sectionName(kind, key)}</button>`).join("")}</div>` :
     `<p class="muted reader-mode">${sectionName(kind, section)}</p>`;
   const marked = new Map(marks.filter(mark => mark.section === section).map(mark => [mark.paragraph, mark]));
+  const origin = sections[section].slice(0, 3).map((text, index) => ({ index, ...readerView.sourceLines(text) }))
+    .find(found => "source" in found);
   const content = sections[section].map((_, index) => {
     const mark = marked.get(index);
     const draft = reader.draft.edits.get(markKey(section, index));
     const editingHere = editing === index;
-    return `<div class="reader-paragraph" id="reader-p-${index}" data-paragraph="${index}">
+    // Kept in its place, so the paragraphs keep their numbers. Anything written on it keeps it on the page.
+    const told = index === origin?.index && !mark && !draft && !editingHere &&
+      !(reader.citation?.section === section && reader.citation.index === index);
+    return `<div class="reader-paragraph${told ? " reader-meta" : ""}" id="reader-p-${index}" data-paragraph="${index}">
       <div class="reader-text${mark ? " underlined" : ""}">${readerHTML(reader, index)}</div>
       ${mark?.note && !editingHere ? `<p class="reader-note">${esc(mark.note)}</p>` : ""}
       <div data-exact-notes></div>
@@ -2568,7 +2572,11 @@ function renderReader(reader, focusAction) {
   }).join("");
   const listed = shelf.find(kind, reader.id);
   const { category, source } = data.labels ?? listed ?? {};
-  const facts = [category, source, data.updated > 0 ? date(data.updated) : ""].filter(Boolean);
+  const facts = [category, source, data.updated > 0 ? date(data.updated) : ""].filter(Boolean).map(esc).join(" · ");
+  const from = origin && (origin.source || source || "");
+  const byline = !origin ? facts : [category ? esc(category) : "", origin.address ? `<a href="${esc(origin.address)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${esc(from)}</a>` : esc(from),
+    origin.published ? esc(`${origin.published}发布`) : "", origin.collected ? esc(`${origin.collected}收录`) : "",
+    !origin.published && !origin.collected && data.updated > 0 ? esc(date(data.updated)) : ""].filter(Boolean).join("，");
   const flag = name => `<button type="button" class="flag" data-action="reader-flag" data-value="${name}" hidden><svg class="icon" aria-hidden="true"><use href="#i-${name}"></use></svg></button>`;
   const panel = (name, id, label) => `<button type="button" id="${id}-toggle" data-action="reader-panel" data-value="${name}" aria-controls="${id}" hidden>${label}</button>`;
   const column = $("reader-side")?.scrollTop ?? 0;
@@ -2610,7 +2618,7 @@ function renderReader(reader, focusAction) {
       ${ownArticle(reader) ? button("移到废纸篓", "reader-archive", reader.id) : ""}</div></section>
     <div id="reader-scroll" tabindex="0" role="region" aria-label="${sectionName(kind, section)}">
       <div class="reader-main"><header class="reader-head"><h2 id="dialog-title">${esc(data.title || readingKind(kind))}</h2>
-        <p class="muted">${facts.map(esc).join(" · ")}</p>${original}</header>
+        <p class="muted">${byline}</p>${original}</header>
       <div id="reader-public"></div>
       ${reader.draft.copies.length ? draftCopies(reader) : ""}
       ${content || '<p class="empty muted">暂无可阅读内容。</p>'}
@@ -2641,8 +2649,9 @@ function renderReader(reader, focusAction) {
     anchor.classList.add("review-focus");
     anchor.tabIndex = -1;
   }
-  // The first paragraph opens with the title above it.
-  if (anchor && (paragraph > 0 || reader.citation)) pane.scrollTop += anchor.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+  // The first paragraph opens with the title above it, and so does one that only the merged source list precedes.
+  const below = [...pane.querySelectorAll("[data-paragraph]")].some(block => Number(block.dataset.paragraph) < paragraph && !block.classList.contains("reader-meta"));
+  if (anchor && (below || reader.citation)) pane.scrollTop += anchor.getBoundingClientRect().top - pane.getBoundingClientRect().top;
   reader.scrollTop = pane.scrollTop;
   reader.aimed = reader.peeking = undefined;
   if (reader.drawn) $("reader-side").scrollTop = column;
@@ -3218,6 +3227,7 @@ function renderPublicMarks(reader) {
     const index = Number(slot.dataset.beside);
     const notes = reader.section === "body" ? state.notes.filter(note => note.paragraph === index) : [];
     const count = reader.section === "body" ? counts.get(index) : 0;
+    if (count || notes.length) slot.closest(".reader-paragraph")?.classList.remove("reader-meta");
     slot.innerHTML = (count ? `<p class="public-count">${Number(count)} 人划过</p>` : "") +
       (notes.length ? `<details><summary>公开批注 · ${notes.length}</summary>${notes.map(publicNote).join("")}</details>` : "");
   }
@@ -4653,7 +4663,7 @@ exact = globalThis.createExactMarks({
     return { whole: whole[index], source: readerView.written(reader.sections[section], index, outline),
       show: source => readerView.text(source, index, outline, reader.pictures) };
   },
-  plain: quote => readerView.text(quote, 0, readerView.survey([quote])).trim(),
+  quote: readerView.quote,
   advance: (entry, from, to) => { if (reading?.key === entry.key && reading.personal?.version === from) reading.personal.version = to; },
   side: sideShown, hidden: outOfSight, keepPlace, language: showLanguage,
   restore: (reader, index, box) => { box.innerHTML = readerHTML(reader, index); },
@@ -4667,7 +4677,7 @@ exact = globalThis.createExactMarks({
 });
 
 shelf = globalThis.createShelf({
-  $, esc, button, option, post, notify, errorText,
+  $, esc, button, option, post, notify, errorText, modal, close: () => $("dialog").close(), subscribed: () => inbox?.sources.map(source => source.name) ?? [],
   // A late reply must not redraw a page on which something is being typed.
   rerender: () => { if (inbox) isShelf() || ["brief", "browse", "lookback"].includes(view) ? render() : renderSide(); },
   fillColumn,
@@ -4713,7 +4723,7 @@ lookback = globalThis.createLookBack({
   capabilities: () => capabilities, lost: () => disconnect("会话已失效，请重新连接。", true),
   day: time => shelf.when(time), row: item => shelf.row(item), opener: item => shelf.opener(item, item.title || "未命名"),
   week: () => shelf.weekTool(), reports: () => shelf.count("报告"), readable: item => item.kind !== "doc" || !documentAccess.unavailable.has(item.id),
-  plain: quote => readerView.text(quote, 0, readerView.survey([quote])).trim(),
+  quote: readerView.quote,
   agenda: () => research?.renderToday() ?? "", canAsk: () => canOpenView("review"), ask: askLibrary,
   read: (kind, id, { opener, section, paragraph }) => openReader(kind, { dataset: { value: id } }, null, { opener, section, paragraph }),
   show: choose => {
@@ -4764,7 +4774,7 @@ answers = globalThis.createAnswers({
   $, esc, button, modal, notify, post, run, errorText, offline: connectionFailure, rerender: () => { if (inbox && view === "review") render(); },
   fail: (status, message) => new APIError(status, message),
   capabilities: () => capabilities, lost: () => disconnect("会话已失效，请重新连接。", true),
-  listed: asksHere, gathered, review: () => content, picks: () => picks, sources: reviewSources, paragraphs, most: mostPicks, pick: addPicks,
+  listed: asksHere, gathered, review: () => content, picks: () => picks, sources: reviewSources, paragraphs, quote: readerView.quote, most: mostPicks, pick: addPicks,
   size: words => new TextEncoder().encode(JSON.stringify([reviewSources(), content, words])).length,
   reportKey: text => JSON.stringify([text, reviewSources()]), reading: () => reading, save: saveText, added: addedToShelf,
   expiring: () => reviewDeadline > 0,

@@ -66,6 +66,11 @@ struct YouTubeCaptionSelectionTests {
         #expect(try YouTubeCaptions.select(data) == .init(code: "en", manual: true))
     }
 
+    @Test func originalRecognitionWinsOverAWrittenTranslation() throws {
+        let data = try listing(language: "en", manual: ["zh-Hans": "vtt"], automatic: ["en-orig": "vtt", "en": "vtt"])
+        #expect(try YouTubeCaptions.select(data) == .init(code: "en-orig", manual: false))
+    }
+
     @Test func infersUnlistedLanguageFromUniqueOriginalFamily() throws {
         let data = try listing(manual: ["fr": "vtt"],
                                automatic: ["ja-orig": "vtt", "ja-JP-orig": "vtt", "en": "vtt"])

@@ -955,8 +955,8 @@ struct WorkspaceView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 7) {
                                 Text(note.label).font(.caption).foregroundStyle(prefs.accent)
-                                Text(note.quote).lineLimit(5)
-                                if !note.comment.isEmpty { Text(note.comment).foregroundStyle(Theme.muted) }
+                                QuoteWords(blocks: QuoteMarkup.folded(QuoteMarkup.blocks(note.quote), characters: 120).blocks, size: 13.5)
+                                if !note.comment.isEmpty { CommentBox(text: note.comment, size: 12.5) }
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }.buttonStyle(.plain).help("定位原文")
                     }

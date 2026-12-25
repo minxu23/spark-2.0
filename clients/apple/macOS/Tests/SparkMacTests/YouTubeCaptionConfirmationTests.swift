@@ -17,7 +17,7 @@ struct YouTubeCaptionConfirmationTests {
     }
 
     private var available: Data {
-        Data(#"{"language":"en","subtitles":{"zh":[{"ext":"srt"}]},"automatic_captions":{"en-orig":[{"ext":"vtt"}]}}"#.utf8)
+        Data(#"{"language":"en","subtitles":{"en":[{"ext":"srt"}]},"automatic_captions":{"en-orig":[{"ext":"vtt"}]}}"#.utf8)
     }
 
     @Test(arguments: [false, true])
@@ -29,7 +29,7 @@ struct YouTubeCaptionConfirmationTests {
             lists += 1
             return lists == 1 ? first : available
         }, wait: { waits.append($0) })
-        #expect(result.track == .init(code: "zh", manual: true, format: "srt"))
+        #expect(result.track == .init(code: "en", manual: true, format: "srt"))
         #expect(result.info == available)
         #expect(lists == (initiallyEmpty ? 2 : 1))
         #expect(waits == (initiallyEmpty ? [.seconds(10)] : []))
