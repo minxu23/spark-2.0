@@ -75,7 +75,16 @@ enum YouTubeCaptions {
                 return Track(code:key,manual:index==0,format:format)
             }
         }
-        let reported = (info["language"] as? String).map(normalize)
+        // YouTube marks the original among several voices. The language of the whole listing is that of the format
+        // yt-dlp would download, which can be a dub.
+        var spoken: [String: String] = [:]
+        for case let item as [String: Any] in info["formats"] as? [Any] ?? [] {
+            guard let code = (item["language"] as? String).map(normalize), item["acodec"] as? String != "none",
+                  (item["language_preference"] as? NSNumber)?.doubleValue ?? 0 >= 10
+                      || (item["format_note"] as? String)?.lowercased().contains("original") == true else { continue }
+            if spoken[family(code)] == nil { spoken[family(code)] = code }
+        }
+        let reported = (spoken.count == 1 ? spoken.first?.value : nil) ?? (info["language"] as? String).map(normalize)
         let originalFamilies = Set(candidates.compactMap { track -> String? in
             let code = normalize(track.code)
             guard !track.manual, code.hasSuffix("-orig") else { return nil }

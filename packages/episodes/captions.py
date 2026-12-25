@@ -102,6 +102,19 @@ def _family(code):
     return language
 
 
+def _spoken(info):
+    """The language that YouTube marks as the original among several voices, or None."""
+    marked = {}
+    for item in info.get("formats") or []:
+        if not isinstance(item, dict) or not isinstance(item.get("language"), str) or item.get("acodec") == "none":
+            continue
+        preference = item.get("language_preference")
+        if isinstance(preference, (int, float)) and preference >= 10 or "original" in str(item.get("format_note")).lower():
+            code = _normal(item["language"])
+            marked.setdefault(_family(code), code)
+    return next(iter(marked.values())) if len(marked) == 1 else None
+
+
 def select(info):
     """The best track as (code, written by a person, format). Raise no_captions only when that is certain."""
     manual, automatic = info.get("subtitles"), info.get("automatic_captions")
@@ -118,7 +131,8 @@ def select(info):
             form = next((name for name in ("vtt", "srt") if name in formats), None)
             if form:
                 tracks.append((code, written, form))
-    reported = _normal(info["language"]) if isinstance(info.get("language"), str) else ""
+    # The language of the whole listing is that of the format yt-dlp would download, which can be a dub.
+    reported = _spoken(info) or (_normal(info["language"]) if isinstance(info.get("language"), str) else "")
     originals = {_family(_normal(code)) for code, written, _ in tracks if not written and _normal(code).endswith("-orig")}
     # An unlabeled listing can identify the source only when its recognition tracks agree.
     if re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", reported) and reported != "und":

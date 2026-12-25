@@ -25,6 +25,17 @@ CREATE TABLE IF NOT EXISTS job_media(job TEXT PRIMARY KEY REFERENCES jobs(id), d
 CREATE TABLE IF NOT EXISTS job_models(job TEXT PRIMARY KEY REFERENCES jobs(id), choice TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS job_steps(job TEXT REFERENCES jobs(id), key TEXT, value TEXT NOT NULL, PRIMARY KEY(job,key));
 CREATE INDEX IF NOT EXISTS jobs_waiting ON jobs(created) WHERE state='queued';
+-- The manuscript that a task had before its captions were asked for again. It comes back when there are no new ones.
+CREATE TABLE IF NOT EXISTS job_former(job TEXT PRIMARY KEY REFERENCES jobs(id), transcript TEXT NOT NULL, summary TEXT, highlights TEXT,
+                                      source TEXT, format TEXT, digest TEXT, body BLOB, duration INTEGER, starts TEXT);
+CREATE TRIGGER IF NOT EXISTS job_came_back AFTER UPDATE OF state ON jobs
+WHEN NEW.state IN ('failed','cancelled') AND EXISTS (SELECT 1 FROM job_former WHERE job=NEW.id) BEGIN
+    INSERT OR REPLACE INTO job_captions(job,format,digest,body) SELECT job,format,digest,body FROM job_former WHERE job=NEW.id AND body IS NOT NULL;
+    INSERT OR REPLACE INTO job_media SELECT job,duration,starts FROM job_former WHERE job=NEW.id AND starts IS NOT NULL;
+    UPDATE jobs SET (state,transcript,summary,highlights,source)=
+        (SELECT 'done',transcript,summary,highlights,source FROM job_former WHERE job=NEW.id) WHERE id=NEW.id;
+    DELETE FROM job_former WHERE job=NEW.id;
+END;
 """
 CAPTION_FIELDS = {"rawTranscriptBase64", "rawTranscriptFormat", "rawTranscriptSHA256"}
 
@@ -86,6 +97,7 @@ def reuse_asr(db, job):
         db.execute("INSERT INTO job_captions(job,format,digest,body) VALUES(?,'txt',?,?)",
                    (job["id"], row["digest"], row["body"]))
         db.execute("INSERT OR REPLACE INTO job_media SELECT ?,duration,starts FROM job_media WHERE job=?", (job["id"], row["id"]))
+        db.execute("DELETE FROM job_former WHERE job=?", (job["id"],))
         entitle(db, job["id"], (db.execute("SELECT title FROM job_titles WHERE job=?", (row["id"],)).fetchone() or [""])[0])
         emit(db, job["owner"], "asr_reused", job["id"])
         return True
@@ -186,6 +198,22 @@ def agreed(space, db, member, key):
 def unfinished(space, db, member, row):
     """A saved manuscript whose summary can still be written."""
     return bool(row["state"] == "done" and row["transcript"] and not row["summary"] and chosen(space, db, member))
+
+
+def recollectable(space, row):
+    """Captions of YouTube can be fetched again, for example when they were in the language of a dub."""
+    return bool(space.own_models and space.enabled and row["state"] == "done" and row["transcript"] and row["source"] == "youtube")
+
+
+def recollect(space, db, key):
+    """Begin the task again from its captions, and keep what it had until the new ones are there."""
+    from . import relays
+    db.execute("""INSERT OR REPLACE INTO job_former SELECT j.id,j.transcript,j.summary,j.highlights,j.source,c.format,c.digest,c.body,m.duration,m.starts
+                  FROM jobs j LEFT JOIN job_captions c ON c.job=j.id LEFT JOIN job_media m ON m.job=j.id WHERE j.id=?""", (key,))
+    for table in ("job_captions", "job_media", "job_steps", "job_audio"):
+        db.execute(f"DELETE FROM {table} WHERE job=?", (key,))
+    relays.forget(space, db, key)
+    db.execute("UPDATE jobs SET state='queued',transcript=NULL,summary=NULL,highlights=NULL,source=NULL,error=NULL WHERE id=?", (key,))
 
 
 def require_local_terms():
@@ -491,6 +519,7 @@ def step(space, execute, lane=None, claimed=None):
             elif task["stage"] != "summarize":
                 c.execute("UPDATE jobs SET state=?,transcript=?,source=?,highlights=? WHERE id=?",
                           (later, result["transcript"], result["source"], result["highlights"], key))
+                c.execute("DELETE FROM job_former WHERE job=?", (key,))
                 if own:
                     entitle(c, key, result.get("title"))
                     c.execute("INSERT OR REPLACE INTO job_media VALUES(?,?,?)", (key, result["duration"], json.dumps(result["starts"])))
