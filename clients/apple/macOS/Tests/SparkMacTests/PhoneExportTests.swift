@@ -124,6 +124,12 @@ import SparkMobile
         let kept = try String(contentsOf: #require(FileManager.default.contentsOfDirectory(at: target.appendingPathComponent("Reading"), includingPropertiesForKeys: nil).first), encoding: .utf8)
         #expect(["我的批注", "很好。", "我的备注", "标签一"].allSatisfy(kept.contains))
 
+        // A drawing on the web comes as a photo.
+        let svg = Data(#"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="red"/></svg>"#.utf8)
+        let drawn = root.appendingPathComponent("drawn/Local")
+        let (sketched, _) = try await PhoneExport.copy(library, to: drawn, load: { .init(svg, $0.url!) })
+        #expect((sketched.loaded, sketched.webPictures) == (1, 0))
+
         // A small batch has the same ids, so the whole export later adds only the rest.
         let small = root.appendingPathComponent("small/Local")
         let first = try await PhoneExport.copy(library, to: small, some: 0, load: Self.offline).1

@@ -6,11 +6,11 @@ import SparkCore
 /// Every feed has a file of its own, written once its new articles are in the library.
 @MainActor @Observable public final class Subscriptions {
     public struct Answer: Sendable {
-        let data: Data
+        public let data: Data
         /// Where it lay in the end.
-        let address: URL
+        public let address: URL
         /// The address to ask from now on. A detour that the server calls a passing one does not count.
-        let lasting: URL
+        public let lasting: URL
 
         public init(_ data: Data, _ address: URL, lasting: URL? = nil) { (self.data, self.address, self.lasting) = (data, address, lasting ?? address) }
     }

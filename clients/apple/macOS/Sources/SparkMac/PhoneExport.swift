@@ -63,6 +63,12 @@ enum PhoneExport {
 
     @MainActor static func copy(_ source: URL, to target: URL, log: Data? = nil, subscriptions: Data? = nil, some: Int? = nil, repairs: Bool = false,
                                 load: @escaping Subscriptions.Load = Subscriptions.network) async throws -> (Report, PhoneCopy.Tally) {
+        // The loader takes no drawings, so they come to it as photos.
+        let load: Subscriptions.Load = { [load] request in
+            let answer = try await load(request)
+            guard isDrawing(answer.data), let photo = drawn(answer.data) else { return answer }
+            return .init(photo, answer.address, lasting: answer.lasting)
+        }
         let location = try LibraryLocation(source)
         guard !(real(target) + "/").hasPrefix(location.folder.path + "/") else { throw LibraryIssue.protected }
         let library = try await LocalLibrary.load(LocalLibrary.scan(location), indexing: false)
@@ -171,6 +177,11 @@ enum PhoneExport {
             chosen.formUnion(group.sorted { (date($0), $0.id) > (date($1), $1.id) }.prefix(newest).map(\.id))
         }
         return chosen
+    }
+
+    static func isDrawing(_ data: Data) -> Bool {
+        let start = String(decoding: data.prefix(600), as: UTF8.self).drop { $0.isWhitespace || $0 == "\u{FEFF}" }.lowercased()
+        return start.hasPrefix("<svg") || start.hasPrefix("<?xml") && start.contains("<svg")
     }
 
     static func isUnreadable(_ data: Data) -> Bool {
