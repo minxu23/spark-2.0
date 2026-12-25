@@ -1,0 +1,394 @@
+package dev.sparkcloud.spark2.core
+
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import kotlin.time.measureTime
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Tidying the library at a word of the person. The model here is a made one. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class OrganizeTest {
+    private val root: File = Files.createTempDirectory("spark-organizer").toFile()
+    private var time = 1_790_000_000L
+    private val asked = mutableListOf<String>()
+    private val answers = mutableListOf<String>()
+    private val keys = object : ModelKeys {
+        val all = mutableMapOf<String, String>()
+        override fun key(name: String) = all[name]
+        override fun set(name: String, key: String): Boolean { all[name] = key; return true }
+    }
+    private val load = object : FeedSource.Load {
+        override suspend fun load(address: String, body: String?, mark: String?) = throw WebLoader.Refused(404)
+        override suspend fun load(address: String, body: String?, mark: String?, headers: Map<String, String>) = throw WebLoader.Refused(404)
+    }
+
+    @After fun clean() { root.deleteRecursively() }
+
+    private fun TestScope.session() = StandardTestDispatcher(testScheduler).let { here ->
+        MobileSession(MemoryStore(), FakeService(), backgroundScope, here, File(root, "Reading"),
+            Standalone(LocalLibrary(File(root, "Local"), here) { time }, { throw PageReader.Offline() }, { _, _ -> throw IOException("gone") }, { PictureFitter.Answer.Missing }, load, keys, { question ->
+                asked += json.parseToJsonElement(question.body).jsonObject["messages"]!!.jsonArray[0].jsonObject["content"]!!.jsonPrimitive.content
+                ModelClient.Reply(200, """{"choices":[{"finish_reason":"stop","message":{"content":${json.encodeToString(answers.removeAt(0))}}}]}""")
+            })) { time }.also {
+            it.showLibrary()
+            assertNull(it.episodes!!.assistant.save(ModelChoice(ModelChoice.Provider.OPEN_ROUTER, "maker/model"), "synthetic"))
+        }
+    }
+
+    private val MobileSession.organizer get() = episodes!!.organizer
+    private suspend fun MobileSession.add(id: String, title: String, body: String = "正文。", category: String = "剪藏", source: String = "报", link: String? = null, feed: String? = null, daysAgo: Int = 0) {
+        val at = time - daysAgo * 86_400L
+        library!!.make(LocalLibrary.Entry(id = id, title = title, rev = 1, created = at, updated = at, category = category, source = source, summary = "", link = link, feed = feed), body)
+    }
+    private fun key(id: String) = ShelfItem.Key(ResourceKind.DOC, id)
+    private fun MobileSession.tags(id: String) = openLibrary()!!.store.record(key(id)).tags
+    private fun MobileSession.tag(id: String, vararg tags: String) = openLibrary()!!.retag(listOf(key(id))) { tags.toList() }
+    private suspend fun MobileSession.body(id: String) = library!!.content(id).body
+    /** Files are written on another thread, whose time is a real one. */
+    private suspend fun TestScope.until(what: String, isDone: () -> Boolean) {
+        repeat(500) { runCurrent(); if (isDone()) return; runBlocking { delay(10) } }
+        throw AssertionError("Not yet: $what")
+    }
+    private suspend fun TestScope.ask(session: MobileSession, words: String, vararg said: String): Organizer.Message? {
+        answers += said
+        val before = session.organizer.state.value.messages.size
+        session.organizer.ask(words)
+        until("answer") { !session.organizer.state.value.isAsking }
+        return session.organizer.state.value.messages.drop(before).lastOrNull { !it.isMine }
+    }
+    private fun MobileSession.card(id: String) = organizer.state.value.messages.flatMap { it.cards }.first { it.id == id }
+    private suspend fun TestScope.run(session: MobileSession, card: Organizer.Card): Organizer.Operation? {
+        session.organizer.run(card.id)
+        until("run") { !session.card(card.id).isRunning }
+        return session.organizer.state.value.operations.firstOrNull { it.id == session.card(card.id).operation }
+    }
+    private suspend fun TestScope.undo(session: MobileSession, id: String): Organizer.Operation {
+        session.organizer.undo(id)
+        fun now() = session.organizer.state.value.operations.first { it.id == id }
+        until("undo") { !now().isUndoing }
+        return now()
+    }
+    private fun plan(vararg plans: String) = """{"reply": "好的", "plans": [${plans.joinToString()}]}"""
+
+    // Rules
+
+    @Test fun conditionsAreCheckedBeforeAnythingIsLookedFor() {
+        fun where(text: String, isFree: Boolean = false) = Plan.where(json.parseToJsonElement(text), isFree) { "a" }
+        val one = Where.Subject("a", "Ｓｐａｒｋ 笔记", "剪藏", "a16z", "https://www.news.example.com/x", listOf("甲"), "2026-12-01")
+        for (text in listOf("""{"domains": ["example.com"]}""", """{"domains": ["*.News.example.com"]}""", """{"title_contains": "spark"}""", """{"source_contains": "A16Z", "has_tag": "甲"}""", """{"date_from": "2026-12-01", "date_to": "2026-12-01"}""", """{"articles": [1]}""", """{"lacks_tag": "乙"}"""))
+            assertTrue(text, where(text).matches(one))
+        for (text in listOf("""{"domains": ["ample.com"]}""", """{"title_contains": "火花"}""", """{"has_tag": "乙"}""", """{"lacks_tag": "甲"}""", """{"date_from": "2026-12-02"}""", """{"categories": ["论文"]}"""))
+            assertFalse(text, where(text).matches(one))
+        // Nothing that a model leaves out or makes up may turn into the whole library.
+        for (text in listOf("{}", """{"title": "x"}""", """{"categories": []}""", """{"categories": ["视频"]}""", """{"domains": ["https://x.com/a"]}""", """{"title_contains": " "}""", """{"title_contains": 3}""", """{"date_from": "昨天"}""", """{"date_from": "2026-12-02", "date_to": "2026-12-01"}""", """[]"""))
+            try { where(text); throw AssertionError(text) } catch (_: Plan.Wrong) {}
+        assertTrue(where("{}", true).isEmpty)
+        assertEquals("来源名里有「a16z」的 3 篇信息", Where(listOf("信息"), source = "a16z").words(3))
+    }
+
+    @Test fun plansThatAreNotKnownAreRefused() {
+        fun of(text: String) = Plan.of(json.parseToJsonElement(text)) { "a" }
+        for (text in listOf("""{"action": "delete", "where": {"title_contains": "a"}}""", """{"action": "add_tag", "tag": "甲"}""", """{"action": "add_tag", "tag": " ", "where": {"title_contains": "a"}}""", """{"action": "fold", "name": "组", "where": {"has_tag": "甲"}}""",
+                            """{"action": "edit", "key": "body", "value": "x", "where": {"title_contains": "a"}}""", """{"action": "edit", "key": "published", "value": "2026-13-01", "where": {"title_contains": "a"}}""", """{"action": "replace_text", "find": "a\nb", "replace": "", "where": {"title_contains": "a"}}""",
+                            """{"action": "merge", "src": ["甲"], "dst": "甲"}""", """{"action": "query", "tag": "甲"}""", """3"""))
+            try { of(text); throw AssertionError(text) } catch (_: Plan.Wrong) {}
+        assertEquals(Plan.Merge(listOf("乙"), "甲"), of("""{"action": "merge", "src": ["甲", "乙"], "dst": "甲", "where": null}"""))
+        assertEquals(1, Plan.read("```json\n{\"reply\": \"\", \"plans\": [{}]}\n```").plans.size)
+        for (text in listOf("好的", "{}", """{"reply": "a", "plans": 3}""", "[]")) try { Plan.read(text); throw AssertionError(text) } catch (_: Plan.Wrong) {}
+    }
+
+    @Test fun onlyPlainWordsAreReplaced() {
+        val text = "旧词 [旧词](https://a.example/旧词) ![[旧词.png]] `旧词` https://b.example/旧词 旧词\n```\n旧词\n```\n\$\$\n旧词\n\$\$\n<旧词> 旧词"
+        val places = PlainWords.find(text, "旧词", true, 100)
+        assertEquals("新 [新](https://a.example/旧词) ![[旧词.png]] `旧词` https://b.example/旧词 新\n```\n旧词\n```\n\$\$\n旧词\n\$\$\n<旧词> 新", PlainWords.replace(text, places, "新"))
+        assertEquals(1, PlainWords.find("![图 1](a.png) 见[^1]，共 1 处", "1", true, 9).size)
+        assertEquals(2, PlainWords.find("Spark spark", "SPARK", false, 9).size)
+        assertEquals(0, PlainWords.find("Spark spark", "SPARK", true, 9).size)
+        val hostile = "![[".repeat(60_000) + "](".repeat(60_000) + "`".repeat(9999) + "a"
+        assertTrue(measureTime { PlainWords.find(hostile, "a", true, 100) } < 5.seconds)
+    }
+
+    // Asking
+
+    @Test fun theModelLooksBeforeItAnswers() = runTest {
+        val session = session()
+        session.add("a", "早晨的写作", "# 早晨\n第一段。\n\n## 方法\n先写三页。")
+        session.add("b", "别的")
+        session.tag("a", "写作")
+        val answer = ask(session, "哪些讲写作", """{"tools": [{"name": "list_articles", "args": {"where": {"title_contains": "写作"}}}, {"name": "delete_all"}]}""",
+                         """{"tools": [{"name": "read_article", "args": {"article": 1, "heading": "方法"}}]}""", plan("""{"action": "query", "where": {"articles": [1]}}"""))!!
+        assertTrue("写作（1）" in asked[0] && "哪些讲写作" in asked[0])
+        assertFalse("早晨的写作" in asked[0])
+        assertTrue("1 | 早晨的写作 | 报" in asked[1] && "没有这个工具" in asked[1])
+        assertTrue("先写三页" in asked[2] && "第一段" !in asked[2])
+        assertEquals(listOf("a"), answer.cards.single().preview!!.rows.map { it.id })
+        assertFalse(answer.cards.single().preview!!.canRun)
+        // It only listed them, so there is nothing to do and nothing to take back.
+        session.organizer.run(answer.cards.single().id)
+        runCurrent()
+        assertTrue(session.organizer.state.value.operations.isEmpty())
+    }
+
+    @Test fun aNumberThatWasNeverGivenIsRefused() = runTest {
+        val session = session()
+        session.add("a", "甲")
+        val answer = ask(session, "加标签", plan("""{"action": "add_tag", "tag": "新", "where": {"articles": [7]}}""", """{"action": "add_tag", "tag": "新", "where": {}}"""))!!
+        assertTrue(answer.cards.all { it.preview == null && it.problem != null })
+    }
+
+    @Test fun anAnswerThatMakesNoSenseGivesTheWordsBack() = runTest {
+        val session = session()
+        session.add("a", "甲")
+        assertNull(ask(session, "整理一下", "当然可以！"))
+        assertEquals("整理一下", session.organizer.draft)
+        assertNotNull(session.organizer.state.value.problem)
+        assertTrue(session.organizer.state.value.messages.isEmpty())
+        // The same words are asked anew and not answered from the file.
+        assertNotNull(ask(session, "整理一下", """{"reply": "要整理什么？"}"""))
+        assertEquals(2, asked.size)
+        assertEquals("", session.organizer.draft)
+    }
+
+    @Test fun whatIsNotPossibleIsRemembered() = runTest {
+        val session = session()
+        session.add("a", "甲")
+        repeat(2) { ask(session, "把图标换掉", """{"reply": "这个我做不了。没有换图标的动作。", "plans": []}""") }
+        val refusal = session.organizer.state.value.refusals.single()
+        assertEquals(2, refusal.count)
+        assertEquals("没有换图标的动作。", refusal.reason)
+        // Its own refusal would make a small model refuse again.
+        assertFalse("你：这个我做不了" in asked.last())
+        session.organizer.forgetRefusal(refusal.id)
+        assertTrue(session.organizer.state.value.refusals.isEmpty())
+    }
+
+    // Doing it and taking it back
+
+    @Test fun tagsAreChangedOnlyWhereThePersonSawIt() = runTest {
+        val session = session()
+        for (id in listOf("a", "b", "c")) session.add(id, "机器人 $id")
+        session.tag("a", "旧")
+        session.tag("b", "新")
+        val card = ask(session, "加标签", plan("""{"action": "add_tag", "tag": "新", "where": {"title_contains": "机器人"}}"""))!!.cards.single()
+        assertEquals(setOf("a", "c"), card.preview!!.rows.mapTo(HashSet()) { it.id })
+        // One goes and one comes meanwhile.
+        session.library!!.setArchived("c", true)
+        session.add("d", "机器人 d")
+        val done = run(session, card)!!
+        assertEquals("改了 1 篇", done.result)
+        assertEquals(listOf("旧", "新"), session.tags("a"))
+        assertTrue(session.tags("d").isEmpty())
+        session.tag("a", "旧", "新", "后来的")
+        assertTrue(undo(session, done.id).isUndone)
+        assertEquals(listOf("旧", "后来的"), session.tags("a"))
+        assertEquals(listOf("新"), session.tags("b"))
+    }
+
+    @Test fun tagsAreMerged() = runTest {
+        val session = session()
+        for (id in listOf("a", "b")) session.add(id, id)
+        session.tag("a", "机器人技术", "x", "机器人")
+        session.tag("b", "机器人技术")
+        val card = ask(session, "合并", plan("""{"action": "merge", "src": ["机器人技术", "没有的"], "dst": "机器人"}"""))!!.cards.single()
+        val done = run(session, card)!!
+        assertEquals(listOf("机器人", "x"), session.tags("a"))
+        assertEquals(listOf("机器人"), session.tags("b"))
+        undo(session, done.id)
+        assertEquals(setOf("机器人技术", "x", "机器人"), session.tags("a").toSet())
+        assertEquals(listOf("机器人技术"), session.tags("b"))
+    }
+
+    @Test fun wordsAreReplacedBelowTheSummary() = runTest {
+        val session = session()
+        session.add("a", "甲", "原网页：https://a.example/x\n\n旧词第一次。\n\n旧词第二次。", daysAgo = 5)
+        session.library!!.finish("a", "- 小结里的旧词", "一句话", "maker/model")
+        session.add("p", "节目", "旧词", category = "播客")
+        val before = session.body("a")
+        val old = session.library!!.entry("a")!!
+        val card = ask(session, "替换", plan("""{"action": "replace_text", "find": "旧词", "replace": "新词", "where": {"categories": ["剪藏", "播客"]}}"""))!!.cards.single()
+        assertEquals(listOf("a"), card.preview!!.rows.map { it.id })
+        assertEquals(2, card.preview.rows.single().samples.size)
+        val done = run(session, card)!!
+        assertEquals(before.replace("旧词第", "新词第"), session.body("a"))
+        val new = session.library!!.entry("a")!!
+        assertEquals(old.updated to old.summary, new.updated to new.summary)
+        // The summary is still known for one, so another one takes its place.
+        session.library!!.finish("a", "- 又一份小结", "一句话", "maker/model")
+        assertFalse("小结里的旧词" in session.body("a"))
+        assertTrue("新词第一次" in session.body("a"))
+        assertTrue(undo(session, done.id).isUndone)
+        assertTrue(session.body("a").let { "旧词第一次" in it && "又一份小结" in it })
+    }
+
+    @Test fun aReplacementIsTakenBackToTheLetter() = runTest {
+        val session = session()
+        val text = "旧词  \n\n\n尾部旧词\n"
+        session.add("a", "甲", text)
+        val before = session.body("a")
+        val done = run(session, ask(session, "替换", plan("""{"action": "replace_text", "find": "旧词", "replace": "", "where": {"title_contains": "甲"}}"""))!!.cards.single())!!
+        assertFalse("旧词" in session.body("a"))
+        assertEquals("", undo(session, done.id).remark)
+        assertEquals(before, session.body("a"))
+    }
+
+    @Test fun anArticleThatChangedSinceIsLeftAlone() = runTest {
+        val session = session()
+        session.add("a", "甲", "旧词")
+        val card = ask(session, "替换", plan("""{"action": "replace_text", "find": "旧词", "replace": "新词", "where": {"title_contains": "甲"}}"""))!!.cards.single()
+        session.library!!.amend("a", 1, "旧词，还有我刚写的") { it }
+        assertNull(run(session, card))
+        assertNotNull(session.card(card.id).problem)
+        assertEquals("旧词，还有我刚写的", session.body("a"))
+        assertTrue(session.organizer.state.value.operations.isEmpty())
+    }
+
+    @Test fun fieldsAreChanged() = runTest {
+        val session = session()
+        session.add("a", "甲", source = "")
+        session.add("b", "乙", source = "订阅名", feed = "f")
+        val cards = ask(session, "改", plan("""{"action": "edit", "key": "source", "value": "新来源", "where": {"categories": ["剪藏"]}}""", """{"action": "edit", "key": "title", "value": "同名", "where": {"categories": ["剪藏"]}}""",
+                                           """{"action": "edit", "key": "published", "value": "2026-01-02", "where": {"title_contains": "甲"}}"""))!!.cards
+        assertNotNull(cards[1].preview!!.blocked)
+        val source = run(session, cards[0])!!
+        assertEquals("新来源" to "订阅名", session.library!!.entry("a")!!.source to session.library!!.entry("b")!!.source)
+        // The first card changed the same article, and the person agreed to both.
+        val done = run(session, cards[2])!!
+        assertEquals("2026-01-02", day(session.library!!.entry("a")!!.published!!).toString())
+        // Each goes back by itself, in any order.
+        assertTrue(undo(session, source.id).isUndone)
+        assertEquals("" to "2026-01-02", session.library!!.entry("a")!!.let { it.source to day(it.published!!).toString() })
+        assertTrue(undo(session, done.id).isUndone)
+        assertNull(session.library!!.entry("a")!!.published)
+        val title = run(session, ask(session, "标题", plan("""{"action": "edit", "key": "title", "value": "新标题", "where": {"title_contains": "甲"}}"""))!!.cards.single())!!
+        session.library!!.amend("a", session.library!!.entry("a")!!.rev, null) { it.copy(title = "我改的") }
+        undo(session, title.id).let { assertEquals("这篇后来又改过，没有动。" to false, it.remark to it.isUndone) }
+        assertEquals("我改的", session.library!!.entry("a")!!.title)
+    }
+
+    @Test fun aSourceGetsAnotherName() = runTest {
+        val session = session()
+        val feeds = session.subscriptions!!
+        feeds.add(feeds.listing("""<opml version="2.0"><body><outline text="旧名" type="rss" xmlUrl="https://a.example/feed"/><outline text="另一个" type="rss" xmlUrl="https://b.example/feed"/></body></opml>""".toByteArray())!!, 1)
+        session.add("a", "甲", source = "旧名", feed = feeds.state.value.feeds.first { it.title == "旧名" }.id)
+        val cards = ask(session, "改名", plan("""{"action": "rename_source", "source": "旧名", "name": "新名"}""", """{"action": "rename_source", "source": "旧名", "name": "另一个"}""", """{"action": "rename_source", "source": "没有的", "name": "新名"}"""))!!.cards
+        assertTrue("旧名（订阅，1）" in asked.last())
+        assertNotNull(cards[1].preview!!.blocked)
+        assertNotNull(cards[2].preview!!.blocked)
+        val done = run(session, cards[0])!!
+        assertEquals("新名", session.library!!.entry("a")!!.source)
+        assertTrue(undo(session, done.id).isUndone)
+        assertEquals("旧名", session.library!!.entry("a")!!.source)
+        assertEquals(setOf("旧名", "另一个"), feeds.state.value.feeds.mapTo(HashSet()) { it.title })
+    }
+
+    @Test fun thoughtsAreWrittenAndTakenBack() = runTest {
+        val session = session()
+        session.add("a", "甲")
+        fun thoughts() = session.openLibrary()!!.store.record(key("a")).reflection
+        val first = ask(session, "写", """{"tools": [{"name": "list_articles", "args": {}}]}""", plan("""{"action": "write_note", "article": 1, "note": "第一次"}"""))!!.cards.single()
+        val done = run(session, first)!!
+        assertEquals("第一次", thoughts())
+        val second = ask(session, "再写", plan("""{"action": "write_note", "article": "#1", "note": "第二次"}"""))!!.cards.single()
+        assertEquals("第一次", second.preview!!.earlier)
+        val again = run(session, second)!!
+        undo(session, done.id).let { assertEquals("读后感后来又改过，没有动。" to false, it.remark to it.isUndone) }
+        undo(session, again.id)
+        assertEquals("第一次", thoughts())
+    }
+
+    /** Words of one account must not reach another one by a way round. */
+    @Test fun whereTheThoughtsCameFromIsKept() = runTest {
+        val session = session()
+        session.add("a", "甲")
+        val connection = session.openLibrary()!!
+        connection.reflect(key("a"), "从账号甲来的", "account")
+        ask(session, "看", """{"tools": [{"name": "list_articles", "args": {}}]}""", """{"reply": "一篇"}""")
+        val done = run(session, ask(session, "清除", plan("""{"action": "write_note", "article": 1, "note": ""}"""))!!.cards.single())!!
+        assertNull(connection.store.record(key("a")).reflectionOrigin)
+        undo(session, done.id)
+        assertEquals("从账号甲来的" to "account", connection.store.record(key("a")).let { it.reflection to it.reflectionOrigin })
+    }
+
+    @Test fun aGroupFoldsWhatIsThereAndWhatComes() = runTest {
+        val session = session()
+        for (id in listOf("a", "b")) session.add(id, "贴文 $id", link = "https://x.com/$id")
+        session.add("c", "别的")
+        val card = ask(session, "折叠", plan("""{"action": "fold", "name": "推文", "where": {"domains": ["x.com"]}}"""))!!.cards.single()
+        val done = run(session, card)!!
+        val connection = session.openLibrary()!!
+        val rule = connection.folded!!.rules.value.single()
+        session.add("d", "贴文 d", link = "https://mobile.x.com/d")
+        connection.shelf.reload()
+        val items = connection.shelf.state.value.items
+        assertEquals(4, items.size)
+        assertEquals(2, connection.folded.fold(items).size)
+        connection.facets.load()
+        assertEquals(ShelfFacets.Count(rule.id, 3, 3), connection.facets.state.value.value!!.groups.single())
+        val list = connection.list(ShelfFilter(fold = rule))
+        list.reload()
+        assertEquals(setOf("a", "b", "d"), list.state.value.items.mapTo(HashSet()) { it.id })
+        assertEquals(listOf(rule), FoldedSources(File(root, "Local/folded.json")).rules.value)
+        // The same group twice would only be a second name.
+        assertNotNull(ask(session, "再折叠", plan("""{"action": "fold", "name": "又一组", "where": {"domains": ["x.com"]}}"""))!!.cards.single().preview!!.blocked)
+        val gone = run(session, ask(session, "删掉", plan("""{"action": "delete_rule", "rule": "${rule.id}"}"""))!!.cards.single())!!
+        assertTrue(connection.folded.rules.value.isEmpty())
+        undo(session, gone.id)
+        assertEquals(listOf(rule), connection.folded.rules.value)
+        undo(session, done.id)
+        assertTrue(connection.folded.rules.value.isEmpty())
+    }
+
+    @Test fun nothingHappensThatCouldNotBeTakenBack() = runTest {
+        val session = session()
+        session.add("a", "甲", "旧词")
+        val cards = ask(session, "改", plan("""{"action": "add_tag", "tag": "新", "where": {"title_contains": "甲"}}""", """{"action": "replace_text", "find": "旧词", "replace": "新词", "where": {"title_contains": "甲"}}"""))!!.cards
+        // A file stands where the folder should be.
+        File(root, "Local/Organizer").let { it.deleteRecursively(); it.writeText("x") }
+        for (card in cards) { assertNull(run(session, card)); assertTrue("没有改动" in session.card(card.id).problem!!) }
+        assertTrue(session.tags("a").isEmpty())
+        assertEquals("旧词", session.body("a"))
+    }
+
+    @Test fun twoCardsAtOnceKeepBothRecords() = runTest {
+        val session = session()
+        session.add("a", "甲", "旧词")
+        val cards = ask(session, "改", plan("""{"action": "add_tag", "tag": "新", "where": {"title_contains": "甲"}}""", """{"action": "replace_text", "find": "旧词", "replace": "新词", "where": {"title_contains": "甲"}}"""))!!.cards
+        cards.forEach { session.organizer.run(it.id) }
+        until("both") { cards.none { session.card(it.id).isRunning } }
+        val done = session.organizer.state.value.operations
+        assertEquals(2, done.size)
+        done.forEach { session.organizer.undo(it.id) }
+        until("undone") { session.organizer.state.value.operations.all { it.isUndone && !it.isUndoing } }
+        assertTrue(session.tags("a").isEmpty())
+        assertEquals("旧词", session.body("a"))
+    }
+
+    @Test fun operationsOutliveTheApp() = runTest {
+        var session = session()
+        session.add("a", "甲", "旧词")
+        val done = run(session, ask(session, "改", plan("""{"action": "replace_text", "find": "旧词", "replace": "新词", "where": {"title_contains": "甲"}}"""))!!.cards.single())!!
+        session = session()
+        session.organizer.load()
+        assertEquals("改了 1 篇", session.organizer.state.value.operations.single().result)
+        undo(session, done.id)
+        assertEquals("旧词", session.body("a"))
+    }
+}

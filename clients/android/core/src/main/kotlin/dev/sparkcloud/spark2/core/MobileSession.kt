@@ -104,7 +104,7 @@ class Connection internal constructor(
     private fun host(key: ShelfItem.Key): Connection? = if (key.isAway) guests?.service else this
 
     /** Sources that stand as one row. Only the library of this phone has them. */
-    val folded: FoldedSources? = library?.let { FoldedSources(java.io.File(it.root, "folded.json")) }
+    val folded: FoldedSources? = library?.let { FoldedSources(java.io.File(it.root, "folded.json")).also { folded -> it.rules = { folded.rules.value } } }
 
     /** Whether the service knows the parts of the shelf. */
     val hasFacets get() = info.library?.filters == true
@@ -419,10 +419,11 @@ class Connection internal constructor(
 /** What the phone needs to be useful without any service. */
 class Standalone internal constructor(val library: LocalLibrary, val reader: PageReader, val loader: WebLoader, val fitter: PictureFitter, internal val feeds: FeedSource.Load,
                                       internal val keys: ModelKeys = NoKeys, internal val models: ModelClient.Load = ModelClient.Load { throw PageReader.Offline() },
-                                      /** Null when this device cannot write down what is said. */ internal val listener: Listener? = null) {
+                                      /** Null when this device cannot write down what is said. */ internal val listener: Listener? = null,
+                                      internal val tools: SiteTools = SiteTools.None) {
     /** [isOffline] tells a missing network from a site that does not answer. */
-    constructor(library: LocalLibrary, reader: PageReader, fitter: PictureFitter, keys: ModelKeys, listener: Listener?, isOffline: () -> Boolean) :
-        this(library, reader, WebLoader.network, fitter, Web(isOffline), keys, ModelClient.network(isOffline), listener)
+    constructor(library: LocalLibrary, reader: PageReader, fitter: PictureFitter, keys: ModelKeys, listener: Listener?, tools: SiteTools, isOffline: () -> Boolean) :
+        this(library, reader, WebLoader.network, fitter, Web(isOffline), keys, ModelClient.network(isOffline), listener, tools)
 
     private class Web(private val isOffline: () -> Boolean) : FeedSource.Load {
         override suspend fun load(address: String, body: String?, mark: String?) = load(address, body, mark, emptyMap())
@@ -546,7 +547,7 @@ class MobileSession(
         val store = ReadingStore(parts.library.notes, ReadingStore.Identity("local", info.workspace, info.member), scope, background)
         val new = Connection(ReadingClient(LocalLibrary.ROUTE, "local", parts.library.transport(store::states) { local?.guests?.snapshot() }, background), "local", info, ServiceMode.TEAM, Long.MAX_VALUE,
                              this, store, parts.library)
-        new.clipper = Clipper(parts.library, parts.reader, parts.loader, parts.fitter, scope, background) { new.changed(it.id) }
+        new.clipper = Clipper(parts.library, parts.reader, parts.loader, parts.fitter, parts.tools, scope, background) { new.changed(it.id) }
         local = new
         return new
     }
@@ -597,6 +598,7 @@ class MobileSession(
     /** What the reader did last goes to the service before the app sleeps. */
     suspend fun leave() {
         flush()
+        local?.clipper?.leave()
         val connection = _connection.value ?: return
         for (page in connection.pages.values.toList()) if (page.isOpen && page.state.value.document != null) page.leave()
         connection.sync.drain()

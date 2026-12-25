@@ -39,7 +39,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("trial")
         }
     }
@@ -53,6 +53,9 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    // PDFBox brings a library for keys, whose tables for newer methods no PDF uses. They are half as large as Spark itself.
+    packaging.resources.excludes += "org/bouncycastle/pqc/**"
 
     testOptions.unitTests.isIncludeAndroidResources = true
 
@@ -89,6 +92,8 @@ dependencies {
     implementation("androidx.camera:camera-view:1.5.3")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("com.google.zxing:core:3.5.4")
+    // Takes the words out of a PDF. Android itself does that only since version 15.
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16")
     testImplementation("androidx.test.ext:junit:1.3.0")

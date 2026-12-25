@@ -113,6 +113,7 @@ import dev.sparkcloud.spark2.core.ReadingSection
 import dev.sparkcloud.spark2.core.ReadingStyle
 import dev.sparkcloud.spark2.core.ResourceKind
 import dev.sparkcloud.spark2.core.ShelfItem
+import dev.sparkcloud.spark2.core.SitePages
 import dev.sparkcloud.spark2.core.confirmPlace
 import dev.sparkcloud.spark2.core.firstPoints
 import dev.sparkcloud.spark2.core.leave
@@ -129,13 +130,14 @@ internal class Goal(val kind: Kind) { enum class Kind { SUMMARY, TEXT, NOTES, RE
 
 /** Which of the texts is on the screen: what was edited or what was said, and that of this phone or of the service. It is there only when there are several. */
 @Composable
-internal fun VersionCapsule(/** Null when there is only the edited text. */ isSaid: Boolean?, say: (Boolean) -> Unit, versions: List<Connection.Version>, now: ShelfItem.Key, turn: (ShelfItem.Key) -> Unit) {
-    if (isSaid == null && versions.isEmpty()) return
+internal fun VersionCapsule(/** Null when there is only the edited text. */ isSaid: Boolean?, say: (Boolean) -> Unit, versions: List<Connection.Version>, now: ShelfItem.Key, turn: (ShelfItem.Key) -> Unit,
+                            /** What a paper consists of, and what leads there. Its text is what the page shows. */ parts: List<Pair<String, () -> Unit>> = emptyList()) {
+    if (isSaid == null && versions.isEmpty() && parts.isEmpty()) return
     var open by remember { mutableStateOf(false) }
     Box {
         Row(Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = "换一个版本") { open = true }.heightIn(min = 48.dp).padding(vertical = 8.dp).floating(5.dp).heightIn(min = 32.dp).padding(horizontal = 14.dp),
             Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-            Text(if (isSaid != null) (if (isSaid) "文字记录" else "整理稿") else (versions.firstOrNull { it.key == now } ?: versions[0]).title, style = Spark.meta, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (isSaid != null) (if (isSaid) "文字记录" else "整理稿") else if (parts.isNotEmpty()) "原文" else (versions.firstOrNull { it.key == now } ?: versions[0]).title, style = Spark.meta, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon(painterResource(R.drawable.down), null, Modifier.size(13.dp), Spark.colors.muted)
         }
         DropdownMenu(open, { open = false }, containerColor = Spark.colors.bar) {
@@ -145,6 +147,10 @@ internal fun VersionCapsule(/** Null when there is only the edited text. */ isSa
             if (isSaid != null) {
                 entry("整理稿", !isSaid) { say(false) }
                 entry("文字记录", isSaid) { say(true) }
+                if (versions.isNotEmpty()) HorizontalDivider(color = Spark.colors.rule)
+            }
+            if (parts.isNotEmpty()) {
+                parts.forEach { (title, run) -> entry(title, title == "原文", run) }
                 if (versions.isNotEmpty()) HorizontalDivider(color = Spark.colors.rule)
             }
             versions.forEach { one -> entry(one.title, one.key == now) { turn(one.key) } }
@@ -351,19 +357,23 @@ internal fun ReportSources(page: ReaderPage, place: Place) {
 
 /** What is still missing of a page that was collected here. */
 @Composable
-internal fun Clipping(connection: Connection, page: ReaderPage) {
+internal fun Clipping(connection: Connection, page: ReaderPage, place: Place) {
     val clipper = connection.clipper ?: return
     val id = page.item.id
     val states by clipper.states.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     LaunchedEffect(page) { clipper.look(id) }
     val now = states[id] ?: return
+    val original = page.state.collectAsStateWithLifecycle().value.original
     // The text came in while the page was open.
     LaunchedEffect(now.step, now.fetching) { if (now.step == Clipper.State.Step.READY && !now.fetching) page.open() }
     when (now.step) {
-        Clipper.State.Step.READING -> Working("正在取这个网页的正文…")
-        Clipper.State.Step.WAITING -> Note(now.reason ?: "联网后会自动取这个网页的正文。", "现在就取") { scope.launch { clipper.retry(id) } }
-        Clipper.State.Step.FAILED -> Note(now.reason ?: "没有取到正文。", "重试") { scope.launch { clipper.retry(id) } }
+        Clipper.State.Step.READING -> Working("正在取正文…")
+        Clipper.State.Step.WAITING -> Note(now.reason ?: SitePages.notice(original) ?: if (original == null) "还没有取出 PDF 里的文字。" else "联网后会自动取这个网页的正文。", "现在就取") { scope.launch { clipper.retry(id) } }
+        Clipper.State.Step.FAILED -> {
+            Note(now.reason ?: "没有取到正文。", "重试") { scope.launch { clipper.retry(id) } }
+            clipper.proof(original)?.let { PlainButton("打开网页验证") { place.over = Place.Over.Proof(page, it) } }
+        }
         Clipper.State.Step.READY -> if (now.fetching) Working("正在存图片…") else now.pictures?.let { Note(it) }
     }
 }

@@ -498,29 +498,39 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     }
 }
 
-/** Sources that a list shows as one row each, as the groups of Spark 1.0. The person chooses them on this phone. */
+/** Sources and groups that a list shows as one row each, as in Spark 1.0. The person chooses them on this phone. */
 class FoldedSources internal constructor(private val file: File) {
     private val _names = MutableStateFlow(emptySet<String>())
     val names: StateFlow<Set<String>> = _names.asStateFlow()
-    /** False while the file cannot be read, so that it is never written over. */
+    private val _rules = MutableStateFlow(emptyList<FoldRule>())
+    /** An article belongs to the first group that it fits. */
+    val rules: StateFlow<List<FoldRule>> = _rules.asStateFlow()
+    private val ruleFile = File(file.parentFile, "folds.json")
+    /** False while a file cannot be read, so that it is never written over. */
     private var loaded = false
 
     init { load() }
 
     private fun load(): Boolean {
         if (loaded) return true
-        val data = try { file.contents() } catch (_: IOException) { return false }
-        _names.value = data?.let { decodeOrNull<Set<String>>(String(it)) }.orEmpty()
+        val (names, rules) = try { file.contents() to ruleFile.contents() } catch (_: IOException) { return false }
+        _names.value = names?.let { decodeOrNull<Set<String>>(String(it)) }.orEmpty()
+        _rules.value = rules?.let { decodeOrNull<List<FoldRule>>(String(it)) }.orEmpty()
         loaded = true
         return true
     }
 
-    fun holds(item: ShelfItem) = item.source != null && item.source in names.value
+    /** What stands for this article in a list: the identifier of a rule, or the name of a source. */
+    private fun group(item: ShelfItem): String? = rule(item)?.let { "rule ${it.id}" } ?: item.source?.takeIf { it in names.value }?.let { "source $it" }
 
-    /** Only the first row of every folded source, which stands for all of them. */
+    fun rule(item: ShelfItem): FoldRule? = if (rules.value.isEmpty()) null else Where.Subject(item.id, item.title, item.category.orEmpty(), item.source.orEmpty(), item.link).let { subject -> rules.value.firstOrNull { it.where.matches(subject) } }
+
+    fun holds(item: ShelfItem) = group(item) != null
+
+    /** Only the first row of every group, which stands for all of them. */
     fun fold(items: List<ShelfItem>): List<ShelfItem> {
         val seen = mutableSetOf<String>()
-        return items.filter { !holds(it) || seen.add(it.source!!) }
+        return items.filter { item -> group(item)?.let(seen::add) ?: true }
     }
 
     fun set(name: String, on: Boolean) {
@@ -532,4 +542,22 @@ class FoldedSources internal constructor(private val file: File) {
             file.replace(json.encodeToString(names.value).toByteArray())
         } catch (_: IOException) {}
     }
+
+    /** False when it could not be stored. A rule that is there already stays as it is. */
+    internal fun add(rule: FoldRule, place: Int = rules.value.size): Boolean = rules.value.any { it.id == rule.id } || keep { all -> all.take(place) + rule + all.drop(place) }
+
+    fun remove(id: String): Boolean = keep { all -> all.filter { it.id != id } }
+
+    private fun keep(change: (List<FoldRule>) -> List<FoldRule>): Boolean {
+        if (!load()) return false
+        val new = change(rules.value)
+        try {
+            ruleFile.parentFile.makeFolder()
+            ruleFile.replace(json.encodeToString(new).toByteArray())
+        } catch (_: IOException) { return false }
+        _rules.value = new
+        return true
+    }
+
+    internal companion object { const val MOST_RULES = 100 }
 }

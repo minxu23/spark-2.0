@@ -69,7 +69,7 @@ internal class LibraryText(entry: LocalLibrary.Entry, private val folder: File) 
                                  if (withText) text.firstPoints(8000) else "", state?.lines.orEmpty(), state?.read == true || !isSummarized, state?.tags.orEmpty())
     }
 
-    private companion object {
+    internal companion object {
         const val MOST = 200_000
         /** Hostile text may begin thousands of pictures and end none, so nothing here looks past the next beginning. */
         val PICTURE = Regex("!\\[(?:[^\\[\\]\\n]++|\\[[^\\[\\]\\n]*+\\])*+\\]\\((?:<[^<>\\n]*+>)?+(?:[^()\\n]++|\\([^()\\n]*+\\))*+\\)")

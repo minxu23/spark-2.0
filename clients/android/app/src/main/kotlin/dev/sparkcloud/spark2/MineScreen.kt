@@ -147,7 +147,7 @@ private fun ServicePanel(session: MobileSession, service: Connection, add: () ->
     }
 }
 
-private class Part(val name: String, val owner: String, val license: Int)
+private class Part(val name: String, val owner: String, /** Null for the one that lies beside the scripts for formulas. */ val license: Int?)
 
 private val PARTS = listOf(
     Part("AndroidX、Jetpack Compose、CameraX", "The Android Open Source Project", R.raw.apache),
@@ -155,7 +155,10 @@ private val PARTS = listOf(
     Part("Kotlin、kotlinx.coroutines、kotlinx.serialization", "JetBrains s.r.o.", R.raw.apache),
     Part("OkHttp、Okio", "Square, Inc.", R.raw.apache),
     Part("ZXing", "ZXing authors", R.raw.apache),
-    Part("commonmark-java", "Atlassian Pty Ltd", R.raw.bsd))
+    Part("commonmark-java", "Atlassian Pty Ltd", R.raw.bsd),
+    Part("PdfBox-Android", "Apache Software Foundation、Tom Roush", R.raw.apache),
+    Part("Bouncy Castle", "The Legion of the Bouncy Castle Inc.", R.raw.bouncycastle),
+    Part("KaTeX、mhchem 等公式组件", "Khan Academy and others", null))
 
 /** What others wrote that Spark is made of. */
 @Composable
@@ -168,7 +171,7 @@ fun LicensesScreen(close: () -> Unit) {
         if (part == null) Group("用到的开源软件") { PARTS.forEach { one -> Line(one.name) { open = one } } }
         else {
             Meta(part.owner)
-            Text(remember(part) { context.resources.openRawResource(part.license).bufferedReader().use { it.readText() } }, style = Spark.meta)
+            Text(remember(part) { (part.license?.let(context.resources::openRawResource) ?: context.assets.open("LICENSES.txt")).bufferedReader().use { it.readText() } }, style = Spark.meta)
         }
     }
 }

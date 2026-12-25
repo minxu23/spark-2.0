@@ -46,6 +46,7 @@ import dev.sparkcloud.spark2.core.Clip
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.ShelfItem
+import dev.sparkcloud.spark2.core.SitePages
 import kotlinx.coroutines.launch
 
 /** 「收录到 Spark」 in the share sheet of the system. It stores on this phone, and the text of a page is read right after. */
@@ -79,6 +80,8 @@ class ShareActivity : ComponentActivity() {
         dress()
     }
 }
+
+private const val PAPER = "会取出文字，记成论文。第一页印着 arXiv 编号的，会用编号向 arXiv 查作者和日期。"
 
 /** What will be stored, before it is. */
 @Composable
@@ -120,6 +123,8 @@ private fun Form(library: Connection, incoming: Incoming, close: () -> Unit, don
     known?.let { Note("资料库里已有「${it.title}」，来自同一个网页。仍可再存一份。") }
     Field(title, { title = it }, "标题", hint = "标题")
     incoming.address?.let { Meta(it) }
+    if (incoming.text.isEmpty()) SitePages.notice(incoming.address)?.let { Meta(it) }
+    if (incoming.isPaper) Meta(PAPER)
     if (incoming.text.isNotEmpty()) Text(incoming.text.take(600), maxLines = 5, overflow = TextOverflow.Ellipsis, color = Spark.colors.muted)
     incoming.files.forEach { Meta("${it.name}　${maxOf(1, it.data.size / 1024)} KB") }
     if (incoming.tooLarge > 0) Note("有 ${incoming.tooLarge} 个文件放不下，不会收录。一次合计不超过 10 MB。")

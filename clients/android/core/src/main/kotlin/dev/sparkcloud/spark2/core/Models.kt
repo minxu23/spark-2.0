@@ -98,6 +98,11 @@ data class ShelfItem(
 
     val key get() = Key(kind, id, away != null)
 
+    /** The first words, without the signs of headings that a service leaves in them. */
+    val lead get() = summary.orEmpty().replace(HEADING, "")
+
+    private companion object { val HEADING = Regex("(?<=^|\\s)#{1,6}\\s+") }
+
     internal operator fun get(flag: ReadingFlag) = when (flag) { ReadingFlag.READ -> read; ReadingFlag.STARRED -> starred; ReadingFlag.LATER -> later }
 }
 

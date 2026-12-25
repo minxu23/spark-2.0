@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** The name of a main page, which stays where it is, with what can be done from there. */
@@ -80,7 +83,16 @@ fun SubTop(title: String, back: () -> Unit, siblings: List<Sibling> = emptyList(
     Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(start = 21.dp, end = 21.dp, top = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Buttons { BackButton(back) }
         val rows = rememberLazyListState(siblings.indexOfFirst { it.isOpen }.minus(1).coerceAtLeast(0))
-        LazyRow(Modifier.weight(1f).selectableGroup().faded(), rows, PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+        // With large letters the open one may reach beyond the end.
+        val edge = with(LocalDensity.current) { 18.dp.roundToPx() }
+        LaunchedEffect(rows) {
+            val shown = snapshotFlow { rows.layoutInfo }.first { it.visibleItemsInfo.isNotEmpty() }
+            val open = shown.visibleItemsInfo.firstOrNull { siblings.getOrNull(it.index)?.isOpen == true } ?: return@LaunchedEffect
+            // Its beginning is worth more than its end.
+            val more = minOf(open.offset + open.size - (shown.viewportEndOffset - edge), open.offset - (shown.viewportStartOffset + edge))
+            if (more > 0) rows.scrollBy(more.toFloat())
+        }
+        LazyRow(Modifier.weight(1f).selectableGroup().faded(), rows, PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
             itemsIndexed(siblings, { _, one -> one.title }) { _, one ->
                 Box(Modifier.heightIn(min = 48.dp).selectable(one.isOpen, role = Role.Tab, onClick = one.open), Alignment.Center) {
                     Text(one.title, Modifier.clip(CircleShape).background(if (one.isOpen) Spark.colors.chosen else Color.Transparent).padding(horizontal = 12.dp, vertical = 7.dp),

@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Connection
+import dev.sparkcloud.spark2.core.FoldRule
 import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.ReadingFlag
 import dev.sparkcloud.spark2.core.ResourceKind
@@ -148,6 +149,14 @@ fun ListMenu(connection: Connection, list: ShelfList, place: Place, work: RowWor
             val folded = connection.folded
             if (source.isNotEmpty() && app.session.subscriptions != null)
                 DropdownMenuItem({ Text("整理没读过的…") }, { open = false; place.wish.ask(app.session, place) { app.session.subscriptions?.unread(setOf(source)).orEmpty() } })
+            base.fold?.let { rule ->
+                val near = state.items.filter { it.away == null }.take(Review.MOST_PICKED)
+                if (app.session.episodes != null && near.size > 1) DropdownMenuItem({ Text("综合小结：最近 ${near.size} 篇…") }, {
+                    open = false
+                    place.over = Place.Over.Write(ReviewWish(Review.Kind.PICKED, near.map { it.id }) { tell(app, "已开始写，进度和结果在「复盘」里") })
+                })
+                DropdownMenuItem({ Text("不再折成一行") }, { open = false; if (folded?.remove(rule.id) == true) place.open(null) })
+            }
             if (source.isNotEmpty() && folded != null) {
                 val names by folded.names.collectAsStateWithLifecycle()
                 DropdownMenuItem({ Text(if (source in names) "不再折成一行" else "在「今天」和「全部资料」里折成一行") }, { open = false; folded.set(source, source !in names) })
@@ -177,6 +186,7 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
     var pulled by remember { mutableStateOf(false) }
     val folded = connection.folded
     val names = folded?.names?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val rules = folded?.rules?.collectAsStateWithLifecycle()?.value.orEmpty()
     val picked = work.picked
     DisposableEffect(place, picked != null) {
         place.picking = picked != null
@@ -189,12 +199,12 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
     val rest = remember(state.items, without, picked == null) { if (without.isEmpty() || picked != null) state.items else state.items.filter { it.key !in without } }
     val days = remember(rest, state.order, state.query, date) { if (state.hasDays && (today || connection.hasFacets)) ShelfDays.of(rest, moment = state::moment) else emptyList() }
     // Where everything stands together, a folded source is one row.
-    val folds = state.query.isEmpty() && picked == null && (today || list.base == ShelfFilter()) && state.filter.source.isEmpty() && names.isNotEmpty()
+    val folds = state.query.isEmpty() && picked == null && (today || list.base == ShelfFilter()) && state.filter.source.isEmpty() && (names.isNotEmpty() || rules.isNotEmpty())
     val closed = place.closed[list].orEmpty()
     val open = remember(rest, days, closed) { if (days.isEmpty() || closed.isEmpty()) rest else days.filter { it.id !in closed }.flatMap { it.items } }
-    val lines = remember(open, folds, names) { if (folds && folded != null) folded.fold(open) else open }
+    val lines = remember(open, folds, names, rules) { if (folds && folded != null) folded.fold(open) else open }
     // The last page brought only rows that a folded source or a closed day hides, so nobody sees that it came.
-    var hides by remember(list, state.query, state.filter, state.order, closed, names) { mutableStateOf(false) }
+    var hides by remember(list, state.query, state.filter, state.order, closed, names, rules) { mutableStateOf(false) }
     val hasDays = today || connection.hasFacets
     val more: suspend () -> Unit = {
         fun visible(): Int {
@@ -219,7 +229,7 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
     }
 
     fun LazyListScope.lines(shown: List<ShelfItem>, isUnderDay: Boolean) = items(shown, { "row ${it.key}" }) { item ->
-        if (folds && folded?.holds(item) == true) FoldedRow(connection, item, place) { place.open(ShelfFilter(source = item.source.orEmpty())) }
+        if (folds && folded?.holds(item) == true) folded.rule(item).let { rule -> FoldedRow(connection, item, rule, place) { place.open(if (rule != null) ShelfFilter(fold = rule) else ShelfFilter(source = item.source.orEmpty())) } }
         else ItemRow(connection, item, Listed(isUnderDay, state.order, words, state.hits[item.key], hasNote = !today, isCategorized = !today && list.base.category.isNotEmpty(), note = note?.invoke(item)), work, place) {
             if (words != null) session.work { connection.page(item).seek(state.query, state.hits[item.key]) }
             show(item)
@@ -345,7 +355,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
                         Text(marked(item.title, look.words), Modifier.semantics { item.read?.let { stateDescription = if (it) "已读" else "未读" } }, style = Spark.row,
                              fontWeight = if (item.read == true) FontWeight.Normal else FontWeight.SemiBold,
                              color = if (item.read == true) Spark.colors.muted else Spark.colors.ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                        val note = look.note ?: item.summary.takeIf { look.hasNote }.orEmpty()
+                        val note = look.note ?: if (look.hasNote) item.lead else ""
                         if (hit != null) Text(marked(hit.excerpt, look.words, hit.place.label), Modifier.padding(top = 3.dp), style = Spark.note, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         else if (note.isNotEmpty()) Text(note, Modifier.padding(top = 3.dp), Spark.colors.muted, style = Spark.note, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Row(Modifier.padding(top = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
@@ -402,25 +412,25 @@ private val ShelfHit.Place.label get() = when (this) {
     ShelfHit.Place.TAG -> "标签："
 }
 
-/** All articles of a source as one row, which opens them. */
+/** All articles of a source or a group as one row, which opens them. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FoldedRow(connection: Connection, item: ShelfItem, place: Place, open: () -> Unit) {
+private fun FoldedRow(connection: Connection, item: ShelfItem, rule: FoldRule?, place: Place, open: () -> Unit) {
     val source = item.source.orEmpty()
     val facets by connection.facets.state.collectAsStateWithLifecycle()
-    val tally = remember(facets.value, source) { facets.value?.sources?.firstOrNull { it.name == source } }
+    val tally = remember(facets.value, source, rule) { facets.value?.run { if (rule != null) groups.firstOrNull { it.name == rule.id } else sources.firstOrNull { it.name == source } } }
     var menu by remember { mutableStateOf(false) }
     var finger by remember { mutableStateOf(DpOffset.Zero) }
     Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().background(if (place.isRoomy && place.open == item.key) Spark.colors.side else Color.Transparent).finger { finger = it }) {
-        Column(Modifier.combinedClickable(role = Role.Button, onClickLabel = "打开这个来源的全部文章", onLongClickLabel = "更多操作", onLongClick = { menu = true }, onClick = open).padding(horizontal = 21.dp)) {
+        Column(Modifier.combinedClickable(role = Role.Button, onClickLabel = "打开其中的全部文章", onLongClickLabel = "更多操作", onLongClick = { menu = true }, onClick = open).padding(horizontal = 21.dp)) {
             Column(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 14.dp)) {
-                Text(source, style = Spark.row, fontWeight = if ((tally?.unread ?: 1) > 0) FontWeight.SemiBold else FontWeight.Normal)
+                Text(rule?.name ?: source, style = Spark.row, fontWeight = if ((tally?.unread ?: 1) > 0) FontWeight.SemiBold else FontWeight.Normal)
                 Text(item.title, Modifier.padding(top = 3.dp), color = Spark.colors.muted, style = Spark.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 tally?.let { Meta("${it.count} 篇" + if ((it.unread ?: 0) > 0) "，${it.unread} 篇未读" else "", Modifier.padding(top = 6.dp)) }
             }
             HorizontalDivider(color = Spark.colors.rule)
         }
-        FingerMenu(menu, finger, { menu = false }) { DropdownMenuItem({ Text("不再折成一行") }, { menu = false; connection.folded?.set(source, false) }) }
+        FingerMenu(menu, finger, { menu = false }) { DropdownMenuItem({ Text("不再折成一行") }, { menu = false; connection.folded?.let { if (rule != null) it.remove(rule.id) else it.set(source, false) } }) }
     }
 }
 

@@ -177,7 +177,9 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
                 Row(Modifier.fillMaxWidth().padding(start = 21.dp, end = 21.dp, top = 6.dp, bottom = 4.dp).heightIn(min = 48.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                     Buttons { BackButton(back) }
                     Box(Modifier.weight(1f), Alignment.Center) {
-                        VersionCapsule(if (hasWords) said != null else null, { words = if (it) 0 else null }, versions, page.key, place::turn)
+                        VersionCapsule(if (hasWords) said != null else null, { words = if (it) 0 else null }, versions, page.key, place::turn, state.paper?.let { file ->
+                            listOfNotNull(if (state.digest != null) "导读" to { goal = Goal(Goal.Kind.SUMMARY) } else null, "原文" to { goal = Goal(Goal.Kind.TEXT) }, "PDF" to { place.over = Place.Over.File(page, file) })
+                        }.orEmpty())
                     }
                     if (state.document != null) Buttons { Actions(connection, page, state, place, notes, back) } else Box(Modifier.size(48.dp))
                 }
@@ -476,7 +478,7 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
                         state.problem?.let { Note(it, "重试", open) }
                         Trouble(page)
                         if (connection.isLocal && page.item.kind == ResourceKind.DOC) {
-                            Clipping(connection, page)
+                            Clipping(connection, page, place)
                             session.episodes?.let { EpisodeBar(page, it, place) }
                             ReportSources(page, place)
                         }

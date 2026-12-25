@@ -109,6 +109,7 @@ sealed interface Side {
 fun talk(place: Place, covered: Boolean): (@Composable () -> Unit)? {
     val episodes = session.episodes ?: return null
     val talk = place.talk ?: return null
+    if (talk.tidies) return { OrganizerScreen(episodes.organizer, episodes, place, covered) { place.endTalk() } }
     return { key(talk) { DiscussionScreen(remember(episodes) { episodes.discussion(null, talk.tag) }, episodes, place, covered) { place.endTalk() } } }
 }
 
@@ -135,7 +136,6 @@ private fun Overview(connection: Connection, place: Place) {
     var isReady by remember(connection) { mutableStateOf(connection.looked != null) }
     val back = rememberLookBack(connection) { isReady = true }
     val session = session
-    var turn by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         MainTop("复盘") { PictureButton(R.drawable.search, "搜索") { place.search() } }
         if (isReady) LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -155,7 +155,8 @@ private fun Overview(connection: Connection, place: Place) {
                 }
                 back.quotes.takeIf { it.isNotEmpty() }?.let { all ->
                     item("quote") {
-                        val quote = all[turn % all.size]
+                        val at = all.indexOfFirst { it.article.id to it.id == place.quote }.coerceAtLeast(0)
+                        val quote = all[at]
                         SectionTitle("往期划线")
                         Wide {
                             Text(quote.words, Modifier.clickable(onClickLabel = "打开这一处", role = Role.Button) { session.show(connection, quote, place) }.background(Spark.colors.mark), style = Spark.body, maxLines = 12, overflow = TextOverflow.Ellipsis)
@@ -163,7 +164,7 @@ private fun Overview(connection: Connection, place: Place) {
                             if (quote.note.isNotEmpty()) Text("批注：${quote.note}", Modifier.padding(top = 6.dp), style = Spark.note)
                             Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(10.dp)) {
                                 Pill(if (quote.note.isEmpty()) "写批注" else "改批注") { connection.noted(quote.article)?.let { place.over = Place.Over.Mark(it, quote.id) } }
-                                if (all.size > 1) Pill("换一条") { turn = (turn + 1) % all.size }
+                                if (all.size > 1) Pill("换一条") { place.quote = all[(at + 1) % all.size].let { it.article.id to it.id } }
                             }
                         }
                     }
@@ -215,7 +216,7 @@ private fun ColumnScope.Noted(connection: Connection, place: Place, covered: Boo
     LaunchedEffect(list) { if (!list.state.value.loaded || list.isStale) list.reload() }
     top()
     Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).heightIn(min = 48.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Text(back?.let { "${it.noted} 篇，${it.marks} 处划线" }.orEmpty(), Modifier.weight(1f), color = Spark.colors.muted, style = Spark.status)
+        Text(back?.let { if (isRemarked) "${it.remarked} 篇" else "${it.noted} 篇，${it.marks} 处划线" }.orEmpty(), Modifier.weight(1f), color = Spark.colors.muted, style = Spark.status)
         Choice("全部", !isRemarked) { isRemarked = false }
         Choice("有批注", isRemarked) { isRemarked = true }
     }

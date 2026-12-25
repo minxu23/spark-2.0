@@ -19,6 +19,7 @@ internal object Prompts {
     val speakers by lazy { read("speakers") }
     val episode by lazy { read("episode") }
     val article by lazy { read("article") }
+    val paper by lazy { read("paper") }
     val translateArticle by lazy { read("translate-article") }
     val followUp by lazy { read("follow-up") }
     val discussWords by lazy { read("discuss-words") }
@@ -34,6 +35,7 @@ internal object Prompts {
     val reviewPicked by lazy { read("review-picked") }
     val topicWords by lazy { read("topic-words") }
     val topicScreen by lazy { read("topic-screen") }
+    val organize by lazy { read("organize") }
 
     /** In one pass, so that a text that holds such a name stays as it is. */
     fun fill(template: String, vararg values: Pair<String, Any>): String {

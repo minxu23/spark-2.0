@@ -120,17 +120,7 @@ class Topics internal constructor(texts: List<LibraryText>, states: Map<String, 
     /** So few fit on one page and need no order. */
     val isSmall get() = all.size < 40
 
-    val alike: List<Pair> by lazy {
-        val found = mutableListOf<Pair>()
-        fun add(one: Topic, other: Topic) { if (pair(one.name, other.name) !in apart && found.none { it.one == one && it.other == other }) found += Pair(one, other) }
-        for (same in all.groupBy { folded(it.name) }.values) for (other in same.drop(1)) add(same[0], other)
-        // 「储能」 and 「储能技术」.
-        val known = all.reversed().associateBy { folded(it.name) }
-        for (topic in all) for (end in ENDS) folded(topic.name).let { if (it.length > end.length + 1 && it.endsWith(end)) known[it.removeSuffix(end)] else null }?.let { other ->
-            if (ORDER.compare(topic, other) < 0) add(topic, other) else add(other, topic)
-        }
-        found.sortedByDescending { it.one.count + it.other.count }
-    }
+    val alike: List<Pair> by lazy { alike(all, apart) }
 
     fun search(words: String): List<Topic> = SearchWords(words).let { sought -> if (sought.isEmpty) emptyList() else all.filter { sought.stand(it.name) } }
 
@@ -138,6 +128,19 @@ class Topics internal constructor(texts: List<LibraryText>, states: Map<String, 
         private val ORDER = compareByDescending<Topic> { it.count }.thenBy { it.name }
         private val ENDS = listOf("技术", "行业", "产业", "领域", "公司", "系统")
         const val FRESH_DAYS = 30
+
+        /** [all] begins with those of most articles. */
+        fun alike(all: List<Topic>, apart: Set<String>): List<Pair> {
+            val found = mutableListOf<Pair>()
+            fun add(one: Topic, other: Topic) { if (pair(one.name, other.name) !in apart && found.none { it.one == one && it.other == other }) found += Pair(one, other) }
+            for (same in all.groupBy { folded(it.name) }.values) for (other in same.drop(1)) add(same[0], other)
+            // 「储能」 and 「储能技术」.
+            val known = all.reversed().associateBy { folded(it.name) }
+            for (topic in all) for (end in ENDS) folded(topic.name).let { if (it.length > end.length + 1 && it.endsWith(end)) known[it.removeSuffix(end)] else null }?.let { other ->
+                if (ORDER.compare(topic, other) < 0) add(topic, other) else add(other, topic)
+            }
+            return found.sortedByDescending { it.one.count + it.other.count }
+        }
 
         fun pair(one: String, other: String) = listOf(one, other).sorted().joinToString("\n")
         /** Neither case nor width nor marks between the letters make another topic. */
