@@ -78,6 +78,128 @@ class ReviewTest {
         return talk.state.value.turns.size > before
     }
 
+    // Tags
+
+    private fun MobileSession.tag(id: String, vararg tags: String) = openLibrary()!!.retag(listOf(ShelfItem.Key(ResourceKind.DOC, id))) { tags.toList() }
+    private fun MobileSession.tags(id: String) = openLibrary()!!.store.record(ShelfItem.Key(ResourceKind.DOC, id)).tags
+    private suspend fun MobileSession.sum(id: String): Episodes.Job { work.start(id, id); work.finished(); return work.job(id) }
+    private val long = "正文要足够长。".repeat(60)
+
+    @Test fun aSummaryBringsItsTags() = runTest {
+        model = { "TLDR: 一句话\nTAGS: 具身智能、机器人\n- 要点一" }
+        val session = session()
+        session.add("a", "甲", long)
+        session.tag("a", "自己的")
+        assertEquals(Episodes.Job.Step.DONE, session.sum("a").step)
+        assertEquals(listOf("自己的", "具身智能", "机器人"), session.tags("a"))
+        assertTrue("）：自己的\n" in asked.last())
+        assertTrue(session.body("a").let { "TAGS" !in it && "话题：" !in it })
+        // The tag that the person took away stays away.
+        session.tag("a", "自己的", "具身智能")
+        assertEquals(Episodes.Job.Step.DONE, session.sum("a").step)
+        assertEquals(listOf("自己的", "具身智能"), session.tags("a"))
+    }
+
+    /** The question names the tags in use. Others that come meanwhile must not make another question of it. */
+    @Test fun aRetryAsksTheSameQuestion() = runTest {
+        model = { throw Refusing() }
+        val session = session()
+        session.add("a", "甲", long)
+        session.add("b", "乙", long)
+        session.tag("b", "先有的")
+        session.sum("a")
+        val first = asked.last()
+        session.tag("b", "先有的", "后来的")
+        model = { "TLDR: 一句话\nTAGS: 甲类\n- 要点一" }
+        session.work.goOn()
+        session.work.retry("a")
+        runCurrent()
+        session.work.finished()
+        assertEquals(Episodes.Job.Step.DONE, session.work.job("a").step)
+        assertEquals(first, asked.last())
+        assertTrue("先有的" in first)
+    }
+
+    @Test fun topicsAreCountedAndMerged() = runTest {
+        val session = session()
+        for ((id, days) in listOf("a" to 40, "b" to 1, "d" to 0)) session.add(id, id, long, daysAgo = days)
+        session.add("r", "报告", long, category = "报告")
+        session.tag("a", "机器人", "芯片")
+        session.tag("b", "机器人", "机器人技术")
+        session.tag("d", "机器人")
+        session.tag("r", "机器人")
+        session.library!!.setArchived("d", true)
+        val local = session.openLibrary()!!
+        val topics = local.topics()!!
+        assertEquals(listOf("机器人" to 2, "机器人技术" to 1, "芯片" to 1), topics.all.map { it.name to it.count })
+        assertEquals(listOf("b", "a"), topics.articles("机器人").map { it.id })
+        assertEquals(listOf("机器人", "机器人技术"), topics.latest.map { it.name })
+        val pair = topics.alike.single()
+        assertEquals("机器人" to "机器人技术", pair.one.name to pair.other.name)
+        assertEquals(listOf("芯片"), topics.search("芯").map { it.name })
+        val earlier = local.mergeTopics("机器人技术", "机器人")
+        assertEquals(listOf("机器人"), session.tags("b"))
+        local.restoreTags(earlier)
+        assertEquals(listOf("机器人", "机器人技术"), session.tags("b"))
+        local.setApart(pair)
+        local.setKind("芯片", Topics.Kind.BUSINESS)
+        local.topics()!!.let { assertTrue(it.alike.isEmpty() && it.kind("芯片") == Topics.Kind.BUSINESS && it.kind("机器人") == Topics.Kind.TECHNOLOGY) }
+        val list = local.shelf
+        list.reload("芯片")
+        assertEquals(listOf("a" to ShelfHit.Place.TAG), list.state.value.hits.map { it.key.id to it.value.place })
+    }
+
+    @Test fun aTopicBecomesAReport() = runTest {
+        model = { "TITLE: 机器人的几条主线\n## 这些内容合起来在讲什么\n一段。" }
+        val session = session()
+        suspend fun add(index: Int) { session.add("a$index", "第${index}篇", long, daysAgo = index, writer = "m", tldr = "一句$index"); session.tag("a$index", "机器人") }
+        for (index in 0..1) add(index)
+        val review = Review(Review.Kind.TAG, topic = "机器人")
+        assertNotNull(session.work.outlook(review).problem)
+        for (index in 2..42) add(index)
+        session.add("x", "不相干", long)
+        assertEquals(Review.Outlook(40, 43), session.work.outlook(review))
+        assertEquals(Episodes.Job.Step.DONE, session.run(review).step)
+        val prompt = asked.single()
+        assertTrue(prompt, "[1] 剪藏　《第0篇》" in prompt && "第二行单独写一句：「这个主题共 43 篇，这里只读了最近 40 篇。」" in prompt && "不相干" !in prompt && "《第40篇》" !in prompt)
+        assertEquals("主题综述：机器人的几条主线", session.library!!.all().single { it.category == "报告" }.title)
+    }
+
+    @Test fun theReportOnClippingsKnowsTheTags() = runTest {
+        val session = session()
+        session.add("new", "新的剪藏", long)
+        session.add("old", "旧的剪藏", long, daysAgo = 60)
+        session.add("near", "机器人量产", long, category = "播客", writer = "m", tldr = "年底前量产")
+        session.add("far", "谈谈晚饭", long, category = "播客", writer = "m", tldr = "吃什么")
+        session.tag("new", "机器人")
+        session.tag("old", "芯片", "机器人")
+        session.run(Review(Review.Kind.CLIPS, days = 30))
+        val prompt = asked.single()
+        assertTrue(prompt, "标签：机器人" in prompt && "机器人（1 篇）、芯片（1 篇）" in prompt && "共 1 篇）=====\n- 《机器人量产》" in prompt && "年底前量产" in prompt && "谈谈晚饭" !in prompt)
+    }
+
+    @Test fun aDiscussionKeepsToItsTopic() = runTest {
+        model = { if ("检索词" in it && "[1]" !in it) "量产" else "年底 [1]。" }
+        val session = session()
+        val name = "AI/机器人" + "长".repeat(50)
+        session.add("a", "量产的时间", long, writer = "m", tldr = "年底")
+        session.add("b", "另一篇", long, daysAgo = 1, writer = "m", tldr = "补上来的一句")
+        session.add("c", "别处的量产", long, writer = "m", tldr = "不该出现")
+        for (id in listOf("a", "b")) session.tag(id, name)
+        // Nothing is paid for before it is clear that there is something to read.
+        assertFalse(ask(session.work.discussion(null, "没有的主题"), "有吗？"))
+        assertTrue(asked.isEmpty())
+        val talk = session.work.discussion(null, name)
+        assertTrue(ask(talk, "什么时候？"))
+        val prompt = asked.last()
+        assertTrue(prompt, "（范围限定在「$name」这个主题下的文章）" in prompt && "补上来的一句" in prompt && "不该出现" !in prompt)
+        assertEquals(listOf("a"), talk.state.value.turns.single().sources.map { it.id })
+        assertTrue(session.work.discussion(null).state.value.turns.isEmpty())
+        talk.keep()
+        runCurrent()
+        assertTrue("范围：主题「$name」" in session.body(talk.state.value.report!!))
+    }
+
     // Translation
 
     @Test fun theTextComesBackWhole() {

@@ -126,7 +126,7 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
             PictureButton(R.drawable.add, "添加订阅") { adding = true }
             Box {
                 PictureButton(R.drawable.more, "更多操作") { menu = true }
-                DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.soft) {
+                DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.bar) {
                     OrderItems(Subscriptions.Order.entries, look.feedOrder, { it.title }) { look.feedOrder = it; menu = false }
                     HorizontalDivider(color = Spark.colors.rule)
                     DropdownMenuItem({ Text("导入订阅清单") }, { menu = false; try { picker.launch("*/*") } catch (_: android.content.ActivityNotFoundException) { problem = "这台手机上没有可以选文件的应用。" } })
@@ -163,7 +163,7 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
                         var more by remember { mutableStateOf(false) }
                         Box {
                             IconButton({ more = true }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.more), "「$name」这一组", tint = Spark.colors.accent) }
-                            DropdownMenu(more, { more = false }, containerColor = Spark.colors.soft) {
+                            DropdownMenu(more, { more = false }, containerColor = Spark.colors.bar) {
                                 DropdownMenuItem({ Text("只检查这一组") }, { more = false; check(feeds.map { it.id }.toSet()) }, enabled = state.progress == null)
                                 DropdownMenuItem({ Text("整理没读过的…") }, { more = false; place.wish.ask(session, place) { subscriptions.unread(feeds.mapTo(HashSet()) { it.title }) } })
                             }
@@ -246,7 +246,7 @@ private fun FeedPlace(state: Subscriptions.State, kind: String, choose: (String)
         Field(group, name, "分组", hint = "分组（可选）")
         if (state.groups.isNotEmpty()) Box {
             PlainButton("选已有的分组") { open = true }
-            DropdownMenu(open, { open = false }, containerColor = Spark.colors.soft) { state.groups.forEach { one -> DropdownMenuItem({ Text(one) }, { open = false; name(one) }) } }
+            DropdownMenu(open, { open = false }, containerColor = Spark.colors.bar) { state.groups.forEach { one -> DropdownMenuItem({ Text(one) }, { open = false; name(one) }) } }
         }
     }
 }

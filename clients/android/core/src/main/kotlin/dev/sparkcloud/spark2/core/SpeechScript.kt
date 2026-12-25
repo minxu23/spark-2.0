@@ -30,6 +30,7 @@ internal object Prompts {
     val reviewTopic by lazy { read("review-topic") }
     val reviewExtraction by lazy { read("review-extraction") }
     val reviewVerdict by lazy { read("review-verdict") }
+    val reviewTag by lazy { read("review-tag") }
     val reviewPicked by lazy { read("review-picked") }
     val topicWords by lazy { read("topic-words") }
     val topicScreen by lazy { read("topic-screen") }

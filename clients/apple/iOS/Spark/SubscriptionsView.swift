@@ -116,7 +116,7 @@ struct SubscriptionsView: View {
                         ForEach(group.feeds) { feed in
                             FeedRow(feed: feed, tally: subscriptions.tally(feed)) { open(feed) } change: { changing = feed.id }
                                 .itemRow(feed.id, selected: false, isLast: feed.id == group.feeds.last?.id)
-                                .swipeActions { Button("检查") { Task { await subscriptions.check([feed.id]) } }.tint(Color.tone(.control)).disabled(subscriptions.progress != nil) }
+                                .swipeActions { Button("检查") { Task { await subscriptions.check([feed.id]) } }.tint(Color.tone(.swipe)).disabled(subscriptions.progress != nil) }
                                 .contextMenu {
                                     Button("检查这个订阅") { Task { await subscriptions.check([feed.id]) } }.disabled(subscriptions.progress != nil)
                                     Button("整理没读过的…") { summarize([feed]) }
@@ -141,14 +141,14 @@ struct SubscriptionsView: View {
             if !subscriptions.feeds.isEmpty {
                 Section {
                     Toggle("打开 Spark 时自动检查", isOn: Binding(get: { subscriptions.isAutomatic }, set: { subscriptions.isAutomatic = $0 }))
-                        .tint(Color.tone(.control)).plainRow()
+                        .toggleStyle(.palette).plainRow()
                 } footer: {
                     FormWords("距上次检查满一小时才会再检查。只读文字，不下载音频和视频。").plainRow()
                 }
             }
         }
         .pageList()
-        .navigationTitle("订阅").navigationBarTitleDisplayMode(.inline)
+        .smallTitle("订阅")
         .searchable(text: $words, prompt: "搜索名称或分组")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -284,7 +284,7 @@ private struct FeedView: View {
                 Section {
                     TextField("名称", text: $title)
                     FeedPlace(subscriptions: subscriptions, kind: $kind, group: $group)
-                    if feed.address.contains("youtube.com") { Toggle("跳过短视频", isOn: $skipsShorts).tint(Color.tone(.control)) }
+                    if feed.address.contains("youtube.com") { Toggle("跳过短视频", isOn: $skipsShorts).toggleStyle(.palette) }
                 } footer: {
                     FormWords("改类型只影响以后收到的内容。")
                 }
@@ -296,8 +296,8 @@ private struct FeedView: View {
                 .listRowBackground(Color.tone(.soft))
             }
         }
-        .scrollContentBackground(.hidden).background(Color.tone(.paper))
-        .navigationTitle(feed?.title ?? "").navigationBarTitleDisplayMode(.inline)
+        .formPage(appearance.palette)
+        .smallTitle(feed?.title ?? "")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("保存") {
@@ -385,8 +385,8 @@ private struct AddFeedView: View {
                     }
                 }
             }
-            .scrollContentBackground(.hidden).background(Color.tone(.paper))
-            .navigationTitle("添加订阅").navigationBarTitleDisplayMode(.inline)
+            .formPage(appearance.palette)
+            .smallTitle("添加订阅")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("添加", action: add).disabled(offer == nil || saving) }
@@ -450,8 +450,8 @@ private struct ImportFeedsView: View {
                 .listRowBackground(Color.tone(.soft))
             }
             .labeledContentStyle(QuietContent())
-            .scrollContentBackground(.hidden).background(Color.tone(.paper))
-            .navigationTitle("导入订阅清单").navigationBarTitleDisplayMode(.inline)
+            .formPage(appearance.palette)
+            .smallTitle("导入订阅清单")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("导入") { subscriptions.add(listing, start: start); dismiss() }.disabled(listing.count == 0) }

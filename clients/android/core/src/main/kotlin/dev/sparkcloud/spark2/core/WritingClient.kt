@@ -75,19 +75,20 @@ internal class WritingClient(private val route: ServiceRoute, private val token:
 
     /** One change of the personal state. It carries its own request, so the same patch can be sent again after a lost reply. */
     class Patch(
-        val flags: Map<ReadingFlag, Boolean> = emptyMap(), /** Empty takes the remark away. */ val remark: String? = null, val positions: Map<String, Position> = emptyMap(),
+        val flags: Map<ReadingFlag, Boolean> = emptyMap(), /** Empty takes the remark away. */ val remark: String? = null, /** All tags of the article. */ val tags: List<String>? = null, val positions: Map<String, Position> = emptyMap(),
         val marks: Map<String, Mark> = emptyMap(), /** New words for marks whose place stays as it is. */ val notes: Map<String, String> = emptyMap(), val removed: List<String> = emptyList(),
     ) {
         class Mark(val section: ReadingSection, val source: MarkPlaces.Source, val note: String)
 
         private val request = UUID.randomUUID().toString()
-        val isEmpty get() = flags.isEmpty() && remark == null && positions.isEmpty() && marks.isEmpty() && notes.isEmpty() && removed.isEmpty()
+        val isEmpty get() = flags.isEmpty() && remark == null && tags == null && positions.isEmpty() && marks.isEmpty() && notes.isEmpty() && removed.isEmpty()
 
         fun payload(item: ShelfItem.Key, rev: Int, version: Int): Map<String, JsonElement> {
             val set = mutableMapOf<String, JsonElement>()
             val remove = removed.sorted().map { "marksByID.$it" }.toMutableList()
             for ((flag, on) in flags) set[flag.key] = JsonPrimitive(on)
             if (remark != null) { if (remark.isEmpty()) remove += "remark" else set["remark"] = JsonPrimitive(remark) }
+            if (tags != null) { if (tags.isEmpty()) remove += "tags" else set["tags"] = JsonArray(tags.map(::JsonPrimitive)) }
             if (positions.isNotEmpty()) set["positions"] = json.encodeToJsonElement(positions)
             val all = notes.mapValues { JsonObject(mapOf("note" to JsonPrimitive(it.value))) } + marks.mapValues { (_, mark) ->
                 JsonObject(mapOf("section" to json.encodeToJsonElement(mark.section), "paragraph" to JsonPrimitive(mark.source.paragraph), "start" to JsonPrimitive(mark.source.start),

@@ -82,7 +82,7 @@ internal suspend fun ReaderPage.join(service: PersonalState): Boolean {
         var new = if (old.version != null && (service.version < old.version || service.restored != old.restored)) old.startedOver() else old
         val fields = service.fields
         new = new.joined(ReadingFlag.READ, fields.read == true, listed.read == true, time).joined(ReadingFlag.STARRED, fields.starred == true, listed.starred == true, time)
-            .joined(ReadingFlag.LATER, fields.later == true, listed.later == true, time).joined(fields.remark.orEmpty())
+            .joined(ReadingFlag.LATER, fields.later == true, listed.later == true, time).joined(fields.remark.orEmpty()).tagging { joined(fields.tags) }
         if (takesMarks) new = new.joined(marks, found, keepsWords)
         for (section in ReadingSection.entries) {
             // Places of the drafts that are not on the screen.
@@ -116,14 +116,15 @@ internal val ReadingSection.key get() = name.lowercase(java.util.Locale.ROOT)
 internal fun ReaderPage.choices(leaving: Boolean): Patch {
     val record = store.record(item.key)
     return Patch(flags = ReadingFlag.entries.mapNotNull { flag -> record[flag]?.takeIf { it.agreed == null }?.let { flag to it.value } }.toMap(),
-                 remark = record.reflection.takeIf { record.remarkWaits && it.codePointCount(0, it.length) <= ReadingRecord.REFLECTION_LIMIT },
+                 remark = record.reflection.takeIf { record.remarkWaits && it.codePointCount(0, it.length) <= ReadingRecord.REFLECTION_LIMIT }, tags = record.tagged?.missing,
                  positions = if (!leaving) emptyMap() else state.value.sections.mapNotNull { section ->
                      record.places[section]?.takeIf { it.paragraph != (record.filed[section] ?: 0) }?.let { section.key to Position(section, it.paragraph) }
                  }.toMap())
 }
 
 internal fun ReaderPage.trying(patch: Patch) = store.change(item.key, shows = false) { record ->
-    val new = patch.flags.keys.fold(record) { all, flag -> all.with(flag, all[flag]?.copy(tried = true)) }
+    val flagged = patch.flags.keys.fold(record) { all, flag -> all.with(flag, all[flag]?.copy(tried = true)) }
+    val new = if (patch.tags == null) flagged else flagged.tagging { trying(patch.tags) }
     if (patch.remark == null) new else new.copy(remark = Agreement(new.remark?.agreed.orEmpty(), patch.remark))
 }
 
@@ -134,7 +135,7 @@ internal fun ReaderPage.arrived(patch: Patch, version: Int) {
             // It may have been changed again while this was on its way.
             all[flag]?.let { own -> all.with(flag, if (own.value == sent) LocalFlag(sent, sent, agreed = time) else LocalFlag(own.value, sent)) } ?: all
         }
-        new.copy(remark = patch.remark?.let { Agreement(it) } ?: new.remark, version = version,
+        (if (patch.tags == null) new else new.tagging { arrived(patch.tags) }).copy(remark = patch.remark?.let { Agreement(it) } ?: new.remark, version = version,
                  filed = new.filed + patch.positions.values.mapNotNull { it.section?.let { section -> section to it.paragraph!! } })
     }
     refresh()

@@ -55,8 +55,8 @@ struct StyleView: View {
                 slider("最大栏宽", $appearance.style.width, ReadingStyle.widths, step: 2) { "\(Int($0)) 点" }
                 levels("标题大小", $appearance.style.headings)
                 levels("段落间距", $appearance.style.gaps)
-                Toggle("两端对齐", isOn: $appearance.style.justified).tint(Color.tone(.control))
-                Toggle("标题用主题色", isOn: $appearance.style.tinted).tint(Color.tone(.control))
+                Toggle("两端对齐", isOn: $appearance.style.justified).toggleStyle(.palette)
+                Toggle("标题用主题色", isOn: $appearance.style.tinted).toggleStyle(.palette)
             } header: {
                 FormWords("排版")
             }
@@ -66,12 +66,15 @@ struct StyleView: View {
                 Picker("外观", selection: $appearance.shade) {
                     ForEach(Appearance.Shade.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
+                .id("外观" + appearance.palette.rawValue)
                 Picker("主题", selection: $appearance.palette) {
                     ForEach(Palette.allCases) { Text($0.title).tag($0) }
                 }
+                .id("主题" + appearance.palette.rawValue)
                 Picker("文章底色", selection: $appearance.style.sheet) {
                     ForEach(ReadingStyle.Sheet.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
+                .id("文章底色" + appearance.palette.rawValue)
             } header: {
                 FormWords("颜色")
             }
@@ -85,14 +88,14 @@ struct StyleView: View {
             .listRowBackground(Color.tone(.soft))
         }
         .labeledContentStyle(QuietContent())
-        .scrollContentBackground(.hidden)
-        .background(Color.tone(.paper))
-        .navigationTitle("阅读与外观")
-        .navigationBarTitleDisplayMode(.inline)
+        .formPage(appearance.palette)
+        .smallTitle("阅读与外观")
         .fileImporter(isPresented: $importing, allowedContentTypes: [.font]) { result in
             if case .success(let url) = result, let name = fonts.add(url) { appearance.style.body = name }
         }
     }
+
+    // A menu keeps the colour that it was made with, so another palette makes new ones.
 
     private func picker(_ title: String, _ choice: Binding<String>) -> some View {
         Picker(selection: Binding(get: { choice.wrappedValue }, set: { choice.wrappedValue = $0; fonts.prepare($0) })) {
@@ -103,6 +106,7 @@ struct StyleView: View {
             if fonts.loading.contains(choice.wrappedValue) { FormWords("正在下载…") }
             else if !fonts.has(choice.wrappedValue) { FormWords("这台设备上没有，先用系统字体显示") }
         }
+        .id(title + appearance.palette.rawValue)
     }
 
     private func levels(_ title: String, _ choice: Binding<ReadingStyle.Level>) -> some View {
@@ -111,6 +115,7 @@ struct StyleView: View {
             Text("标准").tag(ReadingStyle.Level.normal)
             Text("大").tag(ReadingStyle.Level.large)
         }
+        .id(title + appearance.palette.rawValue)
     }
 
     private func slider(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, step: Double,
@@ -123,7 +128,7 @@ struct StyleView: View {
             }
             .accessibilityHidden(true)
             Slider(value: value, in: range, step: step) { Text(title) }
-                .tint(Color.tone(.control)).frame(minHeight: 44)
+                .tint(Color.tone(.signal)).frame(minHeight: 44)
                 .accessibilityValue(text(value.wrappedValue))
         }
     }

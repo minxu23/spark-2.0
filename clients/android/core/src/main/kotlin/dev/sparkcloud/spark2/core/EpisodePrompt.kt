@@ -92,12 +92,20 @@ internal object EpisodePrompt {
 
     // Articles
 
-    fun article(source: String, title: String, text: String): String = Prompts.fill(Prompts.article, "source" to source, "title" to title, "text" to text.firstPoints(MOST))
+    /** [used] were given before. Without them every article would get words of its own. */
+    fun article(source: String, title: String, text: String, used: List<String> = emptyList()): String = Prompts.fill(Prompts.article, "source" to source, "title" to title,
+        "existing" to if (used.isEmpty()) "" else "\n已经用过的标签（合适就沿用同一个写法，不合适再起新的）：" + used.take(USED_TAGS).joinToString("、") + "\n", "text" to text.firstPoints(MOST))
 
+    const val USED_TAGS = 40
+    private val TAGS = Regex("[\\s\\-*#>]*TAGS\\**\\s*[:：]\\**(.*)", RegexOption.IGNORE_CASE)
+
+    /** The tags stand beside the article and not in its summary. */
     fun parseArticle(answer: String): Summary {
         var tldr = ""
+        var tags: List<String>? = null
         val lines = mutableListOf<String>()
-        for (line in answer.trim().split("\n")) if (line.trim().uppercase().startsWith("TLDR:")) tldr = line.substringAfter(':').trim() else lines += line
-        return Summary(tldr.ifEmpty { lines.firstOrNull().orEmpty().trimStart('-', ' ').trim().firstPoints(60) }, lines.joinToString("\n").trim().ifEmpty { answer.trim() })
+        for (line in answer.trim().split("\n")) if (line.trim().uppercase().startsWith("TLDR:")) tldr = line.substringAfter(':').trim()
+            else (if (tags == null) TAGS.matchEntire(line) else null)?.let { tags = ArticleTags.read(it.groupValues[1]) } ?: lines.add(line)
+        return Summary(tldr.ifEmpty { lines.firstOrNull().orEmpty().trimStart('-', ' ').trim().firstPoints(60) }, lines.joinToString("\n").trim().ifEmpty { answer.trim() }, topics = tags.orEmpty())
     }
 }

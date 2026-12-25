@@ -3,6 +3,7 @@ package dev.sparkcloud.spark2.core
 import dev.sparkcloud.spark2.core.ReadingProblem.Kind
 import java.util.Base64
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -43,6 +44,9 @@ class SyncedService : Transport {
             get() = on("starred")
             set(value) { fields["starred"] = JsonPrimitive(value); version += 1 }
         fun on(name: String) = fields[name]?.jsonPrimitive?.content == "true"
+        var tags: List<String>
+            get() = fields["tags"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+            set(value) { fields["tags"] = JsonArray(value.map(::JsonPrimitive)); version += 1 }
         val markNotes get() = marks.values.map { it.getValue("note").jsonPrimitive.content }
 
         fun rewrite(body: String, rev: Int = this.rev + 1) { this.body = body; this.rev = rev }
@@ -104,7 +108,7 @@ class SyncedService : Transport {
         val id = text("id") ?: input["target"]?.jsonObject?.getValue("id")?.jsonPrimitive?.content ?: ""
         val article = articles[id]
         return when (operation) {
-            "shelf" -> reply(mapOf("items" to articles.filter { !it.value.archived && (text("query").isNullOrEmpty() || text("query")!! in it.value.body) && (text("owned") != "mine" || it.value.owner == "owner") }.toSortedMap().map { (id, one) ->
+            "shelf" -> reply(mapOf("items" to articles.filter { !it.value.archived && (text("query").isNullOrEmpty() || text("query")!! in it.value.body) && (text("owned") != "mine" || it.value.owner == (base.abilities["member"] ?: "owner")) }.toSortedMap().map { (id, one) ->
                 mapOf("kind" to "doc", "id" to id, "title" to one.title, "rev" to one.rev, "updated" to one.updated, "owner" to one.owner, "link" to one.link, "textRev" to one.textRev, "shared" to one.shared, "category" to one.category,
                       "source" to one.source, "summary" to one.summary, "read" to one.on("read"), "starred" to one.starred, "later" to one.on("later"), "notes" to one.marks.size) + if (tellsVersions) mapOf("personal" to one.version) else emptyMap()
             }, "next" to null))
@@ -173,6 +177,10 @@ class SyncedService : Transport {
                 val marks = article.marks.toMutableMap()
                 val fields = article.fields.toMutableMap()
                 for ((name, value) in input["set"]?.jsonObject.orEmpty()) {
+                    // One bad tag refuses the whole patch.
+                    if (name == "tags") value.jsonArray.map { it.jsonPrimitive.content }.let { tags ->
+                        if (tags.isEmpty() || tags.size > 50 || tags.toSet().size < tags.size || tags.any { it.isBlank() || it.codePointCount(0, it.length) > 64 }) return refusal(400, "invalid_request")
+                    }
                     if (name != "marksByID") { fields[name] = value; continue }
                     for ((mark, change) in value.jsonObject.mapValues { it.value.jsonObject }) {
                         if (change.size == 1) { marks[mark] = (marks[mark] ?: return conflict()) + change; continue }

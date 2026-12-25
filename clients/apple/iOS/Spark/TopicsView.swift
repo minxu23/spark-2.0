@@ -134,7 +134,7 @@ struct AllTopicsView: View {
         .pageList().solidTop()
         .overlay { if topics != nil, rows.isEmpty { Text(verbatim: words.isEmpty ? "还没有标签" : "没找到「\(words)」").font(.callout).foregroundStyle(Color.tone(.muted)) } }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜标签")
-        .navigationTitle("全部标签").navigationBarTitleDisplayMode(.inline)
+        .smallTitle("全部标签")
         .navigationDestination(item: $opened) { TopicView(name: $0, connection: connection, episodes: episodes) }
         .task(id: TopicsKey(connection, session)) { if let new = await episodes.topics() { topics = new } }
     }
@@ -176,7 +176,7 @@ struct TopicView: View {
         }
         .pageList().solidTop()
         .overlay { if articles?.isEmpty == true { Text("这个标签下已经没有文章").font(.callout).foregroundStyle(Color.tone(.muted)) } }
-        .navigationTitle(articles.map { "\(name) · \($0.count) 篇" } ?? name).navigationBarTitleDisplayMode(.inline)
+        .smallTitle(articles.map { "\(name) · \($0.count) 篇" } ?? name)
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
         .navigationDestination(isPresented: $discussing) { DiscussionView(discussion: episodes.discussion(.tag(name))) }
         .sheet(item: $wish) { ReviewSheet(wish: $0, episodes: episodes) }
@@ -210,7 +210,7 @@ struct TagSheet: View {
                 } footer: { FormWords(isFull ? "一篇最多 \(SparkTags.most) 个标签。" : "一篇可以有几个标签。写小结时模型也会给标签，你去掉的不会再加回来。") }
                 .listRowBackground(Color.tone(.soft))
                 if !used.isEmpty || !picked.isEmpty {
-                    Section("标签") {
+                    Section {
                         ForEach(picked.filter { !used.contains($0) } + used, id: \.self) { tag in
                             let isOn = picked.contains(tag)
                             Button { if isOn { picked.removeAll { $0 == tag } } else { picked.append(tag) } } label: {
@@ -223,13 +223,13 @@ struct TagSheet: View {
                             }
                             .buttonStyle(.plain).disabled(!isOn && isFull).accessibilityAddTraits(isOn ? .isSelected : [])
                         }
-                    }
+                    } header: { FormWords("标签") }
                     .listRowBackground(Color.tone(.soft))
                 }
             }
             .foregroundStyle(Color.tone(.ink))
             .scrollContentBackground(.hidden).background(Color.tone(.paper))
-            .navigationTitle("标签").navigationBarTitleDisplayMode(.inline)
+            .smallTitle("标签")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("完成", action: save).disabled(result == before) }

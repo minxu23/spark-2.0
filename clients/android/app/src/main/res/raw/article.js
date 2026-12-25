@@ -66,7 +66,7 @@ root => {
     if (/^(?:MAIN|PRE|H[1-6])$/.test(e.tagName) || !block.test(e.tagName) && !/^(?:LI|TR)$/.test(e.tagName) && !e.tagName.includes('-')) return false
     if (attribute(e,'data-component-name') === 'DigestPostEmbed' || attribute(e,'data-spacefinder-role') === 'richLink') return small
     // A preview of another article ends with a link to the rest of it.
-    if (e.tagName === 'BLOCKQUOTE') return prose*2 <= total && teaser.test(clean([...e.querySelectorAll('a')].at(-1)?.textContent || ''))
+    if (e.tagName === 'BLOCKQUOTE') return prose*2 <= total && teaser.test(clean([...e.querySelectorAll('a')].slice(-1)[0]?.textContent || ''))
     if (/^(?:complementary|banner|contentinfo|search)$/.test(attribute(e,'role'))) return small
     if (/display\s*:\s*none/.test(attribute(e,'style'))) return small
     const own = names(attribute(e,'class')), all = [...own,...names(attribute(e,'id'))]
@@ -159,7 +159,7 @@ root => {
   const own = e => of(e).prose - [...e.children].reduce((sum,kid) => sum + of(kid).prose, 0)
   const texts = order.flatMap((e,i) => own(e) > 0 ? [i] : [])
   if (texts.length) order.forEach((e,i) => {
-    const {text,links,prose} = of(e), ended = i > texts.at(-1)
+    const {text,links,prose} = of(e), ended = i > texts.slice(-1)[0]
     if (!main.contains(e) || prose || i >= texts[0] && !ended || e.querySelector('img')) return
     if (ended && links*2 > text && e.classList.contains('not-prose')) return e.remove()
     if (!/^(?:UL|DIV|SECTION|TABLE)$/.test(e.tagName) || links*10 < text*7 || e.querySelectorAll('a').length < 3) return
