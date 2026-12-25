@@ -147,6 +147,7 @@ import AppKit
         func windowModel(_ kind:String)->Workspace {
             let ws=Workspace(local:library)
             ws.libraryScope=kind
+            ws.catalog.group(kind,true)
             ws.catalog.now=today
             ws.catalog.feeds=["Google DeepMind","Anthropic","MIT Technology Review","36氪"]
             ws.catalog.shows=["声东击西","硅谷 101","知行小酒馆","科技早知道"]
@@ -163,6 +164,7 @@ import AppKit
         _=NSApplication.shared
         let fresh=Workspace(local:library)
         fresh.libraryScope="播客"
+        fresh.catalog.group("播客",true)
         let episodes=articles.filter{$0.kind=="播客"}
         #expect(fresh.catalog.audio.active==nil)
         #expect(fresh.catalog.featuredEpisode(episodes,library:library,history:[],spots:[:])?.track(library) != nil)
@@ -184,6 +186,11 @@ import AppKit
                 }
             }
         }
+        for w in [1440,1000] {
+            let list=windowModel("会议")
+            list.catalog.group("会议",false)
+            try await capture(WorkspaceView(workspace:list).environment(prefs),CGSize(width:w,height:820),folder,"\(w)清单")
+        }
         var ws=windowModel("播客")
         ws.catalog.audio.close()
         ws.catalog.view.mode="节目"
@@ -201,7 +208,7 @@ import AppKit
         try await capture(WorkspaceView(workspace:ws).environment(prefs),size,folder,"会议往届")
         ws.catalog.drill("OCP Global Summit · 2026",workspace:ws)
         try await capture(WorkspaceView(workspace:ws).environment(prefs),size,folder,"单场会议")
-        ws.libraryScope="论文";ws.catalog.dense=true
+        ws.libraryScope="论文";ws.catalog.group("论文",true);ws.catalog.dense=true
         try await capture(WorkspaceView(workspace:ws).environment(prefs),size,folder,"论文紧凑")
         try await capture(ShelfFilters(ws:ws).environment(prefs),CGSize(width:448,height:358),folder,"论文筛选")
         ws.libraryScope="信息"

@@ -43,14 +43,14 @@ import Testing
             let state = legacy[page] ?? Workspace(quietDay: page == "暂无变化")
             if page == "简报已读" { state.briefRead = true }
             if page == "02-打开简报" { state.open(Article.samples[0]) }
-            if page == "03-筛选会议" { state.todayCategory = "会议" }
+            if page == "03-筛选会议" { state.go(.library); state.libraryScope = "会议" }
             if page == "04-接着读" { state.open(state.evidence, paragraph: 1) }
             if page == "05-继续讨论" {
                 state.resumeDiscussion()
             }
             if page == "阅读" || page == "阅读版式" { state.open(state.evidence) }
             else if let tab = Space(rawValue: page) { state.go(tab) }
-            if page == "会议书架" { state.go(.library); state.libraryScope = "会议" }
+            if page == "会议书架" { state.go(.library); state.libraryScope = "会议"; state.catalog.group("会议", true) }
             let view = NSHostingView(rootView: Group {
                 if page == "首次打开" { WelcomeView(session:LibrarySession(defaults:nil)) }
                 else { WorkspaceView(workspace: state, editingLayout: page == "阅读版式") }

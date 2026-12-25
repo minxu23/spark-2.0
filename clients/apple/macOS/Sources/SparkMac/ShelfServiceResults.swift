@@ -19,24 +19,27 @@ enum ShelfServiceLocation: String, CaseIterable, Identifiable, Sendable {
 @MainActor
 struct ShelfServiceResults: View {
     let workspace: Workspace
-    let location: ShelfServiceLocation
+    /// None shows what others share, from every connected service.
+    let location: ShelfServiceLocation?
     let returnToLocal: () -> Void
 
     @State private var request: ShelfServiceSearch?
     @State private var panel: String?
     @State private var ownership = "全部"
 
-    private var links: [ServiceLink] { workspace.services.filter(location.includes) }
+    private var links: [ServiceLink] { location.map { workspace.services.filter($0.includes) } ?? workspace.services }
     private var sessions: [UUID] { links.compactMap { workspace.serviceDraftSession(for: $0) } }
     private var query: String { workspace.shelfQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// The words for what others share stay on this Mac. They only narrow the list.
+    private var sent: String { location == nil ? "" : query }
     private var active: ShelfServiceSearch? {
-        guard request?.query == query, request?.sessions == sessions else { return nil }
+        guard request?.query == sent, request?.sessions == sessions else { return nil }
         return request
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            if let location { HStack {
                 Text(location.rawValue).font(.headline).accessibilityAddTraits(.isHeader)
                 Button("清除位置筛选", systemImage: "xmark") { returnToLocal() }
                     .labelStyle(.iconOnly).buttonStyle(.plain)
@@ -44,11 +47,13 @@ struct ShelfServiceResults: View {
                 Button(links.isEmpty ? "连接服务…" : "统一搜索…") {
                     panel = links.isEmpty ? "连接" : "统一搜索"
                 }.buttonStyle(.link)
-            }
+            } }
             if links.isEmpty {
-                ContentUnavailableView("尚未连接" + location.rawValue, systemImage: "network")
+                ContentUnavailableView("尚未连接" + (location?.rawValue ?? "服务"), systemImage: "network")
             } else if let active, let opening = active.opening {
                 detail(active, opening: opening)
+            } else if location == nil {
+                if let active { rows(active) }
             } else {
                 HStack {
                     Button(query.isEmpty ? "查看此位置的资料" : "搜索此位置") {
@@ -72,14 +77,23 @@ struct ShelfServiceResults: View {
         .task(id: active?.id) {
             if let active { await active.run(in: links) }
         }
-        .onChange(of: query) { request = nil }
-        .onChange(of: sessions) { request = nil }
+        .onAppear { showShared() }
+        .onChange(of: sent) { request = nil }
+        .onChange(of: sessions) {
+            request = nil
+            showShared()
+        }
         .onDisappear { request = nil }
+    }
+
+    private func showShared() {
+        if location == nil, !links.isEmpty { request = ShelfServiceSearch(query: "", sessions: sessions) }
     }
 
     private func rows(_ search: ShelfServiceSearch) -> some View {
         let hits = search.results.hits.filter {
-            ownership == "全部" || $0.isOwned == (ownership == "仅自己")
+            location == nil ? !$0.isOwned && (query.isEmpty || $0.doc.title.localizedCaseInsensitiveContains(query))
+                : ownership == "全部" || $0.isOwned == (ownership == "仅自己")
         }
         return VStack(alignment: .leading, spacing: 8) {
             if search.loading { ProgressView("正在查询…").controlSize(.small) }
@@ -87,7 +101,7 @@ struct ShelfServiceResults: View {
                 Text("部分空间无法访问，已隐藏该空间的结果。").foregroundStyle(.secondary)
             }
             if let readError = search.readError { Text(readError).foregroundStyle(.secondary) }
-            Text(hits.isEmpty && !search.loading ? "没有匹配的资料" : "\(hits.count) 篇资料")
+            Text(hits.isEmpty && !search.loading ? (location == nil && query.isEmpty ? "暂无文章" : "没有匹配的资料") : "\(hits.count) 篇资料")
                 .font(.caption).foregroundStyle(.secondary)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -115,7 +129,7 @@ struct ShelfServiceResults: View {
 
     private func detail(_ search: ShelfServiceSearch, opening: ShelfServiceSearch.Opening) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button("返回位置结果") { search.close() }.buttonStyle(.link)
+            Button(location == nil ? "返回清单" : "返回位置结果") { search.close() }.buttonStyle(.link)
             if let document = search.document {
                 Text(verbatim: document.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Text("远端正文预览").foregroundStyle(.secondary)

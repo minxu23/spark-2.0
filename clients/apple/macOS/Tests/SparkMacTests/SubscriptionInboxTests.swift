@@ -178,13 +178,11 @@ extension SubscriptionInboxTests {
             ws.go(.today)
             let edition=TodayEdition(ws,now:now)
             #expect(ws.continuation?.id==articles[2].id)
-            #expect(edition.lead?.id==(quiet ? nil:articles[1].id))
-            #expect(edition.highlights.count == (quiet ? 0 : 3))
-            let visible = edition.list(ws).map(\.id) + edition.highlights.map(\.id) + [ws.continuation?.id].compactMap { $0 }
-            ws.todayCategory=articles[1].kind
-            #expect(!edition.list(ws).contains{$0.id==edition.lead?.id})
-            ws.todayCategory="全部"
-            #expect(Set(visible).count==articles.count && visible.count==articles.count)
+            ws.pick()
+            #expect(!ws.pickedIDs.contains(articles[2].id))
+            let visible = edition.days(excluding:ws.pickedIDs).flatMap(\.articles).map(\.id) + ws.pickedIDs + [edition.resume?.id].compactMap { $0 }
+            let shown = articles.filter { $0.kind != "随手记" }
+            #expect(Set(visible)==Set(shown.map(\.id)) && visible.count==shown.count)
             if let dir=ProcessInfo.processInfo.environment["SPARK_SNAPSHOT_DIR"] {
                 _=NSApplication.shared
                 try await ShelfTests().capture(WorkspaceView(workspace:ws).environment(ReaderPreferences(defaults:nil)),CGSize(width:1340,height:820),URL(fileURLWithPath:dir),quiet ? "今天暂无":"今天首读")

@@ -57,7 +57,6 @@ import Testing
                     }
                     switch scene {
                     case .localOnly: workspace.go(.library)
-                    case .sources, .login: workspace.go(.today)
                     default: workspace.go(.profile)
                     }
                     let window = try host(workspace, size: size, green: green, dark: dark)
@@ -73,7 +72,8 @@ import Testing
                         _ = try await node("profile.appearance.title", in: appearance)
                         sheet = appearance
                     case .sources, .login:
-                        try await press("profile.toolbar.sources", in: window)
+                        try await press("profile.sync", in: window)
+                        try await press("management.sync.storage", in: window)
                         let sources = try await attached(to: window)
                         _ = try await node("profile.sources.title", in: sources)
                         if scene == .login {

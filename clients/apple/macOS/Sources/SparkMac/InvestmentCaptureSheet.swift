@@ -425,7 +425,7 @@ struct InvestmentToday: View {
         }.sorted { rank($0.review, $0.gaps) < rank($1.review, $1.gaps) }
         if rows.isEmpty { Color.clear.frame(height: 0).task { await workspace.research.reloadIfOld() } } else {
             VStack(alignment: .leading, spacing: 0) {
-                Text("研究复核").font(.system(size: 18, weight: .bold)).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
+                PageHeading("研究复核")
                 ForEach(rows, id: \.entry.id) { row in
                     Button { workspace.open(project: row.entry.id) } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -437,7 +437,7 @@ struct InvestmentToday: View {
                     }.buttonStyle(.plain).accessibilityIdentifier("today.investment." + row.entry.id)
                     Theme.rule.frame(height: 1)
                 }
-            }.padding(.bottom, 26).task { await workspace.research.reloadIfOld() }
+            }.task { await workspace.research.reloadIfOld() }
         }
     }
 

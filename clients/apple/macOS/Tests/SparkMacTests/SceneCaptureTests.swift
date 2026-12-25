@@ -227,7 +227,7 @@ import WebKit
                 let saved = try #require(isolated.data(forKey: LibrarySession.key))
                 try #require(try JSONDecoder().decode(LibraryLocation.self, from: saved) == location)
             default:
-                try await run.capture(id, window, "最近收录", "恢复打开本机合成库后的今天，无账号与连接。", variant: "today")
+                try await run.capture(id, window, "今天", "恢复打开本机合成库后的今天，无账号与连接。", variant: "today")
                 let switched = try await shortcut("2", code: 19, in: window) {
                     Self.element("library.search", in: window, searchScrollContents: true) != nil
                 }
@@ -550,7 +550,9 @@ import WebKit
         let note = try #require(ws.articles.first { $0.kind == "随手记" } ?? ws.articles.first)
         switch id {
         case "home", "quiet", "brief", "briefRead", "capture": ws.go(.today)
-        case "meetingShelf": ws.libraryScope = "会议"
+        case "meetingShelf":
+            ws.libraryScope = "会议"
+            ws.catalog.group("会议", true)
         case "joint":
             ws.selection = Set(ws.articles.filter { $0.kind == "信息" || $0.kind == "随手记" }.map(\.id))
         case "article", "notes", "split", "typeset", "fonts":
@@ -567,10 +569,9 @@ import WebKit
         case "home", "brief", "briefRead":
             let brief = try #require(ws.articles.first { $0.kind == "简报" })
             let edition = TodayEdition(ws)
-            try #require(edition.lead?.id == brief.id && !edition.leadRead)
+            try #require(edition.brief?.id == brief.id && !edition.briefRead)
             try #require(brief.briefHeadings == ["负载对照", "统一统计口径", "补齐复核证据"])
-            try await requireVisible("打开全文", in: window)
-            try await requireVisible("标为已读", in: window)
+            try await requireVisible("今日简报", in: window)
             func readerShowing(_ title: String) async throws -> WKWebView {
                 var loadedReader: WKWebView?
                 for _ in 0..<50 {
@@ -591,11 +592,12 @@ import WebKit
             }
 
             if id == "home" {
-                try await requireVisible("最近收录", in: window)
-                try await run.capture(id, window, "负载对照", "本机今天显示当天合成简报与分节入口。")
+                try await requireVisible("分类", in: window)
+                try await run.capture(id, window, "今日简报", "本机今天，简报从标题右侧进入。")
             } else if id == "brief" {
-                try await run.capture(id, window, "负载对照", "当天合成简报与今天入口。", variant: "entry")
-                try await press("负载对照", in: window)
+                try await run.capture(id, window, "今日简报", "当天合成简报与今天入口。", variant: "entry")
+                // The headings are in the menu of that entry.
+                ws.openTodayBrief(brief, heading: "负载对照")
                 try await eventually("短标题应打开本期简报") { ws.selected?.id == brief.id ? true : nil }
                 try #require(!ws.hasReadBrief(brief))
                 let web = try await readerShowing(brief.title)
@@ -665,7 +667,7 @@ import WebKit
                 try #require(!ws.hasReadBrief(brief))
                 try await run.capture(id, window, "比较两个负载时段", "从来源返回，恢复原文要点段及滚动位置。", variant: "return", web: true)
             } else {
-                try await press("打开全文", in: window)
+                try await press("今日简报", in: window)
                 try await eventually("全文按钮应打开本期正文") { ws.selected?.id == brief.id ? true : nil }
                 try #require(!ws.hasReadBrief(brief))
                 let web = try await readerShowing(brief.title)
@@ -683,10 +685,9 @@ import WebKit
                 }
                 try #require(ws.selected?.id == brief.id && !ws.hasReadBrief(brief))
                 let back = try await shortcut("[", code: 33, in: window) { ws.route.space == .today && ws.selected == nil }
-                try #require(back && TodayEdition(ws).lead?.id == brief.id && !TodayEdition(ws).leadRead)
-                try await requireVisible("标为已读", in: window)
+                try #require(back && TodayEdition(ws).brief?.id == brief.id && !TodayEdition(ws).briefRead)
 
-                try await press("打开全文", in: window)
+                try await press("今日简报", in: window)
                 try await eventually("再次打开应恢复同一期未读简报") { ws.selected?.id == brief.id ? true : nil }
                 let resumedWeb = try await readerShowing(brief.title)
                 try #require(!ws.hasReadBrief(brief))
@@ -703,11 +704,9 @@ import WebKit
                 try await eventually("读完后应返回今天") {
                     ws.route.space == .today && ws.selected == nil && ws.hasReadBrief(brief) ? true : nil
                 }
-                try #require(TodayEdition(ws).leadRead)
-                try await requireVisible(brief.title, in: window)
-                try await requireVisible("重读", in: window)
-                try await run.capture(id, window, "已读", "从正文读完后返回今天，已读简报折叠为一行。")
-                try await press("重读", in: window)
+                try #require(TodayEdition(ws).briefRead)
+                try await run.capture(id, window, "已读", "从正文读完后返回今天，简报入口写明已读。")
+                try await press("今日简报，已读", in: window)
                 try await eventually("已读行应重开正文") { ws.selected?.id == brief.id ? true : nil }
                 let rereadWeb = try await readerShowing(brief.title)
                 let atStart = try await rereadWeb.evaluateJavaScript("scrollY === 0") as? Bool
@@ -717,11 +716,11 @@ import WebKit
                 let markWorkspace = try await workspace(fixtures, defaults: markDefaults)
                 let markBrief = try #require(markWorkspace.articles.first { $0.title == brief.title })
                 markWorkspace.go(.today)
-                try #require(TodayEdition(markWorkspace).lead?.id == markBrief.id && !markWorkspace.hasReadBrief(markBrief))
+                try #require(TodayEdition(markWorkspace).brief?.id == markBrief.id && !markWorkspace.hasReadBrief(markBrief))
                 let markWindow = hosted(WorkspaceView(workspace: markWorkspace), defaults: markDefaults, prefs: prefs)
                 defer { markWindow.close() }
-                try await requireVisible("标为已读", in: markWindow)
-                try await press("补齐复核证据", in: markWindow)
+                try await requireVisible("今日简报", in: markWindow)
+                markWorkspace.openTodayBrief(markBrief, heading: "补齐复核证据")
                 try await eventually("跳末节应打开本期简报") {
                     markWorkspace.selected?.id == markBrief.id ? true : nil
                 }
@@ -729,19 +728,17 @@ import WebKit
                 try #require(!markWorkspace.hasReadBrief(markBrief))
                 let wentBack = try await shortcut("[", code: 33, in: markWindow) { markWorkspace.selected == nil }
                 try #require(wentBack && !markWorkspace.hasReadBrief(markBrief))
-                try await requireVisible("标为已读", in: markWindow)
-                try await press("标为已读", in: markWindow)
-                try await eventually("在今天标为已读后应就地折叠") {
+                markWorkspace.markTodayBriefRead(markBrief)
+                try await eventually("在今天标为已读后应留在今天") {
                     markWorkspace.route.space == .today && markWorkspace.selected == nil
-                        && TodayEdition(markWorkspace).leadRead ? true : nil
+                        && TodayEdition(markWorkspace).briefRead ? true : nil
                 }
-                try await requireVisible("重读", in: markWindow)
-                try await run.capture(id, markWindow, "已读", "在新的隔离阅读记录中，从今天直接标为已读并就地折叠。", variant: "marked")
+                try await run.capture(id, markWindow, "已读", "在新的隔离阅读记录中，从今天标为已读。", variant: "marked")
             }
         case "quiet":
             let edition = TodayEdition(ws)
-            try #require(edition.lead == nil && edition.freshCount == 0 && edition.resume == nil)
-            try await run.capture(id, window, "今天暂无更新", "本机库只有旧日期资料，无续读或当日简报。")
+            try #require(edition.brief == nil && edition.resume == nil)
+            try await run.capture(id, window, "篇未读", "本机库只有旧日期资料，无续读或当日简报。")
             try #require(try !visible("今日简报", in: window))
         case "meetingShelf":
             let talk = try #require(ws.categoryItems.first { $0.kind == "会议" })
@@ -801,7 +798,7 @@ import WebKit
         let editor = try #require(window.firstResponder as? NSTextView)
         editor.insertText("电力", replacementRange: NSRange(location: 0, length: 0))
         try await eventually("书架搜索框应收到「电力」") { ws.shelfQuery == "电力" ? true : nil }
-        try await requireVisible("篇匹配资料", in: window)
+        try await requireVisible("「电力」", in: window)
         try await requireVisible("电力论坛开场", in: window)
         try #require(ws.services.isEmpty && ws.shelfServiceLocation == .local)
         try await run.capture("search", window, "电力观测记录", "在本机书架按 ⌘K 搜索电力，显示实际索引命中。")
@@ -1737,7 +1734,7 @@ extension SceneCaptureTests {
         try await press("清除位置筛选", in: window, allowImageClick: false)
         try await requireVisible(local.title, in: window)
         try #require(ws.shelfServiceLocation == .local)
-        try await requireVisible("篇匹配资料", in: window)
+        try await requireVisible("「电力」", in: window)
         try await run.capture(id, window, local.title, "清除位置后回到本机结果，关键词、选材及保存库保持。",
                               variant: location == .team ? "back" : "return")
         #expect(ws.shelfQuery == "电力")

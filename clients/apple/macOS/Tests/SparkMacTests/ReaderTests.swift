@@ -27,11 +27,9 @@ import SwiftUI
 
     @Test func readingAndDiscussion() {
         let model = Workspace()
-        model.todayCategory = "会议"
         model.open(model.evidence, paragraph: 1)
         model.back()
         #expect(model.progress["grid"] == 63)
-        #expect(model.updates.map(\.id) == ["grid"])
         model.open(model.evidence)
         model.recordReading(model.evidence, paragraph: 2, percent: 80)
         model.recordReading(model.evidence, paragraph: 1, percent: 35)

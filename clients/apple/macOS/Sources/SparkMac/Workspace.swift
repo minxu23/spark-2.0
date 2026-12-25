@@ -160,7 +160,10 @@ final class Workspace {
     var shelfSearchRequest = 0
     var place = "全部"
     var ownership = "全部"
-    var todayCategory = "全部"
+    /// The choice under 「推荐」, and those that were passed over since the window opened.
+    var pickedIDs: [String] = []
+    @ObservationIgnored var passedPicks = Set<String>()
+    var hasMorePicks = false
     var todayPosition: String?
     var later: Set<String> = ["grid", "training"]
     var briefRead = false
@@ -362,7 +365,8 @@ final class Workspace {
             switch libraryScope {
             case "全部": return true
             case "会议": return item.kind == "会议" && (meetingName == nil || Meeting.name(item) == meetingName) && catalog.accepts(item,workspace:self)
-            case "播客","信息","论文": return item.kind == libraryScope && catalog.accepts(item,workspace:self)
+            case _ where category: return item.kind == libraryScope && !isFolded(item) && catalog.accepts(item,workspace:self)
+            case "与我共享": return item.ownership == "与我共享"
             case "星标": return stars.contains(item.id)
             case "稍后再读": return later.contains(item.id)
             case "我的笔记": return item.hasNotes || item.id == evidence.id || item.kind == "随手记"
@@ -373,6 +377,10 @@ final class Workspace {
         }
         switch shelfOrder {
         case "按标题": return results.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case "未读在前":
+            let dated = isLocal ? results.sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) } : results
+            let unread = Set(dated.lazy.filter { !self.isRead($0) }.map(\.id))
+            return dated.filter { unread.contains($0.id) } + dated.filter { !unread.contains($0.id) }
         case "最早在前": return results.sorted { ($0.modified ?? .distantPast) < ($1.modified ?? .distantPast) }
         default: return isLocal ? results.sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) } : results
         }
@@ -384,11 +392,6 @@ final class Workspace {
     func toggleMaterial(_ article: Article) {
         if !selection.insert(article.id).inserted { selection.remove(article.id) }
     }
-    var updates: [Article] {
-        articles.filter { jobs?.organization.entries[$0.id]?.folded != true && (isLocal || !["简报", "报告", "随手记"].contains($0.kind)) &&
-            (todayCategory == "全部" || $0.kind == todayCategory) }
-    }
-
     var readPositions: [String: Int] = [:]
     private(set) var progress = ["grid": 63]
     private(set) var resumeArticle = Article.samples[1]
@@ -451,6 +454,7 @@ final class Workspace {
         history = []
         focus = false
         location = nil
+        search = ""
     }
 
     func open(_ article: Article, paragraph: Int? = nil) {
@@ -475,6 +479,7 @@ final class Workspace {
         if research.notice?.project == id, research.notice?.text.hasPrefix("已加入") == true { research.notice = nil }
         location = nil
         focus = false
+        search = ""
     }
 
     func select(_ article: Article) {
