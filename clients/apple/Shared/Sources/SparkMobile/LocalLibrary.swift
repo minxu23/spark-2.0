@@ -232,6 +232,29 @@ public actor LocalLibrary {
         changed?()
     }
 
+    /// What a cable brought about articles from the Mac. An article that was changed here takes it too, because it says nothing about the text.
+    func takePlaces() async throws {
+        let list = root.appending(path: PhoneCopy.Place.file)
+        guard let data = try? Data(contentsOf: list), let places = try? JSONDecoder().decode([String: PhoneCopy.Place].self, from: data) else { return }
+        try load()
+        let ids = Array(places.keys)
+        for start in stride(from: 0, to: ids.count, by: 50) {
+            var placed = [String: Entry]()
+            for id in ids[start..<min(start + 50, ids.count)] {
+                guard let place = places[id], var entry = entries[id], entry.origin == PhoneCopy.origin,
+                      (entry.source, entry.track, entry.number, entry.role) != (place.source, place.track, place.number, place.role) else { continue }
+                (entry.source, entry.track, entry.number, entry.role) = (place.source, place.track, place.number, place.role)
+                do { try JSONEncoder().encode(entry).write(to: folder(id).appending(path: "entry.json"), options: Self.options) } catch { throw Problem.disk }
+                placed[id] = entry
+            }
+            if !placed.isEmpty { entries.merge(placed) { $1 } }
+            await Task.yield()
+        }
+        changed?()
+        // Only now, so that what was cut short begins again.
+        try? FileManager.default.removeItem(at: list)
+    }
+
     /// Articles that came from the Mac before `excerpt` knew the facts of Spark 1.0 show these in the lists. Everything else of them stays.
     func mendSummaries() async throws {
         try load()

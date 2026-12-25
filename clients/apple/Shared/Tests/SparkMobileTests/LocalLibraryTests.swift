@@ -69,6 +69,14 @@ import Testing
         try await store.mendSummaries()
         let mended = try await store.entry(name)
         #expect(mended?.summary == "一句话。" && mended?.rev == entry.rev && mended?.updated == entry.updated)
+
+        // A list that a cable brought beside the articles.
+        let list = store.root.appending(path: PhoneCopy.Place.file)
+        try JSONEncoder().encode([name: PhoneCopy.Place(source: "大会", track: "冷却", number: 12), "mac-none": .init(source: "别的")]).write(to: list)
+        try await store.takePlaces()
+        let placed = try await store.entry(name)
+        #expect((placed?.source, placed?.track, placed?.number, placed?.role) == ("大会", "冷却", 12, nil) && placed?.summary == "一句话。" && placed?.rev == entry.rev)
+        #expect(!FileManager.default.fileExists(atPath: list.path))
     }
 
     /// Larger than what an answer of a service may hold.

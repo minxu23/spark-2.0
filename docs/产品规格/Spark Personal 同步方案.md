@@ -59,6 +59,8 @@
 
 对照表是一个 JSON 数组，每篇一行，重跑只加新行。用 `--repair` 补过图片的文章仍是第 1 版，它那一行换成新的，其他旧行不改：`id`（手机上的编号）、`key`（算编号用的键）、`documents`（Mac 上所有稿件的路径）、`content` 和 `files`（写到手机的第 1 版的标题正文摘要和附件摘要，算法见 `LocalLibrary.digest`）、`exported`（导出时间，1970 年起的秒数）、`left`（没带上的附件：`name`、`path`、`why` 为 `missing` 或 `too large`，超过 60 MB（加 `--large` 时为 150 MB）的另有 `size`）。
 
+旁边的 `places.json` 按手机上的编号写明每篇属于哪场会议或哪个节目（`source`）、分会（`track`）、目录编号（`number`）和页面类别（`role`）。手机已有文章时，只用数据线把它放进 `Local` 文件夹，应用打开后自己补上再删掉，正文、笔记和划线不动。
+
 ## 5. 分批
 
 | 批次 | 内容 | 大小 | 审查 |
