@@ -691,8 +691,9 @@ struct ReaderView: View {
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(simplified: page.facts.joined(separator: "，")).font(.meta).foregroundStyle(Color.tone(.muted)).padding(.bottom, 16)
             ArticleTitle(text: page.document?.title ?? page.item.title)
+            // One line, whatever the text says about itself at its start.
+            Text(simplified: page.line.joined(separator: "，")).font(.meta).foregroundStyle(Color.tone(.muted)).padding(.top, 10).padding(.bottom, 4)
             Group {
                 if let origin = page.origin, !origin.sources.isEmpty || origin.previous != nil {
                     Button(origin.sources.isEmpty ? "上一版" : "引用的原文 \(origin.sources.count) 处") { citing = true }.buttonStyle(RoomyButton()).font(.callout)

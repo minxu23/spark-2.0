@@ -8,14 +8,6 @@ private let besides: [(title: String, value: ReviewChoice)] = [("读书笔记", 
 extension View {
     /// The top of such a page: the three side by side, and the search of this one.
     func besidePages(_ current: ReviewChoice, search: String, action: @escaping () -> Void) -> some View { modifier(BesidePages(current: current, search: search, action: action)) }
-
-    /// A quote as the person marked it.
-    fileprivate func marked(_ words: String) -> AttributedString {
-        var text = AttributedString(words)
-        text.languageIdentifier = "zh-Hans"
-        text.backgroundColor = Color.tone(.mark)
-        return text
-    }
 }
 
 private struct BesidePages: ViewModifier {
@@ -126,13 +118,9 @@ struct ReviewOverview: View {
         let at = all.firstIndex { $0.mark == shown } ?? 0, one = all[at]
         VStack(alignment: .leading, spacing: 8) {
             SectionTitle("往期划线")
-            Button { _ = connection.page(of: one); place.review = .report(one.article) } label: {
-                Text(marked(one.words)).font(.body).lineSpacing(6).foregroundStyle(Color.tone(.ink)).multilineTextAlignment(.leading).lineLimit(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(.plain).accessibilityHint("打开这一处")
+            QuoteRecord(words: one.words, note: one.note) { _ = connection.page(of: one); place.review = .report(one.article) }
+                .id(one.mark).accessibilityHint("打开这一处")
             Text(verbatim: "\(one.title)，\(one.created.dayWords)").lettered(.meta).foregroundStyle(Color.tone(.muted))
-            if !one.note.isEmpty { Text(simplified: "批注：" + one.note).lettered(.summary).foregroundStyle(Color.tone(.ink)) }
             HStack(spacing: 10) {
                 Button(one.note.isEmpty ? "写批注" : "改批注") { noting = Noting(page: connection.page(of: one, seeking: false), id: one.mark) }
                 if all.count > 1 { Button("换一条") { shown = all[(at + 1) % all.count].mark } }
@@ -173,23 +161,35 @@ struct ReviewOverview: View {
 /// The highlights about the topic of the week.
 struct WeekMarksPage: View {
     let connection: Connection
+    @Environment(Place.self) private var place
     @State private var back: LookBack?
     @State private var opened: ReaderPage?
 
     var body: some View {
         let quotes = back?.top?.quotes ?? []
+        // By article, in the order of the newest mark of each.
+        let articles = quotes.reduce(into: [ShelfItem.Key]()) { if !$0.contains($1.article) { $0.append($1.article) } }
         List {
-            if back != nil { Text("近 7 天，\(quotes.count.words) 处划线").lettered(.status).foregroundStyle(Color.tone(.muted)).plainRow() }
-            ForEach(quotes) { quote in
-                Button { opened = connection.page(of: quote) } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(marked(quote.words)).font(.body).lineSpacing(6).foregroundStyle(Color.tone(.ink)).lineLimit(12)
-                        if !quote.note.isEmpty { Text(simplified: "批注：" + quote.note).lettered(.summary).foregroundStyle(Color.tone(.ink)) }
-                        Text(verbatim: quote.title).lettered(.meta).foregroundStyle(Color.tone(.muted))
-                    }
-                    .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+            if back != nil {
+                HStack {
+                    Text("近 7 天，\(quotes.count.words) 处划线").lettered(.status).foregroundStyle(Color.tone(.muted))
+                    Spacer(minLength: 0)
+                    Button("全部文章") { place.review = .notes }.buttonStyle(RoomyButton()).font(.callout.weight(.semibold))
                 }
-                .buttonStyle(.plain).linedRow(isLast: quote.id == quotes.last?.id)
+                .linedRow()
+            }
+            ForEach(articles, id: \.self) { article in
+                let marks = quotes.filter { $0.article == article }
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: marks[0].title).lettered(.title).foregroundStyle(Color.tone(.ink))
+                        Text(verbatim: "\(marks.count.words) 处划线，\(marks[0].created.dayWords)").lettered(.meta).foregroundStyle(Color.tone(.muted))
+                    }
+                    ForEach(marks) { quote in
+                        QuoteRecord(words: quote.words, note: quote.note) { opened = connection.page(of: quote) }
+                    }
+                }
+                .linedRow(top: 20, bottom: 20, isLast: article == articles.last)
             }
         }
         .pageList().centred().solidTop()
