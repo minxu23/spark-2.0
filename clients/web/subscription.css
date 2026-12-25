@@ -189,6 +189,7 @@ dialog:not(.as-page) #reader-scroll { flex: 1 1 0; border-block: 1px solid var(-
 #reader-scroll { grid-column: 1; grid-row: 2; }
 .reader-head, .reader-end, .reader-notes, #reader-public, .reader-main > .warning { max-width: calc(var(--reader-width, 840px) + 8rem); margin-inline: auto; padding-inline: 4rem; }
 .reader-head { padding-block: 2.2rem 1.2rem; }
+.reader-paragraph.reader-meta { display: none; }
 .reader-head h2 { font: 700 calc(1.75rem * var(--reader-scale, 1))/1.45 var(--reader-heading, sans-serif); letter-spacing: -.02em; }
 .reader-end { padding-block: 2rem 5rem; }
 .reader-notes:has(> section:not([hidden])) { padding-block-end: 2.5rem; }
@@ -208,13 +209,8 @@ dialog:not(.as-page) #reader-scroll { flex: 1 1 0; border-block: 1px solid var(-
 :is(#reader-side, #reader-notes) :is(ul, ol) { list-style: none; padding: 0; }
 :is(#reader-side, #reader-notes) ul { margin: 0; }
 :is(#reader-side, #reader-notes) li + li { border: 0; }
-:is(#reader-side, #reader-notes) section ul li { padding: 0; }
-:is(#reader-side, #reader-notes) section ul li + li { margin-top: 1rem; }
-.side-note { display: block; overflow-wrap: anywhere; width: 100%; min-height: 0; padding: 0; border: 0; background: transparent; text-align: start; font-size: .95rem; font-weight: 400; line-height: 1.55; color: var(--ink); }
-.side-note > .exact-words { display: block; margin: 0; }
-.side-note > small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; color: var(--muted); font-size: .87rem; white-space: pre-line; }
-.side-note > .exact-words + small { margin-top: .2rem; }
-button.side-note:hover { color: var(--accent); background: transparent; }
+:is(#reader-side, #reader-notes) section > ul > li { padding: 0; }
+:is(#reader-side, #reader-notes) section > ul > li + li { margin-top: 1rem; }
 :is(#reader-side, #reader-notes) .reader-tools { margin-top: .1rem; }
 :is(#reader-side, #reader-notes) .reader-tools button { min-height: 28px; padding: 0; border: 0; color: var(--accent); }
 .with-side .reader-paragraph > .reader-note { display: none; }
@@ -297,7 +293,7 @@ dialog #reader-layout > .actions { grid-column: 1 / -1; justify-content: space-b
 .reader-only-zh blockquote.reader-translation { color: inherit; }
 .reader-text a { color: var(--accent); text-underline-offset: .18em; }
 .reader-text hr { border: 0; border-top: 1px solid var(--rule); }
-.reader-text mark { color: inherit; background: linear-gradient(transparent 60%, var(--mark) 60%, var(--mark) 94%, transparent 94%); }
+.reader-text mark { color: inherit; background: var(--mark); border-radius: 2px; }
 .reader-text :is(pre, code) { font: .86em/1.65 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--paper); border-radius: 5px; }
 .reader-text pre { max-height: none; padding: .8rem 1rem; overflow: auto; white-space: pre; }
 .reader-text code { padding: .12em .28em; }
@@ -322,8 +318,6 @@ dialog .reader-tabs, dialog .reader-tools { justify-content: flex-start; margin-
 }
 .exact-bar button { border-color: transparent; background: transparent; }
 .exact-card { margin-top: .5rem; }
-.exact-quote { color: var(--muted); max-height: 6.4em; overflow: auto; white-space: pre-line; }
-.exact-words { margin-top: .3rem; color: var(--ink); white-space: pre-wrap; }
 .exact-remark { margin-top: .3rem; color: var(--danger); font-size: .9rem; }
 .exact-form { margin-top: .4rem; }
 .exact-form textarea, .exact-kept textarea { width: 100%; resize: vertical; }
@@ -365,7 +359,7 @@ dialog .reader-tabs, dialog .reader-tools { justify-content: flex-start; margin-
 .answer-check dd { margin: .2rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .answer-check ul { margin: 0; padding-inline-start: 1.1rem; }
 .find-list { max-height: 45dvh; margin: 1rem 0; padding: 0; overflow: auto; list-style: none; }
-.find-list li + li { border-top: 1px solid var(--rule); }
+.find-list > li + li { border-top: 1px solid var(--rule); }
 #dialog .find-list label { display: flex; gap: .6rem; padding: .6rem 0; }
 .find-list input { flex: none; }
 .report-basis { margin: 0; padding-inline-start: 1.4rem; }
@@ -380,9 +374,9 @@ dialog .reader-tabs, dialog .reader-tools { justify-content: flex-start; margin-
 .review-focus {
   background: var(--selection);
   border-radius: .3rem;
-  box-shadow: inset 0 0 0 2px var(--accent);
   scroll-margin-block: .6rem;
 }
+.review-focus:focus, .review-focus:focus-visible { outline: none; }
 
 @media (max-width: 530px) {
   .shelf-form label { flex: 1; }
@@ -815,12 +809,11 @@ dialog:has(#edit-form) { width: min(56rem, 100% - 2rem); }
 .ask-box > div button { min-height: 34px; padding: 0 16px; border: 0; border-radius: 17px; background: var(--pill); color: var(--accent); font-weight: 600; }
 .quote { margin-top: 14px; overflow-wrap: anywhere; }
 .quote > * + * { margin-top: 6px; }
-.quote .open { font-size: 16px; line-height: 26px; font-weight: 400; text-align: start; }
-.quote .words { white-space: pre-wrap; }
-.old-quote .quote .open { font-size: 19px; line-height: 30px; }
 .old-quote > small { display: block; margin-top: 10px; }
-.noted { padding: 22px 0; border-bottom: 1px solid var(--rule); }
-.noted h3 { font-size: 17px; line-height: 26px; }
+/* `section` because a highlight with a note in the text is `noted` too. */
+section.noted { padding: 30px 0; border-bottom: 1px solid var(--rule); }
+section.noted:first-of-type { margin-top: 16px; border-top: 1px solid var(--rule); }
+section.noted h3 { margin: 0; font-size: 17px; line-height: 26px; }
 .pills { display: flex; gap: 2px; }
 .pills button { min-height: 30px; padding: 0 12px; border: 0; border-radius: 15px; background: transparent; font-size: 14px; }
 .pills button[aria-pressed="true"] { background: var(--pill); color: var(--accent); font-weight: 600; }
@@ -885,3 +878,36 @@ article.brief-item ul { margin: 4px 0 0; padding-inline-start: 1.2em; }
 @media (hover: none) { .shelf-row .move { opacity: 1; } }
 .fold-tools { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin-top: 6px; }
 .fold-undo { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: 12px 0 0; padding: 8px 16px; border-radius: 14px; background: var(--pill); font-size: 14px; }
+
+/* A passage quoted outside its text, the same wherever highlights are listed (reader-text.js, `quote`). */
+.hl { position: relative; margin: 20px -8px 0; padding: 0 8px 0 30px; border-radius: 9px; overflow-wrap: anywhere; font-size: 16px; line-height: 30px; color: var(--ink); }
+.hl::before { content: ""; position: absolute; left: 10px; top: 11px; width: 8px; height: 8px; border-radius: 50%; background: #dcae45; }
+.hl:has(.hl-go:hover) { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.hl-body { position: relative; }
+.hl-words :is(p, ul, ol, pre, table) { margin: 0; }
+.hl-words > * + *, .hl-words li > :is(ul, ol) { margin-top: 8px; }
+.hl-words :is(ul, ol) { padding-inline-start: 1.3em; list-style: revert; }
+.hl-words ul { list-style-type: disc; }
+.hl-words strong { font-weight: 600; }
+.hl-words pre { white-space: pre-wrap; }
+.hl.folded .hl-words { max-height: 180px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.hl-go { position: absolute; inset: 0; width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 9px; background: transparent; }
+.hl-go:hover:not(:disabled) { background: transparent; }
+.hl-fold { position: relative; min-height: 0; padding: 0; border: 0; background: transparent; color: var(--accent); font-size: 13.5px; }
+.hl-note { margin: 8px 0 0; padding: 8px 14px; border-radius: 10px; background: var(--sidebar); color: var(--muted); font-size: 15px; line-height: 26px; white-space: pre-wrap; }
+.hl-label { margin-inline-end: 12px; font-size: 13.5px; opacity: .85; }
+.old-quote .hl { margin-top: 14px; }
+/* In the column and under the list of notes. */
+:is(#reader-side, #reader-notes) .hl { margin-top: 0; font-size: .95rem; line-height: 1.65; }
+:is(#reader-side, #reader-notes) .hl::before { top: calc(.82em - 4px); }
+:is(#reader-side, #reader-notes) .hl-words ul { list-style: disc; padding-inline-start: 1.3em; }
+:is(#reader-side, #reader-notes) .hl-words ol { list-style: decimal; padding-inline-start: 1.3em; }
+:is(#reader-side, #reader-notes) .hl.folded .hl-words { max-height: 6.6em; }
+:is(#reader-side, #reader-notes) .hl-note { margin-top: 6px; padding: 6px 10px; font-size: .88rem; line-height: 1.6; }
+.exact-card.reader-note { margin-top: .5rem; padding: 0; border: 0; color: inherit; white-space: normal; }
+.find-list .hl { margin-top: 4px; }
+.find-list .hl-words { max-height: 90px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70px, transparent 90px); mask-image: linear-gradient(#000 70px, transparent 90px); }
+.find-list label > div { flex: 1; min-width: 0; }
+/* A note on a whole paragraph, under it. */
+.reader-paragraph > p.reader-note { margin-top: .5rem; padding: 8px 14px; border: 0; border-radius: 10px; background: var(--sidebar); font-size: .9em; }
+.reader-paragraph > p.reader-note::before { content: "批注"; margin-inline-end: 12px; font-size: .9em; opacity: .85; }

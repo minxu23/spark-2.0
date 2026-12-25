@@ -552,11 +552,10 @@ globalThis.createExactMarks = host => {
     <label>笔记<textarea id="exact-note" rows="3" maxlength="${noteLimit * 2}"></textarea></label>
     <div class="actions">${button("删除划线", "exact-remove", entry.editing.id)}${button("取消", "exact-cancel")}
       <button type="submit" class="primary">保存笔记</button></div></form>`;
-  const quoted = mark => mark.quote ? `<p class="exact-quote">${esc(host.plain(mark.quote))}</p>` : "";
-
   function card(entry, id, mark) {
-    return `<div class="reader-note exact-card">${quoted(mark)}${entry.editing?.id === id ? form(entry) :
-      `<p class="exact-words">${esc(mark.note)}</p><div class="actions reader-tools">${button("编辑笔记", "exact-edit", id)}</div>`}</div>`;
+    const editing = entry.editing?.id === id;
+    return `<div class="reader-note exact-card">${host.quote({ words: mark.quote, note: editing ? "" : mark.note })}${editing ? form(entry) :
+      `<div class="actions reader-tools">${button("编辑笔记", "exact-edit", id)}</div>`}</div>`;
   }
 
   // With the list in the column, the text shows the colour only.
@@ -609,6 +608,7 @@ globalThis.createExactMarks = host => {
           const box = textBox(block);
           if (!all) host.restore(reader, index, box);
           const map = list.length ? paragraphMap(reader, reader.section, index) : null;
+          if (list.length) block.classList.remove("reader-meta");
           if (map && map.text.trim() === box.textContent.trim()) {
             for (const [id, mark] of list) {
               const range = map.shown(mark);
@@ -646,8 +646,7 @@ globalThis.createExactMarks = host => {
       // The text shows this one open already.
       const editing = entry.editing?.id === id && !here.has(id);
       const remark = !placed(mark) ? "待核对：原文已经改动，没有找到这一处。" : mark.state === "moved" ? "原文改过，这一处的位置变了，请核对。" : "";
-      const words = `${mark.note ? `<span class="exact-words">${esc(mark.note)}</span>` : ""}${mark.quote ? `<small>${esc(host.plain(mark.quote))}</small>` : ""}`;
-      return `<li>${placed(mark) && !stale ? `<button type="button" class="side-note" title="看原文" data-action="exact-go" data-value="${esc(id)}">${words}</button>` : `<div class="side-note">${words}</div>`}
+      return `<li>${host.quote({ words: mark.quote, note: mark.note, go: placed(mark) && !stale ? ["exact-go", id] : null })}
         ${remark ? `<p class="exact-remark">${remark}</p>` : ""}
         ${editing ? form(entry) : `<div class="actions reader-tools">${mark.state === "moved" && !stale ? button("位置没错", "exact-confirm", id) : ""}
           ${button(mark.note ? "改笔记" : "写笔记", "exact-edit", id)}</div>`}</li>`;
