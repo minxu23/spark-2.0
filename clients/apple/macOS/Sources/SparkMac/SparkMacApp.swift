@@ -16,6 +16,8 @@ struct SparkMacApp: App {
                 #endif
             }
                 .environment(prefs)
+                // 系统语言里繁体排在简体前面时，标点会居中。只设 locale 没有效果。
+                .typesettingLanguage(.init(languageCode: .chinese, script: .hanSimplified))
                 .frame(minWidth: 680, minHeight: 520)
                 .onChange(of: prefs.icon, initial: true) { _, icon in icon.apply() }
         }
