@@ -93,20 +93,9 @@ struct ShelfView: View {
     private var overview: some View {
         @Bindable var place = place
         return List(selection: $place.base) {
+            top
             if let problem = connection.facets.problem {
                 Note(text: problem, action: ("重试", { Task { await connection.facets.load() } })).plainRow()
-            }
-            // Before anything is counted as well, so that nothing moves.
-            if connection.hasLists || connection.isLocal {
-                tiles(connection.facets.value).plainRow().listRowInsets(EdgeInsets(top: 9, leading: 21, bottom: 0, trailing: 21))
-            }
-            if isPhone {
-                Button { place.search(ShelfFilter(), isPhone: true) } label: {
-                    HStack(spacing: 10) { Image(.search).accessibilityHidden(true); Text("搜索"); Spacer(minLength: 0) }
-                        .foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).frame(minHeight: 46)
-                        .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23)).contentShape(.rect)
-                }
-                .buttonStyle(.plain).plainRow().listRowInsets(EdgeInsets(top: 9, leading: 21, bottom: 0, trailing: 21))
             }
             if let facets = connection.facets.value {
                 TitledSection {
@@ -121,6 +110,10 @@ struct ShelfView: View {
                     SectionTitle("分类", detail: "共 \(facets.total.words) 篇")
                 }
             }
+            // What a service adds lies under the categories.
+            if connection.guests != nil || !connection.isLocal, connection.hasLists {
+                joined(connection.facets.value).plainRow().listRowInsets(EdgeInsets(top: 18, leading: 21, bottom: 0, trailing: 21))
+            }
         }
         .pageList()
         .overlay { if connection.facets.loading, connection.facets.value == nil { ProgressView("正在读取…") } }
@@ -131,9 +124,27 @@ struct ShelfView: View {
         .task(id: TopicsKey(connection, session)) { if let episodes { topics = await episodes.topics()?.all.count } }
         .sheet(isPresented: $trashing) { TrashView(connection: connection, other: connection.guests?.service) }
         .adds($adding, to: connection)
-        .mainPage("书架") { AddMenu(adding: $adding) } tools: {
+        .bluePage("书架") { AddMenu(adding: $adding) } tools: {
             ToolbarItem(placement: .topBarTrailing) { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: false) } }
             ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding) }
+        }
+    }
+
+    /// The blue part: on a phone the box to search in, and the fixed buttons.
+    private var top: some View {
+        BlueTop("书架") { AddMenu(adding: $adding) } lines: { TopSpines() } content: {
+            VStack(spacing: 12) {
+                if isPhone {
+                    Button { place.search(ShelfFilter(), isPhone: true) } label: {
+                        HStack(spacing: 10) { Image(.search).accessibilityHidden(true); Text("搜索"); Spacer(minLength: 0) }
+                            .foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).frame(minHeight: 50)
+                            .background(Color.blueField, in: .rect(cornerRadius: 25)).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+                // Before anything is counted as well, so that nothing moves.
+                if connection.hasLists || connection.isLocal { tiles(connection.facets.value) }
+            }
         }
     }
 
@@ -147,45 +158,56 @@ struct ShelfView: View {
         var id: String { title }
     }
 
-    /// The fixed ones in two columns, always in the same places, and below them what a service brings.
+    private func part(_ list: ShelfFilter.Collected, _ icon: Image, _ count: String?) -> Tile {
+        let filter = ShelfFilter(list: list)
+        return Tile(title: filter.title, icon: icon, count: count ?? "", isOpen: place.base == filter && width != .compact) { place.base = filter }
+    }
+
+    private var tileColumns: Int { textSize.isAccessibilitySize ? 1 : 2 }
+
+    /// The fixed ones, on the blue and always in the same places.
     private func tiles(_ facets: ShelfFacets?) -> some View {
-        func part(_ list: ShelfFilter.Collected, _ icon: Image, _ count: Int?) -> Tile {
-            let filter = ShelfFilter(list: list)
-            return Tile(title: filter.title, icon: icon, count: count?.words ?? "", isOpen: place.base == filter && width != .compact) { place.base = filter }
-        }
         let lists = facets?.lists
-        var all = [part(.starred, Image(.star), lists.map { connection.count(.starred, service: $0.starred) }),
-                   part(.later, Image(.later), lists.map { connection.count(.later, service: $0.later) })]
+        var all = [part(.starred, Image(.star), lists.map { connection.count(.starred, service: $0.starred).words }),
+                   part(.later, Image(.later), lists.map { connection.count(.later, service: $0.later).words })]
         if episodes != nil {
             all.append(Tile(title: "主题", icon: Image(systemName: "line.3.horizontal.decrease"), count: topics?.words ?? "", isOpen: place.topics && width != .compact) {
                 (place.base, place.shelf, place.topics) = (nil, nil, true)
             })
         }
         // Where only a service is shown, 「复盘」 has no notes, so they stay here.
-        if !connection.isLocal, connection.hasLists { all.append(part(.notes, Image(.notes), lists?.notes)) }
-        let fixed = all.count
-        if let words = connection.cloudWords {
-            let filter = ShelfFilter(list: .cloud)
-            all.append(Tile(title: filter.title, icon: Image(.cloud), count: words, isOpen: place.base == filter && width != .compact) { place.base = filter })
+        if !connection.isLocal, connection.hasLists { all.append(part(.notes, Image(.notes), lists?.notes.words)) }
+        return rows(all) { tile in
+            Button(action: tile.open) { BlueTileLabel(tile.title, image: tile.icon, words: tile.count.isEmpty ? nil : tile.count) }
+                .buttonStyle(FixedTileStyle())
+                .overlay { if tile.isOpen { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.onBlue, lineWidth: 2) } }
         }
-        if connection.guests != nil || !connection.isLocal, connection.hasLists { all.append(part(.shared, Image(systemName: "person.2"), lists?.shared ?? 0)) }
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: textSize.isAccessibilitySize ? 1 : 2)
+    }
+
+    /// 「云端」 and 「与我分享」. Without a network the first says so.
+    private func joined(_ facets: ShelfFacets?) -> some View {
+        var all = [Tile]()
+        if let words = connection.cloudWords { all.append(part(.cloud, Image(.cloud), connection.guests?.problem != nil ? "离线" : words)) }
+        if connection.hasLists { all.append(part(.shared, Image(systemName: "person.2"), (facets?.lists?.shared ?? 0).words)) }
+        let isOffline = connection.guests?.problem != nil
+        return rows(all) { tile in
+            Button(action: tile.open) { BlueTileLabel(tile.title, image: tile.icon, words: tile.count) }
+                .buttonStyle(JoinedTileStyle(isOffline: isOffline, isOpen: tile.isOpen))
+        }
+    }
+
+    /// Two in a row, one with very large letters.
+    private func rows(_ all: [Tile], @ViewBuilder button: @escaping (Tile) -> some View) -> some View {
+        let columns = tileColumns
         return VStack(spacing: 10) {
-            ForEach([Array(all.prefix(fixed)), Array(all.dropFirst(fixed))].filter { !$0.isEmpty }, id: \.first!.id) { group in
-                LazyVGrid(columns: columns, spacing: 10) {
-                    ForEach(group) { tile in
-                        Button(action: tile.open) {
-                            HStack(spacing: 10) {
-                                tile.icon.font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).frame(width: 22).accessibilityHidden(true)
-                                Text(tile.title).font(.callout.weight(.semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(1)
-                                Spacer(minLength: 0)
-                                Text(tile.count).font(.subheadline).monospacedDigit().foregroundStyle(Color.tone(.muted)).layoutPriority(1)
-                            }
-                            .padding(.horizontal, 14).frame(minHeight: 56)
-                            .background(Color.tone(tile.isOpen ? .side : .soft), in: RoundedRectangle(cornerRadius: 16)).contentShape(.rect)
-                        }
-                        .buttonStyle(.plain).accessibilityLabel("\(tile.title)，\(tile.count)").accessibilityAddTraits(tile.isOpen ? .isSelected : [])
+            ForEach(Array(stride(from: 0, to: all.count, by: columns)), id: \.self) { start in
+                let row = Array(all[start..<min(start + columns, all.count)])
+                HStack(spacing: 10) {
+                    ForEach(row) { tile in
+                        button(tile).accessibilityLabel("\(tile.title)，\(tile.count)").accessibilityAddTraits(tile.isOpen ? .isSelected : [])
                     }
+                    // A button alone keeps to its column.
+                    ForEach(row.count..<columns, id: \.self) { _ in Color.clear.frame(height: 0) }
                 }
             }
         }

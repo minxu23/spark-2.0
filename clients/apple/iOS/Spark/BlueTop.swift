@@ -53,12 +53,24 @@ struct BlueTop<Buttons: View, Lines: View, Content: View>: View {
         }
         .clipShape(.rect(cornerRadius: isPhone ? 0 : 24))
         .padding(.horizontal, isPhone ? 0 : 16).padding(.vertical, isPhone ? 0 : 8)
+        .background {
+            GeometryReader { Color.clear.preference(key: BlueTopEdgeKey.self, value: $0.frame(in: .global).minY) }
+        }
         .selectionDisabled()
         .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.tone(.paper))
     }
 }
 
+/// Where the upper edge of a `BlueTop` stands on the screen.
+struct BlueTopEdgeKey: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = value ?? nextValue() }
+}
+
 enum BlueTopMeasure {
+    /// The heights with letters of an ordinary size. The design may still move them.
+    static let phone: CGFloat = 340, card: CGFloat = 244
+
     /// Of the screen's top on a phone, of the card on a wider window. It grows with very large letters only, and by their size alone,
     /// so that the three pages stay alike.
     static func height(isPhone: Bool, size: DynamicTypeSize) -> CGFloat {
@@ -70,7 +82,7 @@ enum BlueTopMeasure {
         case .accessibility5: 1.9
         default: 1
         }
-        return ((isPhone ? 390 : 296) * growth).rounded()
+        return ((isPhone ? phone : card) * growth).rounded()
     }
 }
 
@@ -133,7 +145,6 @@ struct TopSpines: View {
 /// What stands in a button on the blue of 「书架」: an icon, a name and, at the right, a count or 「离线」.
 ///
 ///     Button { … } label: { BlueTileLabel("星标", image: .starred, words: "3") }.buttonStyle(FixedTileStyle())
-///     Button { … } label: { BlueTileLabel("云端", image: …, words: isOffline ? "离线" : "2 篇新") }.buttonStyle(JoinedTileStyle(isOffline: isOffline))
 struct BlueTileLabel: View {
     let title: String
     let image: Image
@@ -145,38 +156,51 @@ struct BlueTileLabel: View {
     }
 
     var body: some View {
-        HStack(spacing: 9) {
-            image.foregroundStyle(icon).accessibilityHidden(true)
-            Text(title).lettered(.shelf).lineLimit(1)
-            Spacer(minLength: 4)
-            if let words { Text(words).lettered(.meta).lineLimit(1).monospacedDigit().opacity(0.72) }
+        // In a narrow column the icon goes first, and then the letters shrink.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 9) {
+                image.foregroundStyle(icon).accessibilityHidden(true)
+                name.fixedSize()
+                Spacer(minLength: 4)
+                count
+            }
+            HStack(spacing: 4) {
+                name.minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+                count.layoutPriority(1)
+            }
         }
     }
-}
 
-/// The buttons that are always there: white, with the icon in the accent. In the dark a light plate.
-struct FixedTileStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .environment(\.tileIcon, Color(UIColor.tone(.accent, of: appearance.palette).resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))))
-            .foregroundStyle(Color(UIColor { UIColor.tone($0.userInterfaceStyle == .dark ? .paper : .ink, of: appearance.palette).resolvedColor(with: $0) }))
-            .padding(.horizontal, 13).frame(maxWidth: .infinity, minHeight: 46, maxHeight: .infinity)
-            .background(Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.93, alpha: 1) : .white }), in: .rect(cornerRadius: 14))
-            .contentShape(.rect).opacity(configuration.isPressed ? 0.6 : 1)
+    private var name: some View { Text(title).lettered(.shelf).lineLimit(1) }
+    @ViewBuilder private var count: some View {
+        if let words { Text(words).lettered(.meta).lineLimit(1).monospacedDigit().opacity(0.72) }
     }
 }
 
-/// The buttons that a connected service adds: see-through, with a thin white edge. Without a network the edge fades.
-struct JoinedTileStyle: ButtonStyle {
-    var isOffline = false
-
+/// The buttons that are always there, on the blue: a little lighter than it, with white words and a white icon.
+struct FixedTileStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .environment(\.tileIcon, .onBlue)
             .foregroundStyle(Color.onBlue)
-            .padding(.horizontal, 13).frame(maxWidth: .infinity, minHeight: 46, maxHeight: .infinity)
+            .padding(.horizontal, 11).frame(maxWidth: .infinity, minHeight: 50)
             .background(Color.onBlueFill, in: .rect(cornerRadius: 14))
-            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.white.opacity(isOffline ? 0.18 : 0.6), lineWidth: 1) }
+            .contentShape(.rect).opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+/// The buttons that a connected service adds, under the categories: the ground of the cards there. Without a network the icon turns grey.
+struct JoinedTileStyle: ButtonStyle {
+    var isOffline = false
+    var isOpen = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .environment(\.tileIcon, Color.tone(isOffline ? .muted : .accent))
+            .foregroundStyle(Color.tone(.ink))
+            .padding(.horizontal, 11).frame(maxWidth: .infinity, minHeight: 50)
+            .background(Color.tone(isOpen ? .side : .soft), in: .rect(cornerRadius: 16))
             .contentShape(.rect).opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
