@@ -106,13 +106,15 @@ enum YouTubeCaptions {
             let group = family(language)
             guard let priority = preferredFamilies.firstIndex(of: group) else { return nil }
             let variant = language == preferences[priority] ? 0 : 1
-            if track.manual { return (track, (0, priority, variant, track.code)) }
+            // A translation that the uploader wrote comes after every track of what was said.
+            let translated = sourceFamily != nil && group != sourceFamily
+            if track.manual { return (track, (translated ? 3 : 0, priority, variant, track.code)) }
             if isOriginal {
                 // Other -orig tracks can be recognition of dubbed audio.
                 guard sourceFamily == group else { return nil }
                 return (track, (1, priority, variant, track.code))
             }
-            return (track, (2, priority, variant, track.code))
+            return (track, (translated ? 4 : 2, priority, variant, track.code))
         }
         if let best = ranked.min(by: { $0.1 < $1.1 }) { return best.0 }
         if manual.keys.allSatisfy({$0=="live_chat"}) && automatic.isEmpty,

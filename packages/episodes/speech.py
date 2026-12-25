@@ -119,16 +119,29 @@ _WORDS = {code: frozenset(words.split()) for code, words in {
     "tr": "bir ve bu da de için çok ne var ben o ama gibi daha sonra", "vi": "là và của có không một được cho người này tôi trong những",
     "tl": "ang ng sa na at mga ay ko ito hindi siya kung para niya", "sw": "na ya wa ni kwa katika hii hiyo kuwa za la lakini sana yake"}.items()}
 _OTHERS = {"id", "tr", "vi", "tl", "sw"}
+_OWN_LETTERS = {"ru", "uk", "bg", "el"}
+# Parakeet picks a language for each stretch by itself, and now and then writes English with Cyrillic or Greek letters.
+# A single Greek letter is a name in mathematics.
+_ASTRAY = re.compile(r"[\u0400-\u04ff]|[\u0370-\u03ff]{3}")
 
 
 def european(text):
-    """Whether Parakeet surely knows this language. In doubt the slower Qwen3-ASR reads it."""
+    """The language, if Parakeet surely knows it, and else "". In doubt the slower Qwen3-ASR reads the episode."""
     words = re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", text.lower())
     if len(words) < 8:
-        return False
+        return ""
     share = {code: sum(word in known for word in words) / len(words) for code, known in _WORDS.items()}
     best = max(share, key=share.get)
-    return best not in _OTHERS and share[best] >= 0.15
+    return best if best not in _OTHERS and share[best] >= 0.15 else ""
+
+
+def _reread(recognizer, texts, odd, progress):
+    """Put the reading of the other model where the first one wrote letters that the language does not have."""
+    for count, (at, samples) in enumerate(odd):
+        progress(f"正在复核，{count + 1} / {len(odd)} 段")
+        text = _read(recognizer, samples)
+        if any(map(str.isalnum, text)) and not _ASTRAY.search(text):
+            texts[at] = text
 
 
 def recognize(path, expected=0, progress=lambda words: None):
@@ -142,17 +155,20 @@ def recognize(path, expected=0, progress=lambda words: None):
     recognizer = _recognizer(QWEN)
     sample = " ".join(_read(recognizer, samples) for place in (_SAMPLES if length > 120 else (0,))
                       for _, _, samples in _segments(path, length * place, _SAMPLE) if samples is not None)
-    if european(sample):
+    language = european(sample)
+    if language:
         # Both at once would not fit into the memory of a small server.
         del recognizer
         recognizer = _recognizer(PARAKEET)
-    lines, starts, last, shown = [], [], 0, 0
+    lines, starts, last, shown, odd = [], [], 0, 0, []
     for start, end, samples in _segments(path):
         if samples is None:
             length = start
             break
         text = _read(recognizer, samples)
         if any(map(str.isalnum, text)):
+            if language and language not in _OWN_LETTERS and _ASTRAY.search(text):
+                odd.append((len(lines), samples))
             lines.append(text)
             starts.append(int(start))
             last = int(end)
@@ -164,4 +180,7 @@ def recognize(path, expected=0, progress=lambda words: None):
     # Part of a download, or a model that fell silent, must not pass for the whole episode.
     if captions.incomplete(last, max(int(length), expected)):
         raise Failure("captions_incomplete")
+    if odd:
+        del recognizer
+        _reread(_recognizer(QWEN), lines, odd, progress)
     return lines, starts, int(length)

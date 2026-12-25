@@ -156,15 +156,17 @@ def select(info):
             continue
         priority = families.index(group)
         variant = int(language != wanted[priority])
+        # A translation that the uploader wrote comes after every track of what was said.
+        translated = family is not None and group != family
         if written:
-            rank = (0, priority, variant)
+            rank = (3 if translated else 0, priority, variant)
         elif original:
             # Other -orig tracks can be recognition of dubbed audio.
             if family != group:
                 continue
             rank = (1, priority, variant)
         else:
-            rank = (2, priority, variant)
+            rank = (4 if translated else 2, priority, variant)
         ranked.append((*rank, code, (code, written, form)))
     if ranked:
         return min(ranked)[-1]
