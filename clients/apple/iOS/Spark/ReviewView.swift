@@ -9,6 +9,8 @@ enum ReviewChoice: Hashable {
     case discussion
     /// The three pages that stand beside each other.
     case notes, reports, topics
+    /// The research projects of the service, beside those three.
+    case research
     /// The highlights about the topic of the week.
     case marks
 
@@ -16,7 +18,7 @@ enum ReviewChoice: Hashable {
     var isReading: Bool {
         switch self {
         case .session, .report, .discussion: true
-        case .notes, .reports, .topics, .marks: false
+        case .notes, .reports, .topics, .research, .marks: false
         }
     }
 }
@@ -73,6 +75,9 @@ struct ReviewView: View {
                     .besideFold()
                     .id(choice)
             }
+        case .research:
+            NavigationStack { ResearchProjects().besidePages(.research) }
+                .besideFold()
         case nil:
             ContentUnavailableView(connection.isLocal ? "选一项复盘内容" : "选一次讨论或一篇报告", systemImage: Place.Tab.review.symbol)
                 .foregroundStyle(Color.tone(.muted))
@@ -87,7 +92,7 @@ struct ReviewView: View {
         case .reports: ReportsPage(connection: connection, episodes: episodes)
         case .topics: TopicsPage(connection: connection, episodes: episodes)
         case .marks: WeekMarksPage(connection: connection)
-        case .session, .report, .discussion: EmptyView()
+        case .session, .report, .discussion, .research: EmptyView()
         }
     }
 }
@@ -105,6 +110,7 @@ private struct ServiceReview: View {
             if let problem = sessions.problem ?? reports.problem {
                 Note(text: problem, action: ("重试", { Task { await load() } })).plainRow()
             }
+            if let research = connection.research { ReviewEntry(research: research, isLast: true) { place.review = .research } }
             if let items = sessions.value, !items.isEmpty {
                 TitledSection {
                     ForEach(items) { item in

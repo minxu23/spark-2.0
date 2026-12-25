@@ -198,6 +198,7 @@ private struct SceneView: View {
         if visit?.isAway == true { visit = nil }
         if case .report(let key) = review, key.isAway { review = nil }
         if case .session = review { review = nil }
+        if review == .research { review = nil }
         if base?.list == .shared || base?.owned == .others || base?.source.isEmpty == false { base = nil }
         (finding, undo, research) = (nil, nil, nil)
     }

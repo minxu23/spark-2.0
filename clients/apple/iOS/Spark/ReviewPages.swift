@@ -2,27 +2,31 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
-/// The pages that stand beside each other under 「复盘」.
-private let besides: [(title: String, value: ReviewChoice)] = [("读书笔记", .notes), ("复盘报告", .reports), ("主题", .topics)]
+/// The pages that stand beside each other under 「复盘」. The first three need the library of this phone, the last a service.
+@MainActor private func besides(_ session: MobileSession) -> [(title: String, value: ReviewChoice)] {
+    (session.episodes == nil || session.current?.isLocal != true ? [] : [("读书笔记", .notes), ("复盘报告", .reports), ("主题", .topics)]) + (session.connection?.research == nil ? [] : [("研究项目", .research)])
+}
 
 extension View {
-    /// The top of such a page: the three side by side, and the search of this one.
-    func besidePages(_ current: ReviewChoice, search: String, action: @escaping () -> Void) -> some View { modifier(BesidePages(current: current, search: search, action: action)) }
+    /// The top of such a page: all of them side by side, and the search of this one, unless the page has its own.
+    func besidePages(_ current: ReviewChoice, search: String = "", action: (() -> Void)? = nil) -> some View { modifier(BesidePages(current: current, search: search, action: action)) }
 }
 
 private struct BesidePages: ViewModifier {
     let current: ReviewChoice
     let search: String
-    let action: () -> Void
+    let action: (() -> Void)?
     @Environment(Place.self) private var place
+    @Environment(MobileSession.self) private var session
 
     func body(content: Content) -> some View {
+        let pages = besides(session)
         content
-            .navigationTitle(besides.first { $0.value == current }?.title ?? "")
+            .navigationTitle(pages.first { $0.value == current }?.title ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) { Siblings(pages: besides, current: current) { place.review = $0 } }
-                ToolbarItem(placement: .topBarTrailing) { Button(search, image: .search, action: action).tint(Color.tone(.ink)) }
+                ToolbarItem(placement: .principal) { Siblings(pages: pages, current: current) { place.review = $0 } }
+                if let action { ToolbarItem(placement: .topBarTrailing) { Button(search, image: .search, action: action).tint(Color.tone(.ink)) } }
             }
             .subPage()
     }
@@ -85,7 +89,8 @@ struct ReviewOverview: View {
             if session.episodes != nil { ask.plainRow() }
             entry("读书笔记", Image(.notes), connection.count(of: ShelfFilter(list: .notes)).map { "\($0.words) 篇" }, .notes)
             entry("复盘报告", Image(systemName: "doc.text"), connection.count(of: ShelfFilter(category: "报告")).map { "\($0.words) 篇" }, .reports)
-            entry("主题", Image(systemName: "line.3.horizontal.decrease"), topics.map { "\($0.words) 个" }, .topics, isLast: true)
+            entry("主题", Image(systemName: "line.3.horizontal.decrease"), topics.map { "\($0.words) 个" }, .topics, isLast: session.connection?.research == nil)
+            if let research = session.connection?.research { ReviewEntry(research: research, isLast: true) { place.review = .research } }
         }
         .pageList()
         .centred()
@@ -144,17 +149,38 @@ struct ReviewOverview: View {
     }
 
     private func entry(_ title: String, _ icon: Image, _ detail: String?, _ choice: ReviewChoice, isLast: Bool = false) -> some View {
-        Button { place.review = choice } label: {
+        ReviewEntry(title: title, icon: icon, detail: detail, isLast: isLast) { place.review = choice }
+    }
+}
+
+/// A way on from the overview, with how much is there.
+struct ReviewEntry: View {
+    let title: String
+    let icon: Image
+    let detail: String?
+    var isDue = false
+    var isLast = false
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
             HStack(spacing: 12) {
                 icon.font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).frame(width: 22).accessibilityHidden(true)
                 Text(title).lettered(.shelf).foregroundStyle(Color.tone(.ink))
                 Spacer(minLength: 0)
-                if let detail { Text(detail).lettered(.status).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
+                if let detail { Text(detail).lettered(.status).foregroundStyle(Color.tone(isDue ? .accent : .muted)).monospacedDigit() }
                 Chevron()
             }
             .frame(minHeight: 44).contentShape(.rect)
         }
         .buttonStyle(.plain).linedRow(top: 5, bottom: 5, isLast: isLast)
+    }
+}
+
+extension ReviewEntry {
+    init(research: Research, isLast: Bool, open: @escaping () -> Void) {
+        let due = research.dueCount
+        self.init(title: "研究项目", icon: Image(systemName: "text.magnifyingglass"), detail: due > 0 ? "\(due) 项待复核" : research.projects.map { "\($0.count.words) 个" }, isDue: due > 0, isLast: isLast, open: open)
     }
 }
 
