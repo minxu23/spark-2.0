@@ -91,10 +91,13 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.5.3")
     implementation("androidx.camera:camera-view:1.5.3")
     implementation("androidx.webkit:webkit:1.14.0")
+    // Says how a phone that folds is held.
+    implementation("androidx.window:window:1.5.1")
     implementation("com.google.zxing:core:3.5.4")
     // Takes the words out of a PDF. Android itself does that only since version 15.
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("androidx.window:window-testing:1.5.1")
     testImplementation("org.robolectric:robolectric:4.16")
     testImplementation("androidx.test.ext:junit:1.3.0")
     testImplementation(platform("androidx.compose:compose-bom:2026.01.01"))

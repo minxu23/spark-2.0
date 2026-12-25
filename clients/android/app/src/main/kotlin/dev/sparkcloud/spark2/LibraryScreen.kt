@@ -78,7 +78,10 @@ fun TodayScreen(connection: Connection, place: Place, covered: Boolean) = Listin
 fun Listing(connection: Connection, place: Place, covered: Boolean, other: (@Composable () -> Unit)? = null, list: @Composable () -> Unit) =
     Panes(connection, place, place.open?.let(connection::page), covered, place::leave, other) {
         val find = place.find
-        if (find == null) list() else key(find) { if (find.isForTopics) TopicSearch(connection, place, find, covered) else SearchScreen(connection, place, find, covered) }
+        if (find == null) {
+            val look = place.look
+            Beside(connection, place, place.tab == Place.Tab.SHELF && look == null, look == null || look == Side.Notes || look == Side.Reports || look == Side.Topics, list)
+        } else key(find) { if (find.isForTopics) TopicSearch(connection, place, find, covered) else SearchScreen(connection, place, find, covered) }
     }
 
 @Composable
@@ -134,7 +137,8 @@ private fun Today(connection: Connection, place: Place, covered: Boolean) {
                 item("resumed title") { SectionTitle("继续阅读") }
                 item("resumed") { Resumed(connection, item) { place.today = item.key } }
             }
-            if (chosen.isNotEmpty()) {
+            // The column beside the page has them.
+            if (chosen.isNotEmpty() && !(place.shape.isInner && (place.aside || place.shape.isHalf))) {
                 item("picks") { SectionTitle("推荐") { if ((unread ?: 0) > 3) PlainLink("换一批") { scope.launch { connection.pick(others = true) } } } }
                 items(chosen, { "pick ${it.item.key}" }) { pick -> ItemRow(connection, pick.item, Listed(reason = pick.reason), work, place) { place.today = pick.item.key } }
             }

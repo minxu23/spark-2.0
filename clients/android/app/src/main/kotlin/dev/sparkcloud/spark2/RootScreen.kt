@@ -146,6 +146,7 @@ class Place {
     fun look(new: Side) { looks[tab] = looks[tab].orEmpty() + new }
     /** Another page beside this one. The way back stays the same. */
     fun turn(new: Side) { looks[tab] = looks[tab].orEmpty().dropLast(1) + new }
+    fun leaveLooks() { looks.remove(tab) }
     fun endLook() { looks[tab] = looks[tab].orEmpty().dropLast(1) }
     /** What the open tab shows. */
     var open: ShelfItem.Key?
@@ -188,6 +189,11 @@ class Place {
     var over by mutableStateOf<Over?>(null)
     /** Whether there is room for a list and an article beside each other. */
     var isRoomy by mutableStateOf(false)
+    var shape by mutableStateOf(Shape.PHONE)
+    /** Where a half folded screen has its crease, as a part of its width or height. */
+    var crease by mutableStateOf(0.5f)
+    /** The column at the right of the inner screen of a phone that folds. */
+    var aside by mutableStateOf(true)
     /** The notes stand beside the article, in the room of the list. */
     var beside by mutableStateOf(false)
     val wish = PlanWish()
@@ -207,6 +213,7 @@ class Place {
     /** What brings the person back to the same page after the system ended Spark. */
     fun saved(): Bundle = Bundle().also { box ->
         box.putInt("tab", tab.ordinal)
+        box.putBoolean("aside", aside)
         // What came from a service is not there after a new start.
         fun put(name: String, key: ShelfItem.Key?) = key?.takeIf { !it.isAway }?.let { box.putStringArray(name, arrayOf(it.kind.name, it.id)) }
         put("today", today)
@@ -237,6 +244,7 @@ class Place {
 
     fun restore(box: Bundle, /** The folded groups. */ rules: List<FoldRule> = emptyList()) {
         tab = Tab.entries.getOrElse(box.getInt("tab")) { Tab.TODAY }
+        aside = box.getBoolean("aside", true)
         fun key(name: String) = box.getStringArray(name)?.let { (kind, id) -> ShelfItem.Key(ResourceKind.valueOf(kind), id) }
         today = key("today")
         shelf = key("shelf")
@@ -402,13 +410,17 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
     LaunchedEffect(covered) { if (covered) focus.clearFocus(force = true) }
     val writing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     BoxWithConstraints(Modifier.fillMaxSize().background(Spark.colors.paper)) {
-        val isWide = maxWidth >= 600.dp
-        val isRoomy = maxWidth >= 840.dp
+        val crease = crease()
+        val shape = shape(maxWidth, maxHeight, crease)
+        val isWide = shape == Shape.WIDE
+        val isRoomy = isWide && maxWidth >= 840.dp
         // Before anything below asks, or the article would be laid out twice.
-        if (Snapshot.withoutReadObservation { place.isRoomy } != isRoomy) {
+        if (Snapshot.withoutReadObservation { place.isRoomy != isRoomy || place.shape != shape }) {
             place.isRoomy = isRoomy
-            if (!isRoomy) place.beside = false
+            place.shape = shape
+            if (!isRoomy && !shape.isInner) place.beside = false
         }
+        crease?.let { if (Snapshot.withoutReadObservation { place.crease } != it.at) place.crease = it.at }
         // What lies below keeps its place, and a screen reader does not reach it.
         Box((if (covered) Modifier.clearAndSetSemantics {} else Modifier).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
             if (connection == null) WelcomeScreen(session) { adding = true } else {
@@ -424,7 +436,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
                                 Place.Tab.TODAY -> TodayScreen(connection, place, covered)
                                 Place.Tab.SHELF -> ShelfScreen(connection, place, covered)
                                 Place.Tab.REVIEW -> ReviewScreen(connection, place, covered)
-                                Place.Tab.MINE -> MineScreen(session, connection, place) { adding = true }
+                                Place.Tab.MINE -> Beside(connection, place, isShelf = false, hasAside = false) { MineScreen(session, connection, place) { adding = true } }
                             }
                         }
                         if (hasBar) {

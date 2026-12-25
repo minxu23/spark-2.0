@@ -68,10 +68,15 @@ import kotlinx.coroutines.launch
 /** The name of a main page, which stays where it is, with what can be done from there. */
 @Composable
 fun MainTop(title: String, buttons: (@Composable () -> Unit)? = null) =
-    Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(start = 21.dp, end = 21.dp, top = 8.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(topOfPage().padding(start = 21.dp, end = 21.dp, top = 8.dp).heightIn(min = 52.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f).semantics { heading() }, style = Spark.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (buttons != null) Buttons { buttons() }
+        LocalTop.current.button?.let { Buttons { it() } }
     }
+
+/** The room at the top, which on the inner screen of a phone that folds goes on over the column beside the page. */
+@Composable
+private fun topOfPage() = LocalTop.current.more.let { more -> if (more > 0.dp) Modifier.reaching(more) else Modifier.widthIn(max = 708.dp) }.fillMaxWidth()
 
 /** One of the pages that stand beside each other. */
 class Sibling(val title: String, val isOpen: Boolean, val open: () -> Unit)
@@ -79,8 +84,11 @@ class Sibling(val title: String, val isOpen: Boolean, val open: () -> Unit)
 /** The top of a page behind a main one. Its siblings stand in a row, and a page without any has its title in the middle. */
 @Composable
 fun SubTop(title: String, back: () -> Unit, siblings: List<Sibling> = emptyList(), end: (@Composable () -> Unit)? = null) {
-    if (siblings.size < 2) return Box(Modifier.widthIn(max = 708.dp)) { Top(title, { Buttons { BackButton(back) } }, end?.let { { Buttons { it() } } }) }
-    Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(start = 21.dp, end = 21.dp, top = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (siblings.size < 2) return Box(topOfPage()) {
+        val more = LocalTop.current.button
+        Top(title, { Buttons { BackButton(back) } }, if (end == null && more == null) null else ({ Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { end?.let { Buttons { it() } }; more?.let { Buttons { it() } } } }))
+    }
+    Row(topOfPage().padding(start = 21.dp, end = 21.dp, top = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Buttons { BackButton(back) }
         val rows = rememberLazyListState(siblings.indexOfFirst { it.isOpen }.minus(1).coerceAtLeast(0))
         // With large letters the open one may reach beyond the end.
@@ -101,6 +109,7 @@ fun SubTop(title: String, back: () -> Unit, siblings: List<Sibling> = emptyList(
             }
         }
         if (end != null) Buttons { end() }
+        LocalTop.current.button?.let { Box(Modifier.padding(start = 10.dp)) { Buttons { it() } } }
     }
 }
 

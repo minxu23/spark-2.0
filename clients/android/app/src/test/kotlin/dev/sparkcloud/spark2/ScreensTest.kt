@@ -426,6 +426,70 @@ let x = 1
         shot("72-wide-notes")
     }
 
+    @get:org.junit.Rule val folds = androidx.window.testing.layout.WindowLayoutInfoPublisherRule()
+
+    private fun fold(isUpright: Boolean) {
+        val window = screen.activity.window.decorView
+        folds.overrideWindowLayoutInfo(androidx.window.testing.layout.TestWindowLayoutInfo(listOf(androidx.window.testing.layout.FoldingFeature(screen.activity, (if (isUpright) window.width else window.height) / 2, 0,
+            androidx.window.layout.FoldingFeature.State.HALF_OPENED, if (isUpright) androidx.window.layout.FoldingFeature.Orientation.VERTICAL else androidx.window.layout.FoldingFeature.Orientation.HORIZONTAL))))
+        screen.waitForIdle()
+    }
+
+    private val towers = "# 从机柜到电网\n\n" + (1..12).joinToString("\n\n") { "## 第 $it 章\n\n" + "自建燃气电站可以在一年内供电，但发电成本高出约三成。长期购电合同更便宜，前提是当地电网还有余量。".repeat(4) + "\n\n储能不能增加总量，只能把夜里的电挪到白天用。" }
+
+    @Test @Config(qualifiers = "zh-rCN-w750dp-h832dp-xhdpi") fun theInnerScreenHasAColumnAndTwoPages() {
+        start()
+        collect("从机柜到电网", towers)
+        waitFor("从机柜到电网")
+        screen.onNodeWithText("复盘").assertIsDisplayed()
+        waitFor("分类")
+        shot("f1-today")
+        fold(isUpright = true)
+        shot("f2-today-book")
+        click("书架"); waitFor("全部资料"); shot("f3-shelf-book")
+        screen.onNodeWithText("今天").performClick(); screen.waitForIdle()
+        screen.onAllNodesWithText("从机柜到电网")[0].performClick()
+        wait { screen.onAllNodesWithContentDescription("下一页").fetchSemanticsNodes().isNotEmpty() }
+        screen.waitForIdle()
+        shot("f4-book")
+        screen.onNodeWithContentDescription("下一页").performClick(); screen.waitForIdle()
+        shot("f5-book-next")
+        val page = app.session.openLibrary()!!.let { it.page(it.today.state.value.items[0].key)!! }
+        val turned = page.place(page.state.value.section)!!
+        assertTrue("$turned", turned > 0)
+        // Opened flat, half folded again: the same place.
+        folds.overrideWindowLayoutInfo(androidx.window.testing.layout.TestWindowLayoutInfo(emptyList())); screen.waitForIdle()
+        assertEquals(turned, page.place(page.state.value.section))
+        fold(isUpright = true)
+        assertEquals(turned, page.place(page.state.value.section))
+        screen.onNodeWithContentDescription("上一页").performClick(); screen.waitForIdle()
+        shot("f6-book-back")
+        assertTrue(page.place(page.state.value.section)!! < turned)
+        screen.onNodeWithContentDescription("笔记").performClick(); screen.waitForIdle()
+        shot("f7-book-notes")
+        folds.overrideWindowLayoutInfo(androidx.window.testing.layout.TestWindowLayoutInfo(emptyList())); screen.waitForIdle()
+        shot("f8-open-notes")
+        screen.onNodeWithContentDescription("目录").performClick(); screen.waitForIdle()
+        shot("f9-open-contents")
+        screen.onNodeWithContentDescription("目录").performClick(); screen.waitForIdle()
+        shot("f9b-open-alone")
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w832dp-h750dp-land-xhdpi") fun onATableTheLowerHalfHasTheButtons() {
+        start()
+        collect("从机柜到电网", towers)
+        waitFor("分类")
+        fold(isUpright = false)
+        shot("g1-today")
+        screen.onAllNodesWithText("从机柜到电网")[0].performClick()
+        wait { screen.onAllNodesWithContentDescription("下一屏").fetchSemanticsNodes().isNotEmpty() }
+        shot("g2-article")
+        screen.onNodeWithContentDescription("下一屏").performClick(); screen.waitForIdle()
+        shot("g3-next")
+        screen.onNodeWithText("第 5 章").performClick(); screen.waitForIdle()
+        shot("g4-chapter")
+    }
+
     @Test fun takesWhatAnotherAppShares() = runBlocking {
         val shared = Incoming.from(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "一篇好文章 https://example.com/a?utm_source=x"), app)
         assertEquals("一篇好文章", shared.title)

@@ -131,8 +131,13 @@ internal class Goal(val kind: Kind) { enum class Kind { SUMMARY, TEXT, NOTES, RE
 /** Which of the texts is on the screen: what was edited or what was said, and that of this phone or of the service. It is there only when there are several. */
 @Composable
 internal fun VersionCapsule(/** Null when there is only the edited text. */ isSaid: Boolean?, say: (Boolean) -> Unit, versions: List<Connection.Version>, now: ShelfItem.Key, turn: (ShelfItem.Key) -> Unit,
-                            /** What a paper consists of, and what leads there. Its text is what the page shows. */ parts: List<Pair<String, () -> Unit>> = emptyList()) {
+                            /** What a paper consists of, and what leads there. Its text is what the page shows. */ parts: List<Pair<String, () -> Unit>> = emptyList(), isApart: Boolean = false) {
     if (isSaid == null && versions.isEmpty() && parts.isEmpty()) return
+    // There both stand beside each other, and only the others are in the menu.
+    if (isApart && isSaid != null) return Row(verticalAlignment = Alignment.CenterVertically) {
+        Segments(listOf(false, true), isSaid, { if (it) "文字记录" else "整理稿" }, say)
+        if (versions.isNotEmpty() || parts.isNotEmpty()) VersionCapsule(null, say, versions, now, turn, parts)
+    }
     var open by remember { mutableStateOf(false) }
     Box {
         Row(Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = "换一个版本") { open = true }.heightIn(min = 48.dp).padding(vertical = 8.dp).floating(5.dp).heightIn(min = 32.dp).padding(horizontal = 14.dp),
@@ -158,27 +163,32 @@ internal fun VersionCapsule(/** Null when there is only the edited text. */ isSa
     }
 }
 
-/** The three things that are needed while reading. Everything else is behind 「更多操作」. */
 @Composable
-internal fun ToolBar(connection: Connection, page: ReaderPage, /** Null where the text has no parts. */ middle: String?, style: () -> Unit, contents: () -> Unit, modifier: Modifier) {
+internal fun StarButton(connection: Connection, page: ReaderPage) {
     val stamp by page.host.store.stamp.collectAsStateWithLifecycle()
     val changes by connection.changes.collectAsStateWithLifecycle()
     val isStarred = remember(page, stamp, changes) { connection.merged(page.listed).starred == true }
+    if (connection.canChoose(page.listed)) IconButton({ connection.set(ReadingFlag.STARRED, !isStarred, page.key) }, Modifier.size(48.dp)) {
+        Icon(painterResource(if (isStarred) R.drawable.star_on else R.drawable.star), if (isStarred) "取消星标" else "加星标", Modifier.size(22.dp), if (isStarred) Spark.colors.accent else Spark.colors.ink)
+    }
+}
+
+@Composable
+internal fun StyleButton(run: () -> Unit) = Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = run).semantics { contentDescription = "阅读与外观" }, Alignment.Center) {
+    // The letters are a picture here, and do not grow with the others.
+    Text("Aa", Modifier.clearAndSetSemantics {}, fontSize = 18.sp / LocalDensity.current.fontScale, fontWeight = FontWeight.SemiBold, maxLines = 1)
+}
+
+/** The three things that are needed while reading. Everything else is behind 「更多操作」. */
+@Composable
+internal fun ToolBar(connection: Connection, page: ReaderPage, /** Null where the text has no parts. */ middle: String?, style: () -> Unit, contents: () -> Unit, modifier: Modifier) {
     val bottom = maxOf(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(), 12.dp)
     Row(modifier.widthIn(max = 562.dp).fillMaxWidth().padding(start = 21.dp, end = 21.dp, bottom = bottom), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        // The letters are a picture here, and do not grow with the others.
-        val small = 1 / LocalDensity.current.fontScale
-        Box(Modifier.floating(9.dp).size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = style).semantics { contentDescription = "阅读与外观" }, Alignment.Center) {
-            Text("Aa", Modifier.clearAndSetSemantics {}, fontSize = 18.sp * small, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        }
+        Box(Modifier.floating(9.dp)) { StyleButton(style) }
         if (middle != null) Box(Modifier.floating(9.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "打开目录", onClick = contents).heightIn(min = 48.dp).padding(horizontal = 22.dp), Alignment.Center) {
             Text(middle, style = Spark.note, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
-        if (connection.canChoose(page.listed)) Box(Modifier.floating(9.dp)) {
-            IconButton({ connection.set(ReadingFlag.STARRED, !isStarred, page.key) }, Modifier.size(48.dp)) {
-                Icon(painterResource(if (isStarred) R.drawable.star_on else R.drawable.star), if (isStarred) "取消星标" else "加星标", Modifier.size(22.dp), if (isStarred) Spark.colors.accent else Spark.colors.ink)
-            }
-        } else Box(Modifier.size(48.dp))
+        if (connection.canChoose(page.listed)) Box(Modifier.floating(9.dp)) { StarButton(connection, page) } else Box(Modifier.size(48.dp))
     }
 }
 
