@@ -121,9 +121,11 @@ private struct SceneView: View {
     /// What is open on top of the research projects under 「复盘」. Kept here, so that turning an iPad keeps it.
     /// It is only in memory, like what those pages show.
     var studies = [ResearchSpot]()
+    /// The project or judgement that was opened from 「复盘」 itself, so that back leads there. Nil when all projects are open.
+    var studied: ResearchSpot?
     /// The page of each project that was looked at last.
     var parts = [String: ResearchPart]()
-    var review: ReviewChoice? { didSet { if review != .research { studies = [] } } }
+    var review: ReviewChoice? { didSet { if review != .research { (studies, studied) = ([], nil) } } }
     /// The topics are open on the shelf.
     var topics = false
     /// 「保险箱」 is open on the shelf, and the file of its article that is shown on top.
@@ -139,10 +141,10 @@ private struct SceneView: View {
     var undo: Undo?
     /// All articles of one source, on the shelf.
     func open(source: String) { open(ShelfFilter(source: source)) }
-    /// Opens the research projects, and one of them or a judgement on top.
+    /// Opens all research projects, or one of them or a judgement alone.
     func study(_ spot: ResearchSpot? = nil) {
         review = .research
-        studies = spot.map { [$0] } ?? []
+        (studies, studied) = ([], spot)
     }
     func open(_ part: ShelfFilter) { (tab, shelf, visit, base, finding) = (.shelf, nil, nil, part, nil); (topics, vault) = (false, false) }
 

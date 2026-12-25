@@ -112,48 +112,63 @@ private struct ServiceReview: View {
 
     var body: some View {
         @Bindable var place = place
-        let sessions = connection.sessions, reports = connection.reports
-        return List(selection: $place.review) {
-            if let problem = sessions.problem ?? reports.problem {
-                Note(text: problem, action: ("重试", { Task { await load() } })).plainRow()
-            }
-            if let research = connection.research { ResearchCard(research: research) }
-            if let items = sessions.value, !items.isEmpty {
-                TitledSection {
-                    ForEach(items) { item in
-                        if let id = item.target.id {
-                            PlainRow(item.title, Date(timeIntervalSince1970: Double(item.confirmedAt)).formatted(.dateTime.year().month().day()), isBold: chosen(.session(id)))
-                                .accessibilityAddTraits(.isButton).itemRow(ReviewChoice.session(id), selected: chosen(.session(id)), isLast: id == items.last?.target.id)
-                        }
-                    }
-                } header: {
-                    SectionTitle("讨论")
+        Group {
+            if let research = connection.research {
+                List(selection: $place.review) {
+                    ResearchTop.row(research) { find }
+                    ResearchFront(research: research, asks: false, articles: nil)
+                    rows
                 }
-            }
-            if !reports.items.isEmpty {
-                TitledSection {
-                    ForEach(reports.items, id: \.key) { item in
-                        ItemRow(item: item, style: .shelf, selected: chosen(.report(item.key))).itemRow(ReviewChoice.report(item.key), selected: chosen(.report(item.key)))
-                    }
-                    if reports.hasMore, reports.problem == nil {
-                        HStack { Spacer(); ProgressView(); Spacer() }
-                            .plainRow().id(reports.items.count)
-                            .onAppear { Task { await reports.loadMore() } }
-                    }
-                } header: {
-                    SectionTitle("报告")
-                }
-            }
-            if !loading, sessions.problem == nil, reports.problem == nil, sessions.value?.isEmpty ?? true, reports.items.isEmpty {
-                Note(text: "还没有讨论和报告。在 Mac 上同步的讨论，以及传到 \(connection.service.title) 的报告，会显示在这里。").plainRow()
+                .pageList().centred()
+                .refreshable { await research.load(); await research.loadFront(); await load() }
+                .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
+            } else {
+                List(selection: $place.review) { rows }
+                    .pageList().centred()
+                    .overlay { if loading, connection.sessions.value == nil, connection.reports.items.isEmpty { ProgressView("正在读取…") } }
+                    .refreshable { await load() }
+                    .mainPage("复盘") { find } tools: { ToolbarItemGroup { } }
             }
         }
-        .pageList()
-        .centred()
-        .overlay { if loading, sessions.value == nil, reports.items.isEmpty { ProgressView("正在读取…") } }
-        .refreshable { await load() }
         .task { if !connection.reports.loaded, connection.sessions.value == nil { await load() } }
-        .mainPage("复盘") { Button("搜索", image: .search, action: { place.search(ShelfFilter(), isPhone: width == .compact) }) } tools: { ToolbarItemGroup { } }
+    }
+
+    private var find: some View { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) } }
+
+    @ViewBuilder private var rows: some View {
+        let sessions = connection.sessions, reports = connection.reports
+        if let problem = sessions.problem ?? reports.problem {
+            Note(text: problem, action: ("重试", { Task { await load() } })).plainRow()
+        }
+        if let items = sessions.value, !items.isEmpty {
+            TitledSection {
+                ForEach(items) { item in
+                    if let id = item.target.id {
+                        PlainRow(item.title, Date(timeIntervalSince1970: Double(item.confirmedAt)).formatted(.dateTime.year().month().day()), isBold: chosen(.session(id)))
+                            .accessibilityAddTraits(.isButton).itemRow(ReviewChoice.session(id), selected: chosen(.session(id)), isLast: id == items.last?.target.id)
+                    }
+                }
+            } header: {
+                SectionTitle("讨论")
+            }
+        }
+        if !reports.items.isEmpty {
+            TitledSection {
+                ForEach(reports.items, id: \.key) { item in
+                    ItemRow(item: item, style: .shelf, selected: chosen(.report(item.key))).itemRow(ReviewChoice.report(item.key), selected: chosen(.report(item.key)))
+                }
+                if reports.hasMore, reports.problem == nil {
+                    HStack { Spacer(); ProgressView(); Spacer() }
+                        .plainRow().id(reports.items.count)
+                        .onAppear { Task { await reports.loadMore() } }
+                }
+            } header: {
+                SectionTitle("报告")
+            }
+        }
+        if !loading, sessions.problem == nil, reports.problem == nil, sessions.value?.isEmpty ?? true, reports.items.isEmpty {
+            Note(text: "还没有讨论和报告。在 Mac 上同步的讨论，以及传到 \(connection.service.title) 的报告，会显示在这里。").plainRow()
+        }
     }
 
     private var loading: Bool { connection.sessions.loading || connection.reports.loading }

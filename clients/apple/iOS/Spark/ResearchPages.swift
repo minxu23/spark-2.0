@@ -39,16 +39,21 @@ private struct ResearchPage: View {
     }
 }
 
-/// 「研究项目」 under 「复盘」, with all that is opened from there.
+/// 「研究项目」 under 「复盘」, or one project or judgement of it, with all that is opened from there.
 struct ResearchStack: View {
     @Environment(Place.self) private var place
 
     var body: some View {
         @Bindable var place = place
         NavigationStack(path: $place.studies) {
-            ResearchProjects { place.studies.append(.project($0)) }.besidePages(.research)
-                .navigationDestination(for: ResearchSpot.self) { ResearchPage(spot: $0) { place.studies.append($0) } }
+            Group {
+                if let spot = place.studied { ResearchPage(spot: spot) { place.studies.append($0) } } else {
+                    ResearchProjects { place.studies.append(.project($0)) }.besidePages(.research)
+                }
+            }
+            .navigationDestination(for: ResearchSpot.self) { ResearchPage(spot: $0) { place.studies.append($0) } }
         }
+        .id(place.studied)
     }
 }
 
@@ -129,130 +134,6 @@ private struct ResearchFact: View {
             Text(simplified: words.isEmpty ? "尚未记录" : words).foregroundStyle(Color.tone(.ink))
         }
         .frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
-    }
-}
-
-/// 「研究」 on 「复盘」: questions to the library, the judgement that most needs a look, the other projects, and the way to a new one.
-struct ResearchCard: View {
-    /// Nil without a service that offers it to a phone. Then only the questions are there.
-    let research: Research?
-    /// Whether questions can be asked here, and how many articles they go to.
-    var asks = false
-    var articles: Int?
-    @Environment(Place.self) private var place
-    @Environment(\.dynamicTypeSize) private var textSize
-    @State private var adding = false
-    /// More than these stand on the page of all projects.
-    private static let most = 3
-
-    var body: some View {
-        let count = research?.projects?.count ?? 0
-        TitledSection {
-            VStack(alignment: .leading, spacing: 0) {
-                if asks {
-                    ask
-                    if research != nil { line }
-                }
-                if let research { projects(research) }
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 16).background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 18))
-            .plainRow()
-        } header: {
-            if count == 0 { SectionTitle("研究") } else { SectionTitle("研究", action: ("全部项目 \(count)", { place.study() })) }
-        }
-        .sheet(isPresented: $adding) { if let research { NewProjectForm(research: research) { place.study(.project($0)) } } }
-    }
-
-    /// Looks like a field, and opens the page where the question is written.
-    private var ask: some View {
-        Button { place.review = .discussion } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "bubble.left").foregroundStyle(Color.tone(.accent)).accessibilityHidden(true)
-                Text(articles.map { "向 \($0.words) 篇资料提问" } ?? "提问").foregroundStyle(Color.tone(.muted)).multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 46)
-            .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23)).contentShape(.rect)
-        }
-        .padding(.vertical, 14).accessibilityHint("回答注明出处")
-    }
-
-    @ViewBuilder private func projects(_ research: Research) -> some View {
-        // Whatever waits comes first, else the project that changed last.
-        let projects = research.projects ?? [], first = research.reviews.first.flatMap { due in projects.first { $0.id == due.id } } ?? projects.first
-        if let problem = research.problem {
-            row { Text(simplified: problem).foregroundStyle(Color.tone(.muted)); Button("重试") { Task { await research.load() } }.foregroundStyle(Color.tone(.accent)) }
-        } else if research.projects == nil {
-            row { ProgressView().accessibilityLabel("正在读取") }
-        }
-        if let first {
-            ResearchLead(project: first, file: research.file(first.id), review: research.reviews.first { $0.id == first.id })
-            ForEach(projects.filter { $0.id != first.id }.prefix(Self.most)) { other in
-                line
-                Button { place.study(.project(other.id)) } label: { row { name(other, research) } }
-            }
-        }
-        if !projects.isEmpty || research.problem != nil || research.projects == nil { line }
-        Button { adding = true } label: {
-            row { Label("新建研究项目", systemImage: "plus").fontWeight(.semibold).foregroundStyle(Color.tone(.accent)); Spacer(minLength: 0) }
-        }
-    }
-
-    private var line: some View { Color.tone(.rule).frame(height: 1).accessibilityHidden(true) }
-
-    private func row(@ViewBuilder _ words: () -> some View) -> some View {
-        HStack(spacing: 12) { words() }.frame(maxWidth: .infinity, minHeight: 50, alignment: .leading).contentShape(.rect)
-    }
-
-    @ViewBuilder private func name(_ project: ResearchProject, _ research: Research) -> some View {
-        let due = research.reviews.first { $0.id == project.id }?.count ?? 0
-        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 12))
-        layout {
-            Text(simplified: project.name).font(.callout.weight(.semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(2).multilineTextAlignment(.leading)
-            if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
-            Text(simplified: due > 0 ? "\(due) 项待复核" : project.topic).lettered(.meta).foregroundStyle(Color.tone(due > 0 ? .accent : .muted)).monospacedDigit().layoutPriority(1)
-        }
-        .padding(.vertical, 8)
-    }
-}
-
-/// The project that comes first, with one judgement of it.
-private struct ResearchLead: View {
-    let project: ResearchProject
-    let file: ResearchFile
-    let review: Research.Review?
-    @Environment(Place.self) private var place
-
-    var body: some View {
-        let contents = file.contents
-        // One that is due, or the active one that changed last.
-        let one = review.flatMap { contents?.record("thesis", $0.first.id) } ?? contents?.judgements.first { contents?.isActive($0) == true }
-        let id = one?.id ?? review?.first.id
-        Button { place.study(id.map { .judgement(project: project.id, id: $0) } ?? .project(project.id)) } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(simplified: id == nil ? project.topic : project.name).lettered(.meta).foregroundStyle(Color.tone(.muted))
-                Text(simplified: one?.text("statement") ?? review?.first.label ?? project.name).lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(4)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) { proofs(one, contents); Spacer(minLength: 0); due }
-                    VStack(alignment: .leading, spacing: 6) { proofs(one, contents); due }
-                }
-            }
-            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 14).contentShape(.rect)
-            .accessibilityElement(children: .combine)
-        }
-        .task(id: project.updated) { await file.load() }
-    }
-
-    @ViewBuilder private func proofs(_ one: InvestmentRecord?, _ contents: ResearchContents?) -> some View {
-        let all = one.flatMap { contents?.proofs(of: $0.id) } ?? [], pro = all.count { $0.relation == "supports" }, contra = all.count { $0.relation == "opposes" }
-        if one != nil { Text(all.isEmpty ? "尚无证据" : "支持 \(pro)，反驳 \(contra)").lettered(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
-    }
-
-    @ViewBuilder private var due: some View {
-        if review != nil {
-            Text("今天复核").font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.paper)).padding(.horizontal, 14).padding(.vertical, 7).background(Color.tone(.accent), in: Capsule())
-        }
     }
 }
 
