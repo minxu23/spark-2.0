@@ -85,7 +85,7 @@ struct MeetingShelf: View {
                                 .shadow(color:.black.opacity(0.08),radius:4,y:4)
                                 .overlay {
                                     VStack(alignment:.leading) {
-                                        Text(group.lines).font(.custom("Georgia-Bold",size:26))
+                                        Text(group.lines).font(.latinSerif("Georgia-Bold",26))
                                             .lineLimit(3).minimumScaleFactor(0.48).multilineTextAlignment(.leading)
                                         Spacer(minLength:6)
                                         Text(group.year).font(.custom("Georgia-Bold",size:13)).tracking(1)

@@ -200,7 +200,7 @@ extension ShelfPage {
                                 Button {catalog.drill(x.edition,workspace:ws)} label:{
                                     HStack(spacing:14) {
                                         RoundedRectangle(cornerRadius:2).fill(Meeting(id:x.seriesName,articles:[]).color).frame(width:8,height:25)
-                                        Text(x.seriesName).font(.custom("Georgia-Bold",size:16))
+                                        Text(x.seriesName).font(.latinSerif("Georgia-Bold",16))
                                         Spacer()
                                         Text(x.shelfSubject).frame(width:165,alignment:.leading)
                                         Text("\(results[x.edition]?.count ?? 0) 篇").frame(width:72,alignment:.leading)
@@ -268,7 +268,7 @@ struct MeetingTile:View {
                     .overlay {
                         GeometryReader { geo in
                             VStack(alignment:.leading,spacing:4) {
-                                Text(m.lines).font(.custom("Georgia-Bold",size:min(29,geo.size.width*min(0.156,1.14/CGFloat(longest)))))
+                                Text(m.lines).font(.latinSerif("Georgia-Bold",min(29,geo.size.width*min(0.156,1.14/CGFloat(longest)))))
                                     .minimumScaleFactor(0.5).lineLimit(3).multilineTextAlignment(.leading)
                                 Spacer()
                                 Text(x.eventYear).font(.custom("Georgia-Bold",size:13)).tracking(1)

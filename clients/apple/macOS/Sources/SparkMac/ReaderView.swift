@@ -117,6 +117,7 @@ struct ReaderView: View {
                     .custom(style.heading, fixedSize: size * style.scale))
             .fontWeight(.bold)
             .tracking(size == 34 ? -1 : 0)
+            .chineseSigns(style.heading)
             .headingInk(style.heading, color: style.tinted ? prefs.accent : Theme.ink)
             .frame(minHeight: size * style.scale * (size == 34 ? 1.42 : 1.55))
             .fixedSize(horizontal: false, vertical: true)
@@ -141,7 +142,7 @@ struct ReaderView: View {
             Text(isBrief ? "今日简报　 /　 12 月 15 日" : "\(article.source)　/　\(article.kind)").font(.system(size: 12, weight: .semibold))
                 .tracking(1.2).foregroundStyle(prefs.accent)
             if isBrief {
-                Text(article.title).font(prefs.briefFont(34 * style.scale, .bold)).tracking(-1)
+                Text(article.title).font(prefs.briefFont(34 * style.scale, .bold)).tracking(-1).chineseSigns(prefs.briefHeading)
                     .headingInk(prefs.briefHeading, color: style.tinted ? prefs.accent : Theme.ink)
                     .frame(minHeight: 34 * style.scale * 1.42).accessibilityAddTraits(.isHeader)
                 Text(BriefStory.duration + "　 ·　 示例资料").foregroundStyle(Theme.muted).padding(.top, -3)

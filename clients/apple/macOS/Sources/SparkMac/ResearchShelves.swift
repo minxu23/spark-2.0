@@ -125,7 +125,7 @@ private struct PaperLine:View {
                     .lineLimit(1).minimumScaleFactor(0.6).frame(width:36,alignment:.leading)
                 Button { ws.open(x) } label:{
                     VStack(alignment:.leading,spacing:dense ? 3:6) {
-                        Text(x.title).font(dense ? .system(size:16,weight:.semibold):.custom("Georgia-Bold",size:20))
+                        Text(x.title).font(dense ? .system(size:16,weight:.semibold):.system(size:20,weight:.bold))
                             .lineSpacing(3).fixedSize(horizontal:false,vertical:true).frame(minHeight:dense ? 22:26)
                         HStack {
                             Text([x.meta.author,x.meta.venue,x.meta.year].filter{!$0.isEmpty}.joined(separator:"　·　"))
