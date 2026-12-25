@@ -7,7 +7,7 @@ enum ModelService: String, Codable, CaseIterable, Sendable {
   case claude = "Anthropic"
 
   case compatible = "OpenAI 兼容"
-  func request(model: String, prompt: String, token: String, maxTokens:Int = 2500, base:String = "") throws -> URLRequest {
+  func request(model: String, prompt: String, token: String, maxTokens:Int = 2500, base:String = "", limit:Int = 30000, timeout:TimeInterval = 90) throws -> URLRequest {
     let url: String
     switch self {
     case .local: throw URLError(.badURL)
@@ -16,7 +16,7 @@ enum ModelService: String, Codable, CaseIterable, Sendable {
     case .claude: url = "https://api.anthropic.com/v1/messages"
     }
     guard self != .local, let endpoint = URL(string: url) else { throw URLError(.badURL) }
-    var req = URLRequest(url: endpoint, timeoutInterval: 90)
+    var req = URLRequest(url: endpoint, timeoutInterval: timeout)
     req.httpMethod = "POST"
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
     req.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
@@ -28,7 +28,7 @@ enum ModelService: String, Codable, CaseIterable, Sendable {
     }
     req.httpBody = try JSONSerialization.data(withJSONObject: [
       "model": model, "max_tokens": maxTokens,
-      "messages": [["role": "user", "content": String(prompt.prefix(30000))]],
+      "messages": [["role": "user", "content": String(prompt.prefix(limit))]],
     ])
     return req
   }

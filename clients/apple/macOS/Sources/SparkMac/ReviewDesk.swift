@@ -11,7 +11,8 @@ struct ReviewDesk: View {
 
     private struct FactsKey: Equatable {
         let generation: UUID?
-        let changes: Int
+        /// The list of changes is cut off, so its length stops growing while its first entry does not.
+        let changes: UUID?
         let merged: [String: String]?
         let place: ReviewPlace
     }
@@ -35,7 +36,7 @@ struct ReviewDesk: View {
             }
         }
         .id(place)
-        .task(id: FactsKey(generation: workspace.local?.generation, changes: workspace.jobs?.organization.history.count ?? 0,
+        .task(id: FactsKey(generation: workspace.local?.generation, changes: workspace.jobs?.organization.history.first?.id,
                            merged: workspace.jobs?.organization.merged, place: place)) { facts = ReviewFacts(workspace) }
         .onAppear { workspace.jobs?.review.visible = true }
         .onDisappear { workspace.jobs?.review.visible = false }

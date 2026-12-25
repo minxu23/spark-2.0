@@ -238,7 +238,7 @@ extension ShelfPage {
         HStack(spacing:0) {
             ForEach(["首页","目录","演讲"],id:\.self){ name in
                 Button { change { $0.mode=name } } label:{
-                    Text(name=="首页" ? "封面":name)
+                    Text(name=="首页" ? "总览":name)
                         .font(.system(size:13,weight:view.mode==name ? .semibold:.regular))
                         .foregroundStyle(view.mode==name ? prefs.accent:Theme.muted)
                         .frame(width:54,height:28)

@@ -175,6 +175,8 @@ extension Workspace {
         selection.insert(article.id)
         discussionDraft = ""
         jobs.review.ask.open(.chosen)
+        jobs.review.ask.continues = false
+        jobs.activeTurn = nil
         jobs.answer = ""
         show(.ask)
     }

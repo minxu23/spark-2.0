@@ -280,8 +280,8 @@ private extension Character {
         if !view.reportState.isEmpty && a.archiveStatus != view.reportState { return false }
         switch view.status {
         case "有笔记": return workspace.noted(a)
-        case "未读": return !seen.contains(a.id)
-        case "已读": return seen.contains(a.id)
+        case "未读": return !workspace.isRead(a)
+        case "已读": return workspace.isRead(a)
         default: return true
         }
     }

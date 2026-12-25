@@ -59,13 +59,14 @@ extension LibraryJobs {
                  videos: @escaping MeetingSource.List = MeetingSource.list) {
         guard let library = workspace.local, accepts(library.location), links.isReady else { return }
         guard links.episodes.isEmpty || filing.approval(self) == approval else { importSummary = "模型已变化，请重新确认。"; return }
+        guard links.episodes.isEmpty || approval?.model.isEmpty != true else { importSummary = "请在「我的 → 助手与模型」填写节目整理的模型名称。"; return }
         busy = true
         total = 0
         importSummary = ""
         importProgress = "正在读取链接"
         task = Task {
             let unread = await collectPages(links.pages, filing, library: library, read: read)
-            var found: MeetingSource?
+            var found: MeetingSource?, kept = false
             if let first = links.episodes.first, !Task.isCancelled {
                 importProgress = "正在读取节目"
                 do {
@@ -76,6 +77,7 @@ extension LibraryJobs {
                 } catch {
                     log.insert((first.host ?? "") + " · " + error.localizedDescription, at: 0)
                     keepLinks(links.episodes)
+                    kept = true
                 }
             }
             keepLinks(unread)
@@ -90,11 +92,18 @@ extension LibraryJobs {
             importProgress = ""
             task = nil
             // The episodes are a task of their own, which starts in the same turn.
-            guard let found, let first = links.episodes.first, !stopped, workspace.jobs === self else { return }
+            guard let found, let first = links.episodes.first, !stopped, workspace.jobs === self else {
+                // Stopped or gone before the episodes started: their links stay.
+                if !kept { keepLinks(links.episodes) }
+                return
+            }
             let show = filing.show.trimmingCharacters(in: .whitespacesAndNewlines)
             let name = show.isEmpty ? (found.title.isEmpty ? "单期节目" : found.title) : show
             collectMeeting(found.topics, name: name, source: first, mode: filing.mode, workspace: workspace, approval: approval,
-                           feed: Subscription(title: name, kind: filing.episodeKind, url: first, format: "youtube"), summarizes: filing.summarizes)
+                           feed: Subscription(title: name, kind: filing.episodeKind, url: first, format: "youtube"), summarizes: filing.summarizes, done: { [weak self] _, collected in
+                self?.keepLinks(found.topics.filter { !collected.contains($0.id) }.map(\.url))
+            })
+            if !busy { keepLinks(links.episodes) }
         }
     }
 
@@ -135,7 +144,13 @@ extension LibraryJobs {
             LibraryWriter.archiveDestination(library, kind: kind, title: title, source: source)
         }
         if isPaper {
-            let file = try await OfflineCapture.download(url, type: "application/pdf", limit: 50_000_000)
+            var file: OfflineCapture.Asset?, address = url
+            // Papers often move to a versioned address or a file host.
+            for _ in 0..<4 where file == nil {
+                do { file = try await OfflineCapture.download(address, type: "application/pdf", limit: 50_000_000) }
+                catch let moved as MediaMoved { address = moved.url }
+            }
+            guard let file else { throw LibraryWriter.Failure("地址跳转次数太多。") }
             let paper = try await Task.detached { try OfflineCapture.paper(file) }.value
             let title = paper.0.isEmpty ? url.deletingPathExtension().lastPathComponent : paper.0
             let destination = place(title)

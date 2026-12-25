@@ -128,7 +128,7 @@ struct WorkspaceView: View {
         .safeAreaInset(edge:.bottom) {
             let audio = workspace.catalog.audio
             if workspace.selected?.kind != "播客", let id = audio.active, let item = workspace.articles.first(where:{$0.id==id}),
-               workspace.selected != nil || workspace.libraryScope != "播客" || workspace.route.space != .library || workspace.catalog.view.filtered || workspace.catalog.view.mode != "首页" || !workspace.shelfQuery.isEmpty {
+               workspace.selected != nil || workspace.libraryScope != "播客" || workspace.route.space != .library || !workspace.showsGroups || workspace.catalog.view.filtered || workspace.catalog.view.mode != "首页" || !workspace.shelfQuery.isEmpty {
                 HStack(spacing:18) {
                     Text(item.title).lineLimit(1)
                     Spacer()
