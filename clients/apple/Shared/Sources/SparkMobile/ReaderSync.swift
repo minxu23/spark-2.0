@@ -92,6 +92,7 @@ extension ReaderPage {
                 record.join(flag, value ?? false, listed: known ?? false)
             }
             record.join(remark: state.fields.remark ?? "")
+            record.edit(tags: { $0.join(state.fields.tags ?? []) })
             if takesMarks {
                 record.join(marks, found, keepsWords: own)
                 for highlight in record.highlights {
@@ -147,6 +148,7 @@ extension ReaderPage {
         func value(_ flag: LocalFlag?) -> Bool? { flag?.agreed == nil ? flag?.value : nil }
         (patch.read, patch.starred, patch.later) = (value(record.read), value(record.starred), value(record.later))
         if record.remarkWaits, record.reflection.unicodeScalars.count <= Self.reflectionLimit { patch.remark = record.reflection }
+        patch.tags = record.tagged?.missing
         guard leaving else { return patch }
         for section in sections {
             guard let place = record.places[section.rawValue], place.paragraph != record.filed?[section.rawValue] ?? 0 else { continue }
@@ -170,6 +172,7 @@ extension ReaderPage {
             if patch.starred != nil { $0.starred?.tried = true }
             if patch.later != nil { $0.later?.tried = true }
             if let remark = patch.remark { $0.remark = Agreement(agreed: $0.remark?.agreed ?? "", sent: remark) }
+            if let tags = patch.tags { $0.tagged?.trying(tags) }
         }
     }
 
@@ -181,6 +184,7 @@ extension ReaderPage {
                 record[flag] = own.value == sent ? LocalFlag(value: sent, was: sent, agreed: Date()) : LocalFlag(value: own.value, was: sent)
             }
             if let remark = patch.remark { record.remark = Agreement(agreed: remark) }
+            if let tags = patch.tags { record.edit(tags: { $0.arrived(tags) }) }
             for (name, position) in patch.positions {
                 if let value = position.page ?? position.paragraph { record.filed = (record.filed ?? [:]).merging([name: value]) { $1 } }
             }

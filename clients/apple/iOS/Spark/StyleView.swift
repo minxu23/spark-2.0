@@ -63,6 +63,9 @@ struct StyleView: View {
             .tint(Color.tone(.muted))
             .listRowBackground(Color.tone(.soft))
             Section {
+                Picker("外观", selection: $appearance.shade) {
+                    ForEach(Appearance.Shade.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
                 Picker("主题", selection: $appearance.palette) {
                     ForEach(Palette.allCases) { Text($0.title).tag($0) }
                 }

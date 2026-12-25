@@ -36,6 +36,7 @@ public actor LocalLibrary {
         var opened: Date?
         /// The accounts that some of the notes came from.
         var accounts = Set<String>()
+        var tags = [String]()
 
         var notes: Int { marks.count + (reflection.isEmpty ? 0 : 1) }
     }
@@ -635,6 +636,8 @@ public actor LocalLibrary {
         case .questions(.article(let id)): root.appending(path: "Questions").appending(path: id)
         // No article has a name with a dot.
         case .questions(.library): root.appending(path: "Questions").appending(path: "all.library")
+        // A tag may hold a slash, and its name may be too long for a file.
+        case .questions(.tag(let tag)): root.appending(path: "Questions").appending(path: SparkTransport.fingerprint(Data(tag.utf8)) + ".tag")
         }
     }
 

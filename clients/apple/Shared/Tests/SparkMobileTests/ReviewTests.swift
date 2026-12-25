@@ -531,7 +531,7 @@ import Testing
     }
 }
 
-private extension LocalLibrary {
+extension LocalLibrary {
     func make(_ entry: Entry, _ body: String) throws {
         _ = try all()
         try create(entry, body: body, files: [])

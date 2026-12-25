@@ -17,6 +17,12 @@ import SwiftUI
     var wanted: [String]?
     /// Articles that one report is wanted about.
     var review: ReviewWish?
+    /// The article whose tags the person looks at.
+    var tagging: Tagging?
+
+    struct Tagging: Identifiable {
+        let id: ShelfItem.Key
+    }
 
     struct Shared: Identifiable {
         let id = UUID()
@@ -57,6 +63,7 @@ struct ItemActions: ViewModifier {
                 Button(later ? "移出稍后再读" : "稍后再读") { connection.set(.later, !later, of: item) }
                 Button(read ? "标为未读" : "标为已读") { connection.set(.read, !read, of: item) }
                 if let work {
+                    if item.kind == .doc { Button("标签…") { work.tagging = .init(id: item.key) } }
                     Button("分享…") { work.share(item, of: connection) }
                     if choosesMany { Button("选择多篇") { work.picked = [item.key] } }
                     if connection.canArchive(item) { Button("移到废纸篓", role: .destructive) { work.discarding = [item] } }
@@ -74,10 +81,14 @@ struct RowQuestions: ViewModifier {
     let items: [ShelfItem]
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
+    @Environment(\.isPhone) private var isPhone
 
     func body(content: Content) -> some View {
         content
             .safeAreaInset(edge: .bottom, spacing: 0) { if work.picked != nil { bar } }
+            .onChange(of: work.picked != nil) { tell($1) }
+            .onAppear { tell(work.picked != nil) }
+            .onDisappear { tell(false) }
             .confirmationDialog(work.discarding.count == 1 ? "移到废纸篓？" : "把 \(work.discarding.count) 篇移到废纸篓？",
                                 isPresented: Binding(get: { !work.discarding.isEmpty }, set: { if !$0 { work.discarding = [] } }), titleVisibility: .visible, presenting: work.discarding) { leaving in
                 Button("移到废纸篓", role: .destructive) { archive(leaving) }
@@ -86,6 +97,7 @@ struct RowQuestions: ViewModifier {
             }
             .alert("没有完成", isPresented: Binding(get: { work.problem != nil }, set: { if !$0 { work.problem = nil } })) {} message: { Text(simplified: work.problem ?? "") }
             .sheet(item: $work.shared) { ShareSheet(item: $0.item).presentationDetents([.medium, .large]) }
+            .sheet(item: $work.tagging) { TagSheet(connection: connection, article: $0.id) }
             .modifier(SummaryQuestion(wanted: $work.wanted) { work.picked = nil })
             .sheet(item: $work.review) { wish in
                 if let episodes = session.episodes {
@@ -99,6 +111,8 @@ struct RowQuestions: ViewModifier {
     }
 
     private var chosen: [ShelfItem] { items.filter { work.picked?.contains($0.key) == true } }
+
+    private func tell(_ picks: Bool) { if picks { place.pickers.insert(ObjectIdentifier(work)) } else { place.pickers.remove(ObjectIdentifier(work)) } }
 
     private var bar: some View {
         let chosen = chosen
@@ -127,7 +141,7 @@ struct RowQuestions: ViewModifier {
         }
         .buttonStyle(RoomyButton()).font(.callout).foregroundStyle(Color.tone(.ink))
         .padding(.horizontal, 21).padding(.vertical, 6)
-        .background(Color.tone(.soft).ignoresSafeArea(edges: .horizontal))
+        .background(Color.tone(.soft).ignoresSafeArea(edges: isPhone ? [.horizontal, .bottom] : .horizontal))
     }
 
     private func mark(_ flag: ReadingFlag, _ on: Bool) {
@@ -234,6 +248,7 @@ struct FoldedRow: View {
     let connection: Connection
     /// The one that stands first.
     let item: ShelfItem
+    var isLast = false
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
 
@@ -243,20 +258,19 @@ struct FoldedRow: View {
         let tally = connection.isLocal ? session.subscriptions?.tallies[source] : nil
         let count = tally?.count ?? connection.facets.value?.sources.first { $0.name == source }?.count
         Button { place.open(source: source) } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Image(systemName: "square.stack.3d.up").font(.footnote).foregroundStyle(Color.tone(.accent)).accessibilityHidden(true)
-                    Text(verbatim: source).font(.rowTitle).foregroundStyle(Color.tone(.ink))
-                    Spacer(minLength: 12)
-                    if let count { Text("\(count) 篇").font(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: source).lettered(.title).foregroundStyle(Color.tone(.ink))
+                Text(verbatim: item.title).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(1).padding(.top, 3)
+                HStack(spacing: 6) {
+                    Image(systemName: "square.stack.3d.up").font(.caption).foregroundStyle(Color.tone(.muted)).accessibilityHidden(true)
+                    RowFacts(tally.map { $0.unread > 0 ? "\($0.unread) 篇未读" : "全部已读" } ?? "来源", count.map { "\($0) 篇" } ?? "")
                 }
-                Text(verbatim: (tally.map { $0.unread > 0 ? "\($0.unread) 篇没读 · " : "都读过了 · " } ?? "") + item.title)
-                    .font(.meta).foregroundStyle(Color.tone(.muted)).lineLimit(1)
+                .padding(.top, 6)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityHint("打开这个来源的全部文章")
-        .linedRow()
+        .linedRow(isLast: isLast)
         .contextMenu { Button("不再折成一行") { connection.folded.set(source, false) } }
         .swipeActions { Button("展开") { connection.folded.set(source, false) }.tint(Color.tone(.control)) }
     }

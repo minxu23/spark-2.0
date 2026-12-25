@@ -3,7 +3,7 @@ import SparkCore
 
 /// A report about several articles that the person asked for.
 public struct Review: Codable, Sendable, Equatable {
-    public enum Kind: String, Codable, Sendable { case reading, clips, topic, claims, picked }
+    public enum Kind: String, Codable, Sendable { case reading, clips, topic, claims, picked, tag }
 
     public let kind: Kind
     /// How far back the reading or the clippings go.
@@ -40,6 +40,7 @@ public struct Review: Codable, Sendable, Equatable {
         case .topic: "主题来龙去脉：\(topic)"
         case .claims: topic.isEmpty ? "观点检验：\(months) 个月前的判断" : "观点检验：\(topic)"
         case .picked: "综合小结：\(articles.count) 篇"
+        case .tag: "主题综述：\(topic)"
         }
     }
 
@@ -114,6 +115,9 @@ public struct Review: Codable, Sendable, Equatable {
         case .picked:
             let count = picked(texts).count
             return Outlook(articles: count, questions: 1, problem: count < 2 ? "综合小结至少要选 2 篇有正文的文章，报告和简报不算。" : count > ReviewPrompt.maxPicked ? "一次最多选 \(ReviewPrompt.maxPicked) 篇。" : nil)
+        case .tag:
+            let count = Topics.on(topic, texts, states).count
+            return Outlook(articles: min(count, ReviewPrompt.maxTagItems), all: count, questions: 1, problem: count < SparkTags.least ? "这个主题下不到 \(SparkTags.least) 篇，先不写综述。" : nil)
         case .topic:
             return Outlook(articles: texts.count, questions: 6, problem: topic.isEmpty ? "先写下一个主题。" : texts.isEmpty ? "资料库里还没有文章。" : nil)
         case .claims:
@@ -146,14 +150,27 @@ public struct Review: Codable, Sendable, Equatable {
             return draft(ReviewPrompt.reading(items, total: all.count, period: period), prefix: "阅读复盘：", titled: ["时间范围：\(period)"],
                          facts: ["读了 \(all.count) 篇\(Self.used(items.count, of: all.count))；这段时间新进来但没读的 \(unread) 篇"], lead: ReviewLead.reading(period: period, readTotal: all.count, unreadTotal: unread), items)
         case .clips:
-            let all = clipped(texts), items = try items(all.suffix(ReviewPrompt.maxClipItems), states), earlier = texts.count { $0.category == "剪藏" } - all.count
-            return draft(ReviewPrompt.clips(items, period: period, earlier: earlier), prefix: "剪藏复盘：", titled: ["时间范围：\(period)"],
-                         facts: ["这段时间存了 \(all.count) 篇\(Self.used(items.count, of: all.count))，更早的 \(earlier) 篇"], lead: ReviewLead.clips(period: period, count: all.count), items)
+            let all = clipped(texts), items = try items(all.suffix(ReviewPrompt.maxClipItems), states), known = Set(all.map(\.id))
+            let old = texts.filter { $0.category == "剪藏" && !known.contains($0.id) }, tags = Set(all.flatMap { states[$0.id]?.tags ?? [] }).filter { $0.count >= 2 }, first = LibraryText.day(since)
+            // What else came in at that time and names one of the tags.
+            let near = Topics.newest(texts.filter { text in
+                !known.contains(text.id) && text.collected >= first && tags.contains { text.title.localizedCaseInsensitiveContains($0) || text.tldr.localizedCaseInsensitiveContains($0) }
+            })
+            let related = try self.items(Array(near.prefix(ReviewPrompt.maxRelatedItems)), states), earlier = old.count
+            return draft(ReviewPrompt.clips(items, period: period, earlier: Topics.ranked(old.lazy.map { states[$0.id]?.tags ?? [] }), related: related), prefix: "剪藏复盘：", titled: ["时间范围：\(period)"],
+                         facts: ["这段时间存了 \(all.count) 篇\(Self.used(items.count, of: all.count))，更早的 \(earlier) 篇；资料库里相关的新内容 \(related.count) 篇"], lead: ReviewLead.clips(period: period, count: all.count), seen: related.map(\.id) + old.map(\.id), items)
         case .picked:
             let items = try items(picked(texts), states, withText: true)
             guard items.count > 1 else { throw Nothing("综合小结至少要选 2 篇有正文的文章。") }
             return draft(ReviewPrompt.picked(items), prefix: "综合小结：", title: ReviewPrompt.pickedTitle(items[0].title, count: items.count),
                          facts: ["选了 \(items.count) 篇"], lead: ReviewLead.picked(count: items.count, written: written), items)
+        case .tag:
+            let all = Topics.on(topic, texts, states), kinds = Dictionary(all.map { ($0.id, $0.kind) }) { first, _ in first }
+            let items = try items(Array(all.prefix(ReviewPrompt.maxTagItems)), states), dates = items.map(\.date).filter { !$0.isEmpty }
+            guard items.count >= SparkTags.least else { throw Nothing("这个主题下不到 \(SparkTags.least) 篇，先不写综述。") }
+            return draft(ReviewPrompt.tag(topic, items, kinds: items.map { kinds[$0.id] ?? "文章" }, total: all.count), prefix: "主题综述：", title: title,
+                         facts: ["主题：\(topic)", "读了 \(items.count) 篇" + (all.count > items.count ? "（\(ReviewPrompt.limitNote(all.count))）" : "")],
+                         lead: ReviewLead.tag(topic, count: items.count, written: written, first: ReviewLead.zhCompact(dates.min() ?? ""), last: ReviewLead.zhCompact(dates.max() ?? "")), items)
         case .topic:
             let (found, sought) = try await search(texts, ask, keep, tell), remark = sought.remark, items = try items(Array(found.prefix(ReviewPrompt.maxTopicItems)), states)
             guard items.count >= 3 else { throw Nothing(items.isEmpty ? "资料库里没有找到跟「\(topic)」相关的内容。" : "资料库里跟「\(topic)」相关的内容只有 \(items.count) 篇，不够复盘。") }

@@ -74,6 +74,8 @@ struct ReaderView: View {
             .toolbar { tools }
             .background { paper.ignoresSafeArea() }
             .paperBehindTabs(paper)
+            .onAppear { place.readers += 1 }
+            .onDisappear { place.readers -= 1 }
             .sheet(isPresented: Binding(get: { panel && !roomy }, set: { if !roomy { panel = $0 } })) {
                 NavigationStack {
                     NotesPanel(page: page) { panel = false }.environment(marking)

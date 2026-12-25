@@ -16,8 +16,8 @@ struct ReaderBriefCompletionTests {
         #expect(rail == 294)
         #expect(width - rail - 2 * ReaderSurface.horizontalInset(width - rail) == measure)
         #expect(ReaderSurface.topInset(width - rail) == 44)
-        #expect(ReaderSurface.columnWidth(width, textWidth: measure, rail: 0) == width)
-        #expect(ReaderSurface.columnWidth(1228, textWidth: measure, rail: 310) == 754)
+        #expect(ReaderSurface.columnWidth(width, rail: 0) == width)
+        #expect(ReaderSurface.columnWidth(1700, rail: 310) == 1390)
         #expect(ReaderSurface.paper("暖纸", night: false) == "#F5E8CF")
         #expect(ReaderSurface.paper("跟随", night: true) == "#202227")
     }

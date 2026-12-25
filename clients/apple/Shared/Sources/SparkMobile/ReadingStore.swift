@@ -73,6 +73,7 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     var reflectionOrigin: String?
     /// Notes of paragraphs that are being written and are not on the service yet, by their places.
     var typed: [String: TypedNote]?
+    var tagged: ArticleTags?
 
     subscript(flag: ReadingFlag) -> LocalFlag? {
         get { switch flag { case .read: read; case .starred: starred; case .later: later } }
@@ -82,7 +83,7 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     var flagsWait: Bool { [read, starred, later].contains { $0 != nil && $0?.agreed == nil } }
     var remarkWaits: Bool { reflection != (remark?.agreed ?? "") }
     /// Whether the service has yet to hear of something that a person did here on purpose.
-    public var waits: Bool { flagsWait || remarkWaits || removed?.isEmpty == false || highlights.contains(where: \.waits) }
+    public var waits: Bool { flagsWait || remarkWaits || tagged?.waits == true || removed?.isEmpty == false || highlights.contains(where: \.waits) }
     /// Also what a person did not do on purpose, such as reading on.
     var isPending: Bool { waits || unsent == true }
 
@@ -96,6 +97,7 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     mutating func startOver() {
         for flag in [ReadingFlag.read, .starred, .later] { self[flag]?.agreed = nil }
         remark = nil
+        tagged?.startOver()
         for index in highlights.indices { highlights[index].agreed = nil }
         filed = nil
     }
@@ -240,7 +242,8 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
         dirty = true
         if shows { stamp += 1 }
         saveSoon()
-        if shows, tells, new.waits { changed?(key) }
+        // In the library of this phone nothing waits once the last tag or the thoughts are gone, and a service still has them.
+        if shows, tells, new.waits || new.tags != old.tags || new.reflection != old.reflection { changed?(key) }
         return true
     }
 

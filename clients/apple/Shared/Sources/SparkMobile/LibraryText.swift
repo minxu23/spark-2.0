@@ -78,7 +78,7 @@ struct LibraryText: Sendable {
         guard let (summary, text) = try parts() else { return nil }
         return ReviewPrompt.Item(id: id, title: title, show: source.isEmpty ? category : source, date: compact, collected: collected, tldr: tldr,
                                  body: String((summary.isEmpty && !withText ? text : summary).prefix(6000)), text: withText ? String(text.prefix(8000)) : "",
-                                 notes: state?.promptLines ?? "", isRead: state?.read == true || !isSummarized)
+                                 notes: state?.promptLines ?? "", isRead: state?.read == true || !isSummarized, tags: state?.tags)
     }
 }
 
