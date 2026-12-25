@@ -129,6 +129,36 @@ function fixture() {
   };
 }
 
+test("成果里不显示编号，退订来源后文章仍有标题", async () => {
+  const snapshot = fixture();
+  const app = page(snapshot, (op, body) => {
+    if (op === "subscription_plan") return { plan: "p", count: 1, groups: [{ source: "s99", count: 1 }], allowAudio: false, model: "仅抓取正文", service: "team", remaining: 0 };
+    if (op === "subscription_confirm") return { plan: "p" };
+    if (op === "subscription_start") {
+      Object.assign(snapshot.items.find(item => item.id === "backlog"), { state: "collected", document: "doc-id-1" });
+      return { jobs: [], documents: ["doc-id-1"], failed: [] };
+    }
+    if (op === "subscription_check") {
+      snapshot.version = "v2";
+      snapshot.items = snapshot.items.filter(item => item.source !== "s99");
+      return snapshot;
+    }
+  });
+  await app.connect();
+  const box = app.$("main-list").querySelector('[data-select="backlog"]');
+  box.checked = true;
+  await app.fire(box, "change");
+  await app.click("preview");
+  await app.click("confirm-plan");
+  await app.click("start");
+  await app.click("view", "inbox");
+  await app.click("check");
+  await app.click("view", "results");
+  const text = app.$("main-list").textContent;
+  assert.match(text, /样例 backlog\s*已收录/);
+  assert.ok(!text.includes("doc-id-1"));
+});
+
 test("101 个来源、待选优先、跨组草稿、先保存再启动、部分失败可重试", async () => {
   const snapshot = fixture();
   let planned = [];
@@ -1968,6 +1998,7 @@ for (const [service, location] of [["team", "Team · 团队服务"], ["cloud", "
     await app.click("start");
     assert.deepEqual(callsFor(app, "subscription_start"), [{ plan: "preview15" }]);
     assert.match(app.$("main-list").textContent, /收录成果与提交回执[\s\S]*合成订阅节目[\s\S]*排队中/);
+    assert.ok(!app.$("main-list").textContent.includes(id));
     await app.click("job", id);
     assert.deepEqual(callsFor(app, "status"), [{ id }]);
     assert.deepEqual(executionFacts(app), { 执行位置: location, 等待原因: "等待队列处理" });
