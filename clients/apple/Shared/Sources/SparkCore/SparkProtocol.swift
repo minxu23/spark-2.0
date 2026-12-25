@@ -142,6 +142,8 @@ public struct ShelfItem: Codable, Sendable, Equatable, Identifiable {
     public var starred: Bool?
     public var later: Bool?
     public let notes: Int?
+    /// The number of the reader's own personal state, and 0 when there is none. Older services leave it out.
+    public private(set) var personal: Int?
     // Only the library of a phone names these.
     public private(set) var author: String?
     public private(set) var published: Int?

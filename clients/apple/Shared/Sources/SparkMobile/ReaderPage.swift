@@ -25,7 +25,7 @@ import SparkCore
     private var outlines = [ReadingSection: [Heading]]()
     public private(set) var pictures = Pictures.none
     /// The person asks for them, or the text shows them.
-    public private(set) var files = [String: Data]()
+    public internal(set) var files = [String: Data]()
 
     @ObservationIgnored public internal(set) weak var connection: Connection?
     /// The first visible block of each draft.
@@ -76,7 +76,10 @@ import SparkCore
     @ObservationIgnored private var editors = Set<UUID>()
 
     public func setWriting(_ isWriting: Bool, in editor: UUID) {
-        if isWriting { editors.insert(editor) } else { editors.remove(editor) }
+        if isWriting { editors.insert(editor) } else if editors.remove(editor) != nil, editors.isEmpty {
+            connection?.sync.wrote(item.key)
+            connection?.session?.librarySync?.wrote(item)
+        }
     }
     public func show(_ on: Bool) { openings = max(0, openings + (on ? 1 : -1)) }
 
@@ -577,6 +580,12 @@ import SparkCore
         return read(Array(marked.parts[...end]))
     }
 
+    /// What was marked just now, without an older one that it goes on from.
+    public func marked(madeAs ids: [UUID]) -> Marked? {
+        let parts = highlightsInOrder.filter { ids.contains($0.id) }
+        return parts.isEmpty ? nil : read(parts)
+    }
+
     public func marked(with id: UUID) -> Marked? { marked.first { $0.ids.contains(id) } }
 
     /// Marks a range of the characters on the screen. The same range again gives the highlight that is there.
@@ -698,9 +707,10 @@ import SparkCore
     /// The page of a PDF at which this phone stopped.
     public func page(of name: String) -> Int { files[name].map { record.pages[SparkTransport.fingerprint($0)] ?? 0 } ?? 0 }
 
+    /// Says nothing about the place in the text, where another device may have moved on.
     public func setPage(_ page: Int, of name: String) {
         guard let data = files[name] else { return }
-        store?.change(item.key, shows: false) { ($0.pages[SparkTransport.fingerprint(data)], $0.moved) = (page, Date()) }
+        store?.change(item.key, shows: false) { $0.pages[SparkTransport.fingerprint(data)] = page }
     }
 
     public var showsPictures: Bool { hasPicture { ArticleBlock.attachment($0) != nil } }

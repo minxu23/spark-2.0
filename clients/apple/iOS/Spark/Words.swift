@@ -27,7 +27,11 @@ extension EnvironmentValues {
         let name: String
         var id: String { name }
     }
-    struct Note: Identifiable { let id: UUID }
+    struct Note: Identifiable {
+        let id: UUID
+        /// What was marked together with it just now.
+        var made = [UUID]()
+    }
     struct Footnote: Identifiable { let id: String }
 
     struct Undo: Identifiable {
@@ -114,7 +118,7 @@ private struct MarkedWords: View {
             return false
         }
         let new = ids.filter { !known.contains($0) }
-        if note { marking.note = .init(id: last) } else if !new.isEmpty { marking.undo = .init(highlights: new) }
+        if note { marking.note = .init(id: last, made: new.contains(last) ? new : []) } else if !new.isEmpty { marking.undo = .init(highlights: new) }
         return true
     }
 

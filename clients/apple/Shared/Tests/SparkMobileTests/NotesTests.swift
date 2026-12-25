@@ -117,6 +117,34 @@ import Testing
         #expect(page.marked(endingWith: old)?.ids == [new, old])
     }
 
+    /// What was marked just now ends where an older one ends. Taking it away leaves the older one.
+    @Test func takingBackANewOneLeavesTheOldOne() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "第一段文字\n\n第二段文字") }
+        let page = try await connection(service).page(.sample("a"))
+        await page.open()
+        let paths = Passage.all(in: page.current).map(\.path), old = try #require(page.highlight(3..<5, at: paths[0]))
+        let new = try #require(page.highlight(0..<3, at: paths[1]))
+        #expect(page.marked.map(\.ids) == [[old, new]])
+        let made = try #require(page.marked(madeAs: [new]))
+        #expect(made.ids == [new] && made.quote == "第二段")
+        page.removeHighlights(made.ids)
+        #expect(page.record.highlights.map(\.id) == [old])
+        // It was taken away on another device meanwhile.
+        #expect(page.marked(madeAs: [new]) == nil)
+    }
+
+    @Test func aPageOfAPDFIsNoPlaceInTheText() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "第一段\n\n第二段") }
+        let page = try await connection(service).page(.sample("a"))
+        await page.open()
+        page.files = ["a.pdf": Data("合成".utf8)]
+        let before = page.record.moved
+        page.setPage(4, of: "a.pdf")
+        #expect(page.page(of: "a.pdf") == 4 && page.record.moved == before)
+    }
+
     @Test func translationsAloneReadAsOne() async throws {
         let service = FakeService()
         await service.set { $0.documents["a"] = Self.document("a", body: "First words here\n\n> 第一段译文\n\nSecond words here\n\n> 第二段译文\n\nThird words here\n\n> 第三段译文") }

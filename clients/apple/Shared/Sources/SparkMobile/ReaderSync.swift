@@ -62,6 +62,16 @@ extension ReaderPage {
 
     // MARK: Joining both sides
 
+    /// Whether that would change words while the person writes in this article.
+    func isBusy(with state: PersonalState) -> Bool {
+        guard isWriting else { return false }
+        var new = record
+        if let known = new.version, state.version < known || state.restored != new.restored { new.startOver() }
+        new.join(remark: state.fields.remark ?? "")
+        if connection?.info.continuity?.supportsExactMarks == true { new.join(state.fields.marksByID ?? [:], [:], keepsWords: false) }
+        return new.changesWords(of: record)
+    }
+
     /// Takes over what the service has. False when the text changed meanwhile.
     func join(_ state: PersonalState) async -> Bool {
         guard let connection, let document, let store else { return false }
@@ -300,6 +310,11 @@ extension ReadingRecord {
         } else if service != listed {
             self[flag] = LocalFlag(value: service, was: service, agreed: Date())
         }
+    }
+
+    /// Whether words of the other one stand differently here or not at all.
+    func changesWords(of other: ReadingRecord) -> Bool {
+        reflection != other.reflection || other.highlights.contains { old in highlights.first { $0.id == old.id }?.note != old.note }
     }
 
     mutating func join(remark service: String) {

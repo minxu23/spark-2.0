@@ -176,6 +176,7 @@ struct NotesPanel: View {
 struct NoteEditor: View {
     let page: ReaderPage
     let id: UUID
+    let made: [UUID]
     let marking: Marking
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
@@ -220,7 +221,7 @@ struct NoteEditor: View {
         .presentationDetents([.medium, .large])
         .onAppear {
             page.beginNote(id)
-            marked = page.marked(endingWith: id)
+            marked = page.marked(madeAs: made) ?? page.marked(endingWith: id)
             text = highlight?.note ?? ""
             writing = text.isEmpty
         }

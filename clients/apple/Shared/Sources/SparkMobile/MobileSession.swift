@@ -1016,6 +1016,7 @@ public extension ShelfItem {
         case .refused(409, _): "资料刚刚更新过，请重新打开。"
         case .refused(429, _): "请求太频繁，请稍后再试。"
         case .refused(403, _), .refused(401, _): "没有权限读取。"
+        case .refused(507, _): "服务所在电脑的存储空间已满，这次没有保存。请联系管理员。"
         case .refused(let status, _) where status >= 500: "服务暂时出错，请稍后重试。"
         default: "服务的答复无法读取，请更新 Spark 后重试。"
         }
