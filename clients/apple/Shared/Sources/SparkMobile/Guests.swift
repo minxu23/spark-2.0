@@ -85,11 +85,11 @@ import SparkCore
     public private(set) var last: Date?
     public private(set) var problem: String?
     private(set) var meld = Meld()
-    /// Everything the person may read there, by its name in the lists of this phone.
     /// When this phone was here before. Nil the first time, and where the service does not say it.
     public private(set) var since: Int?
     /// How many of the person's own articles the service has, and how many of them came or changed since then.
     public private(set) var tally: (all: Int, new: Int) = (0, 0)
+    /// Everything the person may read there, by its name in the lists of this phone.
     @ObservationIgnored private var rows = [ShelfItem.Key: ShelfItem]() { didSet { generation += 1 } }
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var reading: Task<Void, Never>?
