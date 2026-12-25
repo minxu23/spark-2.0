@@ -862,3 +862,26 @@ article.brief-item { display: block; border-bottom: 1px solid var(--rule); }
 article.brief-item small { display: block; }
 article.brief-item .open { display: block; font-size: 17px; font-weight: 600; text-align: start; }
 article.brief-item ul { margin: 4px 0 0; padding-inline-start: 1.2em; }
+
+/* 合订: short videos and recurring columns, one quiet line each */
+.tray { margin-top: 12px; overflow: hidden; border-radius: 14px; background: var(--sidebar); }
+.tray-line { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; padding: 8px 14px 8px 16px; border: 0; border-radius: 0; background: transparent; color: var(--muted); text-align: start; }
+.tray-line:hover:not(:disabled) { background: transparent; color: var(--accent); }
+.tray-line ~ .tray-line { border-top: 1px solid var(--rule); }
+.tray-line strong { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 14.5px; }
+.tray-peek { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.tray-line small { flex: none; margin: 0; font-size: 13px; }
+.tray-line small.fresh { color: var(--accent); font-weight: 600; }
+.tray-open { padding: 0 16px 10px 46px; }
+.tray-item { position: relative; display: flex; align-items: baseline; gap: 14px; padding: 8px 0; border-top: 1px solid var(--rule); }
+.tray-item .open { flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; text-align: start; font-size: 15px; }
+.tray-item .open::after { content: ""; position: absolute; inset: 0; }
+.tray-item.read .open { color: var(--muted); }
+.tray-item small { flex: none; margin: 0; color: var(--muted); font-size: 12.5px; }
+.tray-foot { display: flex; gap: 22px; padding-top: 8px; border-top: 1px solid var(--rule); }
+.fold-tag { display: inline-block; margin-inline-end: 8px; padding: 0 7px; border-radius: 9px; background: var(--pill); font-size: 12px; line-height: 18px; }
+.shelf-row .move { position: relative; z-index: 1; margin-inline-start: 10px; min-height: 0; font-size: 13px; opacity: 0; }
+.shelf-row:hover .move, .shelf-row:focus-within .move { opacity: 1; }
+@media (hover: none) { .shelf-row .move { opacity: 1; } }
+.fold-tools { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin-top: 6px; }
+.fold-undo { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: 12px 0 0; padding: 8px 16px; border-radius: 14px; background: var(--pill); font-size: 14px; }
