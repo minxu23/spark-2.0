@@ -34,7 +34,7 @@ struct VaultPage: View {
             if vault.isOpen { ToolbarItem(placement: .topBarTrailing) { Button("锁上保险箱", systemImage: "lock.open", action: vault.lock).tint(Color.tone(.ink)) } }
         }
         .subPage()
-        .navigationDestination(item: $place.vaultItem) { VaultReader(item: $0) }
+        .navigationDestination(item: $place.vaultItem) { VaultReader(item: $0).id($0.id) }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
             guard case .success(let folder) = result else { return }
             note = nil
@@ -119,9 +119,14 @@ struct VaultPage: View {
     private func unlockQuickly() {
         note = nil
         Task {
-            if let key = await VaultKey.read(), await vault.unlock(key: key) == .wrong {
-                VaultKey.forget()
-                note = "\(quick ?? "")对不上这个保险箱，请用密码。"
+            if let key = await VaultKey.read() {
+                switch await vault.unlock(key: key) {
+                case .opened: break
+                case .wrong:
+                    VaultKey.forget()
+                    note = "\(quick ?? "")对不上这个保险箱，请用密码。"
+                case .untried: if !vault.isOpen { note = "没有解锁，请再试一次。" }
+                }
             }
             isKept = VaultKey.isKept
         }
@@ -238,6 +243,8 @@ private struct VaultReader: View {
             FontShelf.shared.prepare(appearance.style.body)
             FontShelf.shared.prepare(appearance.style.heading)
         }
+        // Only one sheet can be there, so the text under this one is for looking.
+        .onChange(of: isStyling) { opened?.marking.forEach { $0.isStyling = isStyling } }
         // Locked, the text goes, and what lies over it.
         .onChange(of: vault.isOpen) { if !vault.isOpen { (opened, isStyling, place.vaultItem) = (nil, false, nil) } }
         .task {
@@ -309,6 +316,8 @@ private struct Veil: ViewModifier {
         content.overlay {
             if vault.isCovered || phase != .active || whenLocked && !vault.isOpen {
                 Color.tone(.paper).overlay { Image(systemName: "lock").font(.largeTitle).foregroundStyle(Color.tone(.muted)) }.ignoresSafeArea().accessibilityHidden(true)
+                    // The way out of what lies over a locked article stays open.
+                    .allowsHitTesting(!whenLocked || vault.isOpen)
             }
         }
         // Every layer says so, because an article may lie over the titles and a file over the article.

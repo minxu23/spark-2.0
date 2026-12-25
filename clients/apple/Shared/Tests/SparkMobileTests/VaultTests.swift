@@ -105,8 +105,11 @@ import Testing
         vault.lock()
         #expect(!vault.isOpen && vault.items == nil && vault.copyOfKey == nil)
         #expect(try await vault.article(items[0].id) == nil)
+        // An older copy that could not be deleted at the time does not come back either.
+        try FileManager.default.copyItem(at: root.appending(path: "Files"), to: root.appending(path: ".old-1"))
         await vault.remove()
-        #expect(vault.count == nil && vault.isLoaded)
+        #expect(vault.count == nil && vault.isLoaded && vault.problem == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false)).isEmpty)
         #expect(try contents(folder) == before)
     }
 

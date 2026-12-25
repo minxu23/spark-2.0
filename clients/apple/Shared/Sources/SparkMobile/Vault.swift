@@ -144,7 +144,7 @@ import SparkCore
     public func remove() async {
         guard !isBusy else { return }
         lock()
-        isRemoving = true
+        (isRemoving, problem) = (true, nil)
         defer { isRemoving = false }
         await mend()
         do { try await Self.disk { [folder] in try folder.remove() } } catch { problem = "没有移除，请再试一次。" }
@@ -238,7 +238,7 @@ import SparkCore
             return mine == round ? found : nil
         } catch {
             if mine != round { return nil }
-            throw error is VaultIssue ? error : VaultIssue.damaged
+            throw error is VaultIssue ? error : Problem("文件读不出来，请返回后再试一次。")
         }
     }
 
@@ -246,7 +246,9 @@ import SparkCore
         round += 1
         reading?.cancel()
         resting?.cancel()
-        (key, isOpen, items, problem, progress) = (nil, false, nil, nil, (0, 0))
+        // While it was not open, both speak of the copying or of the last password.
+        if isOpen { (problem, progress) = (nil, (0, 0)) }
+        (key, isOpen, items) = (nil, false, nil)
     }
 
     // MARK: Out of sight
@@ -352,7 +354,13 @@ struct VaultFolder: Sendable {
     func drop(_ making: URL) { try? manager.removeItem(at: making) }
 
     func remove() throws {
-        if hasFiles { try manager.removeItem(at: files) }
+        guard manager.fileExists(atPath: root.path(percentEncoded: false)) else { return }
+        // Named as what `mend` deletes, so that nothing stays or comes back when Spark is ended meanwhile.
+        for name in try manager.contentsOfDirectory(atPath: root.path(percentEncoded: false)) where name == files.lastPathComponent || name.hasPrefix(".old-") {
+            let gone = root.appending(path: ".new-" + UUID().uuidString)
+            try manager.moveItem(at: root.appending(path: name), to: gone)
+            drop(gone)
+        }
     }
 
     func tries() -> Tries { (try? JSONDecoder().decode(Tries.self, from: Data(contentsOf: record))) ?? .init() }
@@ -399,8 +407,9 @@ struct VaultFolder: Sendable {
             // A line of a list has no room for more, and a damaged package may bring any length.
             return .init(id: name, title: String(found.title.prefix(500)), source: String(found.source.prefix(200)), date: String(found.date.prefix(40)), kind: found.kind, isCopy: isCopy, problem: nil, added: found.added)
         } catch {
-            return .init(id: name, title: VaultFormat.id(of: name) ?? name, source: "", date: "", kind: "", isCopy: isCopy,
-                         problem: (error as? VaultIssue)?.localizedDescription ?? "文件读不出来。", added: "")
+            // What only could not be read just now, as while the device was locked, may be opened later.
+            return .init(id: name, title: VaultFormat.id(of: name) ?? name, source: error is VaultIssue ? "" : "标题没有读出来", date: "", kind: "", isCopy: isCopy,
+                         problem: (error as? VaultIssue)?.localizedDescription, added: "")
         }
     }
 }
