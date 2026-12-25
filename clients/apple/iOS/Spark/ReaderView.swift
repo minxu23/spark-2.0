@@ -63,7 +63,11 @@ struct ReaderView: View {
     @Environment(\.legibilityWeight) private var weight
 
     /// Whether the notes stand beside the text.
-    private var roomy: Bool { place.roomy }
+    private var roomy: Bool { place.roomy || hasSide }
+    /// A column on the right for the chapters, and for the notes while they are asked for.
+    private var hasSide: Bool { place.column && width >= Place.columnWindow && page.document != nil }
+    private var showsSide: Bool { hasSide && !place.columnHidden }
+    private var sideWidth: Double { min(284, max(248, width * 0.22)) }
 
     private var look: Look {
         let style = appearance.style
@@ -268,6 +272,10 @@ struct ReaderView: View {
         return (connection.joint ?? connection).trashWords([page.leaving], syncs: session.librarySync?.isOn == true)
     }
 
+    private func toggleContents() {
+        if !hasSide { outlining = true } else if panel { (panel, place.columnHidden) = (false, false) } else { place.columnHidden.toggle() }
+    }
+
     private func takeRoom(_ take: Bool) {
         guard let home else { return }
         if take { place.notesOwners[home] = own } else if place.notesOwners[home] == own { place.notesOwners[home] = nil }
@@ -278,19 +286,28 @@ struct ReaderView: View {
         HStack(spacing: 0) {
             content.frame(minWidth: beside?.start, maxWidth: beside?.start ?? .infinity)
                 // Beside the notes the bar would show the text below it as a pale strip.
-                .mask { Rectangle().ignoresSafeArea(edges: panel && roomy ? [.bottom, .horizontal] : .all) }
-            if panel, roomy {
+                .mask { Rectangle().ignoresSafeArea(edges: showsBeside ? [.bottom, .horizontal] : .all) }
+            if showsBeside {
                 Color.tone(.rule).frame(width: 1).ignoresSafeArea()
                 if let beside { Color.clear.frame(width: beside.end - beside.start - 1) }
-                NotesPanel(page: page) {}.frame(minWidth: 0, idealWidth: 340, maxWidth: beside == nil ? 340 : .infinity)
+                Group {
+                    if panel {
+                        NotesPanel(page: page) {}
+                    } else {
+                        ContentsView(page: page, chapters: page.chapters(in: language), here: whereabouts.chapter, hasRelated: !kin.isEmpty, go: go, openNotes: { panel = true }, isBeside: true)
+                    }
+                }
+                .frame(minWidth: 0, idealWidth: hasSide ? sideWidth : 340, maxWidth: beside == nil ? (hasSide ? sideWidth : 340) : .infinity)
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.widthToEdge } action: { width = $0 }
     }
 
-    /// The fold between the text and its notes.
+    private var showsBeside: Bool { hasSide ? showsSide : panel && roomy }
+
+    /// The fold between the text and what stands beside it.
     private var beside: Fold? {
-        guard panel, roomy, let fold = place.fold?.inView(width: width), fold.start > 1 else { return nil }
+        guard showsBeside, let fold = place.fold?.inView(width: width), fold.start > 1 else { return nil }
         return fold
     }
 
@@ -304,7 +321,7 @@ struct ReaderView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     if let since = page.offlineSince { offline(since) }
-                    ReaderTools(page: page, whereabouts: saying ? nil : whereabouts, style: { styling = true }, contents: { outlining = true }).disabled(styling)
+                    ReaderTools(page: page, whereabouts: saying ? nil : whereabouts, style: { styling = true }, contents: toggleContents).disabled(styling)
                 }
                 .background { LinearGradient(colors: [paper.opacity(0), paper], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.45)).ignoresSafeArea().allowsHitTesting(false) }
             }
@@ -330,7 +347,7 @@ struct ReaderView: View {
             let state = page.state
             ToolbarItemGroup(placement: .topBarTrailing) {
                 // Beside the text there is room for them. On a phone they are in the menu.
-                if roomy { Button("笔记", image: .notes) { panel.toggle() }.disabled(styling) }
+                if roomy { Button("笔记", image: .notes) { if hasSide, place.columnHidden { (place.columnHidden, panel) = (false, true) } else { panel.toggle() } }.disabled(styling) }
                 Menu("更多", systemImage: "ellipsis.circle") {
                     if page.bilingual(in: page.text) != nil, !saying, !languageInBar { languages.pickerStyle(.inline) }
                     if !roomy { Button("笔记") { panel = true } }

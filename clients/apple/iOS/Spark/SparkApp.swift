@@ -128,6 +128,11 @@ private struct SceneView: View {
     var narrow = false
     /// Where the window is folded in the middle, when it stands half open.
     var fold: Fold?
+    /// The window is wide and lower than wide: a second column stands on the right, beside a list or an article.
+    var column = false
+    /// The person has put it away.
+    var columnHidden = false
+    var showsColumn: Bool { column && !columnHidden }
     /// The article on each tab whose notes stand beside it. They take the room of the overview, or of the list as well.
     var notesOwners = [Tab: UUID]()
 
@@ -137,6 +142,8 @@ private struct SceneView: View {
     nonisolated static let singleColumn = 740.0
     /// The narrowest window that leaves about 600 points for the text beside the notes.
     nonisolated static let notesColumn = 940.0
+    /// The narrowest window with a column on the right.
+    nonisolated static let columnWindow = 900.0
 
     /// Whether the article, or the article and its notes, leave no room for the list on this tab.
     func leavesList(on tab: Tab) -> Bool { notesOwners[tab] != nil && !wide || narrow && reads(on: tab) }

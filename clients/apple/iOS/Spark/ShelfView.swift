@@ -21,6 +21,8 @@ struct ShelfView: View {
         let base = place.base ?? ShelfFilter(), list = connection.list(base)
         NavigationSplitView(columnVisibility: $columns) {
             overview
+                .besideColumn { ShelfColumn(connection: connection) }
+                .columnButton()
                 .paperBehindTabs()
                 .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
         } content: {
@@ -33,6 +35,8 @@ struct ShelfView: View {
                 }
             }
                 .id(base)
+                .besideColumn { ShelfColumn(connection: connection) }
+                .columnButton()
                 .paperBehindTabs()
                 .listWidth(upTo: place.fold)
         } detail: {
@@ -78,7 +82,7 @@ struct ShelfView: View {
                         let unread = connection.unread(of: filter) ?? 0
                         row(filter, unread > 0 ? "\(unread.words) 篇未读" : "\((connection.count(of: filter) ?? 0).words) 篇")
                     }
-                    if !isPhone { row(ShelfFilter(list: .recent)) }
+                    if !isPhone, !place.showsColumn { row(ShelfFilter(list: .recent)) }
                     row(ShelfFilter(), "\(facets.total.words) 篇", isLast: !connection.canWrite)
                     if connection.canWrite { trash }
                 } header: {

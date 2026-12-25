@@ -69,6 +69,11 @@ struct RootView: View {
         .onGeometryChange(for: Bool.self) { [height] view in
             view.size.width + (height == .regular ? view.safeAreaInsets.leading + view.safeAreaInsets.trailing : 0) >= Place.notesColumn
         } action: { place.roomy = $0 }
+        // With the insets, so that the keyboard does not make a tall window a wide one.
+        .onGeometryChange(for: Bool.self) { view in
+            let width = view.size.width + view.safeAreaInsets.leading + view.safeAreaInsets.trailing
+            return width >= Place.columnWindow && width > view.size.height + view.safeAreaInsets.top + view.safeAreaInsets.bottom
+        } action: { place.column = $0 }
         .onFold { place.fold = $0 }
         .onChange(of: phase) {
             // Access may have ended while the app was away.

@@ -219,13 +219,29 @@ struct ContentsView: View {
     let hasRelated: Bool
     let go: (Goal) -> Void
     let openNotes: () -> Void
+    /// Beside the text, where it stays.
+    var isBeside = false
     @State private var showsMarks = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        if isBeside {
+            list
+        } else {
+            NavigationStack {
+                list.smallTitle("目录")
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            }
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    /// Dismissing from beside the text would leave the article.
+    private func leave() { if !isBeside { dismiss() } }
+
+    private var list: some View {
         let marked = page.marked, top = chapters.map(\.level).min() ?? 1
-        NavigationStack {
-            ScrollViewReader { reader in
+        return ScrollViewReader { reader in
                 List {
                     Picker("", selection: $showsMarks) {
                         Text("章节").tag(false)
@@ -239,7 +255,7 @@ struct ContentsView: View {
                                 if let spot = page.spots[one.id] { page.go(to: one.last.section, block: spot.path[0]) } else { openNotes() }
                             }
                         }
-                        Button("全部笔记") { dismiss(); openNotes() }.buttonStyle(RoomyButton()).plainRow()
+                        Button("全部笔记") { leave(); openNotes() }.buttonStyle(RoomyButton()).plainRow()
                     } else {
                         if page.summary != nil { line("摘要") { go(.summary) } }
                         if chapters.isEmpty { line("正文") { go(.text) } }
@@ -252,15 +268,11 @@ struct ContentsView: View {
                 }
                 .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
                 .onAppear { if let here { reader.scrollTo(here, anchor: .center) } }
-            }
-            .smallTitle("目录")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
     }
 
     private func line(_ title: String, detail: String = "", isHere: Bool = false, indent: Int = 0, run: @escaping () -> Void) -> some View {
-        Button { dismiss(); run() } label: {
+        Button { leave(); run() } label: {
             VStack(alignment: .leading, spacing: 5) {
                 Text(simplified: title).font(.body).fontWeight(isHere ? .semibold : nil).foregroundStyle(Color.tone(isHere ? .accent : .ink)).lineLimit(3)
                 if !detail.isEmpty { Text(simplified: detail).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(3) }
