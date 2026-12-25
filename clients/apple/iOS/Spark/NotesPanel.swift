@@ -193,13 +193,14 @@ struct NoteEditor: View {
     @State private var marked: ReaderPage.Marked?
     @FocusState private var writing: Bool
     @Environment(\.dynamicTypeSize) private var size
+    @ScaledMetric(relativeTo: .body) private var quoteSize: CGFloat = 17
 
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 // Very large letters need the room for the note.
                 if !size.isAccessibilitySize, let quote = (marked ?? page.marked(endingWith: id))?.quote ?? highlight?.quote {
-                    ScrollView { Text(simplified: quote).foregroundStyle(Color.tone(.muted)).frame(maxWidth: .infinity, alignment: .leading) }
+                    ScrollView { Text(simplified: quote).font(.passage(quoteSize)).foregroundStyle(Color.tone(.muted)).frame(maxWidth: .infinity, alignment: .leading) }
                         .frame(maxHeight: 110).fixedSize(horizontal: false, vertical: true)
                 }
                 if highlight?.doubled == true { Text("另一台设备也改过这条。这里是那台设备写的，你写的另存成了一条。").font(.meta).foregroundStyle(Color.tone(.warm)) }

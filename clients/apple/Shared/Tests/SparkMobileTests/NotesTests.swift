@@ -537,6 +537,24 @@ import Testing
         #expect(Highlight.locate([highlight], in: blocks)[highlight.id]?.path == [1])
     }
 
+    @Test @MainActor func textStartsInWenKaiAndAChoiceStays() throws {
+        let name = "spark-face-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(Appearance(defaults: defaults).style.body == ReadingStyle.textFont)
+        #expect(ReadingStyle().heading == ReadingStyle.systemFont)
+        // Chosen after the change.
+        Appearance(defaults: defaults).style.body = ReadingStyle.systemFont
+        #expect(Appearance(defaults: defaults).style.body == ReadingStyle.systemFont)
+        // Written down before it: the system face was the default, and any other one was chosen.
+        for (before, after) in [("system", ReadingStyle.textFont), ("STSongti-SC-Regular", "STSongti-SC-Regular")] {
+            defaults.removePersistentDomain(forName: name)
+            defaults.set(Data(#"{"body":"\#(before)","size":21}"#.utf8), forKey: "reading.style")
+            let style = Appearance(defaults: defaults).style
+            #expect(style.body == after && style.size == 21)
+            #expect(Appearance(defaults: defaults).style == style)
+        }
+    }
+
     @Test @MainActor func styleIsKeptAndRepaired() throws {
         let name = "spark-style-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }

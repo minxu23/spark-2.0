@@ -241,6 +241,7 @@ struct ContentsView: View {
     let hasRelated: Bool
     let go: (Goal) -> Void
     let openNotes: () -> Void
+    @ScaledMetric(relativeTo: .body) private var quoteSize: CGFloat = 17
     /// Beside the text, where it stays.
     var isBeside = false
     @State private var showsMarks = false
@@ -273,7 +274,7 @@ struct ContentsView: View {
                     if showsMarks {
                         if marked.isEmpty { Note(text: "还没有划线。长按正文里的文字，选「划线」或「写批注」。").plainRow() }
                         ForEach(marked) { one in
-                            line(one.quote ?? "找不到这处原文", detail: one.note) {
+                            line(one.quote ?? "找不到这处原文", detail: one.note, isQuote: one.quote != nil) {
                                 if let spot = page.spots[one.id] { page.go(to: one.last.section, block: spot.path[0]) } else { openNotes() }
                             }
                         }
@@ -293,10 +294,10 @@ struct ContentsView: View {
         }
     }
 
-    private func line(_ title: String, detail: String = "", isHere: Bool = false, indent: Int = 0, run: @escaping () -> Void) -> some View {
+    private func line(_ title: String, detail: String = "", isHere: Bool = false, indent: Int = 0, isQuote: Bool = false, run: @escaping () -> Void) -> some View {
         Button { leave(); run() } label: {
             VStack(alignment: .leading, spacing: 5) {
-                Text(simplified: title).font(.body).fontWeight(isHere ? .semibold : nil).foregroundStyle(Color.tone(isHere ? .accent : .ink)).lineLimit(3)
+                Text(simplified: title).font(isQuote ? .passage(quoteSize) : .body).fontWeight(isHere ? .semibold : nil).foregroundStyle(Color.tone(isHere ? .accent : .ink)).lineLimit(3)
                 if !detail.isEmpty { Text(simplified: detail).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(3) }
             }
             .multilineTextAlignment(.leading).padding(.leading, Double(indent) * 16)
