@@ -55,7 +55,7 @@ import Testing
     @Test func aLargePaperOpensFromTheLibrary() async throws {
         let session = session(), inbox = inbox, library = try await opened(session), store = try #require(session.library)
         let id = try #require(inbox.store(title: "论文", text: "正文")).uuidString.lowercased(), paper = Data(count: 50 * 1024 * 1024)
-        #expect(await session.collect(#require(UUID(uuidString: id)), from: inbox))
+        #expect(await session.collect(try #require(UUID(uuidString: id)), from: inbox))
         var entry = try #require(try await store.entry(id))
         entry.files = try await store.add([("大.pdf", paper)], to: id)
         try await store.save(entry)
