@@ -481,11 +481,11 @@ class Workspace:
             return self.recover_join(c, digest, data, now, event)
         row = c.execute("SELECT * FROM members WHERE token=?", (digest,)).fetchone()
         paired = row is None
-        device_label = None
+        device_label = device = None
         if paired:
-            row = c.execute("SELECT member,label FROM devices WHERE secret=? AND expires>?",
+            row = c.execute("SELECT member,label,id FROM devices WHERE secret=? AND expires>?",
                             (digest, now)).fetchone()
-            device_label = row["label"] if row else None
+            device_label, device = (row["label"], row["id"]) if row else (None, None)
         user = self.identity_member(c, row[0], now) if row else None
         if not user and not paired and row["role"] == "guest" and row["active"] and 0 < row["expires"] <= now:
             event["actor"] = row["id"]
@@ -524,6 +524,8 @@ class Workspace:
         if op == "rotate":
             event["target"] = me
         from . import continuity, library, reading, reports
+        if op == "visit":
+            return library.visit(c, user, device, data, now)
         if op in library.OPERATIONS:
             return reading.call(c, op, user, data, now)
         if op in reading.OPERATIONS:

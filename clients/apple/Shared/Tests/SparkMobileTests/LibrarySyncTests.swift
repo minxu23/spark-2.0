@@ -15,6 +15,8 @@ actor ArticleService {
         var owner: String?, link: String?, textRev: Int?, updated = 100, summary = ""
         /// What only the library of a phone may say.
         var away: String?
+        /// It is an episode of that video, or of a page.
+        var isEpisode = false, video: String?, page: String?, notes = "", size: Int?
     }
 
     let base = FakeService()
@@ -46,6 +48,10 @@ actor ArticleService {
     var gate: (@Sendable () async -> Void)?
     /// The list never ends.
     var isEndless = false
+    /// When the phone was here before.
+    var since: Int?
+    /// Runs before an article or an episode is given out.
+    var reading: (@Sendable () async -> Void)?
     private(set) var operations = [String]()
 
     func set(_ change: @Sendable (isolated ArticleService) -> Void) { change(self) }
@@ -75,11 +81,12 @@ actor ArticleService {
         case "shelf":
             let words = input["query"] as? String ?? ""
             return try reply(200, ["items": articles.filter { !$0.value.archived && (words.isEmpty || ($0.value.title + $0.value.body).contains(words)) }.sorted { $0.key < $1.key }.map { id, article in
-                (["kind": "doc", "id": id, "title": article.title, "rev": article.rev, "updated": article.updated, "owner": article.owner ?? owner, "shared": article.shared, "category": article.category,
+                (["kind": article.isEpisode ? "job" : "doc", "id": id, "title": article.title, "rev": article.rev, "updated": article.updated, "owner": article.owner ?? owner, "shared": article.shared, "category": article.category,
                  "source": article.source, "summary": article.summary, "read": article.read, "starred": article.starred, "later": false, "notes": 0] as [String: Any])
                     .merging(tellsNumbers ? ["personal": article.version] : [:]) { $1 }
-                    .merging((["link": article.link, "textRev": article.textRev, "away": article.away] as [String: Any?]).compactMapValues { $0 }) { $1 }
+                    .merging((["link": article.link, "textRev": article.textRev, "away": article.away, "size": article.size] as [String: Any?]).compactMapValues { $0 }) { $1 }
             }])
+        case "visit": return try reply(200, ["since": since as Any? ?? NSNull(), "count": 0])
         case "versions":
             return try reply(200, Dictionary(uniqueKeysWithValues: (input["ids"] as! [String]).compactMap { id in
                 articles[id].flatMap { $0.archived ? nil : (id, $0.rev as Any) }
@@ -89,13 +96,18 @@ actor ArticleService {
                 ["id": id, "title": article.title, "rev": article.rev, "owner": "owner", "archived": article.archived] as [String: Any]
             }])
         case "read":
-            guard let article else { return try reply(404, ["error": "not_found"]) }
+            if let reading { await reading() }
+            guard let article, !article.isEpisode else { return try reply(404, ["error": "not_found"]) }
             if endless.contains(id) { throw ReadingProblem.lost }
             if corrupt.contains(id) { return try reply(500, ["error": "attachment_corrupt"]) }
             return try reply(200, ["id": id, "title": article.title, "rev": article.rev, "owner": article.owner ?? "owner", "archived": article.archived, "shared": article.shared,
                                    "body": article.body, "attachments": article.files])
         case "reader":
             guard let article, !article.archived else { return try reply(404, ["error": "not_found"]) }
+            if article.isEpisode {
+                return try reply(200, (["kind": "job", "id": id, "title": article.title, "rev": article.rev, "updated": article.updated, "body": article.body, "summary": article.notes,
+                                        "section": "body", "paragraph": 0, "marks": [Any](), "version": 0, "owner": owner, "video": article.video, "page": article.page] as [String: Any?]).compactMapValues { $0 })
+            }
             return try reply(200, ["kind": "doc", "id": id, "title": article.title, "rev": article.rev, "updated": 100, "body": article.body, "summary": "", "section": "body",
                                    "paragraph": 0, "marks": [Any](), "version": 0, "owner": article.owner ?? "owner", "shared": article.shared])
         case "put":

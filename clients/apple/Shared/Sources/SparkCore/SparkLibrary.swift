@@ -4,8 +4,10 @@ import Foundation
 public struct LibraryCapabilities: Codable, Sendable, Equatable {
     public let version: Int
     public let labels, filters, lists, brief, related: Bool
+    /// It says when this device was here before, and how large its materials are.
+    public let visits, sizes: Bool
 
-    private enum CodingKeys: String, CodingKey { case version, labels, filters, lists, brief, related }
+    private enum CodingKeys: String, CodingKey { case version, labels, filters, lists, brief, related, visits, sizes }
 
     public init(from decoder: Decoder) throws {
         let fields = try? decoder.container(keyedBy: CodingKeys.self)
@@ -13,6 +15,7 @@ public struct LibraryCapabilities: Codable, Sendable, Equatable {
         func flag(_ key: CodingKeys) -> Bool { version == 1 && (try? fields?.decode(Bool.self, forKey: key)) == true }
         self.version = version
         (labels, filters, lists, brief, related) = (flag(.labels), flag(.filters), flag(.lists), flag(.brief), flag(.related))
+        (visits, sizes) = (flag(.visits), flag(.sizes))
     }
 }
 
@@ -24,6 +27,8 @@ public struct ShelfFilter: Hashable, Sendable {
         case recent
         /// What others share with the person. Only the lists of a phone know it, which hold what a service has.
         case shared
+        /// The person's own articles on the service, whether this phone has them too or not. Only the lists of a phone know it.
+        case cloud
     }
 
     /// The category name the service uses for materials without one.
@@ -40,7 +45,7 @@ public struct ShelfFilter: Hashable, Sendable {
 
     /// Only what is chosen, because an older service would ignore a filter and send everything.
     var payload: [String: Any] {
-        ["category": category, "source": source, "owned": owned.rawValue, "list": [.recent, .shared].contains(list) ? "" : list.rawValue].filter { !$0.value.isEmpty }
+        ["category": category, "source": source, "owned": owned.rawValue, "list": [.recent, .shared, .cloud].contains(list) ? "" : list.rawValue].filter { !$0.value.isEmpty }
     }
 }
 
