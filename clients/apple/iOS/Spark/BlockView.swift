@@ -7,6 +7,8 @@ import SwiftUI
 struct BlockView: View {
     let block: ArticleBlock
     let page: ReaderPage
+    /// The draft it stands in. The summary and the text count their blocks alike.
+    let section: ReadingSection
     /// The way to this block inside the article, which names the place of a highlight.
     var path = [Int]()
     var quoted = false
@@ -36,14 +38,14 @@ struct BlockView: View {
         case .quote(let blocks):
             // Hundreds of paragraphs at once would hold up the screen.
             Stack(isLazy: blocks.count > 40) {
-                ForEach(blocks) { AnyView(BlockView(block: $0, page: page, path: place, quoted: true, last: $0.id == blocks.last?.id)) }
+                ForEach(blocks) { AnyView(BlockView(block: $0, page: page, section: section, path: place, quoted: true, last: $0.id == blocks.last?.id)) }
             }
             .padding(.leading, 14)
             .overlay(alignment: .leading) { Rectangle().fill(Color.tone(.rule)).frame(width: 2) }
             .padding(.bottom, gap)
         case .code(let text): code(text)
         case .table(let header, let rows):
-            TableView(header: header, rows: rows, path: place, page: page).padding(.bottom, gap)
+            TableView(header: header, rows: rows, path: place, page: page, section: section).padding(.bottom, gap)
         case .image(let alt, let source):
             if let name = ArticleBlock.attachment(source), !["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "bmp", "tif", "tiff", "svg", ""].contains(URL(filePath: name).pathExtension.lowercased()) {
                 Button { marking.file = .init(name: name) } label: {
@@ -78,7 +80,7 @@ struct BlockView: View {
     private var gap: Double { last ? 0 : size * 1.2 * look.style.gaps.gap }
 
     private func words(_ text: String, _ role: Words.Role = .body) -> some View {
-        Words(source: text, path: place, page: page, role: role, tone: quoted ? .muted : .ink)
+        Words(source: text, path: place, page: page, section: section, role: role, tone: quoted ? .muted : .ink)
     }
 
     private func code(_ text: String) -> some View {
@@ -107,6 +109,7 @@ private struct TableView: View {
     let rows: [[String]]
     let path: [Int]
     let page: ReaderPage
+    let section: ReadingSection
     @Environment(\.look) private var look
 
     var body: some View {
@@ -119,7 +122,7 @@ private struct TableView: View {
                                 if column < header.count, !header[column].isEmpty {
                                     Text(verbatim: ArticleText.plain(header[column])).font(.meta).foregroundStyle(Color.tone(.muted))
                                 }
-                                Words(source: cell, path: path + [index, column], page: page, role: .cell(first: column == 0))
+                                Words(source: cell, path: path + [index, column], page: page, section: section, role: .cell(first: column == 0))
                             }
                         }
                     }

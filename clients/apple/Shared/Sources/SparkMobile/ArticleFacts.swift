@@ -32,8 +32,8 @@ public struct ArticleFacts: Sendable, Equatable {
             // A line of facts is short, and a page may bring one without end.
             guard line.utf8.count <= 1000 else { continue }
             for part in line.replacing(" · ", with: "\n").split(separator: "\n") {
-                guard let found = part.prefixMatch(of: /(?:- )?(作者|author|发表于|发表时间|发布时间|播出时间|published|时长)[:：]/.ignoresCase()) else { continue }
-                let value = part[found.range.upperBound...].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                guard let found = part.prefixMatch(of: Self.label) else { continue }
+                let value = Self.value(part[found.range.upperBound...])
                 switch found.1.lowercased() {
                 case "作者", "author": if author == nil { author = Self.name(value) }
                 case "时长": if seconds == nil { seconds = FeedReader.seconds(value).nonzero }
@@ -42,6 +42,9 @@ public struct ArticleFacts: Sendable, Equatable {
             }
         }
     }
+
+    static var label: Regex<(Substring, Substring)> { /(?:- )?(作者|author|发表于|发表时间|发布时间|播出时间|published|时长)[:：]/.ignoresCase() }
+    static func value(_ text: Substring) -> String { text.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) }
 
     /// Nil for what is no name, such as an address or a list without end.
     static func name(_ text: String) -> String? {
@@ -64,13 +67,23 @@ public struct ArticleFacts: Sendable, Equatable {
 private extension Int { var nonzero: Int? { self == 0 ? nil : self } }
 
 extension ReaderPage {
-    /// What stands below the title: where it comes from, who wrote it, when it came out and how long it lasts.
+    /// Who wrote it, when it came out and how long it lasts. The service may say it better than the text.
+    nonisolated static func written(_ document: ReaderDocument) -> ArticleFacts {
+        let written = ArticleFacts(in: document.body)
+        return ArticleFacts(author: document.author ?? written.author, published: document.published ?? written.published, seconds: document.seconds ?? written.seconds)
+    }
+
+    /// The day in plain words, with its year when that is another one.
+    public nonisolated static func day(_ moment: Int) -> String {
+        let day = Calendar.current.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: Double(moment)))
+        return (day.year == Calendar.current.component(.year, from: Date()) ? "" : "\(day.year ?? 0) 年 ") + "\(day.month ?? 0) 月 \(day.day ?? 0) 日"
+    }
+
+    /// What stands above the title: what it is, where it comes from, who wrote it, when it came out and how long it lasts.
     nonisolated static func facts(of document: ReaderDocument, _ item: ShelfItem) -> [String] {
-        let written = ArticleFacts(in: document.body), author = document.author ?? written.author
-        let source = item.source ?? "", kind = item.category.flatMap { $0.isEmpty ? nil : $0 } ?? (item.kind == .job ? "节目" : "文章")
-        func day(_ moment: Int) -> String { Date(timeIntervalSince1970: Double(moment)).formatted(date: .long, time: .omitted) }
-        return [source.isEmpty ? kind : source, author == source ? "" : author ?? "",
-                (document.published ?? written.published).map(day) ?? "更新于 " + day(document.updated),
-                (document.seconds ?? written.seconds).map(ArticleFacts.duration) ?? ""].filter { !$0.isEmpty }
+        let written = written(document), kind = item.category.flatMap { $0.isEmpty ? nil : $0 } ?? (item.kind == .job ? "节目" : "文章")
+        var seen = Set<String>()
+        return [kind, item.source ?? "", written.author ?? "", day(written.published ?? document.updated),
+                written.seconds.map(ArticleFacts.duration) ?? ""].filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 }

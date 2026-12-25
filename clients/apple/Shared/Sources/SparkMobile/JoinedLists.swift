@@ -62,6 +62,32 @@ extension Connection {
     /// Every name of the article, this one first.
     private func names(_ key: ShelfItem.Key) -> [ShelfItem.Key] { [key] + (guests?.others(key) ?? []) }
 
+    /// Articles about the same thing as this page. Empty where nobody can say.
+    public func related(to page: ReaderPage) async -> [Kin] {
+        guard let host = page.connection, !host.ended else { return [] }
+        if host.isLocal {
+            guard let library = host.session?.library, let found = try? await library.openings(besides: page.item.id) else { return [] }
+            let near = await Task.detached { Related.find(found.focus, found.others.map(LocalLibrary.opening)) }.value
+            return near.compactMap { one in
+                found.others.first { $0.id == one.id }.map {
+                    Kin(item: ShelfItem(kind: .doc, id: $0.id, title: $0.title, rev: $0.rev, updated: $0.published ?? $0.updated, category: $0.category, source: $0.source), words: one.words)
+                }
+            }
+        }
+        guard host.info.library?.related == true, let found = try? await host.client.related(kind: page.item.kind, id: page.item.id), !host.ended else { return [] }
+        let lists = host.joint
+        var seen = Set((lists?.guests?.others(page.item.key.away) ?? []) + [page.item.key, page.item.key.away])
+        return Array(found.compactMap { one -> Kin? in
+            guard let lists, let guests = lists.guests else { return Kin(item: one.item, words: one.words) }
+            // As the lists of this phone have it. What they don't show stays away here too.
+            let key = one.item.key.away
+            if let own = guests.others(key).first(where: { !$0.isAway }), !guests.isGone {
+                return Kin(item: ShelfItem(kind: own.kind, id: own.id, title: one.item.title, rev: 0, updated: one.item.updated, category: one.item.category, source: one.item.source), words: one.words)
+            }
+            return guests.row(key).map { Kin(item: $0, words: one.words) }
+        }.filter { seen.insert($0.item.key).inserted }.prefix(Related.most))
+    }
+
     /// The article of this phone that a row stands for. Nil when only the service has it.
     public func localID(of item: ShelfItem) -> String? { names(item.key).first { !$0.isAway }?.id }
 

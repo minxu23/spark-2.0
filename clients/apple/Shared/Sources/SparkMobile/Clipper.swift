@@ -30,6 +30,17 @@ import WebKit
         return Page(title: page.title, text: page.markdown, facts: ArticleFacts(author: ArticleFacts.name(page.author), published: ArticleFacts.moment(page.published)))
     }
 
+    /// The original page as it reads now, for the screen alone. No service of others is asked for it, and nothing of it is stored.
+    public static func glance(at url: URL, of item: ShelfItem) async throws -> (title: String, page: ReaderPage) {
+        let found = try await WebCapture().capture(url, requiresBody: true)
+        return (found.title, ReaderPage(glance: Page(title: found.title, text: found.markdown), of: item))
+    }
+
+    public nonisolated static func isVideo(_ address: URL) -> Bool { InboxItem.video(in: address.absoluteString) != nil }
+
+    /// The address under which Spark may show a page itself. Nil for one of the home network and for a video, which are for the browser.
+    public nonisolated static func inside(_ address: URL) -> URL? { isVideo(address) ? nil : FeedSource.encrypted(address) }
+
     /// Articles whose text is still missing.
     public private(set) var states = [String: State]()
     @ObservationIgnored weak var connection: Connection?

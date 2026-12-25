@@ -1,0 +1,116 @@
+import SparkCore
+import SparkMobile
+import SwiftUI
+import WebKit
+
+/// The page that an article was made of: its text as it reads now, or the page itself. Nothing of it is stored.
+struct OriginalView: View {
+    let item: ShelfItem
+    /// Always an encrypted one.
+    let address: URL
+    /// As the article has it, for the browser.
+    let original: URL
+    /// Nil until the text was read.
+    @State private var found: (title: String, page: ReaderPage)?
+    @State private var problem: String?
+    @State private var isWhole = false
+    @State private var tries = 0
+    @State private var marking = Marking()
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.look) private var look
+    @Environment(\.colorScheme) private var scheme
+
+    private var paper: Color { appearance.style.sheet.color ?? Color.tone(.paper) }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if isWhole { SitePage(address: address) } else if let found { text(found.title, found.page) } else if let problem {
+                    ScrollView { Note(text: problem, action: ("重试", { tries += 1 })).padding(21) }
+                } else { ProgressView("正在提取正文…").frame(maxWidth: .infinity, maxHeight: .infinity) }
+            }
+            .background(paper.ignoresSafeArea())
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(paper, for: .navigationBar).toolbarBackground(.visible, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("返回", systemImage: "chevron.left") { dismiss() } }
+                ToolbarItem(placement: .principal) {
+                    Picker("看什么", selection: $isWhole) { Text("正文").tag(false); Text("网页").tag(true) }.pickerStyle(.segmented).fixedSize()
+                }
+                ToolbarItem(placement: .confirmationAction) { Link(destination: original) { Label("在浏览器中打开", systemImage: "safari").labelStyle(.iconOnly) } }
+            }
+        }
+        // A cover takes the appearance of the window, and not that of the paper.
+        .environment(\.look, look).environment(\.colorScheme, scheme).environment(marking)
+        .sheet(item: $marking.footnote) { note in FootnoteView(label: note.label, text: found?.page.footnote(note.label, in: note.section)) }
+        .task(id: tries) {
+            guard found == nil else { return }
+            problem = nil
+            do { found = try await Clipper.glance(at: address, of: item) } catch {
+                guard !Task.isCancelled else { return }
+                if (error as NSError).domain == NSURLErrorDomain, [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorDataNotAllowed].contains((error as NSError).code) {
+                    problem = "没有网络，联网后再打开。"
+                } else { (problem, isWhole) = ("没有提取到正文，可以看「网页」。", true) }
+            }
+        }
+    }
+
+    private func text(_ title: String, _ page: ReaderPage) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(verbatim: address.host() ?? address.absoluteString).font(.meta).foregroundStyle(Color.tone(.muted))
+                    ArticleTitle(text: title.isEmpty ? item.title : title)
+                }
+                .padding(.vertical, 24)
+                ForEach(ReadingRow.rows(page.shown(asSummary: false, in: .both), start: nil)) { row in
+                    switch row {
+                    case .block(let block): BlockView(block: block, page: page, section: .body)
+                    case .run(let pieces): RunView(pieces: pieces, page: page, section: .body) { _ in }
+                    }
+                }
+            }
+            .frame(maxWidth: appearance.style.width)
+            .padding(.horizontal, appearance.style.margin).padding(.bottom, 60)
+            .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+/// The page as its site made it, in its own colours.
+private struct SitePage: View {
+    let address: URL
+    @State private var view: WKWebView?
+    @State private var guide = Guide()
+
+    var body: some View {
+        Group {
+            if guide.isBroken { ScrollView { Note(text: "这个网页在这里打不开。可以重试，或用右上角的按钮在浏览器中打开。", action: ("重试", load)).padding(21) } }
+            else if let view { WebHolder(view: view).ignoresSafeArea(edges: .bottom) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { if view == nil { load() } }
+        .onDisappear { view?.stopLoading() }
+    }
+
+    private func load() {
+        guide.isBroken = false
+        let new = WKWebView.passing(guide, to: address)
+        new.allowsBackForwardNavigationGestures = true
+        view = new
+    }
+
+    @Observable final class Guide: WebGuide {
+        var isBroken = false
+
+        func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { fail(error) }
+        func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { fail(error) }
+        func webViewWebContentProcessDidTerminate(_ view: WKWebView) { isBroken = true }
+
+        private func fail(_ error: any Error) {
+            // Another address took its place, or the guide above stopped it.
+            let error = error as NSError
+            if error.code != NSURLErrorCancelled, !(error.domain == "WebKitErrorDomain" && error.code == 102) { isBroken = true }
+        }
+    }
+}

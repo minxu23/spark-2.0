@@ -268,9 +268,6 @@ import Testing
         await other.open()
         #expect(other.section == .summary && other.sections.last == .body)
         other.reachedEnd()
-        #expect(other.state.read != true)
-        other.show(.body)
-        other.reachedEnd()
         #expect(other.state.read == true)
     }
 
