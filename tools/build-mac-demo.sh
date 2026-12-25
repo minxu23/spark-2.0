@@ -29,6 +29,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>local.spark2.macos.demo</string>
+<key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
 <key>CFBundleExecutable</key><string>SparkMac</string>
 <key>CFBundleDisplayName</key><string>Spark 2.0</string>
 <key>CFBundleIconFile</key><string>Spark.icns</string>
