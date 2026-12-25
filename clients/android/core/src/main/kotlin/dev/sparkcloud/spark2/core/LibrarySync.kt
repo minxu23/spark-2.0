@@ -130,6 +130,11 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
     private var isFull = false
     /** One article did not get through, although the service answers. Each time in a row the next try waits longer. */
     private var isSlow = false
+    private var hasNoRoom = false
+    /** Articles in a row that the service could not handle. */
+    private var failed = 0
+    /** Rounds in a row that the service refused for now. */
+    private var refused = 0
     private var slow = 0
     /** These wait for the next round. */
     private val tired = mutableSetOf<String>()
@@ -278,6 +283,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
     private suspend fun rounds(first: Boolean) {
         var whole = first
         isFull = false
+        hasNoRoom = false
         isSlow = false
         tired.clear()
         var isFetched = false
@@ -299,13 +305,14 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
                     contents = contents.copy(last = session.now())
                     _state.update { it.copy(last = contents.last) }
                 }
-                _state.update { it.copy(problem = if (isFull) FULL else null) }
+                _state.update { it.copy(problem = if (hasNoRoom) NO_ROOM else if (isFull) FULL else null) }
                 save(always = true)
+                refused = 0
                 if (!again || passes == 0) {
                     if (isSlow) slow += 1 else if (isFetched) slow = 0
                     // A round that only sends says nothing about what did not arrive here, and it ended the wait for that.
                     if (slow > 0) {
-                        _state.update { it.copy(problem = "网络太慢，有文章没有传完，过一会儿再试。") }
+                        _state.update { it.copy(problem = "有文章没有传完，可能是网络太慢，过一会儿再试。") }
                         waitForService(true, minOf(60L, 1L shl minOf(slow, 6)))
                     }
                 }
@@ -321,7 +328,12 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
                 if (connection.ended) return
                 val isAway = failure is ReadingProblem && (failure.kind == ReadingProblem.Kind.UNREACHABLE || failure.isLost)
                 _state.update { it.copy(problem = if (isAway) "连不上服务，连上后接着同步。" else words(failure)) }
-                if (isAway || failure is ReadingProblem && failure.isPassing) waitForService(whole)
+                if (isAway) waitForService(whole)
+                else if (failure is ReadingProblem && failure.isPassing) {
+                    // It is there, but has trouble. Asking all the time would not help it.
+                    refused += 1
+                    waitForService(whole, minOf(60L, 1L shl minOf(refused, 6)))
+                }
                 if (failure is ReadingProblem) session.check(failure, connection)
                 return
             }
@@ -387,6 +399,8 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         }
         connection.remember(found, asked)
         rows = found.associateBy { it.id }
+        // A share can run out without a new revision.
+        for ((id, pair) in pairs.toMap()) rows[pair.remote]?.let { row -> if (row.rev == pair.rev && row.shared != null && row.shared != pair.shared) note(id) { it.copy(shared = row.shared) } }
 
         val versions = client.versions(pairs.values.map { it.remote })
         check()
@@ -397,9 +411,10 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         val wanted = (pairs.values.filter { pair -> versions[pair.remote]?.let { pair.unsure || it != pair.rev || pair.archived && !pair.gone } == true }.map { it.remote } +
             found.map { it.id }.filter { it !in locals && it !in contents.reports }).distinct()
         var changed = false
+        failed = 0
         for ((place, remote) in wanted.withIndex()) {
             if (wanted.size > 5) _state.update { it.copy(done = place, all = wanted.size) }
-            try { changed = take(remote) || changed } catch (failure: Exception) {
+            try { changed = take(remote) || changed; failed = 0 } catch (failure: Exception) {
                 when {
                     // Gone or changed since the list was made. The next round knows more.
                     failure is ReadingProblem && failure.isRefusal(400, 403, 404, 409) -> client.status()
@@ -409,7 +424,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
                         hold(remote, "这一篇的内容不完整，没有取到这台设备。请在电脑上打开它，重新保存一次。")
                     }
                     // A long article on a weak network must not stop the others.
-                    failure is ReadingProblem && failure.isLost -> { client.status(); isSlow = true }
+                    failure is ReadingProblem && isAboutThis(failure) -> { client.status(); isSlow = true }
                     else -> throw failure
                 }
             }
@@ -419,6 +434,13 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         }
         _state.update { it.copy(done = 0, all = 0) }
         if (changed) local.refreshLists()
+    }
+
+    /** One article may be too long for the network or for what stands before the service. After a few in a row it is no longer about one. */
+    private fun isAboutThis(failure: ReadingProblem): Boolean {
+        if (!failure.isLost && !failure.isRefusal(500, 502, 504)) return false
+        failed += 1
+        return failure.isLost || failed < 3
     }
 
     private fun isAboutOne(failure: Exception) = failure is Problem && failure.kind == Problem.Kind.MISSING ||
@@ -441,6 +463,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
             if (there == null) {
                 // The text of this phone goes there again.
                 pairs.remove(id)
+                unsent = unsent.filter { it.id != id }
             } else if (there < pair.rev) {
                 // It lay in the trash when the backup was made, and was taken out later.
                 connection.writer.setArchived(false, pair.remote, there)
@@ -543,7 +566,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
             }
             // Deleted here for good, and the same as before.
             if (isAsBefore && (pair!!.gone || pair.archived) && pair.rev >= content.rev) {
-                note(known.first) { it.copy(unsure = false) }
+                note(known.first) { it.copy(unsure = false, rev = content.rev) }
                 return false
             }
             return bring(id ?: free, null)
@@ -593,6 +616,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         val waiting = mutableListOf<Held>()
         val earlier = unsent
         val visited = mutableSetOf<String>()
+        failed = 0
         var isDone = false
         try {
             // The words of another account stand in it now, such as in an answer that was made of them.
@@ -612,11 +636,13 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
                     if (pair != null) {
                         if (!update(entry, pair)) waiting += Held(entry.id, entry.title, if (entry.archived) Held.Reason.SHARED_AND_DELETED else Held.Reason.SHARED, rev = pairs[entry.id]?.rev ?: pair.rev)
                     } else if (!isFull) create(entry)?.let(::wait)
+                    failed = 0
                 } catch (failure: Exception) {
                     when {
                         failure is ReadingProblem && failure.isRefusal(413) && failure.reason == "storage_limit" -> isFull = true
                         failure is Problem && failure.kind == Problem.Kind.MISSING -> wait(INCOMPLETE)
-                        failure is ReadingProblem && failure.isLost -> { connection.client.status(); isSlow = true; tired += entry.id }
+                        failure is ReadingProblem && failure.isRefusal(507) -> { isFull = true; hasNoRoom = true }
+                        failure is ReadingProblem && isAboutThis(failure) -> { connection.client.status(); isSlow = true; tired += entry.id }
                         isAboutOne(failure) -> { connection.client.status(); wait("服务上的这一篇内容不完整，没有同步。请在电脑上打开它，重新保存一次。") }
                         // One article that is refused must not stop the others, unless this device may do nothing at all.
                         failure is ReadingProblem && failure.isRefusal(400, 403, 404, 413) -> {
@@ -822,6 +848,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
             save(always = true)
         }
         val entries = library.all().associateBy { it.id }
+        failed = 0
         for (id in pairs.keys.sorted()) {
             val pair = pairs[id] ?: continue
             val entry = entries[id] ?: continue
@@ -834,8 +861,11 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
             val listed = row?.let { Listed(ReadingFlag.entries.filter { flag -> it[flag] == true }.toSet(), it.notes ?: 0) }
             val foreign = foreign(here.record(own))
             val record = there.record(far)
+            // An older service only tells the choices and the number of notes, so it is asked once about each article.
+            val isAsBefore = if (row == null) true else if (row.personal != null) row.personal <= (record.version ?: 0) && (pair.state != null || row.personal == 0)
+                else pair.state != null && listed == (pair.listed ?: Listed().takeIf { pair.state == Personal() })
             if (personal(here.record(own), null, null).without(foreign) == base.without(foreign) &&
-                (record == ReadingRecord() || personal(record, row, base).without(foreign) == base.without(foreign)) && (listed == null || listed == (pair.listed ?: Listed().takeIf { pair.state == null || pair.state == Personal() }))) continue
+                (record == ReadingRecord() || personal(record, row, base).without(foreign) == base.without(foreign)) && isAsBefore) continue
             // Its pair says that it is no report.
             sync.own += far
             sync.settle(far)
@@ -844,6 +874,8 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
                 // One article that does not get through must not stop the others.
                 if (!sync.stillAnswers()) throw ReadingProblem(ReadingProblem.Kind.UNREACHABLE)
                 isSlow = true
+                failed += 1
+                if (failed >= 3) throw ReadingProblem(ReadingProblem.Kind.REFUSED, 503)
                 continue
             }
             // Only a reading of this article tells what the service has.
@@ -936,6 +968,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         /** A list that never ends must not hold the rest. */
         private const val PAGES = 200
         private const val FULL = "你的存储空间已满，请联系管理员提高上限。"
+        private const val NO_ROOM = "服务所在的电脑空间不够，请联系管理员。"
         private const val INCOMPLETE = "这一篇在这台设备上的文件不完整，没有同步。请重新收录一次。"
         private const val REFUSED = "服务没有收下这一篇。请把内容另存为一篇新的随手记。"
 

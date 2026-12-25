@@ -14,6 +14,8 @@ import kotlinx.serialization.json.jsonPrimitive
 
 /** A service that keeps the articles and the personal state of one member by the rules of `workspace.py`, `continuity.py` and `exact_marks.py`. */
 class SyncedService : Transport {
+    /** An older service does not say in its lists which version the notes have. */
+    var tellsVersions = true
     /** What an episode says besides its text. */
     var summary = ""
 
@@ -30,6 +32,7 @@ class SyncedService : Transport {
         init {
             if (starred) fields["starred"] = JsonPrimitive(true)
             if (remark.isNotEmpty()) fields["remark"] = JsonPrimitive(remark)
+            if (fields.isNotEmpty()) version = 1
         }
 
         var remark
@@ -102,7 +105,7 @@ class SyncedService : Transport {
         return when (operation) {
             "shelf" -> reply(mapOf("items" to articles.filter { !it.value.archived }.toSortedMap().map { (id, one) ->
                 mapOf("kind" to "doc", "id" to id, "title" to one.title, "rev" to one.rev, "updated" to 100, "owner" to "owner", "shared" to one.shared, "category" to one.category,
-                      "source" to one.source, "summary" to "", "read" to one.on("read"), "starred" to one.starred, "later" to one.on("later"), "notes" to one.marks.size + if (one.remark.isEmpty()) 0 else 1)
+                      "source" to one.source, "summary" to "", "read" to one.on("read"), "starred" to one.starred, "later" to one.on("later"), "notes" to one.marks.size) + if (tellsVersions) mapOf("personal" to one.version) else emptyMap()
             }, "next" to null))
             "versions" -> reply(input.getValue("ids").jsonArray.map { it.jsonPrimitive.content }.filter { articles[it]?.archived == false }.associateWith { articles.getValue(it).rev })
             "pull" -> reply(mapOf("items" to articles.toSortedMap().map { (id, one) -> mapOf("id" to id, "title" to one.title, "rev" to one.rev, "owner" to "owner", "archived" to one.archived) }, "next" to null))

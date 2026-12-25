@@ -11,7 +11,7 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 
-/** Found by the first adversarial review of the sync. */
+/** Found by the two adversarial reviews of the sync. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SyncAttackTest {
     private val root: File = Files.createTempDirectory("attack-").toFile()
@@ -272,7 +272,7 @@ class SyncAttackTest {
     @Test fun aHighlightThatWentAwayElsewhereStaysAwayAfterAnUpdate() = runTest {
         val mark = mapOf("section" to JsonPrimitive("body"), "paragraph" to JsonPrimitive(0), "start" to JsonPrimitive(0), "end" to JsonPrimitive(1), "quote" to JsonPrimitive("一"),
             "note" to JsonPrimitive("想法"), "state" to JsonPrimitive("current"), "updatedAt" to JsonPrimitive(5))
-        service.put("a", Article("甲", "一").also { it.marks = mapOf("m" to mark) })
+        service.put("a", Article("甲", "一").also { it.marks = mapOf("m" to mark); it.version = 1 })
         val phone = connected().also { start(it) }
         assertEquals(1, phone.record("a").highlights.size)
         phone.session.disconnect().join()
@@ -302,5 +302,118 @@ class SyncAttackTest {
         there(id).marks = emptyMap(); there(id).version += 1
         phone.sync.run(true)
         assertEquals(0, phone.record(id).highlights.size)
+    }
+
+    // Second review
+
+    @Test fun aThoughtAloneArrivesOnTheOtherPhone() = runTest {
+        for (tells in listOf(true, false)) {
+            service.tellsVersions = tells
+            val id = "a$tells"
+            service.put(id, Article("甲", "一", remark = "先写的"))
+            val phone = connected("phone$tells").also { start(it) }
+            assertEquals("先写的", phone.record(id).reflection)
+            there(id).fields["remark"] = JsonPrimitive("后来改的"); there(id).version += 1
+            phone.sync.run(true)
+            // An older service cannot tell.
+            assertEquals(if (tells) "后来改的" else "先写的", phone.record(id).reflection)
+            service.operations.clear()
+            phone.sync.run(true)
+            assertFalse("asked although nothing changed", "reader" in service.operations)
+            phone.session.disconnect().join()
+        }
+    }
+
+    @Test fun aFullDiskOfTheServiceIsNotFloodedWithUploads() = runTest {
+        val phone = connected().also { start(it) }
+        var puts = 0
+        before = { op, _ -> if (op == "put") { puts += 1; Transport.Reply(507, """{"error":"storage_full"}""") } else null }
+        phone.collect("甲", "一"); phone.collect("乙", "二")
+        advanceTimeBy(3_600_000); runCurrent()
+        assertTrue("$puts uploads", puts <= 3)
+        assertTrue("空间不够" in phone.sync.state.value.problem!!)
+    }
+
+    @Test fun aServiceInTroubleGetsMoreAndMoreTime() = runTest {
+        val phone = connected().also { start(it) }
+        var asked = 0
+        before = { op, _ -> if (op == "put" || op == "versions") { asked += 1; Transport.Reply(503, "{}") } else null }
+        phone.collect("甲", "一")
+        advanceTimeBy(3_600_000); runCurrent()
+        assertTrue("$asked times", asked <= 8)
+    }
+
+    @Test fun notesDoNotFloodAServiceInTrouble() = runTest {
+        repeat(100) { service.put("a$it", Article("甲$it", "一")) }
+        val phone = connected()
+        phone.sync.turn(false)
+        service.away = true
+        repeat(100) { phone.far.set(ReadingFlag.STARRED, true, item("a$it").key) }
+        advanceTimeBy(5000); runCurrent()
+        service.away = false
+        var asked = 0
+        before = { op, _ -> asked += 1; if (op == "personal_patch") Transport.Reply(507, """{"error":"storage_full"}""") else null }
+        phone.session.resume(); advanceTimeBy(600_000); runCurrent()
+        assertTrue("$asked requests", asked < 60)
+        before = { _, _ -> null }
+        phone.session.resume(); advanceTimeBy(60_000); runCurrent()
+        assertTrue(service.articles.values.all { it.starred })
+    }
+
+    @Test fun oneArticleThatTheServiceCannotReadDoesNotHoldTheOthers() = runTest {
+        for (i in 0..4) service.put("a$i", Article("甲$i", "一"))
+        before = { op, i -> if (op == "read" && "\"a1\"" in i.toString()) Transport.Reply(500, """{"error":"internal"}""") else null }
+        val phone = connected()
+        phone.sync.turn(true)
+        val own = phone.collect("乙", "二")
+        advanceTimeBy(60_000); runCurrent()
+        assertTrue(phone.library.all().map { it.id }.containsAll(listOf("a0", "a2", "a3", "a4")))
+        assertTrue(own in service.articles)
+    }
+
+    @Test fun oneArticleThatCannotBeSentDoesNotHoldTheOthers() = runTest {
+        val phone = connected().also { start(it) }
+        val ids = (1..6).map { phone.collect("乙$it", "二$it") }.sorted()
+        before = { op, i -> if (op == "put" && ids[0] in i.toString()) Transport.Reply(504, "gateway") else null }
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals(ids.drop(1).toSet(), service.articles.keys.toSet())
+    }
+
+    @Test fun aShareThatRanOutNoLongerHoldsAnEdit() = runTest {
+        service.put("a", Article("甲", "一", shared = true))
+        val phone = connected().also { start(it) }
+        there("a").shared = false
+        phone.edit("a", "二")
+        phone.sync.run(true)
+        assertEquals("二", there("a").body)
+        assertEquals(emptyList<LibrarySync.Held>(), phone.sync.state.value.held)
+    }
+
+    @Test fun whatWasDeletedIsNotReadAgainInEveryRoundAfterABackup() = runTest {
+        service.restored = "one"
+        repeat(3) { service.put("a$it", Article("甲$it", "一$it")) }
+        val phone = connected().also { start(it) }
+        phone.delete("a0")
+        phone.sync.run(true)
+        there("a0").let { it.archived = false; it.rev = 1 }
+        service.restored = "two"
+        phone.sync.run(true); phone.sync.run(true)
+        service.operations.clear()
+        phone.sync.run(true)
+        assertFalse("read" in service.operations)
+        there("a0").rewrite("服务上又改了")
+        phone.sync.run(true)
+        assertNotNull(phone.library.entry("a0"))
+    }
+
+    @Test fun anArticleThatABackupDoesNotHaveGoesThereAgain() = runTest {
+        service.restored = "one"
+        val phone = connected().also { start(it) }
+        val id = phone.collect("甲", "一")
+        phone.sync.run(true)
+        phone.edit(id, "二")
+        service.articles.clear(); service.restored = "two"
+        phone.sync.run(false); phone.sync.run(true); phone.sync.run(true)
+        assertEquals("二", service.articles[id]?.body)
     }
 }

@@ -38,6 +38,12 @@ class ReadingSync internal constructor(private val connection: Connection) {
     internal var isCutOff = false
         private set
     private var countsChanged = false
+    /** Articles in a row that did not get through. */
+    private var misses = 0
+    /** The service refuses everything for now. */
+    private var isOverloaded = false
+    /** How often in a row it refused for now. */
+    private var refusals = 0
     /** Articles of this person that were found to be no reports. */
     internal val own = mutableSetOf<ShelfItem.Key>()
 
@@ -203,10 +209,12 @@ class ReadingSync internal constructor(private val connection: Connection) {
                 // The places of the marks belong to the present text, not to the one that is open here.
                 if (page.state.value.document?.rev != document.rev || (state.rev ?: document.rev) != document.rev || !page.join(state)) return@repeat
                 isCutOff = false
+                misses = 0
                 skipped -= key
                 if (skipped.isEmpty()) _problem.value = null
                 // What it says about the limit stays.
                 send(page, document, state.version, leaving)
+                refusals = 0
                 return true
             } catch (problem: ReadingProblem) {
                 // The article or another device moved on. Read both again.
@@ -221,6 +229,8 @@ class ReadingSync internal constructor(private val connection: Connection) {
 
     /** After one article did not get through: whether the service is there for the others. */
     internal suspend fun stillAnswers(): Boolean {
+        // Several in a row are not about one article any more, and neither is a full disk.
+        if (misses >= 3 || isOverloaded) return false
         try { connection.client.status() } catch (_: ReadingProblem) { return false }
         isCutOff = false
         return true
@@ -228,8 +238,10 @@ class ReadingSync internal constructor(private val connection: Connection) {
 
     private fun isUnreadable(page: ReaderPage, key: ShelfItem.Key) {
         val failure = page.failure
-        if (failure != null && !failure.isPassing) skipped += key else later()
-        if (failure?.isPassing == true) isCutOff = true
+        if (failure != null && !failure.isPassing) skipped += key else {
+            if (failure != null) cutOff(failure)
+            later()
+        }
     }
 
     private suspend fun send(page: ReaderPage, document: ReaderDocument, base: Int, leaving: Boolean) {
@@ -284,19 +296,28 @@ class ReadingSync internal constructor(private val connection: Connection) {
     internal suspend fun failed(problem: ReadingProblem, page: ReaderPage) {
         when {
             connection.ended -> Unit
-            problem.isPassing -> { isCutOff = true; later() }
+            problem.isPassing -> { cutOff(problem); later() }
             problem.endsSession -> connection.session.check(problem, connection)
             problem.isRefusal(404) -> { skipped += page.item.key; page.failed(problem) }
             else -> { skipped += page.item.key; _problem.value = "有些笔记或进度还没有同步。" + MobileSession.message(problem) }
         }
     }
 
+    private fun cutOff(problem: ReadingProblem) {
+        isCutOff = true
+        misses += 1
+        isOverloaded = problem.isRefusal(429, 503, 507)
+        if (problem.kind == ReadingProblem.Kind.REFUSED) refusals += 1
+    }
+
     private fun later() {
         if (connection.ended || retry?.isActive == true || store.all.none { (it.value.waits || it.value.unsent) && it.key !in skipped }) return
         retry = scope.launch {
-            delay(pauses.retry)
+            // A service that has trouble gets more and more time.
+            delay(pauses.retry * minOf(60L, 1L shl minOf(refusals, 6)))
             retry = null
             isCutOff = false
+            misses = 0
             drain()
         }
     }
@@ -306,6 +327,7 @@ class ReadingSync internal constructor(private val connection: Connection) {
         retry?.cancel()
         retry = null
         isCutOff = false
+        misses = 0
         skipped.clear()
         drain()
     }

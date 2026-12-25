@@ -65,6 +65,7 @@ data class ShelfItem(
     val read: Boolean? = null, val starred: Boolean? = null, val later: Boolean? = null, val notes: Int? = null,
     val author: String? = null, /** Unix seconds. */ val published: Long? = null, val link: String? = null,
     val owner: String? = null, /** Other people can read it. */ val shared: Boolean? = null,
+    /** The version of what this person keeps about it. */ val personal: Int? = null,
 ) {
     /** An article and an episode may carry the same id. */
     data class Key(val kind: ResourceKind, val id: String) {
