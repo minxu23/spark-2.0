@@ -92,7 +92,8 @@ struct ShelfView: View {
             PageLink(filtered ? "已筛选" : "筛选") { filtering = true }.accessibilityIdentifier("library.filter")
         }
         if workspace.category { display }
-        if scope != "最近阅读" {
+        // Covers and groups have their own order.
+        if scope != "最近阅读", !workspace.showsGroups {
             choice(Self.orderName(workspace.shelfOrder), label: "排序") {
                 Picker("排序", selection: $workspace.shelfOrder) {
                     ForEach(["最新在前", "最早在前", "按标题", "未读在前"], id: \.self) { Text(Self.orderName($0)).tag($0) }

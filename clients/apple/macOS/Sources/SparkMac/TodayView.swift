@@ -55,6 +55,8 @@ struct TodayView: View {
                 }
                 ForEach(workspace.picks) { ArticleLine(workspace: workspace, article: $0).id("pick:" + $0.id) }
             }
+            // Without the column, what it holds stands in the text.
+            if !shape.hasColumn { categories }
             InvestmentToday(workspace: workspace)
             if !shape.hasColumn {
                 TodayEvents(workspace: workspace, events: edition.events, inColumn: false)
