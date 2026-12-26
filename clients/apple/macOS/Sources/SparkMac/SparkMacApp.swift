@@ -135,6 +135,9 @@ struct MacLibraryWindow: View {
             session.cancel()
             session.workspace.jobs?.review.stop()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if paused == nil, !browsingExample { session.catchUp() }
+        }
         .onChange(of: scenePhase) {
             if scenePhase == .active, !session.busy, paused == nil,
                let location = workspace.local?.location, (try? LibraryLocation(location.folder)) != location {
