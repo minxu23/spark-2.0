@@ -19,6 +19,7 @@ struct ReportPage: View {
             case .running: running
             case .draft: text
             }
+            if draft.stage == .choosing, draft.isWorthKeeping { PageLink("放弃草稿") { confirmsDrop = true }.frame(height: 34).padding(.top, 10) }
             if !draft.error.isEmpty { Text(draft.error).foregroundStyle(.red).textSelection(.enabled).padding(.top, 14).accessibilityIdentifier("review.report.error") }
             if !shape.hasColumn { VStack(alignment: .leading, spacing: 0) { side }.padding(.top, 44) }
         } side: { side }

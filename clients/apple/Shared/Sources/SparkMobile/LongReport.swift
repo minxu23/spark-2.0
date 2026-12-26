@@ -38,8 +38,9 @@ public enum LongReport {
         public let failed: [String]
     }
 
-    /// A question to a model: the words, and how many tokens the answer may take.
-    public typealias Ask = @MainActor (_ prompt: String, _ most: Int) async throws -> String
+    /// A question to a model: the words, how many tokens the answer may take, and the number of the one article
+    /// whose text is in it. Nil when it draws on all of them.
+    public typealias Ask = @MainActor (_ prompt: String, _ most: Int, _ article: Int?) async throws -> String
 
     public static let mostMaterials = 400
     /// The part of one article that is read, as in Spark 1.0.
@@ -53,6 +54,8 @@ public enum LongReport {
 
     static func chunkSize(_ room: Int) -> Int { max(4000, min(chunkMost, room - overhead)) }
     static func cardRoom(_ room: Int) -> Int { max(4000, room - overhead) }
+    /// What the cards of all articles may take beside an outline, which gets at most a third.
+    static func condensedRoom(_ room: Int) -> Int { max(3000, room - room / 3 - overhead) }
 
     // MARK: Estimate
 
@@ -64,9 +67,9 @@ public enum LongReport {
     }
 
     /// Counts by the rules of `write`. A character counts as a token, which is high for English and so on the safe side.
-    public static func estimate(_ lengths: [Int], depth: Depth, room: Int) -> Estimate {
+    public static func estimate(_ lengths: [Int], depth: Depth, smallRoom: Int, largeRoom: Int) -> Estimate {
         var all = Estimate()
-        let size = chunkSize(room)
+        let size = chunkSize(smallRoom)
         for length in lengths.map({ min($0, mostText) }) {
             let chunks = max(1, (length + size - 1) / size)
             let calls = chunks + (chunks > 1 ? 1 : 0)
@@ -74,17 +77,18 @@ public enum LongReport {
             all.cardInput += length + calls * overhead / 2
             all.cardOutput += calls * 1200
         }
-        let cards = lengths.count * 1600, room = cardRoom(room)
-        var seen = min(cards, room)
-        if cards > room {
-            let batches = (cards + room - 1) / room
+        let cards = lengths.count * 1600, batch = cardRoom(largeRoom), target = condensedRoom(largeRoom)
+        var seen = cards
+        while seen > target {
+            let batches = (seen + batch - 1) / batch
             all.writeCalls += batches
-            all.writeInput += cards
+            all.writeInput += seen
             all.writeOutput += batches * 2500
-            seen = min(batches * 2500, room)
+            guard batches * 2500 < seen else { seen = target; break }
+            seen = batches * 2500
         }
         all.writeCalls += depth.chapters + 3
-        all.writeInput += seen * 3 + min(cards, room) / 2 * depth.chapters + 4000 * (depth.chapters + 2)
+        all.writeInput += seen * 3 + min(cards, target) / 2 * depth.chapters + 4000 * (depth.chapters + 2)
         all.writeOutput += 4000 + 4000 + 6000 + depth.chapterOutput * depth.chapters * 2 / 3
         return all
     }
@@ -105,9 +109,9 @@ public enum LongReport {
         focus.isEmpty ? "" : "\n**本次分析的关注点：\(focus)**\n与关注点相关的内容要保留细节；无关内容压缩成一两句带过，但不要完全丢弃。\n"
     }
 
-    static func cardPrompt(_ number: Int, _ material: Material, _ part: String, note: String, focus: String) -> String {
+    static func cardPrompt(_ material: Material, _ part: String, note: String, focus: String) -> String {
         """
-        你是一名技术情报分析师。下面是知识库中的一篇资料（编号 [\(number)]），可能是播客整理稿、文章、论文或会议记录。
+        你是一名技术情报分析师。下面是知识库中的一篇资料，可能是播客整理稿、文章、论文或会议记录。
         请把它压缩成一张可供跨资料综合分析的摘要卡。\(clause(focus))
         \(rules)
         输出格式（严格使用下列小标题，某一节没有内容就写「无」）：
@@ -243,7 +247,9 @@ public enum LongReport {
         - 目前无法判定的原因：<一句话>
 
         ## 信号与展望
-        先给出未来6到24个月的3个情景（基线、加速、受阻），每个100到200字，说明触发条件。再给出8到12个可观测信号，每条一行，写清看什么指标、出现什么读数意味着哪个情景在兑现。
+        先给出未来6到24个月的3个情景（基线、加速、受阻），每个100到200字，说明触发条件。
+        ### 可观测信号
+        在这个小标题下给出8到12条，每条一行，以「- 」开头，写清看什么指标、出现什么读数意味着哪个情景在兑现。
 
         ## 启示
         面向关注这些议题的从业者，给出5到8条可执行的启示，每条一句结论加一句理由。
@@ -345,26 +351,67 @@ public enum LongReport {
         }.joined(separator: "\n")
     }
 
-    /// Writes the report. `cards` keeps what was made of an article, so that another try does not pay for it again.
-    @MainActor public static func write(_ materials: [Material], focus: String, depth: Depth, room: Int,
+    /// Puts blocks together until they fit into `target`, asking for a shorter form of as many as fit into `batch`.
+    @MainActor static func condense(_ blocks: [String], into target: Int, batch: Int, _ shorten: (String) async throws -> String) async throws -> String {
+        var blocks = blocks
+        while blocks.reduce(0, { $0 + $1.count + 2 }) > target {
+            var groups = [[String]](), group = [String](), length = 0
+            for block in blocks.map({ String($0.prefix(batch / 2)) }) {
+                if !group.isEmpty, length + block.count > batch { groups.append(group); group = []; length = 0 }
+                group.append(block)
+                length += block.count
+            }
+            groups.append(group)
+            var shorter = [String]()
+            for group in groups {
+                try Task.checkCancellation()
+                shorter.append(try await shorten(group.joined(separator: "\n\n")))
+            }
+            let joined = shorter.joined(separator: "\n\n")
+            // A model that does not shorten is not asked for ever.
+            if joined.count + 2 * shorter.count >= blocks.reduce(0, { $0 + $1.count + 2 }) { return String(joined.prefix(target)) }
+            blocks = shorter
+        }
+        return blocks.joined(separator: "\n\n")
+    }
+
+    /// Writes the report. `cards` keeps what was made, so that another try after a failure does not pay for it again.
+    /// `maker` names the two models, and another one makes its own cards.
+    @MainActor public static func write(_ materials: [Material], focus: String, depth: Depth, smallRoom: Int, largeRoom: Int, maker: String,
                                         cards cache: Cards, small: @escaping Ask, large: @escaping Ask,
                                         step: @escaping @MainActor (Step) -> Void) async throws -> Result {
         guard !materials.isEmpty, materials.count <= mostMaterials else { throw Problem("请选1到\(mostMaterials)篇资料。") }
-        let size = chunkSize(room)
+        let size = chunkSize(smallRoom)
         var made = [Int: String](), failed = [Int](), done = 0, last: (any Error)?
+        let tolerated = max(2, materials.count / 5)
         step(.cards(done: 0, of: materials.count))
         let card: @MainActor @Sendable (Int, Material) async throws -> String = { number, material in
             let text = String(material.text.prefix(mostText))
-            let key = Cards.Key(number: number, id: material.id, focus: focus, length: text.count, hash: text.hashValue)
+            let key = Cards.Key(id: material.id, focus: focus, maker: maker, length: text.count, hash: text.hashValue)
             if let kept = cache.kept[key] { return kept }
             let parts = chunks(text, size: size)
             var answers = [String]()
             for (index, part) in parts.enumerated() {
                 try Task.checkCancellation()
                 let note = parts.count == 1 ? "" : "（这是全文的第\(index + 1)/\(parts.count)段，只针对本段做卡片）"
-                answers.append(try await small(cardPrompt(number, material, part, note: note, focus: focus), cardOutput))
+                answers.append(try await small(cardPrompt(material, part, note: note, focus: focus), cardOutput, number))
             }
-            let answer = answers.count == 1 ? answers[0] : try await small(String(mergePrompt(material.title, answers).prefix(room)), cardOutput)
+            var answer = answers[0]
+            if answers.count > 1 {
+                // The parts of a very long article are joined in groups when they are too much for one question.
+                var rest = answers
+                while rest.count > 1 {
+                    var group = [String](), length = 0
+                    while let next = rest.first, group.count < 2 || length + next.count <= cardRoom(smallRoom) {
+                        group.append(String(next.prefix(cardRoom(smallRoom) / 2)))
+                        length += group[group.count - 1].count
+                        rest.removeFirst()
+                    }
+                    let joined = try await small(mergePrompt(material.title, group), cardOutput, number)
+                    if rest.isEmpty { rest = [joined] } else { rest.append(joined) }
+                }
+                answer = rest[0]
+            }
             cache.kept[key] = answer
             return answer
         }
@@ -389,8 +436,8 @@ public enum LongReport {
                 }
                 done += 1
                 step(.cards(done: done, of: materials.count))
-                // A wrong key or an empty budget fails every time, so the rest is not asked.
-                if made.isEmpty, failed.count >= atOnce { throw last! }
+                // A wrong key or an empty budget fails every time, and a report without many of its articles is not worth paying for.
+                if let last, failed.count > tolerated || (made.isEmpty && failed.count >= atOnce) { throw last }
                 add()
             }
         }
@@ -400,47 +447,42 @@ public enum LongReport {
         }
         guard !ready.isEmpty else { throw last ?? Problem("没有做出任何摘要卡。") }
 
-        step(.outline)
-        let roomForCards = cardRoom(room)
-        var all = ready.map(\.block).joined()
-        if all.count > roomForCards {
-            var batches = [[Card]](), batch = [Card](), length = 0
-            for card in ready {
-                if !batch.isEmpty, length + card.block.count > roomForCards { batches.append(batch); batch = []; length = 0 }
-                batch.append(card)
-                length += card.block.count
-            }
-            batches.append(batch)
-            var digests = [String]()
-            for (index, batch) in batches.enumerated() {
-                try Task.checkCancellation()
-                digests.append("--- 第\(index + 1)批要点 ---\n" + (try await large(premergePrompt(text(batch, room: roomForCards)), 4000)))
-            }
-            all = String(digests.joined(separator: "\n\n").prefix(roomForCards))
+        @MainActor func paid(_ prompt: String, _ most: Int) async throws -> String {
+            if let kept = cache.written[maker + prompt] { return kept }
+            let answer = try await large(prompt, most, nil)
+            cache.written[maker + prompt] = answer
+            return answer
         }
-        let skeleton = try await large(outlinePrompt(ready.count, all, chapters: depth.chapters, focus: focus), outlineOutput)
+        step(.outline)
+        let target = condensedRoom(largeRoom)
+        let all = try await condense(ready.map(\.block), into: target, batch: cardRoom(largeRoom)) { try await paid(premergePrompt($0), 4000) }
+        let skeleton = try await paid(outlinePrompt(ready.count, all, chapters: depth.chapters, focus: focus), outlineOutput)
         var (title, subtitle, chapters) = outline(skeleton)
         // An outline that cannot be read still gives a report of one chapter.
         if chapters.isEmpty { chapters = [.init(topic: focus.isEmpty ? "综合分析" : String(focus.prefix(30)), tension: "", numbers: [])] }
         chapters = Array(chapters.prefix(depth.chapters + 2))
 
-        // The outline takes at most half of the room.
-        let shortOutline = String(skeleton.prefix(room / 3))
-        let beside = max(3000, room - shortOutline.count - overhead)
+        let shortOutline = String(skeleton.prefix(largeRoom / 3))
+        let beside = max(3000, largeRoom - shortOutline.count - overhead)
+        // The opening and the end draw on every article: the cards themselves when they fit, else their shorter form.
+        let whole = ready.map(\.block).joined()
+        let everything = whole.count <= beside ? whole : String(all.prefix(beside))
         let total = chapters.count + 2
         var sections = [String]()
         step(.writing(done: 0, of: total))
-        sections.append(try await large(headPrompt(shortOutline, text(ready, room: beside), focus: focus), headOutput))
+        sections.append(try await paid(headPrompt(shortOutline, everything, focus: focus), headOutput))
         for (index, chapter) in chapters.enumerated() {
             try Task.checkCancellation()
             step(.writing(done: index + 1, of: total))
             let known = chapter.numbers.intersection(ready.map(\.number))
-            sections.append(try await large(chapterPrompt(index + 1, chapter.topic, shortOutline,
-                text(ready, only: known.isEmpty ? nil : known, room: beside), depth: depth, focus: focus), depth.chapterOutput))
+            sections.append(try await paid(chapterPrompt(index + 1, chapter.topic, shortOutline,
+                known.isEmpty ? everything : text(ready, only: known, room: beside), depth: depth, focus: focus), depth.chapterOutput))
         }
         step(.writing(done: total - 1, of: total))
-        sections.append(try await large(tailPrompt(shortOutline, text(ready, room: beside), focus: focus), tailOutput))
+        sections.append(try await paid(tailPrompt(shortOutline, everything, focus: focus), tailOutput))
         try Task.checkCancellation()
+        // Written once more, the report is written anew.
+        cache.written = [:]
 
         let failedTitles = failed.sorted().map { materials[$0 - 1].title }
         return Result(title: title, body: assemble(subtitle: subtitle, chapters: chapters, sections: sections,
@@ -496,8 +538,10 @@ public enum LongReport {
 
     /// What was made of the articles, kept while the report is on the screen.
     @MainActor public final class Cards {
-        struct Key: Hashable { let number: Int, id, focus: String, length, hash: Int }
+        struct Key: Hashable { let id, focus, maker: String, length, hash: Int }
         var kept = [Key: String]()
+        /// What the large model wrote for a report that is not finished, by the models and the question.
+        var written = [String: String]()
         public init() {}
     }
 }

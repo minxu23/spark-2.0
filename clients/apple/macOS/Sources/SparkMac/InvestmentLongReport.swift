@@ -17,6 +17,12 @@ import SwiftUI
     var title = ""
     var text = ""
     var saving = false
+    /// Where a finished report stood before the choice was opened again.
+    var earlier: Stage?
+    /// Some source is shown to some participants only, so nothing of the report becomes a record that everyone reads.
+    var isLimited = false
+    /// The length of each material, by which the cost is told.
+    var lengths: [String: Int] = [:]
     /// The materials in the order of their numbers.
     var used = [String]()
     /// What was taken into the project from the saved report.
@@ -65,6 +71,7 @@ extension InvestmentStore {
         let focus = [subject, report.focus.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }.joined(separator: "。")
         let depth = report.depth
         report.error = ""
+        let before = report.earlier
         report.stage = .running
         report.step = "读取材料"
         jobs.review.start("生成洞察长报告") { [weak self] in
@@ -72,12 +79,15 @@ extension InvestmentStore {
                 guard let self, let texts = try await self.longReportTexts(id, chosen) else { throw LibraryIssue.changed }
                 let excerpts = texts.map { InvestmentSuggest.Excerpt(material: $0.0.id, title: $0.0.title, digest: $0.0.digest, text: "", total: $0.1.body.count) }
                 // Asked before every call, as a material can be withdrawn or closed to a model while the report is written.
-                @MainActor func ask(_ target: ModelConnection, _ prompt: String, _ most: Int) async throws -> String {
+                @MainActor func ask(_ target: ModelConnection, _ prompt: String, _ most: Int, _ article: Int?) async throws -> String {
                     try Task.checkCancellation()
                     guard jobs.target(.summary) == small, jobs.target(.report) == large,
                           let project = self.entry(id)?.project, chosen.allSatisfy({ project.isReadable($0) && project.materials[$0]?.available == true }),
                           self.refused(project, chosen, by: target).isEmpty else { throw LibraryIssue.changed }
-                    try await self.clear(id, excerpts, for: target)
+                    // A card asks about its own material. What draws on all asks about all, in parts that the service can answer.
+                    for group in article.map({ [[excerpts[$0 - 1]]] }) ?? Self.groups(excerpts) {
+                        try await self.clear(id, group, for: target)
+                    }
                     try Task.checkCancellation()
                     return try await model(target, prompt, most)
                 }
@@ -85,10 +95,11 @@ extension InvestmentStore {
                     LongReport.Material(id: item.id, title: item.title, day: item.published,
                                         text: [text.summary, text.body].filter { !$0.isEmpty }.joined(separator: "\n\n"))
                 }
-                let result = try await LongReport.write(materials, focus: focus, depth: depth, room: min(small.reportRoom, large.reportRoom),
+                let result = try await LongReport.write(materials, focus: focus, depth: depth, smallRoom: small.reportRoom, largeRoom: large.reportRoom,
+                                                        maker: small.description + large.description,
                                                         cards: report.cards,
-                                                        small: { try await ask(small, $0, $1) },
-                                                        large: { try await ask(large, $0, $1) }) { step in
+                                                        small: { try await ask(small, $0, $1, $2) },
+                                                        large: { try await ask(large, $0, $1, $2) }) { step in
                     switch step {
                     case let .cards(done, total): report.step = "逐篇做摘要卡 \(done)/\(total)"
                     case .outline: report.step = "归纳骨架"
@@ -99,14 +110,27 @@ extension InvestmentStore {
                 let sources = materials.enumerated().map { "- [\($0.offset + 1)] \($0.element.title)" }.joined(separator: "\n")
                 report.text = ReviewWriting.cited(result.body, count: materials.count).trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n## 出处\n\n" + sources
                 report.title = "洞察报告：" + String((result.title.isEmpty ? subject : result.title).prefix(50))
-                report.stage = .draft
+                (report.stage, report.earlier) = (.draft, nil)
+                (report.judgements, report.signals, report.taken) = ([], [], "")
             } catch {
-                report.stage = .choosing
+                // A report that was there before the attempt stays.
+                (report.stage, report.earlier) = (before ?? .choosing, nil)
                 guard !Task.isCancelled else { return }
                 report.error = error is LibraryIssue ? "材料、授权或模型已变化，请重新确认。" :
                     (error as? LibraryWriter.Failure)?.errorDescription ?? (error as? LongReport.Problem)?.message ?? InvestmentMessage.text(error, self?.entry(id)?.project)
             }
         }
+    }
+
+    /// Materials in parts of about four million bytes of text at most.
+    nonisolated static func groups(_ excerpts: [InvestmentSuggest.Excerpt]) -> [[InvestmentSuggest.Excerpt]] {
+        var groups = [[InvestmentSuggest.Excerpt]](), length = 0
+        for item in excerpts {
+            if groups.isEmpty || length + item.total > 1_300_000 { groups.append([]); length = 0 }
+            groups[groups.count - 1].append(item)
+            length += item.total
+        }
+        return groups
     }
 
     /// Puts the report among the materials, as written from the others. So whoever may not see one of those does not see the report.
@@ -124,7 +148,8 @@ extension InvestmentStore {
         let limited = sources.compactMap(\.viewers).map(Set.init)
         // An empty list would mean everyone, so whoever saves it is named when no one may see all.
         let viewers = limited.first.map { first in
-            let both = limited.dropFirst().reduce(first) { $0.intersection($1) }
+            // Whoever has left the project stays named on old materials and cannot be named on a new one.
+            let both = limited.dropFirst().reduce(first) { $0.intersection($1) }.intersection(entry.members.keys)
             return both.isEmpty ? [entry.me] : both.sorted()
         }
         let material = InvestmentStore.newID("m")
@@ -133,18 +158,21 @@ extension InvestmentStore {
         value.export = sources.allSatisfy(\.export)
         value.viewers = viewers
         value.category = "research"
+        // A service may already hold this text, from a try whose answer was lost.
+        let kept = existing(id, value)?.id ?? material
         do {
-            try await write(id, [.init("report", InvestmentStore.newID("r"), [
-                "title": .text(value.title), "material": .text(material), "materials": .list(report.used.sorted().map { .text($0) }),
+            try await deliver(id, [.init("report", InvestmentStore.newID("r"), [
+                "title": .text(value.title), "material": .text(kept), "materials": .list(report.used.sorted().map { .text($0) }),
                 "asOf": .text(InvestmentClock.day(InvestmentStore.today, in: project.info.zone))
-            ])], material: value, materialID: material)
+            ])], material: value, materialID: kept)
             report.error = ""
+            report.isLimited = viewers != nil
             report.stage = .saved
         } catch { report.error = InvestmentMessage.text(error, self.entry(id)?.project) }
     }
 
     func takeFromLongReport(_ id: String, _ report: InvestmentLongReport) async {
-        guard report.stage == .saved, !report.saving, let entry = entry(id) else { return }
+        guard report.stage == .saved, !report.saving, !report.isLimited, let entry = entry(id) else { return }
         report.saving = true
         defer { report.saving = false }
         func record(_ type: String, _ field: String, _ text: String, _ most: Int) -> InvestmentChange {
@@ -199,7 +227,8 @@ struct InvestmentLongReportSheet: View {
                     }).toggleStyle(.checkbox)
                 }
                 if hidden > 0 { Text("另有\(hidden)份材料的授权不允许交给这两个模型。").foregroundStyle(Theme.muted) }
-                Text(cost(entry, chosen, report.depth)).font(.callout).foregroundStyle(Theme.muted)
+                Text(chosen.allSatisfy { report.lengths[$0] != nil } ? workspace.longReportCost(chosen.compactMap { report.lengths[$0] }, depth: report.depth) : "正在估算费用…")
+                    .font(.callout).foregroundStyle(Theme.muted)
             case .running:
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
@@ -214,23 +243,39 @@ struct InvestmentLongReportSheet: View {
         } actions: {
             switch report.stage {
             case .choosing:
+                if let earlier = report.earlier { Button("返回草稿") { (report.stage, report.earlier) = (earlier, nil) } }
                 Button(jobs.review.pending ? "正在处理另一项" : "生成") { store.writeLongReport(project, chosen, report, jobs: jobs) }
                     .disabled(jobs.review.pending || chosen.count < 2).accessibilityIdentifier("research.report.make")
             case .running:
                 Button("停止") { jobs.review.stop() }
             case .draft:
-                Button("重新选择") { report.stage = .choosing }
+                Button("重新选择") { (report.stage, report.earlier) = (.choosing, .draft) }
                 Button("放进项目") { Task { await store.saveLongReport(project, report) } }.disabled(report.saving || !entry.editable)
                     .keyboardShortcut(.defaultAction).accessibilityIdentifier("research.report.save")
             case .saved:
-                Button("再写一份") { report.stage = .choosing; report.taken = "" }
+                Button("再写一份") { (report.stage, report.earlier) = (.choosing, .saved) }
                 Button("记到项目里") { Task { await store.takeFromLongReport(project, report) } }
                     .disabled(report.saving || (report.judgements.isEmpty && report.signals.isEmpty))
             }
         }.frame(height: 680)
+        .task(id: materials.map(\.id)) {
+            for item in materials where report.lengths[item.id] == nil {
+                try? await store.fetch(project, item)
+                if Task.isCancelled { return }
+                report.lengths[item.id] = store.text(project, item)?.body.count ?? LongReport.mostText
+            }
+        }
     }
 
     @ViewBuilder private func taking(_ report: InvestmentLongReport) -> some View {
+        if report.isLimited {
+            Text("报告已放进项目的材料。来源里有只给部分参与人看的材料，所以不能把报告里的话记成大家都能看到的判断和待办。").foregroundStyle(Theme.muted)
+        } else {
+            takingChoices(report)
+        }
+    }
+
+    @ViewBuilder private func takingChoices(_ report: InvestmentLongReport) -> some View {
         Text(report.taken.isEmpty ? "报告已放进项目的材料。下面可以挑要记下的内容。" : report.taken).foregroundStyle(Theme.muted)
         picks("记为判断", LongReport.judgements(in: report.text), Binding { report.judgements } set: { report.judgements = $0 })
         picks("记为待办", LongReport.signals(in: report.text), Binding { report.signals } set: { report.signals = $0 })
@@ -246,11 +291,5 @@ struct InvestmentLongReportSheet: View {
                 }).toggleStyle(.checkbox)
             }
         }
-    }
-
-    private func cost(_ entry: InvestmentStore.Entry, _ chosen: [String], _ depth: LongReport.Depth) -> String {
-        // The texts of a service project are not here yet, so their length is guessed.
-        let lengths = chosen.map { key in entry.project.materials[key].flatMap { workspace.research.text(project, $0) }?.body.count ?? 6000 }
-        return workspace.longReportCost(lengths, depth: depth)
     }
 }

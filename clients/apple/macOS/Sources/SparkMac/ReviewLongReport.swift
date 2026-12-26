@@ -84,7 +84,7 @@ extension Workspace {
         guard let jobs else { return "" }
         let small = jobs.target(.summary), large = jobs.target(.report)
         if small.model.isEmpty || large.model.isEmpty { return "还没有设置日常摘要模型和报告模型" }
-        let estimate = LongReport.estimate(lengths, depth: depth, room: min(small.reportRoom, large.reportRoom))
+        let estimate = LongReport.estimate(lengths, depth: depth, smallRoom: small.reportRoom, largeRoom: large.reportRoom)
         let book = try? ModelUsage.store.read()
         func cost(_ target: ModelConnection, _ input: Int, _ output: Int) -> Decimal? {
             if target.provider == .local { return 0 }
@@ -158,10 +158,11 @@ extension Workspace {
                 return try await request()
             }
             do {
-                let result = try await LongReport.write(texts, focus: focus, depth: depth, room: min(small.reportRoom, large.reportRoom),
+                let result = try await LongReport.write(texts, focus: focus, depth: depth, smallRoom: small.reportRoom, largeRoom: large.reportRoom,
+                                                        maker: small.description + large.description,
                                                         cards: draft.cards,
-                                                        small: { try await ask(small, $0, $1) },
-                                                        large: { try await ask(large, $0, $1) }) { step in
+                                                        small: { prompt, most, _ in try await ask(small, prompt, most) },
+                                                        large: { prompt, most, _ in try await ask(large, prompt, most) }) { step in
                     switch step {
                     case let .cards(done, total): (draft.step, draft.detail) = (1, "\(done)/\(total)")
                     case .outline: (draft.step, draft.detail) = (2, "")

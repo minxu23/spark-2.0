@@ -585,8 +585,9 @@ final class InvestmentStore {
     }
 
     /// Like `write`, for an import that has to know what arrived. Nothing is left waiting to be sent.
-    func deliver(_ id: String, _ changes: [InvestmentChange], material: NewMaterial? = nil) async throws {
-        let before = Set(drafts.map(\.id)), materialID = Self.newID("m")
+    func deliver(_ id: String, _ changes: [InvestmentChange], material: NewMaterial? = nil,
+                 materialID: String = InvestmentStore.newID("m")) async throws {
+        let before = Set(drafts.map(\.id))
         try await write(id, changes, material: material, materialID: materialID)
         let names = changes.map(\.id)
         guard let left = drafts.first(where: {

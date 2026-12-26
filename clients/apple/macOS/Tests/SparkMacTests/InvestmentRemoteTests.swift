@@ -333,6 +333,10 @@ struct InvestmentRemoteTests {
         let seen = try #require(b.store.entry(id)?.project)
         #expect(seen.materials["m2"] != nil && seen.materials["m1"] == nil && seen.materials[record.text("material")] == nil)
         #expect(!seen.materials.values.contains { $0.title == report.title })
+        // Nothing of such a report becomes a record that everyone reads.
+        report.judgements = ["接入排队会持续到明年。"]
+        await a.store.takeFromLongReport(id, report)
+        #expect(report.isLimited && a.store.entry(id)?.project.current("thesis").isEmpty == true)
 
         // Made only of what everyone may see, a report is for everyone.
         let open = InvestmentLongReport()

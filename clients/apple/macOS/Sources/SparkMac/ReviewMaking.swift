@@ -25,7 +25,8 @@ import SparkMobile
     let kind: Kind
     var days = 7 { didSet { excluded = [] } }
     var months = 6 { didSet { excluded = [] } }
-    var topic = "" { didSet { excluded = [] } }
+    /// The long report keeps what was unticked until it searches again.
+    var topic = "" { didSet { if kind != .long { excluded = [] } } }
     var excluded = Set<String>()
     /// For the chosen articles: which ones, the answer that they come from, and the report that gets more of them.
     let picked: [String]
@@ -62,6 +63,8 @@ import SparkMobile
     }
 
     var heading: String { target.map { "追加到《\($0.title)》" } ?? (kind == .picked ? "所选资料的报告" : kind.rawValue) }
+    /// A long report with a search or cards that were paid for stays on the desk until it is written.
+    var isWorthKeeping: Bool { kind == .long && (searching || !found.isEmpty || !error.isEmpty) }
     /// What the report is about, as far as it was said.
     var subject: String { searched.isEmpty ? topic.trimmingCharacters(in: .whitespacesAndNewlines) : searched }
     var calls: Int { kind == .claims ? 2 : 1 }
@@ -107,7 +110,7 @@ extension Workspace {
     func makeReport(_ draft: ReportDraft) {
         guard let jobs else { return }
         // A choice that was left without writing anything does not stay.
-        jobs.review.reports.removeAll { $0.stage == .choosing }
+        jobs.review.reports.removeAll { $0.stage == .choosing && !$0.isWorthKeeping }
         jobs.review.reports.insert(draft, at: 0)
         show(.report(draft.id))
     }
