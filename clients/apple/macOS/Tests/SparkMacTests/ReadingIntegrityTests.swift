@@ -335,7 +335,7 @@ struct ReadingIntegrityTests {
         #expect(!reopened.annotated(a))
         #expect(reopened.marks(a).isEmpty)
         let saved = try #require(reopened.marks(c).first)
-        #expect(saved.block == (revised ? -1 : annotation.block))
+        #expect(saved.block == (revised ? ReadingJournal.anywhere : annotation.block))
         #expect(saved.total == annotation.total && saved.quote == annotation.quote && saved.comment == annotation.comment)
     }
 
@@ -427,7 +427,7 @@ struct ReadingIntegrityTests {
         #expect(revised.articles.first?.id == item.id)
         let changed = ReadingJournal(revised.location, defaults: prefs)
         let pending = try #require(changed.marks(path).first)
-        #expect(pending.block == -1)
+        #expect(pending.block == ReadingJournal.anywhere)
         #expect(pending.start == left.count + 1)
         #expect(pending.quote == anchor.quote && pending.comment == anchor.comment)
         try put(original, at: path, in: root)
@@ -630,7 +630,7 @@ extension ReadingIntegrityTests {
         #expect(reopened.marks(a).isEmpty)
         #expect(reopened.annotated(b))
         #expect(reopened.marks(b).first?.comment == "只属于这份稿")
-        #expect(reopened.marks(b).first?.block == (changed ? -1 : 1))
+        #expect(reopened.marks(b).first?.block == (changed ? ReadingJournal.anywhere : 1))
     }
 
     @Test func duplicateSparkIDNeverInheritsAnotherOwnersState() async throws {

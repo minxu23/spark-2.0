@@ -79,8 +79,41 @@ extension View {
 }
 
 /// The sizes, the heights of the lines and the weights of `手机版新界面.md`, at the default text size.
+extension EnvironmentValues {
+    /// In a column beside a page, where the letters are smaller.
+    @Entry var isAside = false
+}
+
 enum Lettering {
     case page, status, section, title, readTitle, summary, meta, shelf
+    /// The brief on the blue of 「今天」, on a phone and on a wider window, and a field to write in there.
+    case brief, wideBrief, roomyBrief, closedBrief, field
+    /// The name in a button of 「书架」.
+    case tile
+    /// A sentence that stands large on the blue of 「复盘」, a line in one of its two cards, and the name of a report there.
+    case headline, cardLine, reportName
+    /// The judgement there, smaller, so that the box to ask in has its place below.
+    case judgement
+    /// 「读书笔记」: the sentence on the blue card, the note under it and the article it is from.
+    case noteQuote, noteSaid, noteFrom
+    /// Its heading, a card of an article, the line of the article it shows and the line of facts under it.
+    case listName, cardTitle, excerpt, fine
+    /// The page of one article: its title, the facts about it and the words that are pressed.
+    case articleName, byline, action, reflectionName
+    /// One of all tags.
+    case tag
+    /// The words above a part of 「我的」.
+    case formHead
+
+    /// Its size, line and weight in a column beside a page, where that differs.
+    fileprivate var aside: (size: CGFloat, line: CGFloat, weight: Font.Weight)? {
+        switch self {
+        case .section, .title, .readTitle: (15, 22, .semibold)
+        case .summary, .shelf: (15, 22.5, .regular)
+        case .meta, .status: (12.5, 17, .regular)
+        default: nil
+        }
+    }
 
     fileprivate var measures: (size: CGFloat, line: CGFloat, weight: Font.Weight, style: Font.TextStyle) {
         switch self {
@@ -91,17 +124,45 @@ enum Lettering {
         case .readTitle: (17, 26, .regular, .body)
         case .summary: (14.5, 22, .regular, .subheadline)
         case .meta: (13, 18, .regular, .footnote)
-        case .shelf: (17, 24, .medium, .body)
+        case .shelf: (17, 26, .medium, .body)
+        case .brief: (18, 31, .regular, .body)
+        case .wideBrief: (17, 30, .regular, .body)
+        case .roomyBrief: (20, 31, .regular, .body)
+        case .closedBrief: (17, 26, .regular, .body)
+        case .field: (16, 24, .regular, .callout)
+        case .tile: (16, 22, .semibold, .callout)
+        case .headline: (27, 38, .bold, .title)
+        case .judgement: (24, 31, .bold, .title)
+        case .cardLine: (15, 22, .regular, .subheadline)
+        case .reportName: (16.5, 24, .semibold, .callout)
+        case .noteQuote: (18, 28, .bold, .body)
+        case .noteSaid: (14.5, 23, .regular, .subheadline)
+        case .noteFrom: (12.5, 18, .regular, .footnote)
+        case .listName: (19, 28, .bold, .title3)
+        case .cardTitle: (16, 23, .bold, .callout)
+        case .excerpt: (13.5, 21, .regular, .subheadline)
+        case .fine: (12, 18, .regular, .caption)
+        case .articleName: (22, 31, .bold, .title2)
+        case .byline: (13, 20, .regular, .footnote)
+        case .action: (14.5, 22, .semibold, .subheadline)
+        case .reflectionName: (15, 22, .bold, .subheadline)
+        case .tag: (16, 24, .medium, .callout)
+        case .formHead: (14, 21, .semibold, .subheadline)
         }
     }
 }
 
 private struct Lettered: ViewModifier {
+    private let lettering: Lettering
+    private let scaled: CGFloat
+    @Environment(\.isAside) private var isAside
     private let weight: Font.Weight
     @ScaledMetric private var size: CGFloat
     @ScaledMetric private var line: CGFloat
 
-    init(_ lettering: Lettering) {
+    init(_ lettering: Lettering, scaled: CGFloat = 1) {
+        self.lettering = lettering
+        self.scaled = scaled
         let measures = lettering.measures
         weight = measures.weight
         _size = ScaledMetric(wrappedValue: measures.size, relativeTo: measures.style)
@@ -109,18 +170,23 @@ private struct Lettered: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let words = content.font(.system(size: size, weight: weight))
+        // A column beside a page: its headings and titles are 15, and the facts under a title 12.5.
+        let aside = isAside ? lettering.aside : nil
+        // With the letters of an ordinary size these are the sizes above; larger ones grow as the others do.
+        let scale = aside.map { _ in size / lettering.measures.size } ?? 1
+        let shown = (aside.map { $0.size * scale } ?? size) * scaled, height = (aside.map { $0.line * scale } ?? line) * scaled
+        let words = content.font(.system(size: shown, weight: aside?.weight ?? weight))
         if #available(iOS 26, *) {
-            words.lineHeight(.exact(points: line))
+            words.lineHeight(.exact(points: height))
         } else {
             // Chinese letters bring about 1.4 times their size along.
-            words.lineSpacing(max(0, line - size * 1.4))
+            words.lineSpacing(max(0, height - shown * 1.4))
         }
     }
 }
 
 extension View {
-    func lettered(_ lettering: Lettering) -> some View { modifier(Lettered(lettering)) }
+    func lettered(_ lettering: Lettering, scaled: CGFloat = 1) -> some View { modifier(Lettered(lettering, scaled: scaled)) }
 
     /// Round with a faint shadow, for the bars and buttons that float over the page.
     func floating() -> some View {
@@ -167,7 +233,7 @@ struct RoomyButton: ButtonStyle {
 /// The system's own grey is too weak on the colours of Spark.
 struct QuietContent: LabeledContentStyle {
     func makeBody(configuration: Configuration) -> some View {
-        LabeledContent { configuration.content.foregroundStyle(Color.tone(.muted)) } label: { configuration.label }
+        LabeledContent { configuration.content.lettered(.status).foregroundStyle(Color.tone(.muted)) } label: { configuration.label }
             .labeledContentStyle(.automatic)
     }
 }
@@ -196,7 +262,7 @@ struct Note: View {
         .font(.callout)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14).padding(.vertical, 12)
-        .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 16))
+        .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 

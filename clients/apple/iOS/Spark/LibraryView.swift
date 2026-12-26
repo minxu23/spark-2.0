@@ -205,19 +205,18 @@ struct ShelfListing: View {
 
     @ViewBuilder var body: some View {
         if search != nil { rows } else if list.onlyToday {
-            // Holding a row down leads to choosing several, so a phone needs no third button.
+            // Holding a row down leads to choosing several, so there is no third button.
             rows
                 .besideColumn { todayColumn }
                 .columnButton()
-                .bluePage("今天") {
+                .bluePage("今天", hasColumn: true) {
                     Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: true) }
                     AddMenu(adding: $adding)
                 } tools: {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: false) }
+                        Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: false) }.tint(Color.tone(.ink))
                     }
-                    ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding) }
-                    ToolbarItem(placement: .topBarTrailing) { Menu("更多", systemImage: "ellipsis.circle") { choosing } }
+                    ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding).tint(Color.tone(.ink)) }
                 }
         } else if gathers {
             // The pages of a meeting and of a programme open within this column. Without a stack of their own they would
@@ -299,6 +298,9 @@ struct ShelfListing: View {
     /// Where everything stands together, a folded source is one row.
     private var folds: Bool { list.query.isEmpty && work.picked == nil && (list.onlyToday || list.base == ShelfFilter()) && list.filter.source.isEmpty }
 
+    /// Nothing is asked where this phone has no model.
+    private var hasBox: Bool { isNews && session.episodes != nil }
+
     private var todayTop: some View {
         BlueTop("今天") {
             Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: true) }
@@ -307,8 +309,10 @@ struct ShelfListing: View {
             TopRings()
         } content: {
             TodayTopContent(status: {
-                if connection.isLocal { TodayStatus(connection: connection, open: { status = $0 }, onBlue: true) } else { header }
-            }, edition: isNews ? edition : nil, isBlank: isBlank, read: { selection = $0 }, ask: isNews && session.episodes != nil ? { asking = true } : nil, isPicking: work.picked != nil)
+                if connection.isLocal { TodayStatus(connection: connection, open: { status = $0 }, onBlue: true, hasBrief: isNews && edition?.kind == .brief) } else { header }
+            }, edition: isNews ? edition : nil, isBlank: isBlank, read: { selection = $0 }, hasBox: hasBox, isPicking: work.picked != nil)
+        } bar: {
+            if hasBox { TodayAsk(ask: { asking = true }, isPicking: work.picked != nil) }
         }
     }
 
@@ -463,7 +467,7 @@ struct ShelfListing: View {
                 }
             }
         } header: {
-            if !isBlank { SectionTitle("新到", action: ("全部", { place.open(ShelfFilter()) })) }
+            if !isBlank { SectionTitle("新到", isFirst: connection.begun.isEmpty, action: ("全部", { place.open(ShelfFilter()) })) }
         }
     }
 
@@ -580,23 +584,7 @@ struct ShelfListing: View {
             } else if connection.hasFilters {
                 TodaySections(connection: connection, marks: marks, selection: selection, showsResumed: false)
             }
-            if connection.facets.value != nil {
-                TitledSection {
-                    let shelves = connection.shelves
-                    ForEach(shelves, id: \.self) { filter in
-                        let unread = connection.unread(of: filter) ?? 0
-                        Button { place.open(filter) } label: {
-                            HStack {
-                                Text(filter.title).lettered(.summary).foregroundStyle(Color.tone(.ink))
-                                Spacer(minLength: 0)
-                                if unread > 0 { Text(unread.words).lettered(.status).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
-                            }
-                            .frame(minHeight: 44).contentShape(.rect)
-                        }
-                        .buttonStyle(.plain).linedRow(top: 2, bottom: 2, isLast: filter == shelves.last)
-                    }
-                } header: { SectionTitle("分类") }
-            }
+            ShelfCategories(connection: connection)
         }
         .pageList()
     }
@@ -616,11 +604,11 @@ struct ShelfListing: View {
             TitledSection {
                 ForEach(begun, id: \.item.key) { one in
                     let item = connection.merged(one.item)
-                    BegunRow(title: item.title, part: connection.progress(of: one.item), isBold: chosen(item))
+                    BegunRow(item: item, part: connection.progress(of: one.item), isBold: chosen(item))
                         .itemRow(item.key, selected: chosen(item), isLast: one.item.key == begun.last?.item.key)
                         .modifier(ItemActions(connection: connection, item: item, work: work))
                 }
-            } header: { SectionTitle("继续阅读") }
+            } header: { SectionTitle("继续阅读", isFirst: true) }
         } else if !isNews, let resumed = connection.resumed {
             TitledSection {
                 ResumedRow(title: resumed.item.title, part: connection.progress(of: resumed.item) ?? 0, isBold: chosen(resumed.item))
@@ -825,7 +813,7 @@ extension View {
     }
 
     func plainRow() -> some View {
-        listRowBackground(Color.tone(.paper)).listRowSeparator(.hidden)
+        listRowBackground(PageRowGround()).listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 8, leading: 21, bottom: 8, trailing: 21))
     }
 
@@ -849,10 +837,10 @@ struct RowBackground: View {
     var isLast = false
 
     var body: some View {
-        Color.tone(.paper)
+        PageRowGround()
             .overlay {
                 if selected {
-                    RoundedRectangle(cornerRadius: 4).fill(Color.chosen)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.chosen)
                         .overlay(alignment: .leading) { Color.tone(.signal).frame(width: 3).padding(.vertical, 12) }
                         .padding(.horizontal, 9)
                 }

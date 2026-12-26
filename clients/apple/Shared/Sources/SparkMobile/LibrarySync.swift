@@ -635,7 +635,14 @@ import SparkCore
     private static let incomplete = "这一篇在这台设备上的文件不完整，没有同步。请重新收录一次。"
 
     /// A text that came from another account does not go on to this one, even when both once had the same article.
-    private func isOurs(_ entry: LocalLibrary.Entry) -> Bool { entry.origin == nil || entry.origin == connection?.identity.file }
+    private func isOurs(_ entry: LocalLibrary.Entry) -> Bool {
+        // What is new on this phone goes to the person's own Mac once there is one.
+        if entry.origin == nil, contents.pairs[entry.id] == nil, connection?.session?.mac?.isPaired == true { return false }
+        return entry.origin == nil || entry.origin == connection?.identity.file
+    }
+
+    /// Whether the service has this article.
+    func holds(_ id: String) -> Bool { contents.pairs[id] != nil }
 
     /// Follows the service into the trash.
     private func bury(_ id: String, _ rev: Int) async throws {

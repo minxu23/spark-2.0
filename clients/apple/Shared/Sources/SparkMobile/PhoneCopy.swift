@@ -80,7 +80,7 @@ import SparkCore
 
     /// Nil for one that is there already and was changed or thrown away there since.
     @discardableResult public mutating func add(_ article: Article, repairs: Bool = false) async throws -> Written? {
-        let id = Self.name(article.key), clean = String(article.body.filter { $0 != Self.opens && $0 != Self.closes })
+        let id = Self.name(article.key), clean = Self.clean(article.body)
         if let there = try await library.entry(id) {
             tally.known += 1
             // Untouched since it was written, so what lies there is what was written, also after an export that stopped halfway.
@@ -167,10 +167,10 @@ import SparkCore
 
     // MARK: Marks
 
-    static func highlights(_ marked: String, clean: String, title: String, notes: [String], at date: Date) -> (placed: [Highlight], lost: [(quote: String, note: String)]) {
+    nonisolated static func highlights(_ marked: String, clean: String, title: String, notes: [String], at date: Date, in page: MarkedText? = nil) -> (placed: [Highlight], lost: [(quote: String, note: String)]) {
         guard marked.contains(opens) else { return ([], []) }
         let open = opens.unicodeScalars.first!, close = closes.unicodeScalars.first!
-        let passages = Passage.all(in: ArticleBlock.parse(clean, title: title)), texts = passages.map { Array(ArticleText.plain($0.source).unicodeScalars) }
+        let page = page ?? MarkedText(clean, title: title), passages = page.passages, texts = page.texts
         func text(_ scalars: some Collection<UnicodeScalar>) -> String {
             var view = String.UnicodeScalarView()
             view.append(contentsOf: scalars)
@@ -178,7 +178,9 @@ import SparkCore
         }
         // Where the marks stand when the text is read with them in it. The place counts only if the same words stand there without them.
         var places = [Int: (passage: Int, start: Int, quote: [UnicodeScalar])]()
-        let before = Passage.all(in: ArticleBlock.parse(marked, title: title)).map { Array(ArticleText.plain($0.source).unicodeScalars) }
+        // Reading a paragraph is slow, so only those with a mark are read once more.
+        let known = Dictionary(zip(passages.map(\.source), texts), uniquingKeysWith: { first, _ in first })
+        let before = Passage.all(in: ArticleBlock.parse(marked, title: title)).map { known[$0.source] ?? Array(ArticleText.plain($0.source).unicodeScalars) }
         let count = marked.unicodeScalars.count { $0 == open }
         if before.count == passages.count, before.reduce(0, { $0 + $1.count { $0 == open } }) == count {
             var number = 0

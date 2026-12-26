@@ -28,7 +28,7 @@ struct QuoteRecord: View {
                     .frame(minHeight: 44).contentShape(.rect).padding(.leading, 19)
             }
         }
-        .background(hovered ? Color.tone(.ink).opacity(0.045) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .background(hovered ? Color.tone(.ink).opacity(0.045) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .onHover { hovered = $0 }
     }
 
@@ -87,7 +87,7 @@ struct CommentBox: View {
         }
         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(Color.tone(.ink).opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color.tone(.ink).opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 

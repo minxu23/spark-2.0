@@ -52,7 +52,7 @@ struct AddServiceView: View {
             } else {
                 ScannerView(found: read)
                     .frame(maxWidth: .infinity).aspectRatio(1, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityLabel("相机画面，请对准电脑上的配对二维码")
                 Text("对准电脑上的二维码。").foregroundStyle(Color.tone(.muted))
             }

@@ -41,7 +41,7 @@ struct PairingView: View {
             confirmation(link)
             Button("配对") { session.confirmPairing(label: label, remember: remember) }.buttonStyle(PrimaryButton())
         case .sending:
-            HStack(spacing: 10) { ProgressView(); Text("正在联系服务…") }
+            HStack(spacing: 10) { ProgressView(); Text("正在联系电脑或服务…") }
         case .uncertain(_, let message):
             Note(text: message)
             Button("重试") { session.confirmPairing(label: label, remember: remember) }.buttonStyle(PrimaryButton())
@@ -57,21 +57,35 @@ struct PairingView: View {
     }
 
     @ViewBuilder private func confirmation(_ link: PairingLink) -> some View {
-        Text("连接 \(link.service.title)？").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+        Text(link.service == .personal ? "和这台 Mac 同步？" : "连接 \(link.service.title)？").font(.title2.bold()).accessibilityAddTraits(.isHeader)
         VStack(alignment: .leading, spacing: 12) {
             row("地址", link.route.addresses.map { $0.host() ?? "" }.joined(separator: "\n"))
             row("证书", link.route.certificate == nil ? "由系统核对的公开证书" : "只接受二维码写明的那一张")
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         VStack(alignment: .leading, spacing: 6) {
             Text("设备名").font(.meta).foregroundStyle(Color.tone(.muted))
             TextField("设备名", text: $label)
                 .padding(.horizontal, 12).frame(minHeight: 44)
-                .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14))
+                .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             Text("电脑上会显示这个名字。").font(.meta).foregroundStyle(Color.tone(.muted))
         }
+        if link.service == .personal { aboutMac } else { aboutService }
+    }
+
+    @ViewBuilder private var aboutMac: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Mac 资料库里的文章、划线和笔记会存进这台设备。第一次可能有几千篇，请连着无线网络，让 Spark 开着。")
+            Text("之后两边互相同步。在一边移到废纸篓的，另一边也会移到废纸篓。两边都改过同一篇正文时，两份都留。")
+            Text("已经连接的 Team 或 Cloud 不受影响。").foregroundStyle(Color.tone(.muted))
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        if session.mac?.isPaired == true { Note(text: "配对成功后，会断开现在同步的「\(session.mac?.name ?? "")」。") }
+    }
+
+    @ViewBuilder private var aboutService: some View {
         Toggle(isOn: $remember) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("在这台设备上保持连接")
@@ -101,7 +115,7 @@ struct PairingView: View {
         Text(verbatim: status.digits ?? "")
             .font(.system(size: 56, weight: .bold, design: .monospaced))
             .frame(maxWidth: .infinity).padding(.vertical, 12)
-            .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14))
+            .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .accessibilityLabel((status.digits ?? "").map(String.init).joined(separator: " "))
         Text("到电脑上确认显示的数字和这里一致，再点「允许」。数字不同就点「拒绝」。")
         HStack(spacing: 10) {
@@ -122,6 +136,7 @@ extension ServiceMode {
         switch self {
         case .team: "Spark Team"
         case .cloud: "Spark Cloud"
+        case .personal: "我的 Mac"
         }
     }
 }

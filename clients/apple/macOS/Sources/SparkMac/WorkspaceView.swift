@@ -228,6 +228,11 @@ struct WorkspaceView: View {
                 editingLayout = true
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .personalWrote)) { note in
+            guard let folder = note.object as? URL, workspace.local?.location.folder == folder else { return }
+            workspace.restoreReading()
+            workspace.rescanWhenIdle()
+        }
         .onChange(of: workspace.route) { _, route in
             if route.articleID == nil || route.inspector != nil { editingLayout = false }
             if route.space != .profile {
@@ -882,6 +887,8 @@ struct WorkspaceView: View {
         case .publicSubscriptions:
             PublicSubscriptionViews(workspace: workspace)
                 .frame(width: min(940, max(480, hostSize.width - 96)))
+        case .personal:
+            PersonalPanel(share: .shared, current: workspace.local?.location)
         case .captionRelay(let id):
             CaptionRelayPanel(links: workspace.services.filter(\.info.canUseRelays), account: id)
         case .closing(let id):

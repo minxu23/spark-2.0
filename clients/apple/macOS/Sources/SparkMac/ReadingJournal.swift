@@ -134,12 +134,22 @@ struct ReadingJournal {
         let stored = storedMarks(key + ".annotations." + Self.digest(markKey(path)))
         guard let binding = bindings[path] else { return stored }
         return stored.map { mark in
-            guard (mark.documentDigest ?? binding.initialDigest ?? binding.digest) != binding.digest else { return mark }
-            // The reader retains the note with its quote when the block cannot safely be identified.
+            // One from a phone is looked for by its words every time.
+            guard mark.block != Self.anywhere, (mark.documentDigest ?? binding.initialDigest ?? binding.digest) != binding.digest else { return mark }
+            // The reader looks for its words, and retains the note with its quote when they stand nowhere or more than once.
             var unresolved = mark
-            unresolved.block = -1
+            unresolved.block = Self.anywhere
             return unresolved
         }
+    }
+    /// Instead of the number of a block, for a mark that was made on a phone.
+    static let anywhere = -2
+    mutating func remove(_ id: String, path: String) throws {
+        guard !displacedAnchors.contains(path) else { throw LibraryIssue.changed }
+        let name = key + ".annotations." + Self.digest(markKey(path)), existing = storedMarks(name)
+        guard existing.contains(where: { $0.id == id }) else { return }
+        let kept = existing.filter { $0.id != id }
+        if let defaults { defaults.set(try JSONEncoder().encode(kept), forKey: name) } else { memoryMarks[name] = kept }
     }
     func annotated(_ path: String) -> Bool {
         !displacedAnchors.contains(path) && flag("marked", markKey(path)) == true
@@ -171,6 +181,14 @@ struct ReadingJournal {
         guard bytes.count <= 2 * 1024 * 1024 else { throw CocoaError(.fileWriteOutOfSpace) }
         if let defaults { defaults.set(bytes,forKey:name) } else { memoryMarks[name] = existing }
         setFlag("marked",anchor,value:true)
+    }
+    /// The name that the reading state of an article has. Nil for a file that the open library has not read yet,
+    /// whose state may still lie under its earlier path.
+    func identity(of article: Article) -> String? {
+        guard !bindings.isEmpty, !article.documents.isEmpty else { return article.id }
+        let ids = article.documents.map { bindings[$0.path]?.id }
+        guard !ids.contains(nil) else { return nil }
+        return ids.compactMap { $0 }.first { partsByArticle[$0] != nil } ?? ids[0]
     }
     func flag(_ name: String, _ id: String) -> Bool? { flags[name + Self.digest(id)] }
     mutating func setFlag(_ name: String, _ id: String, value: Bool) {

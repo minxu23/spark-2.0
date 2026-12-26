@@ -622,14 +622,21 @@ public extension ShelfItem {
     /// Changes of articles that would be deleted if somebody else paired now.
     public var unsaved: Int { DraftStore.count(in: notes) }
     /// No service could take what was collected, so it may go into the library without a question.
-    var isAlone: Bool { connection == nil && store.isEmpty && pairing?.isBusy != true }
+    var isAlone: Bool { connection == nil && store.isEmpty && !pairsService }
     /// A saved device may still connect, or a pairing is on its way.
-    var isConnecting: Bool { store.load() != nil && !isExpired || pairing?.isBusy == true }
+    var isConnecting: Bool { store.load() != nil && !isExpired || pairsService }
 
     private let store: any DeviceStore
     /// Where the reading state of this phone lies. Without it the state ends with the app.
     private let notes: URL?
     let library: LocalLibrary?
+    /// Brings the library of the person's own Mac here. It stands beside a service and never takes its place.
+    public let mac: MacSync?
+    /// The pairing with that Mac, while it goes on.
+    private var macPairing: Task<Void, Never>?
+    private var macClient: ReadingClient?
+    /// A pairing with a service is on its way.
+    private var pairsService: Bool { pairing?.isBusy == true && macPairing == nil }
     /// Only with a library, where their articles go.
     public let subscriptions: Subscriptions?
     /// The summaries that this phone writes, and the model that the person chose for them.
@@ -644,7 +651,7 @@ public extension ShelfItem {
     /// The saved device that a pairing in progress would replace.
     private var replaced: SavedDevice?
 
-    public init(store: any DeviceStore, notes: URL? = nil, library: LocalLibrary? = nil, readPage: @escaping Clipper.Read = Clipper.page,
+    public init(store: any DeviceStore, notes: URL? = nil, library: LocalLibrary? = nil, mac: (any DeviceStore)? = nil, readPage: @escaping Clipper.Read = Clipper.page,
                 loadFeed: @escaping Subscriptions.Load = Subscriptions.network,
                 keys: any KeyStore = KeychainKeys(service: "com.minxu.spark2.models"), askModel: @escaping Assistant.Load = Assistant.network,
                 hear: @escaping Listener.Hear = Listener.hear, send: @escaping SparkTransport.Send = SparkTransport.send,
@@ -656,7 +663,9 @@ public extension ShelfItem {
         self.pause = pause
         subscriptions = library.map { Subscriptions(library: $0, load: loadFeed) }
         episodes = library.map { Episodes(library: $0, assistant: Assistant(folder: $0.root, keys: keys, load: askModel), load: loadFeed, hear: hear) }
+        self.mac = library.flatMap { library in mac.map { MacSync(library: library, device: $0, send: send, pause: pause) } }
         subscriptions?.session = self
+        self.mac?.session = self
         episodes?.session = self
     }
 
@@ -704,6 +713,7 @@ public extension ShelfItem {
         }
         pairing = .sending(link)
         let name = String(label.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+        if link.service == .personal { return pairMac(link, label: name.isEmpty ? "手机" : name) }
         work?.cancel()
         work = Task { [credential, send] in
             do {
@@ -716,6 +726,57 @@ public extension ShelfItem {
             } catch {
                 guard !Task.isCancelled else { return }
                 endPairing(Self.pairingMessage(error, link))
+            }
+        }
+    }
+
+    /// The Mac is asked in the same way as a service. Neither the connected service nor the check of a saved one is touched by it.
+    private func pairMac(_ link: PairingLink, label: String) {
+        guard let mac else {
+            pairing = .failed("这台设备没有本机资料库，不能和 Mac 同步。")
+            return
+        }
+        macPairing?.cancel()
+        macPairing = Task { [credential, send] in
+            @MainActor func end(_ message: String) {
+                (self.credential, self.macPairing, self.macClient) = ("", nil, nil)
+                self.pairing = .failed(message)
+            }
+            var paired: ReadingClient.Paired
+            do { paired = try await ReadingClient.pair(link, label: label, credential: credential, send: send) } catch ReadingProblem.lost {
+                guard !Task.isCancelled else { return }
+                pairing = .uncertain(link, "没有收到 Mac 的答复，配对可能已经送达。请重试，不用重新扫码。")
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                return end(Self.pairingMessage(error, link))
+            }
+            guard !Task.isCancelled else { return }
+            let client = paired.client
+            macClient = client
+            var status = paired.status
+            while !Task.isCancelled {
+                switch status.state {
+                case .allowed:
+                    guard mac.adopt(SavedDevice(service: .personal, route: client.route, token: paired.token)) else {
+                        end("无法把凭据存入钥匙串，没有完成配对。请解锁后重试。")
+                        try? await client.leave()
+                        return
+                    }
+                    (self.credential, macPairing, macClient, pairing) = ("", nil, nil, nil)
+                    showLibrary()
+                    mac.resume()
+                    return
+                case .denied: return end("配对被拒绝。请核对数字，重新生成二维码再试。")
+                case .waiting:
+                    guard status.digits != nil else { return end(Self.message(ReadingProblem.unreadable)) }
+                    pairing = .waiting(status)
+                }
+                guard (try? await pause(.seconds(2))) != nil, !Task.isCancelled else { return }
+                do { status = try await client.status() } catch let problem as ReadingProblem where problem.endsSession {
+                    guard !Task.isCancelled else { return }
+                    return end("配对请求已失效，或等待确认超过了五分钟。请在 Mac 上重新生成二维码。")
+                } catch {}
             }
         }
     }
@@ -805,12 +866,12 @@ public extension ShelfItem {
         waiting = nil
         replaced = nil
         // A link opened while a saved connection was being checked still waits for its answer.
-        if pairing?.isBusy ?? false {
+        if pairsService {
             pairing = nil
             // The person asked for this service just now. Its materials stand among those of this phone.
             if library != nil { showLibrary() }
         }
-        credential = ""
+        if macPairing == nil { credential = "" }
         restoring = false
         restoreProblem = nil
         notice = remember && !remembers ? "无法把凭据存入钥匙串，退出 App 后需要重新配对。" : nil
@@ -843,6 +904,19 @@ public extension ShelfItem {
         // Closing a page that has sent nothing leaves the check of a saved device alone.
         guard pairing?.isBusy ?? false else {
             pairing = nil
+            return
+        }
+        if let stopped = macPairing {
+            stopped.cancel()
+            let client: ReadingClient? = switch pairing {
+            case .sending(let link), .uncertain(let link, _): ReadingClient(route: link.route, token: credential, send: send)
+            default: macClient
+            }
+            Task {
+                await stopped.value
+                try? await client?.leave()
+            }
+            (credential, macPairing, macClient, pairing) = ("", nil, nil, nil)
             return
         }
         let stopped = work
@@ -985,7 +1059,7 @@ public extension ShelfItem {
         let earlier = saved?.earlier?.first.flatMap { $0.token == connection?.token ? nil : ReadingClient(route: $0.route, token: $0.token, send: send) }
         forget(connection?.token ?? saved?.token, nil)
         // A pairing that fails later must not bring it back.
-        if !(pairing?.isBusy ?? false) { replaced = nil }
+        if !pairsService { replaced = nil }
         for each in [client, earlier].compactMap({ $0 }) { await leave(each) }
     }
 
@@ -1001,7 +1075,7 @@ public extension ShelfItem {
 
     private func forget(_ token: String?, _ message: String?, expired: Bool = false) {
         // A new pairing in progress does not depend on the connection that ended.
-        if !(pairing?.isBusy ?? false) {
+        if !pairsService {
             work?.cancel()
             work = nil
         }
@@ -1037,6 +1111,7 @@ public extension ShelfItem {
     public func leave() async {
         await local?.clipper?.leave()
         saveNotes()
+        mac?.rest()
         await connection?.sync.leave()
         saveNotes()
     }
@@ -1095,6 +1170,8 @@ public extension ShelfItem {
             ? "服务的证书不受信任，已停止连接。"
             : "服务的证书与二维码不一致，已停止连接，没有发出配对码。请回到电脑上重新生成二维码。"
         case .wrongService: "连到的服务与二维码写明的不一致，已撤销这次配对。"
+        case .unreachable where link.service == .personal:
+            "连不上 Mac 上的 Spark。请确认两台设备在同一个局域网、Mac 上的 Spark 开着，并在系统「设置 → 隐私与安全性 → 本地网络」里允许 Spark。"
         case .unreachable where link.route.certificate != nil:
             "连不上电脑上的 Spark Team。请确认手机和电脑在同一个局域网、Spark Team 正在运行，并在系统「设置 → 隐私与安全性 → 本地网络」里允许 Spark。"
         default: message(error)
