@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import SparkCore
 import SparkMobile
 
 /// Makes a phone library of a library of this Mac: `Spark --copy-for-phone <library> <folder> [reading log] [subscriptions] [--some <n>] [--repair] [--large]`.
