@@ -27,13 +27,14 @@ private struct BesideColumn<Column: View>: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     @Environment(Place.self) private var place
     @State private var width = 0.0
+    @State private var left = 0.0
     @Environment(\.blueWash) private var isWash
     @Environment(\.isPadTop) private var isPadTop
     @Environment(\.isPhone) private var isPhone
 
     func body(content: Content) -> some View {
         let shows = isShown && place.showsColumn
-        let fold = shows ? place.fold?.inView(width: width) : nil
+        let fold = shows ? place.fold.map { Fold(start: $0.start - left, end: $0.end - left, window: width) }.flatMap { $0.start > 1 ? $0 : nil } : nil
         // The column starts below the row of an iPad, also where only the page inside has that row.
         let isPad = !isPhone && UIDevice.current.userInterfaceIdiom == .pad
         // The same view at every width, so that nothing is made anew when the window changes.
@@ -52,6 +53,8 @@ private struct BesideColumn<Column: View>: ViewModifier {
             }
         }
         .onGeometryChange(for: Double.self) { $0.widthToEdge } action: { width = $0 }
+        // The rail of an iPhone Duo stands beside this view, so the view does not end where the window does.
+        .onGeometryChange(for: Double.self) { $0.frame(in: .global).minX } action: { left = $0 }
         // Clear where the page behind draws its own colour.
         .background(isWash ? Color.clear : Color.tone(.paper))
     }
