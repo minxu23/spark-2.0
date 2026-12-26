@@ -11,7 +11,7 @@ import SwiftUI
 ///     }
 ///     .pageList()
 ///     .bluePage("复盘") { ToolbarItem { … } }
-struct BlueTop<Buttons: View, Lines: View, Content: View>: View {
+struct BlueTop<Buttons: View, Lines: View, Content: View, Bar: View>: View {
     let title: String
     /// Top right, on a phone. A wider window has them in the bar of the system, which `bluePage` takes.
     @ViewBuilder let buttons: Buttons
@@ -20,8 +20,11 @@ struct BlueTop<Buttons: View, Lines: View, Content: View>: View {
     /// Under the title. It has the height that is left: what does not fit is cut off, and a `Spacer` holds something at the lower edge.
     @ViewBuilder let content: Content
 
-    init(_ title: String, @ViewBuilder buttons: () -> Buttons, @ViewBuilder lines: () -> Lines, @ViewBuilder content: () -> Content) {
-        (self.title, self.buttons, self.lines, self.content) = (title, buttons(), lines(), content())
+    /// The long white box of the page. It stands at the lower edge, whatever is above it, so that it never moves between the pages.
+    @ViewBuilder let bar: Bar
+
+    init(_ title: String, @ViewBuilder buttons: () -> Buttons, @ViewBuilder lines: () -> Lines, @ViewBuilder content: () -> Content, @ViewBuilder bar: () -> Bar) {
+        (self.title, self.buttons, self.lines, self.content, self.bar) = (title, buttons(), lines(), content(), bar())
     }
 
     @Environment(\.isPhone) private var isOnePage
@@ -47,15 +50,17 @@ struct BlueTop<Buttons: View, Lines: View, Content: View>: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 if isPhone { titleRow.foregroundStyle(Color.onBlue) }
-                content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).foregroundStyle(Color.onBlue)
+                // Given no more than what is left, so that it can not push the box down.
+                content.frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading).foregroundStyle(Color.onBlue)
                     // What stands on a card is laid out for one, on a closed Duo too.
                     .environment(\.isPhone, isPhone)
+                bar.environment(\.isPhone, isPhone)
             }
-            .padding(.horizontal, isCard ? 22 : isPhone ? BlueTopMeasure.margin : 0)
+            // The same without a card, in the dark.
+            .padding(.horizontal, isPhone ? BlueTopMeasure.margin : 22)
             // The design starts the title 54 below the edge, also where the status bar ends sooner.
-            .padding(.top, isPhone ? max(room, BlueTopMeasure.titleTop) : isCard ? 20 : 0)
-            // Without a card, in the dark, the content of a wider window reaches to the edge of the top.
-            .padding(.bottom, !isPhone && isWash ? 0 : 20)
+            .padding(.top, isPhone ? max(room, BlueTopMeasure.titleTop) : 20)
+            .padding(.bottom, BlueTopMeasure.foot)
             .frame(height: height, alignment: .top)
             .background {
                 ZStack {
@@ -92,6 +97,12 @@ struct BlueTop<Buttons: View, Lines: View, Content: View>: View {
     }
 }
 
+extension BlueTop where Bar == EmptyView {
+    init(_ title: String, @ViewBuilder buttons: () -> Buttons, @ViewBuilder lines: () -> Lines, @ViewBuilder content: () -> Content) {
+        self.init(title, buttons: buttons, lines: lines, content: content) { EmptyView() }
+    }
+}
+
 /// Where the upper edge of a `BlueTop` stands on the screen.
 struct BlueTopEdgeKey: PreferenceKey {
     static let defaultValue: CGFloat? = nil
@@ -104,6 +115,9 @@ enum BlueTopMeasure {
     static let phone: CGFloat = 340, card: CGFloat = 244
     /// The corners of the card, continuous.
     static let radius: CGFloat = 26
+    /// The long white box of the three pages, and what lies under it. So it stands 268 below the upper edge of a phone
+    /// and 172 below that of a card, whatever is above it. 「三页白色长条的位置」.
+    static let barHeight: CGFloat = 52, foot: CGFloat = 20
     /// At both sides of a page, and of the card.
     static let margin: CGFloat = 21
     /// Above the title on an open Duo.
@@ -263,6 +277,14 @@ struct BlueTileLabel: View {
                 name.fixedSize()
                 Spacer(minLength: 6)
                 count
+            }
+            // The icon says what the word at the right says, so with very large letters that word goes and the name stays whole.
+            if keepsIcon {
+                HStack(spacing: 4) {
+                    image.foregroundStyle(icon).accessibilityHidden(true)
+                    name.fixedSize()
+                    Spacer(minLength: 0)
+                }
             }
             HStack(spacing: 4) {
                 if keepsIcon { image.foregroundStyle(icon).accessibilityHidden(true) }

@@ -156,22 +156,25 @@ struct ShelfView: View {
         }
     }
 
-    /// The blue part: on a phone the box to search in, and the fixed buttons.
+    /// The blue part: the fixed buttons, and at the lower edge the box to search in.
     private var top: some View {
         BlueTop("书架") { AddMenu(adding: $adding) } lines: { TopDrapes() } content: {
-            VStack(spacing: 18) {
-                Button { place.search(ShelfFilter(), isPhone: isPhone) } label: {
-                        HStack(spacing: 10) { Image(.search).accessibilityHidden(true); Text("搜索"); Spacer(minLength: 0) }
-                            .foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).frame(minHeight: 50)
-                            .background(Color.blueField, in: .rect(cornerRadius: 23, style: .continuous)).contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                // Before anything is counted as well, so that nothing moves.
-                if connection.hasLists || connection.isLocal { tiles(connection.facets.value) }
+            // Before anything is counted as well, so that nothing moves.
+            if connection.hasLists || connection.isLocal {
+                tiles(connection.facets.value)
+                    // The design puts them 31 below the title of a phone, and 35 below the edge of a card.
+                    .padding(.top, isPhone && !hasRail ? 31 : 15)
+                    .padding(.horizontal, isPhone && !hasRail ? 0 : -4)
+                    // There is room for two rows of them above the box.
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             }
-            // The design puts the box 31 below the title of a phone, and 35 below the edge of a card.
-            .padding(.top, isPhone && !hasRail ? 31 : scheme != .dark ? 15 : UIDevice.current.userInterfaceIdiom == .pad ? 35 : 9)
-            .padding(.horizontal, isPhone && !hasRail || scheme == .dark ? 0 : -4)
+        } bar: {
+            Button { place.search(ShelfFilter(), isPhone: isPhone) } label: {
+                HStack(spacing: 10) { Image(.search).accessibilityHidden(true); Text("搜索"); Spacer(minLength: 0) }
+                    .lettered(.field).foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).frame(minHeight: BlueTopMeasure.barHeight)
+                    .background(Color.blueField, in: Capsule()).contentShape(.rect)
+            }
+            .buttonStyle(.plain).dynamicTypeSize(...DynamicTypeSize.accessibility2)
         }
     }
 
@@ -209,7 +212,8 @@ struct ShelfView: View {
         }
         // Where only a service is shown, 「复盘」 has no notes, so they stay here.
         if !connection.isLocal, connection.hasLists { all.append(part(.notes, Image(.notes), lists?.notes.words)) }
-        return rows(all, spacing: 14) { tile in
+        // Two in a row on the blue with very large letters too, or they would reach the box.
+        return rows(all, columns: 2, spacing: 14) { tile in
             Button(action: tile.open) { BlueTileLabel(tile.title, image: tile.icon, words: tile.count.isEmpty ? nil : tile.count, keepsIcon: tile.state != nil) }
                 .buttonStyle(FixedTileStyle())
                 .overlay { if tile.isOpen { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.onBlue, lineWidth: 2) } }
@@ -229,8 +233,8 @@ struct ShelfView: View {
     }
 
     /// Two in a row, one with very large letters.
-    private func rows(_ all: [Tile], spacing: CGFloat = 10, @ViewBuilder button: @escaping (Tile) -> some View) -> some View {
-        let columns = tileColumns
+    private func rows(_ all: [Tile], columns: Int? = nil, spacing: CGFloat = 10, @ViewBuilder button: @escaping (Tile) -> some View) -> some View {
+        let columns = columns ?? tileColumns
         return VStack(spacing: spacing) {
             ForEach(Array(stride(from: 0, to: all.count, by: columns)), id: \.self) { start in
                 let row = Array(all[start..<min(start + columns, all.count)])

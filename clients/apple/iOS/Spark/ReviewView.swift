@@ -126,8 +126,8 @@ private struct ServiceReview: View {
         Group {
             if let research = connection.research {
                 List(selection: $place.review) {
-                    ResearchTop.row(research) { find }
-                    ResearchFront(research: research, asks: false, articles: nil)
+                    ResearchTop.row(research, asks: false, articles: nil) { find }
+                    ResearchFront(research: research)
                     rows
                 }
                 .pageList()

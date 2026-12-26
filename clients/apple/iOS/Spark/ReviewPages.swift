@@ -74,8 +74,8 @@ struct ReviewOverview: View {
         Group {
             if let research = session.connection?.research {
                 List {
-                    ResearchTop.row(research) { find }
-                    ResearchFront(research: research, asks: session.episodes != nil, articles: connection.count(of: ShelfFilter()))
+                    ResearchTop.row(research, asks: session.episodes != nil, articles: connection.count(of: ShelfFilter())) { find }
+                    ResearchFront(research: research)
                     cards
                 }
                 .pageList()

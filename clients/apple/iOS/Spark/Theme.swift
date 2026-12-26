@@ -92,6 +92,8 @@ enum Lettering {
     case tile
     /// A sentence that stands large on the blue of 「复盘」, a line in one of its two cards, and the name of a report there.
     case headline, cardLine, reportName
+    /// The judgement there, smaller, so that the box to ask in has its place below.
+    case judgement
     /// 「读书笔记」: the sentence on the blue card, the note under it and the article it is from.
     case noteQuote, noteSaid, noteFrom
     /// Its heading, a card of an article, the line of the article it shows and the line of facts under it.
@@ -130,6 +132,7 @@ enum Lettering {
         case .field: (16, 24, .regular, .callout)
         case .tile: (16, 22, .semibold, .callout)
         case .headline: (27, 38, .bold, .title)
+        case .judgement: (24, 31, .bold, .title)
         case .cardLine: (15, 22, .regular, .subheadline)
         case .reportName: (16.5, 24, .semibold, .callout)
         case .noteQuote: (18, 28, .bold, .body)
