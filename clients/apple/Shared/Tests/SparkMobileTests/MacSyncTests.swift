@@ -170,7 +170,8 @@ actor FakeMac {
         store.change(key) { $0.highlights.removeFirst(); $0.reflection = ""; $0.setTags(["一"]) }
         await session.mac?.run()
         await session.mac?.run()
-        #expect(await mac.notes.isEmpty && mac.changes.isEmpty)
+        let (noted, changed) = (await mac.notes, await mac.changes)
+        #expect(noted.isEmpty && changed.isEmpty)
         #expect(store.record(key).highlights.map(\.quote) == ["第二处"] && store.record(key).tags == ["一"] && store.record(key).reflection.isEmpty)
         // After it, everybody can.
         store.change(key) { $0.highlights = []; $0.setTags([]) }
