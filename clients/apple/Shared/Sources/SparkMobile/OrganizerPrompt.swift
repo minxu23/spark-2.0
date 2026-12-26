@@ -34,7 +34,7 @@ enum OrganizerPrompt {
         {"action": "rename_source", "source": "现在的来源名", "name": "新名字"}
           改一个订阅来源的名字，只能改下面标了「订阅」的来源。
         {"action": "edit", "key": "字段", "value": "新值", "where": {条件}}
-          改文章的一个字段：title（一次只能改一篇）、author、source（订阅来的文章不能改）、published（写 YYYY-MM-DD）。一次最多\(AgentPlan.mostEdits)篇。
+          改文章的一个字段：title（一次只能改一篇）、author、source（订阅来的和从 Mac 同步来的文章不能改）、published（写 YYYY-MM-DD）。一次最多\(AgentPlan.mostEdits)篇。
         {"action": "replace_text", "find": "原文", "replace": "新文字", "case_sensitive": true, "where": {条件}}
           替换正文里的普通文字，不动小结、链接、图片和代码。find 不超过200字，不能换行。一次最多\(AgentPlan.mostEdits)篇、\(AgentPlan.mostHits)处。播客和会议不能用。
         {"action": "write_note", "article": 文章编号, "note": "读后感"}

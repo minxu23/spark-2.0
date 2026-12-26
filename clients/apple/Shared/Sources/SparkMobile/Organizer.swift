@@ -435,6 +435,9 @@ import SparkCore
         }
     }
 
+    /// A subscription names the source of its articles, and the next cable brings those of the Mac again.
+    private nonisolated static func ownsSource(_ entry: LocalLibrary.Entry) -> Bool { entry.feed == nil && entry.origin != PhoneCopy.origin }
+
     private static func tooMany(_ count: Int) -> String? { count > AgentPlan.mostEdits ? "超过了一次\(AgentPlan.mostEdits)篇，请缩小范围。" : nil }
 
     private func address(_ wanted: String) throws -> String {
@@ -476,9 +479,9 @@ import SparkCore
                         blocked: !catalog.feeds.contains(source) ? "只能改订阅来源的名字，没有找到「\(source)」这个订阅。" : name == source ? "名字没有变化。" : catalog.feeds.contains(name) ? "已经有叫「\(name)」的订阅。" : nil)
         case .edit(let field, let value, let place):
             let entries = Dictionary(uniqueKeysWithValues: try await library.all().map { ($0.id, $0) })
-            let all = catalog.hits(place).compactMap { one in entries[one.id].map { (one, $0) } }, free = field == .source ? all.filter { $0.1.feed == nil } : all
+            let all = catalog.hits(place).compactMap { one in entries[one.id].map { (one, $0) } }, free = field == .source ? all.filter { Self.ownsSource($0.1) } : all
             let wanted = free.filter { Self.field($0.1, field) != value }
-            var new = card("改" + field.name, place.words(all.count) + "，\(field.name)改成「\(value)」。" + (free.count < all.count ? "\(all.count - free.count)篇来自订阅，不改来源。" : ""),
+            var new = card("改" + field.name, place.words(all.count) + "，\(field.name)改成「\(value)」。" + (free.count < all.count ? "\(all.count - free.count)篇来自订阅或 Mac，不改来源。" : ""),
                            blocked: wanted.isEmpty ? "没有要改的文章。" : field == .title && wanted.count > 1 ? "标题一次只能改一篇，这里有\(wanted.count)篇。" : Self.tooMany(wanted.count))
             new.preview?.rows = wanted.prefix(AgentPlan.mostEdits).map { one, entry in
                 let old = Self.field(entry, field)
