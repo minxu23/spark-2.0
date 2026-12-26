@@ -163,12 +163,17 @@ private struct ReviewPages: View {
                 }
             }
         }.padding(.top, 10)
+        ReportKindButton(kind: .long) {
+            if workspace.isLocal { workspace.makeReport(ReportDraft(.long)) }
+            else { workspace.previewTitle = ReportDraft.Kind.long.rawValue }
+        }.padding(.top, 14)
         if workspace.isLocal, !workspace.selection.isEmpty {
             PageStatus(text: "本次复盘选了 \(workspace.selection.count) 篇资料") {
+                PageLink("写成长报告") { workspace.makeReport(ReportDraft(.long, picked: workspace.selectedMaterials.map(\.id))) }
                 PageLink("整理成报告") { workspace.makeReport(ReportDraft(.picked, picked: workspace.selectedMaterials.map(\.id))) }
             }.padding(.top, 10)
         }
-        let open = (workspace.jobs?.review.reports ?? []).filter { $0.stage != .choosing }
+        let open = (workspace.jobs?.review.reports ?? []).filter { $0.stage != .choosing || $0.isWorthKeeping }
         if !open.isEmpty {
             PageHeading("草稿")
             ForEach(open) { draft in
@@ -352,8 +357,8 @@ private struct ReportDraftLine: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(draft.stage == .running ? draft.heading : draft.title).font(.system(size: 17, weight: .semibold))
-                Text("\(draft.used.count) 篇资料，" + (draft.stage == .running ? "正在生成" : "未保存")).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Text(draft.stage == .draft ? draft.title : draft.heading + (draft.subject.isEmpty || draft.kind != .long ? "" : "：" + draft.subject)).font(.system(size: 17, weight: .semibold))
+                Text(draft.stage == .choosing ? "还没有写成" : "\(draft.used.count) 篇资料，" + (draft.stage == .running ? "正在生成" : "未保存")).font(.system(size: 13)).foregroundStyle(Theme.muted)
             }
             .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 14).contentShape(Rectangle())
         }

@@ -1,0 +1,186 @@
+import Foundation
+import SparkMobile
+
+/// One question of a long report to a model, with the most the model may answer. Tests put their own in its place.
+typealias LongReportAsk = @MainActor (_ target: ModelConnection, _ prompt: String, _ most: Int) async throws -> String
+
+/// The long report of 复盘: its articles are found by topic or chosen by hand, and it is written section by section.
+extension Workspace {
+    /// What may go to a model, of the things that are not reports themselves.
+    private var longReportArticles: [Article] {
+        articles.filter { !["报告", "简报"].contains($0.kind) && !isFolded($0) && ReviewPermission.forArticle($0, localLibrary: true) == .modelAllowed }
+    }
+
+    /// The summary, the text and what was noted in it.
+    func longReportText(_ article: Article) -> String {
+        let body = article.sections.filter { Article.localHeading($0) == nil }.joined(separator: "\n")
+        let marks = extracts(article).map { "- " + $0.text + ($0.comment.isEmpty ? "" : "（批注：\($0.comment)）") }
+        return [article.summary,
+                marks.isEmpty ? "" : "我的划线和批注：\n" + marks.joined(separator: "\n"),
+                article.remark.isEmpty ? "" : "备注：" + article.remark,
+                body]
+            .filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    // MARK: Search
+
+    func searchLongReport(_ draft: ReportDraft,
+                          ask: @escaping LongReportAsk = { try await $0.research($1, "", most: $2, report: true) }) {
+        guard let jobs, let library = local, !jobs.review.pending, draft.picked.isEmpty, draft.stage == .choosing else { return }
+        let topic = draft.topic.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !topic.isEmpty else { return }
+        let target = jobs.target(.summary)
+        guard ReviewScope.Targets(planner: nil, response: target).isConfigured else {
+            draft.error = "检索要用日常摘要模型，请先设置它和服务地址。"
+            return
+        }
+        let usable = longReportArticles
+        let articles = usable.map {
+            TopicFinder.Article(id: $0.id, title: $0.title, kind: $0.kind, source: $0.source, day: $0.modified ?? $0.meta.collected, text: longReportText($0))
+        }
+        let sent = Set(usable.map(\.id))
+        draft.error = ""
+        draft.searching = true
+        jobs.review.start("检索相关资料") { [weak self] in
+            defer { draft.searching = false }
+            do {
+                let result = try await TopicFinder.find(topic, in: articles) { [weak self] prompt, most in
+                    try await Self.asked(self, target, prompt, most: most, library: library.location, sent: sent, ask: ask)
+                }
+                try Task.checkCancellation()
+                draft.found = result.hits
+                draft.remark = result.remark
+                draft.searched = topic
+                draft.excluded = Set(result.hits.filter { $0.relevance < TopicFinder.chosen }.map(\.id))
+            } catch {
+                guard !Task.isCancelled else { return }
+                draft.error = Self.longReportProblem(error)
+            }
+        }
+    }
+
+    /// Asks only while the library, the model and the permission of the articles are as they were.
+    @MainActor private static func asked(_ workspace: Workspace?, _ target: ModelConnection, _ prompt: String, most: Int,
+                                         library: LibraryLocation, sent: Set<String>, ask: LongReportAsk) async throws -> String {
+        try Task.checkCancellation()
+        guard let workspace, workspace.local?.location == library, workspace.jobs?.target(.summary) == target,
+              sent.isSubset(of: Set(workspace.longReportArticles.map(\.id))) else { throw LibraryIssue.changed }
+        return try await ask(target, prompt, most)
+    }
+
+    private static func longReportProblem(_ error: any Error) -> String {
+        if error is LibraryIssue { return "资料、权限或模型已变化，请重新检索。" }
+        return (error as? LibraryWriter.Failure)?.errorDescription ?? (error as? LongReport.Problem)?.message ?? "没有写成，请检查模型和服务连接。"
+    }
+
+    // MARK: Cost
+
+    /// How often the models are asked and about what that costs.
+    func longReportCost(_ draft: ReportDraft, _ articles: [Article]) -> String {
+        longReportCost(articles.map { longReportText($0).count }, depth: draft.depth)
+    }
+
+    func longReportCost(_ lengths: [Int], depth: LongReport.Depth) -> String {
+        guard let jobs else { return "" }
+        let small = jobs.target(.summary), large = jobs.target(.report)
+        if small.model.isEmpty || large.model.isEmpty { return "还没有设置日常摘要模型和报告模型" }
+        let estimate = LongReport.estimate(lengths, depth: depth, smallRoom: small.reportRoom, largeRoom: large.reportRoom)
+        let book = try? ModelUsage.store.read()
+        func cost(_ target: ModelConnection, _ input: Int, _ output: Int) -> Decimal? {
+            if target.provider == .local { return 0 }
+            return (book?.rates[ModelUsage.key(target)] ?? ModelUsage.reference(target))?.charge(input, output)
+        }
+        var money = "费用未知，这个模型没有单价"
+        if let one = cost(small, estimate.cardInput, estimate.cardOutput), let other = cost(large, estimate.writeInput, estimate.writeOutput) {
+            let sum = NSDecimalNumber(decimal: one + other).doubleValue
+            money = sum == 0 ? "本机模型，不花钱" : "大约" + (sum < 0.01 ? "不到0.01" : String(format: "%.2f", sum)) + "美元"
+        }
+        return "预计调用约\(estimate.calls)次，\(money)。摘要卡用\(small.description)，成文用\(large.description)"
+    }
+
+    // MARK: Writing
+
+    func writeLongReport(_ draft: ReportDraft,
+                         ask model: @escaping LongReportAsk = { try await $0.research($1, "", most: $2, report: true) }) {
+        guard let jobs, let library = local, !jobs.review.pending, !draft.saving else { return }
+        let again = draft.stage == .draft
+        let materials = reportMaterials(draft)
+        // Written once more, a report keeps its articles.
+        let ids = again ? draft.used.map(\.id) : materials.items.map(\.id).filter { !draft.excluded.contains($0) }
+        let known = Dictionary(articles.map { ($0.id, $0) }) { first, _ in first }
+        let chosen = ids.compactMap { known[$0] }
+        draft.error = ""
+        guard !chosen.isEmpty, chosen.count == ids.count, again || reportProblem(draft, materials) == nil else {
+            draft.error = "有资料已不在资料库，请重新选择。"
+            return
+        }
+        let small = jobs.target(.summary), large = jobs.target(.report)
+        let route = ReviewScope.Targets(planner: small, response: large)
+        guard route.isConfigured else {
+            draft.error = "请检查日常摘要模型、报告模型和服务地址。"
+            return
+        }
+        let subject = draft.subject
+        let question = "洞察长报告：" + subject + draft.focus + draft.depth.rawValue
+        let approval: @MainActor () -> ReviewScope.Confirmation? = { [weak self] in
+            guard let self, let jobs = self.jobs, (try? LibraryLocation(library.location.folder)) == library.location,
+                  let now = try? ReviewReport.materials(ids: ids, in: self.articles, excluding: nil), now.map(\.id) == ids else { return nil }
+            return .init(generation: library.generation, selection: Set(ids),
+                         materials: now.map { .init($0, localLibrary: true, excerpts: self.extracts($0)) },
+                         targets: .init(planner: jobs.target(.summary), response: jobs.target(.report)),
+                         question: question, previous: nil, history: "", limit: LongReport.mostMaterials)
+        }
+        guard let approved = approval(), !route.usesCloud || approved.canSend else {
+            draft.error = "资料、权限或模型已变化，请重新选择。"
+            return
+        }
+        let texts = chosen.map { article in
+            LongReport.Material(id: article.id, title: article.title,
+                                day: (article.modified ?? article.meta.collected).map { $0.formatted(.iso8601.year().month().day()) } ?? "",
+                                text: longReportText(article))
+        }
+        let focus = [subject, draft.focus.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }.joined(separator: "。")
+        let depth = draft.depth
+        let earlier = (used: draft.used, title: draft.title, text: draft.text, writer: draft.writer)
+        draft.used = chosen.map { ($0.id, $0.title) }
+        (draft.stage, draft.wrote) = (.running, true)
+        draft.step = 1
+        draft.detail = ""
+        jobs.review.start("生成洞察长报告") { [weak self] in
+            @MainActor func ask(_ target: ModelConnection, _ prompt: String, _ most: Int) async throws -> String {
+                let request: @MainActor () async throws -> String = {
+                    guard self != nil else { throw LibraryIssue.changed }
+                    return try await model(target, prompt, most)
+                }
+                if route.usesCloud { return try await ReviewScope.send(approved, current: approval, request: request) }
+                try Task.checkCancellation()
+                guard approval() == approved else { throw LibraryIssue.changed }
+                return try await request()
+            }
+            do {
+                let result = try await LongReport.write(texts, focus: focus, depth: depth, smallRoom: small.reportRoom, largeRoom: large.reportRoom,
+                                                        maker: small.description + large.description,
+                                                        cards: draft.cards,
+                                                        small: { prompt, most, _ in try await ask(small, prompt, most) },
+                                                        large: { prompt, most, _ in try await ask(large, prompt, most) }) { step in
+                    switch step {
+                    case let .cards(done, total): (draft.step, draft.detail) = (1, "\(done)/\(total)")
+                    case .outline: (draft.step, draft.detail) = (2, "")
+                    case let .writing(done, total): (draft.step, draft.detail) = (3, "\(done + 1)/\(total)")
+                    }
+                }
+                guard self?.local?.location == library.location else { throw LibraryIssue.changed }
+                let text = ReviewWriting.cited(result.body, count: texts.count).trimmingCharacters(in: .whitespacesAndNewlines)
+                draft.text = text
+                draft.title = draft.title(result.title)
+                draft.writer = large.model
+                draft.stage = .draft
+            } catch {
+                (draft.used, draft.title, draft.text, draft.writer) = earlier
+                draft.stage = again ? .draft : .choosing
+                guard !Task.isCancelled else { return }
+                draft.error = Self.longReportProblem(error)
+            }
+        }
+    }
+}

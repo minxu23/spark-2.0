@@ -11,6 +11,8 @@ struct LibraryText: Sendable {
     let isSummarized: Bool
     let folder: URL
     let rev: Int
+    /// The text of an article that is not in a phone library, as the Mac has it.
+    private var held: String?
 
     static let most = 200_000
 
@@ -29,6 +31,13 @@ struct LibraryText: Sendable {
         tldr = isSummarized ? entry.summary : ""
     }
 
+    init(id: String, title: String, category: String, source: String, day: Date?, text: String) {
+        (self.id, self.title, self.category, self.source, link, rev, folder) = (id, title, category, source, nil, 0, URL(filePath: "/"))
+        self.day = day.map(Self.day) ?? ""
+        collected = self.day
+        (isSummarized, tldr, held) = (true, "", text)
+    }
+
     var kind: String { category.isEmpty ? "文章" : category }
     var compact: String { day.replacing("-", with: "") }
 
@@ -36,6 +45,7 @@ struct LibraryText: Sendable {
     private func body() throws -> String? { try stored().map { $0.utf8.contains(13) ? $0.replacing("\r\n", with: "\n") : $0 } }
 
     private func stored() throws -> String? {
+        if let held { return held }
         for _ in 0..<2 {
             do { return try String(contentsOf: folder.appending(path: LocalLibrary.body(rev)), encoding: .utf8) } catch CocoaError.fileReadNoSuchFile {} catch { throw LocalLibrary.Problem.closed }
             // It was changed since the list was made.

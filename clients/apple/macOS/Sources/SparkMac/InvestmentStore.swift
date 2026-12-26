@@ -103,6 +103,7 @@ final class InvestmentStore {
     private(set) var loaded = false
     var notice: Notice?
     var capture: InvestmentCapture?
+    @ObservationIgnored var longReports: [String: InvestmentLongReport] = [:]
     /// Remembered per project, so opening a source and coming back changes nothing.
     var tabs: [String: InvestmentTab] = [:]
     /// What the person holds, from the local library.
@@ -185,6 +186,7 @@ final class InvestmentStore {
         if before == nil || before != self.library {
             (worth, savedWorth, worthProblem) = ([:], nil, "")
             (portfolio, savedPortfolio, portfolioProblem, portfolioLoaded) = (InvestmentPortfolio(), nil, "", false)
+            longReports = [:]
         }
         libraryTurn += 1
         if library == nil { entries.removeAll { $0.remote == nil }; unreadable = [:] }
@@ -211,6 +213,7 @@ final class InvestmentStore {
         entries.removeAll { $0.id == id }
         drafts.removeAll { $0.project == id }
         fetched[id] = nil
+        longReports[id] = nil
         unanswered[id] = nil
         tabs[id] = nil
         positions[id] = nil
@@ -582,8 +585,9 @@ final class InvestmentStore {
     }
 
     /// Like `write`, for an import that has to know what arrived. Nothing is left waiting to be sent.
-    func deliver(_ id: String, _ changes: [InvestmentChange], material: NewMaterial? = nil) async throws {
-        let before = Set(drafts.map(\.id)), materialID = Self.newID("m")
+    func deliver(_ id: String, _ changes: [InvestmentChange], material: NewMaterial? = nil,
+                 materialID: String = InvestmentStore.newID("m")) async throws {
+        let before = Set(drafts.map(\.id))
         try await write(id, changes, material: material, materialID: materialID)
         let names = changes.map(\.id)
         guard let left = drafts.first(where: {
