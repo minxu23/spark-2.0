@@ -9,6 +9,11 @@ struct MineView: View {
     @State private var adding = false
     @State private var size: (count: Int, bytes: Int)?
     @State private var editor: DocumentEditor?
+    @Environment(Place.self) private var place
+    @Environment(\.isPhone) private var isPhone
+
+    /// On a wide window the notes, the settings and what is about the app stand in a column of their own, as on the other pages.
+    private var isSplit: Bool { !isPhone && place.showsColumn }
 
     var body: some View {
         NavigationStack {
@@ -30,8 +35,18 @@ struct MineView: View {
             }
             .labeledContentStyle(QuietContent())
             .formPage(appearance.palette)
-            .centred()
-            .mainPage("我的") { ToolbarItemGroup { } }
+            // The same width and margins as the three other pages.
+            .modifier(PageMargins())
+            .frame(maxWidth: BlueTopMeasure.widest).frame(maxWidth: .infinity).background(Color.tone(.paper).ignoresSafeArea())
+            .besideColumn(!isPhone, topped: false) {
+                Form { if connection.isLocal { kept } else { keptAlone } }
+                    .labeledContentStyle(QuietContent())
+                    .formPage(appearance.palette)
+                    .contentMargins(.top, 0, for: .scrollContent)
+                    .contentMargins(.horizontal, BlueTopMeasure.margin, for: .scrollContent)
+            }
+            .columnButton()
+            .mainPage("我的", hasColumn: !isPhone) { ToolbarItemGroup { } }
             .task(id: connection.facets.value?.total) { if connection.isLocal { size = await session.librarySize() } }
         }
         .sheet(isPresented: $adding) { AddServiceView().environment(session) }
@@ -65,7 +80,7 @@ struct MineView: View {
         .listRowBackground(Color.tone(.soft))
         drafts
         if let sync = session.librarySync, sync.isPossible, let title = service?.service.title { LibrarySyncSection(sync: sync, service: title) }
-        NotesSection(connection: connection)
+        if !isSplit { NotesSection(connection: connection) }
         Section {
             if let service {
                 NavigationLink { ServicePage().subPage() } label: {
@@ -89,6 +104,14 @@ struct MineView: View {
             FormWords("服务")
         }
         .listRowBackground(Color.tone(.soft))
+        if !isSplit { kept(withNotes: false) }
+    }
+
+    /// What goes to the column: the notes, the settings and what is about the app.
+    private var kept: some View { kept(withNotes: true) }
+
+    @ViewBuilder private func kept(withNotes: Bool) -> some View {
+        if withNotes { NotesSection(connection: connection) }
         Section {
             NavigationLink("阅读与外观") { StyleView(sample: true).subPage() }
             if let episodes = session.episodes {
@@ -119,13 +142,18 @@ struct MineView: View {
         Section { waiting }.listRowBackground(Color.tone(.soft))
         drafts
         if connection.hasTasks { Section { tasks(connection) }.listRowBackground(Color.tone(.soft)) }
-        Section { NavigationLink("阅读与外观") { StyleView(sample: true).subPage() } }.listRowBackground(Color.tone(.soft))
-        NotesSection(connection: connection)
-        ServiceSettings(connection: connection)
+        if !isSplit { keptAlone }
         if session.hasLibrary {
             Section { Button("回到本机资料库", action: session.showLibrary) }.listRowBackground(Color.tone(.soft))
         }
-        about
+        if !isSplit { about }
+    }
+
+    @ViewBuilder private var keptAlone: some View {
+        Section { NavigationLink("阅读与外观") { StyleView(sample: true).subPage() } }.listRowBackground(Color.tone(.soft))
+        NotesSection(connection: connection)
+        ServiceSettings(connection: connection)
+        if isSplit { about }
     }
 
     private var waiting: some View {
@@ -167,6 +195,14 @@ struct MineView: View {
                          : "资料库存在这台设备上，会随设备备份。删除 App 会一起删掉。以前同步到服务的，仍在服务上。" : ""))
         }
         .listRowBackground(Color.tone(.soft))
+    }
+}
+
+private struct PageMargins: ViewModifier {
+    @Environment(\.isPhone) private var isPhone
+
+    func body(content: Content) -> some View {
+        content.contentMargins(.horizontal, isPhone ? nil : BlueTopMeasure.margin, for: .scrollContent)
     }
 }
 

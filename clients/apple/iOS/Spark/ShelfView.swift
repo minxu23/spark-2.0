@@ -31,6 +31,8 @@ struct ShelfView: View {
                     if let episodes { TopicsPage(connection: connection, episodes: episodes) }
                 }
                 .navigationDestination(isPresented: $place.vault) { VaultPage() }
+                // The bar at the side of a Duo is beside the column, yet the split view still keeps room for it here.
+                .ignoresSafeArea(.container, edges: place.showsColumn && !place.isFull ? .trailing : [])
                 .columnButton()
                 .paperBehindTabs()
                 .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)

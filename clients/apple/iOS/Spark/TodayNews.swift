@@ -16,6 +16,8 @@ struct TodayTopContent<Status: View>: View {
 
     @Environment(\.isPhone) private var isPhone
     @Environment(\.colorScheme) private var scheme
+    /// Wide enough for the larger letters of the brief, which then make three lines as on a phone.
+    @State private var isRoomy = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -29,8 +31,9 @@ struct TodayTopContent<Status: View>: View {
                 } else if let edition {
                     Button { read(edition.item.key) } label: {
                         // As many lines as there is room for.
-                        BriefWords(words: edition.words.isEmpty ? edition.item.title : edition.words)
-                            .lettered(isPhone ? .brief : .wideBrief).multilineTextAlignment(.leading)
+                        BriefWords(words: edition.words.isEmpty ? edition.item.title : edition.words, mark: isRoomy ? 20 : 18)
+                            .lettered(isRoomy ? .roomyBrief : isPhone ? .brief : .wideBrief).multilineTextAlignment(.leading)
+                            .frame(maxWidth: isRoomy ? 510 : .infinity, alignment: .topLeading)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).contentShape(.rect)
                     }
                     .buttonStyle(.plain).accessibilityLabel("今日简报，" + edition.words).accessibilityHint("打开今日简报")
@@ -54,19 +57,23 @@ struct TodayTopContent<Status: View>: View {
                 .layoutPriority(1).padding(.top, 14).disabled(isPicking)
             }
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 520 } action: { isRoomy = $0 }
     }
 }
 
 /// The brief, where a number that points to a source stands in a small disc.
 private struct BriefWords: View {
     let words: String
+    /// The size of the discs with the numbers.
+    let mark: CGFloat
 
     var body: some View {
+        let size = mark
         var result = Text(verbatim: "")
         var rest = words[...]
         while let found = rest.firstMatch(of: /\[(\d{1,2})\]/) {
             let number = Int(found.1) ?? 0
-            let mark = (1...50).contains(number) ? Text("\(Image(systemName: "\(number).circle.fill"))").font(.system(size: 18)).foregroundStyle(Color.sourceMark) : Text(verbatim: String(found.0))
+            let mark = (1...50).contains(number) ? Text("\(Image(systemName: "\(number).circle.fill"))").font(.system(size: size)).foregroundStyle(Color.sourceMark) : Text(verbatim: String(found.0))
             result = Text("\(result)\(Text(simplified: String(rest[..<found.range.lowerBound])))\(mark)")
             rest = rest[found.range.upperBound...]
         }

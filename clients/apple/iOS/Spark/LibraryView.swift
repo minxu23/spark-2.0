@@ -205,7 +205,7 @@ struct ShelfListing: View {
 
     @ViewBuilder var body: some View {
         if search != nil { rows } else if list.onlyToday {
-            // Holding a row down leads to choosing several, so a phone needs no third button.
+            // Holding a row down leads to choosing several, so there is no third button.
             rows
                 .besideColumn { todayColumn }
                 .columnButton()
@@ -217,7 +217,6 @@ struct ShelfListing: View {
                         Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: false) }
                     }
                     ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding) }
-                    ToolbarItem(placement: .topBarTrailing) { Menu("更多", systemImage: "ellipsis.circle") { choosing } }
                 }
         } else if gathers {
             // The pages of a meeting and of a programme open within this column. Without a stack of their own they would
@@ -580,23 +579,7 @@ struct ShelfListing: View {
             } else if connection.hasFilters {
                 TodaySections(connection: connection, marks: marks, selection: selection, showsResumed: false)
             }
-            if connection.facets.value != nil {
-                TitledSection {
-                    let shelves = connection.shelves
-                    ForEach(shelves, id: \.self) { filter in
-                        let unread = connection.unread(of: filter) ?? 0
-                        Button { place.open(filter) } label: {
-                            HStack {
-                                Text(filter.title).lettered(.summary).foregroundStyle(Color.tone(.ink))
-                                Spacer(minLength: 0)
-                                if unread > 0 { Text(unread.words).lettered(.status).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
-                            }
-                            .frame(minHeight: 44).contentShape(.rect)
-                        }
-                        .buttonStyle(.plain).linedRow(top: 2, bottom: 2, isLast: filter == shelves.last)
-                    }
-                } header: { SectionTitle("分类") }
-            }
+            ShelfCategories(connection: connection)
         }
         .pageList()
     }

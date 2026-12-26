@@ -82,7 +82,7 @@ extension View {
 enum Lettering {
     case page, status, section, title, readTitle, summary, meta, shelf
     /// The brief on the blue of 「今天」, on a phone and on a wider window, and a field to write in there.
-    case brief, wideBrief, field
+    case brief, wideBrief, roomyBrief, field
     /// The name in a button of 「书架」.
     case tile
     /// A sentence that stands large on the blue of 「复盘」, a line in one of its two cards, and the name of a report there.
@@ -100,6 +100,7 @@ enum Lettering {
         case .shelf: (17, 24, .medium, .body)
         case .brief: (18, 31, .regular, .body)
         case .wideBrief: (17, 30, .regular, .body)
+        case .roomyBrief: (20, 31, .regular, .body)
         case .field: (16, 24, .regular, .callout)
         case .tile: (16, 22, .semibold, .callout)
         case .headline: (27, 38, .bold, .title)

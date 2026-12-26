@@ -6,6 +6,8 @@ extension EnvironmentValues {
     @Entry var isPhone = false
     /// The height of the status bar, for a `BlueTop` that reaches under it.
     @Entry var topRoom: CGFloat = 0
+    /// The column of this page stands around it, so the page itself has only what is left.
+    @Entry var hasOuterColumn = false
     /// How much blue stands above the list of a blue page. Nil on other pages.
     @Entry var bluePull: CGFloat?
     /// On a blue page in the dark, where the colour is painted behind the list and there is no card.
@@ -23,24 +25,42 @@ private struct MainPage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
     let title: String
     @ViewBuilder let buttons: Buttons
     @ToolbarContentBuilder let tools: Tools
+    /// A column of its own stands beside the page when the window has room for one.
+    let hasColumn: Bool
     @Environment(\.isPhone) private var isPhone
+    @Environment(Place.self) private var place
     @State private var isScrolled = false
 
     func body(content: Content) -> some View {
         // A Duo is a phone, whose own rail of four entries is enough.
         let isPad = !isPhone && UIDevice.current.userInterfaceIdiom == .pad
+        // A Duo that is open: the title stands in the page, under a bar, as on the three other pages.
+        let isOpen = !isPhone && !isPad
         content
-            .frame(maxWidth: isPad ? BlueTopMeasure.widest : .infinity).frame(maxWidth: .infinity)
+            .environment(\.isPadTop, isPad)
+            .frame(maxWidth: isPad && !(hasColumn && place.showsColumn) ? BlueTopMeasure.widest : .infinity).frame(maxWidth: .infinity)
             .background(Color.tone(.paper).ignoresSafeArea())
             .navigationTitle(title)
-            .toolbar { if !isPhone, !isPad { tools } }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if isOpen {
+                    // As on the three other pages: the bar stays, so the titles stand at one height.
+                    ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+                    tools
+                }
+            }
             .toolbar(isPhone || isPad ? .hidden : .automatic, for: .navigationBar)
             .onScrolled { isScrolled = $0 }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if isPhone { PageTop(title: title, isScrolled: isScrolled) { buttons } }
                 if isPad { Color.clear.frame(height: PadTop<EmptyView>.height).accessibilityHidden(true) }
+                if isOpen {
+                    Text(title).lettered(.page).foregroundStyle(Color.tone(.ink)).padding(.top, 7).accessibilityAddTraits(.isHeader)
+                        .frame(maxWidth: .infinity, minHeight: BlueTopMeasure.titleRow, alignment: .topLeading)
+                        .padding(.horizontal, BlueTopMeasure.margin)
+                }
             }
-            .overlay(alignment: .top) { if isPad { PadTop(title: title, isScrolled: isScrolled) { buttons } } }
+            .overlay(alignment: .top) { if isPad { PadTop(title: title, isScrolled: isScrolled, hasColumn: hasColumn) { buttons } } }
             .aboveTabs()
     }
 }
@@ -61,6 +81,7 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
     @State private var moved: CGFloat = 0
     /// Another page lies over this one.
     @State private var isCovered = false
+    @Environment(\.hasOuterColumn) private var hasOuterColumn
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
@@ -99,7 +120,7 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
         }
         .frame(maxWidth: widest).frame(maxWidth: .infinity)
         .overlay(alignment: .top) {
-            if isPad { PadTop(title: title, isScrolled: moved > 1, hasColumn: hasColumn) { buttons } }
+            if isPad { PadTop(title: title, isScrolled: moved > 1, hasColumn: hasColumn, hasOuterColumn: hasOuterColumn) { buttons } }
         }
         .background {
             ZStack(alignment: .top) {
@@ -184,6 +205,7 @@ private struct PadTop<Buttons: View>: View {
     let title: String
     let isScrolled: Bool
     var hasColumn = false
+    var hasOuterColumn = false
     @ViewBuilder let buttons: Buttons
     @Environment(Place.self) private var place
     @State private var width = 0.0
@@ -203,7 +225,7 @@ private struct PadTop<Buttons: View>: View {
                 Button("侧栏", systemImage: "sidebar.left") { place.sidebar = true }.buttonStyle(RoundButton()).floating()
                 Spacer(minLength: 8)
                 HStack(spacing: 0) { buttons }.buttonStyle(RoundButton()).floating().fixedSize()
-                if hasColumn, place.column {
+                if hasColumn || hasOuterColumn, place.column {
                     Button(place.columnHidden ? "显示右栏" : "收起右栏", systemImage: "sidebar.right") { place.columnHidden.toggle() }
                         .buttonStyle(RoundButton()).floating().padding(.leading, 8)
                 }
@@ -327,8 +349,8 @@ struct Siblings<Value: Hashable>: View {
 
 extension View {
     /// `tools` are for the bar of the system, which the wider windows keep.
-    func mainPage(_ title: String, @ViewBuilder buttons: () -> some View = { EmptyView() }, @ToolbarContentBuilder tools: () -> some ToolbarContent) -> some View {
-        modifier(MainPage(title: title, buttons: buttons, tools: tools))
+    func mainPage(_ title: String, hasColumn: Bool = false, @ViewBuilder buttons: () -> some View = { EmptyView() }, @ToolbarContentBuilder tools: () -> some ToolbarContent) -> some View {
+        modifier(MainPage(title: title, buttons: buttons, tools: tools, hasColumn: hasColumn))
     }
 
     /// A list as a page of its own, which decides about every distance itself.

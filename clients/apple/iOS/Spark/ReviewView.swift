@@ -40,6 +40,9 @@ struct ReviewView: View {
             Group {
                 if connection.isLocal { ReviewOverview(connection: connection) } else { ServiceReview(connection: connection) }
             }
+            // As in 「书架」.
+            .ignoresSafeArea(.container, edges: place.showsColumn && !place.isFull ? .trailing : [])
+            .columnButton()
             .paperBehindTabs()
             .listWidth(upTo: place.fold)
             .onAppear { overviewShown = true }
@@ -48,6 +51,7 @@ struct ReviewView: View {
             detail
         }
         .navigationSplitViewStyle(.balanced)
+        .besideColumn(!place.isFull) { ReviewColumn(connection: connection) }
         .onChange(of: place.review, initial: true) { front = place.review == nil ? .sidebar : .detail }
         // Going back on a phone closes what was open. A page that goes back inside the column says the same
         // while the overview is not there. Without a correction the column would lose what it shows.
