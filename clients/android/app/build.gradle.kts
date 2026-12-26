@@ -59,6 +59,9 @@ android {
 
     testOptions.unitTests.isIncludeAndroidResources = true
 
+    // The fonts are read where they lie in the package. Unpacked into memory, the first article would wait for them.
+    androidResources.noCompress += listOf("ttf", "otf")
+
     // The article samples run on a device too, because Android has its own regular expressions.
     sourceSets["androidTest"].kotlin.srcDir("../core/src/sharedTest/kotlin")
     sourceSets["androidTest"].assets.srcDir("../../../contracts/formats")

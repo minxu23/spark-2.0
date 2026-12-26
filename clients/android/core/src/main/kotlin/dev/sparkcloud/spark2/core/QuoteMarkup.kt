@@ -4,6 +4,7 @@ import org.commonmark.node.AbstractVisitor
 import org.commonmark.node.Code
 import org.commonmark.node.Emphasis
 import org.commonmark.node.HardLineBreak
+import org.commonmark.node.HtmlInline
 import org.commonmark.node.SoftLineBreak
 import org.commonmark.node.StrongEmphasis
 import org.commonmark.node.Text
@@ -57,6 +58,8 @@ object QuoteMarkup {
         parser.parse("x $text").accept(object : AbstractVisitor() {
             override fun visit(node: Text) = add(node.literal)
             override fun visit(node: Code) = add(node.literal)
+            // What looks like a tag may be a word of the article.
+            override fun visit(node: HtmlInline) = add(node.literal)
             override fun visit(node: SoftLineBreak) = add(" ")
             override fun visit(node: HardLineBreak) = add(" ")
             override fun visit(node: StrongEmphasis) { bold += 1; visitChildren(node); bold -= 1 }

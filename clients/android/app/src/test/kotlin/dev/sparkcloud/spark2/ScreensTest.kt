@@ -494,6 +494,18 @@ let x = 1
         shot("g4-chapter")
     }
 
+    @Test fun theFontThatCameWithTheAppTakesThePlaceOfTheOldDefault() {
+        fun kept(name: String) = app.getSharedPreferences(name, android.content.Context.MODE_PRIVATE)
+        fun of(prefs: android.content.SharedPreferences) = Appearance(prefs, app.appearance.fonts)
+        assertEquals(ReadingStyle.TEXT, of(kept("fresh")).style.body)
+        val old = kept("old").apply { edit().putString("reading", ReadingStyle(body = ReadingStyle.SYSTEM, size = 21.0).kept()).commit() }
+        assertEquals(ReadingStyle(size = 21.0), of(old).style)
+        // What is chosen from then on stays.
+        of(old).let { it.style = it.style.copy(body = ReadingStyle.SYSTEM) }
+        assertEquals(ReadingStyle.SYSTEM, of(old).style.body)
+        assertTrue(app.appearance.fonts.typeface(ReadingStyle.TEXT) != android.graphics.Typeface.DEFAULT)
+    }
+
     @Test fun theIconChangesAfterThePersonHasLeft() {
         start()
         val kept = app.getSharedPreferences("appearance", android.content.Context.MODE_PRIVATE)

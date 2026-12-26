@@ -892,8 +892,7 @@ fun NotesScreen(page: ReaderPage, place: Place, isBeside: Boolean = false, close
             val spot = state.spots[highlight.id]
             val first = state.spots[joined.parts[0].id]
             Panel {
-                if (joined.quote == null) Text("这处划线在新的正文里没有找到。", color = Spark.colors.muted)
-                QuoteRecord(joined.quote, highlight.note).takeIf { joined.quote != null || highlight.note.isNotEmpty() }
+                QuoteRecord(joined.quote, highlight.note)
                 if (spot == null) Meta("正文改过，找不到这处的位置。")
                 if (highlight.id in state.moved) Moved(page, highlight.id) else trouble(state, highlight)?.let { Text(it, color = Spark.colors.warm, style = Spark.meta) }
                 Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {

@@ -46,18 +46,18 @@ class Appearance(private val kept: SharedPreferences, val fonts: FontShelf) {
     private var chosen by mutableStateOf(DayNight.entries.firstOrNull { it.name == kept.getString("look", null) } ?: DayNight.SYSTEM)
     private var words by mutableStateOf(Bilingual.Language.entries.firstOrNull { it.name == kept.getString("language", null) } ?: Bilingual.Language.BOTH)
 
+    var style: ReadingStyle
+        get() = reading
+        set(new) { reading = new; kept.edit().putString("reading", new.kept()).apply() }
     init {
         // Until 霞鹜文楷 became the face of the text, the system's was written down with any other change to the look, chosen or not.
         // It is taken for unchosen once; whatever is chosen from then on stays.
         if (!kept.getBoolean("textFace", false)) {
-            if (kept.contains("reading") && reading.body == ReadingStyle.SYSTEM) reading = reading.copy(body = ReadingStyle.TEXT)
-            kept.edit().putBoolean("textFace", true).putString("reading", reading.kept()).apply()
+            if (kept.contains("reading") && reading.body == ReadingStyle.SYSTEM) style = reading.copy(body = ReadingStyle.TEXT)
+            kept.edit().putBoolean("textFace", true).apply()
         }
     }
 
-    var style: ReadingStyle
-        get() = reading
-        set(new) { reading = new; kept.edit().putString("reading", new.kept()).apply() }
     var palette: Palette
         get() = colors
         set(new) { colors = new; kept.edit().putString("palette", new.name).apply() }
