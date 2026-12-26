@@ -275,7 +275,7 @@ struct ServiceAttachmentTests {
         #expect(!FileManager.default.fileExists(atPath:parent.path))
         let saved = try await sync.confirmDownload(plan)
         let path = saved.path
-        #expect(path.hasPrefix(sync.library.prefix + "笔记/服务同步/原题 - "))
+        #expect(path.hasPrefix(sync.library.prefix + "笔记/服务同步/原题（服务副本）"))
         let folder = try #require(saved.attachmentFolder)
         let names = try FileManager.default.contentsOfDirectory(atPath:folder.path)
         let attachment = folder.appendingPathComponent(try #require(names.first))

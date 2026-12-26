@@ -32,17 +32,15 @@ final class ArticlePDF: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWi
         }
         let place = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try files.createDirectory(at: place, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let target = place.appendingPathComponent(name(article.title) + ".pdf")
+        let target = place.appendingPathComponent(name(article.title, date: article.meta.published ?? article.meta.collected ?? article.modified ?? .now) + ".pdf")
         try await ArticlePDF(article, library).print(to: target)
         guard let document = PDFDocument(url: target), document.pageCount > 0 else { throw Failure.unavailable }
         return target
     }
 
-    static func name(_ title: String) -> String {
-        let unsafe = CharacterSet.controlCharacters.union(.init(charactersIn: "/\\:*?\"<>|"))
-        let clean = ServiceSync.Outgoing.publicText(title).components(separatedBy: unsafe).joined(separator: " ")
-            .split(whereSeparator: \.isWhitespace).joined(separator: " ").drop { $0 == "." || $0 == " " }
-        return clean.isEmpty ? "文章" : String(clean.prefix(60))
+    /// 「20261226_标题」, the same form as the files of the library.
+    static func name(_ title: String, date: Date) -> String {
+        LibraryWriter.datedArchiveStem(ServiceSync.Outgoing.publicText(title), day: LibraryWriter.dayStamp(date))
     }
 
     private func print(to target: URL) async throws {

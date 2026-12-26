@@ -120,7 +120,7 @@ struct MeetingCollectionTests {
         jobs.summarizeMeeting(summary, workspace: workspace, approval: setup ? (jobs.meetingTarget.provider == .local ? nil : jobs.meetingTarget) : approval,
                               ask: { instruction, _ in await MainActor.run { reply(instruction) } })
         await jobs.task?.value
-        let path = "Spark/会议/示例大会 2026/大会总结.md"
+        let path = "Spark/会议/示例大会 2026/" + LibraryWriter.dayStamp(.now) + "_大会总结：示例大会 2026.md"
         let made = try LibraryWriter.latest(location, path: path)
         #expect(MeetingSummary.untouched(made))
         #expect(made.contains("](<transcripts/a.md>)") && made.contains("乙题 ［1］") && !made.contains("不存在"))
@@ -134,7 +134,7 @@ struct MeetingCollectionTests {
         let second = try LibraryWriter.latest(location, path: path)
         #expect(MeetingSummary.untouched(second))
         try LibraryWriter.write(location, path: path, text: second + "\n我的补充\n", expected: second)
-        #expect(try summary.store({ _ in "再新" }, folder: "Spark/会议/示例大会 2026", library: library) { _ in true }.hasSuffix("大会总结 2.md"))
+        #expect(try summary.store({ _ in "再新" }, folder: "Spark/会议/示例大会 2026", library: library) { _ in true }.hasSuffix("_大会总结：示例大会 2026_2.md"))
         #expect(try LibraryWriter.latest(location, path: path).contains("我的补充"))
     }
 
@@ -169,7 +169,18 @@ struct MeetingCollectionTests {
             let summary = MeetingSummary(name: "GTC: 示例", topics: [], series: article.seriesName, year: year)
             paths.append(try summary.store({ _ in year }, folder: folder, library: library) { _ in true })
         }
-        #expect(paths == [folder + "/大会总结 2025.md", folder + "/大会总结 2026.md"])
+        let day = LibraryWriter.dayStamp(.now)
+        #expect(paths == ["2025", "2026"].map { folder + "/" + day + "_大会总结：GTC 示例 " + $0 + ".md" })
+
+        // A long name keeps the year.
+        let long = String(repeating: "长", count: 70)
+        let both = try ["2025", "2026"].map { year in try MeetingSummary(name: long, topics: [], year: year).store({ _ in year }, folder: folder, library: library) { _ in true } }
+        #expect(both[0].hasSuffix(" 2025.md") && both[1].hasSuffix(" 2026.md"))
+
+        // One made under the old name is replaced where it lies.
+        let old = MeetingSummary(name: "旧会", topics: [])
+        try LibraryWriter.write(library.location, path: folder + "/大会总结.md", text: old.file("旧会 大会总结", body: "旧"))
+        #expect(try old.store({ _ in "新" }, folder: folder, library: library) { _ in true } == folder + "/大会总结.md")
         let fresh = try await LocalLibrary.load(LocalLibrary.scan(library.location))
         #expect(fresh.articles.first { $0.documents.first?.path == paths[0] }?.edition == article.edition)
     }

@@ -7202,7 +7202,7 @@ test("本周复盘摘录自己的资料，每周一篇，原文里的符号不�
   assert.equal(puts.length, 2);
   assert.notEqual(puts[0].request, puts[0].id);
   assert.notEqual(puts[0].id, puts[1].id);
-  assert.match(title, /^本周复盘 \d{4}-\d{2}-\d{2}$/);
+  assert.match(title, /^周复盘：\d{4}年\d{1,2}月\d{1,2}日$/);
   assert.equal(category, "报告");
   assert.match(body, /本周共收录或修改 2 篇[\s\S]*## 信息 · 1 篇\n\n### \\# \[标题\]\n\n1\\. &lt;b>摘要[\s\S]*## 播客 · 1 篇\n\n### 第二篇/);
   assert.doesNotMatch(body, /旧报告/);

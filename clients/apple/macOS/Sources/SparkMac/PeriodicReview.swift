@@ -26,8 +26,7 @@ enum PeriodicReview {
     }
     let kind = weekly ? "报告" : "简报"
     let stamp = periodStamp(period.start, calendar: calendar)
-    let titlePrefix = weekly ? "本周复盘 " : "今日简报 "
-    let title = titlePrefix + stamp
+    let title = editionTitle(weekly: weekly, stamp: stamp), earlier = earlierTitle(weekly: weekly, stamp: stamp)
     let path = LibraryWriter.periodPath(library, weekly: weekly, stamp: stamp)
     var covered = Set<String>()
     var previous: (through: Date, hasCoverage: Bool)?
@@ -44,16 +43,21 @@ enum PeriodicReview {
         return collected
       }
     }
-    for issue in library.articles where issue.kind == kind && issue.title.hasPrefix(titlePrefix) {
-      let issueStamp = String(issue.title.dropFirst(titlePrefix.count))
-      guard issueStamp.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}/) != nil else {continue}
+    for issue in library.articles where issue.kind == kind {
+      guard let issueStamp = editionStamp(issue.title, weekly: weekly) else {continue}
       for (candidate, original) in issue.originals {
         let text = issueStamp == stamp ? try? LibraryWriter.latest(library.location, path: candidate) : original
-        guard let text, let edition = periodEdition(text, weekly: weekly, at: candidate, in: library, stamp: issueStamp,
-                                                   calendar: calendar) else {continue}
+        guard let text, let edition = periodEdition(text, titled: issue.title, weekly: weekly, at: candidate, in: library,
+                                                   stamp: issueStamp, calendar: calendar) else {continue}
         if issueStamp == stamp {return .alreadyExists}
         includePrior(edition.through ?? legacyCutoff(issue, stamp: issueStamp), items: edition.items)
       }
+    }
+    // The list may not know an edition under the old name yet, and the new name would not run into it.
+    if let old = try? LibraryWriter.latest(library.location, path: LibraryWriter.earlierPeriodPath(library, weekly: weekly, stamp: stamp)),
+       periodEdition(old, titled: earlier, weekly: weekly, at: LibraryWriter.earlierPeriodPath(library, weekly: weekly, stamp: stamp),
+                     in: library, stamp: stamp, calendar: calendar) != nil {
+      return .alreadyExists
     }
     let carryStart = previous.flatMap { issue in
       issue.hasCoverage ? calendar.dateInterval(of:weekly ? .weekOfYear : .day,for:issue.through)?.start : nil
@@ -102,12 +106,36 @@ enum PeriodicReview {
         // An occupied path may also be a directory or a link. Never follow it.
       }
       if let existing = try? LibraryWriter.latest(library.location, path: candidate),
-         periodEdition(existing, weekly: weekly, at: candidate, in: library, stamp: stamp, calendar: calendar) != nil {
+         periodEdition(existing, titled: title, weekly: weekly, at: candidate, in: library, stamp: stamp, calendar: calendar) != nil {
         return .alreadyExists
       }
       try checkAuthorization()
       number += 1
     }
+  }
+
+  /// 「今日简报：2026年12月26日」, or 「周复盘：2026年12月21日」 for the week that begins that day.
+  static func editionTitle(weekly: Bool, stamp: String) -> String {
+    let d = stamp.split(separator: "-").compactMap { Int($0) }
+    let name = weekly ? "周复盘：" : "今日简报："
+    return d.count == 3 ? name + "\(d[0])年\(d[1])月\(d[2])日" : name + stamp
+  }
+
+  private static func earlierTitle(weekly: Bool, stamp: String) -> String {
+    (weekly ? "本周复盘 " : "今日简报 ") + stamp
+  }
+
+  /// The day of an edition, as 2026-12-26, from a title of either form. Nil for any other title.
+  static func editionStamp(_ title: String, weekly: Bool) -> String? {
+    let old = weekly ? "本周复盘 " : "今日简报 "
+    if title.hasPrefix(old) {
+      let stamp = String(title.dropFirst(old.count))
+      return stamp.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}/) != nil ? stamp : nil
+    }
+    let new = weekly ? "周复盘：" : "今日简报："
+    guard title.hasPrefix(new), let d = title.dropFirst(new.count).wholeMatch(of: /([0-9]{4})年([0-9]{1,2})月([0-9]{1,2})日/),
+          let month = Int(d.2), let day = Int(d.3) else {return nil}
+    return "\(d.1)-" + String(format: "%02d-%02d", month, day)
   }
 
   private static func periodStamp(_ start: Date, calendar: Calendar) -> String {
@@ -116,15 +144,16 @@ enum PeriodicReview {
   }
 
   private static func periodEdition(
-    _ original: String, weekly: Bool, at path: String, in library: LocalLibrary, stamp: String, calendar: Calendar
+    _ original: String, titled title: String, weekly: Bool, at path: String, in library: LocalLibrary, stamp: String, calendar: Calendar
   ) -> (through: Date?, items: Substring?)? {
-    let title = (weekly ? "本周复盘 " : "今日简报 ") + stamp
-    let old = LibraryWriter.priorPeriodPath(library, weekly: weekly, title: title)
+    let old = LibraryWriter.priorPeriodPath(library, weekly: weekly, title: earlierTitle(weekly: weekly, stamp: stamp))
     let legacy = path == old || (weekly && path == "output/复盘/" + (old as NSString).lastPathComponent)
-    let canonical = LibraryWriter.periodPath(library, weekly: weekly, stamp: stamp)
-    let stem = String(canonical.dropLast(3))
-    let numbered = path.hasPrefix(stem) && path.dropFirst(stem.count).wholeMatch(of: /_[0-9]+\.md/) != nil
-    guard legacy || path == canonical || numbered else {return nil}
+    let current = [LibraryWriter.periodPath(library, weekly: weekly, stamp: stamp),
+                   LibraryWriter.earlierPeriodPath(library, weekly: weekly, stamp: stamp)].contains { canonical in
+      let stem = String(canonical.dropLast(3))
+      return path == canonical || path.hasPrefix(stem) && path.dropFirst(stem.count).wholeMatch(of: /_[0-9]+\.md/) != nil
+    }
+    guard legacy || current else {return nil}
 
     let text = original.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}"))
       .replacingOccurrences(of: "\r\n", with: "\n")

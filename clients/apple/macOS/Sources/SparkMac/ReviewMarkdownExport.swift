@@ -32,11 +32,9 @@ struct ReviewMarkdownExport: Sendable {
         notes = journal?.privateExtracts(article) ?? []
         self.source = source
         destination = try LibraryLocation(folder)
-        let title = article.title.components(separatedBy: CharacterSet.controlCharacters.union(
-            CharacterSet(charactersIn: "/\\:*?\"<>|"))).joined(separator: " ")
-            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        let stem = String((title.isEmpty ? "阅读摘录" : title).unicodeScalars.prefix(48)) + "（含私人批注）"
+        let day = article.meta.published ?? article.meta.collected ?? article.modified ?? .now
+        let stem = LibraryWriter.datedArchiveStem(article.title.isEmpty ? "阅读摘录" : article.title, day: LibraryWriter.dayStamp(day))
+            + (notes.isEmpty ? "" : "（含私人批注）")
         var candidate = stem + ".md"
         var number = 1
         while LibraryWriter.occupied(destination, candidate) {

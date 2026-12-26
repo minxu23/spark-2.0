@@ -807,14 +807,20 @@ globalThis.createShelf = host => {
     if (!canWeek() || writing) return;
     const active = ticket, before = place(), start = monday(), since = start.getTime() / 1000;
     const pad = number => String(number).padStart(2, "0");
-    const title = `本周复盘 ${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`;
+    const title = `周复盘：${start.getFullYear()}年${start.getMonth() + 1}月${start.getDate()}日`;
+    // Written before the name changed, it still counts.
+    const earlier = `本周复盘 ${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`;
     const held = $("main-list").contains(document.activeElement);
     writing = true;
     redraw();
     try {
-      const { items: known } = await post("shelf", { query: title, after: "", today: 0, category: "报告", owned: "mine" });
-      if (active !== ticket) return;
-      const written = known.find(item => item.kind === "doc" && item.title === title);
+      let written;
+      for (const name of [title, earlier]) {
+        const { items: known } = await post("shelf", { query: name, after: "", today: 0, category: "报告", owned: "mine" });
+        if (active !== ticket) return;
+        written = known.find(item => item.kind === "doc" && item.title === name);
+        if (written) break;
+      }
       if (written) {
         return shown(written.id, "本周复盘已经有了。要重新生成，请先把它移到废纸篓。", before);
       }

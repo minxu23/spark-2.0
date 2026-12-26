@@ -2452,9 +2452,19 @@ function drawRemarks(reader) {
   if (held !== undefined) [...place.querySelectorAll("button")].find(entry => entry.dataset.value === held)?.focus({ preventScroll: true });
 }
 
+// 「20261226_标题」, as the files of the library are named. `day` is a date as written or a Date; today without one.
+function fileStem(title, day) {
+  const written = typeof day === "string" && day.match(/(\d{4})\D{0,3}?(\d{1,2})\D{0,3}?(\d{1,2})/);
+  const date = day instanceof Date ? day : written ? new Date(written[1], written[2] - 1, written[3]) : new Date();
+  const stamp = date.getFullYear() * 10000 + (date.getMonth() + 1) * 100 + date.getDate();
+  const name = title.trim().replace(/\.md$/i, "")
+    .replace(/^(\d{4})[-.]?(\d{2})[-.]?(\d{2})(?:[_\s]+|$)/, (all, y, m, d) => y + m + d === String(stamp) ? "" : all)
+    .replace(/[\\/:*?"<>|#^[\]\u200b\p{Cc}]/gu, " ").replace(/\s+/g, " ").replace(/^[. ]+|[. ]+$/g, "");
+  return `${stamp}_${Array.from(name).slice(0, 60).join("").trim() || "未命名"}`;
+}
+
 // The text as it is kept: both parts of an episode, or the article.
-const saveText = (title, text) => download(text,
-  `${title.replace(/[\\/:*?"<>|\p{Cc}\p{Cf}]/gu, " ").replace(/^[\s.]+|\s+$/g, "").slice(0, 80) || "资料"}.md`, "text/markdown;charset=utf-8");
+const saveText = (name, text) => download(text, name + ".md", "text/markdown;charset=utf-8");
 
 function notesText(reader) {
   const quote = text => text.split(/\r\n?|\n/).map(line => "> " + line).join("\n");
@@ -2470,7 +2480,9 @@ function downloadText(reader, withNotes) {
   if (withNotes && hasContinuity("exactMarks") && !exact.list(reader)) return notify("划线和笔记还没有读到，请稍后再下载。", true);
   const { kind, data } = reader;
   const parts = [`# ${data.title || readingKind(kind)}`, ...(kind === "job" && data.summary?.trim() ? ["## 小结", data.summary, "## 整理稿"] : []), data.body ?? "", withNotes ? notesText(reader) : ""];
-  saveText(data.title || readingKind(kind), parts.filter(part => part.trim()).join("\n\n") + "\n");
+  const notes = withNotes && notesText(reader);
+  const day = reader.dated || (data.updated > 0 ? new Date(data.updated * 1000) : undefined);
+  saveText(fileStem(data.title || readingKind(kind), day) + (notes ? "（含私人批注）" : ""), parts.filter(part => part.trim()).join("\n\n") + "\n");
 }
 
 const flagWords = { starred: ["加星标", "取消星标"], later: ["稍后再读", "移出稍后再读"], read: ["标为读过", "标为没读"] };
@@ -2581,6 +2593,7 @@ function renderReader(reader, focusAction) {
   const byline = !origin ? facts : [category ? esc(category) : "", origin.address ? `<a href="${esc(origin.address)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${esc(from)}</a>` : esc(from),
     origin.published ? esc(`${origin.published}发布`) : "", origin.collected ? esc(`${origin.collected}收录`) : "",
     !origin.published && !origin.collected && data.updated > 0 ? esc(date(data.updated)) : ""].filter(Boolean).join("，");
+  reader.dated = origin?.published || origin?.collected || "";
   const flag = name => `<button type="button" class="flag" data-action="reader-flag" data-value="${name}" hidden><svg class="icon" aria-hidden="true"><use href="#i-${name}"></use></svg></button>`;
   const panel = (name, id, label) => `<button type="button" id="${id}-toggle" data-action="reader-panel" data-value="${name}" aria-controls="${id}" hidden>${label}</button>`;
   const column = $("reader-side")?.scrollTop ?? 0;
@@ -4787,7 +4800,7 @@ answers = globalThis.createAnswers({
   capabilities: () => capabilities, lost: () => disconnect("会话已失效，请重新连接。", true),
   listed: asksHere, gathered, review: () => content, picks: () => picks, sources: reviewSources, paragraphs, quote: readerView.quote, most: mostPicks, pick: addPicks,
   size: words => new TextEncoder().encode(JSON.stringify([reviewSources(), content, words])).length,
-  reportKey: text => JSON.stringify([text, reviewSources()]), reading: () => reading, save: saveText, added: addedToShelf,
+  reportKey: text => JSON.stringify([text, reviewSources()]), reading: () => reading, save: (title, text) => saveText(fileStem(title), text), added: addedToShelf,
   expiring: () => reviewDeadline > 0,
   // A last word that needs no answer, also when this session is just ending.
   tell: (operation, data) => {
@@ -4848,7 +4861,7 @@ editor = globalThis.createEditor({
 
 // investment.js is optional: without it the page works as before.
 research = globalThis.createInvestment?.({
-  $, esc, button, option, modal, notify, post, errorText, disconnect, paragraphs, download,
+  $, esc, button, option, modal, notify, post, errorText, disconnect, paragraphs, download, fileStem,
   offline: connectionFailure, link: (url, label) => externalLink(url, label) || esc(label),
   capabilities: () => capabilities, sources: () => inbox?.sources.filter(source => !source.id.startsWith("single-")) ?? [],
   fillColumn, rerender: render, showing: () => view === "research",

@@ -235,4 +235,11 @@ import Testing
         one.link = "https://a.example/b"
         #expect(PhoneBrief.line(one) == "[【坏】(x)](https://a.example/b)，信息")
     }
+
+    @Test func theTitleSaysTheYear() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let day = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 8)))
+        #expect(PhoneBrief.title(day, calendar) == "今日简报：2026年12月26日")
+    }
 }

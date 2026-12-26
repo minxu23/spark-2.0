@@ -177,13 +177,19 @@ struct InvestmentFiles: Sendable {
         var name = info.name.components(separatedBy: invalid).joined(separator: " ").trimmingCharacters(in: .whitespaces)
         while name.hasPrefix(".") { name.removeFirst() }
         name = String(name.prefix(40)).trimmingCharacters(in: .whitespaces)
-        let id = (name.isEmpty ? "项目" : name) + "_" + UUID().uuidString.lowercased().prefix(8)
+        let base = name.isEmpty ? "项目" : name
+        var id = base, number = 1
+        while LibraryWriter.occupied(location, prefix + Self.folder + "/" + id) {
+            number += 1
+            id = base + "_\(number)"
+        }
         let directory = try open(id, create: true)
         defer { try? directory.close() }
         let commit = InvestmentCommit(at: now, items: [.init(project: info)] + items)
+        // A log that is already there belongs to someone else, and nothing is removed then.
+        let file = try openLog(directory, flags: O_CREAT | O_EXCL)
+        defer { try? file.close() }
         do {
-            let file = try openLog(directory, flags: O_CREAT | O_EXCL)
-            defer { try? file.close() }
             try append(commit, to: file, torn: false)
             _ = fsync(directory.fileDescriptor)
         } catch {
