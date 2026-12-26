@@ -2457,7 +2457,8 @@ function fileStem(title, day) {
   const written = typeof day === "string" && day.match(/(\d{4})\D{0,3}?(\d{1,2})\D{0,3}?(\d{1,2})/);
   const date = day instanceof Date ? day : written ? new Date(written[1], written[2] - 1, written[3]) : new Date();
   const stamp = date.getFullYear() * 10000 + (date.getMonth() + 1) * 100 + date.getDate();
-  const name = title.trim().replace(/\.md$/i, "").replace(new RegExp(`^${stamp}(?:[_\\s]+|$)`), "")
+  const name = title.trim().replace(/\.md$/i, "")
+    .replace(/^(\d{4})[-.]?(\d{2})[-.]?(\d{2})(?:[_\s]+|$)/, (all, y, m, d) => y + m + d === String(stamp) ? "" : all)
     .replace(/[\\/:*?"<>|#^[\]\u200b\p{Cc}]/gu, " ").replace(/\s+/g, " ").replace(/^[. ]+|[. ]+$/g, "");
   return `${stamp}_${Array.from(name).slice(0, 60).join("").trim() || "未命名"}`;
 }

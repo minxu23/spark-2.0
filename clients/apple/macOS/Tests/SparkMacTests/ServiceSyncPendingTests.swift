@@ -64,14 +64,11 @@ import Testing
         #expect(try String(contentsOf:marker,encoding:.utf8) == note.lastPathComponent)
     }
 
-    // A download that an earlier version of Spark began keeps the name that version chose.
-    @Test func finishesWhatAnEarlierVersionBegan() async throws {
-        let (sync,note,marker) = try await interrupted()
-        let identity = String(marker.lastPathComponent.dropFirst(".spark2-sync-".count))
-        let lines = try String(contentsOf:marker,encoding:.utf8).components(separatedBy:"\n")
-        #expect(lines.count == 3 && lines[1] == note.lastPathComponent)
-        let old = note.deletingLastPathComponent().appendingPathComponent("标题 - " + identity + ".md")
-        #expect(!FileManager.default.fileExists(atPath:old.path))
-        _ = sync
+    @Test func anUnfinishedDownloadKeepsItsName() async throws {
+        let (sync,note,_) = try await interrupted()
+        let other = ServiceConnection.Document(id:"other",owner:"owner",title:"标题",rev:1,body:"另一篇",archived:false)
+        let second = try sync.accept(other)
+        #expect((second.path as NSString).lastPathComponent == "标题（服务副本）_2.md")
+        #expect(try sync.accept(document()).path.hasSuffix(note.lastPathComponent))
     }
 }

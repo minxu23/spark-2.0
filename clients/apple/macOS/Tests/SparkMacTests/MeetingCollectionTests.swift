@@ -172,6 +172,11 @@ struct MeetingCollectionTests {
         let day = LibraryWriter.dayStamp(.now)
         #expect(paths == ["2025", "2026"].map { folder + "/" + day + "_大会总结：GTC 示例 " + $0 + ".md" })
 
+        // A long name keeps the year.
+        let long = String(repeating: "长", count: 70)
+        let both = try ["2025", "2026"].map { year in try MeetingSummary(name: long, topics: [], year: year).store({ _ in year }, folder: folder, library: library) { _ in true } }
+        #expect(both[0].hasSuffix(" 2025.md") && both[1].hasSuffix(" 2026.md"))
+
         // One made under the old name is replaced where it lies.
         let old = MeetingSummary(name: "旧会", topics: [])
         try LibraryWriter.write(library.location, path: folder + "/大会总结.md", text: old.file("旧会 大会总结", body: "旧"))

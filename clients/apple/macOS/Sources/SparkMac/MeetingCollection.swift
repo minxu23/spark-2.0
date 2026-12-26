@@ -266,10 +266,11 @@ struct MeetingSummary: Sendable {
     func store(_ body: (String) throws -> String, folder: String, library: LocalLibrary, now: Date = Date(),
                replace: (String) -> Bool) throws -> String {
         // Several years of a meeting may share one folder.
-        let year = self.year.isEmpty || name.contains(self.year) ? "" : " " + self.year
-        let title = "大会总结：" + name + year
+        // A long name is shortened before the year, so that two years never share one file name.
+        let short = String(String.UnicodeScalarView(name.unicodeScalars.prefix(48)))
+        let title = "大会总结：" + short + (year.isEmpty || short.contains(year) ? "" : " " + year)
         let stem = LibraryWriter.datedArchiveStem(title, day: LibraryWriter.dayStamp(now))
-        let dated = String(stem.dropFirst(9)), old = "大会总结" + year
+        let dated = String(stem.dropFirst(9)), old = "大会总结" + (year.isEmpty || name.contains(year) ? "" : " " + year)
         // One made before, under the old name or the new one, is found and replaced in place.
         let there = (try? FileManager.default.contentsOfDirectory(atPath: library.location.folder.appendingPathComponent(folder).path)) ?? []
         for file in there.filter({ isEarlier($0, dated: dated, old: old) }).sorted() {

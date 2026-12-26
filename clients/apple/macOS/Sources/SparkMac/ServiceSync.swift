@@ -134,6 +134,16 @@ import Foundation
         name.wholeMatch(of: /.+（服务副本）(_[0-9]{1,3})?\.md/) != nil
     }
 
+    private func pendingNames(_ folder: URL, in parent: Int32) throws -> Set<String> {
+        var names = Set<String>()
+        for entry in try FileManager.default.contentsOfDirectory(atPath:folder.path) where entry.hasPrefix(".spark2-sync-") {
+            guard let record = try? LibraryWriter.read(parent,entry,limit:Self.recordBytes) else { continue }
+            let lines = String(decoding:record,as:UTF8.self).components(separatedBy:"\n")
+            if lines.count == 3, lines[0] == "pending-v2" { names.insert(lines[1]) }
+        }
+        return names
+    }
+
     private func reserveCopy(_ value: String, as reservation: String, beside path: String, in parent: Int32,
                              replacing pending: Data? = nil) throws {
         let root = library.location
@@ -249,8 +259,10 @@ import Foundation
         } else {
             // The first name of this title that no file has.
             let stem = String(LibraryWriter.datedArchiveStem(plan.title,day:"00000000").dropFirst(9)) + "（服务副本）"
+            // A download that has not finished holds its name too, though no file has it yet.
+            let held = try pendingNames(root.folder.appendingPathComponent(prefix),in:parent)
             var candidate = stem + ".md", number = 1
-            while try hasEntry(candidate,in:parent) {
+            while try held.contains(candidate) || hasEntry(candidate,in:parent) {
                 number += 1
                 guard number <= 999 else { throw LibraryWriter.Conflict() }
                 candidate = stem + "_\(number).md"
