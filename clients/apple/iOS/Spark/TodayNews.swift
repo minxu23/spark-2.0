@@ -88,7 +88,7 @@ struct TodayAsk: View {
             .padding(.leading, 20).padding(.trailing, 7).frame(maxWidth: .infinity, minHeight: BlueTopMeasure.barHeight)
             .background(Color.askField, in: Capsule()).contentShape(.rect)
         }
-        .buttonStyle(.plain).accessibilityHint("向整个资料库提问").disabled(isPicking)
+        .buttonStyle(.plain).accessibilityHint("提问，或让 Spark 整理资料库").disabled(isPicking)
     }
 }
 
@@ -144,14 +144,14 @@ struct BatchRow: View {
     }
 }
 
-/// Questions to the whole library, over 「今天」, so that back leads here.
+/// Questions and things to do, over 「今天」, so that back leads here.
 struct AskCover: View {
     let episodes: Episodes
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            DiscussionView(discussion: episodes.discussion(.library))
+            AgentView(organizer: episodes.organizer, episodes: episodes)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
         }
     }

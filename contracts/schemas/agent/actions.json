@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "about": "智能体能做的动作。direct 直接做并可撤销，card 先给卡片，answer 只读。没有列出的动作一律做不了，包括删除、对外分享或发布、确认研究判断、改密钥和花费上限。",
+  "most_direct": 50,
+  "conditions": ["categories", "domains", "source_contains", "title_contains", "has_tag", "lacks_tag", "date_from", "date_to", "articles"],
+  "actions": {
+    "mark": {"fields": ["flag", "on", "where"], "tier": "direct", "note": "flag 为 read 时先给卡片"},
+    "fold": {"fields": ["name", "where"], "tier": "direct"},
+    "delete_rule": {"fields": ["rule"], "tier": "direct"},
+    "add_tag": {"fields": ["tag", "where"], "tier": "direct"},
+    "remove_tag": {"fields": ["tag", "where"], "tier": "direct"},
+    "merge": {"fields": ["src", "dst"], "tier": "direct"},
+    "query": {"fields": ["where"], "tier": "answer"},
+    "rename_source": {"fields": ["source", "name"], "tier": "card"},
+    "edit": {"fields": ["key", "value", "where"], "tier": "card"},
+    "replace_text": {"fields": ["find", "replace", "case_sensitive", "where"], "tier": "card"},
+    "write_note": {"fields": ["article", "note"], "tier": "card"},
+    "collect": {"fields": ["address"], "tier": "card", "note": "网址必须是本人在对话里写过的"},
+    "subscribe": {"fields": ["address", "name", "kind", "group"], "tier": "card", "note": "网址必须是本人在对话里写过的"},
+    "summarize": {"fields": ["where"], "tier": "card", "note": "调用模型，可能产生费用"},
+    "review": {"fields": ["kind", "days", "months", "topic", "where"], "tier": "card", "note": "调用模型，可能产生费用"}
+  }
+}

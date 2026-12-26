@@ -121,13 +121,15 @@ struct DiscussionView: View {
     }
 }
 
-private struct TurnView: View {
+struct TurnView: View {
     let turn: Discussion.Turn
+    /// False where the question stands above it already.
+    var showsQuestion = true
     let open: (Discussion.Source) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(simplified: turn.question).font(.rowTitle).textSelection(.enabled).accessibilityAddTraits(.isHeader)
+            if showsQuestion { Text(simplified: turn.question).font(.rowTitle).textSelection(.enabled).accessibilityAddTraits(.isHeader) }
             AnswerView(text: turn.answer)
             if !turn.remark.isEmpty { Text(simplified: turn.remark).font(.meta).foregroundStyle(Color.tone(.muted)) }
             if !turn.sources.isEmpty {

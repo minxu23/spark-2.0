@@ -270,7 +270,7 @@ private struct ShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
-/// All articles of a source as one row, which opens them.
+/// All articles of a source, or of a group that the person asked for, as one row, which opens them.
 struct FoldedRow: View {
     let connection: Connection
     /// The one that stands first.
@@ -280,26 +280,29 @@ struct FoldedRow: View {
     @Environment(MobileSession.self) private var session
 
     private var source: String { item.source ?? "" }
-    private func fold(_ on: Bool) { Task { await connection.setFolded(source, on) } }
+    private func unfold(_ rule: FoldRule?) {
+        if let rule { _ = connection.folded.remove(rule: rule.id) } else { Task { await connection.setFolded(source, false) } }
+    }
 
     var body: some View {
-        let tally = connection.isLocal ? session.subscriptions?.tallies[source] : nil
-        let count = tally?.count ?? connection.facets.value?.sources.first { $0.name == source }?.count
-        Button { place.open(source: source) } label: {
+        let rule = connection.foldRule(of: item)
+        let tally = rule.map { connection.folded.tallies[$0.id] } ?? (connection.isLocal ? session.subscriptions?.tallies[source] : nil)
+        let count = tally?.count ?? (rule != nil ? nil : connection.facets.value?.sources.first { $0.name == source }?.count)
+        Button { if let rule { place.open(ShelfFilter(fold: rule.filter)) } else { place.open(source: source) } } label: {
             VStack(alignment: .leading, spacing: 0) {
-                Text(verbatim: source).lettered(.title).foregroundStyle(Color.tone(.ink))
+                Text(verbatim: rule?.name ?? source).lettered(.title).foregroundStyle(Color.tone(.ink))
                 Text(verbatim: item.title).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(1).padding(.top, 3)
                 HStack(spacing: 6) {
                     Image(systemName: "square.stack.3d.up").font(.caption).foregroundStyle(Color.tone(.muted)).accessibilityHidden(true)
-                    RowFacts(tally.map { $0.unread > 0 ? "\($0.unread)篇未读" : "全部已读" } ?? "来源", count.map { "\($0)篇" } ?? "")
+                    RowFacts(tally.map { $0.unread > 0 ? "\($0.unread)篇未读" : "全部已读" } ?? (rule == nil ? "来源" : "一组"), count.map { "\($0)篇" } ?? "")
                 }
                 .padding(.top, 6)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
         }
-        .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityHint("打开这个来源的全部文章")
+        .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityHint(rule == nil ? "打开这个来源的全部文章" : "打开这一组的全部文章")
         .linedRow(isLast: isLast)
-        .contextMenu { Button("不再折成一行") { fold(false) } }
-        .swipeActions(edge: .leading) { Button("展开") { fold(false) }.tint(Color.tone(.swipe)) }
+        .contextMenu { Button("不再折成一行") { unfold(rule) } }
+        .swipeActions(edge: .leading) { Button("展开") { unfold(rule) }.tint(Color.tone(.swipe)) }
     }
 }
