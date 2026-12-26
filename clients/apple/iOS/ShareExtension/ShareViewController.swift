@@ -1,7 +1,7 @@
 import SparkMobile
 import SwiftUI
 
-/// 「收录到 Spark」 in the system's share sheet. It stores on this phone and never uses the network.
+/// Spark in the system's share sheet. It stores on this phone and never uses the network.
 final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()

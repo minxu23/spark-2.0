@@ -1,14 +1,17 @@
 import AppKit
 import SparkMobile
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The entry comes from the system. This line is never run.
 @main enum SparkShare {
     static func main() {}
 }
 
-/// 「收录到 Spark」 in the share menu of the Mac. It stores into a folder that Spark empties, and never uses the network.
+/// Spark in the share menu of the Mac. It stores into a folder that Spark empties, and never uses the network.
 @objc(SparkShareViewController) final class ShareViewController: NSViewController {
+    private var height: NSLayoutConstraint?
+
     override func loadView() {
         let inbox = ShareFolder.inbox()
         let look = inbox?.look ?? (.cloud, .system)
@@ -44,20 +47,35 @@ import SwiftUI
             later: { on in
                 Toggle("稍后再读", isOn: on).toggleStyle(ShareSwitch(on: tone(.signal), off: tone(.off)))
             })
-        // As high as the card, which is filled after the window opened. The window is told its height here, because
-        // a hosting controller inside another controller does not pass a change of its own size on.
-        let content = NSHostingView(rootView: sheet.fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { [weak self] in self?.preferredContentSize = $0 }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
+        // The window of the other app takes its size now and ignores a later one, so it is judged from the kind of
+        // what was shared, before any of it is read.
+        let size = NSSize(width: 520, height: Self.height(of: (extensionContext?.inputItems as? [NSExtensionItem]) ?? []))
+        let content = NSHostingView(rootView: sheet)
         content.sizingOptions = []
-        view = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 320))
+        view = NSView(frame: NSRect(origin: .zero, size: size))
         content.frame = view.bounds
         content.autoresizingMask = [.width, .height]
         view.addSubview(content)
         if look.shade != .system { view.appearance = NSAppearance(named: look.shade == .dark ? .darkAqua : .aqua) }
-        preferredContentSize = view.frame.size
+        preferredContentSize = size
     }
 
+    /// A little more than the page needs, within the screen. More than that scrolls.
+    private static func height(of items: [NSExtensionItem]) -> CGFloat {
+        let providers = items.flatMap { $0.attachments ?? [] }
+        let has = { (type: UTType) in providers.filter { $0.hasItemConformingToTypeIdentifier(type.identifier) }.count }
+        let pictures = has(.image), documents = has(.pdf) + has(.movie)
+        let wanted: CGFloat = if pictures > 0 {
+            pictures > 4 ? 590 : 480
+        } else if documents > 0 {
+            350 + 64 * CGFloat(documents)
+        } else if has(.url) > 0 {
+            390
+        } else {
+            480
+        }
+        return min(wanted, max(320, (NSScreen.main?.visibleFrame.height ?? 800) - 120))
+    }
 }
 
 /// The switch of the design, which is larger than the Mac's own.

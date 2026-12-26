@@ -20,7 +20,7 @@ let package = Package(
             ],
             resources: [.copy("海边书房.png"), .copy("Fonts"), .copy("SparkGlyphs.json"), .copy("ReaderAssets"), .copy("ThemeArt"), .copy("AppIcons")]
         ),
-        // 系统分享菜单里的「收录到 Spark」。打包脚本把它装进应用的 PlugIns。
+        // 系统分享菜单里的 Spark。打包脚本把它装进应用的 PlugIns。
         .executableTarget(
             name: "SparkShare",
             dependencies: [.product(name: "SparkMobile", package: "Shared")],

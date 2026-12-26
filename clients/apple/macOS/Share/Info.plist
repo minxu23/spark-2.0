@@ -5,7 +5,7 @@
 <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
 <key>CFBundleExecutable</key><string>SparkShare</string>
 <key>CFBundleName</key><string>SparkShare</string>
-<key>CFBundleDisplayName</key><string>收录到 Spark</string>
+<key>CFBundleDisplayName</key><string>Spark</string>
 <key>CFBundlePackageType</key><string>XPC!</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
 <key>CFBundleVersion</key><string>1</string>

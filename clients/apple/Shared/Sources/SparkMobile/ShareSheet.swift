@@ -1,7 +1,4 @@
 import SwiftUI
-#if os(macOS)
-import AppKit
-#endif
 
 /// The colours of the share sheet, from the palette that the person chose in Spark.
 public struct ShareColours {
@@ -15,9 +12,9 @@ public struct ShareColours {
 
 /// How the sheet stands on the screen. The numbers are those of the design.
 public enum ShareLayout: Equatable, Sendable {
-    /// At the bottom of a phone.
+    /// From the top of the sheet of a phone.
     case phone
-    /// A card in the middle of an iPad.
+    /// The same on an iPad, no wider than a card.
     case pad
     /// The window of the Mac, with its buttons at the lower right.
     case mac
@@ -29,7 +26,7 @@ public struct ShareChoice: Sendable {
     public let staysHere, later: Bool
 }
 
-/// 「收录到 Spark」. It shows what the other app handed over and never uses the network.
+/// The page that another app shares to. It shows what the other app handed over and never uses the network.
 public struct ShareSheet<Later: View>: View {
     private let items: [NSExtensionItem]
     private let layout: ShareLayout
@@ -50,6 +47,8 @@ public struct ShareSheet<Later: View>: View {
     @State private var saving = false
     @State private var saved = false
     @State private var height: CGFloat = 0
+    /// The Mac would put the cursor into the title and select all of it.
+    @FocusState private var writingNote: Bool
 
     @ScaledMetric(relativeTo: .body) private var unit: CGFloat = 1
     @Environment(\.accessibilityReduceMotion) private var still
@@ -77,22 +76,18 @@ public struct ShareSheet<Later: View>: View {
 
     @ViewBuilder private var placed: some View {
         switch layout {
-        case .phone:
+        case .phone, .pad:
+            // iOS puts a sheet of its own between this page and the other app, which cannot be seen through or
+            // made lower. So the page fills that sheet from the top: a card inside it would sit in a grey frame.
             VStack(spacing: 0) {
-                // The other app stays in sight above the sheet.
-                Color.black.opacity(0.18).ignoresSafeArea().onTapGesture { cancel() }.accessibilityHidden(true)
-                sheet.background {
-                    UnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30, style: .continuous).fill(colours.paper).ignoresSafeArea(edges: .bottom)
-                }
+                sheet.frame(maxWidth: 480)
+                Spacer(minLength: 0)
             }
-            .background(alignment: .bottom) { colours.paper.frame(height: 1).ignoresSafeArea() }
-        case .pad:
-            ZStack {
-                Color.black.opacity(0.18).ignoresSafeArea().onTapGesture { cancel() }.accessibilityHidden(true)
-                sheet.frame(maxWidth: 480).background(colours.paper, in: RoundedRectangle(cornerRadius: 26, style: .continuous)).padding(20)
-            }
+            .padding(.top, 4)
+            .frame(maxWidth: .infinity)
+            .background(colours.paper.ignoresSafeArea())
         case .mac:
-            sheet.frame(width: 520).background(colours.paper)
+            sheet.frame(width: 520).frame(maxHeight: .infinity).background(colours.paper)
         }
     }
 
@@ -108,27 +103,26 @@ public struct ShareSheet<Later: View>: View {
         Group {
             if saved {
                 receipt
+            } else if layout == .mac {
+                // The window keeps the height it opened with, so the buttons stay put and what was shared scrolls.
+                VStack(spacing: 12) {
+                    header
+                    ScrollView { VStack(spacing: 12) { content } }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(maxHeight: .infinity)
+                    buttons
+                }
+                .padding(inset)
             } else {
                 // As high as what it holds, and it scrolls when the text of the system is large.
                 ScrollView {
                     form.padding(inset).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                // The Mac's window takes the height from here, so it gets a height of its own that fits the screen.
-                .frame(height: layout == .mac && height > 0 ? min(height, Self.screen) : nil)
-                .frame(maxHeight: layout == .mac || height == 0 ? nil : height)
+                .frame(maxHeight: height == 0 ? nil : height)
             }
         }
         .frame(maxWidth: .infinity)
-    }
-
-    /// What the window of the Mac may take of the screen, its title and the menu of the other app left free.
-    private static var screen: CGFloat {
-        #if os(macOS)
-        max(320, (NSScreen.main?.visibleFrame.height ?? 800) - 120)
-        #else
-        .infinity
-        #endif
     }
 
     private func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size * unit, weight: weight) }
@@ -137,43 +131,49 @@ public struct ShareSheet<Later: View>: View {
         VStack(spacing: 12) {
             if layout == .phone { grab }
             header
-            if let shared, !shared.isEmpty || shared.missed + shared.tooLarge + shared.tooMany + shared.refused > 0 {
-                card(shared)
-                note
-                later($isLater)
-                    .font(font(16))
-                    .padding(.horizontal, 16).frame(minHeight: 52)
-                    .background(colours.soft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                if !goesToLibrary { places }
-                if let problem { words(problem, colour: colours.warm) }
-            } else if shared != nil {
-                waiting { Text("没有可以收录的内容。") }
-            } else {
-                waiting { Text("正在读取…") }
+            content
+            Button(action: store) { Text(saving ? "正在保存…" : "保存").font(font(17, .semibold)) }
+                .buttonStyle(ShareSaveStyle(colours: colours))
+                .disabled(shared?.isEmpty != false || saving)
+            if shared?.isEmpty == false {
+                Text(goesToLibrary ? "只存在这台设备上，不上传。下次打开 Spark 时放进本机资料库。" : "现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
+                    .font(font(12.5)).foregroundStyle(colours.muted).multilineTextAlignment(.center)
             }
-            if layout == .mac {
-                HStack(spacing: 10) {
-                    Spacer()
-                    Button("取消") { cancel() }.keyboardShortcut(.cancelAction).buttonStyle(ShareSmallStyle(colours: colours, filled: false))
-                    Button(saving ? "正在保存…" : "保存", action: store).keyboardShortcut(.defaultAction).buttonStyle(ShareSmallStyle(colours: colours, filled: true))
-                        .disabled(shared?.isEmpty != false || saving)
-                }
-            } else {
-                Button(action: store) { Text(saving ? "正在保存…" : "保存").font(font(17, .semibold)) }
-                    .buttonStyle(ShareSaveStyle(colours: colours))
-                    .disabled(shared?.isEmpty != false || saving)
-                if shared?.isEmpty == false {
-                    Text(goesToLibrary ? "只存在这台设备上，不上传。下次打开 Spark 时放进本机资料库。" : "现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
-                        .font(font(12.5)).foregroundStyle(colours.muted).multilineTextAlignment(.center)
-                }
-            }
+        }
+    }
+
+    /// What was shared, and what the person can add to it.
+    @ViewBuilder private var content: some View {
+        if let shared, !shared.isEmpty || shared.missed + shared.tooLarge + shared.tooMany + shared.refused > 0 {
+            card(shared)
+            note
+            later($isLater)
+                .font(font(16))
+                .padding(.horizontal, 16).frame(minHeight: 52)
+                .background(colours.soft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            if !goesToLibrary { places }
+            if let problem { words(problem, colour: colours.warm) }
+        } else if shared != nil {
+            waiting { Text("没有可以收录的内容。") }
+        } else {
+            waiting { Text("正在读取…") }
+        }
+    }
+
+    /// The two of the Mac, at the lower right.
+    private var buttons: some View {
+        HStack(spacing: 10) {
+            Spacer()
+            Button("取消") { cancel() }.keyboardShortcut(.cancelAction).buttonStyle(ShareSmallStyle(colours: colours, filled: false))
+            Button(saving ? "正在保存…" : "保存", action: store).keyboardShortcut(.defaultAction).buttonStyle(ShareSmallStyle(colours: colours, filled: true))
+                .disabled(shared?.isEmpty != false || saving)
         }
     }
 
     private var grab: some View { Capsule().fill(colours.rule).frame(width: 36, height: 5).accessibilityHidden(true) }
 
     @ViewBuilder private var header: some View {
-        let name = Text("收录到 Spark").font(font(17, .semibold)).accessibilityAddTraits(.isHeader)
+        let name = Text("Spark").font(font(17, .semibold)).accessibilityAddTraits(.isHeader)
         if layout == .mac {
             name.font(font(16, .bold)).frame(maxWidth: .infinity, alignment: .leading)
         } else {
@@ -262,6 +262,11 @@ public struct ShareSheet<Later: View>: View {
     private var note: some View {
         TextField("备注（可选）", text: $remark, prompt: Text("备注（可选）").foregroundStyle(colours.muted), axis: .vertical)
             .textFieldStyle(.plain).labelsHidden().lineLimit(1...6).font(font(16))
+            .focused($writingNote)
+            .onAppear {
+                // After the window has made its own choice of the first field.
+                if layout == .mac { Task { writingNote = true } }
+            }
             .frame(maxWidth: .infinity, minHeight: layout == .mac ? 30 : 50, alignment: .topLeading)
             .padding(.horizontal, 16).padding(.vertical, 13)
             .background(colours.soft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
