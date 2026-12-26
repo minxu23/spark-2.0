@@ -4,6 +4,9 @@ import SwiftUI
 extension EnvironmentValues {
     /// Whether the window shows one page at a time, with the new look of the phone. Said once for the window, because a column on an iPad is always compact.
     @Entry var isPhone = false
+    /// The controls of the system stand in a bar at the side of a tall window of one page, such as a closed Duo. Its three
+    /// main pages have the card of the wider windows, with their title above it and their buttons in that bar.
+    @Entry var hasRail = false
     /// The height of the status bar, for a `BlueTop` that reaches under it.
     @Entry var topRoom: CGFloat = 0
     /// The column of this page stands around it, so the page itself has only what is left.
@@ -27,7 +30,10 @@ private struct MainPage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
     @ToolbarContentBuilder let tools: Tools
     /// A column of its own stands beside the page when the window has room for one.
     let hasColumn: Bool
-    @Environment(\.isPhone) private var isPhone
+    @Environment(\.isPhone) private var isOnePage
+    @Environment(\.hasRail) private var hasRail
+    /// Whether the top is that of a phone.
+    private var isPhone: Bool { isOnePage && !hasRail }
     @Environment(Place.self) private var place
     @State private var isScrolled = false
 
@@ -38,6 +44,7 @@ private struct MainPage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
         let isOpen = !isPhone && !isPad
         content
             .environment(\.isPadTop, isPad)
+            .padding(.horizontal, isOpen ? BlueTopMeasure.duoSide : 0)
             .frame(maxWidth: isPad && !(hasColumn && place.showsColumn) ? BlueTopMeasure.widest : .infinity).frame(maxWidth: .infinity)
             .background(Color.tone(.paper).ignoresSafeArea())
             .navigationTitle(title)
@@ -57,7 +64,8 @@ private struct MainPage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
                 if isOpen {
                     Text(title).lettered(.page).foregroundStyle(Color.tone(.ink)).padding(.top, 7).accessibilityAddTraits(.isHeader)
                         .frame(maxWidth: .infinity, minHeight: BlueTopMeasure.titleRow, alignment: .topLeading)
-                        .padding(.horizontal, BlueTopMeasure.margin).padding(.top, BlueTopMeasure.openTop)
+                        .padding(.horizontal, BlueTopMeasure.margin + (isOpen ? BlueTopMeasure.duoSide : 0))
+                        .padding(.top, BlueTopMeasure.openTop)
                 }
             }
             .ignoresSafeArea(.container, edges: isOpen ? .top : [])
@@ -75,7 +83,10 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
     @ToolbarContentBuilder let tools: Tools
     /// A column of its own stands beside the list of this page when the window has room for one.
     let hasColumn: Bool
-    @Environment(\.isPhone) private var isPhone
+    @Environment(\.isPhone) private var isOnePage
+    @Environment(\.hasRail) private var hasRail
+    /// Whether the top is that of a phone.
+    private var isPhone: Bool { isOnePage && !hasRail }
     @Environment(\.dynamicTypeSize) private var size
     @Environment(Place.self) private var place
     /// How far the list was moved up. Below nought while it is pulled down.
@@ -92,6 +103,7 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
         // The three pages keep to the middle of a wide window alike, unless a column takes the rest.
         let widest: CGFloat = isPhone || (hasColumn && place.showsColumn) ? .infinity : BlueTopMeasure.widest
         let isPad = !isPhone && UIDevice.current.userInterfaceIdiom == .pad
+        let isDuo = !isPhone && !isPad
         GeometryReader { space in
             let room = isPhone ? space.safeAreaInsets.top : 0
             // Under the status bar: nothing while the top stands, the blue while it passes, the page after it.
@@ -99,7 +111,7 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
             // An open Duo has nothing on the left of its upper edge, so the title stands there.
             let isOpen = !isPhone && !isPad
             content
-                .contentMargins(.top, isOpen ? BlueTopMeasure.openTop : 0, for: .scrollContent)
+                .padding(.horizontal, isOpen ? BlueTopMeasure.duoSide : 0)
                 .environment(\.topRoom, room)
                 .environment(\.bluePull, isPhone ? max(0, -moved) + room : nil)
                 .environment(\.blueWash, isWash)
@@ -127,15 +139,23 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
             if isPad { PadTop(title: title, isScrolled: moved > 1, hasColumn: hasColumn, hasOuterColumn: hasOuterColumn) { buttons } }
         }
         .background {
-            ZStack(alignment: .top) {
-                Color.tone(.paper)
+            ZStack {
+                Color.tone(.paper).ignoresSafeArea()
                 if isWash {
-                    // It moves with the list, and its first colour fills what a pull uncovers.
-                    BlueWash.stops(appearance.palette)[0].frame(height: max(0, -moved))
-                    BlueWash().offset(y: -moved)
+                    // Over a clear layer, so that its height never becomes that of what is behind the page: a window
+                    // lower than the colour would keep it from reaching under the lower edge.
+                    Color.clear
+                        .overlay(alignment: .top) {
+                            ZStack(alignment: .top) {
+                                // It moves with the list, and its first colour fills what a pull uncovers.
+                                BlueWash.stops(appearance.palette)[0].frame(height: max(0, -moved))
+                                BlueWash().offset(y: -moved)
+                            }
+                        }
+                        // On a Duo the bar at the side stays the colour of the page.
+                        .ignoresSafeArea(edges: isDuo ? [.top, .leading, .bottom] : .all)
                 }
             }
-            .ignoresSafeArea()
         }
         // On an iPad the column of the split view ends at the status bar, and only what is behind the column reaches above it.
         .modifier(AboveColumn(colour: isPad && isWash && moved <= 1 && !isCovered ? BlueWash.stops(appearance.palette)[0] : nil))

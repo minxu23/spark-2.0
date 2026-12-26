@@ -214,9 +214,9 @@ struct ShelfListing: View {
                     AddMenu(adding: $adding)
                 } tools: {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: false) }
+                        Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: false) }.tint(Color.tone(.ink))
                     }
-                    ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding) }
+                    ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding).tint(Color.tone(.ink)) }
                 }
         } else if gathers {
             // The pages of a meeting and of a programme open within this column. Without a stack of their own they would

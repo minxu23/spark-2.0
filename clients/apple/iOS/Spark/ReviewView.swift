@@ -130,7 +130,7 @@ private struct ServiceReview: View {
                 }
                 .pageList()
                 .refreshable { await research.load(); await research.loadFront(); await load() }
-                .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find } } }
+                .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find.tint(Color.tone(.ink)) } } }
             } else {
                 List(selection: $place.review) {
                     BlueTop("复盘", buttons: { find }, lines: { EmptyView() }) { newest }
@@ -139,7 +139,7 @@ private struct ServiceReview: View {
                 .pageList()
                 .overlay(alignment: .bottom) { if loading, connection.sessions.value == nil, connection.reports.items.isEmpty { ProgressView("正在读取…").padding(.bottom, 90) } }
                 .refreshable { await load() }
-                .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find } } }
+                .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find.tint(Color.tone(.ink)) } } }
             }
         }
         .task { if !connection.reports.loaded, connection.sessions.value == nil { await load() } }

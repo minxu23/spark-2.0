@@ -38,6 +38,7 @@ extension View {
 
 private struct TabPage: ViewModifier {
     @Environment(\.isPhone) private var isPhone
+    @Environment(\.hasRail) private var hasRail
     @Environment(Place.self) private var place
 
     func body(content: Content) -> some View {
@@ -51,7 +52,7 @@ private struct TabPage: ViewModifier {
             .background { SolidTabBar(fill: .tone(.bar), names: .tone(.muted)) }
             // Nothing but the text while somebody reads.
             // An iPad has the tabs of `PadTop` on its first pages, and none on the pages reached from them.
-            .toolbar(isPhone || place.isFull || UIDevice.current.userInterfaceIdiom == .pad ? .hidden : .automatic, for: .tabBar)
+            .toolbar(isPhone && !hasRail || place.isFull || UIDevice.current.userInterfaceIdiom == .pad ? .hidden : .automatic, for: .tabBar)
     }
 }
 

@@ -24,7 +24,10 @@ struct BlueTop<Buttons: View, Lines: View, Content: View>: View {
         (self.title, self.buttons, self.lines, self.content) = (title, buttons(), lines(), content())
     }
 
-    @Environment(\.isPhone) private var isPhone
+    @Environment(\.isPhone) private var isOnePage
+    @Environment(\.hasRail) private var hasRail
+    /// Whether the top is that of a phone.
+    private var isPhone: Bool { isOnePage && !hasRail }
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.topRoom) private var room
     @Environment(\.blueWash) private var isWash
@@ -39,16 +42,21 @@ struct BlueTop<Buttons: View, Lines: View, Content: View>: View {
                 // The title stands in the row of `PadTop`, which stays.
                 Color.clear.frame(height: BlueTopMeasure.titleRow + BlueTopMeasure.cardGap).accessibilityHidden(true)
             } else if !isPhone {
-                titleRow.foregroundStyle(Color.tone(.ink)).padding(.horizontal, BlueTopMeasure.margin).padding(.bottom, BlueTopMeasure.cardGap)
+                titleRow.foregroundStyle(Color.tone(.ink)).padding(.horizontal, BlueTopMeasure.margin)
+                    .padding(.top, BlueTopMeasure.openTop).padding(.bottom, BlueTopMeasure.cardGap + 2)
             }
             VStack(alignment: .leading, spacing: 0) {
                 if isPhone { titleRow.foregroundStyle(Color.onBlue) }
                 content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).foregroundStyle(Color.onBlue)
+                    // What stands on a card is laid out for one, on a closed Duo too.
+                    .environment(\.isPhone, isPhone)
             }
             .padding(.horizontal, isCard ? 22 : isPhone ? BlueTopMeasure.margin : 0)
             .padding(.top, isPhone ? room : isCard ? 20 : 0)
-            .padding(.bottom, 20)
-            .frame(height: height, alignment: .top)
+            // Without a card, in the dark, the content of a wider window reaches to the edge of the top.
+            .padding(.bottom, !isPhone && isWash ? 0 : 20)
+            // The brief of a closed Duo stands in four lines, for which its card is a little taller.
+            .frame(height: height + (hasRail && !isWash && title == "今天" ? 21 : 0), alignment: .top)
             .background {
                 ZStack {
                     // In the dark the colour is painted behind the whole list, by `bluePage`.
@@ -100,6 +108,8 @@ enum BlueTopMeasure {
     static let margin: CGFloat = 21
     /// Above the title on an open Duo.
     static let openTop: CGFloat = 12
+    /// What the pages of a Duo add to the margins: they are 24 from the sides.
+    static let duoSide: CGFloat = 3
     /// The row of the large title, and what lies between it and a card.
     static let titleRow: CGFloat = 51, cardGap: CGFloat = 10
     /// The widest a page without a column gets: 660 between its margins.
@@ -172,7 +182,10 @@ extension Color {
 /// Five wide rings around a point near the upper right buttons, for 「今天」. None in the dark.
 struct TopRings: View {
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.isPhone) private var isPhone
+    @Environment(\.isPhone) private var isOnePage
+    @Environment(\.hasRail) private var hasRail
+    /// Whether the top is that of a phone.
+    private var isPhone: Bool { isOnePage && !hasRail }
     @Environment(\.topRoom) private var room
 
     var body: some View {

@@ -16,6 +16,7 @@ struct ShelfView: View {
     @Environment(MobileSession.self) private var session
     @Environment(Vault.self) private var vault
     @Environment(\.isPhone) private var isPhone
+    @Environment(\.hasRail) private var hasRail
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -25,10 +26,6 @@ struct ShelfView: View {
             overview
                 .navigationDestination(item: $place.visit) { key in
                     if let page = connection.page(key) { ReaderView(page: page).id(key) }
-                }
-                // Over the overview on a phone. Elsewhere they take the column of the article, which has room for them.
-                .navigationDestination(isPresented: Binding(get: { place.topics && width == .compact }, set: { if !$0, width == .compact { place.topics = false } })) {
-                    if let episodes { TopicsPage(connection: connection, episodes: episodes) }
                 }
                 .navigationDestination(isPresented: $place.vault) { VaultPage() }
                 // The bar at the side of a Duo is beside the column, yet the split view still keeps room for it here.
@@ -60,6 +57,15 @@ struct ShelfView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .accessibilityHidden(place.topics && width == .compact)
+        // Over the overview on a phone, in a stack of their own: on the single column of the split view a second page
+        // pushed from them never stops laying out. Elsewhere they take the column of the article.
+        .overlay {
+            if place.topics, width == .compact, let episodes {
+                NavigationStack { TopicsPage(connection: connection, episodes: episodes) { place.topics = false } }.transition(.move(edge: .trailing))
+            }
+        }
+        .animation(.default, value: place.topics && width == .compact)
         // Beside the bar as well, whose search field would run across it. An article has a column of its own.
         .besideColumn(!place.isFull) { ShelfColumn(connection: connection).edgeButtons { AddMenu(adding: $adding) } }
         // A phone keeps the list ready behind the overview. It reads only what was opened.
@@ -134,7 +140,7 @@ struct ShelfView: View {
         .sheet(isPresented: $trashing) { TrashView(connection: connection, other: connection.guests?.service) }
         .adds($adding, to: connection)
         .bluePage("书架") { AddMenu(adding: $adding) } tools: {
-            if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding) } }
+            if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding).tint(Color.tone(.ink)) } }
         }
     }
 
@@ -152,8 +158,8 @@ struct ShelfView: View {
                 if connection.hasLists || connection.isLocal { tiles(connection.facets.value) }
             }
             // The design puts the box 31 below the title of a phone, and 35 below the edge of a card.
-            .padding(.top, isPhone ? 31 : scheme == .dark ? 35 : 15)
-            .padding(.horizontal, isPhone || scheme == .dark ? 0 : -4)
+            .padding(.top, isPhone && !hasRail ? 31 : scheme != .dark ? 15 : UIDevice.current.userInterfaceIdiom == .pad ? 35 : 9)
+            .padding(.horizontal, isPhone && !hasRail || scheme == .dark ? 0 : -4)
         }
     }
 

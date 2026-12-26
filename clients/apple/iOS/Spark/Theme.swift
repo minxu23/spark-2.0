@@ -93,6 +93,8 @@ enum Lettering {
     case listName, cardTitle, excerpt, fine
     /// The page of one article: its title, the facts about it and the words that are pressed.
     case articleName, byline, action, reflectionName
+    /// One of all tags.
+    case tag
 
     fileprivate var measures: (size: CGFloat, line: CGFloat, weight: Font.Weight, style: Font.TextStyle) {
         switch self {
@@ -123,6 +125,7 @@ enum Lettering {
         case .byline: (13, 20, .regular, .footnote)
         case .action: (14.5, 22, .semibold, .subheadline)
         case .reflectionName: (15, 22, .bold, .subheadline)
+        case .tag: (16, 24, .medium, .callout)
         }
     }
 }

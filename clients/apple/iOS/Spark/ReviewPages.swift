@@ -80,7 +80,7 @@ struct ReviewOverview: View {
                 }
                 .pageList()
                 .refreshable { await research.load(); await research.loadFront() }
-                .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find } } }
+                .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find.tint(Color.tone(.ink)) } } }
             } else {
                 List {
                     BlueTop("复盘", buttons: { find }, lines: { EmptyView() }) { NoteTop(said: said, counted: counted) { place.review = .notes } }
@@ -90,7 +90,7 @@ struct ReviewOverview: View {
                     lately
                 }
                 .pageList()
-                .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find } } }
+                .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find.tint(Color.tone(.ink)) } } }
             }
         }
         // Counted again whenever something was marked, read or tagged.

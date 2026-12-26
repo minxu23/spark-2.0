@@ -164,9 +164,9 @@ struct Chips<Value: Hashable>: View {
                     Button { choose(choice.value) } label: {
                         // Inside the button, so that a finger may land beside the word.
                         Text(choice.title)
-                            .font(.subheadline.weight(on ? .semibold : .regular))
+                            .font(.footnote.weight(on ? .semibold : .regular))
                             .foregroundStyle(Color.tone(on ? .accent : .ink))
-                            .padding(.horizontal, 14).padding(.vertical, 6).frame(minWidth: 44, minHeight: 36)
+                            .padding(.horizontal, 12).padding(.vertical, 6).frame(minWidth: 44, minHeight: 32)
                             .background(on ? Color.chosen : .clear, in: Capsule())
                             .overlay { if !on { Capsule().strokeBorder(Color.tone(.rule), lineWidth: 1) } }
                             .frame(minHeight: 44).contentShape(.rect)
