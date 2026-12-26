@@ -48,6 +48,9 @@ actor PersonalCatalog {
     /// An export for a phone that was made before there was this service. Whoever installs Spark lays it there.
     static let brought = "phone-ledger.json"
 
+    /// Where the research projects of the shared library are. Nil before the first look.
+    var research: InvestmentFiles? { library.map { InvestmentFiles($0.location, prefix: $0.prefix) } }
+
     var tally: Tally { Tally(articles: living.count, held: ledger?.held?.count ?? 0, asked: ledger?.asked ?? 0) }
     var isReady: Bool { library != nil }
 

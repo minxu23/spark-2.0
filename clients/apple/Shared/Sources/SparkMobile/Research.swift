@@ -91,6 +91,12 @@ import SparkCore
         publish(some, waiting, isPhone: true)
     }
 
+    /// The sync with the Mac brought something. The lists and the projects that were read are read again.
+    func phoneChanged() async {
+        await readPhone()
+        for file in files.values where Self.isOnPhone(file.id) && file.contents != nil { await file.load() }
+    }
+
     /// Puts what one of the two places has in the stead of what it had.
     private func publish(_ some: [ResearchProject], _ waiting: [ResearchAgenda], isPhone: Bool) {
         // The person takes part in the others no more, or they were closed.

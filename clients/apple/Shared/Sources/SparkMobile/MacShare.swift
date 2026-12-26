@@ -19,7 +19,35 @@ public enum MacShare {
     /// As a phone keeps it.
     public static func title(_ title: String) -> String { title.short(300) }
 
-    public enum Operation: String, Sendable { case library, states, article, file, put, change, note }
+    public enum Operation: String, Sendable {
+        case library, states, article, file, put, change, note
+        case research, researchGet = "research_get", researchPut = "research_put"
+    }
+
+    /// The research projects of the Mac's library, by what each side has of them. Only the names of commits and texts.
+    public struct Studies: Codable, Sendable, Equatable {
+        public struct Project: Codable, Sendable, Equatable {
+            /// The name of its folder on the Mac.
+            public var id: String
+            /// `ResearchLog.mark` of each line, by the id of the commit.
+            public var lines: [String: String]
+            /// The digests of the frozen texts that are there.
+            public var texts: [String]
+            public init(id: String, lines: [String: String], texts: [String]) { (self.id, self.lines, self.texts) = (id, lines, texts) }
+        }
+        public var projects: [Project]
+        public init(projects: [Project]) { self.projects = projects }
+    }
+
+    /// Lines of one project, or one of its texts.
+    public struct StudyPart: Codable, Sendable, Equatable {
+        public var lines: [String]
+        public var text: Data?
+        public init(lines: [String] = [], text: Data? = nil) { (self.lines, self.text) = (lines, text) }
+    }
+
+    /// About as much as goes into one request to the Mac, which takes three megabytes.
+    public static let studyBatch = 1024 * 1024
 
     /// One article in the list. Each token says only whether something is the same as before. None is higher than another.
     public struct Row: Codable, Sendable, Equatable {

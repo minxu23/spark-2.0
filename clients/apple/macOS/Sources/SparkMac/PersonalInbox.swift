@@ -6,6 +6,8 @@ import SparkMobile
 extension Notification.Name {
     /// A device changed something in the library with this folder. An open window reads it again.
     static let personalWrote = Notification.Name("spark.personal.wrote")
+    /// A device added to a research project of the library with this folder.
+    static let personalResearch = Notification.Name("spark.personal.research")
 }
 
 /// Takes what was done on a phone or tablet into the library.

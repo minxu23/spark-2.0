@@ -309,6 +309,9 @@ final class InvestmentStore {
         unanswered[id]?[action] = nil
     }
 
+    /// A phone added to a project of the local library.
+    func reloadLocal() async { await loadLocal() }
+
     private func loadLocal() async {
         guard let files else { return }
         generation += 1
