@@ -120,5 +120,5 @@ struct PersonalPanel: View {
         }
     }
 
-    private static func when(_ seconds: Int) -> String { Date(timeIntervalSince1970: Double(seconds)).formatted(date: .abbreviated, time: .shortened) }
+    private static func when(_ seconds: Int) -> String { Date(timeIntervalSince1970: Double(seconds)).syncWords }
 }

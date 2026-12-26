@@ -312,6 +312,17 @@ actor FakeMac {
         #expect(MacSync.words("", "Mac", "") == "Mac")
     }
 
+    @Test func theLastSyncIsSaidInFewWords() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Shanghai"))
+        func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int) throws -> Date { try #require(calendar.date(from: .init(year: year, month: month, day: day, hour: hour, minute: minute))) }
+        let now = try date(2027, 1, 1, 9, 0)
+        #expect(try date(2027, 1, 1, 8, 5).syncWords(now: now, calendar: calendar) == "今天 8:05")
+        #expect(try date(2026, 12, 31, 20, 45).syncWords(now: now, calendar: calendar) == "昨天 20:45")
+        #expect(try date(2026, 12, 3, 20, 45).syncWords(now: now, calendar: calendar) == "2026 年 12 月 3 日")
+        #expect(try date(2026, 12, 3, 20, 45).syncWords(now: date(2026, 12, 26, 9, 0), calendar: calendar) == "12 月 3 日")
+    }
+
     @Test func aMarkIsFoundByWhatStandsAroundIt() {
         let text = MarkedText("第一次提到电网。\n\n后来又说电网很重要。", title: "")
         #expect(text.find("电网", before: "后来又说", after: "很重要")?.nth == 1)

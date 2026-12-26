@@ -40,7 +40,7 @@ struct LibrarySyncSection: View {
                 if sync.isWorking {
                     LabeledContent("正在同步", value: sync.progress.map { "\($0.done) / \($0.all) 篇" } ?? "")
                 } else {
-                    if let last = sync.last { LabeledContent("上次同步", value: last.formatted(date: .abbreviated, time: .shortened)) }
+                    if let last = sync.last { LabeledContent("上次同步", value: last.syncWords) }
                     Button("立即同步") { Task { await sync.run(whole: true) } }
                 }
                 ForEach(sync.held) { held in
