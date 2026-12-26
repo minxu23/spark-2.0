@@ -92,6 +92,16 @@ globalThis.createReaderText = () => {
     return { links, notes, blocks };
   }
 
+  // A web address may hold `==` (every WeChat address does). Those signs are no highlight.
+  const addresses = /(?<=\]\()<?(?:[^\s()<>]|\([^\s()]*\))+|https?:\/\/(?:[^\s<>\[\]()"'`\u0080-\u{10FFFF}]|\([^\s()]*\))+/gu
+  function hideSigns(source) {
+    return source.replace(addresses, (found, at) => {
+      const closing = found.startsWith('http') && found.endsWith('==') && source.slice(at - 2, at) !== '](' ? 2 : 0
+      return found.slice(0, found.length - closing).replaceAll('=', '\uE010') + found.slice(found.length - closing)
+    })
+  }
+  const showSigns = text => text.replaceAll('\uE010', '=')
+
   // Code first. The others would be damaged by Markdown, or mean something only in Spark or Obsidian.
   const special = new RegExp([
     /(^ {0,3}(`{3,}|~{3,})[^\n]*\n(?:[\s\S]*?\n)?^ {0,3}\2[`~]*[ \t]*$|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\3(?!`))/,
@@ -133,10 +143,10 @@ globalThis.createReaderText = () => {
     const tokens = [];
     let prefix;
     do prefix = `SPK${++serial}T`; while (source.includes(prefix));
-    const keep = (type, value, raw) => `${prefix}${tokens.push({ type, value, raw }) - 1}Z`;
-    const text = source.replace(special, (raw, code, _fence, _tick, comment, math, wiki, mark, note, tilde) =>
+    const keep = (type, value, raw) => `${prefix}${tokens.push({ type, value: showSigns(value), raw: showSigns(raw) }) - 1}Z`;
+    const text = showSigns(hideSigns(source).replace(special, (raw, code, _fence, _tick, comment, math, wiki, mark, note, tilde) =>
       code ? raw : comment ? "" : math ? keep("text", raw, raw) : wiki ? keep("wiki", wiki, raw) :
-      mark ? keep("mark", mark, raw) : note ? keep("note", note, raw) : tilde ? keep("text", raw, raw) : raw);
+      mark ? keep("mark", mark, raw) : note ? keep("note", note, raw) : tilde ? keep("text", raw, raw) : raw));
     const pattern = new RegExp(prefix + "(\\d+)Z", "g");
     const restore = value => value.replace(pattern, (_, index) => tokens[index].raw);
     // A template does not load pictures while its content is being changed.

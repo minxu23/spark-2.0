@@ -99,21 +99,30 @@ function wireLink(a,part) {
     } else if (href) attachment(a,href,part,false)
   }
 }
+// A web address may hold `==` (every WeChat address does). Those signs are no highlight.
+const addresses = /(?<=\]\()<?(?:[^\s()<>]|\([^\s()]*\))+|https?:\/\/(?:[^\s<>\[\]()"'`\u0080-\u{10FFFF}]|\([^\s()]*\))+/gu
+function hideSigns(source) {
+  return source.replace(addresses, (found, at) => {
+    const closing = found.startsWith('http') && found.endsWith('==') && source.slice(at - 2, at) !== '](' ? 2 : 0
+    return found.slice(0, found.length - closing).replaceAll('=', '\uE010') + found.slice(found.length - closing)
+  })
+}
+const showSigns = text => text.replaceAll('\uE010', '=')
 function renderPart(doc,part) {
   const root = make('article')
   root.id = 'part-'+part
   const tokens = []
   const prefix = 'SPK'+crypto.getRandomValues(new Uint32Array(1))[0]+'T'
-  const token = (type,value) => prefix+(tokens.push({type,value})-1)+'Z'
+  const token = (type,value) => prefix+(tokens.push({type,value:showSigns(value)})-1)+'Z'
   // 代码优先。公式和划线定界符先占位，避免被 GFM 当成删除线、链接或转义。
-  const source = doc.markdown.replace(/^(?: {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?^(?: {0,3})\1[ \t]*$|(`+)[^\n]*?\2|<!--[\s\S]*?-->|(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([^\n]+?\\\)|(?<![\\$\d])\$(?!\s|\$)[^$\n]+?(?<!\s)\$(?![\d$]))|(!?\[\[[^\]\n]+\]\])|(?<!=)==([^=\n](?:=?[^=\n])*)==(?!=)/gm,
+  const source = showSigns(hideSigns(doc.markdown).replace(/^(?: {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?^(?: {0,3})\1[ \t]*$|(`+)[^\n]*?\2|<!--[\s\S]*?-->|(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([^\n]+?\\\)|(?<![\\$\d])\$(?!\s|\$)[^$\n]+?(?<!\s)\$(?![\d$]))|(!?\[\[[^\]\n]+\]\])|(?<!=)==([^=\n](?:=?[^=\n])*)==(?!=)/gm,
     (whole,fence,code,math,wiki,mark) => {
       if (fence || code) return whole
       if (math) return token('math',math)
       if (wiki) return token('wiki',wiki)
       if (mark) return token('mark',mark)
       return ''
-    })
+    }))
   const template = document.createElement('template')
   template.innerHTML = window.markdown(source)
   root.append(template.content)

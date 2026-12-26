@@ -472,8 +472,8 @@ struct PhoneText {
         var used = Set<String>(), made = [String]()
         for index in lines.indices where !isCode[index] && !dropped.contains(index) {
             // What stands between ticks is code and no mark.
-            let code = lines[index].contains("`") ? lines[index].ranges(of: /(`+)[^\n]*?\1/) : []
-            let line = lines[index]
+            let line = AddressSigns.hidden(lines[index])
+            let code = line.contains("`") ? line.ranges(of: /(`+)[^\n]*?\1/) : []
             lines[index] = line.replacing(Self.marks) { match in
                 guard match.1.isEmpty, !code.contains(where: { $0.overlaps(match.range) }) else { return String(match.0) }
                 let numbers = match.3.matches(of: /note-(\d+)/).map { String($0.1) }
@@ -481,7 +481,7 @@ struct PhoneText {
                 made.append(numbers.compactMap { definitions[$0] }.joined(separator: "\n"))
                 return "\(PhoneCopy.opens)\(match.2)\(PhoneCopy.closes)"
             }
-            lines[index] = Self.linked(lines[index], file)
+            lines[index] = Self.linked(AddressSigns.shown(lines[index]), file)
         }
         notes = made
         // A note whose mark is gone is still the person's.
