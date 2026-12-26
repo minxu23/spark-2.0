@@ -326,6 +326,23 @@ struct PersonalServerTests {
         let picture = try await library.data(of: back?.files.first?.name ?? "", in: made.id)
         #expect(picture == Data("图".utf8))
 
+        // What is known about a clip stays the same on its way around.
+        var clip = SparkMobile.LocalLibrary.Entry(id: UUID().uuidString.lowercased(), title: "他说\"好\"的那篇", rev: 1, created: 1_790_000_000, updated: 1_790_000_000, category: "剪藏")
+        (clip.source, clip.author, clip.published, clip.summary) = ("示例网站", "合成作者", 1_789_990_000, String(repeating: "一句话说完的摘要，", count: 17))
+        clip.link = "https://example.com/clip"
+        let words = "发表于：2026-09-21 · 作者：合成作者\n\n原网页：https://example.com/clip\n\n## 摘要\n\n一句话说完的摘要。\n\n## 原文\n\n合成的原文。"
+        try await library.create(clip, body: words, files: [])
+        await next()
+        await next()
+        let round = try #require(try await library.entry(clip.id))
+        #expect(round.origin == "mac" && round.title == clip.title && round.author == clip.author && round.published == clip.published && round.summary == clip.summary && round.link == clip.link)
+        let whole = try await library.whole(clip.id)?.body ?? ""
+        #expect(whole.contains("合成的原文。") && whole.ranges(of: "作者：合成作者").count == 1 && whole.ranges(of: "原网页：").count == 1 && whole.ranges(of: "发表于：").count == 1)
+        try await library.setArchived(clip.id, true)
+        await next()
+        try FileManager.default.removeItem(at: bin)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+
         // Changed on both sides: both texts stay.
         let other = try await entry("乙").id
         _ = try await library.rewrite(other, "乙的正文", to: "手机上的乙")

@@ -22,6 +22,13 @@ struct PersonalPatchTests {
         #expect(shorter?.contains("第二段。") == false && shorter?.contains("[^note-1]: 批注") == true)
     }
 
+    @Test func blanksAroundTheTextDoNotMatter() {
+        // The phone's text begins and ends without them, and a translation stands below the first line.
+        let file = "---\ntitle: \"甲\"\n---\n\n  Insider Brief  \n\nSecond.\n\nLast.  \n"
+        #expect(PersonalPatch.apply(from: "Insider Brief  \n\nSecond.\n\nLast.", to: "Insider Brief  \n\n> 内部简报\n\nSecond.\n\n> 第二。\n\nLast.\n\n> 最后。", in: file)
+            == "---\ntitle: \"甲\"\n---\n\n  Insider Brief  \n\n> 内部简报\n\nSecond.\n\n> 第二。\n\nLast.  \n\n> 最后。\n")
+    }
+
     @Test func whatTheFileDoesNotHaveIsNotGuessed() {
         #expect(PersonalPatch.apply(from: "原网页：甲\n\n" + phone, to: "原网页：乙\n\n" + phone, in: file) == nil)
     }

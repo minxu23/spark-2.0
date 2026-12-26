@@ -25,6 +25,13 @@ public struct ArticleFacts: Sendable, Equatable {
     /// Whether this phone wrote the line about the article, and not the author in it.
     static func isFact(_ line: String) -> Bool { ["原网页：", "发表于：", "时长：", "作者："].contains(where: line.hasPrefix) }
 
+    /// A text of this phone without the lines that say what is known apart from it. The Mac keeps that in the head of its file.
+    public static func bare(_ body: String) -> String {
+        var rest = body[...]
+        while let line = rest.split(maxSplits: 1, omittingEmptySubsequences: true, whereSeparator: \.isNewline).first, isFact(String(line)) { rest = rest[line.endIndex...] }
+        return rest.trimmingCharacters(in: .newlines)
+    }
+
     static func duration(_ seconds: Int) -> String {
         Duration.seconds(seconds).formatted(.time(pattern: seconds < 3600 ? .minuteSecond : .hourMinuteSecond))
     }
