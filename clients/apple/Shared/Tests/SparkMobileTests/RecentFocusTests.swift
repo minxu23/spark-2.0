@@ -276,3 +276,23 @@ import Testing
         #expect(found.isEmpty)
     }
 }
+
+@Suite struct ThinkingEffortTests {
+    /// The words of the service for a model that cannot be told not to think.
+    @Test func aModelThatMustThinkIsToldToThinkLittle() async throws {
+        let sent = OSAllocatedUnfairLock(initialState: [Data]())
+        let client = ModelClient(choice: ModelChoice(provider: .anthropic, model: "m", base: ""), key: "k") { request in
+            let body = request.httpBody ?? Data()
+            sent.withLock { $0.append(body) }
+            if String(decoding: body, as: UTF8.self).contains("disabled") {
+                return (Data(#"{"error":{"message":"\"thinking.type.disabled\" is not supported for this model. Use \"thinking.type.adaptive\" and to minimize thinking, set \"output_config.effort\" to \"low\"."}}"#.utf8), 400)
+            }
+            return (Data(#"{"stop_reason":"end_turn","content":[{"type":"text","text":"好"}]}"#.utf8), 200)
+        }
+        #expect(try await client.complete("问") == "好")
+        let last = try #require(sent.withLock { $0.last })
+        let body = try #require(try JSONSerialization.jsonObject(with: last) as? [String: Any])
+        #expect((body["thinking"] as? [String: String]) == ["type": "adaptive"] && (body["output_config"] as? [String: String]) == ["effort": "low"])
+        #expect(body["max_tokens"] as? Int == 20_000 && sent.withLock { $0.count } == 2)
+    }
+}
