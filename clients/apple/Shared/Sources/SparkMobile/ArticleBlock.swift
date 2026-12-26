@@ -359,7 +359,7 @@ public enum ArticleText {
         guard clean.utf16.count <= 20_000 else { return AttributedString(clean) }
         var formulas = [(tex: String, display: Bool)]()
         let prepared = outsideCode(clean) { text in
-            takeFormulas(text, &formulas).replacing(/!\[\[([^\[\]|\n]{1,400})(?:\|[^\[\]\n]{0,400})?\]\]/) { "［图片：\($0.1)］" }
+            AddressSigns.hidden(takeFormulas(text, &formulas)).replacing(/!\[\[([^\[\]|\n]{1,400})(?:\|[^\[\]\n]{0,400})?\]\]/) { "［图片：\($0.1)］" }
                 .replacing(/\[\[([^\[\]|\n]{1,400})\|([^\[\]\n]{1,400})\]\]/) { String($0.2) }
                 .replacing(/\[\[([^\[\]\n]{1,400})\]\]/) { String($0.1) }
                 .replacing(/<br\s*\/?>/) { _ in "\n" }
@@ -367,6 +367,8 @@ public enum ArticleText {
                 .replacing(/\*\*(\S|\S.{0,1500}?\S)\*\*/) { "\u{E000}\($0.1)\u{E001}" }
                 .replacing(/==(\S|\S.{0,1500}?\S)==/) { "\u{E002}\($0.1)\u{E003}" }
                 .replacing(/\[\^([^\]\s]{1,100})\]/) { "\u{E006}\($0.1)\u{E007}" }
+                // The addresses are whole again, for the links.
+                .replacing("\u{E010}", with: "=")
         }
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                               failurePolicy: .returnPartiallyParsedIfPossible)

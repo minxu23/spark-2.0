@@ -80,14 +80,14 @@ enum PersonalEdit {
     /// Another note for a mark, or nil to take the mark away. `key` is the one of `MacShare.State.Mark`.
     static func mark(_ file: String, key: String, note: String?) -> String? {
         guard !file.contains("\r"), key.hasPrefix(MacShare.State.inline) else { return nil }
-        var lines = file.components(separatedBy: "\n"), same = [String: Int]()
+        var lines = AddressSigns.hidden(file).components(separatedBy: "\n"), same = [String: Int]()
         let code = isCode(lines)
         var found: (line: Int, range: Range<String.Index>, words: String, numbers: [String])?
         for index in lines.indices where !code[index] && lines[index].contains("==") {
             // Between ticks it is code, and a longer run of the signs is something else. Neither is worth a guess.
             if lines[index].contains("`") || lines[index].contains("===") { return nil }
             for one in lines[index].matches(of: mark) {
-                let quote = ArticleText.plain(String(one.1)), order = same[quote, default: 0]
+                let quote = ArticleText.plain(AddressSigns.shown(String(one.1))), order = same[quote, default: 0]
                 same[quote] = order + 1
                 guard MacShare.State.inline + SparkTransport.fingerprint(Data(quote.utf8)).prefix(16) + ":\(order)" == key else { continue }
                 found = (index, one.range, String(one.1), one.2.matches(of: /note-(\d+)/).map { String($0.1) })
@@ -101,7 +101,7 @@ enum PersonalEdit {
         guard let note else {
             lines[found.line].replaceSubrange(found.range, with: found.words)
             if let place { lines.remove(at: place) }
-            return lines.joined(separator: "\n")
+            return AddressSigns.shown(lines.joined(separator: "\n"))
         }
         let words = note.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
         if let number = found.numbers.first, let place {
@@ -109,7 +109,7 @@ enum PersonalEdit {
                 lines[found.line].replaceSubrange(found.range, with: "==\(found.words)==")
                 lines.remove(at: place)
             } else { lines[place] = "[^note-\(number)]: " + words }
-            return lines.joined(separator: "\n")
+            return AddressSigns.shown(lines.joined(separator: "\n"))
         }
         guard found.numbers.isEmpty else { return nil }
         guard !words.isEmpty else { return file }
@@ -117,7 +117,7 @@ enum PersonalEdit {
         lines[found.line].replaceSubrange(found.range, with: "==\(found.words)==[^note-\(number)]")
         while lines.last?.allSatisfy(\.isWhitespace) == true { lines.removeLast() }
         if lines.last?.hasPrefix("[^note-") != true { lines.append("") }
-        return (lines + ["[^note-\(number)]: " + words, ""]).joined(separator: "\n")
+        return AddressSigns.shown((lines + ["[^note-\(number)]: " + words, ""]).joined(separator: "\n"))
     }
 
     /// Which lines stand in a block of code, as `PhoneText` sees them.
