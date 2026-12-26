@@ -20,8 +20,9 @@ import SwiftUI
         inbox.look = (palette, .system)
     }
 
-    static func run(_ workspace: Workspace) async {
-        guard !running, let inbox else { return }
+    static func run(_ workspace: Workspace, from folder: InboxFolder? = ShareImport.inbox,
+                    read: @escaping @MainActor (URL) async throws -> WebCapture.Page = { try await WebCapture().capture($0, requiresBody: true) }) async {
+        guard !running, let inbox = folder else { return }
         running = true
         defer { running = false }
         var failed = Set<UUID>()
@@ -31,7 +32,7 @@ import SwiftUI
             let id = item.id.uuidString.lowercased()
             do {
                 if !library.articles.contains(where: { $0.sparkID == id }) {
-                    try await keep(item, from: inbox, library: library)
+                    try await keep(item, from: inbox, library: library, read: read)
                 }
                 guard jobs.service.permits(library.location), workspace.jobs === jobs else { return }
                 try inbox.remove(item.id)
@@ -47,7 +48,7 @@ import SwiftUI
     }
 
     private static func keep(_ item: InboxItem, from inbox: InboxFolder, library: LocalLibrary,
-                             read: @MainActor (URL) async throws -> WebCapture.Page = { try await WebCapture().capture($0, requiresBody: true) }) async throws {
+                             read: @MainActor (URL) async throws -> WebCapture.Page) async throws {
         let url = item.address.flatMap(URL.init(string:))
         let host = url?.host() ?? ""
         var files = [(file: InboxItem.File, asset: OfflineCapture.Asset)]()
