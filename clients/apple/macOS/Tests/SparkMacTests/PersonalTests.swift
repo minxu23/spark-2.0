@@ -16,8 +16,10 @@ struct PersonalDeviceTests {
         #expect(request.label == "合成手机" && request.digits.count == 4 && devices.waiting(1002)?.id == request.id)
         #expect(throws: PersonalDevices.Refusal(status: 403, reason: "pairing_used")) { try devices.redeem(code, label: "另一台", next: String(repeating: "m", count: 43), now: 1002) }
         #expect(throws: PersonalDevices.Refusal(status: 403, reason: "pairing_pending")) { try devices.admit(next, now: 1002) }
-        #expect(devices.answer(request.id, allow: true, now: 1003))
-        #expect(!devices.answer(request.id, allow: true, now: 1003))
+        let answered = devices.answer(request.id, allow: true, now: 1003)
+        #expect(answered)
+        let again = devices.answer(request.id, allow: true, now: 1003)
+        #expect(!again)
         #expect(try devices.admit(next, now: 1004).expires == 1004 + PersonalDevices.lifetime)
         // The file holds nothing that lets anybody in.
         let file = String(decoding: try JSONEncoder().encode(devices), as: UTF8.self)
@@ -157,8 +159,8 @@ struct PersonalServerTests {
         share.pair()
         let link = try #require(share.link, "这台 Mac 没有连着网络")
         // Over this computer itself, so that the test does not depend on a Wi-Fi.
-        let near = try PairingLink(service: .personal, route: ServiceRoute(addresses: [#require(URL(string: "https://127.0.0.1:\(share.openPort)"))], certificate: link.route.certificate), code: link.code)
-        session.open(near.text())
+        let near = try PairingLink(service: .personal, route: ServiceRoute(addresses: [try #require(URL(string: "https://127.0.0.1:\(share.openPort)"))], certificate: link.route.certificate), code: link.code)
+        session.open(try near.text())
         session.confirmPairing(label: "合成手机", remember: false)
         #expect(await wait { share.request != nil })
         let request = try #require(share.request)

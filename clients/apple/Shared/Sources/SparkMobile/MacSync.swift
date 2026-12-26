@@ -399,7 +399,8 @@ import SparkCore
     private func bury(_ id: String) async throws -> Bool {
         guard let pair = contents.pairs[id], pair.isBuried != true, let entry = try await library.entry(id), !entry.archived, entry.rev == pair.rev else { return false }
         try await library.setArchived(id, true)
-        (contents.pairs[id]?.isBuried, contents.pairs[id]?.isHeld) = (true, nil)
+        contents.pairs[id]?.isBuried = true
+        contents.pairs[id]?.isHeld = nil
         return true
     }
 

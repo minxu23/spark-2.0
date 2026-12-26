@@ -152,7 +152,7 @@ public enum MacShare {
 }
 
 extension PhoneCopy {
-    nonisolated static func clean(_ marked: String) -> String { String(marked.filter { $0 != opens && $0 != closes }) }
+    public nonisolated static func clean(_ marked: String) -> String { String(marked.filter { $0 != opens && $0 != closes }) }
 }
 
 /// The words of an article as a screen shows them, to say where a mark stands without counting paragraphs.
