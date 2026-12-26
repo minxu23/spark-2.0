@@ -48,6 +48,15 @@ import Testing
         #expect(contents.confirmed?.text("reason") == "看过了" && contents.tasks.count == 1)
     }
 
+    @Test func everyKindOfProjectCanBeStarted() async throws {
+        let (_, research) = try await alone()
+        for kind in ResearchWords.kinds {
+            let answer = await research.create(name: kind.name, kind: kind.id)
+            #expect(answer.problem == nil && answer.id != nil)
+        }
+        #expect(research.projects?.count == ResearchWords.kinds.count)
+    }
+
     @Test func allOfItIsThereAfterSparkStartsAnew() async throws {
         let (_, research) = try await alone()
         let file = try await made(research)
