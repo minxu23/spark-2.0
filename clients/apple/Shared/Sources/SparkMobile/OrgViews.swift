@@ -34,6 +34,8 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
     public internal(set) var checked: Date?
     var tried: Date?
     public internal(set) var problem: String?
+    /// The accounts of services whose articles were read for `changes`.
+    var accounts: Set<String>?
 }
 
 /// The institutions that the person follows. None is built in. Each is looked at once a week at most.
@@ -43,8 +45,6 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
     struct Saved: Codable, Equatable {
         var version = 1
         var orgs = [Org]()
-        /// The accounts of services whose articles were read.
-        var accounts = Set<String>()
         /// Removed ones, so that adding one again is no new paid check, and takes back what was found.
         var removed: [Org]?
     }
@@ -111,7 +111,7 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
         // Of an address its site is the name.
         if name.contains("://"), let host = URL(string: name)?.host() { name = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
         // It goes to a search, so it has to be a name and nothing longer.
-        guard let name = FocusWriting.word(name, most: 40) else { return "请填一个机构名称。" }
+        guard let name = FocusWriting.word(name, most: 40, isTyped: true) else { return "请填一个机构名称。" }
         if saved.orgs.contains(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) { return "已经在跟踪了。" }
         if saved.orgs.count >= Self.most { return "最多跟踪\(Self.most)家。" }
         return change { saved in
@@ -138,12 +138,17 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
 
     /// Another account is connected than the one whose articles were read. What was found goes; the names that the person typed stay.
     func leave(unless here: Set<String>) {
-        guard !here.isEmpty, !saved.accounts.isSubset(of: here) else { return }
+        @Sendable func isForeign(_ org: Org) -> Bool { !(org.accounts ?? []).isSubset(of: here) }
+        guard !here.isEmpty, (saved.orgs + (saved.removed ?? [])).contains(where: isForeign) else { return }
         stop()
         change {
-            $0.accounts = []
-            for index in $0.orgs.indices { ($0.orgs[index].changes, $0.orgs[index].checked) = ([], nil) }
-            for index in ($0.removed ?? []).indices { ($0.removed![index].changes, $0.removed![index].checked) = ([], nil) }
+            func forget(_ org: Org) -> Org {
+                var org = org
+                if isForeign(org) { (org.changes, org.checked, org.accounts) = ([], nil, nil) }
+                return org
+            }
+            $0.orgs = $0.orgs.map(forget)
+            $0.removed = $0.removed?.map(forget)
         }
     }
 
@@ -191,7 +196,10 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
                     // With nothing to read and no search nothing is asked, and it is looked at again another time.
                     guard search != nil || material.articles.count >= 2 else { continue }
                     try go("正在看「\(org.name)」")
-                    guard self.update(org.id, { $0.tried = now }) else { break }
+                    // It may have been removed while its articles were read.
+                    guard self.saved.orgs.contains(where: { $0.id == org.id }) else { continue }
+                    // The old problem goes now, so that nobody asks for another try while this one is on its way.
+                    guard self.update(org.id, { ($0.tried, $0.problem) = (now, nil) }) else { break }
                     let found = try await search?.statements(org.name, now: now) ?? []
                     var changes = [OrgChange]()
                     if material.articles.count + found.count >= 2 {
@@ -201,8 +209,7 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
                         changes = read
                     }
                     guard self.round == mine else { return }
-                    self.change { $0.accounts.formUnion(material.accounts) }
-                    _ = self.update(org.id) { ($0.changes, $0.checked, $0.problem) = (changes, now, nil) }
+                    _ = self.update(org.id) { ($0.changes, $0.checked, $0.problem, $0.accounts) = (changes, now, nil, material.accounts) }
                 } catch is CancellationError {
                     break
                 } catch {
@@ -315,7 +322,13 @@ extension LocalLibrary {
 extension MobileSession {
     public var followedOrgs: [Org] {
         // What was read in the articles of another account is not shown, nor that it was looked at.
-        return orgViews.saved.accounts.isSubset(of: focusAccounts) ? orgViews.orgs : orgViews.orgs.map { var org = $0; (org.changes, org.checked, org.problem) = ([], nil, nil); return org }
+        let here = focusAccounts
+        return orgViews.orgs.map { org in
+            guard !(org.accounts ?? []).isSubset(of: here) else { return org }
+            var org = org
+            (org.changes, org.checked, org.problem) = ([], nil, nil)
+            return org
+        }
     }
 
     public func openOrgViews() {
