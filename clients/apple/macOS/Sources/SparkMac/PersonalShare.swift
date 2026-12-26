@@ -43,6 +43,8 @@ import SystemConfiguration
     @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var resting: Task<Void, Never>?
     @ObservationIgnored private var renewed = 0
+    /// The person turned it on just now, so a phone will soon ask.
+    @ObservationIgnored private var isNew = false
     /// Nothing is written over a list of devices that could not be read.
     @ObservationIgnored private var knowsDevices = false
     @ObservationIgnored private var retrying: Task<Void, Never>?
@@ -73,6 +75,7 @@ import SystemConfiguration
             return
         }
         stop()
+        isNew = true
         start(location)
     }
 
@@ -138,7 +141,14 @@ import SystemConfiguration
     private func hear(_ state: PersonalServer.State) {
         guard server != nil else { return }
         switch state {
-        case .ready(let port): (phase, openPort) = (.on, port)
+        case .ready(let port):
+            (phase, openPort) = (.on, port)
+            if isNew, let catalog {
+                // While the person takes out the phone, the first look goes on already.
+                isNew = false
+                look(through: catalog)
+                rest(after: 600)
+            }
         case .failed(let isTaken):
             server?.stop()
             server = nil
@@ -293,22 +303,26 @@ import SystemConfiguration
 
     /// The first look through a large library takes longer than a device waits for an answer. It asks again then.
     private func isCurrent(_ catalog: PersonalCatalog) async throws -> Bool {
-        if looking == nil {
-            (outcome, isLooking) = (nil, true)
-            looking = Task {
-                let result: Result<Void, any Error>
-                do { result = .success(try await catalog.refresh()) } catch { result = .failure(error) }
-                guard catalog === self.catalog else { return }
-                (outcome, looking, isLooking) = (result, nil, false)
-                if case .success = result { problem = nil }
-            }
-        }
+        look(through: catalog)
         for _ in 0..<300 {
             try await Task.sleep(for: .milliseconds(50))
             guard catalog === self.catalog else { return false }
             if let outcome { try outcome.get(); return true }
         }
         return false
+    }
+
+    private func look(through catalog: PersonalCatalog) {
+        guard looking == nil else { return }
+        (outcome, isLooking) = (nil, true)
+        looking = Task {
+            let result: Result<Void, any Error>
+            do { result = .success(try await catalog.refresh()) } catch { result = .failure(error) }
+            let count = await catalog.tally
+            guard catalog === self.catalog else { return }
+            (outcome, looking, isLooking, tally) = (result, nil, false, count)
+            if case .success = result { problem = nil }
+        }
     }
 
     /// A library in memory is large. It is given back when no device asked for some time.

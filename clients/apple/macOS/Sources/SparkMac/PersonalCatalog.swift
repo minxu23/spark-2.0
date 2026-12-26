@@ -111,11 +111,21 @@ actor PersonalCatalog {
         }
         let matched = ledger.match(sources)
         var living = [(id: String, row: Int, article: Int)]()
-        for (count, source) in sources.enumerated() {
-            if count % 50 == 0 { try Task.checkCancellation() }
-            guard let place = matched[source.id], let index = numbers[source.id] else { continue }
-            autoreleasepool { look(&ledger.rows[place], source, library.articles[index], library, notes[source.id]) }
-            living.append((ledger.rows[place].id, place, index))
+        let jobs = sources.compactMap { source in
+            matched[source.id].flatMap { place in numbers[source.id].map { (source: source, place: place, index: $0) } }
+        }
+        // The first look at a large library takes long, so every core helps. No two of them have the same row.
+        var rows = jobs.map { ledger.rows[$0.place] }
+        rows.withUnsafeMutableBufferPointer { buffer in
+            nonisolated(unsafe) let buffer = buffer
+            DispatchQueue.concurrentPerform(iterations: jobs.count) { number in
+                let job = jobs[number]
+                autoreleasepool { look(&buffer[number], job.source, library.articles[job.index], library, notes[job.source.id]) }
+            }
+        }
+        for (job, row) in zip(jobs, rows) {
+            ledger.rows[job.place] = row
+            living.append((row.id, job.place, job.index))
         }
         // Without its folder everything would seem to be deleted.
         if (try? LibraryLocation(library.location.folder)) == library.location {

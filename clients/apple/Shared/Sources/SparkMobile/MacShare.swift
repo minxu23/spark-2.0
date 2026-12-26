@@ -177,9 +177,9 @@ public struct MarkedText: Sendable {
     /// The marks between the signs of `PhoneCopy`, and those whose words stand nowhere.
     public static func inline(_ marked: String, title: String, notes: [String]) -> (marks: [MacShare.State.Mark], lost: [(quote: String, note: String)]) {
         let clean = PhoneCopy.clean(marked)
-        let (placed, lost) = PhoneCopy.highlights(marked, clean: clean, title: title, notes: notes, at: Date(timeIntervalSince1970: 0))
-        guard !placed.isEmpty else { return ([], lost) }
+        guard clean != marked else { return ([], []) }
         let text = MarkedText(clean, title: title)
+        let (placed, lost) = PhoneCopy.highlights(marked, clean: clean, title: title, notes: notes, at: Date(timeIntervalSince1970: 0), in: text)
         var same = [String: Int](), marks = [MacShare.State.Mark]()
         for mark in placed {
             guard let quote = mark.quote else { continue }
