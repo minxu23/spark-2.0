@@ -4,7 +4,7 @@ import SparkMobile
 /// A report from the choice of its articles until it is saved.
 @MainActor @Observable final class ReportDraft: Identifiable {
     enum Kind: String, CaseIterable {
-        case reading = "阅读复盘", clips = "剪藏复盘", topic = "来龙去脉", claims = "观点检验", picked = "所选资料"
+        case reading = "阅读复盘", clips = "剪藏复盘", topic = "来龙去脉", claims = "观点检验", picked = "所选资料", long = "洞察长报告"
 
         static let offered: [Kind] = [.reading, .clips, .topic, .claims]
         var detail: String {
@@ -14,6 +14,7 @@ import SparkMobile
             case .topic: "主题的演变过程"
             case .claims: "对过往判断的检验"
             case .picked: ""
+            case .long: "按主题找资料，分章写成长报告"
             }
         }
     }
@@ -31,16 +32,29 @@ import SparkMobile
     let turn: ReviewTurn?
     let target: Article?
 
-    fileprivate(set) var stage = Stage.choosing
-    fileprivate(set) var step = 0
+    var stage = Stage.choosing
+    var step = 0
     /// The articles in the order of their numbers.
-    fileprivate(set) var used = [(id: String, title: String)]()
-    fileprivate(set) var title = ""
-    fileprivate(set) var text = ""
+    var used = [(id: String, title: String)]()
+    var title = ""
+    var text = ""
     /// Empty when no model wrote it.
-    fileprivate(set) var writer = ""
-    fileprivate(set) var saving = false
-    fileprivate(set) var error = ""
+    var writer = ""
+    var saving = false
+    var error = ""
+
+    // MARK: The long report
+
+    var depth = LongReport.Depth.standard
+    var focus = ""
+    /// What the search found, the most relevant first. Empty when the articles were chosen by hand.
+    var found = [TopicFinder.Hit]()
+    var searched = ""
+    var searching = false
+    var remark = ""
+    /// What goes with the running step, such as 12/27.
+    var detail = ""
+    @ObservationIgnored let cards = LongReport.Cards()
 
     init(_ kind: Kind, topic: String = "", picked: [String] = [], turn: ReviewTurn? = nil, target: Article? = nil) {
         (self.kind, self.picked, self.turn, self.target) = (kind, picked, turn, target)
@@ -48,29 +62,34 @@ import SparkMobile
     }
 
     var heading: String { target.map { "追加到《\($0.title)》" } ?? (kind == .picked ? "所选资料的报告" : kind.rawValue) }
+    /// What the report is about, as far as it was said.
+    var subject: String { searched.isEmpty ? topic.trimmingCharacters(in: .whitespacesAndNewlines) : searched }
     var calls: Int { kind == .claims ? 2 : 1 }
     var steps: [String] {
         let first = "读取 \(used.count) 篇资料"
         return switch kind {
         case .topic: [first, "按时间排列", "写成报告"]
+        case .long: [first, "逐篇做摘要卡", "归纳骨架", "分章撰写"]
         case .claims: [first, "摘出较早的判断", "对照之后的资料，写成报告"]
         default: [first, "写成报告"]
         }
     }
 
     /// The title when the model gives none, as Spark 1.0 writes it.
-    fileprivate var plainTitle: String {
+    var plainTitle: String {
         switch kind {
         case .reading, .clips: "\(kind.rawValue)：\(ReviewWriting.period(days, .now))"
         case .topic: "主题来龙去脉：\(topic)"
         case .claims: "观点检验：\(months) 个月前的判断"
         case .picked: ReviewWriting.pickedTitle(used.first?.title ?? "", count: used.count)
+        case .long: "洞察报告：" + (subject.isEmpty ? ReviewWriting.pickedTitle(used.first?.title ?? "", count: used.count).replacing("综合小结：", with: "") : subject)
         }
     }
 
     /// The title with the one of the model, which the claims do not ask for.
-    fileprivate func title(_ named: String) -> String {
+    func title(_ named: String) -> String {
         if named.isEmpty || kind == .claims { return plainTitle }
+        if kind == .long { return "洞察报告：" + String(named.prefix(50)) }
         return (kind == .picked ? "综合小结" : kind.rawValue) + "：" + named
     }
 }
@@ -124,6 +143,12 @@ extension Workspace {
         case .picked:
             let chosen = (try? ReviewReport.materials(ids: draft.picked, in: articles, excluding: draft.target?.id)) ?? []
             return first(chosen, ReviewWriting.mostPicked)
+        case .long:
+            // By hand, or as the search ordered them. What may not go to a model is left out.
+            let known = Dictionary(usable.map { ($0.id, $0) }) { first, _ in first }
+            let ids = draft.picked.isEmpty ? draft.found.map(\.id) : draft.picked
+            let rows = ids.compactMap { known[$0] }
+            return .init(items: Array(rows.prefix(LongReport.mostMaterials)), all: draft.picked.isEmpty ? rows.count : draft.picked.count)
         }
     }
 
@@ -132,6 +157,11 @@ extension Workspace {
         let old = materials.items.prefix(materials.old).filter { !draft.excluded.contains($0.id) }.count
         let count = materials.items.filter { !draft.excluded.contains($0.id) }.count
         if draft.kind == .topic && draft.topic.isEmpty { return "请选择主题。" }
+        if draft.kind == .long {
+            if jobs?.target(.summary).model.isEmpty != false || jobs?.target(.report).model.isEmpty != false { return "洞察长报告需要先设置日常摘要模型和报告模型。" }
+            if draft.picked.isEmpty, draft.found.isEmpty { return draft.searched.isEmpty ? "先写主题，检索相关资料。" : "没有找到相关的资料。" }
+            return count < 2 ? "请至少保留2篇资料。" : nil
+        }
         if materials.items.isEmpty {
             return switch draft.kind {
             case .reading: "近 \(draft.days) 天没有阅读记录。"
@@ -184,6 +214,7 @@ extension Workspace {
 
     /// Writes the report. Without a model it holds the excerpts of the articles, and `answerOnly` keeps the answer as it is.
     func writeReport(_ draft: ReportDraft, answerOnly: Bool = false) {
+        if draft.kind == .long { return writeLongReport(draft) }
         guard let jobs, let library = local, !jobs.review.pending, !draft.saving else { return }
         let materials = reportMaterials(draft), again = draft.stage == .draft
         // Written once more, a report keeps its articles.
@@ -224,6 +255,7 @@ extension Workspace {
                 return ReviewWriting.clips(sources, days: draft.days, now: now, earlier: articles.filter { $0.kind == "剪藏" && !used.contains($0.id) }.map(\.tags))
             case .topic: return ReviewWriting.topic(draft.topic, sources)
             case .claims: return ReviewWriting.claims(Array(sources.prefix(old.count)))
+            case .long: return ""
             case .picked: return (draft.turn?.dialogue.question.map { "我想弄清楚的问题：\($0)\n\n" } ?? "") + ReviewWriting.picked(sources)
             }
         }
@@ -323,7 +355,8 @@ extension Workspace {
             tools("编辑")
             return
         }
-        let destination = LibraryWriter.archiveDestination(library, kind: "报告", title: draft.title, source: "", reportType: "阅读复盘")
+        let type = draft.kind == .long ? "专题研究" : "阅读复盘"
+        let destination = LibraryWriter.archiveDestination(library, kind: "报告", title: draft.title, source: "", reportType: type)
         let text = LibraryWriter.document(draft.title, kind: "报告", source: draft.kind == .picked ? "本机" : draft.kind.rawValue,
                                           body: document(draft, at: destination.path), published: Date.now.ISO8601Format())
         draft.saving = true
@@ -331,7 +364,7 @@ extension Workspace {
             defer { draft.saving = false }
             do {
                 guard (try? LibraryLocation(library.location.folder)) == library.location else { throw LibraryIssue.changed }
-                let path = try destination.create("---\nstatus: 已完成\nreport_type: 阅读复盘\n" + text.dropFirst(4))
+                let path = try destination.create("---\nstatus: 已完成\nreport_type: \(type)\n" + text.dropFirst(4))
                 drop(draft)
                 let isOpen = route.space == .review && route.articleID == nil && reviewPlace == .report(draft.id)
                 if isOpen { show(.page(.reports), fresh: true) }

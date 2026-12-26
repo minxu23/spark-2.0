@@ -163,8 +163,13 @@ private struct ReviewPages: View {
                 }
             }
         }.padding(.top, 10)
+        ReportKindButton(kind: .long) {
+            if workspace.isLocal { workspace.makeReport(ReportDraft(.long)) }
+            else { workspace.previewTitle = ReportDraft.Kind.long.rawValue }
+        }.padding(.top, 14)
         if workspace.isLocal, !workspace.selection.isEmpty {
             PageStatus(text: "本次复盘选了 \(workspace.selection.count) 篇资料") {
+                PageLink("写成长报告") { workspace.makeReport(ReportDraft(.long, picked: workspace.selectedMaterials.map(\.id))) }
                 PageLink("整理成报告") { workspace.makeReport(ReportDraft(.picked, picked: workspace.selectedMaterials.map(\.id))) }
             }.padding(.top, 10)
         }
