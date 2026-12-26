@@ -762,7 +762,8 @@ import Testing
     @Test func oneAnswerHidesNothingOfTheNext() async throws {
         let paragraphs = (0..<40).map { (Double($0), "第\($0)段" + String(repeating: "这一段说的是怎样安排时间。", count: 60)) }
         let made = try #require(try await SpeechScript.generate(title: "题", paragraphs: paragraphs, lang: "zh", ask: { prompt, _, _ in
-            String(repeating: "整理好的正文说的是时间。", count: 900) + "\n\n```\n没有结尾"
+            // Gives the words of the recording back, so that nothing seems to be left out.
+            prompt.components(separatedBy: "\"\"\"")[1] + "\n\n```\n没有结尾"
         }))
         let blocks = ArticleBlock.parse(made.text)
         #expect(blocks.count > 4 && blocks.count { if case .code(let text) = $0.kind { text == "没有结尾" } else { false } } == blocks.count / 2)
@@ -771,6 +772,28 @@ import Testing
         let article = ArticleTranslation.joined(pieces, [0: "译文 <!-- 没有结尾"])
         #expect(ArticleBlock.parse(article).contains { $0.kind == .paragraph("Second paragraph here.") })
         #expect(SpeechScript.translationBlock("a", "译\r```").split(separator: "\n").allSatisfy { $0.hasPrefix("> ") })
+    }
+
+    @Test func aPassageThatWasLeftOutIsAskedForAgain() async throws {
+        // Sentences that share no groups of characters with each other.
+        func words(_ from: Int, _ count: Int) -> String { String((from..<from + count).map { Character(Unicode.Scalar(0x4E00 + $0)!) }) }
+        let paragraphs = (0..<10).map { (Double($0), words($0 * 300, 300)) }, whole = paragraphs.map(\.1)
+        let short = whole.enumerated().filter { $0.offset != 4 }.map(\.element).joined(separator: "\n")
+        #expect(SpeechScript.coverage(of: whole.joined(separator: "\n"), in: short).count { $0 < SpeechScript.thinShare } == 1)
+        let asked = OSAllocatedUnfairLock(initialState: 0)
+        let made = try #require(try await SpeechScript.generate(title: "题", paragraphs: paragraphs, lang: "zh", ask: { prompt, _, _ in
+            asked.withLock { $0 += 1 }
+            return prompt.contains("漏掉了中间的成段内容") ? whole.joined(separator: "\n") : short
+        }))
+        #expect(made.text.contains(whole[4]) && asked.withLock { $0 } == 2)
+        // A model that leaves it out every time gets the words of the recording in its place.
+        let stubborn = try #require(try await SpeechScript.generate(title: "题", paragraphs: paragraphs, lang: "zh", ask: { _, _, _ in short }))
+        #expect(stubborn.text.contains(whole[4]))
+    }
+
+    @Test func whatAModelSaysAboutItsWorkIsTakenOut() {
+        let answer = "下面按要求整理。\n\n正文一段。\n\n（本部分在此结束，后续内容将在下一部分继续。）\n\n他说下一部分继续讲。"
+        #expect(SpeechScript.withoutRemarks(answer, of: "他说下一部分继续讲。") == "正文一段。\n\n他说下一部分继续讲。")
     }
 
     @Test func aListOfAnEarlierVersionIsStillRead() async throws {
