@@ -171,7 +171,7 @@ final class Workspace {
     var pickedIDs: [String] = []
     @ObservationIgnored var passedPicks = Set<String>()
     var hasMorePicks = false
-    var todayPosition: String?
+    let todaySpot = ScrollSpot()
     var later: Set<String> = ["grid", "training"]
     var briefRead = false
     let quietDay: Bool
@@ -507,7 +507,7 @@ final class Workspace {
     }
 
     var reviewPlace: ReviewPlace { route.review ?? .page(.overview) }
-    var reviewPositions: [ReviewPlace: String] = [:]
+    let reviewSpots = ScrollSpots<ReviewPlace>()
     var sampleReview: [Bool: SampleReviewAnswer] = [:]
 
     /// The pages in a row under 「复盘」 take each other's place. Any other one can be left with Back.

@@ -39,7 +39,7 @@ struct TodayView: View {
 
     private func content(_ now: Date) -> some View {
         let edition = TodayEdition(workspace, now: now)
-        return PageFrame(position: $workspace.todayPosition) { shape in
+        return PageFrame(spot: workspace.todaySpot) { shape in
             PageTitle("今天")
             PageStatus(text: status(edition, now)) {
                 if let brief = edition.brief {
@@ -54,7 +54,7 @@ struct TodayView: View {
                 PageHeading(text: "推荐") {
                     if workspace.canPickOthers { PageLink("换一批") { workspace.pick(others: true) } }
                 }
-                ForEach(workspace.picks) { ArticleLine(workspace: workspace, article: $0).id("pick:" + $0.id) }
+                ForEach(workspace.picks) { ArticleLine(workspace: workspace, article: $0).placed("pick:" + $0.id) }
             }
             // Without the column, what it holds stands in the text.
             if !shape.hasColumn { categories }
@@ -64,8 +64,8 @@ struct TodayView: View {
                 if workspace.quietDay { notes(report: edition.report) }
             }
             ForEach(edition.days(excluding: workspace.pickedIDs)) { day in
-                PageHeading(day.title).id("day:" + day.title)
-                ForEach(day.articles) { ArticleLine(workspace: workspace, article: $0).id($0.id) }
+                PageHeading(day.title).placed("day:" + day.title)
+                ForEach(day.articles) { ArticleLine(workspace: workspace, article: $0).placed($0.id) }
             }
             if workspace.articles.isEmpty { Text("暂无资料").foregroundStyle(Theme.muted).padding(.vertical, 18) }
         } side: {

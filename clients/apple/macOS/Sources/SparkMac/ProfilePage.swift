@@ -73,7 +73,6 @@ struct ProfilePage: View {
     let present: @MainActor (ProfilePanel) -> Void
     @Environment(ReaderPreferences.self) private var prefs
     @State private var confirmingExit = false
-    @State private var position: String?
 
     var body: some View {
         Group {
@@ -90,7 +89,7 @@ struct ProfilePage: View {
     }
 
     private var overview: some View {
-        PageFrame(column: false, position: $position) { _ in
+        PageFrame(column: false) { _ in
             PageTitle("我的").accessibilityIdentifier("profile.title")
             Section {
                 // Only the subscriptions are a long list.
@@ -106,7 +105,7 @@ struct ProfilePage: View {
                 }
             } header: {
                 PageTabs(names: ProfileTab.allCases.map(\.rawValue),
-                         choice: Binding(get: { tab.rawValue }, set: { tab = ProfileTab(rawValue: $0) ?? .library; position = nil }))
+                         choice: Binding(get: { tab.rawValue }, set: { tab = ProfileTab(rawValue: $0) ?? .library }))
             }
         } side: { EmptyView() }
     }

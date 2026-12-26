@@ -7,11 +7,10 @@ struct ProjectsPage: View {
     static let route = "#projects"
     @Environment(ReaderPreferences.self) private var prefs
     let workspace: Workspace
-    @State private var position: String?
     private var store: InvestmentStore { workspace.research }
 
     var body: some View {
-        PageFrame(position: $position) { shape in
+        PageFrame { shape in
             PageTitle("研究项目")
             PageStatus(text: store.loaded ? "\(store.active.count) 个项目" : "") {
                 Menu("更多") {
