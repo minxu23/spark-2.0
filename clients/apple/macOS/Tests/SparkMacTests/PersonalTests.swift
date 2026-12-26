@@ -240,10 +240,12 @@ struct PersonalServerTests {
         let (states, tell) = AsyncStream.makeStream(of: PersonalServer.State.self), (others, tellOther) = AsyncStream.makeStream(of: PersonalServer.State.self)
         let first = try PersonalServer(identity, port: 0, tell: { tell.yield($0) }, answer: { _ in .refusal(404, "") })
         defer { first.stop() }
-        guard case .ready(let port)? = await states.first(where: { _ in true }) else { Issue.record("没有开启"); return }
+        var heard = states.makeAsyncIterator(), heardOther = others.makeAsyncIterator()
+        guard case .ready(let port)? = await heard.next() else { Issue.record("没有开启"); return }
         let second = try PersonalServer(identity, port: port, tell: { tellOther.yield($0) }, answer: { _ in .refusal(404, "") })
         defer { second.stop() }
-        #expect(await others.first(where: { _ in true }) == .failed(isTaken: true))
+        let said = await heardOther.next()
+        #expect(said == .failed(isTaken: true))
     }
 
     @Test func devicesThatCannotBeReadAreNotForgotten() async throws {
