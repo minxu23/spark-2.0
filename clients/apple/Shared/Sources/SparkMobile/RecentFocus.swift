@@ -257,15 +257,17 @@ extension LocalLibrary {
     /// What the person read or clipped since `since`, newest first. Their own notes, reports and what others share are left out.
     ///
     /// Another kind of material, such as what followed firms wrote lately, would be gathered beside this one.
-    func seen(since: Date, _ own: [String: State], _ there: Guests.Snapshot?) throws -> [FocusWriting.Seen] {
+    func seen(since: Date, _ own: [String: State], _ there: Guests.Snapshot?, here: Set<String> = []) throws -> [FocusWriting.Seen] {
         try load()
         let (lists, states) = lists(own, there)
         let begin = Int(since.timeIntervalSince1970)
-        return lists.present(by: .newest).compactMap { entry -> FocusWriting.Seen? in
+        return try lists.present(by: .newest).compactMap { entry -> FocusWriting.Seen? in
             guard !["报告", "简报", "随手记"].contains(entry.category) else { return nil }
             let row = lists.isAway(entry.id) ? lists.rows[entry.id] : nil
             guard row?.away != .shared else { return nil }
             let state = states[entry.id]
+            // Nothing is sent of an account that is not connected.
+            if row == nil, !Self.services(try accounts(of: [entry.id], states)).isSubset(of: here) { return nil }
             let opened = state?.opened.flatMap { $0 >= since ? Int($0.timeIntervalSince1970) : nil }
             // What was moved here from elsewhere keeps the day on which it was collected.
             let clipped = entry.category == "剪藏" && min(entry.created, entry.updated) >= begin ? min(entry.created, entry.updated) : nil
@@ -301,7 +303,7 @@ extension MobileSession {
         return recentFocus.saved.topics.isEmpty && recentFocus.saved.dropped.isEmpty && recentFocus.made != nil ? .tooFew : .ready
     }
 
-    private var focusAccounts: Set<String> { Set([local?.guests?.service.identity.file, connection?.identity.file].compactMap { $0 }) }
+    var focusAccounts: Set<String> { Set([local?.guests?.service.identity.file, connection?.identity.file].compactMap { $0 }) }
 
     /// Those of another account are not shown.
     public var focusTopics: [FocusTopic] {
@@ -343,15 +345,18 @@ extension MobileSession {
         recentFocus.leave(unless: focusAccounts)
         // Another call may have been quicker.
         guard recentFocus.isDue(canSearch: focusCanSearch, now: now) else { return }
+        let here = focusAccounts
         recentFocus.start(client: client, now: now) { [weak self] in
             guard let self, let library = self.library, let local = self.local else { throw LocalLibrary.Problem.closed }
             let since = now.addingTimeInterval(-FocusWriting.window), states = local.store.states
-            let articles = try await library.seen(since: since, states, local.guests?.snapshot)
+            let articles = try await library.seen(since: since, states, local.guests?.snapshot, here: here)
             var accounts = try await library.accounts(of: articles.filter { !$0.key.isAway }.map(\.key.id), states)
             if articles.contains(where: \.key.isAway), let service = local.guests?.service { accounts.insert(service.identity.file) }
             // Only the highlights are sent, so only their accounts count.
             let interests = await local.interests(now: now, projects: false)
-            return .init(articles: articles, quotes: interests.quotes, accounts: accounts.union(interests.accounts))
+            let marked = LocalLibrary.services(interests.accounts)
+            let isOurs = marked.isSubset(of: here)
+            return .init(articles: articles, quotes: isOurs ? interests.quotes : [], accounts: LocalLibrary.services(accounts).union(isOurs ? marked : []))
         } stillAllowed: { [weak assistant] in
             assistant?.allows(client.choice) == true
         }
