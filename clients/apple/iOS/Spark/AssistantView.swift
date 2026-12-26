@@ -16,6 +16,10 @@ struct AssistantView: View {
     @State private var test: Task<Void, Never>?
     @State private var removing = false
     @State private var ready = false
+    @State private var rewriting = false
+    /// Why the brief was not begun again.
+    @State private var briefNote: String?
+    @Environment(MobileSession.self) private var session: MobileSession?
 
     private var entry: ModelChoice { ModelChoice(provider: provider, model: model, base: base) }
 
@@ -66,11 +70,23 @@ struct AssistantView: View {
                     if !provider.briefSuggestions.isEmpty {
                         Chips(choices: provider.briefSuggestions.map { (ModelChoice.short($0), $0) }, chosen: [briefModel]) { briefModel = $0 }
                     }
+                    if let session, let episodes = session.episodes {
+                        let isWriting = rewriting || episodes.briefStatus == .writing
+                        Button(isWriting ? "正在写今日简报…" : "重写今天的简报") {
+                            rewriting = true
+                            Task {
+                                briefNote = await session.rewriteBrief()
+                                rewriting = false
+                            }
+                        }
+                        .disabled(isWriting || !episodes.canRewriteBrief)
+                        if let words = briefNote ?? Self.problem(episodes.briefStatus) { Text(simplified: words).foregroundStyle(Color.tone(.warm)) }
+                    }
                 }
             } header: {
                 FormWords("今日简报")
             } footer: {
-                FormWords("每天早上5点以后第一次打开 Spark 时写一份，一天最多一份，没有新内容就不写。用上面的服务和密钥，模型另选，改了模型要点「保存」。会把最近新增内容的标题和摘要、随手记、最近的划线和批注，以及研究项目的名称发给这个模型，别人分享的不发。")
+                FormWords("每天早上5点以后第一次打开 Spark 时写一份，一天最多一份，没有新内容就不写。重写会再调用一次模型，原来那份留在资料库里。用上面的服务和密钥，模型另选，改了模型要点「保存」。会把最近新增内容的标题和摘要、随手记、最近的划线和批注，以及研究项目的名称发给这个模型，别人分享的不发。")
             }
             .listRowBackground(Color.tone(.soft))
         }
@@ -94,6 +110,14 @@ struct AssistantView: View {
     }
 
     /// The names of OpenRouter carry their maker.
+    private static func problem(_ status: Episodes.BriefStatus?) -> String? {
+        switch status {
+        case .waiting(let why): "稍后再写，" + why
+        case .failed(let why): "没写成，" + why
+        case .writing, .needsModel, nil: nil
+        }
+    }
+
     private var isSame: Bool { key.isEmpty && assistant.choice == entry && assistant.briefModel(provider) == briefModel.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func fill() {

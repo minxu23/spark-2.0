@@ -17,7 +17,7 @@ struct TodayTopContent<Status: View>: View {
     @Environment(\.isPhone) private var isPhone
     @Environment(\.colorScheme) private var scheme
     @Environment(\.hasRail) private var hasRail
-    /// Wide enough for the larger letters of the brief, which then make three lines as on a phone.
+    /// Wide enough for the larger letters of the brief, which then make four lines as on a phone.
     @State private var isRoomy = false
 
     var body: some View {
@@ -31,7 +31,7 @@ struct TodayTopContent<Status: View>: View {
                     }
                 } else if let edition {
                     Button { read(edition.item.key) } label: {
-                        // Three lines, four on a closed Duo. Where larger letters do not fit, they shrink by about a tenth, then the end is left out.
+                        // Four lines. Where larger letters do not fit, they shrink by about a tenth, then the end is left out.
                         ViewThatFits(in: .vertical) {
                             brief(edition, shrunk: false).fixedSize(horizontal: false, vertical: true)
                             brief(edition, shrunk: true)
@@ -43,20 +43,21 @@ struct TodayTopContent<Status: View>: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(.top, 14)
+            .padding(.top, isPhone ? 10 : 14)
             .disabled(isPicking)
         }
         // The box to ask in stands below, in its own place. Four lines and the box fill the card of a closed Duo.
-        .padding(.bottom, hasBox ? (hasRail ? 8 : 14) : 0)
+        .padding(.bottom, hasBox ? (hasRail ? 8 : isPhone ? 10 : 14) : 0)
         .onGeometryChange(for: Bool.self) { $0.size.width >= 520 } action: { isRoomy = $0 }
     }
 
     private func brief(_ edition: Edition, shrunk: Bool) -> some View {
-        // A closed Duo has four lines, closer together.
+        // Four lines have to stand between the line of the day and the box.
         let lettering: Lettering = isRoomy ? .roomyBrief : hasRail ? .closedBrief : isPhone ? .brief : .wideBrief
-        return BriefWords(words: edition.words.isEmpty ? edition.item.title : edition.words, mark: (isRoomy ? 20 : 18) * (shrunk ? Self.shrink : 1))
+        // Without a limit before it shrinks: four lines that end in 「…」 would count as fitting.
+        return BriefWords(words: edition.words.isEmpty ? edition.item.title : edition.words, mark: (isRoomy ? 18 : 17) * (shrunk ? Self.shrink : 1))
             .lettered(lettering, scaled: shrunk ? Self.shrink : 1).multilineTextAlignment(.leading)
-            .lineLimit(hasRail ? 4 : 3).truncationMode(.tail)
+            .lineLimit(shrunk ? 4 : nil).truncationMode(.tail)
     }
 
     private static var shrink: CGFloat { 16 / 18 }
@@ -121,7 +122,7 @@ struct BegunRow: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(simplified: item.title).lettered(.title).fontWeight(isBold ? .bold : .semibold).foregroundStyle(Color.tone(.ink)).lineLimit(2)
             RowFacts([item.categoryTitle, item.source].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "，"),
-                     part.map { "读到 \(Int(($0 * 100).rounded()))%" } ?? "", isAway: item.away == .own)
+                     part.map { "读到\(Int(($0 * 100).rounded()))%" } ?? "", isAway: item.away == .own)
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
@@ -135,7 +136,7 @@ struct BatchRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(simplified: "\(name)，新增 \(count.words) \(category == "会议" ? "个议题" : "期")").lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(2).multilineTextAlignment(.leading)
+            Text(simplified: "\(name)，新增\(count.words)\(category == "会议" ? "个议题" : "期")").lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(2).multilineTextAlignment(.leading)
             RowFacts(category, Date(timeIntervalSince1970: Double(updated)).listWords)
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
