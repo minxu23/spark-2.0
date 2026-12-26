@@ -424,7 +424,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             return@work null
         }
         // A title that the person wrote stays.
-        val isPlain = entry.title.isEmpty() || entry.title == page.address || entry.title == WebAddress.host(page.address) || entry.title == page.guess ||
+        val isPlain = entry.title.isEmpty() || entry.title == page.address || entry.title == WebAddress.host(page.address) || entry.title == WebAddress.linkTitle(page.address) || entry.title == page.guess ||
             file(page.address)?.let { entry.title in listOf(it, Paper.titleOfFile(it), it.dropLast(4)) } == true
         val name = if (isPlain && SparkText.hasVisibleText(title)) title.trim().firstPoints(TITLE_LIMIT) else entry.title
         val more = add(files, id)

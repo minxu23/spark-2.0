@@ -1,3 +1,4 @@
+import SparkMobile
 import SwiftUI
 import ServiceManagement
 import UniformTypeIdentifiers
@@ -36,10 +37,7 @@ struct LibraryTools:View {
             /// The title, or the first line of the text.
             var name: String {
                 let given = title.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard given.isEmpty else { return given }
-                let line = body.split(whereSeparator: \.isNewline).lazy
-                    .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#>*- \t")) }.first { !$0.isEmpty } ?? ""
-                return String(line.prefix(24))
+                return given.isEmpty ? DefaultTitle.note(body) : given
             }
 
             var hasAttachment:Bool { video != nil || pdf != nil }
@@ -52,7 +50,7 @@ struct LibraryTools:View {
             mutating func applyPage(_ page: WebCapture.Page) {
                 body = page.markdown
                 address = page.url.absoluteString
-                if title.isEmpty { title = page.title.isEmpty ? (page.url.host ?? "") : page.title }
+                if title.isEmpty { title = page.title.isEmpty ? (DefaultTitle.link(address) ?? "") : page.title }
             }
         }
 

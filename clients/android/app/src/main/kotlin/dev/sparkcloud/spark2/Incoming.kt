@@ -81,7 +81,7 @@ class Incoming(
             // Some apps send the same words as the title and as the text.
             if (texts.isEmpty() && link == null && files.isEmpty() && words.isNotEmpty()) texts += words
             val text = texts.joinToString("\n\n")
-            if (title.isEmpty()) title = name ?: NoteDraft.title(text).ifEmpty { files.firstOrNull()?.name ?: link?.address?.let(WebAddress::host) ?: "未命名" }
+            if (title.isEmpty()) title = name ?: NoteDraft.title(text).ifEmpty { files.firstOrNull()?.name ?: link?.address?.let(WebAddress::linkTitle) ?: "未命名" }
             return Incoming(title, link?.address, text, remark, files, isGuess, missed, tooLarge, maxOf(0, uris.size - LocalLibrary.MOST_FILES))
         }
 

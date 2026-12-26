@@ -39,6 +39,11 @@ object WebAddress {
 
     fun host(address: String): String? = address.toHttpUrlOrNull()?.host
 
+    /** What a link without a title is called, as in Spark 1.0: the host without "www." and the path, without the query. */
+    fun linkTitle(address: String): String? = address.toHttpUrlOrNull()?.let { url ->
+        (url.host.removePrefix("www.") + url.pathSegments.joinToString("") { "/$it" }).trimEnd('/').firstPoints(200)
+    }
+
     /** The part of a host that belongs to one owner. */
     private fun site(url: HttpUrl) = url.topPrivateDomain() ?: url.host
 

@@ -440,7 +440,7 @@ public actor LocalLibrary {
         }
         // A title that the person wrote stays.
         let file = Self.file(in: address)
-        let isPlain = entry.title == address || entry.title == URL(string: address)?.host() || file.map { [$0, Paper.title(file: $0), String($0.dropLast(4))].contains(entry.title) } == true
+        let isPlain = DefaultTitle.standsFor(address, entry.title) || file.map { [$0, Paper.title(file: $0), String($0.dropLast(4))].contains(entry.title) } == true
         let name = isPlain && SparkText.hasVisibleText(title) ? title.short(300) : entry.title
         let more = try add(files, to: id)
         // What the subscription said about it stands there already.
@@ -702,7 +702,7 @@ public actor LocalLibrary {
 
     private func note(_ words: Transcript, for old: Entry) throws -> (title: String, rev: Int) {
         var entry = old
-        let isNamed = !words.title.isEmpty && (entry.title == entry.link || entry.title == entry.link.flatMap { URL(string: $0)?.host() } || SparkText.hasVisibleText(entry.title) == false)
+        let isNamed = !words.title.isEmpty && (entry.link.map { DefaultTitle.standsFor($0, entry.title) } == true || SparkText.hasVisibleText(entry.title) == false)
         if isNamed { entry.title = String(words.title.prefix(300)) }
         if entry.feed == nil {
             // A video that the person collected is an episode from now on.

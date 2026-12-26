@@ -78,7 +78,7 @@ import SwiftUI
             // The file is kept also when no words come out of it.
             let paper = try? await Task.detached { try OfflineCapture.paper(asset) }.value
             // The name of the file or of the host is no title.
-            if let found = paper?.0, !found.isEmpty, title == host || title == item.files.first?.name || title == "未命名" { title = found }
+            if let found = paper?.0, !found.isEmpty, DefaultTitle.standsFor(link, title) || title == item.files.first?.name || title == "未命名" { title = found }
             parts.append(paper?.1 ?? "没有从这个 PDF 取出文字，请看原文件。")
         }
         let kind = isPaper ? "论文" : "剪藏"
@@ -88,7 +88,7 @@ import SwiftUI
             // A page that cannot be read is still kept as its address, so nothing that was shared is lost.
             page = try? await read(url)
             if let page {
-                if title == host || title == item.address || title == "未命名", !page.title.isEmpty { title = page.title }
+                if DefaultTitle.standsFor(link, title) || title == "未命名", !page.title.isEmpty { title = page.title }
                 link = page.url.absoluteString
                 parts.append(page.markdown)
             } else {
