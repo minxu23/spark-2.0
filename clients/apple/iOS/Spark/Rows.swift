@@ -65,7 +65,7 @@ struct ItemRow: View {
     private func day(_ date: Date) -> String {
         let calendar = Calendar.current
         // A time that a source wrote may be of another zone, or none at all.
-        if order != .published, isUnderDay, date >= calendar.startOfDay(for: calendar.date(byAdding: .day, value: -6, to: .now) ?? .now) { return date.formatted(.dateTime.hour().minute()) }
+        if order != .published, isUnderDay, date >= calendar.startOfDay(for: calendar.date(byAdding: .day, value: -6, to: .now) ?? .now) { return date.clockWords }
         if order == .published, calendar.isDateInToday(date) { return "今天" }
         return date.listWords
     }
@@ -170,10 +170,19 @@ extension Date {
     /// The time of today, else 「昨天」 or the day.
     var listWords: String {
         let calendar = Calendar.current
-        if calendar.isDateInToday(self) { return formatted(.dateTime.hour().minute()) }
+        if calendar.isDateInToday(self) { return clockWords }
         if calendar.isDateInYesterday(self) { return "昨天" }
         return calendar.isDate(self, equalTo: .now, toGranularity: .year) ? dayWords : yearWords + dayWords
     }
+    /// 「16:05」, on the 24-hour clock whatever the phone is set to.
+    var clockWords: String {
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: self)
+        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    }
+    /// 「1月8日」, with its year when that is another one.
+    var dateWords: String { Calendar.current.isDate(self, equalTo: .now, toGranularity: .year) ? dayWords : yearWords + dayWords }
+    /// A day and a time of it. Today needs only the time.
+    var momentWords: String { Calendar.current.isDateInToday(self) ? clockWords : listWords + " " + clockWords }
     fileprivate var yearWords: String { "\(Calendar.current.component(.year, from: self))年" }
 }
 

@@ -42,7 +42,7 @@ public enum ResearchWords {
         let time = (position?["ms"]?.integer).map { String(format: "%d:%02d", $0 / 60_000, $0 / 1000 % 60) }
         guard let first = position?["paragraph"]?.integer else { return time ?? "" }
         let last = position?["through"]?.integer ?? first
-        let place = (position?.text("section") == "summary" ? "摘要" : "正文") + "第\(first + 1)" + (last == first ? "" : " 至\(last + 1)") + " 段"
+        let place = (position?.text("section") == "summary" ? "摘要" : "正文") + "第\(first + 1)" + (last == first ? "" : "至\(last + 1)") + "段"
         return [time, place].compactMap { $0 }.joined(separator: "，")
     }
 }

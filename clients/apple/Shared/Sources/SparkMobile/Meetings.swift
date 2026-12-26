@@ -157,7 +157,7 @@ public enum Gatherings {
         let start = "\(a.year)年\(a.month)月\(a.day)日"
         if a == b { return start }
         if a.year != b.year { return start + "至\(b.year)年\(b.month)月\(b.day)日" }
-        return start + "至 " + (a.month == b.month ? "\(b.day)日" : "\(b.month)月\(b.day)日")
+        return start + "至" + (a.month == b.month ? "\(b.day)日" : "\(b.month)月\(b.day)日")
     }
 
     public static func day(_ moment: Int, calendar: Calendar = .current) -> String {
@@ -174,7 +174,7 @@ public enum Gatherings {
 
     /// Nothing where nobody says how long it is.
     public static func length(_ seconds: Int) -> String {
-        seconds <= 0 ? "" : seconds < 60 ? "\(seconds)秒" : "\(Int((Double(seconds) / 60).rounded())) 分钟"
+        seconds <= 0 ? "" : seconds < 60 ? "\(seconds)秒" : "\(Int((Double(seconds) / 60).rounded()))分钟"
     }
 
     /// Which of the twelve patterns a meeting or a programme has, by what it is about: first by its name, then by the titles

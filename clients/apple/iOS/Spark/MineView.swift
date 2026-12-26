@@ -190,7 +190,7 @@ struct MineView: View {
     private var about: some View {
         Section {
             if let expiry = Installation.expiry {
-                LabeledContent("版本有效期至", value: expiry.formatted(date: .long, time: .shortened))
+                LabeledContent("版本有效期至", value: expiry.momentWords)
             }
             LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
             CardLink("开源许可") { LicensesView().subPage() }
@@ -463,7 +463,7 @@ private struct ServicePage: View {
 }
 
 private extension Connection {
-    var expiryDate: String { Date(timeIntervalSince1970: Double(expires)).formatted(date: .long, time: .omitted) }
+    var expiryDate: String { Date(timeIntervalSince1970: Double(expires)).dateWords }
 }
 
 private extension ServiceRole {

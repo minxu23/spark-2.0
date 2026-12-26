@@ -428,7 +428,7 @@ import Testing
         let id = try await podcast(session, words: (0..<900).map { "This is what somebody says in paragraph \($0), and it goes on for some words." }.joined(separator: "\n\n"))
         episodes.start(id, title: "一期播客")
         await episodes.finished()
-        #expect(world.asked.count == Episodes.mostQuestions && episodes.job(id)?.state == .failed && episodes.job(id)?.words.contains("400 次") == true, "\(world.asked.count) \(episodes.job(id)?.words ?? "")")
+        #expect(world.asked.count == Episodes.mostQuestions && episodes.job(id)?.state == .failed && episodes.job(id)?.words.contains("400次") == true, "\(world.asked.count) \(episodes.job(id)?.words ?? "")")
         // What is there stays, and only another wish of the person goes on.
         #expect(try await body(session, id).body.contains("## 整理稿"))
         episodes.resume()
@@ -498,7 +498,7 @@ import Testing
         for number in 0..<32 { episodes.arrived(try await new("a\(number)"), title: "a\(number)") }
         episodes.resume()
         await episodes.finished()
-        #expect(world.asked.count == 30 && episodes.halt?.contains("30 篇") == true && episodes.jobs.count { $0.state == .waiting } == 3)
+        #expect(world.asked.count == 30 && episodes.halt?.contains("30篇") == true && episodes.jobs.count { $0.state == .waiting } == 3)
         // The person's own wish goes on, and so does the rest after a tap.
         let mine = try await new("mine")
         episodes.start(mine, title: "mine")
@@ -659,7 +659,7 @@ import Testing
         }
         session = self.session()
         session.episodes!.resume()
-        #expect(session.episodes!.job(id)?.state == .failed && session.episodes!.job(id)?.words.contains("3 次") == true && !session.episodes!.isWorking)
+        #expect(session.episodes!.job(id)?.state == .failed && session.episodes!.job(id)?.words.contains("3次") == true && !session.episodes!.isWorking)
         // Back on the screen it counts again.
         world.answers { _ in Thread.sleep(forTimeInterval: 0.3); throw URLError(.notConnectedToInternet) }
         session.episodes!.retry(id)

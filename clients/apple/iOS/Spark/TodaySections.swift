@@ -6,7 +6,7 @@ import SwiftUI
 struct ExpiryNote: View {
     var body: some View {
         if Installation.endsSoon(Installation.expiry), let expiry = Installation.expiry {
-            Note(text: "这个版本\(expiry.formatted(.dateTime.month().day().hour().minute()))后打不开。请接上 Mac 重新安装，不要先删除 App。").plainRow()
+            Note(text: "这个版本\(expiry.momentWords)后打不开。请接上 Mac 重新安装，不要先删除 App。").plainRow()
         }
     }
 }

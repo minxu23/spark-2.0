@@ -184,7 +184,7 @@ private struct ServiceReview: View {
             TitledSection {
                 ForEach(items) { item in
                     if let id = item.target.id {
-                        PlainRow(item.title, Date(timeIntervalSince1970: Double(item.confirmedAt)).formatted(.dateTime.year().month().day()), isBold: chosen(.session(id)))
+                        PlainRow(item.title, Date(timeIntervalSince1970: Double(item.confirmedAt)).dateWords, isBold: chosen(.session(id)))
                             .accessibilityAddTraits(.isButton).itemRow(ReviewChoice.session(id), selected: chosen(.session(id)), isLast: id == items.last?.target.id)
                     }
                 }

@@ -81,7 +81,7 @@ struct TodayStatus: View {
     }
 
     private static func time(_ date: Date) -> String {
-        Calendar.current.isDateInToday(date) ? date.formatted(.dateTime.hour().minute()) : date.dayWords
+        Calendar.current.isDateInToday(date) ? date.clockWords : date.dayWords
     }
 }
 

@@ -75,7 +75,7 @@ import Testing
         web["https://example.com/feed"] = .success(Self.rss([("d", 4), ("c", 3), ("b", 2), ("a", 1)]))
         await feeds.check()
         #expect(try await titles(session) == ["d", "c", "b"])
-        #expect(feeds.result == "收到 1 篇新内容。" && feeds.progress == nil)
+        #expect(feeds.result == "收到1篇新内容。" && feeds.progress == nil)
         let item = try #require(session.local?.shelf.items.first)
         #expect(item.category == "信息" && item.source == "海边 & 书房" && item.summary?.hasPrefix("这是正文里的一句话。") == true)
     }
@@ -397,7 +397,7 @@ import Testing
         #expect(feeds.failed.isEmpty && feeds.result == "没有网络，连上后再检查。")
         web["https://example.com/feed"] = nil
         await feeds.check()
-        #expect(feeds.failed.first?.failure == "地址已经失效（404）。" && feeds.result == "1 个来源没有打开：海边 & 书房。")
+        #expect(feeds.failed.first?.failure == "地址已经失效（404）。" && feeds.result == "1个来源没有打开：海边 & 书房。")
         #expect(try await titles(session).count == 2)
         web["https://example.com/feed"] = .success(Self.rss([("c", 3)]))
         await feeds.check()

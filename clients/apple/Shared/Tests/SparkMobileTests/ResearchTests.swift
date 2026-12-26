@@ -268,7 +268,7 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
         }
         await file.load()
         let now = try #require(file.contents), figure = now.figures[0], year = ResearchPeriod(type: "year", year: 2025, number: 1)
-        #expect(figure.values.map(now.value) == ["依据的材料你无权查看", "6%"] && figure.values.map(now.period) == ["2025 年", "2024 年"])
+        #expect(figure.values.map(now.value) == ["依据的材料你无权查看", "6%"] && figure.values.map(now.period) == ["2025年", "2024年"])
         var entry = ResearchFile.Entry(period: year)
         (entry.metric, entry.value, entry.old, entry.correction) = (figure.metric, "8", now.figure(figure.metric, year), "改")
         #expect(await file.add(entry)?.contains("无权查看") == true)
@@ -329,7 +329,7 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
         #expect(place != nil && place?["start"] == nil)
         let passages = ResearchPassages(ResearchText(id: "m", title: "", body: Self.body, summary: ""), at: ["section": "body", "paragraph": 9])
         #expect(passages.parts.count == 4 && passages.quoted == nil)
-        #expect(ResearchWords.place(["page": 2]) == "第 2 页" && ResearchWords.place(["section": "body", "paragraph": 2, "through": 3]) == "正文第 3 至 4 段")
+        #expect(ResearchWords.place(["page": 2]) == "第2页" && ResearchWords.place(["section": "body", "paragraph": 2, "through": 3]) == "正文第3至4段")
     }
 
     @Test func anArticleGoesIntoAProjectOnce() async throws {
@@ -456,7 +456,7 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
     }
 
     @Test func periods() {
-        #expect(["year", "half", "quarter", "month"].map { ResearchPeriod.last($0, before: "2026-02-10").title } == ["2025 年", "2025 年下半年", "2025 年第 4 季度", "2026 年 1 月"])
+        #expect(["year", "half", "quarter", "month"].map { ResearchPeriod.last($0, before: "2026-02-10").title } == ["2025年", "2025年下半年", "2025年第4季度", "2026年1月"])
         #expect(ResearchPeriod(type: "month", year: 2026, number: 1).stepped(1).field.text("end") == "2026-02-28")
         #expect(ResearchPeriod(type: "month", year: 2028, number: 2).field.text("end") == "2028-02-29")
         #expect(ResearchPeriod(type: "quarter", year: 2025, number: 1).stepped(-1) == ResearchPeriod(type: "quarter", year: 2024, number: 4))

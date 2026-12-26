@@ -72,7 +72,7 @@ struct InboxView: View {
     private func state(_ item: InboxItem) -> String {
         if inbox.sending.contains(item.id) { return item.kindTitle + " · 正在提交" }
         switch item.submission?.state {
-        case .sent: return item.kindTitle + " · " + (item.submission?.at.formatted(date: .abbreviated, time: .shortened) ?? "") + " 已提交"
+        case .sent: return item.kindTitle + " · " + (item.submission?.at.momentWords ?? "") + " 已提交"
         case .asked: return item.kindTitle + " · 结果不明，点开核对"
         case nil: return item.kindTitle + " · 已存本机"
         }

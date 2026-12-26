@@ -337,7 +337,7 @@ import Testing
         episodes.start(Review(.topic, topic: "书店"))
         await episodes.finished()
         let id = try #require(episodes.jobs.first?.id)
-        #expect(episodes.job(id)?.state == .failed && episodes.job(id)?.words.contains("只有 1 篇") == true, "\(episodes.job(id)?.words ?? "")")
+        #expect(episodes.job(id)?.state == .failed && episodes.job(id)?.words.contains("只有1篇") == true, "\(episodes.job(id)?.words ?? "")")
         for name in ["b", "c"] { try await add(session, name, "又一家书店 \(name)", "说的是另一条街。") }
         episodes.retry(id)
         await episodes.finished()

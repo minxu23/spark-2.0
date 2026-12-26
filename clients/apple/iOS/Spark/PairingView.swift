@@ -120,7 +120,7 @@ struct PairingView: View {
         Text("到电脑上确认显示的数字和这里一致，再点「允许」。数字不同就点「拒绝」。")
         HStack(spacing: 10) {
             ProgressView()
-            Text("\(Date(timeIntervalSince1970: Double(status.expires)).formatted(date: .omitted, time: .shortened))前有效")
+            Text("\(Date(timeIntervalSince1970: Double(status.expires)).clockWords)前有效")
                 .foregroundStyle(Color.tone(.muted))
         }
     }

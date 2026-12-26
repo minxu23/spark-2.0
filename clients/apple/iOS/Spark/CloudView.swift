@@ -112,7 +112,7 @@ struct CloudListing: View {
         guard let guests = connection.guests, guests.last != nil || guests.tally.all > 0 else { return "" }
         guard let since = guests.since else { return "共\(guests.tally.all.words)篇" }
         let day = Date(timeIntervalSince1970: Double(since))
-        let before = "上次登录 " + (Calendar.current.isDateInToday(day) ? "今天 " : "") + CloudBatch.moment(since)
+        let before = "上次登录" + (Calendar.current.isDateInToday(day) ? "今天" : "") + CloudBatch.moment(since)
         return before + (guests.tally.new > 0 ? "，之后更新\(guests.tally.new.words)篇" : "，之后没有更新")
     }
 
@@ -157,13 +157,13 @@ private extension CloudBatch.Sort {
 private extension CloudBatch {
     /// What it is and how much.
     var facts: String {
-        guard isSingle else { return "\(sort.title)，\(isNew ? "新增 " : "")\(items.count.words) \(sort == .meeting ? "个议题" : "期")" }
+        guard isSingle else { return "\(sort.title)，\(isNew ? "新增" : "")\(items.count.words)\(sort == .meeting ? "个议题" : "期")" }
         return [items[0].categoryTitle, items[0].source ?? ""].filter { !$0.isEmpty }.joined(separator: "，")
     }
 
     static func moment(_ time: Int) -> String {
         let date = Date(timeIntervalSince1970: Double(time)), calendar = Calendar.current
-        if calendar.isDateInToday(date) { return date.formatted(.dateTime.hour().minute()) }
+        if calendar.isDateInToday(date) { return date.clockWords }
         if calendar.isDateInYesterday(date) { return "昨天" }
         return (calendar.isDate(date, equalTo: .now, toGranularity: .year) ? "" : "\(calendar.component(.year, from: date))年") + date.dayWords
     }
@@ -275,7 +275,7 @@ struct Downloading: ViewModifier {
         let sizes = chosen.compactMap(\.size)
         // An older service does not say how large they are.
         let size = sizes.count == chosen.count ? "约\(Int64(sizes.reduce(0, +)).formatted(.byteCount(style: .file)))，不含音频" : "不含音频"
-        return line(chosen.isEmpty ? "尚未选择" : "\(chosen.count.words) \(unit)", chosen.isEmpty ? hint : size) {
+        return line(chosen.isEmpty ? "尚未选择" : "\(chosen.count.words)\(unit)", chosen.isEmpty ? hint : size) {
             Button("下载到本机") {
                 sync.take(chosen)
                 choice.picked = nil
