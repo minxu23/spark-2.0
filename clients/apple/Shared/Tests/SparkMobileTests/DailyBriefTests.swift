@@ -141,6 +141,10 @@ import Testing
         #expect(PhoneBrief.width("GPT") < 2)
     }
 
+    @Test func numbersStandCloseToTheWords() {
+        #expect(PhoneBrief.tight("1 月 8 日增长 30% 以上 [1]。\n1. 甲\n- 3 篇") == "1月8日增长30%以上 [1]。\n1. 甲\n- 3篇")
+    }
+
     @Test func aLongFirstSentenceIsMadeShorterOnce() async throws {
         world.answers { $0.contains("改短") ? "短的一句 [1]。" : String(repeating: "很长", count: 60) + "[1]。" }
         let session = try session(), episodes = try #require(session.episodes)
