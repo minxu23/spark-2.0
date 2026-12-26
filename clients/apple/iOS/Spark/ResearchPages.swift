@@ -64,7 +64,11 @@ struct ResearchStack: View {
 }
 
 private struct NoResearch: View {
-    var body: some View { Note(text: "连接支持研究项目的服务后可以使用。").plainRow() }
+    @Environment(MobileSession.self) private var session
+
+    var body: some View {
+        if let lack = NoResearchData.now(session) { Note(text: lack.words + "。").plainRow() }
+    }
 }
 
 /// Reads a project when its page comes, and again when Spark does: rights and days may have changed meanwhile.
