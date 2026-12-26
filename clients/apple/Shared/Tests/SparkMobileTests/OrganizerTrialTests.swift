@@ -137,7 +137,35 @@ import Testing
             guard let only = heard.only, case .mark(.starred, true, _) = only.plan else { return false }
             return only.ids == ["i1"]
         },
-        Case("程序随想里估时那篇不用星标了", wanted: "去掉星标", isRight: marks(.starred, false, ["c4"]))
+        Case("程序随想里估时那篇不用星标了", wanted: "去掉星标", isRight: marks(.starred, false, ["c4"])),
+        // From here on: not looked at while the prompt was written.
+        Case("有哪几期播客是讲机器人的", wanted: "找到第39期") { heard in
+            if let only = heard.only, case .query = only.plan { return only.ids.contains("p3") && only.ids.count <= 4 }
+            return heard.isQuestion || heard.hasNothing && heard.reply.contains("机器人什么时候进家门")
+        },
+        Case("大模型这个标签改名叫LLM", wanted: "换成LLM") { $0.plans == [.merge(gone: ["大模型"], into: "LLM")] },
+        Case("开源圆桌那期写个小结", wanted: "整理1期") { heard in
+            guard let only = heard.only, case .summarize = only.plan else { return false }
+            return only.ids == ["p4"]
+        },
+        Case("旧厂房那篇的发布日期不对，应该是2026年11月1日", wanted: "改日期") { heard in
+            guard let only = heard.only, case .edit(.published, "2026-11-01", _) = only.plan else { return false }
+            return only.ids == ["c2"]
+        },
+        Case("https://example.org/essays/slow", wanted: "收录，或者问一句") { collected($0) == ["https://example.org/essays/slow"] || $0.hasNothing && !$0.cannot },
+        Case("把《为什么慢一点反而更快》《旧厂房改造成图书馆》《一个人的厨房》写成一篇综合小结", wanted: "选定3篇写综合") { heard in
+            guard review(heard)?.kind == .picked, let only = heard.only else { return false }
+            return only.ids == ["c1", "c2", "c3"]
+        },
+        Case("长上下文那篇论文讲了什么", wanted: "提问") { $0.isQuestion },
+        Case("以后每天早上自动帮我整理新节目", wanted: "说做不了") { $0.cannot },
+        Case("把《读书计划》移到报告那一类", wanted: "说做不了") { $0.cannot },
+        Case("标题里有机器人的，都打上具身智能的标签", wanted: "2篇加标签") { heard in
+            guard let only = heard.only, case .tag("具身智能", true, _) = only.plan else { return false }
+            return only.ids == ["p3", "l3"]
+        },
+        Case("谢谢", wanted: "回一句，不动手") { $0.hasNothing && !$0.cannot },
+        Case("林默那条旧书的帖子已经看过了", wanted: "标成已读", isRight: marks(.read, true, ["x2"]))
     ]
 
     /// Identifier, title, category, source, tags, so many days ago, address and text.

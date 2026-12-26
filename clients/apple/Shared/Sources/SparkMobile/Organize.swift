@@ -194,14 +194,20 @@ enum AgentPlan: Sendable, Equatable {
         var dropped = 0
         /// The person asked something about what the articles say.
         var isQuestion = false
+        /// Says that something will be done, and hands in nothing to do.
+        var isPromise: Bool {
+            plans.isEmpty && tools.isEmpty && !isQuestion && !words.hasPrefix(Organizer.cannot) && !words.contains { "？?".contains($0) } && words.contains(/我会|我来|我先|我打算|我准备|我将|先查|先看|先找/)
+        }
     }
 
     private static let unclear = Wrong("没有听懂，换个说法再试一次。")
 
-    /// The whole answer has to be one object. A model that says a word and asks for data wants the data.
+    /// The answer has to be one object. Small models say a word before it or put marks around it, which is let through as long as the object is all that follows.
+    /// A model that says a word and asks for data wants the data.
     static func read(_ answer: String) throws -> Reply {
         var text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         if let fenced = text.wholeMatch(of: /```(?:json)?[ \t]*\n([\s\S]*)\n[ \t]*```/) { text = String(fenced.1).trimmingCharacters(in: .whitespacesAndNewlines) }
+        if !text.hasPrefix("{"), let start = text.firstIndex(of: "{") { text = text[start...].trimmingCharacters(in: CharacterSet(charactersIn: "`").union(.whitespacesAndNewlines)) }
         guard let whole = JSONPart(text)?.fields else { throw unclear }
         var reply = Reply()
         switch whole["plans"] {
@@ -210,8 +216,15 @@ enum AgentPlan: Sendable, Equatable {
         default: throw unclear
         }
         if reply.plans.isEmpty { reply.tools = whole["tools"]?.items ?? [] }
+        // Some hand in a plan as if it were a question about the data. It is checked like any other.
+        let meant = reply.tools.compactMap { tool -> JSONPart? in
+            guard let name = tool.fields?["name"]?.string, actions[name] != nil else { return nil }
+            return .object((tool.fields?["args"]?.fields ?? [:]).merging(["action": .text(name)]) { $1 })
+        }
+        if !meant.isEmpty, meant.count == reply.tools.count { (reply.plans, reply.dropped, reply.tools) = (Array(meant.prefix(most)), max(0, meant.count - most), []) }
         reply.isQuestion = reply.plans.isEmpty && reply.tools.isEmpty && whole["ask"]?.isOn == true
         reply.words = (whole["reply"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).short(longestReply)
+        if reply.words.isEmpty, !reply.plans.isEmpty { reply.words = "我是这样理解的：" }
         guard !reply.words.isEmpty || !reply.plans.isEmpty || !reply.tools.isEmpty || reply.isQuestion else { throw unclear }
         return reply
     }

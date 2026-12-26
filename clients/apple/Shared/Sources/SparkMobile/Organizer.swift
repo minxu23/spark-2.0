@@ -296,7 +296,7 @@ import SparkCore
         let client = try episodes.chosen(), complete = episodes.ask(.organizer, client), catalog = try await catalog()
         // What was cut off once must not come back.
         await library.forgetAnswers(for: .organizer)
-        var prompt = prompt(catalog), room = Self.mostData, reads = 0, questions = 0, reply = AgentPlan.Reply()
+        var prompt = prompt(catalog), room = Self.mostData, reads = 0, questions = 0, isReminded = false, reply = AgentPlan.Reply()
         for round in 0...Self.rounds {
             let answer = try await complete(prompt, 4000, 180)
             questions += 1
@@ -304,6 +304,11 @@ import SparkCore
             await library.forgetAnswers(for: .organizer)
             try Task.checkCancellation()
             reply = try AgentPlan.read(answer)
+            if reply.isPromise, !isReminded, round < Self.rounds {
+                isReminded = true
+                prompt += "\n\n===== 你刚才的回答 =====\n\(answer.short(2000))\n\n你说了要做，可是没有给指令，所以什么都不会发生。请重新回一个 JSON：要做就把指令写进 plans，要先看数据就用 tools，缺信息就在 reply 里问我。"
+                continue
+            }
             if reply.tools.isEmpty { break }
             guard round < Self.rounds else { throw AgentPlan.Wrong("查了\(Self.rounds)轮还没有结果。请说得具体一些。") }
             status = "正在查资料库…"
@@ -397,7 +402,7 @@ import SparkCore
         case "list_articles":
             let all = try meant()
             return (["共\(all.count)篇" + (all.count > Self.mostListed ? "，只列最近的\(Self.mostListed)篇" : "")] + all.prefix(Self.mostListed).map {
-                "\(number($0.id)) | \($0.title.replacing("\n", with: " ").short(80)) | \(($0.source.isEmpty ? $0.category : $0.source).short(30)) | \($0.day)"
+                "\(number($0.id)) | \($0.title.replacing("\n", with: " ").short(80)) | \(($0.source.isEmpty ? $0.category : $0.source).short(30)) | \($0.day) | \($0.tags.isEmpty ? "没有标签" : $0.tags.joined(separator: "、").short(80))"
             }).joined(separator: "\n")
         case "read_article":
             guard let text = try await library.rest(try one().id)?.text else { throw AgentPlan.Wrong("这一篇还没有正文。") }

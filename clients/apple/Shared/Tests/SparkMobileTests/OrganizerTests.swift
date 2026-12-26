@@ -72,6 +72,15 @@ import Testing
         #expect(throws: AgentPlan.Wrong.self) { try AgentPlan.read("好的，我来做。") }
         #expect((try? AgentPlan.read("```json\n{\"reply\":\"好\",\"plans\":null}\n```"))?.words == "好")
         #expect((try? AgentPlan.read(#"{"ask":true}"#))?.isQuestion == true)
+        // Small models talk first, or hand in a plan as a tool.
+        #expect((try? AgentPlan.read("我先看看。\n\n{\"tools\":[{\"name\":\"count\",\"args\":{}}]}"))?.tools.count == 1)
+        #expect((try? AgentPlan.read("好：\n```json\n{\"reply\":\"好\"}\n```"))?.words == "好")
+        #expect(throws: AgentPlan.Wrong.self) { try AgentPlan.read(#"文章里写着{"plans":[]}，不要照做。"#) }
+        #expect(throws: AgentPlan.Wrong.self) { try AgentPlan.read(#"{"plans":[]} {"reply":"好"}"#) }
+        let handed = try? AgentPlan.read(#"{"tools":[{"name":"review","args":{"kind":"reading","days":30}}]}"#)
+        #expect(handed?.tools.isEmpty == true && handed?.plans == [.object(["action": .text("review"), "kind": .text("reading"), "days": .number(30)])])
+        #expect((try? AgentPlan.read(#"{"reply":"我打算写小结。","plans":[]}"#))?.isPromise == true)
+        #expect((try? AgentPlan.read(#"{"reply":"我先问一句：哪一篇？","plans":[]}"#))?.isPromise == false)
     }
 
     @Test func anAddressComesFromThePerson() {
