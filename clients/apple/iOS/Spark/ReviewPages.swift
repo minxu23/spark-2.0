@@ -66,22 +66,16 @@ private struct PillButton: ButtonStyle {
     }
 }
 
-/// What was read and marked in the last seven days, an earlier highlight, and the three ways on.
+/// The research and, at the bottom, the reports and the notes. Without a connected service the note written last stands on the blue,
+/// with the reports of the last days below the two cards.
 struct ReviewOverview: View {
     let connection: Connection
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
     @Environment(\.horizontalSizeClass) private var width
-    @State private var back: LookBack?
-    @State private var topics: Int?
-    @State private var shown: UUID?
-    @State private var noting: Noting?
-    @State private var marking = Marking()
-
-    private struct Noting: Identifiable {
-        let page: ReaderPage
-        let id: UUID
-    }
+    /// The note written last. Nil too before the notes were read, which `counted` tells.
+    @State private var said: LookBack.Quote?
+    @State private var counted = false
 
     var body: some View {
         Group {
@@ -89,74 +83,52 @@ struct ReviewOverview: View {
                 List {
                     ResearchTop.row(research) { find }
                     ResearchFront(research: research, asks: session.episodes != nil, articles: connection.count(of: ShelfFilter()))
-                    looked
-                    entries
+                    cards
                 }
                 .pageList().centred()
                 .refreshable { await research.load(); await research.loadFront() }
                 .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
             } else {
                 List {
-                    looked
-                    if session.episodes != nil { ask.plainRow() }
-                    entries
+                    BlueTop("复盘", buttons: { find }, lines: { EmptyView() }) { NoteTop(said: said, counted: counted) { place.review = .notes } }
+                    // A service without research still answers to questions about the library.
+                    if session.connection != nil, session.episodes != nil { ask.plainRow() }
+                    cards
+                    lately
                 }
                 .pageList().centred()
-                .mainPage("复盘") { find } tools: { ToolbarItem(placement: .topBarTrailing) { find } }
+                .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
             }
         }
         // Counted again whenever something was marked, read or tagged.
         .task(id: connection.stamp) {
+            // Not with every letter of a note.
+            if counted, (try? await Task.sleep(for: .milliseconds(500))) == nil { return }
             await connection.facets.load()
-            if let new = await connection.lookBack() { back = new }
-            if let new = await session.episodes?.topics() { topics = new.all.count }
+            // Its own page reads on where it stands, so it is not begun again beside it.
+            if place.review != .reports { await connection.reports.reload() }
+            guard let all = await connection.articleNotes(), !Task.isCancelled else { return }
+            (said, counted) = (all.lastSaid, true)
         }
-        .sheet(item: $noting) { NoteEditor(page: $0.page, id: $0.id, made: [], marking: marking, removable: false) }
     }
 
     private var find: some View { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) } }
 
-    @ViewBuilder private var looked: some View {
-        if let back {
-            Text("近 7 天，阅读 \(back.read.words) 篇，划线 \(back.marked.words) 处").lettered(.status).foregroundStyle(Color.tone(.muted)).plainRow()
-            if let top = back.top { topic(top) }
-            if !back.quotes.isEmpty { quote(back.quotes) }
-        }
-    }
+    private var cards: some View { ReviewCards(connection: connection) { place.review = $0 }.plainRow() }
 
-    @ViewBuilder private var entries: some View {
-        entry("读书笔记", Image(.notes), connection.count(of: ShelfFilter(list: .notes)).map { "\($0.words) 篇" }, .notes)
-        entry("复盘报告", Image(systemName: "doc.text"), connection.count(of: ShelfFilter(category: "报告")).map { "\($0.words) 篇" }, .reports)
-        entry("主题", Image(systemName: "line.3.horizontal.decrease"), topics.map { "\($0.words) 个" }, .topics, isLast: true)
-    }
-
-    @ViewBuilder private func topic(_ top: LookBack.Top) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            SectionTitle(top.name)
-            Text("划线最多的主题，共 \(top.quotes.count.words) 处").lettered(.summary).foregroundStyle(Color.tone(.muted))
-            HStack(spacing: 24) {
-                Button("查看划线") { place.review = .marks }
-                Button("不准确") { Task { await connection.dismiss(topic: top.name) } }
+    /// The three newest reports.
+    @ViewBuilder private var lately: some View {
+        let reports = Array(connection.reports.items.prefix(3))
+        if !reports.isEmpty {
+            TitledSection {
+                ForEach(reports, id: \.key) { item in
+                    Button { place.review = .report(item.key) } label: { ItemRow(item: item, style: .shelf, selected: false) }
+                        .buttonStyle(.plain).linedRow(isLast: item.key == reports.last?.key)
+                }
+            } header: {
+                SectionTitle("最近的报告")
             }
-            .buttonStyle(RoomyButton()).font(.callout.weight(.semibold))
         }
-        .plainRow()
-    }
-
-    @ViewBuilder private func quote(_ all: [LookBack.Quote]) -> some View {
-        let at = all.firstIndex { $0.mark == shown } ?? 0, one = all[at]
-        VStack(alignment: .leading, spacing: 8) {
-            SectionTitle("往期划线")
-            QuoteRecord(words: one.words, note: one.note) { _ = connection.page(of: one); place.review = .report(one.article) }
-                .id(one.mark).accessibilityHint("打开这一处")
-            Text(verbatim: "\(one.title)，\(one.created.dayWords)").lettered(.meta).foregroundStyle(Color.tone(.muted))
-            HStack(spacing: 10) {
-                Button(one.note.isEmpty ? "写批注" : "改批注") { noting = Noting(page: connection.page(of: one, seeking: false), id: one.mark) }
-                if all.count > 1 { Button("换一条") { shown = all[(at + 1) % all.count].mark } }
-            }
-            .buttonStyle(PillButton())
-        }
-        .plainRow()
     }
 
     private var ask: some View {
@@ -171,19 +143,34 @@ struct ReviewOverview: View {
         }
         .buttonStyle(.plain).accessibilityHint("向整个资料库提问，回答注明出处")
     }
+}
 
-    private func entry(_ title: String, _ icon: Image, _ detail: String?, _ choice: ReviewChoice, isLast: Bool = false) -> some View {
-        Button { place.review = choice } label: {
-            HStack(spacing: 12) {
-                icon.font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).frame(width: 22).accessibilityHidden(true)
-                Text(title).lettered(.shelf).foregroundStyle(Color.tone(.ink))
-                Spacer(minLength: 0)
-                if let detail { Text(detail).lettered(.status).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
-                Chevron()
+/// What the blue top of 「复盘」 says without a service: the note written last, what it was written about, and where.
+private struct NoteTop: View {
+    let said: LookBack.Quote?
+    let counted: Bool
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let said {
+                    Text(simplified: said.note.replacing("\n", with: " ")).font(.title2.weight(.bold)).lineLimit(3).minimumScaleFactor(0.7).layoutPriority(2)
+                    Text(simplified: said.words.replacing("\n", with: " ")).font(.body).foregroundStyle(Color.onBlueFaint).lineLimit(3).layoutPriority(1)
+                    Text(simplified: said.title).font(.footnote.weight(.semibold)).foregroundStyle(Color.onBlueFaint).lineLimit(1).layoutPriority(2)
+                } else if counted {
+                    Text("写下批注，在这里回顾").font(.title2.weight(.bold)).lineLimit(3).minimumScaleFactor(0.7)
+                }
+                // The lines of 「复盘」, in what room is left.
+                EvidencePicture(evidence: [], seed: 4).padding(.horizontal, -21)
             }
-            .frame(minHeight: 44).contentShape(.rect)
+            .multilineTextAlignment(.leading).padding(.top, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).contentShape(.rect)
         }
-        .buttonStyle(.plain).linedRow(top: 5, bottom: 5, isLast: isLast)
+        .buttonStyle(.plain).foregroundStyle(Color.onBlue)
+        // The height of the top follows the letters only so far.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .accessibilityElement(children: .combine).accessibilityHint("打开读书笔记")
     }
 }
 

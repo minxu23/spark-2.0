@@ -121,6 +121,8 @@ import Testing
         // Only a highlight with a note can stand at the top, also when it was the one shown last.
         #expect([notes].saying()?.mark == first && [notes].saying(after: first)?.mark == first)
         page.setNote(second, "又一个想法")
+        // Marked before the other one, and written about after it.
+        #expect([connection.notes(.sample("a"))].lastSaid?.mark == second)
         #expect([connection.notes(.sample("a"))].saying(after: first)?.mark == second)
     }
 

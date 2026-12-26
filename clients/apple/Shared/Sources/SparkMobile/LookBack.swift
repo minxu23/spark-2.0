@@ -10,6 +10,8 @@ public struct LookBack: Sendable, Equatable {
         public let mark: UUID
         public let words, note: String
         public let created: Date
+        /// When the mark or its note was changed last.
+        let changed: Date
         public var id: UUID { mark }
     }
 
@@ -47,7 +49,7 @@ public struct LookBack: Sendable, Equatable {
         let since = now.addingTimeInterval(-Self.week)
         func quote(_ one: Read, _ mark: Highlight) -> Quote? {
             guard let words = mark.quote, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            return Quote(article: one.holders[mark.id] ?? one.key, title: one.title, mark: mark.id, words: words, note: mark.note, created: mark.created)
+            return Quote(article: one.holders[mark.id] ?? one.key, title: one.title, mark: mark.id, words: words, note: mark.note, created: mark.created, changed: mark.updated)
         }
         let late = all.map { one in (one: one, marks: one.marks.filter { $0.created >= since && $0.created <= now }) }.filter { !$0.marks.isEmpty }
         read = all.count { $0.opened.map { $0 >= since && $0 <= now } == true }
@@ -115,7 +117,10 @@ public struct ArticleNotes: Sendable, Equatable, Identifiable {
                 found.append((name, mark, "", []))
             }
             if found[index].words.isEmpty { found[index].words = mark.quote ?? "" }
-            if !mark.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !found[index].notes.contains(mark.note) { found[index].notes.append(mark.note) }
+            if !mark.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !found[index].notes.contains(mark.note) {
+                found[index].notes.append(mark.note)
+                found[index].mark.updated = max(found[index].mark.updated, mark.updated)
+            }
         }
         func place(_ mark: Highlight) -> (Int, Int, Int, Int) { (mark.section == .summary ? 0 : 1, mark.paragraph, mark.leaf, mark.start) }
         var joined = [(name: ShelfItem.Key, mark: Highlight, words: String, note: String)]()
@@ -125,6 +130,7 @@ public struct ArticleNotes: Sendable, Equatable, Identifiable {
             if let last = joined.indices.last, joined[last].note.isEmpty, joined[last].mark.section == one.mark.section, joined[last].mark.created == one.mark.created {
                 joined[last].words = [joined[last].words, one.words].filter { !$0.isEmpty }.joined(separator: "\n")
                 joined[last].note = note
+                if !note.isEmpty { joined[last].mark.updated = one.mark.updated }
             } else {
                 joined.append((one.name, one.mark, one.words, note))
             }
@@ -140,11 +146,16 @@ public struct ArticleNotes: Sendable, Equatable, Identifiable {
             return !said.isEmpty && thoughts.insert(said).inserted
         }.joined(separator: "\n\n")
         quotes = Self.passages(held.flatMap { name, record in record.highlights.map { (name, $0) } })
-            .map { one in .init(article: one.name, title: title, mark: one.mark.id, words: one.words, note: one.note, created: one.mark.created) }
+            .map { one in .init(article: one.name, title: title, mark: one.mark.id, words: one.words, note: one.note, created: one.mark.created, changed: one.mark.updated) }
     }
 }
 
 extension [ArticleNotes] {
+    /// The highlight whose note was written or changed last, also when it was marked long before.
+    public var lastSaid: LookBack.Quote? {
+        flatMap(\.quotes).filter { !$0.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.max { $0.changed < $1.changed }
+    }
+
     /// One highlight with a note below it, by chance, to stand at the top of the notes. Another than `previous` where there is one.
     public func saying(after previous: UUID? = nil) -> LookBack.Quote? {
         var random = SystemRandomNumberGenerator()

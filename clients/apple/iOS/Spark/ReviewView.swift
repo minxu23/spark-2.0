@@ -123,17 +123,39 @@ private struct ServiceReview: View {
                 .refreshable { await research.load(); await research.loadFront(); await load() }
                 .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
             } else {
-                List(selection: $place.review) { rows }
-                    .pageList().centred()
-                    .overlay { if loading, connection.sessions.value == nil, connection.reports.items.isEmpty { ProgressView("正在读取…") } }
-                    .refreshable { await load() }
-                    .mainPage("复盘") { find } tools: { ToolbarItemGroup { } }
+                List(selection: $place.review) {
+                    BlueTop("复盘", buttons: { find }, lines: { EmptyView() }) { newest }
+                    rows
+                }
+                .pageList().centred()
+                .overlay(alignment: .bottom) { if loading, connection.sessions.value == nil, connection.reports.items.isEmpty { ProgressView("正在读取…").padding(.bottom, 90) } }
+                .refreshable { await load() }
+                .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
             }
         }
         .task { if !connection.reports.loaded, connection.sessions.value == nil { await load() } }
     }
 
     private var find: some View { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) } }
+
+    /// A service without research has no judgement to show on the blue, so the newest report stands there.
+    private var newest: some View {
+        let report = connection.reports.items.first
+        return VStack(alignment: .leading, spacing: 8) {
+            if let report {
+                Button { place.review = .report(report.key) } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("最新的报告").font(.footnote.weight(.semibold)).foregroundStyle(Color.onBlueFaint)
+                        Text(simplified: report.title).font(.title2.weight(.bold)).lineLimit(3).minimumScaleFactor(0.7).multilineTextAlignment(.leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                }
+                .buttonStyle(.plain).accessibilityElement(children: .combine)
+            }
+            EvidencePicture(evidence: [], seed: 4).padding(.horizontal, -21)
+        }
+        .foregroundStyle(Color.onBlue).padding(.top, 8).dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
 
     @ViewBuilder private var rows: some View {
         let sessions = connection.sessions, reports = connection.reports
