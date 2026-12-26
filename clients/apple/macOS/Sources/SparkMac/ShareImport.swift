@@ -34,8 +34,9 @@ import SwiftUI
                 if !library.articles.contains(where: { $0.sparkID == id }) {
                     try await keep(item, from: inbox, library: library, read: read)
                 }
-                guard jobs.service.permits(library.location), workspace.jobs === jobs else { return }
+                // It is in the library now, also when that one was closed meanwhile.
                 try inbox.remove(item.id)
+                guard jobs.service.permits(library.location), workspace.jobs === jobs else { return }
                 let fresh = try await LocalLibrary.load(LocalLibrary.scan(library.location), replacing: workspace.local ?? library)
                 guard workspace.jobs === jobs else { return }
                 workspace.reload(fresh)
@@ -58,24 +59,27 @@ import SwiftUI
         }
         // A PDF alone, or the address of one, is a paper.
         let isPaper = item.address == nil && item.text.isEmpty && files.count == 1 && files[0].asset.ext == "pdf"
-            || item.text.isEmpty && url.map(LinkIntake.isPaper) == true
+            || item.text.isEmpty && files.isEmpty && url.map(LinkIntake.isPaper) == true
 
         var parts = [String](), title = item.title, pdf = files.first?.asset
         var link = item.address ?? ""
         if isPaper, let url {
+            // One that cannot be fetched is kept as its address.
             var file: OfflineCapture.Asset?, address = url
             for _ in 0..<4 where file == nil {
                 do { file = try await OfflineCapture.download(address, type: "application/pdf", limit: 50_000_000) }
                 catch let moved as MediaMoved { address = moved.url }
+                catch { break }
             }
-            guard let file else { throw LibraryWriter.Failure("地址跳转次数太多。") }
             pdf = file
+            if file == nil { parts.append("原网页：\(link)\n\n没有取到 PDF。") }
         }
         if isPaper, let asset = pdf {
-            let paper = try await Task.detached { try OfflineCapture.paper(asset) }.value
+            // The file is kept also when no words come out of it.
+            let paper = try? await Task.detached { try OfflineCapture.paper(asset) }.value
             // The name of the file or of the host is no title.
-            if !paper.0.isEmpty, title == host || title == item.files.first?.name || title == "未命名" { title = paper.0 }
-            parts.append(paper.1)
+            if let found = paper?.0, !found.isEmpty, title == host || title == item.files.first?.name || title == "未命名" { title = found }
+            parts.append(paper?.1 ?? "没有从这个 PDF 取出文字，请看原文件。")
         }
         let kind = isPaper ? "论文" : "剪藏"
 

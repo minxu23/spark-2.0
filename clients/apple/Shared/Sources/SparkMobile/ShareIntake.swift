@@ -35,14 +35,18 @@ public struct ShareIntake: Sendable {
             kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: size] as CFDictionary)
     }
 
-    @MainActor public static func read(_ items: [NSExtensionItem]) async -> ShareIntake {
+    /// A file that `keeps` turns down is not read, so it takes no room from the others.
+    @MainActor public static func read(_ items: [NSExtensionItem], keeps: (String) -> Bool = { _ in true }) async -> ShareIntake {
         var result = ShareIntake(), size = 0
         result.title = items.lazy.compactMap { $0.attributedTitle?.string ?? $0.attributedContentText?.string }.first { !$0.isEmpty } ?? ""
         for provider in items.flatMap({ $0.attachments ?? [] }) {
             // A file also offers itself as an address, so files come first.
-            if let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) || $0.conforms(to: .pdf) })
+            if let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) || $0.conforms(to: .pdf) || $0.conforms(to: .movie) })
                 ?? (provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
                     ? provider.registeredContentTypes.first { $0.conforms(to: .data) && !$0.conforms(to: .url) } : nil) {
+                let name = provider.suggestedName ?? ""
+                let ending = URL(filePath: name).pathExtension
+                guard keeps(ending.isEmpty ? name + "." + (type.preferredFilenameExtension ?? "") : name) else { result.refused += 1; continue }
                 guard result.files.count < InboxFolder.maxFiles else { result.tooMany += 1; continue }
                 switch await file(provider, type, room: InboxFolder.maxBytes - size) {
                 case .success(let file):

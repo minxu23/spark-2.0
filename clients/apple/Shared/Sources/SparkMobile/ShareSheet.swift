@@ -67,10 +67,7 @@ public struct ShareSheet<Later: View>: View {
             .typesettingLanguage(.init(languageCode: .chinese, script: .hanSimplified))
             .task {
                 guard shared == nil else { return }
-                var new = await ShareIntake.read(items)
-                let count = new.files.count
-                new.files.removeAll { !keeps($0.name) }
-                new.refused = count - new.files.count
+                let new = await ShareIntake.read(items, keeps: keeps)
                 title = new.title
                 if remark.isEmpty { remark = new.remark }
                 shared = new
@@ -83,7 +80,9 @@ public struct ShareSheet<Later: View>: View {
             VStack(spacing: 0) {
                 // The other app stays in sight above the sheet.
                 Color.black.opacity(0.18).ignoresSafeArea().onTapGesture { cancel() }.accessibilityHidden(true)
-                sheet.background { UnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30, style: .continuous).fill(colours.paper).ignoresSafeArea(edges: .bottom) }
+                sheet.background {
+                    UnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30, style: .continuous).fill(colours.paper).ignoresSafeArea(edges: .bottom)
+                }
             }
             .background(alignment: .bottom) { colours.paper.frame(height: 1).ignoresSafeArea() }
         case .pad:
