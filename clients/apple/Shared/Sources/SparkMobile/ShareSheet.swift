@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// The colours of the share sheet, from the palette that the person chose in Spark.
 public struct ShareColours {
@@ -111,10 +114,21 @@ public struct ShareSheet<Later: View>: View {
                     form.padding(inset).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: height == 0 ? nil : height)
+                // The Mac's window takes the height from here, so it gets a height of its own that fits the screen.
+                .frame(height: layout == .mac && height > 0 ? min(height, Self.screen) : nil)
+                .frame(maxHeight: layout == .mac || height == 0 ? nil : height)
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    /// What the window of the Mac may take of the screen, its title and the menu of the other app left free.
+    private static var screen: CGFloat {
+        #if os(macOS)
+        max(320, (NSScreen.main?.visibleFrame.height ?? 800) - 120)
+        #else
+        .infinity
+        #endif
     }
 
     private func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size * unit, weight: weight) }
