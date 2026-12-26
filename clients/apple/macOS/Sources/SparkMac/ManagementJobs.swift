@@ -1,4 +1,5 @@
 import AppKit
+import SparkCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -138,7 +139,7 @@ struct ManagementJobs: View {
     }
 
     private func editionRow(_ article: Article, title: String, symbol: String) -> some View {
-        let published = article.meta.published?.formatted(date: .abbreviated, time: .shortened)
+        let published = article.meta.published?.dayAndClock
         return ManagementRow(title, subtitle: (published ?? article.title) + " · " + locationName, symbol: symbol,
                       id: "management.jobs.edition." + article.id) {
             workspace.open(article)
