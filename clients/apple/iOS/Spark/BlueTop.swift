@@ -157,6 +157,24 @@ struct BlueWash: View {
             .allowsHitTesting(false).accessibilityHidden(true)
     }
 
+    /// The colour that stands this far below the upper edge of the screen.
+    static func colour(at y: CGFloat) -> Color {
+        let places: [CGFloat] = [0, 0.45, 0.75, 1]
+        let dark = UITraitCollection(userInterfaceStyle: .dark)
+        let colours = stops(appearance.palette).map { UIColor($0).resolvedColor(with: dark) }
+        let part = min(max(y / BlueTopMeasure.wash, 0), 1)
+        let next = places.firstIndex { $0 >= part } ?? places.count - 1
+        guard next > 0 else { return Color(colours[0]) }
+        let share = (part - places[next - 1]) / (places[next] - places[next - 1])
+        func parts(_ colour: UIColor) -> (red: CGFloat, green: CGFloat, blue: CGFloat) {
+            var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+            colour.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+            return (red, green, blue)
+        }
+        let (a, b) = (parts(colours[next - 1]), parts(colours[next]))
+        return Color(red: a.red + (b.red - a.red) * share, green: a.green + (b.green - a.green) * share, blue: a.blue + (b.blue - a.blue) * share)
+    }
+
     /// The last is the colour of the page.
     static func stops(_ palette: Palette) -> [Color] {
         let hex: [UInt32] = switch palette {
