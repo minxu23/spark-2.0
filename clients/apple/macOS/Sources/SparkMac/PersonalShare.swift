@@ -43,6 +43,9 @@ import SystemConfiguration
     @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var resting: Task<Void, Never>?
     @ObservationIgnored private var renewed = 0
+    /// Nothing is written over a list of devices that could not be read.
+    @ObservationIgnored private var knowsDevices = false
+    @ObservationIgnored private var retrying: Task<Void, Never>?
     @ObservationIgnored private(set) var openPort: UInt16 = 0
 
     init(store: PersonalStore = .own, caches: URL? = nil, defaults: UserDefaults? = .standard, port: UInt16 = MacShare.port,
@@ -85,15 +88,18 @@ import SystemConfiguration
     private func stop() {
         looking?.cancel()
         resting?.cancel()
+        retrying?.cancel()
+        retrying = nil
         server?.stop()
         (server, catalog, looking, resting, link, phase, isLooking, tally) = (nil, nil, nil, nil, nil, .off, false, .init())
     }
 
     private func start(_ location: LibraryLocation) {
-        (phase, folder, problem) = (.starting, location, nil)
+        (phase, folder, problem, knowsDevices) = (.starting, location, nil, false)
         do {
             // A file that cannot be read is no reason to forget who may read.
             devices = try store.read(PersonalDevices.self, "devices.json") ?? PersonalDevices()
+            knowsDevices = true
         } catch { return phase = .failed("读不出已配对的设备，没有开启。请检查磁盘后重试。") }
         let defaults = defaults, store = store
         catalog = PersonalCatalog(location, store: store, caches: caches, load: load, now: now) { articles in
@@ -105,10 +111,27 @@ import SystemConfiguration
             guard phase == .starting, folder == location, server == nil else { return }
             guard let made else { return phase = .failed("没有生成证书，同步没有开启。请重试。") }
             identity = made
-            do {
-                server = try PersonalServer(made, port: port, tell: { [weak self] state in Task { @MainActor in self?.hear(state) } },
-                                            answer: { [weak self] request in await self?.answer(request) ?? .refusal(503, "unavailable") })
-            } catch { phase = .failed("没有开启。请重试。") }
+            listen()
+        }
+    }
+
+    private func listen() {
+        guard let identity, isOn, server == nil else { return }
+        do {
+            server = try PersonalServer(identity, port: port, tell: { [weak self] state in Task { @MainActor in self?.hear(state) } },
+                                        answer: { [weak self] request in await self?.answer(request) ?? .refusal(503, "unavailable") })
+        } catch {
+            phase = .failed("没有在局域网里开启，稍后会自动再试。")
+            retry()
+        }
+    }
+
+    /// A network that comes and goes, or a sleep, may end the listener. The person need not notice.
+    private func retry() {
+        retrying?.cancel()
+        retrying = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(20))) != nil else { return }
+            self?.listen()
         }
     }
 
@@ -119,7 +142,8 @@ import SystemConfiguration
         case .failed(let isTaken):
             server?.stop()
             server = nil
-            phase = .failed(isTaken ? "端口 \(port) 正被另一个程序使用，可能是另一份 Spark。关掉它后重新打开这个开关。" : "没有在局域网里开启。请检查网络后重试。")
+            phase = .failed(isTaken ? "端口 \(port) 正被另一个程序使用，可能是另一份 Spark。关掉它后会自动开启。" : "没有在局域网里开启。请检查网络，稍后会自动再试。")
+            retry()
         case .stopped: break
         }
     }
@@ -127,6 +151,7 @@ import SystemConfiguration
     // MARK: Devices
 
     private func keepDevices() {
+        guard knowsDevices else { return }
         do { try store.write(devices, "devices.json") } catch { problem = "没有存下设备的变化，请检查磁盘空间。" }
     }
 

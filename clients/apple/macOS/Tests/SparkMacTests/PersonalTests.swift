@@ -234,6 +234,44 @@ struct PersonalServerTests {
         #expect(try await library.all().count == 3)
     }
 
+    @Test func twoCopiesOfSparkDoNotShareAPort() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try PersonalIdentity.load(store)
+        let (states, tell) = AsyncStream.makeStream(of: PersonalServer.State.self), (others, tellOther) = AsyncStream.makeStream(of: PersonalServer.State.self)
+        let first = try PersonalServer(identity, port: 0, tell: { tell.yield($0) }, answer: { _ in .refusal(404, "") })
+        defer { first.stop() }
+        guard case .ready(let port)? = await states.first(where: { _ in true }) else { Issue.record("没有开启"); return }
+        let second = try PersonalServer(identity, port: port, tell: { tellOther.yield($0) }, answer: { _ in .refusal(404, "") })
+        defer { second.stop() }
+        #expect(await others.first(where: { _ in true }) == .failed(isTaken: true))
+    }
+
+    @Test func devicesThatCannotBeReadAreNotForgotten() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try put("甲.md", "# 甲\n\n正文。\n")
+        let broken = Data("不是名单".utf8)
+        try store.write(broken, "devices.json")
+        let share = PersonalShare(store: store, caches: root.appendingPathComponent("Caches"), defaults: nil, port: 0, load: Self.offline)
+        share.turnOn(try LibraryLocation(folder))
+        guard case .failed = share.phase else { Issue.record("不该开启"); return }
+        share.turnOff()
+        #expect(try Data(contentsOf: store.folder.appendingPathComponent("devices.json")) == broken)
+    }
+
+    /// Only when asked for: how long a library of the usual size takes.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_PERSONAL_SCALE"] != nil)) func aLargeLibraryIsLookedThrough() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let words = String(repeating: "这是一段合成的正文，用来量时间。==重点==在这里。\n\n", count: 120)
+        for index in 0..<3400 { try put("剪藏/\(index).md", "---\ntitle: \"第\(index)篇\"\n---\n\n# 第\(index)篇\n\n" + words) }
+        let catalog = PersonalCatalog(try LibraryLocation(folder), store: store, caches: root.appendingPathComponent("Caches"), load: Self.offline) { PersonalNotes.all($0, in: ReadingJournal(try! LibraryLocation(self.folder), defaults: nil)) }
+        for name in ["第一次", "没有变化"] {
+            let begun = ContinuousClock.now
+            try await catalog.refresh(always: true)
+            print("SCALE", name, ContinuousClock.now - begun)
+        }
+        #expect(await catalog.tally.articles == 3400)
+    }
+
     @Test func theCertificateStaysTheSameAndTheFolderIsClosed() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let first = try PersonalIdentity.load(store).fingerprint

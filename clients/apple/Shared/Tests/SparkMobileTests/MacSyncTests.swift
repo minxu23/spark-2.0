@@ -190,7 +190,14 @@ actor FakeMac {
         await put([Self.copy("乙", "正文。", files: [.init(name: "文件.pdf", data: Data("另一份".utf8))])])
         await mac.set { $0.damage = true }
         await sync.run()
+        // The article that cannot be loaded keeps none of the others away.
+        await put([Self.copy("丙", "没有附件。")])
+        await sync.run()
         #expect(try await library.entry(PhoneCopy.name("乙")) == nil && sync.problem != nil)
+        #expect(try await library.entry(PhoneCopy.name("丙")) != nil)
+        await mac.set { $0.damage = false }
+        await sync.run()
+        #expect(try await library.entry(PhoneCopy.name("乙")) != nil && sync.problem == nil)
     }
 
     @Test func aRemovedDeviceKeepsItsArticles() async throws {

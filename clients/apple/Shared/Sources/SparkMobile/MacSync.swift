@@ -240,7 +240,7 @@ import SparkCore
 
     /// False when something is still missing.
     private func take(_ items: [MacShare.Row], gone: [String], _ client: MacClient) async throws -> Bool {
-        var isWhole = true, saved = Date(), changed = false
+        var isWhole = true, saved = Date(), changed = false, failed = 0
         func keep(_ always: Bool = false) throws {
             guard always || saved.timeIntervalSinceNow < -5 else { return }
             try save()
@@ -259,6 +259,9 @@ import SparkCore
             do { if try await fetch(row, client) { changed = true } else { isWhole = false } } catch ReadingProblem.refused(404, _) {
                 // Changed or deleted on the Mac in the meantime.
                 isWhole = false
+            } catch let problem as ReadingProblem where Self.isOfOne(problem) {
+                // One article that cannot be handed out must not keep the others away.
+                (isWhole, failed) = (false, failed + 1)
             }
             progress = (index + 1, wanted.count)
             try keep()
@@ -279,7 +282,16 @@ import SparkCore
             try keep()
         }
         if changed { await session?.local?.refreshLists() }
+        if failed > 0 { problem = "有 \(failed) 篇没能同步过来，其他的都已完成。之后会自动再试。" }
         return isWhole
+    }
+
+    /// Whether the trouble lies in one article and not in the Mac, the network or the pairing.
+    private static func isOfOne(_ problem: ReadingProblem) -> Bool {
+        switch problem {
+        case .unreadable, .refused(500, _): true
+        default: false
+        }
     }
 
     // MARK: Texts
