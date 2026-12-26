@@ -106,14 +106,14 @@ struct RootView: View {
                     await session.recheck()
                     await session.local?.refreshGuests(always: false)
                     // What is due changes over night and on other devices.
-                    await session.connection?.research?.load()
+                    await session.research?.load()
                 }
             }
         }
         .onChange(of: session.current?.id) { place.reset() }
         .onChange(of: session.connection?.id) { old, _ in if old != nil { place.leaveService() } }
         .task(id: Collecting(library: session.showsLocal, service: session.connection?.id, waiting: inbox.waiting)) { await session.collectAll(from: inbox) }
-        .task(id: session.connection?.research == nil ? nil : session.connection?.id) { await session.connection?.research?.load() }
+        .task(id: session.researchPlaces) { await session.research?.load() }
         // After the reset above, which a new connection brings.
         .task(id: session.destination) {
             guard let destination = session.destination else { return }

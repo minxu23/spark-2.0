@@ -45,8 +45,6 @@ import SparkCore
     /// Only the library of this phone reads web pages by itself.
     public let clipper: Clipper?
     public let folded: FoldedSources
-    /// Research projects, on a service that opens them to phones. They are only in memory.
-    public let research: Research?
     let identity: ReadingStore.Identity
     let writer: WritingClient
     let token: String
@@ -97,7 +95,6 @@ import SparkCore
         drafts = DraftStore(folder: notes, identity: identity, place: client.route.place, isKnown: isKnown || clipper != nil)
         offline = OfflineShelf(folder: notes, identity: identity, service: service, info: info, expires: expires, token: token, place: client.route.place, isKnown: isKnown)
         folded = FoldedSources(folder: notes, name: identity.file)
-        research = clipper == nil && info.investment?.phone == true ? Research() : nil
         writer = WritingClient(route: client.route, token: token, send: send)
         sync = ReadingSync(store: store)
         self.client = client
@@ -127,7 +124,6 @@ import SparkCore
         sessions.connection = self
         tasks.connection = self
         sync.connection = self
-        research?.connection = self
     }
 
     public var hasFilters: Bool { info.library?.filters == true }
@@ -552,7 +548,8 @@ import SparkCore
     func hidePages() {
         for page in pages.values { page.hide() }
         pages = [:]
-        research?.clear()
+        // What the projects of this service said goes too. Those of the phone are no part of it.
+        if !isLocal { session?.studies.dropService() }
     }
 
     public func expiresSoon(at now: Date = Date()) -> Bool {
@@ -592,7 +589,16 @@ public extension ShelfItem {
         }
     }
 
-    public private(set) var connection: Connection?
+    public private(set) var connection: Connection? {
+        // Nothing of the service that was left stays on the pages of research.
+        didSet { if oldValue !== connection, oldValue != nil { studies.dropService() } }
+    }
+    /// Behind `research`. It is there even where there is nothing to show yet.
+    @ObservationIgnored let studies = Research()
+    /// Research projects: those of this phone, and those of a service that opens them to phones.
+    public var research: Research? { local != nil || connection?.info.investment?.phone == true ? studies : nil }
+    /// Changes when there is another place to ask for research projects.
+    public var researchPlaces: [SessionGeneration] { research == nil ? [] : [local?.id, connection?.id].compactMap(\.self) }
     /// 「最近关注」 on the page of research. It needs no service.
     public let recentFocus = RecentFocus()
     public let orgViews = OrgViews()
@@ -668,6 +674,7 @@ public extension ShelfItem {
         episodes = library.map { Episodes(library: $0, assistant: Assistant(folder: $0.root, keys: keys, load: askModel), load: loadFeed, hear: hear) }
         self.mac = library.flatMap { library in mac.map { MacSync(library: library, device: $0, cable: cable, send: send, pause: pause) } }
         subscriptions?.session = self
+        studies.session = self
         self.mac?.session = self
         episodes?.session = self
     }

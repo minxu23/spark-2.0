@@ -77,13 +77,13 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
     }
 
     private func file() async throws -> (MobileSession, Research, ResearchFile) {
-        let session = await session(), research = try #require(session.connection?.research)
+        let session = await session(), research = try #require(session.research)
         return (session, research, research.file("p"))
     }
 
     @Test func anOlderServiceOffersNone() async {
-        #expect(await connect(FakeService()).connection?.research == nil)
-        #expect(await session(phone: false).connection?.research == nil)
+        #expect(await connect(FakeService()).research == nil)
+        #expect(await session(phone: false).research == nil)
     }
 
     @Test func oneLineForEachProjectAndOnlyForJudgements() async throws {

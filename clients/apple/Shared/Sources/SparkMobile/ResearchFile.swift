@@ -157,8 +157,8 @@ public struct ResearchContents: Sendable {
 
     init(_ id: String, of research: Research) { (self.id, self.research) = (id, research) }
 
-    public func mayReview(_ record: InvestmentRecord) -> Bool { contents?.mayReview(record, as: research?.me ?? "") == true }
-    public func mayClose(_ task: InvestmentRecord) -> Bool { contents?.mayClose(task, as: research?.me ?? "") == true }
+    public func mayReview(_ record: InvestmentRecord) -> Bool { contents?.mayReview(record, as: research?.me(id) ?? "") == true }
+    public func mayClose(_ task: InvestmentRecord) -> Bool { contents?.mayClose(task, as: research?.me(id) ?? "") == true }
 
     // MARK: Reading
 
@@ -174,7 +174,7 @@ public struct ResearchContents: Sendable {
     }
 
     private func read() async {
-        guard let connection = research?.live else { return }
+        guard let connection = research?.live(id) else { return }
         let mine = round
         (loading, problem) = (true, nil)
         do {
@@ -182,7 +182,7 @@ public struct ResearchContents: Sendable {
             var last: ResearchPage
             while true {
                 let answer = try await connection.client.research(id, since: since, after: after, view: since > 0 ? shown : nil)
-                guard mine == round, research?.live != nil else { return }
+                guard mine == round, research?.live(id) != nil else { return }
                 last = answer.page
                 if after != nil, last.reset == true || last.view != shown {
                     // What this person may see changed in the middle.
@@ -200,12 +200,12 @@ public struct ResearchContents: Sendable {
             }
             let (page, all) = (last, records)
             let new = await Task.detached { ResearchContents(page, all) }.value
-            guard mine == round, research?.live != nil else { return }
+            guard mine == round, research?.live(id) != nil else { return }
             (view, seen) = (shown, all.values.map(\.seq).max() ?? 0)
             texts.removeAll { !new.readable.contains($0.id) }
             (contents, loading, isGone, isHidden) = (new, false, false, false)
         } catch {
-            guard mine == round, research?.live != nil else { return }
+            guard mine == round, research?.live(id) != nil else { return }
             let problem = error as? ReadingProblem
             if problem?.hidesContent == true { close(); isHidden = true }
             if case .refused(404, _) = problem { isGone = true }
@@ -232,12 +232,12 @@ public struct ResearchContents: Sendable {
     }
 
     private func fetch(_ material: String) async -> (text: ResearchText?, problem: String?) {
-        guard let connection = research?.live else { return (nil, Research.gone) }
+        guard let connection = research?.live(id) else { return (nil, Research.gone) }
         let mine = round
         do {
             let text = try await connection.client.researchText(id, material: material)
             // It was taken away while it was on its way.
-            guard mine == round, research?.live != nil else { return (nil, Research.gone) }
+            guard mine == round, research?.live(id) != nil else { return (nil, Research.gone) }
             guard contents?.material(material)?.readable != false else { return (nil, "原文已撤回。") }
             texts.removeAll { $0.id == material }
             texts = [(material, text)] + texts.prefix(5)
@@ -280,7 +280,7 @@ public struct ResearchContents: Sendable {
     }
 
     private func send(_ what: String, _ new: Sending) async -> String? {
-        guard let connection = research?.live else { return Research.gone }
+        guard let connection = research?.live(id) else { return Research.gone }
         // Somebody changed it since, and the person has seen that. So this is another wish with the same words.
         let earlier = lost[what].flatMap { one in zip(new.changes, one.changes).allSatisfy { $0.base <= $1.base + 1 } ? one : nil }
         let sending = earlier ?? new
@@ -323,13 +323,13 @@ public struct ResearchContents: Sendable {
 
     public func addJudgement(_ statement: String, next: String?) async -> String? {
         if let fault = Self.fault(statement, "判断", 2000) { return fault }
-        let data: InvestmentValue = ["statement": .text(Self.words(statement)), "status": "pending", "owner": .text(research?.me ?? "")]
+        let data: InvestmentValue = ["statement": .text(Self.words(statement)), "status": "pending", "owner": .text(research?.me(id) ?? "")]
         return await write("thesis", next ?? "", Self.words(statement), changes: [ResearchChange(type: "thesis", data: data.setting("nextReview", next.map { .text($0) }))])
     }
 
     public func addTask(_ question: String, due: String?) async -> String? {
         if let fault = Self.fault(question, "待办", 2000) { return fault }
-        let data: InvestmentValue = ["question": .text(Self.words(question)), "owner": .text(research?.me ?? ""), "blocking": false, "state": "open"]
+        let data: InvestmentValue = ["question": .text(Self.words(question)), "owner": .text(research?.me(id) ?? ""), "blocking": false, "state": "open"]
         return await write("task", due ?? "", Self.words(question), changes: [ResearchChange(type: "task", data: data.setting("due", due.map { .text($0) }))])
     }
 
@@ -388,15 +388,17 @@ public struct ResearchContents: Sendable {
 
     /// Quotes a passage of an own article for or against a judgement. The service copies the article into the project itself,
     /// so all who take part can read it from then on. `isTold` says that the person knows of them.
-    public func addEvidence(_ excerpt: ResearchExcerpt, from source: ShelfItem.Key, for thesis: String, relation: String, isTold: Bool) async -> String? {
-        await Task { await gather(excerpt, source, thesis, relation, isTold) }.value
+    ///
+    /// A project of this phone keeps the text itself. `own` is the text on the screen, when it is not one of the phone's library.
+    public func addEvidence(_ excerpt: ResearchExcerpt, from source: ShelfItem.Key, own: ReaderDocument? = nil, for thesis: String, relation: String, isTold: Bool) async -> String? {
+        await Task { await gather(excerpt, source, own, thesis, relation, isTold) }.value
     }
 
-    private func gather(_ excerpt: ResearchExcerpt, _ source: ShelfItem.Key, _ thesis: String, _ relation: String, _ isTold: Bool) async -> String? {
+    private func gather(_ excerpt: ResearchExcerpt, _ source: ShelfItem.Key, _ own: ReaderDocument?, _ thesis: String, _ relation: String, _ isTold: Bool) async -> String? {
         let what = ["evidence", source.name, excerpt.id.uuidString, thesis, relation]
         // Without the latest state the same article would be put in again.
         await load()
-        guard let connection = research?.live else { return Research.gone }
+        guard let connection = research?.live(id) else { return Research.gone }
         guard let contents, problem == nil else { return problem ?? Research.gone }
         guard contents.project.isOpen else { return "你在这个项目里只能查看。" }
         // Somebody joined while the form was open. Then it says so now, and the person decides again.
@@ -407,11 +409,13 @@ public struct ResearchContents: Sendable {
             return await write(what[0], what[1], what[2], what[3], what[4], material: sending.material, changes: sending.changes)
         }
         let document: ReaderDocument
-        do { document = try await connection.client.reader(kind: source.kind, id: source.id) } catch {
-            await connection.session?.check(error, from: connection)
-            return MobileSession.message(error)
+        if let own { document = own } else {
+            do { document = try await connection.client.reader(kind: source.kind, id: source.id) } catch {
+                await connection.session?.check(error, from: connection)
+                return MobileSession.message(error)
+            }
         }
-        guard research?.live != nil else { return Research.gone }
+        guard research?.live(id) != nil else { return Research.gone }
         let (found, digest) = await Task.detached {
             let text = InvestmentText(body: document.body, summary: document.summary)
             return (excerpt.place(in: text), text.digest)
@@ -425,7 +429,12 @@ public struct ResearchContents: Sendable {
         // The kind of source is not asked for on the phone. An article is somebody else's account.
         let evidence = ResearchChange(type: "evidence", data: ["material": .text(material), "position": place, "nature": "third"])
         let link = ResearchChange(type: "link", data: ["evidence": .text(evidence.id), "target": ["type": "thesis", "id": .text(thesis)], "relation": .text(relation)])
-        let new: InvestmentValue? = known != nil ? nil : ["id": .text(material), "source": ["kind": .text(source.kind.rawValue), "id": .text(source.id), "rev": .int(document.rev)]]
+        // A service copies the article itself. The phone is handed the text.
+        let content: InvestmentValue = Research.isOnPhone(id)
+            ? ["id": .text(material), "title": .text(document.title), "text": .text(document.body), "summary": .text(document.summary),
+               "resource": .text("\(source.kind.rawValue):\(source.id)"), "rev": .int(document.rev)]
+            : ["id": .text(material), "source": ["kind": .text(source.kind.rawValue), "id": .text(source.id), "rev": .int(document.rev)]]
+        let new: InvestmentValue? = known != nil ? nil : content
         return await write(what[0], what[1], what[2], what[3], what[4], material: new, changes: [evidence, link])
     }
 }
