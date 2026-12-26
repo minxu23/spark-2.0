@@ -502,6 +502,9 @@ class Captions(unittest.TestCase):
             with self.subTest(code):
                 self.assertEqual(captions.select(self.info(language=None, subtitles={"en-GB": track, code: track}))[0], code)
         self.assertEqual(captions.select(self.info(language=None, subtitles={"en-GB": track}))[0], "en-GB")
+        both = {"en-GB": track, "zh-CN": track}
+        self.assertEqual(captions.select(self.info(language=None, subtitles=both, automatic_captions=both))[0], "zh-CN")
+        self.assertEqual(captions.select(self.info(language=None, subtitles=both, automatic_captions={"en": track, "zh-Hans": track}))[0], "en-GB")
         self.assertEqual(captions.select(self.info(language="en", subtitles={"en": track, "zh-CN": track}))[0], "en")
 
     def test_refusals(self):

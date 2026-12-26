@@ -144,7 +144,8 @@ def select(info):
     wanted = [source] if source else []
     # With no mark and no recognition at all, what an uploader wrote is mostly beside a voice that is Chinese:
     # YouTube recognizes English nearly always, and often not a Chinese talk of several hours.
-    if not source and not automatic:
+    # yt-dlp lists under automatic captions also the streamed copies of what the uploader wrote. They recognize nothing.
+    if not source and set(automatic) <= set(manual):
         wanted += ["zh-hans", "zh-hant", "en"]
     if family != "en" and "en" not in wanted:
         wanted.append("en")

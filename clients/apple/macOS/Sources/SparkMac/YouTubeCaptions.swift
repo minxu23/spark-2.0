@@ -99,7 +99,8 @@ enum YouTubeCaptions {
         var preferences = source.map { [$0] } ?? []
         // With no mark and no recognition at all, what an uploader wrote is mostly beside a voice that is Chinese:
         // YouTube recognizes English nearly always, and often not a Chinese talk of several hours.
-        if source == nil, automatic.isEmpty { preferences += ["zh-hans", "zh-hant", "en"] }
+        // yt-dlp lists under automatic captions also the streamed copies of what the uploader wrote. They recognize nothing.
+        if source == nil, Set(automatic.keys).isSubset(of: manual.keys) { preferences += ["zh-hans", "zh-hant", "en"] }
         if sourceFamily != "en", !preferences.contains("en") { preferences.append("en") }
         if sourceFamily != "zh-hans", sourceFamily != "zh-hant", !preferences.contains("zh-hans") { preferences.append("zh-hans") }
         let preferredFamilies = preferences.map(family)
