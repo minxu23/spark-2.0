@@ -71,7 +71,13 @@ class TextTouch(val highlight: (ranges: List<ReaderPage.Range>, writes: Boolean)
                 /** Puts the words into a research project, where there are any. */ val gather: ((List<ReaderPage.Range>) -> Unit)? = null)
 
 /** The first line of each text of a view, from its top. Empty until the lines are broken. */
-fun interface Tops { fun find(): List<Int> }
+interface Tops {
+    fun find(): List<Int>
+    /** All lines, also those that go on in the same text. */
+    fun lines(): List<Line>
+    /** From the top of the view. The letters of the line end at [foot], and the room below them does not count. */
+    class Line(val top: Int, val foot: Int)
+}
 
 /**
  * Texts whose words can be selected and marked, also over several of them. Compose shows a selection but does not
@@ -93,7 +99,7 @@ fun SelectableText(pieces: List<TextPiece>, canMark: Boolean, touch: TextTouch, 
         val told = rememberUpdatedState(tops)
         AndroidView({ context -> MarkableView(context) { current.value } }, Modifier.fillMaxWidth()) {
             it.show(shown, canMark)
-            told.value(it::tops)
+            told.value(it)
         }
         DisposableEffect(Unit) { onDispose { told.value(null) } }
     }
@@ -258,7 +264,7 @@ private fun styled(piece: TextPiece, colors: SparkColors, density: Density, app:
 }
 
 @SuppressLint("ViewConstructor", "AppCompatCustomView")
-private class MarkableView(context: Context, private val touch: () -> TextTouch) : TextView(context) {
+private class MarkableView(context: Context, private val touch: () -> TextTouch) : TextView(context), Tops {
     private var written: Written? = null
     private val spans get() = written?.text
     private var canMark = false
@@ -356,7 +362,13 @@ private class MarkableView(context: Context, private val touch: () -> TextTouch)
         }
     }
 
-    fun tops(): List<Int> {
+    override fun lines(): List<Tops.Line> {
+        val layout = layout ?: return emptyList()
+        val foot = layout.paint.fontMetrics.descent.roundToInt()
+        return List(layout.lineCount) { Tops.Line(totalPaddingTop + layout.getLineTop(it), totalPaddingTop + layout.getLineBaseline(it) + foot) }
+    }
+
+    override fun find(): List<Int> {
         val layout = layout ?: return emptyList()
         val now = written ?: return emptyList()
         return now.starts.map { totalPaddingTop + layout.getLineTop(layout.getLineForOffset(minOf(it, layout.text.length))) }

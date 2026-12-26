@@ -63,7 +63,7 @@ class WorkService : Service() {
 
     private fun notification(state: Episodes.State?): Notification = NotificationCompat.Builder(this, CHANNEL)
         .setSmallIcon(R.drawable.spark_mark).setContentTitle(state?.running?.words ?: if ((state?.asking ?: 0) > 0) "正在回答你的问题" else "正在整理").setContentText(state?.running?.title).setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
-        .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build()
+        .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, SparkActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build()
 
     /** The system gives such work six hours a day. The rest waits until Spark is opened again. */
     override fun onTimeout(startId: Int, fgsType: Int) {

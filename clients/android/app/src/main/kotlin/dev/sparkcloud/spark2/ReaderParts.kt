@@ -106,6 +106,7 @@ import dev.sparkcloud.spark2.core.Digest
 import dev.sparkcloud.spark2.core.Highlight
 import dev.sparkcloud.spark2.core.Kin
 import dev.sparkcloud.spark2.core.LocalLibrary
+import dev.sparkcloud.spark2.core.QuoteMarkup
 import dev.sparkcloud.spark2.core.ReaderPage
 import dev.sparkcloud.spark2.core.ReadingFlag
 import dev.sparkcloud.spark2.core.ReadingRecord
@@ -131,8 +132,13 @@ internal class Goal(val kind: Kind) { enum class Kind { SUMMARY, TEXT, NOTES, RE
 /** Which of the texts is on the screen: what was edited or what was said, and that of this phone or of the service. It is there only when there are several. */
 @Composable
 internal fun VersionCapsule(/** Null when there is only the edited text. */ isSaid: Boolean?, say: (Boolean) -> Unit, versions: List<Connection.Version>, now: ShelfItem.Key, turn: (ShelfItem.Key) -> Unit,
-                            /** What a paper consists of, and what leads there. Its text is what the page shows. */ parts: List<Pair<String, () -> Unit>> = emptyList()) {
+                            /** What a paper consists of, and what leads there. Its text is what the page shows. */ parts: List<Pair<String, () -> Unit>> = emptyList(), isApart: Boolean = false) {
     if (isSaid == null && versions.isEmpty() && parts.isEmpty()) return
+    // There both stand beside each other, and only the others are in the menu.
+    if (isApart && isSaid != null) return Row(verticalAlignment = Alignment.CenterVertically) {
+        Segments(listOf(false, true), isSaid, { if (it) "文字记录" else "整理稿" }, say)
+        if (versions.isNotEmpty() || parts.isNotEmpty()) VersionCapsule(null, say, versions, now, turn, parts)
+    }
     var open by remember { mutableStateOf(false) }
     Box {
         Row(Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = "换一个版本") { open = true }.heightIn(min = 48.dp).padding(vertical = 8.dp).floating(5.dp).heightIn(min = 32.dp).padding(horizontal = 14.dp),
@@ -158,27 +164,32 @@ internal fun VersionCapsule(/** Null when there is only the edited text. */ isSa
     }
 }
 
-/** The three things that are needed while reading. Everything else is behind 「更多操作」. */
 @Composable
-internal fun ToolBar(connection: Connection, page: ReaderPage, /** Null where the text has no parts. */ middle: String?, style: () -> Unit, contents: () -> Unit, modifier: Modifier) {
+internal fun StarButton(connection: Connection, page: ReaderPage) {
     val stamp by page.host.store.stamp.collectAsStateWithLifecycle()
     val changes by connection.changes.collectAsStateWithLifecycle()
     val isStarred = remember(page, stamp, changes) { connection.merged(page.listed).starred == true }
+    if (connection.canChoose(page.listed)) IconButton({ connection.set(ReadingFlag.STARRED, !isStarred, page.key) }, Modifier.size(48.dp)) {
+        Icon(painterResource(if (isStarred) R.drawable.star_on else R.drawable.star), if (isStarred) "取消星标" else "加星标", Modifier.size(22.dp), if (isStarred) Spark.colors.accent else Spark.colors.ink)
+    }
+}
+
+@Composable
+internal fun StyleButton(run: () -> Unit) = Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = run).semantics { contentDescription = "阅读与外观" }, Alignment.Center) {
+    // The letters are a picture here, and do not grow with the others.
+    Text("Aa", Modifier.clearAndSetSemantics {}, fontSize = 18.sp / LocalDensity.current.fontScale, fontWeight = FontWeight.SemiBold, maxLines = 1)
+}
+
+/** The three things that are needed while reading. Everything else is behind 「更多操作」. */
+@Composable
+internal fun ToolBar(connection: Connection, page: ReaderPage, /** Null where the text has no parts. */ middle: String?, style: () -> Unit, contents: () -> Unit, modifier: Modifier) {
     val bottom = maxOf(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(), 12.dp)
     Row(modifier.widthIn(max = 562.dp).fillMaxWidth().padding(start = 21.dp, end = 21.dp, bottom = bottom), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        // The letters are a picture here, and do not grow with the others.
-        val small = 1 / LocalDensity.current.fontScale
-        Box(Modifier.floating(9.dp).size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = style).semantics { contentDescription = "阅读与外观" }, Alignment.Center) {
-            Text("Aa", Modifier.clearAndSetSemantics {}, fontSize = 18.sp * small, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        }
+        Box(Modifier.floating(9.dp)) { StyleButton(style) }
         if (middle != null) Box(Modifier.floating(9.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "打开目录", onClick = contents).heightIn(min = 48.dp).padding(horizontal = 22.dp), Alignment.Center) {
             Text(middle, style = Spark.note, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
-        if (connection.canChoose(page.listed)) Box(Modifier.floating(9.dp)) {
-            IconButton({ connection.set(ReadingFlag.STARRED, !isStarred, page.key) }, Modifier.size(48.dp)) {
-                Icon(painterResource(if (isStarred) R.drawable.star_on else R.drawable.star), if (isStarred) "取消星标" else "加星标", Modifier.size(22.dp), if (isStarred) Spark.colors.accent else Spark.colors.ink)
-            }
-        } else Box(Modifier.size(48.dp))
+        if (connection.canChoose(page.listed)) Box(Modifier.floating(9.dp)) { StarButton(connection, page) } else Box(Modifier.size(48.dp))
     }
 }
 
@@ -257,7 +268,7 @@ internal fun Contents(state: ReaderPage.State, language: Bilingual.Language, has
             if (joined.isEmpty()) item { Meta("还没有划线。长按正文里的文字，选「划线」或「写笔记」。", Modifier.padding(vertical = 16.dp)) }
             items(joined) { one ->
                 val spot = state.spots[one.parts[0].id]
-                line((one.quote ?: "找不到这处原文") + if (one.note.isEmpty()) "" else "\n" + one.note) { if (spot != null) show(one.last.section, spot.path[0], spot.start) else notes?.invoke() }
+                line((one.quote?.let(QuoteMarkup::plain) ?: "找不到这处原文") + if (one.note.isEmpty()) "" else "\n" + one.note) { if (spot != null) show(one.last.section, spot.path[0], spot.start) else notes?.invoke() }
             }
             if (notes != null) item { PlainButton("全部笔记", run = notes) }
         }
@@ -293,8 +304,7 @@ internal fun ReadingEnd(page: ReaderPage, state: ReaderPage.State, notes: () -> 
             }
             all.take(SHOWN).forEach { one ->
                 Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { val spot = state.spots[one.parts[0].id]; if (spot != null) page.go(one.last.section, spot.path[0], spot.start) else notes() }.padding(vertical = 10.dp), Arrangement.spacedBy(4.dp)) {
-                    Text(one.quote ?: "找不到这处原文", style = Spark.note, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                    if (one.note.isNotEmpty()) Text(one.note, color = Spark.colors.muted, style = Spark.note, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    QuoteRecord(one.quote, one.note)
                 }
             }
             if (all.size > SHOWN) PlainButton("全部${all.size}处", run = notes)

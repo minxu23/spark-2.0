@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -75,6 +76,7 @@ import dev.sparkcloud.spark2.core.Episodes
 import dev.sparkcloud.spark2.core.LookBack
 import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.ReaderPage
+import dev.sparkcloud.spark2.core.QuoteMarkup
 import dev.sparkcloud.spark2.core.Review
 import dev.sparkcloud.spark2.core.ShelfFilter
 import dev.sparkcloud.spark2.core.ShelfHit
@@ -290,7 +292,7 @@ private fun AnnotatedCard(connection: Connection, place: Place, all: List<LookBa
                 if (all.size > 1) Text("换一条", Modifier.clickable(role = Role.Button) { place.quote = all[(at + 1) % all.size].let { it.article.id to it.id } }.padding(vertical = 6.dp), words, style = Spark.meta, fontWeight = FontWeight.SemiBold)
             }
             Column(Modifier.fillMaxWidth().padding(top = 28.dp).clickable(onClickLabel = "打开这一处", role = Role.Button) { session.show(connection, quote, place) }) {
-                Text(quote.words.replace('\n', ' '), color = words, fontSize = 18.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(QuoteMarkup.plain(quote.words), color = words, fontSize = 18.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 Text(quote.note.replace('\n', ' '), Modifier.padding(top = 6.dp), faint, style = Spark.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(quote.title, Modifier.padding(top = 12.dp), faint, style = Spark.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -397,10 +399,7 @@ private fun ColumnScope.ArticleNotesPage(connection: Connection, place: Place, a
         items(quotes, { "quote ${it.id}" }) { quote ->
             val write = { noted()?.let { place.over = Place.Over.Mark(it, quote.id) }; Unit }
             Wide {
-                Text(quote.words.ifEmpty { "找不到这处原文" }, color = if (quote.words.isEmpty()) Spark.colors.muted else Spark.colors.ink, modifier = Modifier.fillMaxWidth().combinedClickable(role = Role.Button, onClickLabel = "打开这一处", onLongClickLabel = if (quote.note.isEmpty()) "写批注" else "改批注", onLongClick = write) { session.show(connection, quote, place) }
-                                      .padding(top = 13.dp, bottom = if (quote.note.isEmpty()) 13.dp else 8.dp), fontSize = 15.5.sp, lineHeight = 25.sp)
-                if (quote.note.isNotEmpty()) Text("批注：" + quote.note, Modifier.fillMaxWidth().padding(bottom = 13.dp).clip(RoundedCornerShape(10.dp)).background(Spark.colors.side)
-                                                      .clickable(onClickLabel = "改批注", role = Role.Button, onClick = write).padding(horizontal = 12.dp, vertical = 9.dp), style = Spark.note)
+                QuoteRecord(quote.words, quote.note, Modifier.padding(vertical = 10.dp), open = { session.show(connection, quote, place) }, edit = write)
                 HorizontalDivider(color = Spark.colors.rule)
             }
         }
@@ -603,12 +602,17 @@ private fun ColumnScope.Marks(connection: Connection, place: Place, top: @Compos
     val quotes = found?.top?.quotes ?: return
     Count("近7天，${quotes.size}处划线")
     Lines {
-        items(quotes, { "${it.article} ${it.id}" }) { quote ->
-            Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().clickable(role = Role.Button) { session.show(connection, quote, place) }.padding(horizontal = 21.dp)) {
-                Text(quote.words, Modifier.padding(top = 14.dp).background(Spark.colors.mark), style = Spark.body, maxLines = 12, overflow = TextOverflow.Ellipsis)
-                if (quote.note.isNotEmpty()) Text("批注：${quote.note}", Modifier.padding(top = 6.dp), style = Spark.note)
-                Meta(quote.title, Modifier.padding(top = 6.dp, bottom = 14.dp))
-                HorizontalDivider(color = Spark.colors.rule)
+        // By article: its name, one line about it, and what was marked in it.
+        val articles = quotes.groupBy { it.article }.values.toList()
+        itemsIndexed(articles, { _, all -> all.first().article.toString() }) { index, all ->
+            Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp)) {
+                if (index > 0) HorizontalDivider(color = Spark.colors.rule)
+                Text(all.first().title, Modifier.padding(top = 20.dp).semantics { heading() }, style = Spark.body, fontWeight = FontWeight.Bold)
+                val remarks = all.count { it.note.isNotBlank() }
+                Meta("${all.size}处划线" + if (remarks > 0) "，${remarks}条批注" else "", Modifier.padding(top = 4.dp, bottom = 8.dp))
+                Column(Modifier.padding(bottom = 20.dp), Arrangement.spacedBy(12.dp)) {
+                    all.forEach { quote -> QuoteRecord(quote.words, quote.note, open = { session.show(connection, quote, place) }) }
+                }
             }
         }
     }

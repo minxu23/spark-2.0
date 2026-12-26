@@ -70,6 +70,8 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         val original: String? = null,
         /** Who wrote it and when, as the text says. */
         val facts: ArticleFacts = ArticleFacts(),
+        /** The list of source and days at the start of the text, which stands below the title instead. */
+        val origin: OriginLines? = null,
         /** A search led to the thoughts or to a note that is not in the text any more. The screen opens the notes once. */
         val asksNotes: Boolean = false,
         /** A search led to this part of the transcript. */
@@ -237,7 +239,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
             section: ReadingSection = this.section, pictures: Pictures = this.pictures, files: Map<String, ByteArray> = this.files,
             record: ReadingRecord = this.record, spots: Map<String, Spot> = this.spots, jump: Jump? = this.jump, asksNotes: Boolean = this.asksNotes, asksWords: Int? = this.asksWords,
             moved: Set<String> = this.moved, stuck: Set<String> = this.stuck,
-        ) = State(document, loading, problem, section, blocks, rows, outlines, paragraphs, pictures, files, record, spots, jump, original, facts, asksNotes, asksWords, moved, stuck, bilinguals, digest, said, isGlance, known)
+        ) = State(document, loading, problem, section, blocks, rows, outlines, paragraphs, pictures, files, record, spots, jump, original, facts, origin, asksNotes, asksWords, moved, stuck, bilinguals, digest, said, isGlance, known)
     }
 
     internal val store get() = connection.store
@@ -474,9 +476,15 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         val digest = Digest.of(blocks)
         val original = original(new.body)
         val facts = ArticleFacts.of(new.body).let { ArticleFacts(new.author ?: it.author, new.published ?: it.published, new.seconds ?: it.seconds) }
-        return State(new, digest = digest, said = Digest.said(blocks[ReadingSection.BODY].orEmpty(), digest, facts, original), blocks = blocks, rows = blocks.mapValues { rows(it.value) }, outlines = blocks.mapValues { headings(it.value) }, paragraphs = texts.mapValues { SparkText.paragraphs(it.value) },
+        val body = blocks[ReadingSection.BODY].orEmpty()
+        val spots = located(record.highlights, blocks)
+        val marked = record.highlights.filter { it.section == ReadingSection.BODY }.flatMapTo(HashSet()) { spots[it.id]?.all.orEmpty().map { spot -> spot.path.first() } }
+        val said = Digest.said(body, digest, facts, original)
+        // Never a page that is left without any words.
+        val origin = OriginLines.of(body, marked)?.takeIf { said.size + it.hidden.size + (digest?.takeIf { one -> one.section == ReadingSection.BODY }?.blocks?.count() ?: 0) < body.size }
+        return State(new, digest = digest, said = said + origin?.hidden.orEmpty(), origin = origin, blocks = blocks, rows = blocks.mapValues { rows(it.value) }, outlines = blocks.mapValues { headings(it.value) }, paragraphs = texts.mapValues { SparkText.paragraphs(it.value) },
                      bilinguals = blocks.mapNotNull { (section, all) -> Bilingual.of(all)?.let { section to it } }.toMap(),
-                     record = record, spots = located(record.highlights, blocks), original = original, facts = facts)
+                     record = record, spots = spots, original = original, facts = facts)
     }
 
     /** The text of the original page as it stands on the web now. */

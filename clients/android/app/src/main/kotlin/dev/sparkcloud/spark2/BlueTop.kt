@@ -151,16 +151,19 @@ fun BlueTop(
     bar: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     val colors = Spark.colors
-    val isCard = maxWidth >= 600.dp
+    val room = LocalTop.current
+    // Beside a column, or on half of a screen that folds, the card stands as it does on the whole screen.
+    val isCard = maxWidth >= 600.dp || room.isCard
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val grown = growth(LocalDensity.current.fontScale)
     // The design starts the title 54 below the edge, also where the status bar ends sooner.
     val top = maxOf(status + 8.dp, 54.dp)
 
     @Composable
-    fun Heading(color: Color) = Row(Modifier.fillMaxWidth().heightIn(min = 51.dp), verticalAlignment = Alignment.CenterVertically) {
+    fun Heading(color: Color) = Row(Modifier.fillMaxWidth().heightIn(min = 51.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f).semantics { heading() }, color, style = Spark.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Buttons(buttons)
+        room.button?.let { Buttons { it() } }
     }
 
     @Composable

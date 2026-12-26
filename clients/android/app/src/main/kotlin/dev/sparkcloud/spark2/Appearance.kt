@@ -3,6 +3,7 @@ package dev.sparkcloud.spark2
 import android.app.UiModeManager
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.AssetManager
 import android.content.res.Configuration
 import android.graphics.Typeface
 import android.net.Uri
@@ -48,6 +49,15 @@ class Appearance(private val kept: SharedPreferences, val fonts: FontShelf) {
     var style: ReadingStyle
         get() = reading
         set(new) { reading = new; kept.edit().putString("reading", new.kept()).apply() }
+    init {
+        // Until 霞鹜文楷 became the face of the text, the system's was written down with any other change to the look, chosen or not.
+        // It is taken for unchosen once; whatever is chosen from then on stays.
+        if (!kept.getBoolean("textFace", false)) {
+            if (kept.contains("reading") && reading.body == ReadingStyle.SYSTEM) style = reading.copy(body = ReadingStyle.TEXT)
+            kept.edit().putBoolean("textFace", true).apply()
+        }
+    }
+
     var palette: Palette
         get() = colors
         set(new) { colors = new; kept.edit().putString("palette", new.name).apply() }
@@ -67,7 +77,7 @@ class Appearance(private val kept: SharedPreferences, val fonts: FontShelf) {
 }
 
 /** The fonts an article can use: those of the system and files that the person added. */
-class FontShelf(private val folder: File) {
+class FontShelf(private val folder: File, private val assets: AssetManager) {
     @Immutable
     data class Face(val id: String, val title: String, val file: File? = null)
 
@@ -79,7 +89,7 @@ class FontShelf(private val folder: File) {
 
     init { added = folder.listFiles().orEmpty().sortedBy { it.name }.mapNotNull(::face) }
 
-    val all get() = SYSTEM + added
+    val all get() = OWN + added
 
     fun has(id: String) = all.any { it.id == id }
 
@@ -87,8 +97,10 @@ class FontShelf(private val folder: File) {
     fun typeface(id: String): Typeface = when (id) {
         ReadingStyle.SYSTEM -> Typeface.DEFAULT
         SERIF -> Typeface.SERIF
-        else -> faces[id] ?: Typeface.DEFAULT
+        else -> faces[id] ?: bundled(id) ?: Typeface.DEFAULT
     }
+
+    private fun bundled(id: String): Typeface? = BUNDLED[id]?.let { name -> Typeface.createFromAsset(assets, name).also { faces[id] = it } }
 
     private fun face(file: File): Face? {
         val title = title(file) ?: return null
@@ -143,7 +155,10 @@ class FontShelf(private val folder: File) {
     companion object {
         const val SERIF = "serif"
         private const val LIMIT = 32L * 1024 * 1024
-        private val SYSTEM = listOf(Face(ReadingStyle.SYSTEM, "系统字体"), Face(SERIF, "衬线体（系统）"))
+        private const val SANS = "SourceHanSansCN-Medium"
+        /** Open fonts that come with the app, the same files as on the Mac and the iPhone. */
+        private val BUNDLED = mapOf(ReadingStyle.TEXT to "${ReadingStyle.TEXT}.ttf", SANS to "$SANS.otf")
+        private val OWN = listOf(Face(ReadingStyle.SYSTEM, "系统字体"), Face(ReadingStyle.TEXT, "霞鹜文楷"), Face(SANS, "思源黑体"), Face(SERIF, "衬线体（系统）"))
 
         /** The full name that the font file gives itself, the Chinese one first. Null for what is no font. */
         internal fun title(file: File): String? = try {
@@ -189,7 +204,7 @@ fun ComponentActivity.dress() {
     val night = appearance.look.isNight(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
     enableEdgeToEdge(SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { night },
                      SystemBarStyle.auto(android.graphics.Color.argb(0xE6, 0xFF, 0xFF, 0xFF), android.graphics.Color.argb(0x80, 0x1B, 0x1B, 0x1B)) { night })
-    if (this is MainActivity) window.setBackgroundDrawable(colors(appearance.palette, night).paper.toArgb().toDrawable())
+    if (this is SparkActivity) window.setBackgroundDrawable(colors(appearance.palette, night).paper.toArgb().toDrawable())
 }
 
 /** The theme for an activity, which changes its bars before the content can set them for a page. */

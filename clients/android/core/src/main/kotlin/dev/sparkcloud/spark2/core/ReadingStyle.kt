@@ -18,7 +18,7 @@ enum class Palette(val title: String) {
 /** How articles look on this device. The ranges and defaults are those of `ReadingStyle.swift`, the Mac and the Web. */
 @Serializable
 data class ReadingStyle(
-    val body: String = SYSTEM, val heading: String = SYSTEM, val size: Double = 19.0, val line: Double = 1.88, val width: Double = 666.0, val margin: Double = 21.0,
+    val body: String = TEXT, val heading: String = SYSTEM, val size: Double = 19.0, val line: Double = 1.88, val width: Double = 666.0, val margin: Double = 21.0,
     val headings: Level = Level.NORMAL, val gaps: Level = Level.NORMAL, val justified: Boolean = false,
     /** Headings in the colour of the theme. */
     val tinted: Boolean = false, val sheet: Sheet = Sheet.THEME,
@@ -30,7 +30,9 @@ data class ReadingStyle(
 
     companion object {
         const val SYSTEM = "system"
-        val sizes = 14.0..32.0
+        /** 霞鹜文楷, which comes with the app. The face of the text until another one is chosen. */
+        const val TEXT = "LXGWWenKai-Regular"
+        val sizes = 10.0..24.0
         val lines = 1.35..2.5
         val widths = 480.0..920.0
         val margins = 12.0..48.0

@@ -59,24 +59,33 @@ android {
 
     testOptions.unitTests.isIncludeAndroidResources = true
 
+    // The fonts are read where they lie in the package. Unpacked into memory, the first article would wait for them.
+    androidResources.noCompress += listOf("ttf", "otf")
+
     // The article samples run on a device too, because Android has its own regular expressions.
     sourceSets["androidTest"].kotlin.srcDir("../core/src/sharedTest/kotlin")
     sourceSets["androidTest"].assets.srcDir("../../../contracts/formats")
 }
 
-// Formulas are drawn by the same KaTeX as on the Mac and the iPhone.
-abstract class CopyMath : DefaultTask() {
+// Formulas are drawn by the same KaTeX as on the Mac and the iPhone, and articles can use the same fonts.
+abstract class CopyShared : DefaultTask() {
     @get:InputFiles abstract val files: ConfigurableFileCollection
     @get:OutputDirectory abstract val folder: DirectoryProperty
 
     @TaskAction fun copy() = files.forEach { it.copyTo(folder.file(it.name).get().asFile, overwrite = true) }
 }
 
-val copyMath by tasks.registering(CopyMath::class) {
+val copyMath by tasks.registering(CopyShared::class) {
     files.from(listOf("math.css", "math.js", "LICENSES.txt").map { "../../apple/macOS/Sources/SparkMac/ReaderAssets/$it" })
     folder.set(layout.buildDirectory.dir("math"))
 }
-androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(copyMath, CopyMath::folder) }
+androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(copyMath, CopyShared::folder) }
+
+val copyFonts by tasks.registering(CopyShared::class) {
+    files.from(listOf("LXGWWenKai-Regular.ttf", "SourceHanSansCN-Medium.otf", "OFL.txt").map { "../../apple/macOS/Sources/SparkMac/Fonts/$it" })
+    folder.set(layout.buildDirectory.dir("fonts"))
+}
+androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(copyFonts, CopyShared::folder) }
 
 kotlin { compilerOptions { jvmTarget = JvmTarget.JVM_17 } }
 
@@ -91,10 +100,13 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.5.3")
     implementation("androidx.camera:camera-view:1.5.3")
     implementation("androidx.webkit:webkit:1.14.0")
+    // Says how a phone that folds is held.
+    implementation("androidx.window:window:1.5.1")
     implementation("com.google.zxing:core:3.5.4")
     // Takes the words out of a PDF. Android itself does that only since version 15.
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("androidx.window:window-testing:1.5.1")
     testImplementation("org.robolectric:robolectric:4.16")
     testImplementation("androidx.test.ext:junit:1.3.0")
     testImplementation(platform("androidx.compose:compose-bom:2026.01.01"))

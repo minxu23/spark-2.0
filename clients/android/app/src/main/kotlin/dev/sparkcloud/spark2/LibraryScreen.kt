@@ -70,7 +70,10 @@ fun TodayScreen(connection: Connection, place: Place, covered: Boolean) = Listin
 fun Listing(connection: Connection, place: Place, covered: Boolean, other: (@Composable () -> Unit)? = null, list: @Composable () -> Unit) =
     Panes(connection, place, place.open?.let(connection::page), covered, place::leave, other) {
         val find = place.find
-        if (find == null) list() else key(find) { if (find.isForTopics) TopicSearch(connection, place, find, covered) else SearchScreen(connection, place, find, covered) }
+        if (find == null) {
+            val look = place.look
+            Beside(connection, place, place.tab == Place.Tab.SHELF && look == null, look == null || look == Side.Notes || look == Side.Reports || look == Side.Topics, list)
+        } else key(find) { if (find.isForTopics) TopicSearch(connection, place, find, covered) else SearchScreen(connection, place, find, covered) }
     }
 
 /** One line below the title, so that nothing moves when it changes: what keeps Spark from working, what it does, or how much there is to read. */
