@@ -31,14 +31,15 @@ struct TodayTopContent<Status: View>: View {
                     }
                 } else if let edition {
                     Button { read(edition.item.key) } label: {
-                        // As many lines as there is room for.
-                        BriefWords(words: edition.words.isEmpty ? edition.item.title : edition.words, mark: isRoomy ? 20 : 18)
-                            // A closed Duo has four lines, closer together.
-                            .lettered(isRoomy ? .roomyBrief : hasRail ? .closedBrief : isPhone ? .brief : .wideBrief).multilineTextAlignment(.leading)
-                            .frame(maxWidth: isRoomy ? 510 : .infinity, alignment: .topLeading)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).contentShape(.rect)
+                        // Three lines, four on a closed Duo. Where larger letters do not fit, they shrink by about a tenth, then the end is left out.
+                        ViewThatFits(in: .vertical) {
+                            brief(edition, shrunk: false).fixedSize(horizontal: false, vertical: true)
+                            brief(edition, shrunk: true)
+                        }
+                        .frame(maxWidth: isRoomy ? 420 : .infinity, alignment: .topLeading)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).contentShape(.rect)
                     }
-                    .buttonStyle(.plain).accessibilityLabel("今日简报，" + edition.words).accessibilityHint("打开今日简报")
+                    .buttonStyle(.plain).accessibilityLabel(name(edition.kind) + "，" + edition.words).accessibilityHint(edition.kind == .brief ? "打开今日简报" : "打开这一篇")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -61,6 +62,24 @@ struct TodayTopContent<Status: View>: View {
             }
         }
         .onGeometryChange(for: Bool.self) { $0.size.width >= 520 } action: { isRoomy = $0 }
+    }
+
+    private func brief(_ edition: Edition, shrunk: Bool) -> some View {
+        // A closed Duo has four lines, closer together.
+        let lettering: Lettering = isRoomy ? .roomyBrief : hasRail ? .closedBrief : isPhone ? .brief : .wideBrief
+        return BriefWords(words: edition.words.isEmpty ? edition.item.title : edition.words, mark: (isRoomy ? 20 : 18) * (shrunk ? Self.shrink : 1))
+            .lettered(lettering, scaled: shrunk ? Self.shrink : 1).multilineTextAlignment(.leading)
+            .lineLimit(hasRail ? 4 : 3).truncationMode(.tail)
+    }
+
+    private static var shrink: CGFloat { 16 / 18 }
+
+    private func name(_ kind: Edition.Kind) -> String {
+        switch kind {
+        case .brief: "今日简报"
+        case .highlight: "最近一条划线"
+        case .note: "最近一条随手记"
+        }
     }
 }
 

@@ -293,8 +293,8 @@ private struct PageTop<Buttons: View>: View {
         }
         .padding(.horizontal, 21)
         .frame(minHeight: 51)
-        // Where the other titles are. Only drawn lower, so that nothing below it moves.
-        .offset(y: hasRail ? 0 : max(0, BlueTopMeasure.titleTop - top))
+        // Where the other titles are, also under a status bar that ends sooner. The colour behind it grows along.
+        .padding(.top, hasRail ? 0 : max(0, BlueTopMeasure.titleTop - top))
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top = $0 }
         .background(Color.tone(.paper).ignoresSafeArea())
         .overlay(alignment: .bottom) { PaperFade(edge: .top).frame(height: 12).offset(y: 12).opacity(isScrolled ? 1 : 0) }

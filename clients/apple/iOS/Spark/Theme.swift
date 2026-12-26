@@ -151,13 +151,15 @@ enum Lettering {
 
 private struct Lettered: ViewModifier {
     private let lettering: Lettering
+    private let scaled: CGFloat
     @Environment(\.isAside) private var isAside
     private let weight: Font.Weight
     @ScaledMetric private var size: CGFloat
     @ScaledMetric private var line: CGFloat
 
-    init(_ lettering: Lettering) {
+    init(_ lettering: Lettering, scaled: CGFloat = 1) {
         self.lettering = lettering
+        self.scaled = scaled
         let measures = lettering.measures
         weight = measures.weight
         _size = ScaledMetric(wrappedValue: measures.size, relativeTo: measures.style)
@@ -169,7 +171,7 @@ private struct Lettered: ViewModifier {
         let aside = isAside ? lettering.aside : nil
         // With the letters of an ordinary size these are the sizes above; larger ones grow as the others do.
         let scale = aside.map { _ in size / lettering.measures.size } ?? 1
-        let shown = aside.map { $0.size * scale } ?? size, height = aside.map { $0.line * scale } ?? line
+        let shown = (aside.map { $0.size * scale } ?? size) * scaled, height = (aside.map { $0.line * scale } ?? line) * scaled
         let words = content.font(.system(size: shown, weight: aside?.weight ?? weight))
         if #available(iOS 26, *) {
             words.lineHeight(.exact(points: height))
@@ -181,7 +183,7 @@ private struct Lettered: ViewModifier {
 }
 
 extension View {
-    func lettered(_ lettering: Lettering) -> some View { modifier(Lettered(lettering)) }
+    func lettered(_ lettering: Lettering, scaled: CGFloat = 1) -> some View { modifier(Lettered(lettering, scaled: scaled)) }
 
     /// Round with a faint shadow, for the bars and buttons that float over the page.
     func floating() -> some View {

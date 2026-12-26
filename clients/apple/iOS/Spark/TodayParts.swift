@@ -8,6 +8,8 @@ struct TodayStatus: View {
     let open: (StatusPage) -> Void
     /// On the blue top every line is white in the light, so a warning has its sign.
     var onBlue = false
+    /// Today's brief stands below this line, so there is nothing to say about writing one.
+    var hasBrief = false
     @Environment(MobileSession.self) private var session
     @Environment(Place.self) private var place
     @Environment(\.dynamicTypeSize) private var textSize
@@ -50,7 +52,9 @@ struct TodayStatus: View {
         let last = guests?.last ?? feeds?.lastChecked, since = last.map { "，更新于 " + Self.time($0) } ?? ""
         if session.isOffline { return Line(text: "离线" + since, tone: .warm) }
         let there = guests?.problem != nil ? 0 : guests?.service.tasks.value?.count { ["queued", "running"].contains($0.state) } ?? 0
-        let here = episodes?.isWorking == true ? max(1, episodes?.open.count ?? 0) : 0
+        // The brief is not a programme, and it has words of its own below.
+        let programmes = episodes?.open.filter { !$0.isBrief } ?? [], brief = hasBrief ? nil : episodes?.briefStatus
+        let here = episodes?.isWorking == true && (brief != .writing || !programmes.isEmpty) ? max(1, programmes.count) : 0
         if here > 0 { return Line(text: "正在整理 \(here + there) 期节目", tone: .accent, symbol: "sparkles", hint: "打开整理任务") { open(.jobs) } }
         if there > 0 { return Line(text: "正在整理 \(there) 期节目", tone: .accent, symbol: "cloud", hint: "打开任务中心") { open(.tasks) } }
         let mine = { place.tab = .mine }
@@ -60,7 +64,14 @@ struct TodayStatus: View {
         if let halt = episodes?.halt { return Line(text: halt, tone: .warm, hint: "打开整理任务") { open(.jobs) } }
         if let problem = feeds?.problem { return Line(text: problem, tone: .warm, hint: "打开订阅") { open(.feeds) } }
         if let progress = feeds?.progress { return Line(text: "正在检查订阅，\(progress.done)/\(progress.total)", hint: "打开订阅") { open(.feeds) } }
-        if let waiting = episodes?.open.count, waiting > 0 { return Line(text: "\(waiting) 篇等待整理", hint: "打开整理任务") { open(.jobs) } }
+        if !programmes.isEmpty { return Line(text: "\(programmes.count) 篇等待整理", hint: "打开整理任务") { open(.jobs) } }
+        switch brief {
+        case .writing: return Line(text: "正在写今日简报", tone: .accent, symbol: "sparkles", hint: "打开整理任务") { open(.jobs) }
+        case .waiting(let why): return Line(text: "简报稍后再写，\(why)", hint: "打开整理任务") { open(.jobs) }
+        case .failed(let why): return Line(text: "简报没写成，\(why)", tone: .warm, hint: "打开整理任务") { open(.jobs) }
+        case .needsModel: return Line(text: "选一个模型，才能写今日简报", hint: "打开「助手与模型」") { open(.assistant) }
+        case nil: break
+        }
         let day = Date().dayWords + "，" + Date().formatted(.dateTime.weekday(.wide).locale(Locale(identifier: "zh-Hans"))), facets = connection.facets.value
         guard let facets, let unread = facets.lists?.unread else { return Line(text: day) }
         return Line(text: day, more: facets.total == 0 ? "暂无资料" : unread == 0 ? "全部已读" : "\(unread.words) 篇未读")

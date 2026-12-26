@@ -306,7 +306,7 @@ struct ShelfListing: View {
             TopRings()
         } content: {
             TodayTopContent(status: {
-                if connection.isLocal { TodayStatus(connection: connection, open: { status = $0 }, onBlue: true) } else { header }
+                if connection.isLocal { TodayStatus(connection: connection, open: { status = $0 }, onBlue: true, hasBrief: isNews && edition?.kind == .brief) } else { header }
             }, edition: isNews ? edition : nil, isBlank: isBlank, read: { selection = $0 }, ask: isNews && session.episodes != nil ? { asking = true } : nil, isPicking: work.picked != nil)
         }
     }
