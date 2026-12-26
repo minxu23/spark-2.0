@@ -20,7 +20,7 @@ struct LibrarySyncQuestion: View {
             }
             .font(.callout).foregroundStyle(Color.tone(.ink))
             .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-            .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 8))
+            .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .plainRow()
         }
     }

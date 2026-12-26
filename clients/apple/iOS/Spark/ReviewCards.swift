@@ -12,10 +12,10 @@ struct ReviewCards: View {
     @State private var latest: String?
 
     var body: some View {
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
         layout {
-            card("复盘报告", reports, .reports)
-            card("读书笔记", notes, .notes)
+            card("复盘报告", reports, connection.reports.items.first?.title, .reports)
+            card("读书笔记", connection.count(of: ShelfFilter(list: .notes)).map { "\($0.words) 篇" }, latest, .notes)
         }
         .task(id: connection.stamp) {
             // Not with every letter of a note.
@@ -28,29 +28,26 @@ struct ReviewCards: View {
     }
 
     /// A report that is being written comes first, then those of the last days that were not opened yet.
-    private var reports: String {
+    private var reports: String? {
         if session.episodes?.jobs.contains(where: { $0.isReview && $0.isOpen }) == true { return "生成中" }
         let lately = Int(Date().timeIntervalSince1970) - 7 * 86_400
         let fresh = connection.reports.items.count { $0.updated >= lately && connection.merged($0).read != true }
         if fresh > 0 { return "\(fresh.words) 篇新" }
-        return line(connection.count(of: ShelfFilter(category: "报告")), connection.reports.items.first?.title)
+        return connection.count(of: ShelfFilter(category: "报告")).map { "\($0.words) 篇" }
     }
 
-    private var notes: String { line(connection.count(of: ShelfFilter(list: .notes)), latest) }
-
-    private func line(_ count: Int?, _ last: String?) -> String {
-        guard let count else { return " " }
-        return (["\(count.words) 篇"] + (count > 0 ? [last?.replacing("\n", with: " ")].compactMap { $0 } : [])).joined(separator: "，")
-    }
-
-    private func card(_ name: String, _ words: String, _ choice: ReviewChoice) -> some View {
+    private func card(_ name: String, _ count: String?, _ last: String?, _ choice: ReviewChoice) -> some View {
         Button { open(choice) } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(name).lettered(.shelf).foregroundStyle(Color.tone(.ink)).lineLimit(1)
-                Text(simplified: words).lettered(.meta).foregroundStyle(Color.tone(.muted)).lineLimit(1)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(name).lettered(.tile).foregroundStyle(Color.tone(.ink)).lineLimit(1).layoutPriority(1)
+                    Spacer(minLength: 0)
+                    Text(count ?? " ").lettered(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit().lineLimit(1)
+                }
+                Text(simplified: last?.replacing("\n", with: " ") ?? " ").lettered(.cardLine).foregroundStyle(Color.tone(.ink)).lineLimit(1)
             }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(14)
-            .background(Color.tone(.soft), in: .rect(cornerRadius: 16)).contentShape(.rect)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 14)
+            .background(Color.tone(.soft), in: .rect(cornerRadius: 18, style: .continuous)).contentShape(.rect)
         }
         // Two buttons in one row of a list would otherwise be pressed together.
         .buttonStyle(.plain)

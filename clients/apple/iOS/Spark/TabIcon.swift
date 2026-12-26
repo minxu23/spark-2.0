@@ -38,6 +38,7 @@ extension View {
 
 private struct TabPage: ViewModifier {
     @Environment(\.isPhone) private var isPhone
+    @Environment(\.hasRail) private var hasRail
     @Environment(Place.self) private var place
 
     func body(content: Content) -> some View {
@@ -50,7 +51,8 @@ private struct TabPage: ViewModifier {
             .environment(\.horizontalSizeClass, .compact)
             .background { SolidTabBar(fill: .tone(.bar), names: .tone(.muted)) }
             // Nothing but the text while somebody reads.
-            .toolbar(isPhone || place.isFull ? .hidden : .automatic, for: .tabBar)
+            // An iPad has the tabs of `PadTop` on its first pages, and none on the pages reached from them.
+            .toolbar(isPhone && !hasRail || place.isFull || UIDevice.current.userInterfaceIdiom == .pad ? .hidden : .automatic, for: .tabBar)
     }
 }
 
@@ -131,6 +133,36 @@ struct TabStrip: View {
         let all = lists(root.view).filter { $0.scrollsToTop && $0.convert($0.bounds, to: window).intersects(window.bounds) }
         guard let list = all.max(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }) else { return }
         list.setContentOffset(CGPoint(x: list.contentOffset.x, y: -list.adjustedContentInset.top), animated: true)
+    }
+}
+
+/// The tabs of an iPad, words only, in the middle of the row at the top.
+struct TopTabs: View {
+    @Environment(\.tabs) private var tabs
+    @Environment(Place.self) private var place
+    @Environment(MobileSession.self) private var session
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(tabs, id: \.self) { tab in
+                let isChosen = tab == place.tab
+                Button { place.tab = tab } label: {
+                    Text(tab.name).font(.system(size: 15, weight: isChosen ? .semibold : .medium)).lineLimit(1)
+                        .foregroundStyle(Color.tone(isChosen ? .accent : .ink))
+                        .padding(.horizontal, 18).frame(height: 36)
+                        .background(isChosen ? Color.chosenOnBar : .clear, in: Capsule())
+                        .overlay(alignment: .topTrailing) {
+                            if tab == .review, (session.connection?.research?.dueCount ?? 0) > 0 { Circle().fill(.red).frame(width: 7, height: 7).offset(x: -9, y: 7) }
+                        }
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+                .accessibilityShowsLargeContentViewer { Label(tab.name, systemImage: tab.symbol) }
+            }
+        }
+        .padding(4).floating().fixedSize()
+        .accessibilityElement(children: .contain).accessibilityAddTraits(.isTabBar)
     }
 }
 

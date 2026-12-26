@@ -25,10 +25,10 @@ extension Review.Kind {
     }
     var icon: String {
         switch self {
-        case .reading: "book"
+        case .reading: "clock"
         case .clips: "bookmark"
-        case .topic: "point.topleft.down.to.point.bottomright.curvepath"
-        case .claims: "checkmark.seal"
+        case .topic: "text.alignleft"
+        case .claims: "checkmark"
         case .picked: "doc.on.doc"
         case .tag: "tag"
         }

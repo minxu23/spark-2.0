@@ -89,8 +89,14 @@ import Testing
     }
 
     @Test func aNameKeepsItsPattern() {
-        #expect(Gatherings.pattern("示例大会", of: 12) == Gatherings.pattern("示例大会", of: 12))
-        #expect((0..<12).contains(Gatherings.pattern("Example Summit", of: 12)))
+        #expect(Gatherings.pattern("示例大会", titles: [], of: 12) == Gatherings.pattern("示例大会", titles: [], of: 12))
+        #expect((0..<12).contains(Gatherings.pattern("Example Summit", titles: [], of: 12)))
+        // The name decides first, in the order of the kinds, then the titles.
+        #expect(Gatherings.pattern("Example OCP Summit", titles: [], of: 12) == 9)
+        #expect(Gatherings.pattern("示例AI大会", titles: ["液冷一", "液冷二", "液冷三"], of: 12) == 10)
+        #expect(Gatherings.pattern("示例大会", titles: ["液冷一", "液冷二", "液冷三", "别的"], of: 12) == 11)
+        #expect(Gatherings.pattern("示例大会", titles: ["液冷一", "液冷二"], of: 12) == Gatherings.pattern("示例大会", titles: [], of: 12))
+        #expect(Gatherings.pattern("示例大会", titles: ["液冷一", "液冷二", "液冷三"] + Array(repeating: "别的", count: 30), of: 12) == Gatherings.pattern("示例大会", titles: [], of: 12))
     }
 
     @Test func theOverviewBeginsWithItsWords() {

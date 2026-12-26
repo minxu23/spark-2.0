@@ -8,6 +8,8 @@ enum StatusPage: Identifiable {
     case feeds, jobs
     /// Those of the service.
     case tasks
+    /// Where the model of the daily brief is chosen.
+    case assistant
     var id: Self { self }
 }
 
@@ -23,6 +25,7 @@ struct StatusSheet: View {
                 case .feeds: if let subscriptions = session.subscriptions { SubscriptionsView(subscriptions: subscriptions) { dismiss() } }
                 case .jobs: if let episodes = session.episodes { JobsView(episodes: episodes) }
                 case .tasks: if let service = session.connection { TasksView(connection: service) }
+                case .assistant: if let episodes = session.episodes { AssistantView(assistant: episodes.assistant) }
                 }
             }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }

@@ -93,7 +93,7 @@ struct DiscussionView: View {
             HStack(alignment: .bottom, spacing: 12) {
                 TextField("输入问题", text: $discussion.draft, axis: .vertical).lineLimit(1...4).focused($focused).disabled(discussion.isBusy)
                     .padding(.horizontal, 12).padding(.vertical, 11)
-                    .background(Color.tone(.paper), in: RoundedRectangle(cornerRadius: 12))
+                    .background(Color.tone(.paper), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 Button("发送") { if discussion.assistant.choice == nil { choosing = true } else { send() } }
                     .buttonStyle(RoomyButton()).fontWeight(.semibold)
                     .disabled(discussion.isBusy || discussion.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -182,7 +182,7 @@ private struct AnswerBlock: View {
                 .padding(.leading, 14).overlay(alignment: .leading) { Rectangle().fill(Color.tone(.rule)).frame(width: 2) }
         case .code(let text), .formula(let text):
             ScrollView(.horizontal, showsIndicators: false) { Text(verbatim: text).font(.system(.footnote, design: .monospaced)).padding(12) }
-                .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         case .table(let header, let rows):
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in

@@ -133,7 +133,7 @@ struct CloudListing: View {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 if isPicking { PickMark(isOn: choice.has(batch.items)) }
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(simplified: batch.isSingle ? item.title : batch.name).lettered(isRead ? .readTitle : .title).fontWeight(isChosen ? .bold : nil)
+                    Text(simplified: batch.isSingle ? item.title : batch.name).lettered(isRead ? .readTitle : .title).fontWeight(isChosen ? .bold : isRead ? .regular : .semibold)
                         .foregroundStyle(Color.tone(isRead ? .muted : .ink)).lineLimit(3)
                     let about = batch.isSingle ? item.summary ?? "" : batch.about
                     if !about.isEmpty { Text(simplified: about).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(batch.isSingle ? 2 : 1).padding(.top, 3) }

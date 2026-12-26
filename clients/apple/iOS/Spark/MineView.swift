@@ -9,6 +9,11 @@ struct MineView: View {
     @State private var adding = false
     @State private var size: (count: Int, bytes: Int)?
     @State private var editor: DocumentEditor?
+    @Environment(Place.self) private var place
+    @Environment(\.isPhone) private var isPhone
+
+    /// On a wide window the notes, the settings and what is about the app stand in a column of their own, as on the other pages.
+    private var isSplit: Bool { !isPhone && place.showsColumn }
 
     var body: some View {
         NavigationStack {
@@ -28,10 +33,22 @@ struct MineView: View {
                 }
                 if connection.isLocal { library } else { alone }
             }
-            .labeledContentStyle(QuietContent())
+            .labeledContentStyle(QuietContent()).fontWeight(.medium)
             .formPage(appearance.palette)
-            .centred()
-            .mainPage("我的") { ToolbarItemGroup { } }
+            // The same width and margins as the three other pages.
+            .modifier(PageMargins())
+            .frame(maxWidth: BlueTopMeasure.widest).frame(maxWidth: .infinity).background(Color.tone(.paper).ignoresSafeArea())
+            .besideColumn(!isPhone, topped: false) {
+                Form { if connection.isLocal { kept } else { keptAlone } }
+                    .labeledContentStyle(QuietContent()).fontWeight(.medium)
+                    .formPage(appearance.palette)
+                    // A form leaves room above its first title; the columns of the other pages start at the upper edge.
+                    .contentMargins(.top, UIDevice.current.userInterfaceIdiom == .pad ? 0 : -10, for: .scrollContent)
+                    // Not the margins of the content, which would reach under the bar at the side of a Duo.
+                    .padding(.horizontal, isPhone ? 0 : BlueTopMeasure.margin).background(Color.tone(.paper, of: appearance.palette).ignoresSafeArea())
+            }
+            .columnButton()
+            .mainPage("我的", hasColumn: !isPhone) { ToolbarItemGroup { } }
             .task(id: connection.facets.value?.total) { if connection.isLocal { size = await session.librarySize() } }
         }
         .sheet(isPresented: $adding) { AddServiceView().environment(session) }
@@ -58,15 +75,19 @@ struct MineView: View {
             if let service, service.hasTasks { tasks(service) }
         } header: {
             VStack(alignment: .leading, spacing: 20) {
-                Text(simplified: state).font(.meta).foregroundStyle(Color.tone(.muted))
-                FormWords("内容")
+                Text(simplified: state).font(.meta).foregroundStyle(Color.tone(.muted)).padding(.leading, -8)
+                FormWords("内容").lettered(.formHead).fontWeight(.semibold).padding(.leading, -8)
             }
         }
         .listRowBackground(Color.tone(.soft))
         drafts
         if let sync = session.librarySync, sync.isPossible, let title = service?.service.title { LibrarySyncSection(sync: sync, service: title) }
+<<<<<<< HEAD
         if let mac = session.mac { MacSection(mac: mac) { adding = true } }
         NotesSection(connection: connection)
+=======
+        if !isSplit { NotesSection(connection: connection) }
+>>>>>>> origin/main
         Section {
             if let service {
                 NavigationLink { ServicePage().subPage() } label: {
@@ -87,9 +108,17 @@ struct MineView: View {
                 Button("连接 Team 或 Cloud") { adding = true }
             }
         } header: {
-            FormWords("服务")
+            FormWords("服务").lettered(.formHead).fontWeight(.semibold).padding(.leading, -8)
         }
         .listRowBackground(Color.tone(.soft))
+        if !isSplit { kept(withNotes: false) }
+    }
+
+    /// What goes to the column: the notes, the settings and what is about the app.
+    private var kept: some View { kept(withNotes: true) }
+
+    @ViewBuilder private func kept(withNotes: Bool) -> some View {
+        if withNotes { NotesSection(connection: connection) }
         Section {
             NavigationLink("阅读与外观") { StyleView(sample: true).subPage() }
             if let episodes = session.episodes {
@@ -98,7 +127,7 @@ struct MineView: View {
                 }
             }
         } header: {
-            FormWords("设置")
+            FormWords("设置").lettered(.formHead).fontWeight(.semibold).padding(.leading, -8)
         }
         .listRowBackground(Color.tone(.soft))
         about
@@ -120,13 +149,18 @@ struct MineView: View {
         Section { waiting }.listRowBackground(Color.tone(.soft))
         drafts
         if connection.hasTasks { Section { tasks(connection) }.listRowBackground(Color.tone(.soft)) }
-        Section { NavigationLink("阅读与外观") { StyleView(sample: true).subPage() } }.listRowBackground(Color.tone(.soft))
-        NotesSection(connection: connection)
-        ServiceSettings(connection: connection)
+        if !isSplit { keptAlone }
         if session.hasLibrary {
             Section { Button("回到本机资料库", action: session.showLibrary) }.listRowBackground(Color.tone(.soft))
         }
-        about
+        if !isSplit { about }
+    }
+
+    @ViewBuilder private var keptAlone: some View {
+        Section { NavigationLink("阅读与外观") { StyleView(sample: true).subPage() } }.listRowBackground(Color.tone(.soft))
+        NotesSection(connection: connection)
+        ServiceSettings(connection: connection)
+        if isSplit { about }
     }
 
     private var waiting: some View {
@@ -147,7 +181,7 @@ struct MineView: View {
                     ForEach(owner.drafts.drafts) { draft in Button(draft.title) { editor = owner.editor(draft.id) } }
                 }
             } header: {
-                FormWords("没保存的修改")
+                FormWords("没保存的修改").lettered(.formHead).fontWeight(.semibold).padding(.leading, -8)
             }
             .listRowBackground(Color.tone(.soft))
         }
@@ -161,13 +195,21 @@ struct MineView: View {
             LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
             NavigationLink("开源许可") { LicensesView().subPage() }
         } header: {
-            FormWords("关于")
+            FormWords("关于").lettered(.formHead).fontWeight(.semibold).padding(.leading, -8)
         } footer: {
             FormWords((Installation.expiry == nil ? "" : "到期前接上 Mac 重新安装，直接覆盖，不要先删除 App。")
                       + (connection.isLocal ? session.librarySync?.isOn == true ? "资料库存在这台设备上，也会随设备备份。没有同步到服务的资料，删除 App 会一起删掉。"
                          : "资料库存在这台设备上，会随设备备份。删除 App 会一起删掉。以前同步到服务的，仍在服务上。" : ""))
         }
         .listRowBackground(Color.tone(.soft))
+    }
+}
+
+private struct PageMargins: ViewModifier {
+    @Environment(\.isPhone) private var isPhone
+
+    func body(content: Content) -> some View {
+        content.contentMargins(.horizontal, isPhone ? nil : BlueTopMeasure.margin, for: .scrollContent)
     }
 }
 
@@ -204,7 +246,7 @@ private struct NotesSection: View {
                          : "读不出来的笔记也会删掉，不能恢复。服务上的资料不受影响。")
                 }
         } header: {
-            FormWords("笔记与进度")
+            FormWords("笔记与进度").lettered(.formHead).fontWeight(.semibold).padding(.leading, -8)
         } footer: {
             FormWords(connection.isLocal ? session.librarySync?.isOn == true && session.connection?.sync.isOn == true
                 ? "已同步的资料，划线、笔记、读后感、星标、稍后再读、已读和读到的位置也会同步，只有你自己能看到。" : "划线、笔记、星标、已读和读到的位置存在这台设备上，现在不同步。以前同步过的仍在服务上。" : connection.sync.isOn
@@ -228,7 +270,7 @@ private struct ServiceFacts: View {
             LabeledContent("身份", value: connection.info.parsedRole?.title ?? connection.info.role)
             LabeledContent("授权到期", value: connection.expiryDate)
         } header: {
-            FormWords("已连接的服务")
+            FormWords("已连接的服务").lettered(.formHead).fontWeight(.semibold).padding(.leading, -8)
         }
         .listRowBackground(Color.tone(.soft))
     }
@@ -293,7 +335,7 @@ private struct ServicePage: View {
                 ServiceSettings(connection: service)
             }
         }
-        .labeledContentStyle(QuietContent())
+        .labeledContentStyle(QuietContent()).fontWeight(.medium)
         .formPage(appearance.palette)
         .centred()
         .smallTitle(session.connection?.service.title ?? "服务")
