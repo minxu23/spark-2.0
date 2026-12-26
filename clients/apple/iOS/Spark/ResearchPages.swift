@@ -245,6 +245,7 @@ struct ResearchProjects: View {
     @State private var typed = ""
     @FocusState private var typing: Bool
     @State private var adding = false
+    @State private var followsOrgs = false
     @State private var showsAll = false
     /// Room for two columns.
     @State private var isWide = false
@@ -262,11 +263,14 @@ struct ResearchProjects: View {
         .pageList().centred(widest: isWide ? 2 * Self.column + Self.gap + 2 * BlueTopMeasure.margin : BlueTopMeasure.widest).solidTop()
         .onGeometryChange(for: Bool.self) { $0.size.width >= 2 * Self.column + Self.gap } action: { isWide = $0 }
         .toolbar {
-            if research != nil {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("搜索研究项目", image: .search) { (isSearching, typed) = (!isSearching, "") }.tint(Color.tone(.ink))
-                    Menu("添加", systemImage: "plus") { Button("新建研究项目", systemImage: "folder.badge.plus") { adding = true } }.tint(Color.tone(.ink))
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if research != nil { Button("搜索研究项目", image: .search) { (isSearching, typed) = (!isSearching, "") }.tint(Color.tone(.ink)) }
+                Menu("添加", systemImage: "plus") {
+                    if research != nil { Button("新建研究项目", systemImage: "folder.badge.plus") { adding = true } }
+                    // The only way there while no institution is followed.
+                    Button("跟踪的机构", systemImage: "building.columns") { followsOrgs = true }
                 }
+                .tint(Color.tone(.ink))
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) { if isSearching { field } }
@@ -279,6 +283,7 @@ struct ResearchProjects: View {
         .task(id: research?.listStamp) { await research?.loadListed() }
         // Another day may have come, which changes nothing in the list.
         .onChange(of: phase) { if phase == .active { Task { await research?.load(); await research?.loadListed() } } }
+        .sheet(isPresented: $followsOrgs) { OrgSheet() }
         .sheet(isPresented: $adding) { if let research { NewProjectForm(research: research) { open(.project($0)) } } }
         // It belongs to the service that was left.
         .onChange(of: session.connection?.id) { (adding, isSearching, typed, showsAll) = (false, false, "", false) }
