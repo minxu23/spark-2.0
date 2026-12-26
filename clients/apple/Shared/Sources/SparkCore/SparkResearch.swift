@@ -63,6 +63,8 @@ public struct ResearchPage: Decodable, Sendable {
     public let due: [ResearchDue]?
     /// Figures whose material this person may not see.
     public let locked: [String]?
+    /// Records that two devices changed before they saw each other's change. Only the library of a phone names them.
+    public let conflicts: [[InvestmentRecord]]?
 }
 
 /// A change of one record. `base` is the version that it was made from, or 0 for a new one.

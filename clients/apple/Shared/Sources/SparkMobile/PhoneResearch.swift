@@ -23,6 +23,82 @@ public actor PhoneResearch {
         (self.root, self.now) = (root, now)
     }
 
+    // MARK: With the person's own Mac
+
+    private static let brought = "phone-mac-"
+
+    /// The name of the folder on the Mac. A project made here keeps its name there.
+    public static func macName(_ id: String) -> String { id.hasPrefix(brought) ? String(id.dropFirst(brought.count)) : id }
+    /// The id here of a project of the Mac.
+    public static func name(ofMac id: String) -> String { id.hasPrefix(prefix) && !id.hasPrefix(brought) ? id : brought + id }
+    /// Whether it came from a Mac, and so goes back only to a library that has had it.
+    static func isFromMac(_ id: String) -> Bool { id.hasPrefix(brought) }
+
+    struct Held: Sendable {
+        var lines: [(id: String, line: Data)] = []
+        var texts = Set<String>()
+    }
+
+    /// Every project here by its id, with its lines in order and the digests of its texts.
+    func held() throws -> [String: Held] {
+        try Dictionary(uniqueKeysWithValues: names().map { ($0, try held($0)) })
+    }
+
+    func held(_ id: String) throws -> Held {
+        let data = try Data(contentsOf: folder(id).appending(path: Self.log))
+        let texts = (try? FileManager.default.contentsOfDirectory(atPath: folder(id).appending(path: Self.texts).path)) ?? []
+        return Held(lines: ResearchLog.lines(data), texts: Set(texts.filter { $0.hasSuffix(".txt") }.map { String($0.dropLast(4)) }))
+    }
+
+    func textData(_ id: String, _ digest: String) -> Data? { frozen(id, digest).map { Data($0.utf8) } }
+
+    /// Lines that the Mac has. It is the one that rewrites a line, so its words of a commit count.
+    func receive(_ id: String, lines: [Data]) throws {
+        guard isName(id) else { return }
+        let file = folder(id).appending(path: Self.log)
+        let old = FileManager.default.fileExists(atPath: file.path) ? try Data(contentsOf: file) : Data()
+        guard let new = ResearchLog.merge(old, lines, replacing: true), new.count <= Self.logBytes,
+              InvestmentProject(id: id, commits: ResearchLog.lines(new).compactMap { try? JSONDecoder().decode(InvestmentCommit.self, from: $0.line) }) != nil else { return }
+        try FileManager.default.createDirectory(at: folder(id), withIntermediateDirectories: true)
+        try new.write(to: file, options: Self.writing)
+        discardUnused(id)
+    }
+
+    /// A text that the Mac has. It is kept only when a material of the project still quotes it.
+    func receive(_ id: String, text: Data) throws {
+        guard let words = String(data: text, encoding: .utf8), let project = try? load(id) else { return }
+        let digest = InvestmentText.digest(words)
+        guard project.materials.values.contains(where: { $0.available && $0.digest == digest }) else { return }
+        let texts = folder(id).appending(path: Self.texts, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: texts, withIntermediateDirectories: true)
+        try text.write(to: texts.appending(path: digest + ".txt"), options: Self.writing)
+    }
+
+    /// A withdrawn text goes as soon as no other material of the project has the same words.
+    private func discardUnused(_ id: String) {
+        guard let project = try? load(id) else { return }
+        let used = Set(project.materials.values.filter(\.available).map(\.digest))
+        for digest in project.materials.values.map(\.digest) where !used.contains(digest) {
+            try? FileManager.default.removeItem(at: folder(id).appending(path: Self.texts).appending(path: digest + ".txt"))
+        }
+    }
+
+    private var ledger: URL { root.appending(path: "synced.json") }
+
+    /// The projects that the library with this name has had. One of them that is gone there was taken away on the Mac.
+    func synced(with library: String) -> Set<String> {
+        let all = (try? JSONDecoder().decode([String: Set<String>].self, from: Data(contentsOf: ledger))) ?? [:]
+        return all[library] ?? []
+    }
+
+    func remember(_ id: String, in library: String) throws {
+        var all: [String: Set<String>] = [:]
+        if FileManager.default.fileExists(atPath: ledger.path) { all = try JSONDecoder().decode([String: Set<String>].self, from: Data(contentsOf: ledger)) }
+        guard all[library, default: []].insert(id).inserted else { return }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try JSONEncoder().encode(all).write(to: ledger, options: Self.writing)
+    }
+
     private struct Refused: Error {
         let status: Int
         let reason: String
@@ -103,7 +179,8 @@ public actor PhoneResearch {
         return ["project": try summary(project), "records": try project.currentRecords.map { try json($0) },
                 "next": NSNull(), "view": "", "reset": true,
                 "members": [["member": Self.member, "name": "我", "active": true] as [String: Any]], "materials": materials,
-                "today": InvestmentClock.day(now(), in: project.info.zone), "due": [Any](), "locked": [Any]()]
+                "today": InvestmentClock.day(now(), in: project.info.zone), "due": [Any](), "locked": [Any](),
+                "conflicts": try project.conflicts.map { try $0.versions.map { try json($0) } }]
     }
 
     private func json(_ value: some Encodable) throws -> Any {
@@ -168,7 +245,8 @@ public actor PhoneResearch {
         }
         let wanted = try changes.map { change -> InvestmentChange in
             guard let type = change["type"] as? String, let record = change["id"] as? String, let base = change["base"] as? Int else { throw Refused(status: 400, reason: "invalid_request") }
-            return InvestmentChange(type, record, base: base, try decoded(InvestmentValue.self, change["data"]))
+            // No data deletes, which only comes up when the person keeps the side that had deleted.
+            return InvestmentChange(type, record, base: base, change["data"] is NSNull ? nil : try decoded(InvestmentValue.self, change["data"]))
         }
         if !wanted.isEmpty {
             let records = try project.stage(wanted, author: Self.member, members: [Self.member], now: time) { frozen(id, $0.digest) }
@@ -223,11 +301,7 @@ public actor PhoneResearch {
 
     /// Those that cannot be read are left out, and stay as they are on the disk.
     private func all() throws -> [InvestmentProject] {
-        guard FileManager.default.fileExists(atPath: root.path) else { return [] }
-        let names = try FileManager.default.contentsOfDirectory(atPath: root.path).filter {
-            // A folder without a log is what stays of a start that failed. It is no project.
-            $0.hasPrefix(Self.prefix) && FileManager.default.fileExists(atPath: folder($0).appending(path: Self.log).path)
-        }.sorted()
+        let names = try names()
         var found = [InvestmentProject](), problem: Error?
         for name in names {
             do { found.append(try load(name)) } catch { problem = error }
@@ -235,6 +309,16 @@ public actor PhoneResearch {
         // A locked phone reads nothing at all, which must not look like having no project.
         if found.isEmpty, let problem { throw problem }
         return found
+    }
+
+    private func isName(_ id: String) -> Bool { id.hasPrefix(Self.prefix) && !id.contains("/") && id.utf8.count <= 200 }
+
+    private func names() throws -> [String] {
+        guard FileManager.default.fileExists(atPath: root.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(atPath: root.path).filter {
+            // A folder without a log is what stays of a start that failed. It is no project.
+            isName($0) && FileManager.default.fileExists(atPath: folder($0).appending(path: Self.log).path)
+        }.sorted()
     }
 
     private func load(_ id: String) throws -> InvestmentProject { try read(id).project }

@@ -228,6 +228,10 @@ struct WorkspaceView: View {
                 editingLayout = true
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .personalResearch)) { note in
+            guard let folder = note.object as? URL, workspace.local?.location.folder == folder else { return }
+            Task { await workspace.research.reloadLocal() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .personalWrote)) { note in
             guard let folder = note.object as? URL, workspace.local?.location.folder == folder else { return }
             workspace.restoreReading()

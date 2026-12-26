@@ -493,6 +493,7 @@ private struct ProjectPage: View {
     }
 
     @ViewBuilder private func overview(_ contents: ResearchContents) -> some View {
+        ClashSection(file: file, contents: contents, clashes: contents.clashes)
         if let confirmed = contents.confirmed {
             Text("最近确认的判断").lettered(.meta).foregroundStyle(Color.tone(.muted)).plainRow()
             row(confirmed, contents)
@@ -581,6 +582,7 @@ private struct JudgementPage: View {
             Text(simplified: one.text("statement")).lettered(.section).foregroundStyle(Color.tone(.ink)).textSelection(.enabled).accessibilityAddTraits(.isHeader)
         }
         .frame(maxWidth: .infinity, alignment: .leading).plainRow()
+        ClashSection(file: file, contents: contents, clashes: contents.clashes.filter { $0.versions.first?.key == one.key })
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -605,6 +607,41 @@ private struct JudgementPage: View {
             if proofs.isEmpty { Text("尚未记录。阅读时选中文字，点「加入研究」。").foregroundStyle(Color.tone(.muted)).plainRow() }
             ForEach(proofs) { proof in ProofRow(file: file, proof: proof, isLast: proof.id == proofs.last?.id) { sheet = .text($0, proof.position) } }
         } header: { SectionTitle("证据", detail: "\(proofs.count)条") }
+    }
+}
+
+/// Records that the phone and the Mac each changed. The person says which version counts.
+private struct ClashSection: View {
+    let file: ResearchFile
+    let contents: ResearchContents
+    let clashes: [ResearchContents.Clash]
+    @State private var problem: String?
+    @State private var isSaving = false
+
+    var body: some View {
+        if !clashes.isEmpty {
+            TitledSection {
+                if let problem { Note(text: problem).plainRow() }
+                ForEach(clashes) { clash in
+                    ForEach(Array(clash.versions.enumerated()), id: \.offset) { index, version in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("第\(index + 1)版，\(shortDay(version.at))改的").lettered(.meta).foregroundStyle(Color.tone(.muted))
+                            Text(simplified: contents.words(of: version).joined(separator: "\n")).foregroundStyle(Color.tone(.ink))
+                            Button("保留这一版") {
+                                isSaving = true
+                                Task {
+                                    problem = await file.settle(version)
+                                    isSaving = false
+                                }
+                            }
+                            .buttonStyle(.borderless).foregroundStyle(Color.tone(.accent)).frame(minHeight: 44).disabled(isSaving || !contents.project.isOpen)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .linedRow(isLast: index == clash.versions.count - 1)
+                    }
+                }
+            } header: { SectionTitle("手机和Mac各改了一次") }
+        }
     }
 }
 
