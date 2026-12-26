@@ -33,6 +33,25 @@ import Testing
         #expect(read.chapters[1].tension == "并网排队")
     }
 
+    @Test func judgementsAndSignalsAreReadOutOfAReport() {
+        let body = """
+        ## 关键判断
+        **判断1：推理单价继续下降** [1]
+        展开说明。（依据 [2]）
+        **判断 2: 电力先成为约束**（依据 [3]）
+
+        ## 信号与展望
+        ### 可观测信号
+        - 并网排队时间超过4年 [3]
+        2. 单价半年降幅低于30%
+
+        ## 启示
+        - 不算信号
+        """
+        #expect(LongReport.judgements(in: body) == ["推理单价继续下降", "电力先成为约束"])
+        #expect(LongReport.signals(in: body) == ["并网排队时间超过4年", "单价半年降幅低于30%"])
+    }
+
     @Test func headingsOfASectionStartAtTheSecondLevel() {
         #expect(LongReport.section("```markdown\n# 一\n### 二\n```") == "## 一\n#### 二")
         #expect(LongReport.section("## 一\n正文 #标签") == "## 一\n正文 #标签")

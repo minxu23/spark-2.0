@@ -462,6 +462,38 @@ public enum LongReport {
         return ([head] + sections.map(section) + [tail]).joined(separator: "\n\n")
     }
 
+    // MARK: What a project can take from a report
+
+    static func plain(_ line: String) -> String {
+        var text = RX.sub(#"[（(]\s*依据[^）)]*[）)]"#, "", line)
+        text = RX.sub(#"\s*\[\d+\]"#, "", text)
+        return text.replacing("**", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The sentences of 关键判断.
+    public static func judgements(in body: String) -> [String] {
+        body.components(separatedBy: "\n").compactMap { line in
+            RX.all(#"^\s*(?:[-*]\s*)?\**\s*判断\s*\d+\s*[:：]\s*(.+)$"#, line).first.map { plain($0[1]) }
+        }.filter { !$0.isEmpty }
+    }
+
+    /// The lines under 可观测信号.
+    public static func signals(in body: String) -> [String] {
+        var found = [String](), inside = false
+        for line in body.components(separatedBy: "\n") {
+            let bare = line.trimmingCharacters(in: .whitespaces)
+            let heading = bare.hasPrefix("#") || (bare.hasPrefix("**") && bare.hasSuffix("**"))
+            if bare.contains("可观测信号"), heading || bare.count < 12 { inside = true; continue }
+            guard inside else { continue }
+            if bare.hasPrefix("## ") { break }
+            if let item = RX.all(#"^(?:[-*]|\d+[.、)）])\s+(.+)$"#, bare).first {
+                let text = plain(item[1])
+                if !text.isEmpty { found.append(text) }
+            }
+        }
+        return found
+    }
+
     /// What was made of the articles, kept while the report is on the screen.
     @MainActor public final class Cards {
         struct Key: Hashable { let number: Int, id, focus: String, length, hash: Int }

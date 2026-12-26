@@ -78,10 +78,14 @@ extension Workspace {
 
     /// How often the models are asked and about what that costs.
     func longReportCost(_ draft: ReportDraft, _ articles: [Article]) -> String {
+        longReportCost(articles.map { longReportText($0).count }, depth: draft.depth)
+    }
+
+    func longReportCost(_ lengths: [Int], depth: LongReport.Depth) -> String {
         guard let jobs else { return "" }
         let small = jobs.target(.summary), large = jobs.target(.report)
         if small.model.isEmpty || large.model.isEmpty { return "还没有设置日常摘要模型和报告模型" }
-        let estimate = LongReport.estimate(articles.map { longReportText($0).count }, depth: draft.depth, room: min(small.reportRoom, large.reportRoom))
+        let estimate = LongReport.estimate(lengths, depth: depth, room: min(small.reportRoom, large.reportRoom))
         let book = try? ModelUsage.store.read()
         func cost(_ target: ModelConnection, _ input: Int, _ output: Int) -> Decimal? {
             if target.provider == .local { return 0 }
