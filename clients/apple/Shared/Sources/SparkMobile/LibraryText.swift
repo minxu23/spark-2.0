@@ -115,6 +115,9 @@ extension LocalLibrary {
         Set(try articles.compactMap { try entry($0)?.origin } + articles.flatMap { states[$0]?.accounts ?? [] })
     }
 
+    /// The accounts of services among these marks. What was copied from the person's own Mac, and their episodes, belong to none.
+    static func services(_ accounts: Set<String>) -> Set<String> { accounts.subtracting([PhoneCopy.origin, LibrarySync.episodes]) }
+
     /// Words of one account must not reach another one. Those of two accounts stay on this phone.
     static func origin(_ accounts: Set<String>) -> String? { accounts.count > 1 ? "several" : accounts.first }
 

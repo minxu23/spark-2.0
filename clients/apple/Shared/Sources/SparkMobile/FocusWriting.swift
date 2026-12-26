@@ -131,10 +131,11 @@ import SparkCore
     }
 
     /// A key word, and nothing that could carry a passage out of the person's library.
-    nonisolated static func word(_ text: String, most: Int) -> String? {
+    nonisolated static func word(_ text: String, most: Int, isTyped: Bool = false) -> String? {
         let text = text.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
         // A sentence, or a long stretch of Chinese, is a passage and no key word.
-        return text.isEmpty || text.count > most || text.contains(/[@"<>{}，。！？；：]|:\/\/|\p{Han}{13}/) ? nil : text
+        // What the person typed is no passage, however long a name it is.
+        return text.isEmpty || text.count > most || text.contains(/[@"<>{}，。！？；：]|:\/\//) || !isTyped && text.contains(/\p{Han}{13}/) ? nil : text
     }
 
     static func readTopics(_ answer: String, count: Int, dropped: [String]) -> [Found.Topic]? {
