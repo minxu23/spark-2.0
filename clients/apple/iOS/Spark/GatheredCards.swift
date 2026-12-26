@@ -1,9 +1,9 @@
 import SparkMobile
 import SwiftUI
 
-/// The one card of a page: the colour of the accent, white words, and a faint pattern that belongs to the name.
+/// The one card of a page: the colour of the accent, white words, and a faint pattern that belongs to what it is about.
 private struct Card<Content: View>: View {
-    let name: String
+    let gathering: Gathering
     @ViewBuilder let content: Content
     @Environment(\.colorScheme) private var scheme
 
@@ -17,7 +17,7 @@ private struct Card<Content: View>: View {
                     Color.tone(.accent)
                     // The accent of the dark is light, which white words would not stand on.
                     if scheme == .dark { Color(red: 0x10 / 255, green: 0x12 / 255, blue: 0x16 / 255).opacity(0.45) }
-                    CardPattern(number: Gatherings.pattern(name, of: CardPattern.count))
+                    CardPattern(number: Gatherings.pattern(gathering.name, titles: (gathering.talks + gathering.shorts).map(\.item.title), of: CardPattern.count))
                         .frame(width: 148, height: 148).offset(x: 12, y: -10).opacity(0.16)
                 }
             }
@@ -32,7 +32,7 @@ struct MeetingCard: View {
     let gathering: Gathering
 
     var body: some View {
-        Card(name: gathering.name) {
+        Card(gathering: gathering) {
             Text(Gatherings.span(gathering.first, gathering.last)).font(.footnote).foregroundStyle(soft)
             Spacer(minLength: 16)
             Text(simplified: gathering.title).font(.system(.title, weight: .bold)).lineLimit(2)
@@ -59,7 +59,7 @@ struct ShowCard: View {
     }
 
     var body: some View {
-        Card(name: show.name) {
+        Card(gathering: show) {
             Button(action: openShow) {
                 HStack {
                     Text(simplified: show.title).fontWeight(.bold).lineLimit(1)
@@ -88,7 +88,7 @@ struct ProgrammeCard: View {
 
     var body: some View {
         let all = show.talks + show.shorts, years = all.map { Gatherings.year($0.moment) }
-        Card(name: show.name) {
+        Card(gathering: show) {
             Spacer(minLength: 16)
             Text(simplified: show.title).font(.system(.title, weight: .bold)).lineLimit(2)
             HStack {
