@@ -7,9 +7,9 @@ enum ReviewChoice: Hashable {
     case report(ShelfItem.Key)
     /// Questions to the library of this phone.
     case discussion
-    /// The three pages that stand beside each other.
-    case notes, reports, topics
-    /// The research projects of the service, beside those three.
+    /// The two pages that stand beside each other.
+    case notes, reports
+    /// The research projects of the service, and what the phone follows by itself.
     case research
     /// The highlights about the topic of the week.
     case marks
@@ -18,7 +18,7 @@ enum ReviewChoice: Hashable {
     var isReading: Bool {
         switch self {
         case .session, .report, .discussion: true
-        case .notes, .reports, .topics, .research, .marks: false
+        case .notes, .reports, .research, .marks: false
         }
     }
 }
@@ -94,7 +94,7 @@ struct ReviewView: View {
                 NavigationStack { DiscussionView(discussion: episodes.discussion(.library)) }
                     .besideFold()
             }
-        case .notes, .reports, .topics, .marks:
+        case .notes, .reports, .marks:
             if let episodes, let choice = place.review {
                 NavigationStack { side(choice, episodes).columnButton(isPad) }
                     .besideFold()
@@ -114,7 +114,6 @@ struct ReviewView: View {
         switch choice {
         case .notes: NotedPage(connection: connection)
         case .reports: ReportsPage(connection: connection, episodes: episodes)
-        case .topics: TopicsPage(connection: connection, episodes: episodes)
         case .marks: WeekMarksPage(connection: connection)
         case .session, .report, .discussion, .research: EmptyView()
         }
