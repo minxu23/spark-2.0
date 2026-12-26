@@ -18,9 +18,12 @@ private struct BesidePages: ViewModifier {
     let action: (() -> Void)?
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
+    @Environment(\.isPhone) private var isPhone
 
     func body(content: Content) -> some View {
         let all = besides(session)
+        // On an open Duo the bar at the side has one search already, which searches what this page lists.
+        let isSearchAside = !isPhone && UIDevice.current.userInterfaceIdiom != .pad && place.showsColumn
         // The notes left and the reports right, like the two cards of 「复盘」 that lead here, and like the Mac.
         let two = [ReviewChoice.notes, .reports]
         // Each row leads only to pages that show the same row, so nothing disappears under a tap.
@@ -30,7 +33,7 @@ private struct BesidePages: ViewModifier {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) { Siblings(pages: pages, current: current) { place.review = $0 } }
-                if let action { ToolbarItem(placement: .topBarTrailing) { Button(search, image: .search, action: action).tint(Color.tone(.ink)) } }
+                if let action, !isSearchAside { ToolbarItem(placement: .topBarTrailing) { Button(search, image: .search, action: action).tint(Color.tone(.ink)) } }
             }
             .subPage()
     }

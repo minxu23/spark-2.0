@@ -31,15 +31,16 @@ struct MineView: View {
                     }
                     .listRowBackground(Color.tone(.soft))
                 }
-                if connection.isLocal { library } else { alone }
+                Group { if connection.isLocal { library } else { alone } }.listRowInsets(MinePage.row)
             }
             .labeledContentStyle(QuietContent()).fontWeight(.medium)
             .formPage(appearance.palette)
             // The same width and margins as the three other pages.
             .modifier(PageMargins())
+            .environment(\.defaultMinListRowHeight, 50)
             .frame(maxWidth: BlueTopMeasure.widest).frame(maxWidth: .infinity).background(Color.tone(.paper).ignoresSafeArea())
             .besideColumn(!isPhone, topped: false) {
-                Form { if connection.isLocal { kept } else { keptAlone } }
+                Form { Group { if connection.isLocal { kept } else { keptAlone } }.listRowInsets(MinePage.row) }
                     .labeledContentStyle(QuietContent()).fontWeight(.medium)
                     .formPage(appearance.palette)
                     // A form leaves room above its first title; the columns of the other pages start at the upper edge.
@@ -75,8 +76,8 @@ struct MineView: View {
             if let service, service.hasTasks { tasks(service) }
         } header: {
             VStack(alignment: .leading, spacing: 20) {
-                Text(simplified: state).font(.meta).foregroundStyle(Color.tone(.muted)).padding(.leading, -8)
-                FormWords("内容").lettered(.formHead).fontWeight(.semibold).padding(.leading, -8)
+                Text(simplified: state).font(.meta).foregroundStyle(Color.tone(.muted)).padding(.leading, -MinePage.row.leading)
+                FormWords("内容").lettered(.formHead).fontWeight(.semibold).padding(.leading, -MinePage.row.leading)
             }
         }
         .listRowBackground(Color.tone(.soft))
@@ -104,7 +105,7 @@ struct MineView: View {
                 Button("连接 Team 或 Cloud") { adding = true }
             }
         } header: {
-            FormWords("服务").lettered(.formHead).fontWeight(.semibold).padding(.leading, -8)
+            FormWords("服务").lettered(.formHead).fontWeight(.semibold).padding(.leading, -MinePage.row.leading)
         }
         .listRowBackground(Color.tone(.soft))
         if !isSplit { kept(withNotes: false) }
@@ -123,7 +124,7 @@ struct MineView: View {
                 }
             }
         } header: {
-            FormWords("设置").lettered(.formHead).fontWeight(.semibold).padding(.leading, -8)
+            FormWords("设置").lettered(.formHead).fontWeight(.semibold).padding(.leading, -MinePage.row.leading)
         }
         .listRowBackground(Color.tone(.soft))
         about
@@ -177,7 +178,7 @@ struct MineView: View {
                     ForEach(owner.drafts.drafts) { draft in Button(draft.title) { editor = owner.editor(draft.id) } }
                 }
             } header: {
-                FormWords("没保存的修改").lettered(.formHead).fontWeight(.semibold).padding(.leading, -8)
+                FormWords("没保存的修改").lettered(.formHead).fontWeight(.semibold).padding(.leading, -MinePage.row.leading)
             }
             .listRowBackground(Color.tone(.soft))
         }
@@ -191,7 +192,7 @@ struct MineView: View {
             LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
             NavigationLink("开源许可") { LicensesView().subPage() }
         } header: {
-            FormWords("关于").lettered(.formHead).fontWeight(.semibold).padding(.leading, -8)
+            FormWords("关于").lettered(.formHead).fontWeight(.semibold).padding(.leading, -MinePage.row.leading)
         } footer: {
             FormWords((Installation.expiry == nil ? "" : "到期前接上 Mac 重新安装，直接覆盖，不要先删除 App。")
                       + (connection.isLocal ? session.librarySync?.isOn == true ? "资料库存在这台设备上，也会随设备备份。没有同步到服务的资料，删除 App 会一起删掉。"
@@ -202,11 +203,14 @@ struct MineView: View {
 }
 
 private struct PageMargins: ViewModifier {
-    @Environment(\.isPhone) private var isPhone
-
     func body(content: Content) -> some View {
-        content.contentMargins(.horizontal, isPhone ? nil : BlueTopMeasure.margin, for: .scrollContent)
+        content.contentMargins(.horizontal, BlueTopMeasure.margin, for: .scrollContent)
     }
+}
+
+/// The measures of the prototype for the cards of 「我的」.
+private enum MinePage {
+    static let row = EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14)
 }
 
 /// The highlights, notes and places of one connection on this device.
@@ -242,7 +246,7 @@ private struct NotesSection: View {
                          : "读不出来的笔记也会删掉，不能恢复。服务上的资料不受影响。")
                 }
         } header: {
-            FormWords("笔记与进度").lettered(.formHead).fontWeight(.semibold).padding(.leading, -8)
+            FormWords("笔记与进度").lettered(.formHead).fontWeight(.semibold).padding(.leading, -MinePage.row.leading)
         } footer: {
             FormWords(connection.isLocal ? session.librarySync?.isOn == true && session.connection?.sync.isOn == true
                 ? "已同步的资料，划线、笔记、读后感、星标、稍后再读、已读和读到的位置也会同步，只有你自己能看到。" : "划线、笔记、星标、已读和读到的位置存在这台设备上，现在不同步。以前同步过的仍在服务上。" : connection.sync.isOn
@@ -266,7 +270,7 @@ private struct ServiceFacts: View {
             LabeledContent("身份", value: connection.info.parsedRole?.title ?? connection.info.role)
             LabeledContent("授权到期", value: connection.expiryDate)
         } header: {
-            FormWords("已连接的服务").lettered(.formHead).fontWeight(.semibold).padding(.leading, -8)
+            FormWords("已连接的服务").lettered(.formHead).fontWeight(.semibold).padding(.leading, -MinePage.row.leading)
         }
         .listRowBackground(Color.tone(.soft))
     }

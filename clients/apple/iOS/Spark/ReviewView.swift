@@ -53,7 +53,14 @@ struct ReviewView: View {
         .navigationSplitViewStyle(.balanced)
         .besideColumn(!place.isFull, washed: place.review == nil) {
             ReviewColumn(connection: connection).edgeButtons {
-                Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) }
+                Button("搜索", image: .search) {
+                    let filter = switch place.review {
+                    case .notes: ShelfFilter(list: .notes)
+                    case .reports: ShelfFilter(category: "报告")
+                    default: ShelfFilter()
+                    }
+                    place.search(filter, isPhone: width == .compact)
+                }
             }
         }
         .onChange(of: place.review, initial: true) { front = place.review == nil ? .sidebar : .detail }

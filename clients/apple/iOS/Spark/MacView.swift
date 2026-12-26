@@ -16,7 +16,7 @@ struct MacSection: View {
                 Button("和我的 Mac 同步", action: add)
             }
         } header: {
-            FormWords("我的 Mac").lettered(.formHead).fontWeight(.semibold).padding(.leading, -8)
+            FormWords("我的 Mac").lettered(.formHead).fontWeight(.semibold).padding(.leading, -14)
         } footer: {
             if !mac.isPaired { FormWords("在 Mac 的「我的 → 资料与同步」里打开「同步到手机和平板」，再扫描那里的二维码。") }
         }
