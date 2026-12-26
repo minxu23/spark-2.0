@@ -129,6 +129,23 @@ import Testing
         #expect(orgs.add("中国社会科学院世界经济与政治研究所") == nil)
     }
 
+    @Test func stoppedByTheLimitAfterTheSearchItComesBackTomorrow() async {
+        let orgs = OrgViews(), wire = Wire(), count = OSAllocatedUnfairLock(initialState: 0)
+        orgs.open(root)
+        #expect(orgs.add("某机构") == nil)
+        let load = wire.load, now = Date(timeIntervalSince1970: 1_798_300_000)
+        let limited: Assistant.Load = { request in
+            guard count.withLock({ $0 += 1; return $0 }) == 1 else { throw Spending.Stopped(errorDescription: "明天恢复") }
+            return try await load(request)
+        }
+        orgs.start(client: ModelClient(choice: ModelChoice(provider: .anthropic, model: "m"), key: "k", load: limited), web: true, now: now) { _ in
+            .init(articles: (0..<2).map { .init(key: .init(kind: .doc, id: "a\($0)"), title: "文章", source: "某机构", words: "话", moment: 1_798_000_000, isClipped: false, isMarked: false) }, accounts: [])
+        } stillAllowed: { true }
+        await orgs.settled()
+        let tomorrow = Calendar.current.startOfDay(for: now).addingTimeInterval(86_400)
+        #expect(count.withLock { $0 } == 2 && orgs.due(now: now).isEmpty && orgs.due(now: tomorrow).count == 1)
+    }
+
     @Test func withoutTheWebAndWithoutArticlesNothingIsAsked() async {
         let orgs = OrgViews(), wire = Wire()
         orgs.open(root)
