@@ -114,6 +114,26 @@ import Testing
         #expect(stage.offset > 0)
     }
 
+    @Test func eachListOfTheShelfKeepsItsOwnPlace() async throws {
+        let stage = try await stage()
+        defer { stage.window.close() }
+        func show(_ scope: String) async throws {
+            stage.workspace.selectSearchCategory(scope)
+            try await stage.settle()
+        }
+        stage.workspace.libraryScope = "全部"
+        stage.workspace.go(.library)
+        try await stage.settle()
+        try await stage.scroll(to: 1500)
+        try await show("随手记")
+        #expect(stage.offset == 0, "没看过的列表应从最上面开始，停在 \(stage.offset)")
+        try await stage.scroll(to: 400)
+        try await show("全部")
+        #expect(abs(stage.offset - 1500) < 1, "应回到 1500，停在 \(stage.offset)")
+        try await show("随手记")
+        #expect(abs(stage.offset - 400) < 1, "应回到 400，停在 \(stage.offset)")
+    }
+
     @Test func theListBesideAnArticleStartsWhereTheShelfWas() async throws {
         let stage = try await stage()
         defer { stage.window.close() }
@@ -128,5 +148,39 @@ import Testing
         let list = try #require(all(stage.window.content).compactMap { $0 as? NSScrollView }
             .first { $0.frame.width < 254 && ($0.documentView?.frame.height ?? 0) > 1000 })
         #expect(list.contentView.bounds.minY > 0)
+    }
+
+    /// Rows of many heights. Those that were never drawn only have guessed heights, so the same offset shows another row.
+    @Test func aPageLeftFarDownShowsTheSameRowAgain() async throws {
+        let location = try LibraryLocation(WorkflowTests().root())
+        for index in 0..<120 {
+            let title = "合成报告\(index) " + String(repeating: "长标题需要换行", count: index % 7 == 0 ? 14 : (index % 3 == 0 ? 7 : 0))
+            try LibraryWriter.write(location, path: "Spark/复盘/合成\(index).md",
+                                    text: LibraryWriter.document(title, kind: "报告", source: "隔离验收库",
+                                                                 body: String(repeating: "正文很长。", count: index % 5 == 0 ? 40 : 1)))
+        }
+        let library = try await LocalLibrary.load(LocalLibrary.scan(location))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkPageRows-\(UUID())")))
+        let workspace = Workspace(local: library, defaults: defaults)
+        let window = PublicSceneWindow(WorkspaceView(workspace: workspace).defaultAppStorage(defaults),
+                                       size: CGSize(width: 1260, height: 820))
+        defer { window.close() }
+        let stage = Stage(window: window, workspace: workspace)
+        let spot = workspace.reviewSpots(.page(.reports))
+        workspace.show(.page(.reports), fresh: true)
+        try await stage.settle()
+        for step in stride(from: 500, through: 5000, by: 500) { try await stage.scroll(to: CGFloat(step)) }
+        for y: CGFloat in [5000, 2300] {
+            try await stage.scroll(to: y)
+            let row = try #require(spot.row), below = spot.below
+            for _ in 0..<2 {
+                workspace.go(.today)
+                try await stage.settle()
+                workspace.show(.page(.reports), fresh: true)
+                try await stage.settle()
+                #expect(spot.row == row && abs(spot.below - below) < 2,
+                        "离开时是 \(row) \(below)，回来时是 \(spot.row ?? "无") \(spot.below)")
+            }
+        }
     }
 }

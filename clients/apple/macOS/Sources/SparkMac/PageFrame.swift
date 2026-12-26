@@ -20,8 +20,54 @@ struct PageShape: Equatable {
 
 /// Where a page that can be come back to was left. It is written at every step of a scroll, so SwiftUI does not watch it.
 @MainActor final class ScrollSpot {
-    /// How far down the page was. An id of a row cannot say this: at the top it would name the first row, far below the title.
+    /// How far down the page was. An id of a row alone cannot say this: at the top it would name the first row, far below the title.
     var offset: CGFloat = 0
+    /// The first row that began in sight, and how far below the top of the window. Rows that were never drawn only have
+    /// guessed heights, so far down the same offset can show another row.
+    var row: String?
+    var below: CGFloat = 0
+}
+
+/// What a page knows while it is on screen. It is kept out of what SwiftUI watches.
+@MainActor final class PageSeen {
+    var offset: CGFloat = 0
+    var height: CGFloat = 0
+    /// Where the tops of the drawn rows are, from the top of the window.
+    var rows: [String: CGFloat] = [:]
+    /// The place the page was taken to. Before it got there, the page does not count as moved.
+    weak var recording: ScrollSpot?
+    var touched = false
+
+    func record() {
+        guard let spot = recording else { return }
+        spot.offset = offset
+        let first = offset < 1 ? nil : rows.filter { $0.value >= 0 && $0.value < height }.min { $0.value < $1.value }
+        spot.row = first?.key
+        spot.below = first?.value ?? 0
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var pageSeen: PageSeen?
+}
+
+private struct PlacedRow: ViewModifier {
+    @Environment(\.pageSeen) private var seen
+    let id: String
+
+    func body(content: Content) -> some View {
+        content.id(id)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).minY.rounded() } action: { top in
+                seen?.rows[id] = top
+                seen?.record()
+            }
+            .onDisappear { seen?.rows[id] = nil }
+    }
+}
+
+extension View {
+    /// Names a row of a page, so that the page can be found again at this row.
+    func placed(_ id: String) -> some View { modifier(PlacedRow(id: id)) }
 }
 
 @MainActor final class ScrollSpots<Key: Hashable> {
@@ -43,15 +89,7 @@ struct PageFrame<Content: View, Column: View>: View {
     @ViewBuilder let content: (PageShape) -> Content
     @ViewBuilder let side: () -> Column
     @State private var scroll = ScrollPosition()
-    @State private var seen = Seen()
-
-    /// Followed while the page scrolls, and kept out of what SwiftUI watches.
-    private final class Seen {
-        var offset: CGFloat = 0
-        /// The page does not count as moved before it was taken to the kept place.
-        var restored = false
-        var touched = false
-    }
+    @State private var seen = PageSeen()
 
     private var scroller: CGFloat {
         NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
@@ -69,14 +107,15 @@ struct PageFrame<Content: View, Column: View>: View {
                     .padding(.trailing, shape.column)
             }
             .scrollPosition($scroll)
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
-                seen.offset = offset
-                if seen.restored { spot?.offset = offset }
+            .environment(\.pageSeen, seen)
+            .onScrollGeometryChange(for: CGPoint.self) { CGPoint(x: $0.containerSize.height, y: $0.contentOffset.y + $0.contentInsets.top) } action: { _, now in
+                seen.height = now.x
+                seen.offset = now.y
+                if seen.recording === spot { seen.record() }
             }
             .onScrollPhaseChange { _, phase in if phase == .interacting { seen.touched = true } }
-            // Another list in the same view takes the place over as it stands.
-            .onChange(of: spot.map(ObjectIdentifier.init)) { if seen.restored { spot?.offset = seen.offset } }
-            .task { await restore() }
+            // The same view can go on to show another list, which has its own place.
+            .task(id: spot.map(ObjectIdentifier.init)) { await restore() }
             .overlay(alignment: .trailing) {
                 if shape.hasColumn {
                     ScrollView {
@@ -98,19 +137,42 @@ struct PageFrame<Content: View, Column: View>: View {
 }
 
 extension PageFrame {
-    /// A new page starts at the top. It can be shorter than it was until its rows are there, so this tries for a while.
+    /// Takes the page to where this list was left, which for a new list is the top.
+    /// It can be shorter than it was until its rows are there, so this tries for a while.
     @MainActor private func restore() async {
-        if let kept = spot?.offset, kept > 0 {
-            for _ in 0..<20 where !seen.touched && abs(seen.offset - kept) >= 1 {
-                await Task.yield()
-                scroll.scrollTo(y: kept)
-                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-            }
-            // A position that is still set would take the page back there after it moved on.
-            scroll = ScrollPosition()
+        guard let spot else { return }
+        seen.recording = nil
+        seen.touched = false
+        let offset = spot.offset, row = spot.row, below = spot.below
+        var moved = false, sought = 0
+        // What the scroll view is asked for is not always what it shows, so each step makes up what the last one missed.
+        var asked: CGFloat?
+        func move(_ distance: CGFloat) {
+            let next = (asked ?? seen.offset) + distance
+            asked = next
+            scroll.scrollTo(y: next)
         }
-        seen.restored = true
-        spot?.offset = seen.offset
+        for _ in 0..<20 where !seen.touched {
+            // The row is brought to the top first, and then moved to where it was.
+            if let row, let top = seen.rows[row] {
+                if abs(top - below) < 1 { break }
+                move(top - below)
+            } else if let row, sought < 5 {
+                sought += 1
+                asked = nil
+                scroll.scrollTo(id: row, anchor: .top)
+            } else {
+                // A page that was left at no row, or whose row is gone.
+                if abs(seen.offset - offset) < 1 { break }
+                move(offset - seen.offset)
+            }
+            moved = true
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+        }
+        // A position that is still set would take the page back there after it moved on.
+        if moved { scroll = ScrollPosition() }
+        seen.recording = spot
+        seen.record()
     }
 }
 

@@ -98,7 +98,7 @@ struct AskPage: View {
                 AskMaterial(workspace: workspace, article: article, reason: ask.reasons[article.id],
                             isOn: Binding { !ask.excluded.contains(article.id) } set: { on in
                                 if on { ask.excluded.remove(article.id) } else { ask.excluded.insert(article.id) }
-                            }).disabled(review.pending).id(article.id)
+                            }).disabled(review.pending).placed(article.id)
             }
             if materials.isEmpty { Text("没有找到相关资料，请换一种问法或范围。").foregroundStyle(Theme.muted).padding(.vertical, 18) }
             else { sending }

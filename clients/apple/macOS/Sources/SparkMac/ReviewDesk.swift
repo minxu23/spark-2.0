@@ -105,7 +105,7 @@ private struct ReviewPages: View {
         let reports = history
         if !reports.isEmpty {
             PageHeading(text: "最近报告") { PageLink("全部") { workspace.show(.page(.reports)) } }
-            ForEach(reports.prefix(3)) { ArticleLine(workspace: workspace, article: $0).id($0.id) }
+            ForEach(reports.prefix(3)) { ArticleLine(workspace: workspace, article: $0).placed($0.id) }
         }
     }
 
@@ -140,7 +140,7 @@ private struct ReviewPages: View {
                 Text("共同主题：" + common.map { "\($0.name) \($0.count) 篇" }.joined(separator: "，")).font(.system(size: 14)).foregroundStyle(Theme.muted).padding(.top, 8)
             }
         }
-        ForEach(rows) { NotedArticle(workspace: workspace, row: $0, commentsOnly: filter == "有批注", exporter: exporter).id($0.id) }
+        ForEach(rows) { NotedArticle(workspace: workspace, row: $0, commentsOnly: filter == "有批注", exporter: exporter).placed($0.id) }
         if rows.isEmpty { Text(filter == "全部" ? "阅读时划线、写批注或读后感，会列在这里。" : "没有符合条件的笔记").foregroundStyle(Theme.muted).padding(.vertical, 18) }
     }
 
@@ -186,12 +186,12 @@ private struct ReviewPages: View {
             PageHeading(text: "主题综述") {
                 if roundups.count > 3 { PageLink(allRoundups ? "收起" : "全部 \(roundups.count) 篇") { allRoundups.toggle() } }
             }
-            ForEach(roundups.prefix(allRoundups ? roundups.count : 3)) { ArticleLine(workspace: workspace, article: $0).id($0.id) }
+            ForEach(roundups.prefix(allRoundups ? roundups.count : 3)) { ArticleLine(workspace: workspace, article: $0).placed($0.id) }
         }
         let history = history
         PageHeading(text: "历史报告") { Text("\(history.count) 篇").font(.system(size: 13)).foregroundStyle(Theme.muted) }
         ForEach(history) { report in
-            ArticleLine(workspace: workspace, article: report, extra: append(to: report)).id(report.id)
+            ArticleLine(workspace: workspace, article: report, extra: append(to: report)).placed(report.id)
         }
         if history.isEmpty { Text("还没有报告").foregroundStyle(Theme.muted).padding(.vertical, 18) }
     }
@@ -484,7 +484,7 @@ private struct MarksPage: View {
         PageFrame(spot: spot) { shape in
             PageTitle(name)
             PageStatus(text: "\(rows.reduce(0) { $0 + $1.marks.count }) 处划线") { PageLink("全部文章") { workspace.show(.topic(name)) } }
-            ForEach(rows) { NotedArticle(workspace: workspace, row: $0).id($0.id) }
+            ForEach(rows) { NotedArticle(workspace: workspace, row: $0).placed($0.id) }
             if !shape.hasColumn { VStack(alignment: .leading, spacing: 0) { side }.padding(.top, 44) }
         } side: { side }
     }
@@ -508,7 +508,7 @@ private struct TopicPage: View {
             PageStatus(text: "\(articles.count) 篇") {
                 if workspace.isLocal, !articles.isEmpty { PageLink("生成来龙去脉") { workspace.makeReport(ReportDraft(.topic, topic: name)) } }
             }
-            ForEach(articles) { ArticleLine(workspace: workspace, article: $0).id($0.id) }
+            ForEach(articles) { ArticleLine(workspace: workspace, article: $0).placed($0.id) }
             if articles.isEmpty { Text("没有这个主题的文章").foregroundStyle(Theme.muted).padding(.vertical, 18) }
             if !shape.hasColumn { VStack(alignment: .leading, spacing: 0) { side(Array(related)) }.padding(.top, 44) }
         } side: { side(Array(related)) }
