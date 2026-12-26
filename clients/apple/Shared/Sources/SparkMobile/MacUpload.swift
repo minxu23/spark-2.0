@@ -28,13 +28,16 @@ extension MacSync {
                 if pair.isTrashed == true {
                     // Taken out of the trash again here. The Mac gets it anew.
                     (contents.pairs[entry.id]?.isTrashed, contents.pairs[entry.id]?.text, contents.pairs[entry.id]?.content) = (nil, "", nil)
+                    // Nothing else tells that it is to be sent.
+                    contents.pairs[entry.id]?.rev = 0
                 }
                 if try await change(entry, client) { sent = true }
                 if try await note(entry, store, client) { sent = true }
                 if contents.pairs[entry.id]?.refused != nil || contents.pairs[entry.id]?.missed != nil { away.append(.init(id: entry.id, title: entry.title, files: [])) }
             } catch ReadingProblem.refused(409, _) {
                 // The Mac changed it at this moment. The next round knows more.
-            } catch ReadingProblem.refused(404, _) {} catch ReadingProblem.refused(500, _) {
+            } catch ReadingProblem.refused(404, _) {} catch let ReadingProblem.refused(status, _) where [400, 413, 500].contains(status) {
+                // The trouble lies in this one article, and the others go on.
                 away.append(.init(id: entry.id, title: entry.title, files: []))
             } catch LocalLibrary.Problem.missing { away.append(.init(id: entry.id, title: entry.title, files: [])) }
         }
@@ -72,7 +75,7 @@ extension MacSync {
 
     private func change(_ entry: LocalLibrary.Entry, _ client: MacClient) async throws -> Bool {
         guard var pair = contents.pairs[entry.id], entry.rev != pair.rev || pair.isHeld == true, let whole = try await library.whole(entry.id) else { return false }
-        if pair.content == whole.digest, pair.isHeld != true {
+        if pair.content == whole.digest + whole.fileDigest, pair.isHeld != true {
             // Only its place on the shelf changed.
             contents.pairs[entry.id]?.rev = entry.rev
             return false
@@ -157,7 +160,7 @@ extension MacSync {
         for mark in record.highlights { here[mark.id] = mark }
         for mark in base.marks {
             guard let id = pair.marks[mark.key] else { continue }
-            if let own = here[id] { if own.note != mark.note { note.notes[mark.key] = .init(old: mark.note, new: own.note) } } else { note.removed.append(mark.key) }
+            if let own = here[id] { if own.note != mark.note { note.notes[mark.key] = .init(old: mark.note, new: own.note) } } else if pair.absent?.contains(mark.key) != true { note.removed.append(mark.key) }
         }
         let known = Set(pair.marks.values), new = record.highlights.filter { $0.section == .body && !known.contains($0.id) && $0.quote?.isEmpty == false }
         if !new.isEmpty {

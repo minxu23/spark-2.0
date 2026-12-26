@@ -63,11 +63,13 @@ struct PersonalLedger: Codable, Equatable, Sendable {
         let request: String
         var outcome: MacShare.Outcome?
         var missed: [String]?
+        /// The digest of the file that was about to be written. An answer without a result was cut short by a sudden end.
+        var wrote: String?
     }
 
     func answer(to request: String) -> Answer? { answers?.last { $0.request == request } }
 
-    mutating func keep(_ answer: Answer) { answers = Array(((answers ?? []) + [answer]).suffix(1000)) }
+    mutating func keep(_ answer: Answer) { answers = Array(((answers ?? []).filter { $0.request != answer.request } + [answer]).suffix(1000)) }
 
     /// Whether a device may throw away one more. Many within an hour are asked about first.
     mutating func mayTrash(of all: Int, now: Int) -> Bool {

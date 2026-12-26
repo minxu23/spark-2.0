@@ -26,7 +26,7 @@ final class PersonalServer: @unchecked Sendable {
     enum State: Equatable, Sendable { case ready(UInt16), failed(isTaken: Bool), stopped }
     typealias Answer = @Sendable (Request) async -> Reply
 
-    static let longestHead = 16 * 1024, longestBody = 1024 * 1024, most = 24
+    static let longestHead = 16 * 1024, longestBody = 3 * 1024 * 1024, most = 24
 
     private let queue = DispatchQueue(label: "spark.personal")
     private let listener: NWListener

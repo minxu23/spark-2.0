@@ -28,13 +28,15 @@ import SparkCore
         var isBuried: Bool?
         /// It was thrown away here, and the Mac knows.
         var isTrashed: Bool?
-        /// The digest of the title with the text when both sides had the same.
+        /// The digests of the title with the text and of the files when both sides had the same.
         var content: String?
         /// A request that may have arrived without an answer, by the digest of what it says.
         var request: Request?
         /// What the Mac could not take, by the digest of what was tried.
         var refused: String?
         var missed: [String]?
+        /// Marks that were not found here when both sides met. Whether a person took them away is not known, so they stay on the Mac.
+        var absent: [String]?
     }
 
     struct Request: Codable, Sendable, Equatable {
@@ -359,7 +361,7 @@ import SparkCore
         let beginning = row.state.isEmpty ? MacShare.State() : nil
         if own == (known.content, known.files) {
             guard known.isCurrent else { return true }
-            contents.pairs[row.id] = Pair(text: row.text, rev: entry.rev, base: beginning, content: own.content)
+            contents.pairs[row.id] = Pair(text: row.text, rev: entry.rev, base: beginning, content: own.content + own.files)
         } else {
             contents.pairs[row.id] = Pair(text: known.isCurrent ? row.text : "", rev: 0, base: beginning, isHeld: known.isCurrent ? nil : true)
         }
@@ -382,7 +384,7 @@ import SparkCore
         if let entry, let own = try await digests(row.id) {
             if own == (known.content, known.files) {
                 (pair.text, pair.rev, pair.isHeld) = (new.text, isNew || entry.rev == pair.rev ? entry.rev : 0, nil)
-                pair.content = own.content
+                pair.content = own.content + own.files
                 contents.pairs[row.id] = pair
                 return true
             }
@@ -399,7 +401,7 @@ import SparkCore
         try Task.checkCancellation()
         guard let rev = try await library.receive(new, files: arrived, over: entry?.rev) else { return false }
         (pair.text, pair.rev, pair.isHeld) = (new.text, rev, nil)
-        pair.content = known.content
+        pair.content = known.content + known.files
         if entry == nil { pair.base = MacShare.State() }
         // The words of a mark may stand in this text.
         if pair.misses == true { (pair.state, pair.misses) = ("?", nil) }
@@ -472,7 +474,7 @@ import SparkCore
             places = await Self.places(unplaced, in: body, title: entry.title)
         }
         let old = base ?? MacShare.State(), before = Dictionary(old.marks.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        var linked = pair.marks, misses = false
+        var linked = pair.marks, misses = false, absent = pair.absent ?? []
         let isKept = store.change(key, tells: false) { record in
             var used = Set(linked.values)
             for mark in state.marks {
@@ -494,6 +496,7 @@ import SparkCore
                 } else if before[mark.key] != nil {
                     // It was here once, so it was taken away here.
                     linked[mark.key] = UUID()
+                    if pair.base == nil { absent.append(mark.key) }
                 } else if let place {
                     linked[mark.key] = place.id
                     used.insert(place.id)
@@ -516,6 +519,7 @@ import SparkCore
         var kept = state
         kept.first = nil
         (pair.state, pair.base, pair.marks, pair.misses) = (one.token, kept, linked, misses ? true : nil)
+        pair.absent = absent.isEmpty ? nil : absent
         contents.pairs[row.id] = pair
         return true
     }

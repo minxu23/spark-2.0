@@ -67,6 +67,8 @@ extension PersonalCatalog {
     // MARK: Texts
 
     func take(_ change: MacShare.Change) async throws -> MacShare.Done {
+        // The names stand in files and lists of this Mac.
+        guard change.id.wholeMatch(of: /[A-Za-z0-9-]{8,80}/) != nil, UUID(uuidString: change.request) != nil else { throw Problem.unknown }
         let library = try await current()
         if let answer = ledger?.answer(to: change.request), let outcome = answer.outcome { return .init(outcome) }
         let outcome: MacShare.Outcome
@@ -97,7 +99,9 @@ extension PersonalCatalog {
             var report = PhoneExport.Report(), left = [PhoneExport.Row.Left]()
             return await PhoneExport.article(article, in: library, limit: .max, &report, &left).illustrated(load: load).article
         }
-        let old = PhoneCopy.clean(await phone(article).body)
+        let before = await phone(article), old = PhoneCopy.clean(before.body), names = Set(before.files.map(\.name))
+        // Another file has no place in the article here.
+        guard change.files.allSatisfy({ names.contains($0.name) }) else { return false }
         guard let markdown = PersonalPatch.apply(from: old, to: change.body, in: document.markdown) else { return false }
         var changed = article
         changed.documents[0].markdown = markdown
@@ -108,7 +112,18 @@ extension PersonalCatalog {
 
     /// A file of its own.
     private func add(_ change: MacShare.Change, to library: LocalLibrary, isCopy: Bool) throws {
-        let title = isCopy ? change.title + "（手机上的改动）" : change.title
+        // The number of the request is that of the file, so a sudden end between the file and the record makes no second one.
+        let number = change.request.lowercased()
+        func note(_ path: String) {
+            guard !isCopy else { return }
+            // The article keeps the name that it has on the device.
+            let old = ledger?.rows.firstIndex { $0.id == change.id }
+            let row = PersonalLedger.Row(id: change.id, key: old.flatMap { ledger?.rows[$0].key } ?? "phone:" + change.id, sparkID: number, documents: [.init(path: path, digest: "", inode: 0)])
+            if let old { ledger?.rows[old] = row } else { ledger?.rows.append(row) }
+            ledger?.rows.removeAll { $0.sparkID == number && $0.id != change.id }
+        }
+        if let there = library.articles.first(where: { $0.sparkID == number }), let path = there.documents.first?.path { return note(path) }
+        let plain = change.title.split(whereSeparator: \.isNewline).joined(separator: " "), title = isCopy ? plain + "（手机上的改动）" : plain
         let kind = LocalLibrary.categories.contains(change.category) ? change.category : "随手记", date = Date(timeIntervalSince1970: Double(change.created ?? Int(now().timeIntervalSince1970)))
         let destination = LibraryWriter.archiveDestination(library, kind: kind, title: title, source: change.source, reportType: "", date: date)
         var body = change.body
@@ -128,12 +143,7 @@ extension PersonalCatalog {
         let published = change.published.map { Date(timeIntervalSince1970: Double($0)).formatted(.iso8601.year().month().day()) } ?? ""
         var text = LibraryWriter.document(title, kind: kind, source: change.source.isEmpty ? "手机" : change.source, body: body, link: change.link ?? "", published: published)
         if let pdf { text = "---\npdf: \(pdf)\n" + text.dropFirst(4) }
-        let path = try destination.create(text)
-        guard !isCopy else { return }
-        // The article keeps the name that it has on the device.
-        let old = ledger?.rows.firstIndex { $0.id == change.id }
-        let row = PersonalLedger.Row(id: change.id, key: old.flatMap { ledger?.rows[$0].key } ?? "phone:" + change.id, sparkID: MarkdownIdentity(text).id, documents: [.init(path: path, digest: "", inode: 0)])
-        if let old { ledger?.rows[old] = row } else { ledger?.rows.append(row) }
+        try note(destination.create(MarkdownIdentity(text).setting(number)))
     }
 
     private func trash(_ change: MacShare.Change) throws -> MacShare.Outcome {
@@ -155,13 +165,14 @@ extension PersonalCatalog {
 
     func take(_ note: MacShare.Note, journal: Journal) async throws -> MacShare.Noted {
         let library = try await current()
-        if let answer = ledger?.answer(to: note.request), let missed = answer.missed { return .init(missed: missed) }
+        let begun = ledger?.answer(to: note.request)
+        if let missed = begun?.missed { return .init(missed: missed) }
         guard let place = places[note.id] else { throw Problem.unknown }
         let article = library.articles[living[place].article]
         var missed = [String]()
 
         // First what stands in the file itself.
-        if let document = article.documents.first, let original = article.originals[document.path] {
+        if let document = article.documents.first, let original = article.originals[document.path], begun?.wrote != LibraryWriter.hash(original) {
             var text = original
             func edit(_ name: String, _ make: (String) -> String?) { if let new = make(text) { text = new } else { missed.append(name) } }
             let isOne = article.documents.count == 1
@@ -170,7 +181,10 @@ extension PersonalCatalog {
             for (key, words) in note.notes.sorted(by: { $0.key < $1.key }) where key.hasPrefix(MacShare.State.inline) { edit(key) { isOne ? PersonalEdit.mark($0, key: key, note: words.new) : nil } }
             // From the last one on, because the marks behind one that goes get other keys.
             for key in note.removed.sorted(by: >) where key.hasPrefix(MacShare.State.inline) { edit(key) { isOne ? PersonalEdit.mark($0, key: key, note: nil) : nil } }
-            if text != original { try LibraryWriter.write(location, path: document.path, text: text, expected: original) }
+            if text != original {
+                try save(.init(request: note.request, wrote: LibraryWriter.hash(LibraryWriter.stored(text, replacing: original))))
+                try LibraryWriter.write(location, path: document.path, text: text, expected: original)
+            }
         }
 
         let texts = article.documents.map { document in

@@ -136,9 +136,9 @@ struct ReadingJournal {
         return stored.map { mark in
             // One from a phone is looked for by its words every time.
             guard mark.block != Self.anywhere, (mark.documentDigest ?? binding.initialDigest ?? binding.digest) != binding.digest else { return mark }
-            // The reader retains the note with its quote when the block cannot safely be identified.
+            // The reader looks for its words, and retains the note with its quote when they stand nowhere or more than once.
             var unresolved = mark
-            unresolved.block = -1
+            unresolved.block = Self.anywhere
             return unresolved
         }
     }
