@@ -16,6 +16,7 @@ final class LibrarySession {
     /// Asked before a workspace closes whose drafts exist only in memory.
     @ObservationIgnored var confirmLoss: @MainActor ([String]) -> Bool = ServiceExit.confirmLoss
     private var task: Task<Void, Never>?
+    @ObservationIgnored private(set) var catchingUp: Task<Void, Never>?
     var busy: Bool { choosing || phase != nil }
     var stopping: Bool { if case .stopping = phase { true } else { false } }
 
@@ -140,6 +141,24 @@ final class LibrarySession {
         guard workspace.jobs?.busy != true else {return}
         guard let current = workspace.local, !busy else { return }
         inspect(current.location.folder, expected: current.location)
+    }
+
+    /// Spark 1.0 and other programs write into the same folder. Reads what is new without covering the window,
+    /// and leaves the window as it is when nothing changed.
+    func catchUp() {
+        guard catchingUp == nil, !busy, workspace.jobs?.busy != true, !workspace.showTools,
+              let library = workspace.local else { return }
+        let target = workspace
+        catchingUp = Task {
+            defer { catchingUp = nil }
+            // A folder that cannot be read is reported by the window, not from here.
+            guard let preview = try? await LocalLibrary.scan(library.location), preview.stamp != library.stamp,
+                  let fresh = try? await LocalLibrary.load(preview, replacing: library) else { return }
+            // Spark may have saved, switched libraries or started a task in the meantime.
+            guard workspace === target, target.local?.generation == library.generation, !busy,
+                  target.jobs?.busy != true, !target.showTools else { return }
+            target.reload(fresh)
+        }
     }
 
     func cancel() {

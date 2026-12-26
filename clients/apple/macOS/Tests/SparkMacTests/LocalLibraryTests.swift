@@ -116,6 +116,26 @@ import Testing
         Issue.record("检查或打开文件夹超时")
     }
 
+    @Test func comingToTheFrontReadsNewFiles() async throws {
+        let root = try fixture()
+        try put("资料.md", in: root, text: "# 第一篇")
+        let prefs = try #require(UserDefaults(suiteName: testSuite("SparkLocalTests." + UUID().uuidString)))
+        let session = LibrarySession(defaults: prefs)
+        session.inspect(root)
+        try await waitForChange(session)
+        session.confirm()
+        try await waitForChange(session)
+        let before = try #require(session.workspace.local?.generation)
+        session.catchUp()
+        await session.catchingUp?.value
+        #expect(session.workspace.local?.generation == before)
+        try put("报告/简报/20261226 信息简报：测试.md", in: root, text: "# 信息简报：测试")
+        session.catchUp()
+        await session.catchingUp?.value
+        #expect(session.phase == nil)
+        #expect(session.workspace.articles.filter { $0.kind == "简报" }.map(\.title) == ["信息简报：测试"])
+    }
+
     @Test func cancelRestoreSwitchAndRefresh() async throws {
         let root = try fixture()
         try put("资料.md", in: root, text: "# 第一篇")

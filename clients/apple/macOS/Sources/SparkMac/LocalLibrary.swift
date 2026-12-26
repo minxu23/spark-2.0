@@ -71,6 +71,20 @@ struct LibraryPreview: Sendable {
     /// Files of the research projects. They are backed up and exported but never shown as articles.
     var projects: [String: UInt64] = [:]
     var skipped = 0
+
+    /// Changes when an article, a picture or an attachment is added, removed or written.
+    var stamp: Int {
+        var hasher = Hasher()
+        for file in files {
+            hasher.combine(file.relative)
+            hasher.combine(file.date)
+            hasher.combine(file.inode)
+            hasher.combine(file.size)
+        }
+        hasher.combine(assets)
+        hasher.combine(attachments)
+        return hasher.finalize()
+    }
 }
 
 extension LibraryLocation {
@@ -93,6 +107,8 @@ struct LocalLibrary: Sendable {
     var index:TextIndex?
     var reused=0
     var records = [String:LibraryIndex.Record]()
+    /// `LibraryPreview.stamp` of the listing this was read from.
+    var stamp = 0
     static let perFile = 8 * 1024 * 1024
     static let total = 256 * 1024 * 1024
 
@@ -244,7 +260,8 @@ struct LocalLibrary: Sendable {
         try Task.checkCancellation()
         return LocalLibrary(location: location, articles: items,
                             skipped: preview.skipped + preview.files.count - articles.count + format.warnings,
-                            prefix: preview.sparkPrefix ?? "", assets: preview.assets,index:index,reused:reused,records:cache)
+                            prefix: preview.sparkPrefix ?? "", assets: preview.assets,index:index,reused:reused,records:cache,
+                            stamp: preview.stamp)
     }
 
     private struct Reading: Sendable {
