@@ -17,7 +17,7 @@ actor FakeMac {
     var damage = false
     private(set) var asked = [String]()
     /// What came from the phone, once this Mac takes it.
-    var takes = false
+    var takes = false, isLooking = false
     private(set) var changes = [MacShare.Change](), notes = [MacShare.Note]()
 
     func set(_ change: @Sendable (isolated FakeMac) -> Void) { change(self) }
@@ -62,6 +62,7 @@ actor FakeMac {
             let offset = input["offset"] as! Int
             // Smaller parts than the real ones.
             return reply(200, damage ? Data(repeating: 0, count: min(4, file.data.count - offset)) : file.data[offset..<min(offset + 4, file.data.count)])
+        case "change" where takes && isLooking: return refuse(503, "preparing")
         case "change" where takes:
             changes.append(try JSONDecoder().decode(MacShare.Change.self, from: request.httpBody!))
             return reply(200, try JSONEncoder().encode(MacShare.Done(.written)))
@@ -193,6 +194,21 @@ actor FakeMac {
         await sync.run()
         #expect(try await library.whole(id)?.body == "Mac 上改过的。" && sync.held.isEmpty)
         #expect(await mac.changes.isEmpty)
+    }
+
+    @Test func aMacThatIsStillLookingGetsTheChangeLater() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        await put([Self.copy("甲", "原来的。")])
+        await mac.set { ($0.takes, $0.isLooking) = (true, true) }
+        let session = session(), sync = try #require(session.mac), library = try #require(session.library)
+        await sync.run()
+        _ = try await library.rewrite(PhoneCopy.name("甲"), "原来的", to: "手机上改过的")
+        await sync.run()
+        #expect(sync.problem == nil && sync.unsent.isEmpty)
+        await mac.set { $0.isLooking = false }
+        await sync.run()
+        let bodies = await mac.changes.map(\.body)
+        #expect(bodies == ["手机上改过的。"])
     }
 
     @Test func aTextThatWasChangedOnThePhoneStays() async throws {
