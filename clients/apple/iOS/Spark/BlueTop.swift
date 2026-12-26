@@ -98,6 +98,8 @@ enum BlueTopMeasure {
     static let radius: CGFloat = 26
     /// At both sides of a page, and of the card.
     static let margin: CGFloat = 21
+    /// Above the title on an open Duo.
+    static let openTop: CGFloat = 12
     /// The row of the large title, and what lies between it and a card.
     static let titleRow: CGFloat = 51, cardGap: CGFloat = 10
     /// The widest a page without a column gets: 660 between its margins.

@@ -33,7 +33,8 @@ struct ShelfView: View {
                 .navigationDestination(isPresented: $place.vault) { VaultPage() }
                 // The bar at the side of a Duo is beside the column, yet the split view still keeps room for it here.
                 .ignoresSafeArea(.container, edges: place.showsColumn && !place.isFull ? .trailing : [])
-                .columnButton()
+                // Where the column stands, it has the buttons.
+                .columnButton(!place.showsColumn)
                 .paperBehindTabs()
                 .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
         } content: {
@@ -60,7 +61,7 @@ struct ShelfView: View {
         }
         .navigationSplitViewStyle(.balanced)
         // Beside the bar as well, whose search field would run across it. An article has a column of its own.
-        .besideColumn(!place.isFull) { ShelfColumn(connection: connection) }
+        .besideColumn(!place.isFull) { ShelfColumn(connection: connection).edgeButtons { AddMenu(adding: $adding) } }
         // A phone keeps the list ready behind the overview. It reads only what was opened.
         .reads(place.base == nil && width == .compact || base.list == .recent ? nil : list, of: connection)
         .task(id: base) { if base.list == .recent { await connection.loadOpened() } }
@@ -133,7 +134,7 @@ struct ShelfView: View {
         .sheet(isPresented: $trashing) { TrashView(connection: connection, other: connection.guests?.service) }
         .adds($adding, to: connection)
         .bluePage("书架") { AddMenu(adding: $adding) } tools: {
-            ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding) }
+            if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding) } }
         }
     }
 

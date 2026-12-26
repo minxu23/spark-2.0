@@ -57,9 +57,10 @@ private struct MainPage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
                 if isOpen {
                     Text(title).lettered(.page).foregroundStyle(Color.tone(.ink)).padding(.top, 7).accessibilityAddTraits(.isHeader)
                         .frame(maxWidth: .infinity, minHeight: BlueTopMeasure.titleRow, alignment: .topLeading)
-                        .padding(.horizontal, BlueTopMeasure.margin)
+                        .padding(.horizontal, BlueTopMeasure.margin).padding(.top, BlueTopMeasure.openTop)
                 }
             }
+            .ignoresSafeArea(.container, edges: isOpen ? .top : [])
             .overlay(alignment: .top) { if isPad { PadTop(title: title, isScrolled: isScrolled, hasColumn: hasColumn) { buttons } } }
             .aboveTabs()
     }
@@ -95,13 +96,16 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
             let room = isPhone ? space.safeAreaInsets.top : 0
             // Under the status bar: nothing while the top stands, the blue while it passes, the page after it.
             let isPassing = isPhone && moved > 1, isGone = isPhone && moved >= height - room - 4
+            // An open Duo has nothing on the left of its upper edge, so the title stands there.
+            let isOpen = !isPhone && !isPad
             content
+                .contentMargins(.top, isOpen ? BlueTopMeasure.openTop : 0, for: .scrollContent)
                 .environment(\.topRoom, room)
                 .environment(\.bluePull, isPhone ? max(0, -moved) + room : nil)
                 .environment(\.blueWash, isWash)
                 .environment(\.isPadTop, isPad)
                 .modifier(Moved { moved = $0 })
-                .ignoresSafeArea(.container, edges: isPhone ? .top : [])
+                .ignoresSafeArea(.container, edges: isPhone || isOpen ? .top : [])
                 .overlay(alignment: .top) {
                     if isGone {
                         HStack(spacing: 12) {

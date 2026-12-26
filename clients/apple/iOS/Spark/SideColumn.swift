@@ -10,7 +10,7 @@ extension View {
     }
 
     /// Puts the column away and brings it back.
-    func columnButton() -> some View { modifier(ColumnButton()) }
+    func columnButton(_ isShown: Bool = true) -> some View { modifier(ColumnButton(isShown: isShown)) }
 }
 
 enum SideColumn {
@@ -49,15 +49,48 @@ private struct BesideColumn<Column: View>: ViewModifier {
 }
 
 private struct ColumnButton: ViewModifier {
+    let isShown: Bool
     @Environment(Place.self) private var place
 
     func body(content: Content) -> some View {
         content.toolbar {
-            if place.column {
+            if place.column, isShown {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(place.columnHidden ? "显示右栏" : "收起右栏", systemImage: "sidebar.right") { place.columnHidden.toggle() }
                 }
             }
+        }
+    }
+}
+
+extension View {
+    /// An open Duo keeps the buttons of a page in the bar at its side, which takes them from what stands at that edge.
+    /// Where a column stands around the page, the column has to bring them.
+    func edgeButtons(@ViewBuilder _ buttons: () -> some View) -> some View { modifier(EdgeButtons(buttons: buttons())) }
+}
+
+private struct EdgeButtons<Buttons: View>: ViewModifier {
+    let buttons: Buttons
+    @Environment(\.isPhone) private var isPhone
+    @Environment(Place.self) private var place
+
+    func body(content: Content) -> some View {
+        if !isPhone, UIDevice.current.userInterfaceIdiom != .pad {
+            NavigationStack {
+                content.ignoresSafeArea(.container, edges: .top)
+                    .contentMargins(.top, BlueTopMeasure.openTop, for: .scrollContent)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) { buttons }
+                        if place.column {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button(place.columnHidden ? "显示右栏" : "收起右栏", systemImage: "sidebar.right") { place.columnHidden.toggle() }
+                            }
+                        }
+                    }
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+        } else {
+            content
         }
     }
 }

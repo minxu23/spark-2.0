@@ -42,7 +42,7 @@ struct ReviewView: View {
             }
             // As in 「书架」.
             .ignoresSafeArea(.container, edges: place.showsColumn && !place.isFull ? .trailing : [])
-            .columnButton()
+            .columnButton(!place.showsColumn)
             .paperBehindTabs()
             .listWidth(upTo: place.fold)
             .onAppear { overviewShown = true }
@@ -51,7 +51,11 @@ struct ReviewView: View {
             detail
         }
         .navigationSplitViewStyle(.balanced)
-        .besideColumn(!place.isFull) { ReviewColumn(connection: connection) }
+        .besideColumn(!place.isFull) {
+            ReviewColumn(connection: connection).edgeButtons {
+                Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) }
+            }
+        }
         .onChange(of: place.review, initial: true) { front = place.review == nil ? .sidebar : .detail }
         // Going back on a phone closes what was open. A page that goes back inside the column says the same
         // while the overview is not there. Without a correction the column would lose what it shows.
@@ -126,7 +130,7 @@ private struct ServiceReview: View {
                 }
                 .pageList()
                 .refreshable { await research.load(); await research.loadFront(); await load() }
-                .bluePage("复盘", buttons: { if !isPhone { find } }) { ToolbarItem(placement: .topBarTrailing) { find } }
+                .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find } } }
             } else {
                 List(selection: $place.review) {
                     BlueTop("复盘", buttons: { find }, lines: { EmptyView() }) { newest }
@@ -135,7 +139,7 @@ private struct ServiceReview: View {
                 .pageList()
                 .overlay(alignment: .bottom) { if loading, connection.sessions.value == nil, connection.reports.items.isEmpty { ProgressView("正在读取…").padding(.bottom, 90) } }
                 .refreshable { await load() }
-                .bluePage("复盘", buttons: { if !isPhone { find } }) { ToolbarItem(placement: .topBarTrailing) { find } }
+                .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find } } }
             }
         }
         .task { if !connection.reports.loaded, connection.sessions.value == nil { await load() } }
