@@ -2557,12 +2557,17 @@ function renderReader(reader, focusAction) {
   const marked = new Map(marks.filter(mark => mark.section === section).map(mark => [mark.paragraph, mark]));
   const origin = sections[section].slice(0, 3).map((text, index) => ({ index, ...readerView.sourceLines(text) }))
     .find(found => "source" in found);
-  const content = sections[section].map((_, index) => {
+  const listed = shelf.find(kind, reader.id);
+  const { category, source } = data.labels ?? listed ?? {};
+  const opening = section === "body"
+    ? readerView.opening(sections[section], { updated: data.updated, source, episode: ["播客", "会议"].includes(category) })
+    : { told: new Set(), after: [] };
+  const drawn = sections[section].map((_, index) => {
     const mark = marked.get(index);
     const draft = reader.draft.edits.get(markKey(section, index));
     const editingHere = editing === index;
     // Kept in its place, so the paragraphs keep their numbers. Anything written on it keeps it on the page.
-    const told = index === origin?.index && !mark && !draft && !editingHere &&
+    const told = (index === origin?.index || opening.told.has(index)) && !mark && !draft && !editingHere &&
       !(reader.citation?.section === section && reader.citation.index === index);
     return `<div class="reader-paragraph${told ? " reader-meta" : ""}" id="reader-p-${index}" data-paragraph="${index}">
       <div class="reader-text${mark ? " underlined" : ""}">${readerHTML(reader, index)}</div>
@@ -2585,9 +2590,9 @@ function renderReader(reader, focusAction) {
         <div class="actions">${button("取消", "reader-cancel-note", index)}<button type="submit" class="primary">保存批注</button></div>
       </form>` : ""}
     </div>`;
-  }).join("");
-  const listed = shelf.find(kind, reader.id);
-  const { category, source } = data.labels ?? listed ?? {};
+  });
+  // Moved on the page only. Every paragraph keeps its number.
+  const content = [...drawn.filter((_, index) => !opening.after.includes(index)), ...opening.after.map(index => drawn[index])].join("");
   const facts = [category, source, data.updated > 0 ? date(data.updated) : ""].filter(Boolean).map(esc).join(" · ");
   const from = origin && (origin.source || source || "");
   const byline = !origin ? facts : [category ? esc(category) : "", origin.address ? `<a href="${esc(origin.address)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${esc(from)}</a>` : esc(from),

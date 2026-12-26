@@ -177,6 +177,9 @@ struct ReportsPage: View {
     @State private var work = RowWork()
     @State private var opened: ReaderPage?
     @State private var talk: String?
+    /// What Spark 1.0 wrote about one theme of several episodes. It stays with its programme, and is listed here as well.
+    @State private var roundups = [(talk: Talk, show: String)]()
+    @State private var allRoundups = false
     @Environment(\.dynamicTypeSize) private var textSize
 
     /// Where discussions were synced from a Mac.
@@ -192,6 +195,18 @@ struct ReportsPage: View {
             if let halt = episodes.halt, !writing.isEmpty { Note(text: halt, action: ("继续", episodes.goOn)).plainRow() }
             if !writing.isEmpty {
                 TitledSection { ForEach(writing) { ReviewJobRow(job: $0, episodes: episodes).plainRow() } } header: { SectionTitle(writing.contains(where: \.isOpen) ? "正在写" : "没有写成") }
+            }
+            if !roundups.isEmpty {
+                let listed = Array(roundups.prefix(allRoundups ? roundups.count : 3))
+                TitledSection {
+                    ForEach(listed, id: \.talk.id) { one in
+                        Button { opened = connection.page(connection.merged(one.talk.item)) } label: {
+                            PlainRow(one.talk.title, one.show + "，" + Date(timeIntervalSince1970: Double(one.talk.moment)).dayWords)
+                        }
+                        .buttonStyle(.plain).linedRow(isLast: one.talk.id == listed.last?.talk.id && listed.count == roundups.count)
+                    }
+                    if listed.count < roundups.count { Button("显示全部\(roundups.count)篇") { allRoundups = true }.buttonStyle(RoomyButton()).plainRow() }
+                } header: { SectionTitle("主题综述", detail: "\(roundups.count)篇") }
             }
             TitledSection {
                 if let problem = reports.problem ?? sessions?.problem { Note(text: problem, action: ("重试", { Task { await load() } })).plainRow() }
@@ -226,6 +241,10 @@ struct ReportsPage: View {
             ReviewSheet(wish: ReviewWish(kind: kind), episodes: episodes, history: reports, reader: { connection.page($0) })
         }
         .onChange(of: service?.id) { talk = nil }
+        .task(id: connection.stamp) {
+            guard let groups = try? await connection.gathered("播客") else { return }
+            roundups = groups.flatMap { group in group.roundups.map { (talk: $0, show: group.title) } }.sorted { ($0.talk.moment, $1.talk.item.id) > ($1.talk.moment, $0.talk.item.id) }
+        }
         .task(id: service?.id) {
             await connection.facets.load()
             if !reports.loaded { await reports.reload() }

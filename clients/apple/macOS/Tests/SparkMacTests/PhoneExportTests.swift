@@ -31,6 +31,7 @@ import SparkMobile
         #expect(place("会议/甲/旧版产物/甲.md", true) == .init(source: "甲", role: .index) && place("会议/甲/旧版产物/topics/题.md") == .init(source: "甲", role: .theme))
         #expect(place("会议/甲/旧版产物/根目录遗留/speech/001_Talk.md") == .init(source: "甲", number: 1))
         #expect(place("播客/乙/speech/20261003_一期.md") == .init(source: "乙") && place("播客/乙/乙.md") == .init(source: "乙", role: .index))
+        #expect(place("播客/乙/20261226_新收录的一期.md") == .init(source: "乙") && place("播客/乙/topics/题.md") == .init(source: "乙", role: .theme))
         #expect(place("剪藏/甲.md") == nil)
     }
 

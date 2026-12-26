@@ -7671,6 +7671,16 @@ test("划线排版：引文去掉 Markdown 符号，保留加粗和列表，小�
   assert.equal(box.querySelector(".hl-fold").textContent, "展开");
 });
 
+test("节目开头的信息：标题下面说过的不再显示，其余放到正文后面", () => {
+  const view = layoutView(), updated = new Date(2026, 11, 2, 12).getTime() / 1000;
+  const of = (list, episode = true) => { const found = view.opening(list, { updated, source: "某节目", episode }); return JSON.parse(JSON.stringify([[...found.told], found.after])); };
+  assert.deepEqual(of(["发表于：2026-12-02", "> 介绍", "原网页：https://a.example/1", "正文。"]), [[0], [1, 2]]);
+  assert.deepEqual(of(["发表于：2026-12-02 · 时长：1:00:00", "正文。"]), [[], [0]]);
+  assert.deepEqual(of(["- 时长：约 0:00\n- 播出时间：2026-12-02", "- 说明：本文由 AI 整理", "## 小结", "正文。"]), [[0], [1]]);
+  for (const list of [["> 一句引语", "正文。"], ["- 第一点\n- 第二点", "正文。"], ["正文。", "发表于：2026-12-02"]]) assert.deepEqual(of(list), [[], []]);
+  assert.deepEqual(of(["- 作者：小林", "正文。"], false), [[], []]);
+});
+
 test("划线排版：文章开头的来源和时间并进标题下面的一行", () => {
   const view = layoutView();
   assert.deepEqual({ ...view.sourceLines("- 来源：示例来源\n- 发布时间：2026年11月30日，19:14（UTC+1）\n- 收录时间：2025-12-02", 2026) },
