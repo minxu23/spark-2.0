@@ -125,13 +125,14 @@ struct ReviewView: View {
 private struct ServiceReview: View {
     let connection: Connection
     @Environment(Place.self) private var place
+    @Environment(MobileSession.self) private var session
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.isPhone) private var isPhone
 
     var body: some View {
         @Bindable var place = place
         Group {
-            if let research = connection.research {
+            if let research = session.research {
                 List(selection: $place.review) {
                     ResearchTop.row(research, asks: false, articles: nil) { find }
                     ResearchFront(research: research)

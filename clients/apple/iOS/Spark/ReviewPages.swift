@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The pages that stand beside each other under 「复盘」. The first needs a service, the others the library of this phone.
 @MainActor private func besides(_ session: MobileSession) -> [(title: String, value: ReviewChoice)] {
-    (session.connection?.research == nil ? [] : [("研究项目", .research)]) + (session.episodes == nil || session.current?.isLocal != true ? [] : [("读书笔记", .notes), ("复盘报告", .reports), ("主题", .topics)])
+    (session.research == nil ? [] : [("研究项目", .research)]) + (session.episodes == nil || session.current?.isLocal != true ? [] : [("读书笔记", .notes), ("复盘报告", .reports), ("主题", .topics)])
 }
 
 extension View {
@@ -72,7 +72,7 @@ struct ReviewOverview: View {
     @State private var connects = false
 
     var body: some View {
-        let research = session.connection?.research, lack = NoResearchData.now(session)
+        let research = session.research, lack = NoResearchData.now(session)
         List {
             if let research {
                 ResearchTop.row(research, asks: session.episodes != nil, articles: connection.count(of: ShelfFilter())) { find }
