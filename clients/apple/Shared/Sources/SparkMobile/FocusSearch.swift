@@ -71,6 +71,8 @@ struct FocusSearch: Sendable {
         return Self.findings(text, from: pages, most: 10)
     }
 
+    private static let cut = ModelClient.Failure("联网搜索的答复超过了长度上限，没有写完。请重试或换一个模型。")
+
     private func send(_ request: URLRequest) async throws -> [String: Any] {
         let data: Data, status: Int
         do { (data, status) = try await client.load(request) } catch let error as URLError {
@@ -107,7 +109,7 @@ struct FocusSearch: Sendable {
         for _ in 0..<3 {
             try Task.checkCancellation()
             let value = try await post("https://api.anthropic.com/v1/messages", ["x-api-key": client.key, "anthropic-version": "2023-06-01"],
-                                       ["model": client.choice.model, "max_tokens": 8_000, "messages": messages,
+                                       ["model": client.choice.model, "max_tokens": 16_000, "messages": messages,
                                         "tools": [["type": "web_search_20250305", "name": "web_search", "max_uses": Self.uses] as [String: Any]]])
             let parts = value["content"] as? [[String: Any]] ?? []
             for part in parts {
@@ -117,6 +119,8 @@ struct FocusSearch: Sendable {
                     for result in part["content"] as? [[String: Any]] ?? [] { if let url = result["url"] as? String { pages.insert(url) } }
                 }
             }
+            // Half a list cannot be read, and would pass for no news.
+            guard value["stop_reason"] as? String != "max_tokens" else { throw Self.cut }
             guard value["stop_reason"] as? String == "pause_turn" else { break }
             messages.append(["role": "assistant", "content": parts])
         }
@@ -127,7 +131,9 @@ struct FocusSearch: Sendable {
         let value = try await post("https://openrouter.ai/api/v1/chat/completions", ["Authorization": "Bearer " + client.key],
                                    ["model": client.choice.model, "max_tokens": 8_000, "messages": [["role": "user", "content": question]],
                                     "tools": [["type": "openrouter:web_search", "parameters": ["max_results": 5, "max_total_results": 5 * Self.uses]] as [String: Any]]])
-        let message = (value["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any]
+        let first = (value["choices"] as? [[String: Any]])?.first
+        guard first?["finish_reason"] as? String != "length" else { throw Self.cut }
+        let message = first?["message"] as? [String: Any]
         let pages = (message?["annotations"] as? [[String: Any]] ?? []).compactMap { ($0["url_citation"] as? [String: Any])?["url"] as? String }
         return (message?["content"] as? String ?? "", Set(pages))
     }

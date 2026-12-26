@@ -88,14 +88,16 @@ import Testing
         // Each of these may cost about $0.01.
         let spending = ready(limit: 0.1), sent = OSAllocatedUnfairLock(initialState: 0)
         let data = try JSONSerialization.data(withJSONObject: ["usage": ["input_tokens": 1]])
+        let turnedAway = OSAllocatedUnfairLock(initialState: 0)
         let ask = spending.metered { _ in
             sent.withLock { $0 += 1 }
-            try await Task.sleep(for: .milliseconds(100))
+            // No answer comes back before the others were turned away, or ten seconds have passed.
+            for _ in 0..<1_000 where turnedAway.withLock({ $0 }) < 11 { try await Task.sleep(for: .milliseconds(10)) }
             return (data, 200)
         }
         let request = request("claude-sonnet-5-6")
         let refused = await withTaskGroup(of: Bool.self) { group in
-            for _ in 0..<20 { group.addTask { do { _ = try await ask(request); return false } catch { return error is Spending.Stopped } } }
+            for _ in 0..<20 { group.addTask { do { _ = try await ask(request); return false } catch { turnedAway.withLock { $0 += 1 }; return error is Spending.Stopped } } }
             var count = 0
             for await one in group where one { count += 1 }
             return count

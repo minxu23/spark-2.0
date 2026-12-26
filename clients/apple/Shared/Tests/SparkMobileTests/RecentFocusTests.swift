@@ -79,6 +79,31 @@ import Testing
         #expect(wire.sent.withLock { $0.count } == 1 && focus.saved.topics.isEmpty && focus.saved.problem == "到上限了")
     }
 
+    @Test func aSearchAnswerThatWasCutOffIsNoQuietWeek() async throws {
+        for (provider, answer) in [(ModelChoice.Provider.anthropic, #"{"stop_reason":"max_tokens","content":[]}"#),
+                                   (.openRouter, #"{"choices":[{"finish_reason":"length","message":{"content":""}}]}"#)] {
+            let client = ModelClient(choice: ModelChoice(provider: provider, model: "m", base: ""), key: "k") { _ in (Data(answer.utf8), 200) }
+            let search = try #require(FocusSearch(client))
+            await #expect(throws: ModelClient.Failure.self) { _ = try await search.statements("某机构", now: .now) }
+        }
+    }
+
+    @Test func aKeyThatTheServiceRepeatsIsNotKept() async throws {
+        let key = "sk-test-repeated-key"
+        let client = ModelClient(choice: ModelChoice(provider: .anthropic, model: "m", base: ""), key: key) { _ in
+            (Data(#"{"error":{"message":"invalid x-api-key sk-test-repeated-key"}}"#.utf8), 401)
+        }
+        let search = try #require(FocusSearch(client))
+        for ask in [{ _ = try await client.complete("问") }, { _ = try await search.statements("某机构", now: .now) }] as [@Sendable () async throws -> Void] {
+            do {
+                try await ask()
+                Issue.record("A refused request went through.")
+            } catch {
+                #expect(!error.localizedDescription.contains(key) && error.localizedDescription.contains("invalid x-api-key"))
+            }
+        }
+    }
+
     @Test func nothingIsAskedUntilItIsTurnedOn() {
         let focus = RecentFocus()
         focus.open(root)

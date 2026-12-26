@@ -16,8 +16,9 @@ struct SpendingPage: View {
                     // A limit that is still being typed counts before anything is begun.
                     if on {
                         keep()
-                        typing = false
+                        // The keyboard stays, so that the words about the limit stay too.
                         if isWrong { return }
+                        typing = false
                     }
                     session.setSpending(on: on)
                 })).toggleStyle(.palette)
@@ -53,7 +54,10 @@ struct SpendingPage: View {
     private func plain(_ amount: Double) -> String { amount == amount.rounded() ? String(Int(amount)) : String(amount) }
 
     private func keep() {
-        guard !typed.isEmpty else { return }
+        guard !typed.isEmpty else {
+            isWrong = false
+            return
+        }
         let amount = Double(typed.replacing(",", with: "."))
         isWrong = !(amount.map { session.spending.set(limit: $0) } ?? false)
         if isWrong { typed = plain(session.spending.limit) }
