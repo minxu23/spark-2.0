@@ -122,6 +122,8 @@ import SparkCore
     /// More articles at once wait for a tap.
     public nonisolated static let mostDirect = AgentPlan.mostDirect
     nonisolated static let cannot = "这个我做不了"
+    /// Whether a word of the model begins by saying that it cannot do this. Small models do not keep to the exact words.
+    nonisolated static func refuses(_ words: String) -> Bool { words.split(separator: "。", maxSplits: 1).first?.contains("做不了") == true }
     nonisolated static let rounds = 3, mostListed = 120, mostReads = 5
     /// So much of the library goes to the model for one word of the person.
     private nonisolated static let mostData = 24_000, mostCalls = 8, mostOperations = 30, mostRefusals = 100
@@ -343,8 +345,8 @@ import SparkCore
         }
         try Task.checkCancellation()
         if reply.dropped > 0 { cards.append(Card(problem: "还有\(reply.dropped)条超过了一次\(AgentPlan.most)条，没有采用。")) }
-        if cards.isEmpty, reply.words.hasPrefix(Self.cannot) {
-            let reason = reply.words.dropFirst(Self.cannot.count).drop { "。， \n".contains($0) }
+        if cards.isEmpty, Self.refuses(reply.words) {
+            let reason = reply.words.dropFirst(reply.words.hasPrefix(Self.cannot) ? Self.cannot.count : 0).drop { "。， \n".contains($0) }
             note(reason.isEmpty ? reply.words : String(reason), asked: asked)
         }
         return Message(isMine: false, text: Self.plain(reply.words), cards: cards, model: client.choice.model, questions: questions)
@@ -378,7 +380,7 @@ import SparkCore
             (card.operation.map { done[$0] == true ? "[已撤销] " : "[已执行] " } ?? (card.isDismissed ? "[我不要这条] " : "[还没执行] ")) + card.source
         }.joined(separator: "\n")
         // A small model that reads its own refusal refuses again.
-        var talk = messages.filter { $0.isMine || !$0.text.hasPrefix(Self.cannot) }.suffix(20).map { ($0.isMine ? "我：" : "你：") + $0.text.short($0.turn == nil ? 2000 : 500) }
+        var talk = messages.filter { $0.isMine || !Self.refuses($0.text) }.suffix(20).map { ($0.isMine ? "我：" : "你：") + $0.text.short($0.turn == nil ? 2000 : 500) }
         while talk.count > 1, talk.reduce(0, { $0 + $1.count }) > 8000 { talk.removeFirst() }
         facts.history = talk.joined(separator: "\n")
         return OrganizerPrompt.text(facts)
