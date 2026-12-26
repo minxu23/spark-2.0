@@ -61,6 +61,7 @@ private struct ReviewPages: View {
     @State private var shown = 40
     @State private var words = ""
     @State private var copied = false
+    @State private var allRoundups = false
     @State private var exporter = NotesExporter()
 
     var body: some View {
@@ -179,6 +180,13 @@ private struct ReviewPages: View {
             ForEach(open) { draft in
                 ReportDraftLine(draft: draft) { workspace.show(.report(draft.id)) }
             }
+        }
+        let roundups = workspace.articles.filter(\.isRoundup).sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }
+        if !roundups.isEmpty {
+            PageHeading(text: "主题综述") {
+                if roundups.count > 3 { PageLink(allRoundups ? "收起" : "全部 \(roundups.count) 篇") { allRoundups.toggle() } }
+            }
+            ForEach(roundups.prefix(allRoundups ? roundups.count : 3)) { ArticleLine(workspace: workspace, article: $0).id($0.id) }
         }
         let history = history
         PageHeading(text: "历史报告") { Text("\(history.count) 篇").font(.system(size: 13)).foregroundStyle(Theme.muted) }

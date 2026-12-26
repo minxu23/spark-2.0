@@ -92,6 +92,10 @@ extension Article {
         default: "刚刚"
         }
     }
+    /// What Spark 1.0 wrote about one theme of several episodes. It stays with its programme and is no episode of it.
+    var isRoundup: Bool { kind == "播客" && documents.first?.path.split(separator: "/").dropLast().contains("topics") == true }
+    /// The word that lists show for it.
+    var kindWord: String { isRoundup ? "主题综述" : kind }
     var place: String {
         switch id {
         case "grid", "diffusion", "hypothesis": "Spark Team"
