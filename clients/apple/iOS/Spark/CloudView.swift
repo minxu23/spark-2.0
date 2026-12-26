@@ -157,7 +157,7 @@ private extension CloudBatch.Sort {
 private extension CloudBatch {
     /// What it is and how much.
     var facts: String {
-        guard isSingle else { return "\(sort.title)，" + (issues == 0 ? "总结有更新" : "\(isNew ? "新增" : "")\(issues.words)\(sort == .meeting ? "个议题" : "期")") }
+        guard isSingle else { return "\(sort.title)，" + (issues == 0 ? (isNew ? "总结有更新" : "只有总结") : "\(isNew ? "新增" : "")\(issues.words)\(sort == .meeting ? "个议题" : "期")") }
         return [items[0].categoryTitle, items[0].source ?? ""].filter { !$0.isEmpty }.joined(separator: "，")
     }
 

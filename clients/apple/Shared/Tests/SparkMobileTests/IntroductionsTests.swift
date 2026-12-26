@@ -29,6 +29,7 @@ import Testing
         try await library.load()
         try await put(library, "about", "播客", "编造节目", title: "编造节目", body: "# 编造节目\n\n### 节目总结\n内容。", role: "index")
         try await put(library, "e1", "播客", "编造节目", title: "一期", body: "# 一期\n\n## 节目总结\n本期内容。", role: "theme")
+        try await put(library, "e2", "播客", "编造节目", title: "编造节目 第12期", at: 1_796_000_000, body: "# 编造节目 第12期\n\n## 节目总结\n本期内容。", role: "theme")
         try await put(library, "same", "播客", "别的节目", title: "别的节目", body: "只是同名的一期")
         try await put(library, "sum", "会议", "编造大会", title: "编造大会", body: "# 编造大会\n\n> 本目录由 某工具 生成于今天\n\n## 大会总结\n\n### 大会概览\n\n重点是散热。还有别的。")
         try await put(library, "talk", "会议", "编造大会", title: "议题")
@@ -36,7 +37,7 @@ import Testing
 
         let shows = try await library.gathered("播客", [:], nil)
         let show = try #require(shows.first { $0.name == "编造节目" })
-        #expect(show.talks.map(\.item.id) == ["e1"] && show.overview?.item.id == "about")
+        #expect(show.talks.map(\.item.id) == ["e1", "e2"] && show.overview?.item.id == "about")
         #expect(shows.first { $0.name == "别的节目" }?.talks.map(\.item.id) == ["same"])
         let meeting = try #require(try await library.gathered("会议", [:], nil).first)
         #expect(meeting.talks.map(\.item.id) == ["talk"] && meeting.overview?.item.id == "sum" && meeting.pages.map(\.item.id) == ["list"])
@@ -44,7 +45,7 @@ import Testing
 
         let news = try await library.arrivals(since: 0, limit: 20, [:], nil)
         #expect(Set(news.map(\.id)) == ["播客\n编造节目", "播客\n别的节目", "会议\n编造大会"])
-        for one in news { if case .batch(_, _, let count, _) = one { #expect(count == 1) } }
+        #expect(news.compactMap { if case .batch(_, "编造节目", let count, _) = $0 { count } else { nil } } == [2])
     }
 
     @Test func theCardsSayWhatWasWritten() async throws {

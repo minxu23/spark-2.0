@@ -532,6 +532,11 @@ struct ShowPage: View {
         List {
             if let group = model.group(name) {
                 HomeCard(gathering: group, words: group.showWords(), summary: "阅读节目总结", open: group.overview.map { overview in { open(overview) } }).cardRow()
+                // A second summary, as of an earlier run, stays within reach.
+                ForEach(group.pages) { page in
+                    Button { open(page) } label: { HStack { Text(simplified: page.title).lettered(.summary).foregroundStyle(Color.tone(.ink)); Spacer(); Chevron() }.contentShape(.rect) }
+                        .buttonStyle(.plain).linedRow(top: 8, bottom: 8)
+                }
                 if !group.shorts.isEmpty, !group.talks.isEmpty {
                     Chips(choices: [("全部", false), ("简讯", true)], chosen: [isShort]) { isShort = $0; shown = Gathered.page }.plainRow()
                 }

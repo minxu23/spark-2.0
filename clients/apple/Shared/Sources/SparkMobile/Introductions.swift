@@ -51,14 +51,11 @@ extension Gathering {
         return "\(year)年" + introduction.held
     }
 
-    /// Where a meeting stands among the others: the later the larger.
+    /// Where a meeting stands among the others: the later the larger. Nothing where nobody knows when it was held.
     var heldOrder: Int {
         let parts = introduction.start.split(separator: "-").compactMap { Int($0) }
         if parts.count == 3 { return parts[0] * 10000 + parts[1] * 100 + parts[2] }
-        guard let month = introduction.held.firstMatch(of: /^(\d{1,2})月/).flatMap({ Int($0.1) }), let year = namedYear else {
-            let value = Calendar.current.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: Double(last)))
-            return (value.year ?? 0) * 10000 + (value.month ?? 0) * 100 + (value.day ?? 0)
-        }
+        guard let month = introduction.held.firstMatch(of: /^(\d{1,2})月/).flatMap({ Int($0.1) }), let year = beganYear else { return 0 }
         return year * 10000 + month * 100
     }
 

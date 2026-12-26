@@ -235,14 +235,16 @@ extension LocalLibrary {
     func isAbout(_ entry: Entry, away: Bool) -> Bool {
         guard !entry.source.isEmpty, ["会议", "播客"].contains(entry.category) else { return false }
         let named = entry.title == entry.source
+        // 「节目名」 or 「节目名 节目总结」, and no more: an episode may begin with the name of its programme and have such a part too.
+        let rest = entry.title.replacingOccurrences(of: entry.source, with: "").trimmingCharacters(in: .whitespaces.union(.punctuationCharacters))
+        let summarizes = named || ["节目总结", "总结"].contains(rest)
         func says(_ words: String) -> Bool {
             // What lies only on a service cannot be read here, so its name decides.
-            if away { return named }
+            if away { return entry.category == "播客" ? summarizes : named }
             return (try? text(entry))?.split(whereSeparator: \.isNewline).contains { Gatherings.heading($0) == words } == true
         }
         if entry.category == "会议" { return entry.role != nil || entry.title.hasPrefix("大会总结") || named && says("大会总结") }
-        // Episodes have a part 「节目总结」 too, so the name must speak of the programme first.
-        return (named || entry.title.contains("节目总结") || entry.role != nil && entry.title.hasPrefix(entry.source)) && says("节目总结")
+        return summarizes && says("节目总结")
     }
 
     /// The meetings or the programmes of one category, with those of a service.
@@ -267,7 +269,8 @@ extension LocalLibrary {
         }
         // Meetings go by when they were held, not by when their videos came.
         if meetings {
-            result.sort { ($0.name.isEmpty ? 1 : 0, -$0.heldOrder, $0.name) < ($1.name.isEmpty ? 1 : 0, -$1.heldOrder, $1.name) }
+            // Those of which nobody knows when they were held come after all others, the latest to arrive first.
+            result.sort { ($0.name.isEmpty ? 1 : 0, -$0.heldOrder, $0.heldOrder == 0 ? -$0.last : 0, $0.name) < ($1.name.isEmpty ? 1 : 0, -$1.heldOrder, $1.heldOrder == 0 ? -$1.last : 0, $1.name) }
         }
         return result
     }
