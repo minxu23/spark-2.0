@@ -419,9 +419,9 @@ extension View {
     }
 
     /// A page with no column beside it keeps to the middle of a wide window.
-    func centred() -> some View {
+    func centred(widest: CGFloat = BlueTopMeasure.widest) -> some View {
         // Not the list's own margins, which a plain list does not take at the sides.
-        frame(maxWidth: BlueTopMeasure.widest).frame(maxWidth: .infinity).background(Color.tone(.paper).ignoresSafeArea())
+        frame(maxWidth: widest).frame(maxWidth: .infinity).background(Color.tone(.paper).ignoresSafeArea())
     }
 
     /// Room for the bar that floats over the end of the page.

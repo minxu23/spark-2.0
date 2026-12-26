@@ -35,7 +35,7 @@ private struct ResearchPage: View {
             case .project(let id): ProjectPage(file: research.file(id), open: open)
             case .judgement(let project, let id): JudgementPage(file: research.file(project), id: id)
             }
-        } else { NoResearch().researchPage("研究") }
+        } else { List { NoResearch() }.researchPage("研究") }
     }
 }
 
@@ -48,7 +48,7 @@ struct ResearchStack: View {
         NavigationStack(path: $place.studies) {
             Group {
                 if let spot = place.studied { ResearchPage(spot: spot) { place.studies.append($0) } } else {
-                    ResearchProjects { place.studies.append(.project($0)) }.besidePages(.research)
+                    ResearchProjects { place.studies.append($0) }.besidePages(.research)
                 }
             }
             .navigationDestination(for: ResearchSpot.self) { ResearchPage(spot: $0) { place.studies.append($0) } }
@@ -58,7 +58,7 @@ struct ResearchStack: View {
 }
 
 private struct NoResearch: View {
-    var body: some View { List { Note(text: "连接支持研究项目的服务后可以使用。").plainRow() } }
+    var body: some View { Note(text: "连接支持研究项目的服务后可以使用。").plainRow() }
 }
 
 /// Reads a project when its page comes, and again when Spark does: rights and days may have changed meanwhile.
@@ -139,69 +139,205 @@ private struct ResearchFact: View {
 
 // MARK: Pages
 
-/// A project by its name, then what it is about and what waits in it.
-private struct ProjectRow: View {
-    let project: ResearchProject
-    let due: Int
+/// A judgement in 「待复核」: its words, how its evidence goes, where it belongs and its day.
+private struct WaitingCard: View {
+    let one: ResearchWaiting
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(simplified: project.name).lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(3)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { topic; Spacer(minLength: 0); state }
-                VStack(alignment: .leading, spacing: 2) { topic; state }
+        VStack(alignment: .leading, spacing: 0) {
+            Text(simplified: one.statement).lettered(.cardTitle).lineLimit(2)
+            CardFoot {
+                if let trend = one.trend { TrendMark(trend: trend) }
+                Text(simplified: one.project.name).lineLimit(1)
+            } day: {
+                DayMark(day: one.day, isDue: one.isDue, isToday: one.isToday)
             }
-            .lettered(.meta)
         }
-        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+        .foregroundStyle(Color.tone(.ink)).multilineTextAlignment(.leading)
+        .noteBox()
         .accessibilityElement(children: .combine)
     }
-
-    private var topic: some View { Text(simplified: project.topic).foregroundStyle(Color.tone(.muted)) }
-    private var state: some View { Text(due > 0 ? "\(due)项待复核" : shortDay(project.updated) + "更新").foregroundStyle(Color.tone(due > 0 ? .accent : .muted)).monospacedDigit() }
 }
 
-/// All projects. Whoever shows them gives them a title, and opens the one that was chosen.
+/// A project in 「全部项目」: its name, what it asks and what it has.
+private struct ProjectCard: View {
+    let listed: ResearchListed
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(simplified: listed.project.name).lettered(.cardTitle).lineLimit(2)
+            Text(simplified: listed.question.isEmpty ? "还没有判断" : listed.question).lettered(.excerpt).lineLimit(2).padding(.top, 6)
+            CardFoot {
+                if listed.fresh > 0 {
+                    Text("新增\(listed.fresh.words)条证据").font(.caption2.weight(.semibold)).foregroundStyle(Color.tone(.accent))
+                        .padding(.horizontal, 7).padding(.vertical, 2).background(Color.gray.opacity(0.13), in: Capsule())
+                }
+                if let judgements = listed.judgements, let evidence = listed.evidence { Text("\(judgements.words)个判断，\(evidence.words)条证据") }
+            } day: {
+                if !listed.day.isEmpty { DayMark(day: listed.day, isDue: listed.isDue, isToday: listed.isToday) }
+            }
+        }
+        .foregroundStyle(Color.tone(.ink)).multilineTextAlignment(.leading)
+        .noteBox()
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The last line of a card, with its day at the right. Large words go one below the other.
+private struct CardFoot<Words: View, Day: View>: View {
+    @ViewBuilder let words: Words
+    @ViewBuilder let day: Day
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+        layout {
+            words
+            if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
+            day.layoutPriority(1)
+        }
+        .lettered(.fine).foregroundStyle(Color.tone(.muted)).padding(.top, 9)
+    }
+}
+
+private struct TrendMark: View {
+    let trend: ResearchWaiting.Trend
+
+    var body: some View {
+        HStack(spacing: 3) {
+            switch trend {
+            case .stronger: Image(systemName: "arrow.up.right").accessibilityHidden(true); Text("走强")
+            case .weaker: Image(systemName: "arrow.down.right").accessibilityHidden(true); Text("减弱")
+            case .split: Text("有分歧")
+            case .steady: Text("无变化")
+            case .unproven: Text("暂无证据")
+            }
+        }
+        .fontWeight(.semibold).foregroundStyle(Color.tone(trend == .stronger ? .accent : trend == .weaker ? .warm : .muted)).lineLimit(1).fixedSize()
+    }
+}
+
+/// The day of the next review, with a red dot once it has come.
+private struct DayMark: View {
+    let day: String
+    let isDue, isToday: Bool
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if isDue { Circle().fill(.red).frame(width: 7, height: 7).accessibilityLabel("到期") }
+            Text(isToday ? "今天" : researchDay(day)).monospacedDigit()
+        }
+        .fontWeight(isDue ? .semibold : .regular).foregroundStyle(Color.tone(isDue ? .ink : .muted)).lineLimit(1).fixedSize()
+    }
+}
+
+/// 「研究项目」: what is to be looked at again, then all projects. Whoever shows them gives them a title, and opens what was chosen.
 /// The buttons for a new project and for the search are its own.
 struct ResearchProjects: View {
-    let open: (String) -> Void
+    let open: (ResearchSpot) -> Void
     @State private var isSearching = false
     @State private var typed = ""
     @FocusState private var typing: Bool
     @State private var adding = false
+    @State private var showsAll = false
+    /// Room for two columns.
+    @State private var isWide = false
     @Environment(MobileSession.self) private var session
+    @Environment(\.scenePhase) private var phase
+
+    private static let column: CGFloat = 440, gap: CGFloat = 20
 
     var body: some View {
-        Group { if let research = session.connection?.research { list(research) } else { NoResearch() } }
-            .pageList().centred().solidTop()
-            // It belongs to the service that was left.
-            .onChange(of: session.connection?.id) { (adding, isSearching, typed) = (false, false, "") }
-    }
-
-    private func list(_ research: Research) -> some View {
-        let words = typed.trimmingCharacters(in: .whitespaces)
-        let shown = research.projects?.filter { words.isEmpty || $0.name.localizedStandardContains(words) || $0.topic.localizedStandardContains(words) }
-        return List {
-            if let problem = research.problem { Note(text: problem, action: ("重试", { Task { await research.load() } })).plainRow() }
-            if let shown {
-                if shown.isEmpty { Note(text: words.isEmpty ? "暂无项目。" : "没找到「\(words)」").plainRow() }
-                ForEach(shown) { project in
-                    Button { open(project.id) } label: { ProjectRow(project: project, due: research.reviews.first { $0.id == project.id }?.count ?? 0) }
-                        .buttonStyle(.plain).linedRow(isLast: project.id == shown.last?.id)
+        let research = session.connection?.research
+        List {
+            if let research { content(research) } else { NoResearch() }
+        }
+        .pageList().centred(widest: isWide ? 2 * Self.column + Self.gap + 2 * BlueTopMeasure.margin : BlueTopMeasure.widest).solidTop()
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 2 * Self.column + Self.gap } action: { isWide = $0 }
+        .toolbar {
+            if research != nil {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("搜索研究项目", image: .search) { (isSearching, typed) = (!isSearching, "") }.tint(Color.tone(.ink))
+                    Menu("添加", systemImage: "plus") { Button("新建研究项目", systemImage: "folder.badge.plus") { adding = true } }.tint(Color.tone(.ink))
                 }
             }
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("新建研究项目", systemImage: "plus") { adding = true }.tint(Color.tone(.ink))
-                Button("搜索研究项目", image: .search) { (isSearching, typed) = (!isSearching, "") }.tint(Color.tone(.ink))
+        .safeAreaInset(edge: .top, spacing: 0) { if isSearching { field } }
+        .overlay { if let research, research.projects == nil, research.problem == nil { ProgressView("正在读取…") } }
+        .refreshable {
+            await research?.load()
+            await research?.loadListed()
+        }
+        .task(id: session.connection?.id) { await research?.load() }
+        .task(id: research?.listStamp) { await research?.loadListed() }
+        // Another day may have come, which changes nothing in the list.
+        .onChange(of: phase) { if phase == .active { Task { await research?.load(); await research?.loadListed() } } }
+        .sheet(isPresented: $adding) { if let research { NewProjectForm(research: research) { open(.project($0)) } } }
+        // It belongs to the service that was left.
+        .onChange(of: session.connection?.id) { (adding, isSearching, typed, showsAll) = (false, false, "", false) }
+    }
+
+    @ViewBuilder private func content(_ research: Research) -> some View {
+        let words = typed.trimmingCharacters(in: .whitespaces)
+        if let problem = research.listProblem {
+            Note(text: problem, action: ("重试", { Task { await research.load(); await research.loadListed() } })).plainRow()
+        }
+        if research.projects != nil {
+            // A search shows projects only, over the whole width.
+            if isWide, words.isEmpty {
+                HStack(alignment: .top, spacing: Self.gap) {
+                    VStack(alignment: .leading, spacing: 10) { waiting(research) }.frame(maxWidth: .infinity)
+                    VStack(alignment: .leading, spacing: 10) { projects(research, words) }.frame(maxWidth: .infinity)
+                }
+                .placed()
+            } else {
+                Group {
+                    if words.isEmpty { waiting(research) }
+                    projects(research, words)
+                }
+                .placed()
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) { if isSearching { field } }
-        .overlay { if research.projects == nil, research.problem == nil { ProgressView("正在读取…") } }
-        .refreshable { await research.load() }
-        .task { await research.load() }
-        .sheet(isPresented: $adding) { NewProjectForm(research: research) { open($0) } }
+    }
+
+    @ViewBuilder private func waiting(_ research: Research) -> some View {
+        let all = research.waiting
+        // More may come while the projects are read.
+        head("待复核", research.isReadingList ? nil : "\(all.count.words)条") {
+            if all.count > 3 {
+                Button { showsAll.toggle() } label: {
+                    HStack(spacing: 4) {
+                        Text(showsAll ? "收起" : "全部")
+                        Image(systemName: showsAll ? "chevron.up" : "chevron.down").imageScale(.small).accessibilityHidden(true)
+                    }
+                    .lettered(.action).foregroundStyle(Color.tone(.accent)).frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        ForEach(showsAll ? all : Array(all.prefix(3))) { one in
+            Button { open(.judgement(project: one.project.id, id: one.thesis)) } label: { WaitingCard(one: one) }.buttonStyle(.plain)
+        }
+        if all.isEmpty, !research.isReadingList { Note(text: "写下假设后，到期会列在这里") }
+    }
+
+    @ViewBuilder private func projects(_ research: Research, _ words: String) -> some View {
+        let shown = research.listed.filter { words.isEmpty || $0.project.name.localizedStandardContains(words) || $0.project.topic.localizedStandardContains(words) }
+        head("全部项目", "\(shown.count.words)个") {}
+        ForEach(shown) { listed in
+            Button { open(.project(listed.project.id)) } label: { ProjectCard(listed: listed) }.buttonStyle(.plain)
+        }
+        if shown.isEmpty { Note(text: words.isEmpty ? "暂无项目。" : "没找到「\(words)」") }
+    }
+
+    private func head(_ title: String, _ count: String?, @ViewBuilder trailing: () -> some View) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(title).lettered(.listName).foregroundStyle(Color.tone(.ink)).accessibilityAddTraits(.isHeader)
+            if let count { Text(count).lettered(.byline).foregroundStyle(Color.tone(.muted)) }
+            Spacer(minLength: 0)
+            trailing()
+        }
+        .frame(minHeight: 44).padding(.top, 8)
     }
 
     private var field: some View {
@@ -218,6 +354,14 @@ struct ResearchProjects: View {
         .padding(.horizontal, 21).padding(.vertical, 6).background(Color.tone(.paper))
         // It has to be on the screen first.
         .onAppear { typing = true }
+    }
+}
+
+private extension View {
+    /// As a row of the page of all projects, on the page itself.
+    func placed() -> some View {
+        listRowInsets(EdgeInsets(top: 5, leading: BlueTopMeasure.margin, bottom: 5, trailing: BlueTopMeasure.margin))
+            .listRowSeparator(.hidden).listRowBackground(PageRowGround()).selectionDisabled()
     }
 }
 

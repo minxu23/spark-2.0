@@ -94,6 +94,41 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
         #expect(research.projects?.map(\.name) == ["项目"])
     }
 
+    @Test func theListHasEveryJudgementWithADay() async throws {
+        let (_, research, _) = try await file()
+        let now = Date(timeIntervalSince1970: 100 * 86_400)
+        await research.load()
+        // Before the project is read, the list of today says what waits.
+        #expect(research.waiting(now: now).map(\.thesis) == ["t"] && research.waiting(now: now).map(\.trend) == [nil])
+        #expect(research.isReadingList && research.listed.map(\.judgements) == [nil])
+        projects.get { _ in
+            func judged(_ id: String, _ seq: Int, _ day: String, _ status: String = "pending") -> [String: Any] {
+                record("thesis", id, seq, ["statement": id, "status": status, "owner": "owner", "nextReview": day])
+            }
+            return answer([judged("late", 1, "2026-01-05"), judged("today", 2, "2026-02-01"), judged("later", 3, "2026-03-01"), judged("undated", 4, ""),
+                           judged("done", 5, "2026-01-01", "refuted"), record("evidence", "x", 6, ["material": "m"]),
+                           record("link", "l", Int(now.timeIntervalSince1970), ["evidence": "x", "relation": "opposes", "target": ["type": "thesis", "id": "today"]]),
+                           record("link", "old", 7, ["evidence": "x", "relation": "supports", "target": ["type": "thesis", "id": "late"]])])
+        }
+        await research.loadListed()
+        let waiting = research.waiting(now: now)
+        #expect(waiting.map(\.thesis) == ["late", "today", "later"])
+        #expect(waiting.map(\.isDue) == [true, true, false] && waiting.map(\.isToday) == [false, true, false])
+        #expect(waiting.map(\.trend) == [.steady, .weaker, .unproven])
+        let listed = try #require(research.listed.first)
+        #expect(listed.judgements == 5 && listed.evidence == 2 && listed.question == "late" && listed.day == "2026-02-01" && listed.isDue && listed.isToday)
+        #expect(!research.isReadingList && research.listProblem == nil)
+    }
+
+    @Test func nothingWaitsInAProjectThatRefuses() async throws {
+        let (_, research, file) = try await file()
+        await research.load()
+        #expect(research.waiting.count == 1)
+        projects.get { _ in .refusal(404, "not_found") }
+        await file.load()
+        #expect(research.waiting.isEmpty && research.listed.count == 1)
+    }
+
     @Test func onlyNewVersionsAreAskedFor() async throws {
         let (_, _, file) = try await file()
         projects.get {

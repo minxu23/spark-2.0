@@ -13,6 +13,8 @@ import SparkCore
         /// The one that has waited longest.
         public let first: ResearchDue
         public let count: Int
+        /// All of them, in the order in which they have waited.
+        let all: [ResearchDue]
     }
 
     /// Nil until they were read.
@@ -53,7 +55,7 @@ import SparkCore
             let names = Set(found.map(\.id))
             for file in files.values where !names.contains(file.id) { file.close(isGone: true) }
             projects = found.sorted { ($0.updated, $0.id) > ($1.updated, $1.id) }
-            reviews = due.filter { names.contains($0.id) }.compactMap { one in one.reviews.first.map { Review(id: one.id, name: one.name, first: $0, count: one.reviews.count) } }
+            reviews = due.filter { names.contains($0.id) }.compactMap { one in one.reviews.first.map { Review(id: one.id, name: one.name, first: $0, count: one.reviews.count, all: one.reviews) } }
                 .sorted { ($0.first.date, $0.id) < ($1.first.date, $1.id) }
             loading = false
         } catch {
