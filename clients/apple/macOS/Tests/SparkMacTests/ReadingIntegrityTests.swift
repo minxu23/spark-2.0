@@ -427,7 +427,7 @@ struct ReadingIntegrityTests {
         #expect(revised.articles.first?.id == item.id)
         let changed = ReadingJournal(revised.location, defaults: prefs)
         let pending = try #require(changed.marks(path).first)
-        #expect(pending.block == -1)
+        #expect(pending.block == ReadingJournal.anywhere)
         #expect(pending.start == left.count + 1)
         #expect(pending.quote == anchor.quote && pending.comment == anchor.comment)
         try put(original, at: path, in: root)
