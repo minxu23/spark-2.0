@@ -1,0 +1,517 @@
+import CryptoKit
+import Foundation
+import Observation
+import SparkCore
+
+/// Brings the library of the person's own Mac to this phone or tablet, over the local network.
+///
+/// Only one direction for now: what was changed, translated or deleted here stays as it is here.
+/// The articles have the names that a cable gave them, so whoever was filled by cable goes on without a second copy.
+@MainActor @Observable public final class MacSync {
+    /// What this device and the Mac had in common about one article.
+    struct Pair: Codable, Sendable, Equatable {
+        /// The token of the text that was taken over. Empty when it is not known.
+        var text: String
+        /// The revision of the article here at that moment. Zero when it was changed here before.
+        var rev: Int
+        var state = ""
+        var base: MacShare.State?
+        /// The marks here, by the keys of the Mac. One that is no longer there was taken away here.
+        var marks = [String: UUID]()
+        /// Some marks found no place in the text that lies here.
+        var misses: Bool?
+        /// Files that stayed on the Mac.
+        var left: [MacShare.Article.Left]?
+        /// Both sides changed the text. That of this device stays.
+        var isHeld: Bool?
+        /// It went into the trash because the Mac deleted it.
+        var isBuried: Bool?
+    }
+
+    private struct Contents: Codable {
+        var version = 1
+        var library = "", name = ""
+        /// Set once everything of a list was taken over.
+        var stamp: String?
+        var last: Date?
+        var takesLarge = false
+        var pairs = [String: Pair]()
+    }
+
+    public struct Kept: Identifiable, Sendable, Equatable {
+        public let id, title: String
+        /// The names of files that stayed on the Mac. Empty for an article that was changed on both sides.
+        public let files: [String]
+    }
+
+    public private(set) var isPaired: Bool
+    /// The name of the Mac.
+    public private(set) var name = ""
+    public private(set) var last: Date?
+    public private(set) var isWorking = false
+    public private(set) var progress: (done: Int, all: Int)?
+    /// The Mac reads its library for the first time and has not answered yet.
+    public private(set) var isWaiting = false
+    public private(set) var problem: String?
+    /// The Mac did not answer. That is common, because it sleeps or is somewhere else.
+    public private(set) var isAway = false
+    /// Changed on both sides.
+    public private(set) var held = [Kept]()
+    /// With files that are too large for this device.
+    public private(set) var left = [Kept]()
+
+    @ObservationIgnored private let library: LocalLibrary
+    @ObservationIgnored private let device: any DeviceStore
+    @ObservationIgnored private let send: SparkTransport.Send
+    @ObservationIgnored private let pause: @Sendable (Duration) async throws -> Void
+    @ObservationIgnored weak var session: MobileSession?
+    @ObservationIgnored private var contents = Contents()
+    @ObservationIgnored private var isLoaded = false
+    @ObservationIgnored private var client: MacClient?
+    @ObservationIgnored private var round: Task<Void, Never>?
+    @ObservationIgnored private var following: Task<Void, Never>?
+
+    init(library: LocalLibrary, device: any DeviceStore, send: @escaping SparkTransport.Send, pause: @escaping @Sendable (Duration) async throws -> Void) {
+        (self.library, self.device, self.send, self.pause) = (library, device, send, pause)
+        isPaired = !device.isEmpty
+        load()
+    }
+
+    private var folder: URL { library.root.appending(path: "Mac") }
+    private var file: URL { folder.appending(path: "pairs.json") }
+    private var arriving: URL { folder.appending(path: "Incoming") }
+
+    /// An iPad and a Duo have room for files that a phone leaves on the Mac.
+    public var takesLarge: Bool {
+        get { contents.takesLarge }
+        set {
+            guard load(), newValue != contents.takesLarge else { return }
+            // The list is gone through again, for the files that were left out.
+            (contents.takesLarge, contents.stamp) = (newValue, nil)
+            try? save()
+        }
+    }
+
+    private var limit: Int64 { contents.takesLarge ? MacShare.largestThere : MacShare.largest }
+
+    /// Never writes over a file that it could not read, such as on a locked phone.
+    @discardableResult private func load() -> Bool {
+        guard !isLoaded else { return true }
+        do {
+            let read = try JSONDecoder().decode(Contents.self, from: Data(contentsOf: file))
+            guard read.version == 1 else { return false }
+            contents = read
+        } catch CocoaError.fileReadNoSuchFile {} catch is DecodingError {
+            // Nothing in it is the person's own. Everything is compared again by what lies here.
+            contents = Contents()
+        } catch { return false }
+        isLoaded = true
+        (name, last) = (contents.name, contents.last)
+        return true
+    }
+
+    private func save() throws {
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try JSONEncoder().encode(contents).write(to: file, options: LocalLibrary.options)
+        } catch { throw LocalLibrary.Problem.disk }
+    }
+
+    // MARK: Pairing
+
+    /// The Mac allowed this device. One Mac at a time.
+    func adopt(_ new: SavedDevice) -> Bool {
+        if let old = device.load(), old.token != new.token {
+            let client = MacClient(route: old.route, token: old.token, send: send)
+            Task { try? await client.leave() }
+        }
+        guard device.save(new) else { return false }
+        round?.cancel()
+        (client, isPaired, problem, isAway) = (nil, true, nil, false)
+        return true
+    }
+
+    /// The articles stay. False when the Mac did not hear of it.
+    @discardableResult public func disconnect() async -> Bool {
+        let old = client ?? device.load().map { MacClient(route: $0.route, token: $0.token, send: send) }
+        rest()
+        forget(nil)
+        guard let old else { return true }
+        do { try await old.leave() } catch let problem as ReadingProblem where problem.endsSession {} catch { return false }
+        return true
+    }
+
+    private func forget(_ message: String?) {
+        device.clear()
+        (client, isPaired, problem, isAway) = (nil, false, message, false)
+    }
+
+    // MARK: When
+
+    /// While the app is open, the Mac is asked again every minute. That is one short question as long as nothing changed.
+    public func resume() {
+        guard isPaired, following == nil else { return }
+        following = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.run()
+                guard let pause = self?.pause, (try? await pause(.seconds(60))) != nil else { return }
+            }
+        }
+    }
+
+    /// Before the app sleeps. What is on its way goes on from there the next time.
+    public func rest() {
+        following?.cancel()
+        following = nil
+        round?.cancel()
+    }
+
+    public func run() async {
+        while let round {
+            await round.value
+            // One that was cut short when the app was left does not count.
+            guard round.isCancelled else { return }
+            await Task.yield()
+        }
+        guard isPaired else { return }
+        let task = Task { await self.work() }
+        round = task
+        isWorking = true
+        await task.value
+        (round, isWorking, progress, isWaiting) = (nil, false, nil, false)
+    }
+
+    private func work() async {
+        guard load() else { return }
+        if client == nil {
+            // A locked phone does not show it.
+            guard let saved = device.load() else { return }
+            client = MacClient(route: saved.route, token: saved.token, send: send)
+        }
+        guard let client else { return }
+        do {
+            guard try await client.status().state == .allowed else { throw ReadingProblem.refused(status: 403, reason: "access_denied") }
+            (isAway, problem) = (false, nil)
+            defer { try? save() }
+            try await take(client)
+        } catch is CancellationError {
+        } catch let failure as ReadingProblem {
+            guard client === self.client else { return }
+            switch failure {
+            case .expired: forget("这台设备和 Mac 已经超过 30 天没有联系。请重新扫码配对，已经同步的资料都还在。")
+            case _ where failure.endsSession: forget("Mac 上已经移除了这台设备。需要同步时请重新扫码，已经同步的资料都还在。")
+            case .unreachable, .lost: isAway = true
+            case .certificate: problem = "连到的电脑不是配对时的那一台，没有同步。"
+            case .refused(507, _): problem = "Mac 的磁盘空间不够，这次没有同步完。"
+            case .refused(503, _): problem = "Mac 上的资料库现在打不开。请在 Mac 上打开 Spark 看一下。"
+            default: problem = "Mac 的答复无法读取，请把两边的 Spark 都更新后再试。"
+            }
+        } catch { if !Task.isCancelled { problem = MobileSession.message(error) } }
+    }
+
+    // MARK: One round
+
+    private func list(_ client: MacClient) async throws -> MacShare.Library {
+        while true {
+            do { return try await client.call(MacShare.Operation.library.rawValue, ["since": contents.stamp ?? "", "large": contents.takesLarge]) } catch ReadingProblem.refused(503, "preparing") {
+                isWaiting = true
+                try await pause(.seconds(3))
+            }
+        }
+    }
+
+    private func take(_ client: MacClient) async throws {
+        let list = try await list(client)
+        isWaiting = false
+        if list.library != contents.library {
+            // The same articles have the same names there, and are compared by what they are.
+            (contents.library, contents.pairs, contents.stamp) = (list.library, [:], nil)
+        }
+        (contents.name, name) = (list.name, list.name)
+        if let items = list.items {
+            let isWhole = try await take(items, gone: list.gone ?? [], client)
+            // What failed is looked at again the next time.
+            contents.stamp = isWhole ? list.stamp : nil
+        }
+        (contents.last, last) = (Date(), Date())
+        await tell()
+        try? FileManager.default.removeItem(at: arriving)
+    }
+
+    /// False when something is still missing.
+    private func take(_ items: [MacShare.Row], gone: [String], _ client: MacClient) async throws -> Bool {
+        var isWhole = true, saved = Date(), changed = false, failed = 0
+        func keep(_ always: Bool = false) throws {
+            guard always || saved.timeIntervalSinceNow < -5 else { return }
+            try save()
+            saved = Date()
+        }
+        for id in gone { if try await bury(id) { changed = true } }
+
+        // First what costs nothing, so that the number of the others is known.
+        var wanted = [MacShare.Row]()
+        for (index, row) in items.enumerated() where LocalLibrary.isName(row.id) && row.id.hasPrefix("mac-") {
+            if index % 50 == 0 { try Task.checkCancellation(); await Task.yield() }
+            if try await needs(row) { wanted.append(row) }
+        }
+        if !wanted.isEmpty { progress = (0, wanted.count) }
+        for (index, row) in wanted.enumerated() {
+            do { if try await fetch(row, client) { changed = true } else { isWhole = false } } catch ReadingProblem.refused(404, _) {
+                // Changed or deleted on the Mac in the meantime.
+                isWhole = false
+            } catch let problem as ReadingProblem where Self.isOfOne(problem) {
+                // One article that cannot be handed out must not keep the others away.
+                (isWhole, failed) = (false, failed + 1)
+            }
+            progress = (index + 1, wanted.count)
+            try keep()
+            if (index + 1) % 100 == 0 { await session?.local?.refreshLists() }
+        }
+        try keep(true)
+
+        let known = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let states = items.filter { row in contents.pairs[row.id].map { $0.state != row.state && $0.isBuried != true } == true }.map(\.id)
+        for start in stride(from: 0, to: states.count, by: MacShare.batch) {
+            let ids = Array(states[start..<min(start + MacShare.batch, states.count)])
+            let answer: MacShare.States = try await client.call(MacShare.Operation.states.rawValue, ["ids": ids])
+            for id in ids {
+                guard let one = answer.items[id], let row = known[id] else { isWhole = false; continue }
+                if try await apply(one, to: row) { changed = true }
+            }
+            session?.local?.store.flush()
+            try keep()
+        }
+        if changed { await session?.local?.refreshLists() }
+        if failed > 0 { problem = "有 \(failed) 篇没能同步过来，其他的都已完成。之后会自动再试。" }
+        return isWhole
+    }
+
+    /// Whether the trouble lies in one article and not in the Mac, the network or the pairing.
+    private static func isOfOne(_ problem: ReadingProblem) -> Bool {
+        switch problem {
+        case .unreadable, .refused(500, _): true
+        default: false
+        }
+    }
+
+    // MARK: Texts
+
+    /// Whether the article has to be asked for. What can be settled without the Mac is settled here.
+    private func needs(_ row: MacShare.Row) async throws -> Bool {
+        guard let entry = try await library.entry(row.id) else {
+            // Deleted here for good, or written by a newer Spark.
+            if try await library.deleted(row.id) != nil { return false }
+            return try await !library.isBroken(row.id)
+        }
+        guard entry.origin == PhoneCopy.origin else { return false }
+        var pair = contents.pairs[row.id]
+        if entry.archived {
+            // Only what this went through itself comes back by itself.
+            guard pair?.isBuried == true else { return false }
+            try await library.setArchived(row.id, false)
+            pair?.isBuried = nil
+            contents.pairs[row.id] = pair
+        }
+        if let pair {
+            let isUntouched = entry.rev == pair.rev
+            if pair.text == row.text { return isUntouched && contents.takesLarge && pair.left?.contains { $0.size <= limit } == true }
+            if !isUntouched { contents.pairs[row.id]?.isHeld = true }
+            return isUntouched
+        }
+        guard let known = row.known else {
+            // Never written again since it came. Whether it is the same is only seen with the article itself.
+            return true
+        }
+        guard let own = try await digests(row.id) else { return false }
+        // Nothing was ever done with it on the Mac, so whatever comes later is new.
+        let beginning = row.state.isEmpty ? MacShare.State() : nil
+        if own == (known.content, known.files) {
+            guard known.isCurrent else { return true }
+            contents.pairs[row.id] = Pair(text: row.text, rev: entry.rev, base: beginning)
+        } else {
+            contents.pairs[row.id] = Pair(text: known.isCurrent ? row.text : "", rev: 0, base: beginning, isHeld: known.isCurrent ? nil : true)
+        }
+        return false
+    }
+
+    private func digests(_ id: String) async throws -> (content: String, files: String)? {
+        do { return try await library.digests(id) } catch LocalLibrary.Problem.missing { return nil }
+    }
+
+    /// False when the article here changed meanwhile.
+    private func fetch(_ row: MacShare.Row, _ client: MacClient) async throws -> Bool {
+        let new: MacShare.Article = try await client.call(MacShare.Operation.article.rawValue, ["id": row.id, "large": contents.takesLarge])
+        // The names become names of files here.
+        guard new.id == row.id, new.files.allSatisfy({ $0.digest.wholeMatch(of: /[0-9a-f]{64}/) != nil && (1...Int(MacShare.largestThere)).contains($0.size) }) else { throw ReadingProblem.unreadable }
+        let entry = try await library.entry(row.id), known = new.known
+        var pair = contents.pairs[row.id] ?? Pair(text: "", rev: 0)
+        let isNew = contents.pairs[row.id] == nil
+        pair.left = new.left.isEmpty ? nil : new.left
+        if let entry, let own = try await digests(row.id) {
+            if own == (known.content, known.files) {
+                (pair.text, pair.rev, pair.isHeld) = (new.text, isNew || entry.rev == pair.rev ? entry.rev : 0, nil)
+                contents.pairs[row.id] = pair
+                return true
+            }
+            // Nobody knows what it was like when it came. After the first revision somebody worked on it here.
+            if isNew, row.known == nil, entry.rev > 1 {
+                (pair.text, pair.rev, pair.isHeld) = ("", 0, true)
+                contents.pairs[row.id] = pair
+                return true
+            }
+        }
+        let here = Set((entry?.files ?? []).map(\.digest))
+        var arrived = [String: URL]()
+        for file in new.files where !here.contains(file.digest) && arrived[file.digest] == nil { arrived[file.digest] = try await download(file, of: row.id, client) }
+        try Task.checkCancellation()
+        guard let rev = try await library.receive(new, files: arrived, over: entry?.rev) else { return false }
+        (pair.text, pair.rev, pair.isHeld) = (new.text, rev, nil)
+        if entry == nil { pair.base = MacShare.State() }
+        // The words of a mark may stand in this text.
+        if pair.misses == true { (pair.state, pair.misses) = ("?", nil) }
+        contents.pairs[row.id] = pair
+        return true
+    }
+
+    /// Goes on where an earlier attempt stopped.
+    private func download(_ file: MacShare.Article.File, of id: String, _ client: MacClient) async throws -> URL {
+        let place = arriving.appending(path: file.digest), manager = FileManager.default
+        do {
+            try manager.createDirectory(at: arriving, withIntermediateDirectories: true)
+            if !manager.fileExists(atPath: place.path) { try Data().write(to: place, options: LocalLibrary.options) }
+        } catch { throw LocalLibrary.Problem.disk }
+        for attempt in 0..<2 {
+            guard let handle = try? FileHandle(forUpdating: place) else { throw LocalLibrary.Problem.disk }
+            defer { try? handle.close() }
+            var size = Int((try? handle.seekToEnd()) ?? 0)
+            while size < file.size {
+                let part = try await client.data(MacShare.Operation.file.rawValue, ["id": id, "digest": file.digest, "offset": size])
+                guard !part.isEmpty, part.count <= file.size - size else { throw ReadingProblem.unreadable }
+                do { try handle.write(contentsOf: part) } catch { throw LocalLibrary.Problem.disk }
+                size += part.count
+            }
+            try? handle.synchronize()
+            if size == file.size, await Self.digest(of: place) == file.digest { return place }
+            // What lay there before may have been something else. Only one more attempt, from the beginning.
+            do { try handle.truncate(atOffset: 0) } catch { throw LocalLibrary.Problem.disk }
+            if attempt == 1 { break }
+        }
+        throw ReadingProblem.unreadable
+    }
+
+    private nonisolated static func digest(of file: URL) async -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        var hash = SHA256()
+        while let part = try? handle.read(upToCount: 1 << 20), !part.isEmpty { hash.update(data: part) }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Deleted on the Mac. It lies in the trash here with its notes, unless its text was changed here.
+    private func bury(_ id: String) async throws -> Bool {
+        guard let pair = contents.pairs[id], pair.isBuried != true, let entry = try await library.entry(id), !entry.archived, entry.rev == pair.rev else { return false }
+        try await library.setArchived(id, true)
+        contents.pairs[id]?.isBuried = true
+        contents.pairs[id]?.isHeld = nil
+        return true
+    }
+
+    // MARK: Marks, notes and choices
+
+    /// Takes over what changed on the Mac since the last time. What was changed or taken away here stays so.
+    private func apply(_ one: MacShare.States.One, to row: MacShare.Row) async throws -> Bool {
+        guard var pair = contents.pairs[row.id], let store = session?.local?.store, let entry = try await library.entry(row.id) else { return false }
+        let state = one.state, key = ShelfItem.Key(kind: .doc, id: row.id)
+        // Nil when nobody knows what this article had when it came. Then nothing is taken away.
+        var base = pair.base
+        if base == nil, let first = state.first {
+            var brought = MacShare.State()
+            brought.marks = first.marks.map { key, note in .init(key: key, quote: "", nth: 0, count: 0, note: note) }
+            (brought.tags, brought.reflection, brought.starred, brought.later) = (first.tags, first.reflection, first.starred, first.later)
+            base = brought
+        }
+        var places = [String: Highlight]()
+        let unplaced = state.marks.filter { pair.marks[$0.key] == nil }
+        if !unplaced.isEmpty {
+            let body: String
+            do { body = try await library.text(entry) } catch LocalLibrary.Problem.missing { return false }
+            places = await Self.places(unplaced, in: body, title: entry.title)
+        }
+        let old = base ?? MacShare.State(), before = Dictionary(old.marks.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        var linked = pair.marks, misses = false
+        let isKept = store.change(key, tells: false) { record in
+            var used = Set(linked.values)
+            for mark in state.marks {
+                if let id = linked[mark.key] {
+                    guard let index = record.highlights.firstIndex(where: { $0.id == id }) else { continue }
+                    Self.note(&record.highlights[index], mark.note, before[mark.key]?.note ?? "")
+                    continue
+                }
+                // The cable brought it, or the person marked the same words here.
+                let place = places[mark.key]
+                let same = record.highlights.firstIndex { have in
+                    guard !used.contains(have.id), have.quote == mark.quote else { return false }
+                    return before[mark.key] != nil || place.map { ($0.paragraph, $0.leaf, $0.start) == (have.paragraph, have.leaf, have.start) } ?? true
+                }
+                if let same {
+                    linked[mark.key] = record.highlights[same].id
+                    used.insert(record.highlights[same].id)
+                    Self.note(&record.highlights[same], mark.note, before[mark.key]?.note ?? "")
+                } else if before[mark.key] != nil {
+                    // It was here once, so it was taken away here.
+                    linked[mark.key] = UUID()
+                } else if let place {
+                    linked[mark.key] = place.id
+                    used.insert(place.id)
+                    record.highlights.append(place)
+                } else { misses = true }
+            }
+            let now = Set(state.marks.map(\.key))
+            for (key, id) in linked where !now.contains(key) {
+                if let index = record.highlights.firstIndex(where: { $0.id == id }), record.highlights[index].note == before[key]?.note ?? "" { record.highlights.remove(at: index) }
+                linked[key] = nil
+            }
+            let tags = ArticleTags.joined(record.tags, state.tags, base: Set(old.tags))
+            if Set(tags) != Set(record.tags) { record.setTags(tags) }
+            record.reflection = Self.words(record.reflection, state.reflection, old.reflection)
+            if state.starred != old.starred || base == nil && state.starred { record.starred = state.starred ? LocalFlag(value: true, was: false) : nil }
+            if state.later != old.later || base == nil && state.later { record.later = state.later ? LocalFlag(value: true, was: false) : nil }
+        }
+        // The phone may have been locked meanwhile.
+        guard isKept else { throw LocalLibrary.Problem.closed }
+        var kept = state
+        kept.first = nil
+        (pair.state, pair.base, pair.marks, pair.misses) = (one.token, kept, linked, misses ? true : nil)
+        contents.pairs[row.id] = pair
+        return true
+    }
+
+    private nonisolated static func places(_ marks: [MacShare.State.Mark], in body: String, title: String) async -> [String: Highlight] {
+        let text = MarkedText(body, title: title), now = Date()
+        return marks.reduce(into: [:]) { $0[$1.key] = text.highlight($1, at: now) }
+    }
+
+    private static func note(_ mark: inout Highlight, _ note: String, _ base: String) {
+        let new = words(mark.note, note, base)
+        guard new != mark.note else { return }
+        (mark.note, mark.updated) = (new, Date())
+    }
+
+    /// Where both wrote, both are kept.
+    static func words(_ mine: String, _ theirs: String, _ base: String) -> String {
+        if mine == theirs || theirs == base || mine.contains(theirs) && !theirs.isEmpty { return mine }
+        if mine == base || theirs.contains(mine) { return theirs }
+        return theirs.isEmpty ? mine : theirs + "\n\n" + mine
+    }
+
+    /// What the person may want to know of, by title.
+    private func tell() async {
+        var both = [Kept](), large = [Kept]()
+        for (id, pair) in contents.pairs where pair.isHeld == true || pair.left != nil {
+            guard let entry = try? await library.entry(id), !entry.archived else { continue }
+            if pair.isHeld == true { both.append(.init(id: id, title: entry.title, files: [])) }
+            if let files = pair.left { large.append(.init(id: id, title: entry.title, files: files.map(\.name))) }
+        }
+        (held, left) = (both.sorted { $0.title < $1.title }, large.sorted { $0.title < $1.title })
+    }
+}

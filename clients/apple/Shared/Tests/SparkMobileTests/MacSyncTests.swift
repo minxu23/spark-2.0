@@ -1,0 +1,251 @@
+import Foundation
+import SparkCore
+import Testing
+@testable import SparkMobile
+
+/// A Mac that answers from memory. Everything in it is made up.
+actor FakeMac {
+    var library = "one"
+    var copies = [String: PhoneCopy.Article]()
+    var states = [String: MacShare.State]()
+    var known = [String: MacShare.Known]()
+    var gone = [String]()
+    var left = [String: [MacShare.Article.Left]]()
+    var down = false, ended = false, preparing = 0
+    /// So many parts of files arrive before the connection breaks.
+    var parts = Int.max
+    var damage = false
+    private(set) var asked = [String]()
+
+    func set(_ change: @Sendable (isolated FakeMac) -> Void) { change(self) }
+    func clear() { asked = [] }
+
+    private func article(_ id: String) -> MacShare.Article? {
+        copies[id].map { copy in
+            var made = MacShare.Article(copy, id: id, text: "", left: left[id] ?? [])
+            made.text = String(SparkTransport.fingerprint(Data((made.known.content + made.known.files).utf8)).prefix(32))
+            return made
+        }
+    }
+
+    nonisolated var send: SparkTransport.Send { { request, _, _ in try await self.answer(request) } }
+
+    private func answer(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        guard !down else { throw ReadingProblem.unreachable }
+        let operation = request.url!.lastPathComponent, input = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any] ?? [:]
+        asked.append(operation)
+        func reply(_ status: Int, _ data: Data) -> (Data, HTTPURLResponse) { (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!) }
+        func refuse(_ status: Int, _ reason: String) -> (Data, HTTPURLResponse) { reply(status, Data(#"{"error":"\#(reason)"}"#.utf8)) }
+        guard !ended else { return refuse(403, "access_denied") }
+        switch operation {
+        case "pair_status": return reply(200, Data(#"{"id":"phone","state":"allowed","expires":4000000000,"service":"personal"}"#.utf8))
+        case "pair_leave": return reply(200, Data(#"{"revoked":true}"#.utf8))
+        case "library":
+            if preparing > 0 { preparing -= 1; return refuse(503, "preparing") }
+            let rows = copies.keys.sorted().map { MacShare.Row(id: $0, text: article($0)!.text, state: states[$0]?.token ?? "", known: known[$0]) }
+            let stamp = SparkTransport.fingerprint(Data((rows.map { $0.id + $0.text + $0.state } + gone + [library]).joined(separator: "|").utf8))
+            let same = input["since"] as? String == stamp
+            return reply(200, try JSONEncoder().encode(MacShare.Library(library: library, name: "合成 Mac", stamp: stamp, items: same ? nil : rows, gone: same ? nil : gone)))
+        case "states":
+            let ids = input["ids"] as! [String]
+            return reply(200, try JSONEncoder().encode(MacShare.States(items: ids.reduce(into: [:]) { let state = states[$1] ?? .init(); $0[$1] = .init(token: state.token, state: state) })))
+        case "article":
+            guard let made = article(input["id"] as! String) else { return refuse(404, "not_found") }
+            return reply(200, try JSONEncoder().encode(made))
+        case "file":
+            guard parts > 0 else { throw ReadingProblem.lost }
+            parts -= 1
+            let file = copies[input["id"] as! String]!.files.first { SparkTransport.fingerprint($0.data) == input["digest"] as? String }!
+            let offset = input["offset"] as! Int
+            // Smaller parts than the real ones.
+            return reply(200, damage ? Data(repeating: 0, count: min(4, file.data.count - offset)) : file.data[offset..<min(offset + 4, file.data.count)])
+        default: return refuse(404, "unknown_operation")
+        }
+    }
+}
+
+@MainActor struct MacSyncTests {
+    private let root = FileManager.default.temporaryDirectory.appending(path: "SparkMacSync-" + UUID().uuidString)
+    private let mac = FakeMac()
+
+    private static func copy(_ key: String, _ body: String, title: String = "合成文章", files: [PhoneCopy.Article.File] = []) -> PhoneCopy.Article {
+        var copy = PhoneCopy.Article()
+        (copy.key, copy.title, copy.category, copy.body, copy.files) = (key, title, "剪藏", body, files)
+        (copy.created, copy.updated) = (Date(timeIntervalSince1970: 1_790_000_000), Date(timeIntervalSince1970: 1_790_000_000))
+        return copy
+    }
+
+    private static func state(_ marked: String, notes: [String] = [], _ change: (inout MacShare.State) -> Void = { _ in }) -> MacShare.State {
+        var state = MacShare.State()
+        state.marks = MarkedText.inline(marked, title: "合成文章", notes: notes).marks
+        change(&state)
+        return state
+    }
+
+    private func session() -> MobileSession {
+        let route = try! ServiceRoute(addresses: [URL(string: "https://synthetic.local:18764")!], certificate: FakeService.certificate)
+        let session = MobileSession(store: MemoryStore(), library: LocalLibrary(root), mac: MemoryStore(.init(service: .personal, route: route, token: "phone")), send: mac.send,
+                                    pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
+        session.openLibrary()
+        return session
+    }
+
+    private func put(_ copies: [PhoneCopy.Article]) async {
+        await mac.set { mac in for copy in copies { mac.copies[PhoneCopy.name(copy.key)] = copy } }
+    }
+
+    @Test func aLibraryArrivesWithItsMarksAndIsAskedForOnlyOnce() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let picture = Data("一张合成的图片".utf8), id = PhoneCopy.name("甲")
+        await put([Self.copy("甲", "一段\u{F5A0}重要\u{F5A1}的话。\n\n又一次重要。", files: [.init(name: "图.png", data: picture)]), Self.copy("乙", "另一篇。")])
+        let marked = Self.state("一段\u{F5A0}重要\u{F5A1}的话。\n\n又一次重要。", notes: ["批注"]) { ($0.reflection, $0.tags, $0.starred) = ("想法", ["标签"], true) }
+        await mac.set { $0.states[id] = marked; $0.preparing = 2 }
+        let session = session(), sync = try #require(session.mac)
+        await sync.run()
+        #expect(sync.problem == nil && sync.name == "合成 Mac" && sync.last != nil)
+        let library = try #require(session.library), entry = try #require(try await library.entry(id))
+        #expect(entry.origin == "mac" && entry.category == "剪藏" && entry.created == 1_790_000_000)
+        #expect(try await library.whole(id)?.body == "一段重要的话。\n\n又一次重要。")
+        #expect(try await library.data(of: "图.png", in: id) == picture)
+        let record = try #require(session.local).store.record(.init(kind: .doc, id: id))
+        #expect(record.highlights.map(\.quote) == ["重要"] && record.highlights.map(\.note) == ["批注"] && record.highlights[0].paragraph == 0)
+        #expect(record.reflection == "想法" && record.tags == ["标签"] && record.starred?.value == true)
+        // Nothing changed, so one question is enough.
+        await mac.clear()
+        await sync.run()
+        #expect(await mac.asked == ["pair_status", "library"])
+    }
+
+    @Test func whatACableBroughtIsRecognisedWithoutLoadingItAgain() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        var copy = Self.copy("甲", "有\u{F5A0}第一处\u{F5A1}和\u{F5A0}第二处\u{F5A1}。")
+        (copy.notes, copy.starred) = (["", "旧批注"], true)
+        var phone = PhoneCopy(root: root)
+        let written = try #require(try await phone.add(copy))
+        try phone.finish()
+        await put([copy])
+        // Since then one more mark was made on the Mac, and the person took one away on the phone.
+        let before = Self.state(copy.body, notes: copy.notes) { $0.starred = true }
+        var now = before
+        now.first = .init(before)
+        now.marks.append(.init(key: "m:1", quote: "和", nth: 0, count: 1, note: "新的"))
+        let state = now
+        await mac.set { $0.states[written.id] = state; $0.known[written.id] = .init(content: written.content, files: written.files, isCurrent: true) }
+        let session = session(), key = ShelfItem.Key(kind: .doc, id: written.id), store = try #require(session.local).store
+        store.change(key) { $0.highlights.removeFirst(); $0.starred = nil }
+        await session.mac?.run()
+        #expect(await !mac.asked.contains("article"))
+        #expect(Set(store.record(key).highlights.compactMap(\.quote)) == ["第二处", "和"])
+        #expect(store.record(key).starred == nil)
+        // The note is changed on the Mac, and the mark that was gone here stays gone.
+        await mac.set { $0.states[written.id]?.marks[1].note = "新批注" }
+        await session.mac?.run()
+        #expect(store.record(key).highlights.first { $0.quote == "第二处" }?.note == "新批注")
+        #expect(store.record(key).highlights.count == 2)
+    }
+
+    @Test func aTextThatWasChangedOnThePhoneStays() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        await put([Self.copy("甲", "原来的。"), Self.copy("乙", "原来的。")])
+        let session = session(), sync = try #require(session.mac), library = try #require(session.library), one = PhoneCopy.name("甲"), other = PhoneCopy.name("乙")
+        await sync.run()
+        _ = try await library.rewrite(one, "原来的", to: "手机上改过的")
+        await put([Self.copy("甲", "Mac 上改过的。"), Self.copy("乙", "Mac 上改过的。")])
+        await sync.run()
+        #expect(try await library.whole(one)?.body == "手机上改过的。" && sync.held.map(\.id) == [one])
+        #expect(try await library.whole(other)?.body == "Mac 上改过的。")
+        // Deleted on the Mac: the changed one stays, the other goes into the trash, and comes back when the file does.
+        await mac.set { ($0.copies, $0.gone) = ([:], [one, other]) }
+        await sync.run()
+        #expect(try await library.entry(one)?.archived == false)
+        #expect(try await library.entry(other)?.archived == true)
+        await put([Self.copy("乙", "Mac 上改过的。")])
+        await mac.set { $0.gone = [one] }
+        await sync.run()
+        #expect(try await library.entry(other)?.archived == false)
+        // What the person threw away here stays there.
+        try await library.setArchived(other, true)
+        await put([Self.copy("乙", "又改了。")])
+        await sync.run()
+        #expect(try await library.entry(other)?.archived == true)
+        #expect(try await library.delete(other))
+        await put([Self.copy("乙", "再改。")])
+        await sync.run()
+        #expect(try await library.entry(other) == nil)
+    }
+
+    @Test func aFileGoesOnWhereItStoppedAndAWrongOneIsRefused() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = Data("一份比几段都长的合成附件".utf8), id = PhoneCopy.name("甲")
+        await put([Self.copy("甲", "正文。", files: [.init(name: "文件.pdf", data: data)])])
+        await mac.set { $0.parts = 2 }
+        let session = session(), sync = try #require(session.mac), library = try #require(session.library)
+        await sync.run()
+        #expect(try await library.entry(id) == nil && sync.isAway)
+        await mac.set { $0.parts = .max }
+        await mac.clear()
+        await sync.run()
+        #expect(try await library.data(of: "文件.pdf", in: id) == data)
+        #expect(await mac.asked.filter { $0 == "file" }.count == (data.count - 8 + 3) / 4)
+        await put([Self.copy("乙", "正文。", files: [.init(name: "文件.pdf", data: Data("另一份".utf8))])])
+        await mac.set { $0.damage = true }
+        await sync.run()
+        // The article that cannot be loaded keeps none of the others away.
+        await put([Self.copy("丙", "没有附件。")])
+        await sync.run()
+        #expect(try await library.entry(PhoneCopy.name("乙")) == nil && sync.problem != nil)
+        #expect(try await library.entry(PhoneCopy.name("丙")) != nil)
+        await mac.set { $0.damage = false }
+        await sync.run()
+        #expect(try await library.entry(PhoneCopy.name("乙")) != nil && sync.problem == nil)
+    }
+
+    @Test func aRemovedDeviceKeepsItsArticles() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        await put([Self.copy("甲", "正文。")])
+        let session = session(), sync = try #require(session.mac)
+        await sync.run()
+        await mac.set { $0.ended = true }
+        await sync.run()
+        #expect(!sync.isPaired && sync.problem != nil)
+        #expect(try await session.library?.all().count == 1)
+    }
+
+    @Test func anotherLibraryOnTheMacTakesNothingAway() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        await put([Self.copy("甲", "正文。")])
+        let session = session(), sync = try #require(session.mac)
+        await sync.run()
+        await mac.set { ($0.library, $0.copies, $0.gone) = ("two", [:], [PhoneCopy.name("甲")]) }
+        await put([Self.copy("乙", "另一个库。")])
+        await sync.run()
+        #expect(try await session.library?.all().filter { !$0.archived }.count == 2)
+    }
+
+    @Test func notesOfBothSidesAreKept() {
+        #expect(MacSync.words("手机", "旧", "旧") == "手机")
+        #expect(MacSync.words("旧", "Mac", "旧") == "Mac" && MacSync.words("旧", "", "旧") == "")
+        #expect(MacSync.words("手机", "Mac", "旧") == "Mac\n\n手机" && MacSync.words("手机", "", "旧") == "手机")
+        #expect(MacSync.words("", "Mac", "") == "Mac")
+    }
+
+    @Test func aMarkIsFoundByWhatStandsAroundIt() {
+        let text = MarkedText("第一次提到电网。\n\n后来又说电网很重要。", title: "")
+        #expect(text.find("电网", before: "后来又说", after: "很重要")?.nth == 1)
+        #expect(text.find("电网", before: "", after: "") == nil && text.find("没有", before: "", after: "") == nil)
+    }
+
+    @Test func pairingWithTheMacLeavesTheServiceAlone() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = FakeService(), device = MemoryStore()
+        await service.set { $0.kind = "personal" }
+        let session = MobileSession(store: MemoryStore(), library: LocalLibrary(root), mac: device, send: service.send, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
+        session.open(FakeService.link(service: .personal))
+        session.confirmPairing(label: "合成手机", remember: false)
+        #expect(await until { if case .waiting(let status) = session.pairing { status.digits == "4821" } else { false } })
+        await service.set { $0.state = "allowed" }
+        #expect(await until { session.pairing == nil && session.mac?.isPaired == true })
+        #expect(device.load()?.service == .personal && session.connection == nil && session.showsLocal)
+        session.mac?.rest()
+    }
+}

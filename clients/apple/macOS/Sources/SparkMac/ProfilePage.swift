@@ -181,6 +181,11 @@ struct ProfilePage: View {
                 path.append(.backup)
             }
         }
+        if workspace.local != nil || PersonalShare.shared.isOn {
+            PageHeading("手机和平板")
+            ProfileRow(title: "同步到手机和平板", subtitle: PersonalPanel.summary(.shared), symbol: "iphone.gen3",
+                       id: "profile.personal") { present(.personal) }
+        }
         PageHeading("连接")
         ProfileRow(title: "连接与同步", subtitle: "管理存储位置与资料传输", symbol: "arrow.triangle.2.circlepath",
                    id: "profile.sync") { navigate(.sync) }

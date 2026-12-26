@@ -6,7 +6,8 @@ import SwiftUI
 @main struct SparkApp: App {
     @State private var session = MobileSession(store: KeychainStore(service: "com.minxu.spark2.beta.device"),
                                               notes: .applicationSupportDirectory.appending(path: "Reading"),
-                                              library: LocalLibrary(.applicationSupportDirectory.appending(path: "Local")))
+                                              library: LocalLibrary(.applicationSupportDirectory.appending(path: "Local")),
+                                              mac: KeychainStore(service: "com.minxu.spark2.beta.mac"))
     @State private var inbox = Inbox(folder: (Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String).flatMap(InboxFolder.shared(group:)))
     @State private var vault = Vault(.applicationSupportDirectory.appending(path: "Vault"))
     @Environment(\.scenePhase) private var phase
@@ -29,6 +30,10 @@ import SwiftUI
                 .onOpenURL { session.open($0.absoluteString) }
                 .onContinueUserActivity(SparkHandoffPayload.activityType) { session.take(SparkHandoffPayload(userInfo: $0.userInfo ?? [:])) }
                 .task { session.restore() }
+                // A tablet, or a phone that unfolds to the size of one.
+                .onGeometryChange(for: Bool.self) { min($0.size.width, $0.size.height) >= 560 } action: {
+                    if $0 || UIDevice.current.userInterfaceIdiom == .pad { session.mac?.takesLarge = true }
+                }
                 .task {
                     // Pages that waited while Spark stayed open.
                     for await path in NWPathMonitor() {
@@ -37,13 +42,14 @@ import SwiftUI
                         session.reconnect()
                         session.episodes?.resume()
                         await session.local?.clipper?.run()
+                        session.mac?.resume()
                         await session.librarySync?.resume()
                         await session.local?.refreshGuests(always: false)
                         await session.writeBrief()
                     }
                 }
                 .onChange(of: session.episodes?.isWorking) { if let episodes = session.episodes { LongWork.follow(episodes) } }
-                .onChange(of: session.episodes?.isAwaited == true || vault.isBringing) { UIApplication.shared.isIdleTimerDisabled = $1 }
+                .onChange(of: session.episodes?.isAwaited == true || vault.isBringing || (session.mac?.progress?.all ?? 0) > 20) { UIApplication.shared.isIdleTimerDisabled = $1 }
                 .onChange(of: vault.isOpen) { if !$1 { Formulas.shared.forget() } }
                 .onChange(of: phase) {
                     switch phase {
@@ -55,6 +61,7 @@ import SwiftUI
                         session.local?.store.refresh()
                         session.local?.drafts.load()
                         inbox.reload()
+                        session.mac?.resume()
                         Task {
                             await session.connection?.sync.resume()
                             await session.librarySync?.resume()

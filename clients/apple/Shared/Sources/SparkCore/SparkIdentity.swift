@@ -3,6 +3,8 @@ import Foundation
 public enum ServiceMode: String, Codable, Sendable, Hashable {
     case team
     case cloud
+    /// The person's own Mac, which hands its library to a phone or tablet of the same person.
+    case personal
 }
 
 public enum ResourceKind: String, Codable, Sendable, Hashable {

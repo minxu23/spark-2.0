@@ -882,6 +882,8 @@ struct WorkspaceView: View {
         case .publicSubscriptions:
             PublicSubscriptionViews(workspace: workspace)
                 .frame(width: min(940, max(480, hostSize.width - 96)))
+        case .personal:
+            PersonalPanel(share: .shared, current: workspace.local?.location)
         case .captionRelay(let id):
             CaptionRelayPanel(links: workspace.services.filter(\.info.canUseRelays), account: id)
         case .closing(let id):
