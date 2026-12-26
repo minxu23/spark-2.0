@@ -122,6 +122,13 @@ class TeamProjects(Base, unittest.TestCase):
                 self.reject("primary_only", mine, "write", id=project, request=name, changes=[change])
         for option in (dict(model="external"), dict(export=True), dict(viewers=[]), dict(category="news"), dict(text="正文", kind="manual", title="t")):
             self.reject("primary_only", mine, "write", id=project, request="m", material=dict(id="m3", source=dict(kind="doc", id="a", rev=1), **option))
+        # A project of the phone brings the text it kept, and still decides nothing about its use.
+        kept = dict(id="m4", kind="document", title="手机里的一篇", text="手机里保存的正文。", summary="")
+        got = self.write(mine, project, ("evidence", "e2", 0, dict(material="m4", position=dict(section="body", paragraph=0), nature="third")), material=kept)
+        self.assertEqual(got["material"], "m4")
+        self.assertIn("手机里保存的正文", mine("investment_material_read", id=project, material="m4")["body"])
+        for option in (dict(model="external"), dict(export=True), dict(viewers=[]), dict(file="0" * 64)):
+            self.reject("primary_only", mine, "write", id=project, request="n", material=dict(kept, id="m5", **option))
         for op in investment.OPERATIONS:
             if op not in investment.PHONE:
                 self.reject("primary_only", mine, op.removeprefix("investment_"), id=project)
@@ -150,7 +157,7 @@ class TeamProjects(Base, unittest.TestCase):
         guest, _ = self.join("guest")
         device = Session(self.space, self.space.call("redeem", self.lead("pair")["pairing"], {"label": "平板"})["token"])
         for session, reason in ((guest, "access_denied"), (device, None)):
-            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, outlook=False, renewal=False, funding=False, analysis=False, review=False, excerpts=False, categories=False, competition=False, participants=False, tracking=False, phone=reason is None))
+            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, outlook=False, renewal=False, funding=False, analysis=False, review=False, excerpts=False, categories=False, competition=False, participants=False, tracking=False, phone=reason is None, upload=reason is None))
             if reason:
                 self.reject(reason, session, "list")
         # A paired phone sees what its person sees, and nothing more.
