@@ -57,6 +57,23 @@ extension PhoneResearch {
         return upload
     }
 
+    /// Whether both ends of a link go up.
+    private static func holds(_ link: InvestmentValue, _ live: Set<String>) -> Bool {
+        live.contains("evidence:" + link.text("evidence")) && live.contains((link["target"]?.text("type") ?? "") + ":" + (link["target"]?.text("id") ?? ""))
+    }
+
+    /// A version as a client may send it. The service stamps a diary itself, and refuses a name of what it doesn't get,
+    /// such as a condition or a subject that the Mac added.
+    private static func carried(_ data: InvestmentValue, _ live: Set<String>) -> InvestmentValue {
+        var value = InvestmentSchema.sent(data).setting("conditions", nil).setting("signal", nil).setting("memo", nil).setting("subject", nil)
+        if let tasks = value["tasks"]?.array {
+            value = value.setting("tasks", .list(tasks.filter { live.contains("task:" + ($0.string ?? "")) }))
+        }
+        // The subject of evidence is its own words.
+        if let subject = data["subject"], data["material"] != nil { value = value.setting("subject", subject) }
+        return value
+    }
+
     private func plan(_ id: String) throws -> Upload {
         let data = try Data(contentsOf: folder(id).appending(path: Self.log))
         let commits = ResearchLog.lines(data).compactMap { try? JSONDecoder().decode(InvestmentCommit.self, from: $0.line) }
@@ -76,7 +93,7 @@ extension PhoneResearch {
                 live.remove(record.key)
             }
         }
-        for record in project.currentRecords where record.type == "link" && !live.contains("evidence:" + record.text("evidence")) {
+        for record in project.currentRecords where record.type == "link" && !(record.data.map { Self.holds($0, live) } ?? false) {
             live.remove(record.key)
         }
         // The service keeps one material for one text, so the others point to it.
@@ -97,7 +114,9 @@ extension PhoneResearch {
             }
             for record in commit.items.compactMap(\.record) where live.contains(record.key) {
                 // A second version with the same number lost to the first, and a deletion is followed by what stands now.
-                guard var value = record.data, record.rev > versions[record.key]?.rev ?? 0 else { continue }
+                guard let data = record.data, record.rev > versions[record.key]?.rev ?? 0 else { continue }
+                if record.type == "link" && !Self.holds(data, live) { continue }
+                var value = Self.carried(data, live)
                 var new: InvestmentValue?
                 if record.type == "evidence" {
                     guard let used = same[record.text("material")], let source = project.materials[used], let words = texts[used] else { continue }

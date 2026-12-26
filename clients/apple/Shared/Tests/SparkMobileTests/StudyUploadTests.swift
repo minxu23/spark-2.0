@@ -39,4 +39,31 @@ import Testing
         #expect(again.writes.map(\.request) == first.writes.map(\.request))
         #expect(await store.uploaded(id, to: "team") == nil)
     }
+
+    @Test func whatTheServiceRefusesDoesNotGoUp() async throws {
+        let session = MobileSession(store: MemoryStore(), notes: root.appending(path: "Reading"), library: LocalLibrary(root.appending(path: "Local")),
+                                    readPage: { _ in throw URLError(.notConnectedToInternet) }, send: service.send, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
+        held.append(session)
+        session.showLibrary()
+        let research = try #require(session.research)
+        await research.load()
+        let id = try #require(await research.create(name: "项目", kind: "security").id)
+        let file = research.file(id)
+        await file.load()
+        #expect(await file.addJudgement("判断", next: nil) == nil)
+        // A diary is stamped with what stood then, and the Mac can add a condition after a sync.
+        #expect(await file.addDiary("日记", action: "follow") == nil)
+        let writer = try #require(session.local).writer
+        let condition = ResearchChange(type: "condition", data: ["text": "条件", "kind": "manual", "purpose": "refute", "owner": "local"])
+        try await writer.writeResearch(id, request: UUID().uuidString.lowercased(), changes: [condition])
+        await file.load()
+        let thesis = try #require(file.contents?.judgements.first)
+        let data = try #require(thesis.data).setting("conditions", .list([.text(condition.id)])).setting("reason", "挂上条件")
+        try await writer.writeResearch(id, request: UUID().uuidString.lowercased(), changes: [ResearchChange(type: "thesis", id: thesis.id, base: thesis.rev, data: data)])
+
+        let store = try #require(session.library?.studies)
+        let changes = try await store.upload(id, to: "team").writes.flatMap(\.changes)
+        #expect(changes.map(\.type) == ["thesis", "decision", "thesis"])
+        #expect(changes.allSatisfy { $0.data["snapshot"] == nil && $0.data["conditions"] == nil })
+    }
 }
