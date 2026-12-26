@@ -14,7 +14,8 @@ extension View {
 }
 
 enum SideColumn {
-    static func width(in window: Double) -> Double { min(284, max(248, window * 0.22)) }
+    /// The column of a window as wide as an iPad on its side is 284, as the design draws it.
+    static func width(in window: Double) -> Double { window >= 1100 ? 284 : min(284, max(248, window * 0.22)) }
 }
 
 private struct BesideColumn<Column: View>: ViewModifier {
@@ -41,7 +42,7 @@ private struct BesideColumn<Column: View>: ViewModifier {
             if shows {
                 Color.tone(.rule).frame(width: 1).ignoresSafeArea()
                 if let fold { Color.clear.frame(width: fold.end - fold.start - 1) }
-                column.environment(\.isAside, true).environment(\.blueWash, isWash || washed && scheme == .dark).safeAreaInset(edge: .top, spacing: 0) { if isPad, topped { Color.clear.frame(height: BlueTopMeasure.titleRow + BlueTopMeasure.cardGap) } }
+                column.environment(\.isAside, true).environment(\.blueWash, isWash || washed && scheme == .dark).safeAreaInset(edge: .top, spacing: 0) { if isPad, topped { Color.clear.frame(height: BlueTopMeasure.titleRow + BlueTopMeasure.cardGap + BlueTopMeasure.padGap) } }
                     .frame(maxWidth: fold == nil ? SideColumn.width(in: width) : .infinity)
                     .background {
                         if washed, scheme == .dark {

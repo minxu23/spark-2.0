@@ -40,7 +40,7 @@ struct BlueTop<Buttons: View, Lines: View, Content: View>: View {
         VStack(spacing: 0) {
             if isPadTop {
                 // The title stands in the row of `PadTop`, which stays.
-                Color.clear.frame(height: BlueTopMeasure.titleRow + BlueTopMeasure.cardGap).accessibilityHidden(true)
+                Color.clear.frame(height: BlueTopMeasure.titleRow + BlueTopMeasure.cardGap + BlueTopMeasure.padGap).accessibilityHidden(true)
             } else if !isPhone {
                 titleRow.foregroundStyle(Color.tone(.ink)).padding(.horizontal, BlueTopMeasure.margin)
                     .padding(.top, BlueTopMeasure.openTop).padding(.bottom, BlueTopMeasure.cardGap + 2)
@@ -52,7 +52,8 @@ struct BlueTop<Buttons: View, Lines: View, Content: View>: View {
                     .environment(\.isPhone, isPhone)
             }
             .padding(.horizontal, isCard ? 22 : isPhone ? BlueTopMeasure.margin : 0)
-            .padding(.top, isPhone ? room : isCard ? 20 : 0)
+            // The design starts the title 54 below the edge, also where the status bar ends sooner.
+            .padding(.top, isPhone ? max(room, BlueTopMeasure.titleTop) : isCard ? 20 : 0)
             // Without a card, in the dark, the content of a wider window reaches to the edge of the top.
             .padding(.bottom, !isPhone && isWash ? 0 : 20)
             .frame(height: height, alignment: .top)
@@ -111,6 +112,8 @@ enum BlueTopMeasure {
     static let duoSide: CGFloat = 3
     /// The row of the large title, and what lies between it and a card.
     static let titleRow: CGFloat = 51, cardGap: CGFloat = 10
+    /// Where the row of the title begins on a phone, and how much more lies over a card on an iPad.
+    static let titleTop: CGFloat = 54, padGap: CGFloat = 4
     /// The widest a page without a column gets: 660 between its margins.
     static let widest: CGFloat = 660 + 2 * margin
     /// How far down the colour of the dark reaches, from the upper edge of the screen.

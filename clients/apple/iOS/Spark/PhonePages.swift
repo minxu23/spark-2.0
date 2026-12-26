@@ -236,7 +236,7 @@ private struct PadTop<Buttons: View>: View {
     @State private var width = 0.0
 
     /// From the safe edge to where a page may begin.
-    static var height: CGFloat { BlueTopMeasure.titleRow + BlueTopMeasure.cardGap }
+    static var height: CGFloat { BlueTopMeasure.titleRow + BlueTopMeasure.cardGap + BlueTopMeasure.padGap }
 
     var body: some View {
         // The title keeps to the left edge of what stands below it, and clear of the button before it.
@@ -276,6 +276,9 @@ private struct PageTop<Buttons: View>: View {
     let title: String
     let isScrolled: Bool
     @ViewBuilder let buttons: Buttons
+    @Environment(\.hasRail) private var hasRail
+    /// Where this row stands on the screen: under the status bar, which ends at different heights.
+    @State private var top = BlueTopMeasure.titleTop
 
     var body: some View {
         HStack(spacing: 12) {
@@ -288,6 +291,9 @@ private struct PageTop<Buttons: View>: View {
         }
         .padding(.horizontal, 21)
         .frame(minHeight: 51)
+        // Where the other titles are. Only drawn lower, so that nothing below it moves.
+        .offset(y: hasRail ? 0 : max(0, BlueTopMeasure.titleTop - top))
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top = $0 }
         .background(Color.tone(.paper).ignoresSafeArea())
         .overlay(alignment: .bottom) { PaperFade(edge: .top).frame(height: 12).offset(y: 12).opacity(isScrolled ? 1 : 0) }
     }
@@ -394,7 +400,7 @@ extension View {
     /// A page with no column beside it keeps to the middle of a wide window.
     func centred() -> some View {
         // Not the list's own margins, which a plain list does not take at the sides.
-        frame(maxWidth: 660).frame(maxWidth: .infinity).background(Color.tone(.paper).ignoresSafeArea())
+        frame(maxWidth: BlueTopMeasure.widest).frame(maxWidth: .infinity).background(Color.tone(.paper).ignoresSafeArea())
     }
 
     /// Room for the bar that floats over the end of the page.
