@@ -100,9 +100,12 @@ struct HomeCard: View {
     /// The folded Duo, the narrowest of all, has this paragraph a little smaller.
     @Environment(\.hasRail) private var isNarrowest
 
+    /// The height of one line of the paragraph. As much stands free above it.
+    private var line: CGFloat { (isNarrowest ? 21.0 : 23) * unit }
+
     /// The first of the paragraphs that stands in two lines, or else the shortest.
     private var paragraph: some View {
-        let size = (isNarrowest ? 14.0 : 15) * unit, between = (isNarrowest ? 21.0 : 23) * unit - size * 1.2
+        let size = (isNarrowest ? 14.0 : 15) * unit, between = line - size * 1.2
         // Room for two lines and not for three.
         return AtMost(height: (isNarrowest ? 44.0 : 48) * unit) {
             ViewThatFits(in: .vertical) {
@@ -129,7 +132,7 @@ struct HomeCard: View {
         return Card(gathering: gathering, height: 212 * unit, pattern: 88, shift: 8) {
             Spacer(minLength: 0)
             Text(simplified: gathering.title).font(.system(size: (isLong ? 21 : 25) * unit, weight: .bold)).lineLimit(2).multilineTextAlignment(.leading)
-            if !words.isEmpty { paragraph.padding(.top, 6) }
+            if !words.isEmpty { paragraph.padding(.top, line) }
             if open != nil {
                 HStack(spacing: 4) { Text(summary); Image(systemName: "chevron.right").imageScale(.small).accessibilityHidden(true) }
                     .font(.system(size: 14 * unit, weight: .semibold)).padding(.top, 10)
