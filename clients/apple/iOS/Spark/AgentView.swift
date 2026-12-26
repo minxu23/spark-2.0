@@ -218,17 +218,18 @@ private struct AgentCard: View {
 
 private struct AgentRow: View {
     let row: Organizer.Row
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(simplified: row.title).foregroundStyle(Color.tone(.ink)).lineLimit(2)
+            Text(simplified: row.title).foregroundStyle(Color.tone(.ink)).lineLimit(size.isAccessibilitySize ? nil : 2)
             if !row.about.isEmpty { Text(simplified: row.about).font(.meta).foregroundStyle(Color.tone(.muted)) }
             ForEach(Array(row.samples.enumerated()), id: \.offset) { _, sample in
-                Text("\(Text(simplified: sample.before))\(Text(simplified: sample.old).strikethrough())\(Text(simplified: sample.new).bold().foregroundStyle(Color.tone(.ink)))\(Text(simplified: sample.after))")
+                Text("\(Text(simplified: sample.before))\(Text(simplified: sample.old).strikethrough())\(sample.old.isEmpty || sample.new.isEmpty ? "" : " → ")\(Text(simplified: sample.new).bold().foregroundStyle(Color.tone(.ink)))\(Text(simplified: sample.after))")
                     .font(.meta).foregroundStyle(Color.tone(.muted)).accessibilityLabel("「\(sample.old)」改成「\(sample.new)」")
             }
         }
-        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+        .multilineTextAlignment(.leading).padding(.vertical, 5).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
     }
 }
 

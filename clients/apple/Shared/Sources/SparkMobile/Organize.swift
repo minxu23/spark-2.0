@@ -291,7 +291,7 @@ enum AgentPlan: Sendable, Equatable {
         typealias My = AgentPlan
         guard let all = value.fields else { throw Wrong("指令的写法不对。") }
         let action = all["action"]?.string ?? ""
-        guard let known = My.actions[action] else { throw Wrong("没有「\(action.short(My.longestName))」这个动作。") }
+        guard let known = My.actions[action] else { throw Wrong("这件事在这里做不了。") }
         if let other = all.keys.sorted().first(where: { $0 != "action" && !known.contains($0) && all[$0]?.isNothing != true }) { throw Wrong("\(action)不带「\(other.short(My.longestName))」。") }
         func place(mayBeEmpty: Bool = false) throws -> Where { try My.place(all["where"], mayBeEmpty: mayBeEmpty, article: article) }
         func optional(_ name: String, _ title: String, most: Int = My.longestText) throws -> String { all[name]?.isNothing != false ? "" : try My.need(all, name, title, most: most) }
