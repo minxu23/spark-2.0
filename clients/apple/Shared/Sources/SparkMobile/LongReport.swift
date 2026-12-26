@@ -46,7 +46,7 @@ public enum LongReport {
     /// The part of one article that is read, as in Spark 1.0.
     public static let mostText = 100_000
     static let chunkMost = 28_000
-    static let cardOutput = 3000
+    static let cardOutput = 6000
     static let outlineOutput = 6000, headOutput = 8000, tailOutput = 10_000
     static let atOnce = 3
     /// Room that the fixed words of a question take.
@@ -75,9 +75,9 @@ public enum LongReport {
             let calls = chunks + (chunks > 1 ? 1 : 0)
             all.cardCalls += calls
             all.cardInput += length + calls * overhead / 2
-            all.cardOutput += calls * 1200
+            all.cardOutput += calls * 2500
         }
-        let cards = lengths.count * 1600, batch = cardRoom(largeRoom), target = condensedRoom(largeRoom)
+        let cards = lengths.count * 2000, batch = cardRoom(largeRoom), target = condensedRoom(largeRoom)
         var seen = cards
         while seen > target {
             let batches = (seen + batch - 1) / batch

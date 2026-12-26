@@ -60,7 +60,7 @@ extension InvestmentStore {
     }
 
     func writeLongReport(_ id: String, _ chosen: [String], _ report: InvestmentLongReport, jobs: LibraryJobs,
-                         ask model: @escaping LongReportAsk = { try await $0.research($1, "", most: $2, report: true) }) {
+                         ask model: @escaping LongReportAsk = { try await $0.piece($1, most: $2) }) {
         guard !jobs.review.pending, !chosen.isEmpty else { return }
         let small = jobs.target(.summary), large = jobs.target(.report)
         guard ReviewScope.Targets(planner: small, response: large).isConfigured else {
