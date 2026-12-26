@@ -82,7 +82,6 @@ struct LibraryPreview: Sendable {
             hasher.combine(file.size)
         }
         hasher.combine(assets)
-        hasher.combine(attachments)
         return hasher.finalize()
     }
 }

@@ -136,6 +136,25 @@ import Testing
         #expect(session.workspace.articles.filter { $0.kind == "简报" }.map(\.title) == ["信息简报：测试"])
     }
 
+    @Test func watchTellsOfAnotherProgramsFiles() async throws {
+        #expect(LibraryWatch.matters("报告/简报/a.md") && LibraryWatch.matters("论文/attachments/a.pdf"))
+        #expect(!LibraryWatch.matters(".related.json") && !LibraryWatch.matters("播客/x/logs/task.log"))
+        #expect(!LibraryWatch.matters(".summary-backups/a.md"))
+        let root = try fixture()
+        let (changes, told) = AsyncStream<Void>.makeStream()
+        let watch = try #require(LibraryWatch(root, latency: 0.2) { told.yield() })
+        let other = Process()
+        other.executableURL = URL(fileURLWithPath: "/bin/cp")
+        other.arguments = ["/etc/hosts", root.appendingPathComponent("新增.md").path]
+        try other.run()
+        other.waitUntilExit()
+        let limit = Task { try await Task.sleep(for: .seconds(10)); told.finish() }
+        var iterator = changes.makeAsyncIterator()
+        #expect(await iterator.next() != nil)
+        limit.cancel()
+        withExtendedLifetime(watch) {}
+    }
+
     @Test func cancelRestoreSwitchAndRefresh() async throws {
         let root = try fixture()
         try put("资料.md", in: root, text: "# 第一篇")
