@@ -275,11 +275,18 @@ public actor LocalLibrary {
     }
 
     func create(_ entry: Entry, body: String, files: [Data]) throws {
+        try create(entry, body: body) { place in
+            for (file, data) in zip(entry.files, files) { try data.write(to: place.appending(path: file.digest), options: Self.options) }
+        }
+    }
+
+    /// `fill` puts the files into their folder.
+    private func create(_ entry: Entry, body: String, fill: (URL) throws -> Void) throws {
         guard !FileManager.default.fileExists(atPath: folder(entry.id).path) else { throw Problem.disk }
         let making = documents.appending(path: ".new-" + UUID().uuidString)
         do {
             try FileManager.default.createDirectory(at: making.appending(path: "files"), withIntermediateDirectories: true)
-            for (file, data) in zip(entry.files, files) { try data.write(to: making.appending(path: "files").appending(path: file.digest), options: Self.options) }
+            try fill(making.appending(path: "files"))
             try Data(body.utf8).write(to: making.appending(path: Self.body(entry.rev)), options: Self.options)
             try JSONEncoder().encode(entry).write(to: making.appending(path: "entry.json"), options: Self.options)
             try FileManager.default.moveItem(at: making, to: folder(entry.id))
@@ -901,6 +908,49 @@ public actor LocalLibrary {
             // From now on it is a text of that account.
             $0.origin = new.origin
         }
+        for file in old.files where !files.contains(where: { $0.digest == file.digest }) { try? FileManager.default.removeItem(at: place.appending(path: file.digest)) }
+        return entry.rev
+    }
+
+    /// The digests of the title with the text, and of the files as the entry names them. Large files are not read for it.
+    func digests(_ id: String) throws -> (content: String, files: String)? {
+        try load()
+        guard let entry = entries[id] else { return nil }
+        return (Self.digest(entry.title, try text(entry)), Self.digest(of: entry.files.map { ($0.name, $0.digest) }))
+    }
+
+    /// Takes in an article of the person's own Mac. Its new files lie at `arrived` and are moved from there.
+    /// Nil when the article here is no longer the one it was compared with.
+    func receive(_ new: MacShare.Article, files arrived: [String: URL], over rev: Int?) throws -> Int? {
+        try load()
+        guard entries[new.id]?.rev == rev, entries[new.id]?.archived != true else { return nil }
+        let files = new.files.map { Entry.File(name: $0.name, digest: $0.digest, size: $0.size) }
+        func fill(_ place: URL) throws {
+            for digest in Set(files.map(\.digest)) {
+                let target = place.appending(path: digest)
+                guard !FileManager.default.fileExists(atPath: target.path) else { continue }
+                guard let source = arrived[digest] else { throw Problem.missing }
+                try FileManager.default.moveItem(at: source, to: target)
+            }
+        }
+        func describe(_ entry: inout Entry) {
+            (entry.files, entry.category, entry.source, entry.summary, entry.updated) = (files, new.category, new.source, new.summary, new.updated)
+            (entry.link, entry.author, entry.published, entry.seconds) = (new.link, new.author, new.published, new.seconds)
+            (entry.track, entry.number, entry.role, entry.writer) = (new.track, new.number, new.role, new.writer)
+            (entry.origin, entry.page) = (PhoneCopy.origin, nil)
+        }
+        guard let old = entries[new.id] else {
+            var entry = Entry(id: new.id, title: new.title, rev: 1, created: new.created, updated: new.updated)
+            describe(&entry)
+            try create(entry, body: new.body, fill: fill)
+            return 1
+        }
+        let place = folder(new.id).appending(path: "files")
+        do {
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            try fill(place)
+        } catch let problem as Problem { throw problem } catch { throw Problem.disk }
+        let entry = try replace(old, title: new.title, body: new.body, describe)
         for file in old.files where !files.contains(where: { $0.digest == file.digest }) { try? FileManager.default.removeItem(at: place.appending(path: file.digest)) }
         return entry.rev
     }

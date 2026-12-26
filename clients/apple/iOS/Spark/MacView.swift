@@ -1,0 +1,91 @@
+import SparkCore
+import SparkMobile
+import SwiftUI
+
+/// The person's own Mac under 「我的」: whether it is there, and how to add it.
+struct MacSection: View {
+    let mac: MacSync
+    let add: () -> Void
+
+    var body: some View {
+        Section {
+            if mac.isPaired {
+                NavigationLink { MacView(mac: mac).subPage() } label: { LabeledContent(mac.name.isEmpty ? "我的 Mac" : mac.name, value: state) }
+            } else {
+                if let problem = mac.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
+                Button("和我的 Mac 同步", action: add)
+            }
+        } header: {
+            FormWords("我的 Mac")
+        } footer: {
+            if !mac.isPaired { FormWords("在 Mac 的「我的 → 资料与同步」里打开「同步到手机和平板」，再扫描那里的二维码。") }
+        }
+        .listRowBackground(Color.tone(.soft))
+    }
+
+    private var state: String {
+        if let progress = mac.progress { return "\(progress.done) / \(progress.all) 篇" }
+        if mac.problem != nil { return "需要处理" }
+        if mac.isWaiting || mac.isWorking && mac.last == nil { return "正在同步" }
+        return mac.last.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "已连接"
+    }
+}
+
+/// What came from the Mac last, what is on its way, and what was left out.
+struct MacView: View {
+    let mac: MacSync
+    @Environment(\.dismiss) private var dismiss
+    @State private var leaving = false
+    @State private var isUnheard = false
+
+    var body: some View {
+        Form {
+            Section {
+                if let problem = mac.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
+                if mac.isWorking {
+                    LabeledContent(mac.isWaiting ? "Mac 正在准备资料库" : "正在同步", value: mac.progress.map { "\($0.done) / \($0.all) 篇" } ?? "")
+                } else if mac.isAway {
+                    Text("现在连不上 Mac。它可能睡眠了、Spark 没有开着，或和这台设备不在同一个局域网。连上后会自己继续。").foregroundStyle(Color.tone(.muted))
+                }
+                if let last = mac.last { LabeledContent("上次同步", value: last.formatted(date: .abbreviated, time: .shortened)) }
+                if !mac.isWorking { Button("立即同步") { Task { await mac.run() } } }
+            } footer: {
+                FormWords("Spark 开着时，每分钟看一次 Mac 上有没有变化。现在只从 Mac 到这台设备，这里的改动不会写回 Mac。")
+            }
+            .listRowBackground(Color.tone(.soft))
+            if !mac.held.isEmpty {
+                kept("两边都改过", mac.held, "这几篇的正文在这台设备上改过，Mac 上后来也改了。这里保留你在这台设备上改的。")
+            }
+            if !mac.left.isEmpty {
+                kept("留在 Mac 上的大文件", mac.left, "文章已经同步，下面这些文件太大，没有放到这台设备上。iPad 和展开的 iPhone Duo 能放下更大的文件。")
+            }
+            Section {
+                Button("断开这台 Mac", role: .destructive) { leaving = true }
+                    .confirmationDialog("断开这台 Mac？", isPresented: $leaving, titleVisibility: .visible) {
+                        Button("断开", role: .destructive) { Task { if await mac.disconnect() { dismiss() } else { isUnheard = true } } }
+                    } message: { Text("已经同步的文章仍留在这台设备上。") }
+            }
+            .listRowBackground(Color.tone(.soft))
+        }
+        .labeledContentStyle(QuietContent())
+        .formPage(appearance.palette)
+        .centred()
+        .smallTitle(mac.name.isEmpty ? "我的 Mac" : mac.name)
+        .alert("Mac 没有收到", isPresented: $isUnheard) { Button("知道了") { dismiss() } } message: {
+            Text("这台设备已经断开。Mac 现在连不上，请在 Mac 的设备列表里也移除这台设备。")
+        }
+    }
+
+    private func kept(_ title: String, _ items: [MacSync.Kept], _ words: String) -> some View {
+        Section {
+            ForEach(items.prefix(50)) { item in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: item.title).lineLimit(2)
+                    if !item.files.isEmpty { Text(verbatim: item.files.joined(separator: "、")).font(.footnote).foregroundStyle(Color.tone(.muted)).lineLimit(3) }
+                }
+            }
+            if items.count > 50 { Text("还有 \(items.count - 50) 篇").foregroundStyle(Color.tone(.muted)) }
+        } header: { FormWords(title) } footer: { FormWords(words) }
+            .listRowBackground(Color.tone(.soft))
+    }
+}

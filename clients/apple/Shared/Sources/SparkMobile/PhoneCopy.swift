@@ -80,7 +80,7 @@ import SparkCore
 
     /// Nil for one that is there already and was changed or thrown away there since.
     @discardableResult public mutating func add(_ article: Article, repairs: Bool = false) async throws -> Written? {
-        let id = Self.name(article.key), clean = String(article.body.filter { $0 != Self.opens && $0 != Self.closes })
+        let id = Self.name(article.key), clean = Self.clean(article.body)
         if let there = try await library.entry(id) {
             tally.known += 1
             // Untouched since it was written, so what lies there is what was written, also after an export that stopped halfway.
@@ -167,7 +167,7 @@ import SparkCore
 
     // MARK: Marks
 
-    static func highlights(_ marked: String, clean: String, title: String, notes: [String], at date: Date) -> (placed: [Highlight], lost: [(quote: String, note: String)]) {
+    nonisolated static func highlights(_ marked: String, clean: String, title: String, notes: [String], at date: Date) -> (placed: [Highlight], lost: [(quote: String, note: String)]) {
         guard marked.contains(opens) else { return ([], []) }
         let open = opens.unicodeScalars.first!, close = closes.unicodeScalars.first!
         let passages = Passage.all(in: ArticleBlock.parse(clean, title: title)), texts = passages.map { Array(ArticleText.plain($0.source).unicodeScalars) }

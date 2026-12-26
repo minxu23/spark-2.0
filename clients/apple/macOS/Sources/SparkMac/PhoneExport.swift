@@ -68,12 +68,7 @@ enum PhoneExport {
 
     @MainActor static func copy(_ source: URL, to target: URL, log: Data? = nil, subscriptions: Data? = nil, some: Int? = nil, repairs: Bool = false, limit: Int64 = largest,
                                 load: @escaping Subscriptions.Load = Subscriptions.network) async throws -> (Report, PhoneCopy.Tally) {
-        // The loader takes no drawings, so they come to it as photos.
-        let load: Subscriptions.Load = { [load] request in
-            let answer = try await load(request)
-            guard isDrawing(answer.data), let photo = drawn(answer.data) else { return answer }
-            return .init(photo, answer.address, lasting: answer.lasting)
-        }
+        let load = photos(load)
         let location = try LibraryLocation(source)
         guard !(real(target) + "/").hasPrefix(location.folder.path + "/") else { throw LibraryIssue.protected }
         let library = try await LocalLibrary.load(LocalLibrary.scan(location), indexing: false, zeros: true)
@@ -143,6 +138,15 @@ enum PhoneExport {
         if let subscriptions { try phone.add(subscriptions: subscriptions) }
         try phone.finish()
         return (report, phone.tally)
+    }
+
+    /// The loader takes no drawings, so they come to it as photos.
+    static func photos(_ load: @escaping Subscriptions.Load) -> Subscriptions.Load {
+        { request in
+            let answer = try await load(request)
+            guard isDrawing(answer.data), let photo = drawn(answer.data) else { return answer }
+            return .init(photo, answer.address, lasting: answer.lasting)
+        }
     }
 
     private static func place(of article: Article) -> PhoneCopy.Place? {
@@ -234,8 +238,14 @@ enum PhoneExport {
 
     // MARK: One article
 
-    static func article(_ article: Article, in library: LocalLibrary, limit: Int64, _ report: inout Report, _ left: inout [Row.Left]) -> PhoneCopy.Article {
-        var copy = PhoneCopy.Article(), files = Files(library: library, limit: limit)
+    /// The files that an article names, by their paths. With it the files are only named and not read,
+    /// so that a whole library can be looked through for changes.
+    final class Trace {
+        fileprivate(set) var paths = Set<String>()
+    }
+
+    static func article(_ article: Article, in library: LocalLibrary, limit: Int64, trace: Trace? = nil, _ report: inout Report, _ left: inout [Row.Left]) -> PhoneCopy.Article {
+        var copy = PhoneCopy.Article(), files = Files(library: library, limit: limit, trace: trace)
         copy.key = article.id
         (copy.title, copy.category, copy.source, copy.tags) = (article.title, article.kind, article.source, article.tags)
         (copy.starred, copy.later) = (article.wasStarred, article.wasLater)
@@ -327,11 +337,14 @@ enum PhoneExport {
         func leftOut(_ link: String, from document: String) {
             guard !link.contains("://") else { return }
             let path = LibraryAsset.resolve(link, from: document) ?? link
+            trace?.paths.insert(path)
             guard !left.contains(where: { $0.path == path }) else { return }
             left.append(.init(name: (path as NSString).lastPathComponent, path: path, why: sizes[path] == nil ? "missing" : "too large", size: sizes[path]))
         }
 
-        init(library: LocalLibrary, limit: Int64) { (self.library, self.limit) = (library, limit) }
+        private let trace: Trace?
+
+        init(library: LocalLibrary, limit: Int64, trace: Trace?) { (self.library, self.limit, self.trace) = (library, limit, trace) }
 
         func add(_ name: String, _ data: Data) {
             guard !data.isEmpty else { return }
@@ -352,6 +365,13 @@ enum PhoneExport {
             guard let path = LibraryAsset.resolve(link, from: document) else { return nil }
             if let known = names[path] { return known }
             guard let asset = library.asset(path) else { return nil }
+            if let trace {
+                trace.paths.insert(path)
+                let name = free((path as NSString).lastPathComponent)
+                all.append(.init(name: name, data: Data()))
+                names[path] = name
+                return name
+            }
             var data: Data?
             do {
                 let (file, size) = try asset.openVerified(limit: .max)

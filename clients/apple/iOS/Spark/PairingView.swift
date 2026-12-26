@@ -41,7 +41,7 @@ struct PairingView: View {
             confirmation(link)
             Button("配对") { session.confirmPairing(label: label, remember: remember) }.buttonStyle(PrimaryButton())
         case .sending:
-            HStack(spacing: 10) { ProgressView(); Text("正在联系服务…") }
+            HStack(spacing: 10) { ProgressView(); Text("正在联系电脑或服务…") }
         case .uncertain(_, let message):
             Note(text: message)
             Button("重试") { session.confirmPairing(label: label, remember: remember) }.buttonStyle(PrimaryButton())
@@ -57,7 +57,7 @@ struct PairingView: View {
     }
 
     @ViewBuilder private func confirmation(_ link: PairingLink) -> some View {
-        Text("连接 \(link.service.title)？").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+        Text(link.service == .personal ? "和这台 Mac 同步？" : "连接 \(link.service.title)？").font(.title2.bold()).accessibilityAddTraits(.isHeader)
         VStack(alignment: .leading, spacing: 12) {
             row("地址", link.route.addresses.map { $0.host() ?? "" }.joined(separator: "\n"))
             row("证书", link.route.certificate == nil ? "由系统核对的公开证书" : "只接受二维码写明的那一张")
@@ -72,6 +72,20 @@ struct PairingView: View {
                 .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14))
             Text("电脑上会显示这个名字。").font(.meta).foregroundStyle(Color.tone(.muted))
         }
+        if link.service == .personal { aboutMac } else { aboutService }
+    }
+
+    @ViewBuilder private var aboutMac: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Mac 资料库里的文章、划线和笔记会存进这台设备。第一次可能有几千篇，请连着无线网络，让 Spark 开着。")
+            Text("这台设备上改过的正文、删掉的文章和你自己的笔记都不会被覆盖。Mac 上删除的文章会移到这里的废纸篓。")
+            Text("已经连接的 Team 或 Cloud 不受影响。").foregroundStyle(Color.tone(.muted))
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        if session.mac?.isPaired == true { Note(text: "配对成功后，会断开现在同步的「\(session.mac?.name ?? "")」。") }
+    }
+
+    @ViewBuilder private var aboutService: some View {
         Toggle(isOn: $remember) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("在这台设备上保持连接")
@@ -122,6 +136,7 @@ extension ServiceMode {
         switch self {
         case .team: "Spark Team"
         case .cloud: "Spark Cloud"
+        case .personal: "我的 Mac"
         }
     }
 }

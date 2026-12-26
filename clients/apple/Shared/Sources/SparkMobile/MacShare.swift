@@ -1,0 +1,219 @@
+import Foundation
+import SparkCore
+
+/// What the library of the person's own Mac and a phone or tablet of the same person say to each other.
+/// The Mac answers and the device asks. Nothing here names an account, because both belong to one person.
+public enum MacShare {
+    /// 8840 from the release on, like the other ports of Spark that have four digits then.
+    public static let port: UInt16 = 18764
+    public static let largest: Int64 = 60 * 1024 * 1024
+    /// For an iPad or a Duo.
+    public static let largestThere: Int64 = 150 * 1024 * 1024
+    /// As much of a file as goes into one answer.
+    public static let part = 4 * 1024 * 1024
+    /// So many states go into one answer.
+    public static let batch = 200
+
+    /// As a phone keeps it.
+    public static func title(_ title: String) -> String { title.short(300) }
+
+    public enum Operation: String, Sendable { case library, states, article, file }
+
+    /// One article in the list. Each token says only whether something is the same as before. None is higher than another.
+    public struct Row: Codable, Sendable, Equatable {
+        public var id: String
+        public var text: String
+        /// Empty when the person has never done anything with the article on the Mac.
+        public var state: String
+        /// What the article looked like when it was brought to the phone by cable or was last handed out, where the Mac knows.
+        public var known: Known?
+
+        public init(id: String, text: String, state: String, known: Known? = nil) { (self.id, self.text, self.state, self.known) = (id, text, state, known) }
+    }
+
+    public struct Known: Codable, Sendable, Equatable {
+        /// `LocalLibrary.digest` of the title with the text, and of the files.
+        public var content, files: String
+        /// Whether the article on the Mac is still the one with these digests.
+        public var isCurrent: Bool
+        public init(content: String, files: String, isCurrent: Bool) { (self.content, self.files, self.isCurrent) = (content, files, isCurrent) }
+    }
+
+    public struct Library: Codable, Sendable, Equatable {
+        /// Another one when the Mac shares another folder, or lost its record of this one.
+        public var library: String
+        public var name: String
+        /// Stands for the whole list. A device that has it gets no rows.
+        public var stamp: String
+        /// Nil when the device has this list already.
+        public var items: [Row]?
+        /// Articles that were deleted on the Mac.
+        public var gone: [String]?
+
+        public init(library: String, name: String, stamp: String, items: [Row]? = nil, gone: [String]? = nil) {
+            (self.library, self.name, self.stamp, self.items, self.gone) = (library, name, stamp, items, gone)
+        }
+    }
+
+    /// What the person did with an article on the Mac.
+    public struct State: Codable, Sendable, Equatable {
+        public struct Mark: Codable, Sendable, Equatable {
+            /// Stays the same as long as it is the same mark.
+            public var key: String
+            public var quote: String
+            /// Which of the places with these words, and how many there are.
+            public var nth, count: Int
+            public var note: String
+            public init(key: String, quote: String, nth: Int, count: Int, note: String) { (self.key, self.quote, self.nth, self.count, self.note) = (key, quote, nth, count, note) }
+        }
+        /// What a cable brought along with the article, as the Mac wrote it down then. Without it a mark that is missing on the phone
+        /// could be a new one or one that was taken away there.
+        public struct First: Codable, Sendable, Equatable {
+            /// The keys of the marks, with their notes.
+            public var marks: [String: String]
+            public var reflection: String
+            public var tags: [String]
+            public var starred, later: Bool
+            public init(_ state: State) {
+                marks = Dictionary(state.marks.map { ($0.key, $0.note) }, uniquingKeysWith: { first, _ in first })
+                (reflection, tags, starred, later) = (state.reflection, state.tags, state.starred, state.later)
+            }
+        }
+        public var marks = [Mark]()
+        public var reflection = ""
+        public var tags = [String]()
+        public var starred = false, later = false
+        public var first: First?
+        public init() {}
+
+        /// Marks that stand in the file itself, as Spark 1.0 wrote them, and those that this Spark keeps beside it.
+        public static let inline = "t:", own = "m:"
+        public var isEmpty: Bool { marks.isEmpty && reflection.isEmpty && tags.isEmpty && !starred && !later }
+
+        public var token: String {
+            guard !isEmpty || first != nil else { return "" }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            return (try? encoder.encode(self)).map { String(SparkTransport.fingerprint($0).prefix(32)) } ?? "?"
+        }
+    }
+
+    public struct States: Codable, Sendable {
+        public struct One: Codable, Sendable {
+            public var token: String
+            public var state: State
+            public init(token: String, state: State) { (self.token, self.state) = (token, state) }
+        }
+        public var items: [String: One]
+        public init(items: [String: One]) { self.items = items }
+    }
+
+    public struct Article: Codable, Sendable, Equatable {
+        public struct File: Codable, Sendable, Equatable {
+            public var name, digest: String
+            public var size: Int
+            public init(name: String, digest: String, size: Int) { (self.name, self.digest, self.size) = (name, digest, size) }
+        }
+        /// A file that stays on the Mac, because it is too large for the device.
+        public struct Left: Codable, Sendable, Equatable {
+            public var name: String
+            public var size: Int64
+            public init(name: String, size: Int64) { (self.name, self.size) = (name, size) }
+        }
+        public var id, text: String
+        public var title, category, source, summary, body: String
+        public var files: [File]
+        public var left: [Left]
+        public var created, updated: Int
+        public var published, seconds, number: Int?
+        public var link, author, track, role, writer: String?
+
+        /// `copy` without the signs of its marks, which go with the state.
+        public init(_ copy: PhoneCopy.Article, id: String, text: String, left: [Left]) {
+            let clean = PhoneCopy.clean(copy.body)
+            (self.id, self.text, self.left) = (id, text, left)
+            // As `PhoneCopy.add` writes them, so that both ways lead to the same article.
+            (title, body) = (copy.title.short(300), clean)
+            category = LocalLibrary.categories.contains(copy.category) ? copy.category : "随手记"
+            source = String(copy.source.prefix(200))
+            summary = copy.summary.isEmpty ? LocalLibrary.excerpt(clean) : copy.summary.short(160)
+            files = copy.files.map { .init(name: $0.name, digest: SparkTransport.fingerprint($0.data), size: $0.data.count) }
+            (created, updated) = (Int(copy.created.timeIntervalSince1970), Int(copy.updated.timeIntervalSince1970))
+            published = copy.published.map { Int($0.timeIntervalSince1970) }
+            seconds = copy.seconds > 0 ? copy.seconds : nil
+            (link, author, track, number, role) = (copy.link, copy.author, copy.track?.short(200), copy.number, copy.role?.rawValue)
+            writer = copy.isSummarized ? "Spark 1.0" : nil
+        }
+
+        public var known: Known {
+            .init(content: LocalLibrary.digest(title, body), files: LocalLibrary.digest(of: files.map { ($0.name, $0.digest) }), isCurrent: true)
+        }
+    }
+}
+
+extension PhoneCopy {
+    nonisolated static func clean(_ marked: String) -> String { String(marked.filter { $0 != opens && $0 != closes }) }
+}
+
+/// The words of an article as a screen shows them, to say where a mark stands without counting paragraphs.
+/// A picture more or less in the text does not move them.
+public struct MarkedText: Sendable {
+    let passages: [Passage]
+    let texts: [[UnicodeScalar]]
+
+    public init(_ body: String, title: String) {
+        passages = Passage.all(in: ArticleBlock.parse(body, title: title))
+        texts = passages.map { Array(ArticleText.plain($0.source).unicodeScalars) }
+    }
+
+    struct Place: Equatable { let passage, start: Int }
+
+    func places(_ quote: String) -> [Place] {
+        let seal = PassageSeal(Array(quote.unicodeScalars))
+        guard seal.length > 0 else { return [] }
+        return texts.indices.flatMap { index in seal.places(in: texts[index]).map { Place(passage: index, start: $0) } }
+    }
+
+    /// The marks between the signs of `PhoneCopy`, and those whose words stand nowhere.
+    public static func inline(_ marked: String, title: String, notes: [String]) -> (marks: [MacShare.State.Mark], lost: [(quote: String, note: String)]) {
+        let clean = PhoneCopy.clean(marked)
+        let (placed, lost) = PhoneCopy.highlights(marked, clean: clean, title: title, notes: notes, at: Date(timeIntervalSince1970: 0))
+        guard !placed.isEmpty else { return ([], lost) }
+        let text = MarkedText(clean, title: title)
+        var same = [String: Int](), marks = [MacShare.State.Mark]()
+        for mark in placed {
+            guard let quote = mark.quote else { continue }
+            let places = text.places(quote)
+            let nth = places.firstIndex { text.passages[$0.passage].paragraph == mark.paragraph && text.passages[$0.passage].leaf == mark.leaf && $0.start == mark.start }
+            let order = same[quote, default: 0]
+            same[quote] = order + 1
+            marks.append(.init(key: MacShare.State.inline + SparkTransport.fingerprint(Data(quote.utf8)).prefix(16) + ":\(order)", quote: quote, nth: nth ?? 0, count: places.count, note: mark.note))
+        }
+        return (marks, lost)
+    }
+
+    /// The place of a mark that is known by its words and by what stands around them. Nil when the text does not have it, or has it more than once.
+    public func find(_ quote: String, before: String, after: String) -> (nth: Int, count: Int)? {
+        let quote = SparkText.nfc(quote), places = places(quote)
+        guard places.count != 1 else { return (0, 1) }
+        func words(_ text: some Collection<UnicodeScalar>) -> [UnicodeScalar] { text.filter { !$0.properties.isWhitespace } }
+        let length = quote.unicodeScalars.count, ahead = words(before.unicodeScalars).suffix(20), behind = words(after.unicodeScalars).prefix(20)
+        guard !ahead.isEmpty || !behind.isEmpty else { return nil }
+        let right = places.indices.filter { index in
+            let text = texts[places[index].passage], start = places[index].start
+            let front = words(text[..<start]), rest = words(text[(start + length)...])
+            // The surroundings may reach beyond this paragraph.
+            return zip(front.reversed(), ahead.reversed()).allSatisfy { $0 == $1 } && zip(rest, behind).allSatisfy { $0 == $1 }
+        }
+        return right.count == 1 ? (right[0], places.count) : nil
+    }
+
+    /// Nil when the words are gone, or when nobody can tell which of several places is meant.
+    func highlight(_ mark: MacShare.State.Mark, at date: Date) -> Highlight? {
+        let places = places(mark.quote)
+        guard places.count == 1 || places.count == mark.count, places.indices.contains(places.count == 1 ? 0 : mark.nth) else { return nil }
+        let place = places[places.count == 1 ? 0 : mark.nth], passage = passages[place.passage]
+        return Highlight(id: UUID(), section: .body, paragraph: passage.paragraph, leaf: passage.leaf, start: place.start,
+                         seal: PassageSeal(Array(mark.quote.unicodeScalars)), quote: mark.quote, note: mark.note, created: date, updated: date)
+    }
+}
