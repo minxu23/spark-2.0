@@ -34,7 +34,7 @@ struct LibrarySyncSection: View {
 
     var body: some View {
         Section {
-            if let problem = sync.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
+            if let problem = sync.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)).padding(.vertical, 4) }
             Toggle("本机资料库与 \(service) 同步", isOn: Binding(get: { sync.isOn }, set: sync.turn)).toggleStyle(.palette)
             if sync.isOn {
                 if sync.isWorking {
@@ -67,6 +67,7 @@ struct LibrarySyncSection: View {
                         case .notes: Text("两边都改过同一条笔记，合起来超过了长度上限。请先删短其中一条。").font(.footnote).foregroundStyle(Color.tone(.muted))
                         }
                     }
+                    .padding(.vertical, 4)
                 }
             }
         } footer: {

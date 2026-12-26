@@ -17,7 +17,7 @@ struct MineView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            CardForm {
                 if let notice = session.notice {
                     Section {
                         Text(simplified: notice)
@@ -31,22 +31,19 @@ struct MineView: View {
                     }
                     .listRowBackground(Color.tone(.soft))
                 }
-                Group { if connection.isLocal { library } else { alone } }.listRowInsets(MinePage.row)
+                if connection.isLocal { library } else { alone }
             }
             .labeledContentStyle(QuietContent()).fontWeight(.medium)
             .formPage(appearance.palette)
             // The same width and margins as the three other pages.
             .modifier(PageMargins())
-            .environment(\.defaultMinListRowHeight, 50)
             .frame(maxWidth: BlueTopMeasure.widest).frame(maxWidth: .infinity).background(Color.tone(.paper).ignoresSafeArea())
             .besideColumn(!isPhone, topped: false) {
-                Form { Group { if connection.isLocal { kept } else { keptAlone } }.listRowInsets(MinePage.row) }
+                CardForm { if connection.isLocal { kept } else { keptAlone } }
                     .labeledContentStyle(QuietContent()).fontWeight(.medium)
                     .formPage(appearance.palette)
-                    // A form leaves room above its first title; the columns of the other pages start at the upper edge.
-                    .contentMargins(.top, UIDevice.current.userInterfaceIdiom == .pad ? 0 : -10, for: .scrollContent)
-                    // Not the margins of the content, which would reach under the bar at the side of a Duo.
-                    .padding(.horizontal, isPhone ? 0 : BlueTopMeasure.margin).background(Color.tone(.paper, of: appearance.palette).ignoresSafeArea())
+                    // The same margins as the main column, so the cards of the two line up.
+                    .modifier(PageMargins()).background(Color.tone(.paper, of: appearance.palette).ignoresSafeArea())
             }
             .columnButton()
             .mainPage("我的", hasColumn: !isPhone) { ToolbarItemGroup { } }
@@ -63,21 +60,21 @@ struct MineView: View {
     @ViewBuilder private var library: some View {
         Section {
             if let subscriptions = session.subscriptions {
-                NavigationLink { SubscriptionsView(subscriptions: subscriptions).subPage() } label: {
+                CardLink { SubscriptionsView(subscriptions: subscriptions).subPage() } label: {
                     LabeledContent("订阅", value: subscriptions.feeds.isEmpty ? "无" : "\(subscriptions.feeds.count) 个")
                 }
             }
             if let episodes = session.episodes {
-                NavigationLink { JobsView(episodes: episodes).subPage() } label: {
+                CardLink { JobsView(episodes: episodes).subPage() } label: {
                     LabeledContent("整理任务", value: episodes.open.isEmpty ? "无" : "\(episodes.open.count) 个")
                 }
             }
             waiting
             if let service, service.hasTasks { tasks(service) }
         } header: {
-            VStack(alignment: .leading, spacing: 20) {
-                Text(simplified: state).font(.meta).foregroundStyle(Color.tone(.muted)).padding(.leading, -MinePage.row.leading)
-                FormWords("内容").lettered(.formHead).fontWeight(.semibold).padding(.leading, -MinePage.row.leading)
+            VStack(alignment: .leading, spacing: 22) {
+                Text(simplified: state).font(.meta).foregroundStyle(Color.tone(.muted))
+                CardHead("内容")
             }
         }
         .listRowBackground(Color.tone(.soft))
@@ -87,7 +84,7 @@ struct MineView: View {
         if !isSplit { NotesSection(connection: connection) }
         Section {
             if let service {
-                NavigationLink { ServicePage().subPage() } label: {
+                CardLink { ServicePage().subPage() } label: {
                     LabeledContent(service.service.title, value: "已连接")
                 }
             } else {
@@ -95,7 +92,7 @@ struct MineView: View {
                 if session.restoring {
                     HStack(spacing: 10) { ProgressView(); Text("正在连接上次的服务…") }.foregroundStyle(Color.tone(.muted))
                 } else if let problem = session.restoreProblem {
-                    Text(simplified: problem).foregroundStyle(Color.tone(.warm))
+                    Text(simplified: problem).foregroundStyle(Color.tone(.warm)).padding(.vertical, 4)
                     Button("重新连接", action: session.restore)
                     GiveUpButton()
                 } else if session.isExpired {
@@ -105,7 +102,7 @@ struct MineView: View {
                 Button("连接 Team 或 Cloud") { adding = true }
             }
         } header: {
-            FormWords("服务").lettered(.formHead).fontWeight(.semibold).padding(.leading, -MinePage.row.leading)
+            CardHead("服务")
         }
         .listRowBackground(Color.tone(.soft))
         if !isSplit { kept(withNotes: false) }
@@ -117,14 +114,14 @@ struct MineView: View {
     @ViewBuilder private func kept(withNotes: Bool) -> some View {
         if withNotes { NotesSection(connection: connection) }
         Section {
-            NavigationLink("阅读与外观") { StyleView(sample: true).subPage() }
+            CardLink("阅读与外观") { StyleView(sample: true).subPage() }
             if let episodes = session.episodes {
-                NavigationLink { AssistantView(assistant: episodes.assistant).subPage() } label: {
+                CardLink { AssistantView(assistant: episodes.assistant).subPage() } label: {
                     LabeledContent("助手与模型", value: episodes.assistant.choice?.model ?? "未选择")
                 }
             }
         } header: {
-            FormWords("设置").lettered(.formHead).fontWeight(.semibold).padding(.leading, -MinePage.row.leading)
+            CardHead("设置")
         }
         .listRowBackground(Color.tone(.soft))
         about
@@ -154,20 +151,20 @@ struct MineView: View {
     }
 
     @ViewBuilder private var keptAlone: some View {
-        Section { NavigationLink("阅读与外观") { StyleView(sample: true).subPage() } }.listRowBackground(Color.tone(.soft))
+        Section { CardLink("阅读与外观") { StyleView(sample: true).subPage() } }.listRowBackground(Color.tone(.soft))
         NotesSection(connection: connection)
         ServiceSettings(connection: connection)
         if isSplit { about }
     }
 
     private var waiting: some View {
-        NavigationLink { InboxView(connection: service ?? connection).subPage() } label: {
+        CardLink { InboxView(connection: service ?? connection).subPage() } label: {
             LabeledContent("待提交", value: inbox.waiting == 0 ? "无" : "\(inbox.waiting) 条")
         }
     }
 
     private func tasks(_ service: Connection) -> some View {
-        NavigationLink("任务中心") { TasksView(connection: service).subPage() }
+        CardLink("任务中心") { TasksView(connection: service).subPage() }
     }
 
     @ViewBuilder private var drafts: some View {
@@ -178,7 +175,7 @@ struct MineView: View {
                     ForEach(owner.drafts.drafts) { draft in Button(draft.title) { editor = owner.editor(draft.id) } }
                 }
             } header: {
-                FormWords("没保存的修改").lettered(.formHead).fontWeight(.semibold).padding(.leading, -MinePage.row.leading)
+                CardHead("没保存的修改")
             }
             .listRowBackground(Color.tone(.soft))
         }
@@ -190,9 +187,9 @@ struct MineView: View {
                 LabeledContent("版本有效期至", value: expiry.formatted(date: .long, time: .shortened))
             }
             LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
-            NavigationLink("开源许可") { LicensesView().subPage() }
+            CardLink("开源许可") { LicensesView().subPage() }
         } header: {
-            FormWords("关于").lettered(.formHead).fontWeight(.semibold).padding(.leading, -MinePage.row.leading)
+            CardHead("关于")
         } footer: {
             FormWords((Installation.expiry == nil ? "" : "到期前接上 Mac 重新安装，直接覆盖，不要先删除 App。")
                       + (connection.isLocal ? session.librarySync?.isOn == true ? "资料库存在这台设备上，也会随设备备份。没有同步到服务的资料，删除 App 会一起删掉。"
@@ -208,9 +205,114 @@ private struct PageMargins: ViewModifier {
     }
 }
 
-/// The measures of the prototype for the cards of 「我的」.
-private enum MinePage {
-    static let row = EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14)
+/// The parts of a form as the prototype draws them: cards with corners of 16, rows of 50, 22 between the parts.
+/// The list of the system gives its cards corners of its own, so these are drawn here. Before iOS 18 it stays that list.
+private struct CardForm<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if #available(iOS 18, *) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    ForEach(sections: content) { section in
+                        VStack(alignment: .leading, spacing: 8) {
+                            section.header
+                            if !section.content.isEmpty {
+                                VStack(spacing: 0) {
+                                    ForEach(section.content) { row in
+                                        if row.id != section.content.first?.id { Color.tone(.rule).frame(height: 1).padding(.horizontal, 14) }
+                                        row.padding(.vertical, 4).frame(maxWidth: .infinity, minHeight: 50, alignment: .leading).padding(.horizontal, 14)
+                                    }
+                                }
+                                .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            }
+                            section.footer.font(.footnote).padding(.horizontal, 14)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 22)
+            }
+            .buttonStyle(CardButton())
+            .labeledContentStyle(CardContent())
+            .environment(\.isInCards, true)
+        } else {
+            Form { content }
+        }
+    }
+}
+
+/// The whole width of its row can be tapped.
+private struct CardButton: PrimitiveButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button(role: configuration.role, action: configuration.trigger) {
+            configuration.label.padding(.vertical, 4).frame(maxWidth: .infinity, minHeight: 42, alignment: .leading).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(configuration.role == .destructive ? Color.red : .tone(enabled ? .accent : .muted))
+        .opacity(enabled ? 1 : 0.6)
+    }
+}
+
+private struct CardContent: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 11) {
+            configuration.label.frame(maxWidth: .infinity, alignment: .leading)
+            configuration.content.lettered(.status).foregroundStyle(Color.tone(.muted)).multilineTextAlignment(.trailing)
+        }
+    }
+}
+
+/// A row that leads to another page.
+struct CardLink<Destination: View, Label: View>: View {
+    @ViewBuilder var destination: () -> Destination
+    @ViewBuilder var label: () -> Label
+    @Environment(\.isInCards) private var isInCards
+
+    var body: some View {
+        if isInCards {
+            NavigationLink(destination: destination) {
+                HStack(spacing: 11) {
+                    label().frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.muted)).accessibilityHidden(true)
+                }
+                .frame(minHeight: 42).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        } else {
+            NavigationLink(destination: destination, label: label)
+        }
+    }
+}
+
+extension CardLink where Label == Text {
+    init(_ title: String, @ViewBuilder destination: @escaping () -> Destination) {
+        self.init(destination: destination) { Text(title) }
+    }
+}
+
+/// The words above a card.
+struct CardHead: View {
+    let text: String
+    @Environment(\.isInCards) private var isInCards
+
+    init(_ text: String) { self.text = text }
+
+    // The list of the system sets its titles further in than its cards.
+    var body: some View { FormWords(text).lettered(.formHead).fontWeight(.semibold).padding(.leading, isInCards ? 0 : -14) }
+}
+
+extension EnvironmentValues {
+    var isInCards: Bool {
+        get { self[InCards.self] }
+        set { self[InCards.self] = newValue }
+    }
+}
+
+private struct InCards: EnvironmentKey {
+    static let defaultValue = false
 }
 
 /// The highlights, notes and places of one connection on this device.
@@ -223,7 +325,7 @@ private struct NotesSection: View {
 
     var body: some View {
         Section {
-            if let problem = connection.store.problem ?? connection.sync.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
+            if let problem = connection.store.problem ?? connection.sync.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)).padding(.vertical, 4) }
             if connection.sync.isPossible {
                 Toggle("在我的设备之间同步", isOn: Binding(get: { connection.sync.isOn }, set: connection.sync.turn)).toggleStyle(.palette)
                 if connection.sync.isOn, connection.sync.waiting > 0 {
@@ -232,7 +334,11 @@ private struct NotesSection: View {
             }
             LabeledContent("有笔记的文章", value: "\(connection.store.noted) 篇")
             if let export {
-                ShareLink("导出笔记", item: export, preview: SharePreview("Spark 笔记"))
+                // Ready to share: the icon says so. A share link takes no style from the card, so it is given the whole row here.
+                ShareLink(item: export, preview: SharePreview("Spark 笔记")) {
+                    Label("导出笔记", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, minHeight: 42, alignment: .leading).contentShape(.rect)
+                }
+                .buttonStyle(.plain).foregroundStyle(Color.tone(.accent))
             } else {
                 Button("导出笔记") { Task { export = await connection.exportNotes() } }.disabled(connection.store.noted == 0)
             }
@@ -246,7 +352,7 @@ private struct NotesSection: View {
                          : "读不出来的笔记也会删掉，不能恢复。服务上的资料不受影响。")
                 }
         } header: {
-            FormWords("笔记与进度").lettered(.formHead).fontWeight(.semibold).padding(.leading, -MinePage.row.leading)
+            CardHead("笔记与进度")
         } footer: {
             FormWords(connection.isLocal ? session.librarySync?.isOn == true && session.connection?.sync.isOn == true
                 ? "已同步的资料，划线、笔记、读后感、星标、稍后再读、已读和读到的位置也会同步，只有你自己能看到。" : "划线、笔记、星标、已读和读到的位置存在这台设备上，现在不同步。以前同步过的仍在服务上。" : connection.sync.isOn
@@ -270,7 +376,7 @@ private struct ServiceFacts: View {
             LabeledContent("身份", value: connection.info.parsedRole?.title ?? connection.info.role)
             LabeledContent("授权到期", value: connection.expiryDate)
         } header: {
-            FormWords("已连接的服务").lettered(.formHead).fontWeight(.semibold).padding(.leading, -MinePage.row.leading)
+            CardHead("已连接的服务")
         }
         .listRowBackground(Color.tone(.soft))
     }
@@ -286,7 +392,7 @@ private struct ServiceSettings: View {
     var body: some View {
         if connection.offline.isPossible, connection.canWrite {
             Section {
-                if let problem = connection.offline.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
+                if let problem = connection.offline.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)).padding(.vertical, 4) }
                 Toggle("离线保存我自己的文章", isOn: Binding(get: { connection.offline.isOn }, set: connection.offline.turn)).toggleStyle(.palette)
                     .disabled(!session.remembers)
                 if connection.offline.isOn {
