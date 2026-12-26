@@ -44,21 +44,20 @@ import SwiftUI
             later: { on in
                 Toggle("稍后再读", isOn: on).toggleStyle(ShareSwitch(on: tone(.signal), off: tone(.off)))
             })
-        let content = NSHostingController(rootView: sheet)
-        content.sizingOptions = [.preferredContentSize]
-        addChild(content)
+        // As high as the card, which is filled after the window opened. The window is told its height here, because
+        // a hosting controller inside another controller does not pass a change of its own size on.
+        let content = NSHostingView(rootView: sheet.fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { [weak self] in self?.preferredContentSize = $0 }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
+        content.sizingOptions = []
         view = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 320))
-        content.view.frame = view.bounds
-        content.view.autoresizingMask = [.width, .height]
-        view.addSubview(content.view)
+        content.frame = view.bounds
+        content.autoresizingMask = [.width, .height]
+        view.addSubview(content)
         if look.shade != .system { view.appearance = NSAppearance(named: look.shade == .dark ? .darkAqua : .aqua) }
         preferredContentSize = view.frame.size
     }
 
-    /// The window grows with the card, which is filled after it opened.
-    override func preferredContentSizeDidChange(for viewController: NSViewController) {
-        preferredContentSize = viewController.preferredContentSize
-    }
 }
 
 /// The switch of the design, which is larger than the Mac's own.

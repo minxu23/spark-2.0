@@ -44,9 +44,8 @@ public struct ShareIntake: Sendable {
             if let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) || $0.conforms(to: .pdf) || $0.conforms(to: .movie) })
                 ?? (provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
                     ? provider.registeredContentTypes.first { $0.conforms(to: .data) && !$0.conforms(to: .url) } : nil) {
-                let name = provider.suggestedName ?? ""
-                let ending = URL(filePath: name).pathExtension
-                guard keeps(ending.isEmpty ? name + "." + (type.preferredFilenameExtension ?? "") : name) else { result.refused += 1; continue }
+                // Some apps give no name, or one without an ending. The kind of the content then decides.
+                guard keeps(named(provider.suggestedName ?? "file", ending: type.preferredFilenameExtension)) else { result.refused += 1; continue }
                 guard result.files.count < InboxFolder.maxFiles else { result.tooMany += 1; continue }
                 switch await file(provider, type, room: InboxFolder.maxBytes - size) {
                 case .success(let file):
@@ -85,8 +84,16 @@ public struct ShareIntake: Sendable {
             if text.isEmpty { text = title }
             title = String(title.split(separator: "\n").first?.prefix(60) ?? "")
         }
+        let given = !title.isEmpty
         if title.isEmpty { title = first ?? files.first?.name ?? address.flatMap { URL(string: $0)?.host() } ?? "未命名" }
-        if address == nil, files.isEmpty, text.isEmpty, missed + tooLarge == 0 { text = title }
+        // A title that came alone is what was shared, but not when files were left out.
+        if given, address == nil, files.isEmpty, text.isEmpty, missed + tooLarge + tooMany + refused == 0 { text = title }
+    }
+
+    /// The name of a file with an ending that says its kind. A dot in a name, as in a time of day, is no ending.
+    static func named(_ name: String, ending: String?) -> String {
+        guard let ending, !ending.isEmpty, UTType(filenameExtension: URL(filePath: name).pathExtension)?.isDeclared != true else { return name }
+        return name + "." + ending
     }
 
     @MainActor private static func file(_ provider: NSItemProvider, _ type: UTType, room: Int) async -> Result<(name: String, data: Data), InboxFolder.Problem> {
@@ -98,7 +105,7 @@ public struct ShareIntake: Sendable {
                 guard size <= room else { return done.resume(returning: .failure(.tooLarge)) }
                 guard let data = try? Data(contentsOf: url) else { return done.resume(returning: .failure(.disk)) }
                 var name = suggested ?? url.lastPathComponent
-                if URL(filePath: name).pathExtension.isEmpty, !url.pathExtension.isEmpty { name += "." + url.pathExtension }
+                name = named(name, ending: url.pathExtension)
                 done.resume(returning: .success((name, data)))
             }
         }
