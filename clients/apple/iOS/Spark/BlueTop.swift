@@ -130,24 +130,24 @@ struct TopRings: View {
     }
 }
 
-/// A row of book spines along the top that comes out from left to right, for 「书架」.
+/// A row of book spines that stand on one line and come out from left to right, for 「书架」.
 struct TopSpines: View {
     @Environment(\.isPhone) private var isPhone
+    @Environment(\.topRoom) private var room
 
     var body: some View {
         Canvas { context, size in
-            let widths: [CGFloat] = [16, 11, 22, 13, 18, 9, 15], heights: [CGFloat] = [104, 86, 118, 94, 110, 78, 98]
-            // A card is low and has no search field there, so shorter spines stay above its buttons.
-            let scale: CGFloat = isPhone ? 1 : 0.5
-            var x: CGFloat = 8, number = 0
+            // They stand just above what follows the title: 117 from the top of a screen with 62 above its title, 55 from the top of a card.
+            let foot = (isPhone ? room : 0) + 55
+            var x: CGFloat = 0, number = 0
             while x < size.width {
-                let width = widths[number % widths.count], height = heights[number % heights.count] * scale
-                context.stroke(Path(roundedRect: CGRect(x: x, y: -6, width: width, height: height + 6), cornerRadius: 2), with: .foreground, lineWidth: 1)
-                x += width + 5
+                let width = CGFloat(7 + number * 37 % 17), height = CGFloat(70 + number * 53 % 95)
+                context.stroke(Path(roundedRect: CGRect(x: x, y: foot - height, width: width, height: height), cornerRadius: 1.5), with: .foreground, lineWidth: 1)
+                x += width + 3
                 number += 1
             }
         }
-        .mask(LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing))
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0.24), .init(color: .black, location: 0.62)], startPoint: .leading, endPoint: .trailing))
     }
 }
 
