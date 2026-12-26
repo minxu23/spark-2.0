@@ -95,7 +95,7 @@ import SwiftUI
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         problem = nil
         guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= Self.limit, let face = Self.face(url) else {
-            problem = "没有加入这个字体。请选择 32 MB 以内、没有损坏的 TTF 或 OTF 文件。"
+            problem = "没有加入这个字体。请选择32 MB 以内、没有损坏的 TTF 或 OTF 文件。"
             return nil
         }
         if has(face.id) { return face.id }

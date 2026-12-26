@@ -90,7 +90,7 @@ struct TopicsPage: View {
                 tags(topics)
                 if !topics.alike.isEmpty {
                     SectionTitle("整理").plainRow()
-                    Entry(name: "相近主题", detail: "\(topics.alike.count.words) 组", isLast: true) { step = .alike }
+                    Entry(name: "相近主题", detail: "\(topics.alike.count.words)组", isLast: true) { step = .alike }
                 }
             }
         }
@@ -122,10 +122,10 @@ struct TopicsPage: View {
                 Menu {
                     Picker("排列", selection: $byFresh) {
                         Text("按篇数").tag(false)
-                        Text("近 30 天新增").tag(true)
+                        Text("近30天新增").tag(true)
                     }
                 } label: {
-                    HStack(spacing: 4) { Text(byFresh ? "近 30 天新增" : "按篇数"); Image(systemName: "chevron.down").imageScale(.small).accessibilityHidden(true) }
+                    HStack(spacing: 4) { Text(byFresh ? "近30天新增" : "按篇数"); Image(systemName: "chevron.down").imageScale(.small).accessibilityHidden(true) }
                         .lettered(.action).foregroundStyle(Color.tone(.accent)).frame(minHeight: 36).contentShape(.rect)
                 }
             }
@@ -147,8 +147,8 @@ struct TopicsPage: View {
             }
             .listRowInsets(EdgeInsets(top: 0, leading: 21, bottom: 0, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
         }
-        if rows.count > shown { Button("继续显示，还有 \((rows.count - shown).words) 个") { shown += 40 }.buttonStyle(RoomyButton()).plainRow() }
-        if !singles.isEmpty, !showsSingles { Entry(name: "仅 1 篇的主题", detail: "\(singles.count.words) 个", isLast: true) { showsSingles = true } }
+        if rows.count > shown { Button("继续显示，还有\((rows.count - shown).words)个") { shown += 40 }.buttonStyle(RoomyButton()).plainRow() }
+        if !singles.isEmpty, !showsSingles { Entry(name: "仅1篇的主题", detail: "\(singles.count.words)个", isLast: true) { showsSingles = true } }
     }
 
     private func tag(_ one: Topics.Topic) -> some View {
@@ -156,14 +156,14 @@ struct TopicsPage: View {
             HStack(spacing: 8) {
                 Text(verbatim: one.name).lettered(.tag).foregroundStyle(Color.tone(.ink)).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
-                Text(byFresh && one.fresh > 0 ? "新增 \(one.fresh.words)" : "\(one.count.words)").lettered(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit().layoutPriority(1)
+                Text(byFresh && one.fresh > 0 ? "新增\(one.fresh.words)" : "\(one.count.words)").lettered(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit().layoutPriority(1)
             }
             .frame(maxWidth: .infinity, minHeight: 46).contentShape(.rect)
             .overlay(alignment: .bottom) { Color.tone(.rule).frame(height: 1) }
         }
         // A row with several buttons would otherwise answer to every tap at once.
         .buttonStyle(.plain)
-        .accessibilityLabel("\(one.name)，\(one.count) 篇")
+        .accessibilityLabel("\(one.name)，\(one.count)篇")
     }
 
     @ViewBuilder private func destination(_ step: TopicStep) -> some View {
@@ -185,9 +185,9 @@ private struct WeekTopic: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let back, let top = back.top {
-                Text("近 7 天，阅读 \(back.read.words) 篇，划线 \(back.marked.words) 处").lettered(.status).foregroundStyle(Color.tone(.muted))
+                Text("近7天，阅读\(back.read.words)篇，划线\(back.marked.words)处").lettered(.status).foregroundStyle(Color.tone(.muted))
                 SectionTitle(top.name)
-                Text("划线最多的主题，共 \(top.quotes.count.words) 处").lettered(.summary).foregroundStyle(Color.tone(.muted))
+                Text("划线最多的主题，共\(top.quotes.count.words)处").lettered(.summary).foregroundStyle(Color.tone(.muted))
                 HStack(spacing: 24) {
                     Button("查看划线", action: open)
                     Button("不准确") { Task { await connection.dismiss(topic: top.name) } }
@@ -211,13 +211,13 @@ private struct AlikePage: View {
         let pairs = topics?.alike ?? []
         List {
             if topics != nil {
-                Text("\(pairs.count.words) 组").lettered(.status).foregroundStyle(Color.tone(.muted)).plainRow()
+                Text("\(pairs.count.words)组").lettered(.status).foregroundStyle(Color.tone(.muted)).plainRow()
                 if pairs.isEmpty { Note(text: "暂无相近主题。").plainRow() }
             }
             ForEach(pairs) { pair in
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: pair.one.name).lettered(.shelf).foregroundStyle(Color.tone(.ink))
-                    Text(verbatim: "\(pair.one.count.words) 篇，另有「\(pair.other.name)」\(pair.other.count.words) 篇").lettered(.meta).foregroundStyle(Color.tone(.muted))
+                    Text(verbatim: "\(pair.one.count.words)篇，另有「\(pair.other.name)」\(pair.other.count.words)篇").lettered(.meta).foregroundStyle(Color.tone(.muted))
                     HStack(spacing: 24) {
                         Button("合并") { merge(pair) }
                         Button("不是同一个") {
@@ -253,8 +253,8 @@ private struct TopicFindPage: View {
     var body: some View {
         let words = typed.trimmingCharacters(in: .whitespaces), rows = topics?.search(typed) ?? []
         List {
-            if topics != nil, words.isEmpty, !rows.isEmpty { SectionTitle("近 30 天").plainRow() }
-            ForEach(rows.prefix(100)) { one in Entry(name: one.name, detail: words.isEmpty ? "新增 \(one.fresh.words) 篇" : "\(one.count.words) 篇") { topic = one.name } }
+            if topics != nil, words.isEmpty, !rows.isEmpty { SectionTitle("近30天").plainRow() }
+            ForEach(rows.prefix(100)) { one in Entry(name: one.name, detail: words.isEmpty ? "新增\(one.fresh.words)篇" : "\(one.count.words)篇") { topic = one.name } }
             if topics != nil, !words.isEmpty, rows.isEmpty { Note(text: "没找到「\(words)」").plainRow() }
         }
         .topicPage("搜索主题")
@@ -293,7 +293,7 @@ struct TopicView: View {
         let reports = episodes.jobs.filter { if case .review(let review) = $0.work { review.kind == .tag && review.topic == name } else { false } }
         List {
             if let count = articles?.count, count > 0 {
-                Text("\(count.words) 篇").lettered(.meta).foregroundStyle(Color.tone(.muted)).plainRow()
+                Text("\(count.words)篇").lettered(.meta).foregroundStyle(Color.tone(.muted)).plainRow()
                 HStack(spacing: 24) {
                     if count >= SparkTags.least { Button("写综述") { wish = ReviewWish(kind: .tag, topic: name) } }
                     Button("讨论") { discussing = true }
@@ -356,7 +356,7 @@ struct TagSheet: View {
                         TextField("新标签", text: $new).submitLabel(.done).onSubmit(add)
                         Button("添加", action: add).buttonStyle(RoomyButton()).disabled(name == nil || isFull)
                     }
-                } footer: { FormWords(isFull ? "一篇最多 \(SparkTags.most) 个标签。" : "一篇可以有几个标签。写小结时模型也会给标签，你去掉的不会再加回来。") }
+                } footer: { FormWords(isFull ? "一篇最多\(SparkTags.most)个标签。" : "一篇可以有几个标签。写小结时模型也会给标签，你去掉的不会再加回来。") }
                 .listRowBackground(Color.tone(.soft))
                 if !used.isEmpty || !picked.isEmpty {
                     Section {

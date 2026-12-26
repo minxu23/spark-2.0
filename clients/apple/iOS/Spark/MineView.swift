@@ -26,7 +26,7 @@ struct MineView: View {
                 }
                 if let service, service.expiresSoon() {
                     Section {
-                        Text("这台设备的授权将在 \(service.expiryDate)到期。请在到期前重新配对。").foregroundStyle(Color.tone(.warm))
+                        Text("这台设备的授权将在\(service.expiryDate)到期。请在到期前重新配对。").foregroundStyle(Color.tone(.warm))
                         Button("重新配对") { adding = true }
                     }
                     .listRowBackground(Color.tone(.soft))
@@ -61,12 +61,12 @@ struct MineView: View {
         Section {
             if let subscriptions = session.subscriptions {
                 CardLink { SubscriptionsView(subscriptions: subscriptions).subPage() } label: {
-                    LabeledContent("订阅", value: subscriptions.feeds.isEmpty ? "无" : "\(subscriptions.feeds.count) 个")
+                    LabeledContent("订阅", value: subscriptions.feeds.isEmpty ? "无" : "\(subscriptions.feeds.count)个")
                 }
             }
             if let episodes = session.episodes {
                 CardLink { JobsView(episodes: episodes).subPage() } label: {
-                    LabeledContent("整理任务", value: episodes.open.isEmpty ? "无" : "\(episodes.open.count) 个")
+                    LabeledContent("整理任务", value: episodes.open.isEmpty ? "无" : "\(episodes.open.count)个")
                 }
             }
             waiting
@@ -117,7 +117,13 @@ struct MineView: View {
             CardLink("阅读与外观") { StyleView(sample: true).subPage() }
             if let episodes = session.episodes {
                 CardLink { AssistantView(assistant: episodes.assistant).subPage() } label: {
-                    LabeledContent("助手与模型", value: episodes.assistant.choice?.model ?? "未选择")
+                    // The name stays on one line and gives way, never the row's own words.
+                    HStack(spacing: 8) {
+                        Text("助手与模型").fixedSize()
+                        Spacer(minLength: 0)
+                        Text(episodes.assistant.choice.map { ModelChoice.short($0.model) } ?? "未选择")
+                            .lineLimit(1).truncationMode(.middle).lettered(.status).foregroundStyle(Color.tone(.muted))
+                    }
                 }
             }
         } header: {
@@ -130,7 +136,7 @@ struct MineView: View {
     /// How much is here, and whether it is kept with a service.
     private var state: String {
         var words = ["本机资料库"]
-        if let size { words += ["\(size.count) 篇", Int64(size.bytes).formatted(.byteCount(style: .file))] }
+        if let size { words += ["\(size.count)篇", Int64(size.bytes).formatted(.byteCount(style: .file))] }
         if let service {
             words.append(session.isOffline ? "离线" : session.librarySync?.isOn == true ? "已与 \(service.service.title) 同步" : "未与 \(service.service.title) 同步")
         }
@@ -159,7 +165,7 @@ struct MineView: View {
 
     private var waiting: some View {
         CardLink { InboxView(connection: service ?? connection).subPage() } label: {
-            LabeledContent("待提交", value: inbox.waiting == 0 ? "无" : "\(inbox.waiting) 条")
+            LabeledContent("待提交", value: inbox.waiting == 0 ? "无" : "\(inbox.waiting)条")
         }
     }
 
@@ -184,7 +190,7 @@ struct MineView: View {
     private var about: some View {
         Section {
             if let expiry = Installation.expiry {
-                LabeledContent("版本有效期至", value: expiry.formatted(date: .long, time: .shortened))
+                LabeledContent("版本有效期至", value: expiry.momentWords)
             }
             LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
             CardLink("开源许可") { LicensesView().subPage() }
@@ -336,10 +342,10 @@ private struct NotesSection: View {
             if connection.sync.isPossible {
                 Toggle("在我的设备之间同步", isOn: Binding(get: { connection.sync.isOn }, set: connection.sync.turn)).toggleStyle(.palette)
                 if connection.sync.isOn, connection.sync.waiting > 0 {
-                    LabeledContent("还没有同步", value: "\(connection.sync.waiting) 篇")
+                    LabeledContent("还没有同步", value: "\(connection.sync.waiting)篇")
                 }
             }
-            LabeledContent("有笔记的文章", value: "\(connection.store.noted) 篇")
+            LabeledContent("有笔记的文章", value: "\(connection.store.noted)篇")
             if let export {
                 // Ready to share: the icon says so. A share link takes no style from the card, so it is given the whole row here.
                 ShareLink(item: export, preview: SharePreview("Spark 笔记")) {
@@ -352,7 +358,7 @@ private struct NotesSection: View {
             Button("删除这台设备上的笔记和进度", role: .destructive) { erasing = true }
                 .disabled(connection.store.isEmpty && connection.store.problem == nil)
                 .confirmationDialog("删除这台设备上的笔记和进度？", isPresented: $erasing, titleVisibility: .visible) {
-                    Button(connection.store.problem == nil ? "删除 \(connection.store.noted) 篇的笔记和全部进度" : "删除全部笔记和进度", role: .destructive) { connection.store.erase(); export = nil }
+                    Button(connection.store.problem == nil ? "删除\(connection.store.noted)篇的笔记和全部进度" : "删除全部笔记和进度", role: .destructive) { connection.store.erase(); export = nil }
                 } message: {
                     Text(simplified: connection.store.problem == nil ? connection.sync.isOn || connection.isLocal && session.librarySync?.isOn == true && session.connection?.sync.isOn == true
                          ? "只删除这台设备上的。已经同步的仍在服务上，打开文章时会再次显示。还没有同步的不能恢复。" : "删除后不能恢复。需要的话，先导出笔记。服务上的资料不受影响。"
@@ -403,7 +409,7 @@ private struct ServiceSettings: View {
                 Toggle("离线保存我自己的文章", isOn: Binding(get: { connection.offline.isOn }, set: connection.offline.turn)).toggleStyle(.palette)
                     .disabled(!session.remembers)
                 if connection.offline.isOn {
-                    LabeledContent("已保存", value: "\(connection.offline.entries.count) 篇，" + Int64(connection.offline.bytes).formatted(.byteCount(style: .file)))
+                    LabeledContent("已保存", value: "\(connection.offline.entries.count)篇，" + Int64(connection.offline.bytes).formatted(.byteCount(style: .file)))
                 }
             } footer: {
                 FormWords("打开后，你在这里读过的自己的文章会加密存在这台设备上，没有网络时也能读，不含图片、附件、节目和报告。别人共享给你的不会保存。关闭、断开连接，或联网后得知授权被解除时，会全部删掉。需要先打开下面的「保持连接」。")
@@ -426,7 +432,7 @@ private struct ServiceSettings: View {
                     Button("断开连接", role: .destructive) { Task { await session.disconnect() } }
                 } message: {
                     Text(simplified: "服务会解除这台设备的授权。再次使用时需要重新配对，服务上的资料不受影响。"
-                         + (connection.drafts.drafts.isEmpty ? "" : "这台设备上有 \(connection.drafts.drafts.count) 篇没保存的修改，会一起删掉。"))
+                         + (connection.drafts.drafts.isEmpty ? "" : "这台设备上有\(connection.drafts.drafts.count)篇没保存的修改，会一起删掉。"))
                 }
         } footer: {
             FormWords("只有你确认的提交、保存、移到废纸篓、任务操作、你自己的阅读记录和你打开的资料库同步，会改动服务上的资料。")
@@ -457,7 +463,7 @@ private struct ServicePage: View {
 }
 
 private extension Connection {
-    var expiryDate: String { Date(timeIntervalSince1970: Double(expires)).formatted(date: .long, time: .omitted) }
+    var expiryDate: String { Date(timeIntervalSince1970: Double(expires)).dateWords }
 }
 
 private extension ServiceRole {

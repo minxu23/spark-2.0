@@ -39,6 +39,13 @@ public struct ModelChoice: Codable, Sendable, Equatable {
         }
     }
 
+    /// The model's name for a row: without the maker in front and the date at the end. What is sent stays whole.
+    public static func short(_ name: String) -> String {
+        let last = name.split(separator: "/").last.map(String.init) ?? name
+        let plain = last.replacing(/[-@](20\d{6}|20\d\d-\d\d-\d\d|2\d(0[1-9]|1[0-2])|(0[1-9]|1[0-2])([0-2]\d|3[01]))$/, with: "")
+        return plain.isEmpty ? last : plain
+    }
+
     public var provider: Provider
     public var model: String
     /// Only for a compatible service.

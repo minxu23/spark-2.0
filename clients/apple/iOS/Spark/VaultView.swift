@@ -24,7 +24,7 @@ struct VaultPage: View {
         List {
             if let problem = vault.problem ?? note { Note(text: problem).plainRow() }
             if !vault.isLoaded { working("正在读取…") } else if vault.isBringing { bringing } else if vault.isOpen { titles } else if let count = vault.count { door(count) } else {
-                line("可以把 Spark 1.0 的保险箱放一份到这台设备，用原来的密码打开，只能阅读。")
+                line("可以把 Spark 1.0的保险箱放一份到这台设备，用原来的密码打开，只能阅读。")
                 bring
             }
         }
@@ -51,7 +51,7 @@ struct VaultPage: View {
                 (isKept, changing) = (false, false)
                 Task { await vault.remove() }
             }
-        } message: { Text("只删除这台设备上的一份。1.0 资料库里的原件不受影响。") }
+        } message: { Text("只删除这台设备上的一份。1.0资料库里的原件不受影响。") }
         .veiled()
         .task {
             await vault.look()
@@ -74,7 +74,7 @@ struct VaultPage: View {
 
     @ViewBuilder private var bring: some View {
         Button("选择「保险箱」文件夹") { picking = true }.buttonStyle(PrimaryButton()).plainRow()
-        line("先在电脑上把 1.0 资料库里的「保险箱」文件夹传到这台设备的「文件」App，再在这里选它。放进来的仍是加密文件，原来的保险箱不会改动。")
+        line("先在电脑上把1.0资料库里的「保险箱」文件夹传到这台设备的「文件」App，再在这里选它。放进来的仍是加密文件，原来的保险箱不会改动。")
     }
 
     @ViewBuilder private var bringing: some View {
@@ -87,13 +87,13 @@ struct VaultPage: View {
     @ViewBuilder private func door(_ count: Int) -> some View {
         HStack(spacing: 9) {
             Image(systemName: "lock").accessibilityHidden(true)
-            Text("\(count.words) 篇")
+            Text("\(count.words)篇")
         }
-        .lettered(.shelf).foregroundStyle(Color.tone(.ink)).accessibilityElement(children: .combine).accessibilityLabel("已锁上，\(count.words) 篇").plainRow()
+        .lettered(.shelf).foregroundStyle(Color.tone(.ink)).accessibilityElement(children: .combine).accessibilityLabel("已锁上，\(count.words)篇").plainRow()
         HStack(spacing: 4) {
             Group {
                 // The plain field takes an English keyboard only: another one would change quotes and dashes without a word. Other signs can be pasted.
-                if isShown { TextField("1.0 里设的密码", text: $password).keyboardType(.asciiCapable) } else { SecureField("1.0 里设的密码", text: $password) }
+                if isShown { TextField("1.0里设的密码", text: $password).keyboardType(.asciiCapable) } else { SecureField("1.0里设的密码", text: $password) }
             }
             .autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.go).onSubmit(unlock)
             .foregroundStyle(Color.tone(.ink)).frame(minHeight: 48)
@@ -143,7 +143,7 @@ struct VaultPage: View {
                 TextField("搜索标题和来源", text: $words).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search).foregroundStyle(Color.tone(.ink)).frame(minHeight: 46)
             }
             .foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).background(Color.tone(.side), in: .rect(cornerRadius: 23, style: .continuous)).plainRow()
-            line("\(found.count.words) 篇")
+            line("\(found.count.words)篇")
             ForEach(found) { item in
                 let detail = item.problem ?? [item.source, item.date, item.kind, item.isCopy ? "另一份副本" : ""].filter { !$0.isEmpty }.joined(separator: "，")
                 Group {

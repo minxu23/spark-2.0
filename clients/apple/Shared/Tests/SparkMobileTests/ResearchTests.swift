@@ -268,7 +268,7 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
         }
         await file.load()
         let now = try #require(file.contents), figure = now.figures[0], year = ResearchPeriod(type: "year", year: 2025, number: 1)
-        #expect(figure.values.map(now.value) == ["依据的材料你无权查看", "6%"] && figure.values.map(now.period) == ["2025 年", "2024 年"])
+        #expect(figure.values.map(now.value) == ["依据的材料你无权查看", "6%"] && figure.values.map(now.period) == ["2025年", "2024年"])
         var entry = ResearchFile.Entry(period: year)
         (entry.metric, entry.value, entry.old, entry.correction) = (figure.metric, "8", now.figure(figure.metric, year), "改")
         #expect(await file.add(entry)?.contains("无权查看") == true)
@@ -329,7 +329,7 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
         #expect(place != nil && place?["start"] == nil)
         let passages = ResearchPassages(ResearchText(id: "m", title: "", body: Self.body, summary: ""), at: ["section": "body", "paragraph": 9])
         #expect(passages.parts.count == 4 && passages.quoted == nil)
-        #expect(ResearchWords.place(["page": 2]) == "第 2 页" && ResearchWords.place(["section": "body", "paragraph": 2, "through": 3]) == "正文第 3 至 4 段")
+        #expect(ResearchWords.place(["page": 2]) == "第2页" && ResearchWords.place(["section": "body", "paragraph": 2, "through": 3]) == "正文第3至4段")
     }
 
     @Test func anArticleGoesIntoAProjectOnce() async throws {
@@ -378,10 +378,41 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
         #expect(research.lead?.isDue == true && research.lead?.statement == "判断" && research.lead?.supports == nil)
         #expect(research.outlines.count == 3 && research.outlines.allSatisfy { $0.judgements == nil && $0.day == "2026-01-02" })
         await research.loadFront()
-        #expect(Set(projects.asked("investment_get").compactMap { $0["id"] as? String }) == ["a", "b", "c"])
+        // The one that is due first, then the two that changed last.
+        #expect(Set(projects.asked("investment_get").compactMap { $0["id"] as? String }) == ["a", "c", "d"])
         let lead = try #require(research.lead)
         #expect(lead.supports == 1 && lead.opposes == 1 && lead.evidence == [true, false] && lead.fresh == 2)
         #expect(research.outlines.allSatisfy { $0.judgements == 1 && $0.fresh == 2 } && !research.hasNoJudgement)
+    }
+
+    /// The card shows the two projects that changed last, and never the judgement that stands on the blue.
+    @Test func theRecentProjectsAreThoseThatChangedLast() async throws {
+        let (_, research, _) = try await file()
+        projects.list(["a", "b"])
+        let calm = record("thesis", "u", 7, rev: 2, ["statement": "另一个", "status": "pending", "owner": "owner", "nextReview": "2099-01-01"])
+        projects.get { input in
+            let id = input["id"] as? String ?? ""
+            return answer(id == "b" ? [thesis(6, 2)] : [thesis(6, 2), calm], project: Projects.project(id))
+        }
+        await research.load()
+        #expect(research.recent.map(\.project.id) == ["b", "a"] && research.recent.allSatisfy { $0.statement == nil && $0.judgements == nil })
+        await research.loadFront()
+        let lead = try #require(research.lead), recent = research.recent
+        #expect(lead.project.id == "a" && lead.thesis == "t")
+        // Where the only judgement of the other project is due, it is shown as such.
+        #expect(recent[0].statement == "判断" && recent[0].state == .due)
+        #expect(recent[1].statement == "另一个" && recent[1].state == .day("2099-01-01"))
+    }
+
+    /// Where the judgement on the blue is the only one, the numbers say what its project has.
+    @Test func theOnlyJudgementIsNotShownTwice() async throws {
+        let (_, research, _) = try await file()
+        projects.list(["a"])
+        projects.get { _ in answer([thesis(6, 2), record("evidence", "x", 7, ["material": "m"]), record("link", "l", 8, ["evidence": "x", "target": ["type": "thesis", "id": "t"], "relation": "supports"])], project: Projects.project("a")) }
+        await research.load()
+        await research.loadFront()
+        let one = try #require(research.recent.first)
+        #expect(one.statement == nil && one.judgements == 1 && one.evidence == 1 && one.state == .fresh(1))
     }
 
     /// What is new stands beside the judgement it belongs to.
@@ -425,7 +456,7 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
     }
 
     @Test func periods() {
-        #expect(["year", "half", "quarter", "month"].map { ResearchPeriod.last($0, before: "2026-02-10").title } == ["2025 年", "2025 年下半年", "2025 年第 4 季度", "2026 年 1 月"])
+        #expect(["year", "half", "quarter", "month"].map { ResearchPeriod.last($0, before: "2026-02-10").title } == ["2025年", "2025年下半年", "2025年第4季度", "2026年1月"])
         #expect(ResearchPeriod(type: "month", year: 2026, number: 1).stepped(1).field.text("end") == "2026-02-28")
         #expect(ResearchPeriod(type: "month", year: 2028, number: 2).field.text("end") == "2028-02-29")
         #expect(ResearchPeriod(type: "quarter", year: 2025, number: 1).stepped(-1) == ResearchPeriod(type: "quarter", year: 2024, number: 4))

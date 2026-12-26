@@ -38,11 +38,11 @@ public enum ResearchWords {
 
     /// 「正文第 3 段」
     public static func place(_ position: InvestmentValue?) -> String {
-        if let page = position?["page"]?.integer { return "第 \(page) 页" }
+        if let page = position?["page"]?.integer { return "第\(page)页" }
         let time = (position?["ms"]?.integer).map { String(format: "%d:%02d", $0 / 60_000, $0 / 1000 % 60) }
         guard let first = position?["paragraph"]?.integer else { return time ?? "" }
         let last = position?["through"]?.integer ?? first
-        let place = (position?.text("section") == "summary" ? "摘要" : "正文") + "第 \(first + 1)" + (last == first ? "" : " 至 \(last + 1)") + " 段"
+        let place = (position?.text("section") == "summary" ? "摘要" : "正文") + "第\(first + 1)" + (last == first ? "" : "至\(last + 1)") + "段"
         return [time, place].compactMap { $0 }.joined(separator: "，")
     }
 }
@@ -81,10 +81,10 @@ public struct ResearchPeriod: Hashable, Sendable {
     /// 「2026 年第 3 季度」
     public var title: String {
         switch type {
-        case "half": "\(year) 年" + (number == 1 ? "上半年" : "下半年")
-        case "quarter": "\(year) 年第 \(number) 季度"
-        case "month": "\(year) 年 \(number) 月"
-        default: "\(year) 年"
+        case "half": "\(year)年" + (number == 1 ? "上半年" : "下半年")
+        case "quarter": "\(year)年第\(number)季度"
+        case "month": "\(year)年\(number)月"
+        default: "\(year)年"
         }
     }
 

@@ -74,7 +74,7 @@ struct DiscussionView: View {
             Button("清空", role: .destructive) { Task { await discussion.clear() } }
         } message: {
             let left = discussion.turns.count - discussion.kept
-            Text(left > 0 ? "有 \(left) 组问答还没有存，清空后找不回来。" : "存过的内容不受影响。")
+            Text(left > 0 ? "有\(left)组问答还没有存，清空后找不回来。" : "存过的内容不受影响。")
         }
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
         .sheet(isPresented: $choosing) { ModelSheet(assistant: discussion.assistant) { send() } }
@@ -84,7 +84,7 @@ struct DiscussionView: View {
     private func showStatus(_ reader: ScrollViewProxy) { withAnimation(still ? nil : .default) { reader.scrollTo("status", anchor: .bottom) } }
 
     private var hint: String {
-        isLibrary ? (topic.map { "只在「\($0)」这个主题下的文章里找，再回答。" } ?? "在资料库里找相关的内容，再回答。") + "回答里的 [编号] 对应下面列出的出处，点出处打开原文。每个问题会问两次模型：先定检索词，再根据找到的内容回答，最多用 \(Discussion.mostTexts) 篇的片段；问「有哪些」时，最多用 \(Discussion.mostTitles) 篇的标题、来源和一句摘要。片段里可能有你的划线和笔记，之前的问答也可能带上。对话只存在这台设备上。"
+        isLibrary ? (topic.map { "只在「\($0)」这个主题下的文章里找，再回答。" } ?? "在资料库里找相关的内容，再回答。") + "回答里的 [编号] 对应下面列出的出处，点出处打开原文。每个问题会问两次模型：先定检索词，再根据找到的内容回答，最多用\(Discussion.mostTexts)篇的片段；问「有哪些」时，最多用 \(Discussion.mostTitles) 篇的标题、来源和一句摘要。片段里可能有你的划线和笔记，之前的问答也可能带上。对话只存在这台设备上。"
             : "根据这一篇的内容回答。每个问题都会把正文发给模型，也可能带上之前的问答；对复盘追问时，还会带上它用到的原文。对话只存在这台设备上，点「存进本文」才写到文章末尾。"
     }
 

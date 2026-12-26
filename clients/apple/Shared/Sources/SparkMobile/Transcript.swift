@@ -197,7 +197,7 @@ public enum Listener {
             return try await write(audio, language, tell)
         }
         #endif
-        throw ModelClient.Failure("这台设备不能在本机转写：需要 iOS 26 或更新的系统，而且部分机型不支持。")
+        throw ModelClient.Failure("这台设备不能在本机转写：需要 iOS 26或更新的系统，而且部分机型不支持。")
     }
 
     private static func load(_ address: URL, _ tell: @escaping @Sendable (String) -> Void) async throws -> URL {

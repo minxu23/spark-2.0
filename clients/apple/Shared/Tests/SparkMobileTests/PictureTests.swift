@@ -117,7 +117,7 @@ import UniformTypeIdentifiers
         #expect(whole.files.first { $0.name == "图片-1.png" }?.data == small && whole.files.count == 2)
         let source = try #require(CGImageSourceCreateWithData(whole.files.first { $0.name == "图片-2.jpg" }!.data as CFData, nil))
         #expect(CGImageSourceCreateImageAtIndex(source, 0, nil)?.width == 2400)
-        #expect(clipper.notes[name]?.contains("2 张") == true)
+        #expect(clipper.notes[name]?.contains("2张") == true)
         let asked = await web.asked
         // Nothing at home is asked, and nobody learns from where.
         #expect(asked.count == 4 && asked.allSatisfy { $0.url?.host() == "a.example" && $0.value(forHTTPHeaderField: "Referer") == nil && $0.value(forHTTPHeaderField: "Cookie") == nil })

@@ -25,7 +25,7 @@ public struct Review: Codable, Sendable, Equatable {
         self.topic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    public static let whatIsRead = "打开一篇停留 \(ReaderPage.stay.components.seconds) 秒，或者往下读过，就算读过。"
+    public static let whatIsRead = "打开一篇停留\(ReaderPage.stay.components.seconds)秒，或者往下读过，就算读过。"
     /// So many articles are looked at for a topic, and so many of them are used.
     public static let mostScreened = TopicSearch.defaultCandidates, mostOnTopic = ReviewPrompt.maxTopicItems,
                       mostOld = ReviewPrompt.maxOldItems, mostNew = ReviewPrompt.maxNewItems
@@ -98,7 +98,7 @@ public struct Review: Codable, Sendable, Equatable {
     /// The day that divides the claims from what came later.
     private var cutoff: String { LibraryText.day(begun.addingTimeInterval(-Double(months) * 30 * 86_400)) }
     /// Only of a summary can claims be taken, and only it tells in short what came later.
-    private var nothingNew: String { "最近 \(months) 个月\(topic.isEmpty ? "" : "跟「\(topic)」相关、")写过小结的内容一篇都没有，没有可以对照的。" }
+    private var nothingNew: String { "最近\(months)个月\(topic.isEmpty ? "" : "跟「\(topic)」相关、")写过小结的内容一篇都没有，没有可以对照的。" }
     private func claimed(_ texts: [LibraryText]) -> (old: [LibraryText], new: [LibraryText]) {
         let cutoff = cutoff, dated = texts.filter(\.isSummarized).sorted { ($0.day, $0.id) > ($1.day, $1.id) }
         return (Array(dated.filter { $0.day < cutoff }.prefix(ReviewPrompt.maxOldItems)), Array(dated.filter { $0.day >= cutoff }.prefix(ReviewPrompt.maxNewItems)))
@@ -108,22 +108,22 @@ public struct Review: Codable, Sendable, Equatable {
         switch kind {
         case .reading:
             let count = read(texts, states).count
-            return Outlook(articles: min(count, ReviewPrompt.maxReadItems), all: count, questions: 1, problem: count == 0 ? "近 \(days) 天没有阅读记录。\(Self.whatIsRead)" : nil)
+            return Outlook(articles: min(count, ReviewPrompt.maxReadItems), all: count, questions: 1, problem: count == 0 ? "近\(days)天没有阅读记录。\(Self.whatIsRead)" : nil)
         case .clips:
             let count = clipped(texts).count
-            return Outlook(articles: min(count, ReviewPrompt.maxClipItems), all: count, questions: 1, problem: count == 0 ? "近 \(days) 天没有剪藏。" : nil)
+            return Outlook(articles: min(count, ReviewPrompt.maxClipItems), all: count, questions: 1, problem: count == 0 ? "近\(days)天没有剪藏。" : nil)
         case .picked:
             let count = picked(texts).count
-            return Outlook(articles: count, questions: 1, problem: count < 2 ? "综合小结至少要选 2 篇有正文的文章，报告和简报不算。" : count > ReviewPrompt.maxPicked ? "一次最多选 \(ReviewPrompt.maxPicked) 篇。" : nil)
+            return Outlook(articles: count, questions: 1, problem: count < 2 ? "综合小结至少要选2篇有正文的文章，报告和简报不算。" : count > ReviewPrompt.maxPicked ? "一次最多选\(ReviewPrompt.maxPicked)篇。" : nil)
         case .tag:
             let count = Topics.on(topic, texts, states).count
-            return Outlook(articles: min(count, ReviewPrompt.maxTagItems), all: count, questions: 1, problem: count < SparkTags.least ? "这个主题下不到 \(SparkTags.least) 篇，先不写综述。" : nil)
+            return Outlook(articles: min(count, ReviewPrompt.maxTagItems), all: count, questions: 1, problem: count < SparkTags.least ? "这个主题下不到\(SparkTags.least)篇，先不写综述。" : nil)
         case .topic:
             return Outlook(articles: texts.count, questions: 6, problem: topic.isEmpty ? "先写下一个主题。" : texts.isEmpty ? "资料库里还没有文章。" : nil)
         case .claims:
             // Of a topic there cannot be more than of everything.
             let (old, new) = claimed(texts)
-            return Outlook(articles: topic.isEmpty ? old.count + new.count : texts.count(where: \.isSummarized), questions: topic.isEmpty ? 2 : 7, problem: !old.isEmpty && new.isEmpty ? nothingNew : old.isEmpty ? "\(months) 个月以前写过小结的内容一篇都没有，没有可检验的判断。" : nil)
+            return Outlook(articles: topic.isEmpty ? old.count + new.count : texts.count(where: \.isSummarized), questions: topic.isEmpty ? 2 : 7, problem: !old.isEmpty && new.isEmpty ? nothingNew : old.isEmpty ? "\(months)个月以前写过小结的内容一篇都没有，没有可检验的判断。" : nil)
         }
     }
 
@@ -161,20 +161,20 @@ public struct Review: Codable, Sendable, Equatable {
                          facts: ["这段时间存了 \(all.count) 篇\(Self.used(items.count, of: all.count))，更早的 \(earlier) 篇；资料库里相关的新内容 \(related.count) 篇"], lead: ReviewLead.clips(period: period, count: all.count), seen: related.map(\.id) + old.map(\.id), items)
         case .picked:
             let items = try items(picked(texts), states, withText: true)
-            guard items.count > 1 else { throw Nothing("综合小结至少要选 2 篇有正文的文章。") }
+            guard items.count > 1 else { throw Nothing("综合小结至少要选2篇有正文的文章。") }
             return draft(ReviewPrompt.picked(items), prefix: "综合小结：", title: ReviewPrompt.pickedTitle(items[0].title, count: items.count),
                          facts: ["选了 \(items.count) 篇"], lead: ReviewLead.picked(count: items.count, written: written), items)
         case .tag:
             let all = Topics.on(topic, texts, states), kinds = Dictionary(all.map { ($0.id, $0.kind) }) { first, _ in first }
             let items = try items(Array(all.prefix(ReviewPrompt.maxTagItems)), states), dates = items.map(\.date).filter { !$0.isEmpty }
-            guard items.count >= SparkTags.least else { throw Nothing("这个主题下不到 \(SparkTags.least) 篇，先不写综述。") }
+            guard items.count >= SparkTags.least else { throw Nothing("这个主题下不到\(SparkTags.least)篇，先不写综述。") }
             return draft(ReviewPrompt.tag(topic, items, kinds: items.map { kinds[$0.id] ?? "文章" }, total: all.count), prefix: "主题综述：", title: title,
                          facts: ["主题：\(topic)", "读了 \(items.count) 篇" + (all.count > items.count ? "（\(ReviewPrompt.limitNote(all.count))）" : "")],
                          lead: ReviewLead.tag(topic, count: items.count, written: written, first: ReviewLead.zhCompact(dates.min() ?? ""), last: ReviewLead.zhCompact(dates.max() ?? "")), items)
         case .topic:
             let (found, sought) = try await search(texts, ask, keep, tell), remark = sought.remark, items = try items(Array(found.prefix(ReviewPrompt.maxTopicItems)), states)
-            guard items.count >= 3 else { throw Nothing(items.isEmpty ? "资料库里没有找到跟「\(topic)」相关的内容。" : "资料库里跟「\(topic)」相关的内容只有 \(items.count) 篇，不够复盘。") }
-            await tell("正在用 \(items.count) 篇写来龙去脉")
+            guard items.count >= 3 else { throw Nothing(items.isEmpty ? "资料库里没有找到跟「\(topic)」相关的内容。" : "资料库里跟「\(topic)」相关的内容只有\(items.count)篇，不够复盘。") }
+            await tell("正在用\(items.count)篇写来龙去脉")
             let dates = items.map(\.date).filter { !$0.isEmpty }.sorted()
             let span = dates.isEmpty ? "日期不详" : "\(ReviewPrompt.fmtDate(dates[0])) 到 \(ReviewPrompt.fmtDate(dates[dates.count - 1]))"
             return draft(ReviewPrompt.topic(topic, items), prefix: "来龙去脉：", title: title, titled: ["检索的主题：\(topic)"],
@@ -186,14 +186,14 @@ public struct Review: Codable, Sendable, Equatable {
                 let result = topic.isEmpty ? nil : try await search(texts.filter(\.isSummarized), ask, keep, tell), (old, new) = claimed(result?.found ?? texts)
                 return Sides(old: try items(old, states), new: try items(new, states), remark: result?.sought.remark ?? "", seen: result?.sought.sampled ?? [])
             }
-            guard !sides.old.isEmpty else { throw Nothing("\(months) 个月以前\(topic.isEmpty ? "" : "跟「\(topic)」相关、")写过小结的内容一篇都没有，没有可检验的判断。") }
+            guard !sides.old.isEmpty else { throw Nothing("\(months)个月以前\(topic.isEmpty ? "" : "跟「\(topic)」相关、")写过小结的内容一篇都没有，没有可检验的判断。") }
             guard !sides.new.isEmpty else { throw Nothing(nothingNew) }
             // Before the first of two long questions, because an article may be gone after it.
             _ = try await keep.accounts(of: (sides.old + sides.new).map(\.id) + sides.seen, states)
-            await tell("正在从 \(sides.old.count) 篇较早的内容里摘判断")
+            await tell("正在从\(sides.old.count)篇较早的内容里摘判断")
             let claims = ReviewPrompt.claims(in: try await ask(ReviewPrompt.extraction(sides.old, topic), 6000, 600), of: sides.old)
             guard !claims.isEmpty else { throw Nothing("较早的内容里没有摘出能检验的判断或预测。") }
-            await tell("正在对照之后的 \(sides.new.count) 篇检验 \(claims.count) 条判断")
+            await tell("正在对照之后的\(sides.new.count)篇检验\(claims.count)条判断")
             let day = ReviewLead.zhCompact(cutoff.replacing("-", with: ""))
             return draft(ReviewPrompt.verdict(claims, sides.new, topic), prefix: "", title: title,
                          facts: ["判断取自 \(day) 以前的 \(sides.old.count) 篇，对照之后的 \(sides.new.count) 篇，共 \(claims.count) 条"] + (sides.remark.isEmpty ? [] : [sides.remark]),
@@ -205,9 +205,9 @@ public struct Review: Codable, Sendable, Equatable {
     private func search(_ texts: [LibraryText], _ ask: @escaping SpeechScript.Ask, _ keep: Keeper, _ tell: (String) async -> Void) async throws -> (found: [LibraryText], sought: TopicSearch.Sought) {
         await tell("正在看主题在资料库里怎么用")
         let sought = try await keep("sought") { try await TopicSearch.seek(topic, in: texts, now: begun, ask: ask) }
-        await tell("正在检索 \(texts.count) 篇")
+        await tell("正在检索\(texts.count)篇")
         let all = try await keep("candidates") { try TopicSearch.candidates(sought, in: texts) }
-        await tell("正在判断 \(all.count) 篇的相关度")
+        await tell("正在判断\(all.count)篇的相关度")
         let good = try await TopicSearch.screen(topic, all, meaning: sought.meaning, ask: ask).filter { $0.relevance >= 2 }
         let known = Dictionary(texts.map { ($0.id, $0) }) { first, _ in first }
         return (good.compactMap { known[$0.id] }, sought)
@@ -272,7 +272,7 @@ extension Episodes {
             }
             // Now, because an article may be gone when the answer comes.
             let accounts = try await keep.accounts(of: draft.sources + draft.seen, states)
-            step(id, "正在用 \(draft.sources.count) 篇写复盘")
+            step(id, "正在用\(draft.sources.count)篇写复盘")
             let (title, text) = review.kind == .claims ? ("", try await ask(draft.prompt, 8000, 1200)) : ReviewPrompt.splitTitle(try await ask(draft.prompt, 8000, 1200))
             let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
             // Another try has to ask again.

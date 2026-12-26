@@ -139,7 +139,7 @@ private extension String { var isBlank: Bool { !SparkText.hasVisibleText(self) }
 
 /// When something comes back.
 private enum Later {
-    static let all = [("1", "1 个月后"), ("3", "3 个月后"), ("6", "半年后"), ("", "不设定")].map(ResearchChoice.init)
+    static let all = [("1", "1个月后"), ("3", "3个月后"), ("6", "半年后"), ("", "不设定")].map(ResearchChoice.init)
 
     /// Counted from the day at the place of the project. The end of a shorter month is its last day.
     static func day(_ choice: String, after today: String) -> String? {
@@ -341,7 +341,7 @@ struct FigureForm: View {
                     }
                 }
                 if let old {
-                    Section { ResearchField(title: "更正原因", limit: 2000, text: $correction) } header: { FormWords("这一期已录入 \(contents.value(old))，保存后更正。").textCase(nil) }
+                    Section { ResearchField(title: "更正原因", limit: 2000, text: $correction) } header: { FormWords("这一期已录入\(contents.value(old))，保存后更正。").textCase(nil) }
                 }
                 Section { Toggle("已核对原文", isOn: $isChecked).toggleStyle(.palette) } footer: { FormWords("只有核对过的数值参与条件计算。") }
             } else { Section { Text(simplified: file.problem ?? "这个项目不可用。") } }

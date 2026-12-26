@@ -58,8 +58,8 @@ struct TodayStatus: View {
         // The brief is not a programme, and it has words of its own below.
         let programmes = episodes?.open.filter { !$0.isBrief } ?? [], brief = hasBrief ? nil : episodes?.briefStatus
         let here = episodes?.isWorking == true && (brief != .writing || !programmes.isEmpty) ? max(1, programmes.count) : 0
-        if here > 0 { return Line(text: "正在整理 \(here + there) 期节目", tone: .accent, symbol: "sparkles", hint: "打开整理任务") { open(.jobs) } }
-        if there > 0 { return Line(text: "正在整理 \(there) 期节目", tone: .accent, symbol: "cloud", hint: "打开任务中心") { open(.tasks) } }
+        if here > 0 { return Line(text: "正在整理\(here + there)期节目", tone: .accent, symbol: "sparkles", hint: "打开整理任务") { open(.jobs) } }
+        if there > 0 { return Line(text: "正在整理\(there)期节目", tone: .accent, symbol: "cloud", hint: "打开任务中心") { open(.tasks) } }
         let mine = { place.tab = .mine }
         if session.isExpired { return Line(text: "服务的授权已到期", tone: .warm, hint: "打开「我的」", run: mine) }
         if session.connection == nil, session.restoreProblem != nil, !session.restoring { return Line(text: "连不上服务", tone: .warm, hint: "打开「我的」", run: mine) }
@@ -67,7 +67,7 @@ struct TodayStatus: View {
         if let halt = episodes?.halt { return Line(text: halt, tone: .warm, hint: "打开整理任务") { open(.jobs) } }
         if let problem = feeds?.problem { return Line(text: problem, tone: .warm, hint: "打开订阅") { open(.feeds) } }
         if let progress = feeds?.progress { return Line(text: "正在检查订阅，\(progress.done)/\(progress.total)", hint: "打开订阅") { open(.feeds) } }
-        if !programmes.isEmpty { return Line(text: "\(programmes.count) 篇等待整理", hint: "打开整理任务") { open(.jobs) } }
+        if !programmes.isEmpty { return Line(text: "\(programmes.count)篇等待整理", hint: "打开整理任务") { open(.jobs) } }
         switch brief {
         case .writing: return Line(text: "正在写今日简报", tone: .accent, symbol: "sparkles", hint: "打开整理任务") { open(.jobs) }
         case .waiting(let why): return Line(text: "简报稍后再写，\(why)", hint: "打开整理任务") { open(.jobs) }
@@ -77,11 +77,11 @@ struct TodayStatus: View {
         }
         let day = Date().dayWords + "，" + Date().formatted(.dateTime.weekday(.wide).locale(Locale(identifier: "zh-Hans"))), facets = connection.facets.value
         guard let facets, let unread = facets.lists?.unread else { return Line(text: day) }
-        return Line(text: day, more: facets.total == 0 ? "暂无资料" : unread == 0 ? "全部已读" : "\(unread.words) 篇未读")
+        return Line(text: day, more: facets.total == 0 ? "暂无资料" : unread == 0 ? "全部已读" : "\(unread.words)篇未读")
     }
 
     private static func time(_ date: Date) -> String {
-        Calendar.current.isDateInToday(date) ? date.formatted(.dateTime.hour().minute()) : date.dayWords
+        Calendar.current.isDateInToday(date) ? date.clockWords : date.dayWords
     }
 }
 

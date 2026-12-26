@@ -16,6 +16,26 @@ public struct ResearchOutline: Identifiable, Sendable {
     public var id: String { project.id }
 }
 
+/// A project in the card of the recent research: its name, one of its judgements and what is to say about it.
+public struct ResearchRecent: Identifiable, Sendable {
+    public enum State: Equatable, Sendable {
+        /// Another judgement than the one on the blue is due.
+        case due
+        /// Evidence came since the last review of the project.
+        case fresh(Int)
+        /// The day of the next review.
+        case day(String)
+        case none
+    }
+    public let project: ResearchProject
+    /// Nil where there is no other judgement to show. Then the two numbers say what the project has.
+    public let statement: String?
+    /// Both nil until the project was read.
+    public let judgements, evidence: Int?
+    public let state: State
+    public var id: String { project.id }
+}
+
 /// The one judgement that stands above everything else.
 public struct ResearchLead: Sendable {
     public let project: ResearchProject
@@ -53,10 +73,29 @@ extension Research {
     /// How many projects are read for the first page. The others are only listed.
     static let most = 3
 
-    /// The projects of the first page: whatever is due, then the ones that changed last.
+    /// The projects that are read for the first page: the one that is due first, then the ones that changed last.
     var chosen: [ResearchProject] {
-        let all = projects ?? [], due = reviews.compactMap { one in all.first { $0.id == one.id } }, ids = Set(due.map(\.id))
-        return Array((due + all.filter { !ids.contains($0.id) }).prefix(Self.most))
+        let all = projects ?? [], due = reviews.first.flatMap { one in all.first { $0.id == one.id } }
+        return Array(((due.map { [$0] } ?? []) + all.filter { $0.id != due?.id }).prefix(Self.most))
+    }
+
+    /// The two projects that changed last, as the list has them, each with a judgement that is not the one on the blue.
+    public var recent: [ResearchRecent] {
+        let lead = lead
+        return (projects ?? []).prefix(2).map { project in
+            guard let contents = file(project.id).contents else {
+                return ResearchRecent(project: project, statement: nil, judgements: nil, evidence: nil, state: .none)
+            }
+            let others = contents.judgements.filter { contents.isActive($0) && !(project.id == lead?.project.id && $0.id == lead?.thesis) }
+            func first(_ some: [InvestmentRecord]) -> InvestmentRecord? {
+                some.min { (ResearchContents.sortable($0), -$0.seq) < (ResearchContents.sortable($1), -$1.seq) }
+            }
+            let due = first(others.filter(contents.isDue)), shown = due ?? first(others)
+            let day = shown?.text("nextReview") ?? ""
+            let state: ResearchRecent.State = due != nil ? .due : contents.fresh > 0 ? .fresh(contents.fresh) : day.isEmpty ? .none : .day(day)
+            return ResearchRecent(project: project, statement: shown?.text("statement"), judgements: contents.judgements.count,
+                                  evidence: contents.judgements.reduce(0) { $0 + contents.proofs(of: $1.id).count }, state: state)
+        }
     }
 
     /// Changes when other projects have to be read, or one of them changed.

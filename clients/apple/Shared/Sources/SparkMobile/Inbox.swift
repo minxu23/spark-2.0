@@ -88,7 +88,7 @@ public struct InboxItem: Codable, Sendable, Equatable, Identifiable {
         default: if video != nil { return "YouTube 链接" }
         }
         if address != nil { return "网页" }
-        return files.isEmpty ? "文字" : files.count == 1 ? "文件" : "\(files.count) 个文件"
+        return files.isEmpty ? "文字" : files.count == 1 ? "文件" : "\(files.count)个文件"
     }
 
     /// The item as text for another app.
@@ -352,8 +352,8 @@ public struct InboxFolder: Sendable {
 
     public static func message(_ error: Error) -> String {
         switch error as? InboxFolder.Problem {
-        case .tooLarge: "文件合计超过 10 MB，没有存下。"
-        case .tooMany: "一次最多收录 32 个文件。"
+        case .tooLarge: "文件合计超过10 MB，没有存下。"
+        case .tooMany: "一次最多收录32个文件。"
         case .empty: "没有可以收录的内容。"
         default: "没有存进这台设备，请检查剩余空间后重试。"
         }

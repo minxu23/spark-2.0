@@ -87,7 +87,7 @@ import Testing
         let moments = [moment(2026, 12, 3, 8), moment(2026, 12, 3, 0), moment(2026, 12, 2, 23), moment(2026, 11, 27, 0), moment(2026, 11, 26, 23), moment(2026, 11, 1, 0), moment(2025, 11, 1, 0)]
         let items = moments.enumerated().map { ShelfItem(kind: .doc, id: "\($0)", title: "", rev: 1, updated: $1) }
         let days = ShelfDays.of(items, now: now, calendar: calendar, moment: \.updated)
-        #expect(days.map(\.title) == ["今天，12 月 3 日 周四", "昨天，12 月 2 日 周三", "11 月 27 日 周五", "2026 年 11 月", "2025 年 11 月"])
+        #expect(days.map(\.title) == ["今天，12月3日 周四", "昨天，12月2日 周三", "11月27日 周五", "2026年11月", "2025年11月"])
         #expect(days.map(\.items.count) == [2, 1, 1, 2, 1] && Set(days.map(\.id)).count == 5)
         // The other way round the month comes first and the days follow.
         #expect(ShelfDays.of(items.reversed(), now: now, calendar: calendar, moment: \.updated).map(\.items.count) == [1, 2, 1, 1, 2])
@@ -323,7 +323,7 @@ import Testing
         #expect(page.document?.author == "林一" && page.document?.published == published)
         #expect(page.document?.body.contains(" · 作者：林一") == true)
         let day = Calendar.current.dateComponents([.month, .day], from: Date(timeIntervalSince1970: Double(published)))
-        #expect(page.facts.contains("林一") && page.facts.last?.hasSuffix("\(day.month ?? 0) 月 \(day.day ?? 0) 日") == true)
+        #expect(page.facts.contains("林一") && page.facts.last?.hasSuffix("\(day.month ?? 0)月\(day.day ?? 0)日") == true)
     }
 
     @Test(arguments: [("- 来源：某报\n- 作者：林一\n- 发表时间：2026-12-01 08:30\n\n正文", "林一", true), ("发表于：2026-12-01 · 时长：1:02:03 · 作者：林一\n\n正文", "林一", true),
@@ -366,7 +366,7 @@ import Testing
         await connection.loadTrash()
         #expect(Set(connection.trash.value?.map(\.title) ?? []) == ["一", "三"])
         let missing = ["x", "y"].map { ShelfItem(kind: .doc, id: $0, title: "", rev: 1, updated: 1) }
-        #expect(await connection.archive(missing + connection.shelf.items)?.hasPrefix("有 2 篇没有移动。") == true)
+        #expect(await connection.archive(missing + connection.shelf.items)?.hasPrefix("有2篇没有移动。") == true)
         #expect(connection.shelf.items.isEmpty)
     }
 
@@ -416,7 +416,7 @@ import Testing
         let (session, _) = try await opened(library), episodes = try #require(session.episodes)
         let plan = await episodes.plan([fresh, done, short, audio])
         #expect(plan.articles == [.init(id: fresh, title: "新的")] && (plan.done, plan.silent, plan.unfit) == (1, 1, 1))
-        #expect(plan.skipped == "1 篇已有小结或正在排队，1 篇只有音频，要逐篇点「转写」，1 篇正文太短或还没取到")
+        #expect(plan.skipped == "1篇已有小结或正在排队，1篇只有音频，要逐篇点「转写」，1篇正文太短或还没取到")
         // Nothing is on the list before the person agrees.
         #expect(episodes.jobs.isEmpty)
         await episodes.start(plan.articles)

@@ -342,7 +342,7 @@ struct ShelfListing: View {
                 }
                 if list.loaded, !isBlank, shown.isEmpty, picks.isEmpty, local.isEmpty, list.noted.isEmpty, !list.loading, !list.searching, !list.hasMore { empty.plainRow() }
                 if list.searching { ProgressView(connection.guests.map { "正在搜索 \($0.name) 上的正文…" } ?? "正在查这台设备上的笔记…").frame(maxWidth: .infinity).plainRow() }
-                if list.isCut { Text("只列前 \(list.items.count) 条，多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
+                if list.isCut { Text("只列前\(list.items.count)条，多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
                 if days.isEmpty {
                     ForEach(lines, id: \.key) { line($0, isUnderDay: false) }
                     following(isClosed: false)
@@ -359,14 +359,14 @@ struct ShelfListing: View {
                     if !isClosed { ForEach(rows, id: \.key) { line($0, isUnderDay: true, isLast: $0.key == rows.last?.key) } }
                     if isLast { following(isClosed: isClosed) }
                 } header: {
-                    FoldingTitle(list.onlyToday ? day.short : day.title, detail: list.onlyToday || isLast && list.hasMore ? "" : "\(day.items.count) 篇", isOpen: !isClosed) { list.closed.formSymmetricDifference([day.id]) }
+                    FoldingTitle(list.onlyToday ? day.short : day.title, detail: list.onlyToday || isLast && list.hasMore ? "" : "\(day.items.count)篇", isOpen: !isClosed) { list.closed.formSymmetricDifference([day.id]) }
                 } }
             }
             }
             if !noted.isEmpty {
                 TitledSection {
                     ForEach(noted, id: \.key) { line($0, isUnderDay: false, isLast: $0.key == noted.last?.key) }
-                    if list.unlisted > 0 { Text("还有 \(list.unlisted) 篇的笔记里有这个词，没有列出。多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
+                    if list.unlisted > 0 { Text("还有\(list.unlisted)篇的笔记里有这个词，没有列出。多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
                 } header: { SectionTitle("这台设备上的笔记里") }
             }
             if list.problem != nil, list.query.isEmpty, !connection.offline.entries.isEmpty {
@@ -507,7 +507,7 @@ struct ShelfListing: View {
             TitledSection {
                 if showsSaved { savedRows(saved) }
             } header: {
-                FoldingTitle("\(service.name) 上离线可读的", detail: "\(saved.count) 篇", isOpen: showsSaved) { showsSaved.toggle() }
+                FoldingTitle("\(service.name) 上离线可读的", detail: "\(saved.count)篇", isOpen: showsSaved) { showsSaved.toggle() }
             }
         }
     }
@@ -693,11 +693,11 @@ struct ShelfListing: View {
 
     /// The day, what a search found, or how much stands here.
     private var headline: String {
-        if search != nil { return "\((list.items.count + noted.count + list.unlisted).words) 篇" + (list.searching || list.hasMore || list.isCut ? "以上" : "") }
+        if search != nil { return "\((list.items.count + noted.count + list.unlisted).words)篇" + (list.searching || list.hasMore || list.isCut ? "以上" : "") }
         if list.onlyToday { return Date().formatted(.dateTime.month().day().weekday(.wide).locale(Locale(identifier: "zh-Hans"))) }
-        if !list.query.isEmpty { return "「\(list.query)」找到 \(list.items.count + noted.count + list.unlisted) \(list.searching || list.hasMore || list.isCut ? "篇以上" : "篇")" }
+        if !list.query.isEmpty { return "「\(list.query)」找到\(list.items.count + noted.count + list.unlisted)\(list.searching || list.hasMore || list.isCut ? "篇以上" : "篇")" }
         let unread = list.filter == list.base ? connection.unread(of: list.base) ?? 0 : 0
-        return connection.count(of: list.filter).map { "\($0.words) 篇" + (unread > 0 ? "，\(unread.words) 篇未读" : "") } ?? (list.loaded && !list.hasMore ? "\(list.items.count) 篇" : list.items.isEmpty ? "" : "\(list.items.count) 篇以上")
+        return connection.count(of: list.filter).map { "\($0.words)篇" + (unread > 0 ? "，\(unread.words)篇未读" : "") } ?? (list.loaded && !list.hasMore ? "\(list.items.count)篇" : list.items.isEmpty ? "" : "\(list.items.count)篇以上")
     }
 
     private var sortMenu: some View {

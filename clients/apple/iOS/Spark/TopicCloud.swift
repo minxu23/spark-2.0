@@ -68,7 +68,7 @@ struct TopicCloudView: View {
                                 .frame(minWidth: 44).contentShape(.rect)
                         }
                         .buttonStyle(.borderless)
-                        .accessibilityLabel("\(word.topic.name)，\(word.topic.count) 篇")
+                        .accessibilityLabel("\(word.topic.name)，\(word.topic.count)篇")
                         .position(x: word.frame.midX, y: word.frame.midY)
                     }
                 }

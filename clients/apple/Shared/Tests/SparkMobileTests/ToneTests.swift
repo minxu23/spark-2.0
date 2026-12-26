@@ -48,3 +48,14 @@ import Testing
         #expect(folder.look == (.cloud, .system))
     }
 }
+
+@Suite struct ModelNameTests {
+    @Test func aRowNamesTheModelWithoutMakerAndDate() {
+        #expect(ModelChoice.short("anthropic/claude-sonnet-5.5") == "claude-sonnet-5.5")
+        #expect(ModelChoice.short("claude-haiku-4-5-20251001") == "claude-haiku-4-5")
+        #expect(ModelChoice.short("deepseek/deepseek-r1-0528") == "deepseek-r1")
+        #expect(ModelChoice.short("maker/model-2025-04-14") == "model")
+        #expect(ModelChoice.short("moonshotai/kimi-k2.6") == "kimi-k2.6")
+        #expect(ModelChoice.short("maker/model-4096") == "model-4096")
+    }
+}

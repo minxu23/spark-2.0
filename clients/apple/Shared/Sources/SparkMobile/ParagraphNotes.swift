@@ -87,10 +87,10 @@ extension ReaderPage {
                 // Already there when the first reply was lost.
                 guard there != note.note, !there.hasSuffix("\n\n" + note.note) else { return .save(marks) }
                 let both = there.isEmpty ? note.note : there + "\n\n" + note.note
-                guard both.unicodeScalars.count <= Self.markLimit else { return .refuse("这一段已有批注，两条合起来超过 \(Self.markLimit) 字，没有放回。") }
+                guard both.unicodeScalars.count <= Self.markLimit else { return .refuse("这一段已有批注，两条合起来超过\(Self.markLimit)字，没有放回。") }
                 marks[index] = ReadingMark(section: section, paragraph: paragraph, note: both)
             } else {
-                guard marks.count < 100 else { return .refuse("这篇已经有 100 条段落批注，没有放回。") }
+                guard marks.count < 100 else { return .refuse("这篇已经有100条段落批注，没有放回。") }
                 marks.append(ReadingMark(section: section, paragraph: paragraph, note: note.note))
             }
             return .save(marks)

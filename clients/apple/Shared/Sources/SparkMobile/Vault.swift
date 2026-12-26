@@ -102,7 +102,7 @@ import SparkCore
             let making = try await Self.disk { try folder.begin() }
             do {
                 let names = try await Self.disk { try source.names() }.filter { $0 == VaultFormat.header || VaultFormat.id(of: $0) != nil }
-                guard names.count <= Self.mostFiles else { throw Problem("文件太多，最多 \(Self.mostFiles) 个。") }
+                guard names.count <= Self.mostFiles else { throw Problem("文件太多，最多\(Self.mostFiles)个。") }
                 guard names.count > 1 else { throw Problem("这个保险箱里没有文章。") }
                 progress.all = names.count
                 var bytes = 0
@@ -155,7 +155,7 @@ import SparkCore
 
     /// Seconds that wrong passwords in a row cost: nothing at first, then half a minute, doubled up to ten. As in 1.0.
     static func cost(_ wrong: Int) -> Int { wrong < 5 ? 0 : min(600, 30 << min(wrong - 5, 5)) }
-    private static func words(_ seconds: Int) -> String { "请 \(seconds >= 60 ? "\((seconds + 59) / 60) 分钟" : "\(seconds) 秒")后再试。" }
+    private static func words(_ seconds: Int) -> String { "请\(seconds >= 60 ? "\((seconds + 59) / 60)分钟" : "\(seconds)秒")后再试。" }
 
     // A clock that was turned back makes nobody wait longer than this number of tries costs.
     private func wait(_ tries: VaultFolder.Tries) -> Int { min(max(0, tries.until - Int(now().timeIntervalSince1970)), Self.cost(tries.wrong)) }
