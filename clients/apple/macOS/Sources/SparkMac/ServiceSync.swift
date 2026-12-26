@@ -128,6 +128,12 @@ import Foundation
     }
 
     // Only replace a verified pending record. Completed records remain plain filenames.
+    private static let recordBytes = 1023
+
+    private static func isCopyName(_ name: String) -> Bool {
+        name.wholeMatch(of: /.+（服务副本）(_[0-9]{1,3})?\.md/) != nil
+    }
+
     private func reserveCopy(_ value: String, as reservation: String, beside path: String, in parent: Int32,
                              replacing pending: Data? = nil) throws {
         let root = library.location
@@ -149,7 +155,7 @@ import Foundation
         let publication = LibraryWriter.Publication(root:root,path:path,parent:parent,temp:stage,
                                                     name:reservation,file:file) {
             try file.seek(toOffset:0)
-            guard try file.read(upToCount:256) == bytes else { throw LibraryIssue.changed }
+            guard try file.read(upToCount:Self.recordBytes + 1) == bytes else { throw LibraryIssue.changed }
         }
         // Publication verifies the same descriptor before and after the rename.
         guard try publication.publish(using:original == nil ? .exclusive : .disk,original:original,prepare:{
@@ -219,21 +225,37 @@ import Foundation
         let parent = directory.fileDescriptor
         guard flock(parent,LOCK_EX | LOCK_NB) == 0 else { throw LibraryWriter.Conflict() }
         let reserved = try hasEntry(reservation,in:parent)
-        let marker = "pending-v1\n"
-        let record = reserved ? try LibraryWriter.read(parent,reservation,limit:255) : nil
-        let pending = record?.starts(with:marker.utf8) == true
+        // A record of the first kind holds no name: the file was named by the title and the number of the request.
+        let marker = "pending-v1\n", namedMarker = "pending-v2\n"
+        let record = reserved ? try LibraryWriter.read(parent,reservation,limit:Self.recordBytes) : nil
+        let unnamed = record?.starts(with:marker.utf8) == true
+        let pending = unnamed || record?.starts(with:namedMarker.utf8) == true
         let name: String
-        if pending {
+        if unnamed {
             name = LibraryWriter.readableMarkdownName(plan.title,identity:identity)
+        } else if pending {
+            let lines = String(decoding:record ?? Data(),as:UTF8.self).components(separatedBy:"\n")
+            guard lines.count == 3, Subscription.validArchiveComponent(lines[1]), Self.isCopyName(lines[1]) else {
+                throw LibraryWriter.Conflict()
+            }
+            name = lines[1]
         } else if let bytes = record {
             guard let saved = String(data:bytes,encoding:.utf8), Subscription.validArchiveComponent(saved),
-                  saved == legacy || saved.hasSuffix(" - " + identity + ".md"),
+                  saved == legacy || saved.hasSuffix(" - " + identity + ".md") || Self.isCopyName(saved),
                   try hasEntry(saved,in:parent) else { throw LibraryWriter.Conflict() }
             name = saved
         } else if try hasEntry(legacy,in:parent) || book[digest([account,"download",prefix + legacy])] != nil {
             name = legacy
         } else {
-            name = LibraryWriter.readableMarkdownName(plan.title,identity:identity)
+            // The first name of this title that no file has.
+            let stem = String(LibraryWriter.datedArchiveStem(plan.title,day:"00000000").dropFirst(9)) + "（服务副本）"
+            var candidate = stem + ".md", number = 1
+            while try hasEntry(candidate,in:parent) {
+                number += 1
+                guard number <= 999 else { throw LibraryWriter.Conflict() }
+                candidate = stem + "_\(number).md"
+            }
+            name = candidate
         }
         let path = prefix + name
         let previous: String?
@@ -254,7 +276,7 @@ import Foundation
         let textHash = LibraryWriter.hash(text)
         guard text.utf8.count <= LocalLibrary.perFile else { throw ServiceConnection.Failure(code:413) }
         let sameText = previous.map { LibraryWriter.hash($0) == textHash } ?? false
-        let intent = marker + digest([identity,name,String(plan.revision),plan.content,textHash])
+        let intent = (unnamed ? marker : namedMarker + name + "\n") + digest([identity,name,String(plan.revision),plan.content,textHash])
         if pending {
             guard record == Data(intent.utf8), last == nil, previous == nil || sameText,
                   book[digest([account,"download",prefix + legacy])] == nil,
@@ -286,7 +308,7 @@ import Foundation
                 try bundle?.check(in:root,beside:path)
                 try LibraryWriter.requireCurrentParent(root,path:path,matching:parent)
                 if pending {
-                    guard try LibraryWriter.read(parent,reservation,limit:255) == record else {
+                    guard try LibraryWriter.read(parent,reservation,limit:Self.recordBytes) == record else {
                         throw LibraryWriter.Conflict()
                     }
                 } else if !reserved {

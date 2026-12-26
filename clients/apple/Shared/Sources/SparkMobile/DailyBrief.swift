@@ -35,8 +35,8 @@ enum PhoneBrief {
     }
 
     static func title(_ now: Date, _ calendar: Calendar = .current) -> String {
-        let parts = calendar.dateComponents([.month, .day], from: now)
-        return "今日简报：\(parts.month ?? 0)月\(parts.day ?? 0)日"
+        let parts = calendar.dateComponents([.year, .month, .day], from: now)
+        return "今日简报：\(parts.year ?? 0)年\(parts.month ?? 0)月\(parts.day ?? 0)日"
     }
 
     /// An article that came in.

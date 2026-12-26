@@ -31,7 +31,7 @@ struct ArchiveDestinationTests {
         #expect(LibraryWriter.path(reopened, kind: "报告", title: "研究", reportType: "专题研究", date: day)
                     == prefix + "报告/专题研究/20261202_研究.md")
         #expect(LibraryWriter.periodPath(reopened, weekly: false, stamp: "2026-12-02")
-                    == prefix + "报告/简报/20261202 信息简报.md")
+                    == prefix + "报告/简报/20261202_今日简报.md")
     }
 
     @Test func newYearKeepsOldCapturesAndNumbersOnlyTheNewFolder() async throws {

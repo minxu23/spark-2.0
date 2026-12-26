@@ -24,7 +24,7 @@ import Testing
         let entries = try FileManager.default.contentsOfDirectory(atPath:folder.path)
         let prefix = ".spark2-sync-"
         let marker = try #require(entries.first { $0.hasPrefix(prefix) })
-        let note = folder.appendingPathComponent("标题 - " + marker.dropFirst(prefix.count) + ".md")
+        let note = folder.appendingPathComponent("标题（服务副本）.md")
         #expect(!FileManager.default.fileExists(atPath:note.path))
         return (ServiceSync(link:link,library:library,book:SyncReceipts(nil)),note,folder.appendingPathComponent(marker))
     }
@@ -62,5 +62,16 @@ import Testing
         #expect(try reopened.accept(document()).path == saved.path)
         #expect(try Data(contentsOf:note) == bytes)
         #expect(try String(contentsOf:marker,encoding:.utf8) == note.lastPathComponent)
+    }
+
+    // A download that an earlier version of Spark began keeps the name that version chose.
+    @Test func finishesWhatAnEarlierVersionBegan() async throws {
+        let (sync,note,marker) = try await interrupted()
+        let identity = String(marker.lastPathComponent.dropFirst(".spark2-sync-".count))
+        let lines = try String(contentsOf:marker,encoding:.utf8).components(separatedBy:"\n")
+        #expect(lines.count == 3 && lines[1] == note.lastPathComponent)
+        let old = note.deletingLastPathComponent().appendingPathComponent("标题 - " + identity + ".md")
+        #expect(!FileManager.default.fileExists(atPath:old.path))
+        _ = sync
     }
 }

@@ -253,20 +253,35 @@ struct MeetingSummary: Sendable {
         return parts.seal == LibraryWriter.hash(String(parts.body))
     }
 
+    private func isEarlier(_ file: String, dated: String, old: String) -> Bool {
+        guard file.hasSuffix(".md") else { return false }
+        var stem = file.dropLast(3)
+        if stem.hasPrefix(old), stem.dropFirst(old.count).wholeMatch(of: /( [0-9]{1,2})?/) != nil { return true }
+        guard stem.prefix(9).wholeMatch(of: /[0-9]{8}_/) != nil else { return false }
+        stem = stem.dropFirst(9)
+        return stem.hasPrefix(dated) && stem.dropFirst(dated.count).wholeMatch(of: /(_[0-9]{1,2})?/) != nil
+    }
+
     /// Replaces an untouched summary. One with changes stays, and the new one goes beside it.
-    func store(_ body: (String) throws -> String, folder: String, library: LocalLibrary, replace: (String) -> Bool) throws -> String {
+    func store(_ body: (String) throws -> String, folder: String, library: LocalLibrary, now: Date = Date(),
+               replace: (String) -> Bool) throws -> String {
         // Several years of a meeting may share one folder.
-        let base = "大会总结" + (year.isEmpty || name.contains(year) ? "" : " " + year)
+        let year = self.year.isEmpty || name.contains(self.year) ? "" : " " + self.year
+        let title = "大会总结：" + name + year
+        let stem = LibraryWriter.datedArchiveStem(title, day: LibraryWriter.dayStamp(now))
+        let dated = String(stem.dropFirst(9)), old = "大会总结" + year
+        // One made before, under the old name or the new one, is found and replaced in place.
+        let there = (try? FileManager.default.contentsOfDirectory(atPath: library.location.folder.appendingPathComponent(folder).path)) ?? []
+        for file in there.filter({ isEarlier($0, dated: dated, old: old) }).sorted() {
+            let path = folder + "/" + file
+            guard let text = try? LibraryWriter.latest(library.location, path: path), Self.untouched(text), replace(path) else { continue }
+            try LibraryWriter.write(library.location, path: path, text: self.file(title, body: body(path)), expected: text)
+            return path
+        }
         for number in 1...50 {
-            let title = base + (number == 1 ? "" : " \(number)"), path = folder + "/" + title + ".md"
-            let full = library.location.folder.appendingPathComponent(path).path
-            if !FileManager.default.fileExists(atPath: full) {
-                try LibraryWriter.write(library.location, path: path, text: file(name + " " + title, body: body(path)))
-                return path
-            }
-            let old = try LibraryWriter.latest(library.location, path: path)
-            guard Self.untouched(old), replace(path) else { continue }
-            try LibraryWriter.write(library.location, path: path, text: file(name + " " + title, body: body(path)), expected: old)
+            let path = folder + "/" + stem + (number == 1 ? "" : "_\(number)") + ".md"
+            guard !LibraryWriter.occupied(library.location, path) else { continue }
+            try LibraryWriter.write(library.location, path: path, text: file(title, body: body(path)))
             return path
         }
         throw LibraryWriter.Failure("这场会议已有太多份大会总结，请先整理。")

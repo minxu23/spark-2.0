@@ -99,7 +99,8 @@ import SwiftUI
             parts.append(item.address == nil ? item.text : item.text.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n"))
         }
 
-        let destination = LibraryWriter.archiveDestination(library, kind: kind, title: title, source: host)
+        let destination = LibraryWriter.archiveDestination(library, kind: kind, title: title, source: host,
+                                                           date: LibraryWriter.contentDay(page?.published ?? ""))
         var front = ["spark_id: \(item.id.uuidString.lowercased())"]
         if item.later == true { front.append("later: true") }
         if !item.remark.isEmpty { front.append("note: " + String(decoding: (try? JSONEncoder().encode(item.remark)) ?? Data(), as: UTF8.self)) }
@@ -116,7 +117,8 @@ import SwiftUI
                 }
             }
         }
-        var text = LibraryWriter.document(title, kind: kind, source: host, body: parts.joined(separator: "\n\n"), link: link)
+        var text = LibraryWriter.document(title, kind: kind, source: host, body: parts.joined(separator: "\n\n"), link: link,
+                                          published: page?.published ?? "")
         // The same name every time, so the same thing is never kept twice.
         if let line = text.range(of: #"spark_id: [0-9a-f-]+"#, options: .regularExpression) { text.replaceSubrange(line, with: front.joined(separator: "\n")) }
         _ = try destination.create(text)

@@ -359,7 +359,7 @@ import Testing
         let report = try #require(reports.first)
         let parts = calendar.dateComponents([.year,.month,.day],from:week.start)
         let stamp = String(format:"%04d-%02d-%02d",parts.year ?? 0,parts.month ?? 0,parts.day ?? 0)
-        #expect(report.title == "本周复盘 " + stamp)
+        #expect(report.title == PeriodicReview.editionTitle(weekly: true, stamp: stamp) && report.title.hasPrefix("周复盘："))
         let text = try #require(report.originals.values.first)
         #expect(text.contains("第 6 天"))
         #expect(!text.contains("第 7 天"))

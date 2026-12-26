@@ -488,7 +488,7 @@ globalThis.createAccess = host => {
       if (!host.adopt(await post("capabilities")) || !ownsAccount()) return;
       const archive = await post("account_export");
       const today = new Date(), two = value => String(value).padStart(2, "0");
-      host.download(unpacked(archive), `Spark 资料 ${today.getFullYear()}-${two(today.getMonth() + 1)}-${two(today.getDate())}.zip`);
+      host.download(unpacked(archive), `Spark资料_${today.getFullYear()}${two(today.getMonth() + 1)}${two(today.getDate())}.zip`);
       notify(`已导出 ${archive.documents} 篇文章、${archive.programs} 期节目。文件没有加密，请妥善保存。`);
     }, error => error.status === 413 ? "资料超过 1000 份或 8 MiB，不能一次导出。" : "没有导出。");
   }

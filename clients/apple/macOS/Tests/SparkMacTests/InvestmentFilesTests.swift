@@ -49,7 +49,8 @@ struct InvestmentFilesTests {
         #expect(!FileManager.default.fileExists(atPath: root.folder.appendingPathComponent("Spark/研究项目").path))
 
         let folder = try files.create(Self.info, at: 100)
-        #expect(folder.id.hasPrefix("云川半导体_"))
+        #expect(folder.id == "云川半导体")
+        #expect(try files.create(Self.info, at: 100).id == "云川半导体_2")
         _ = try Self.write(files, folder.id, [Self.thesis("毛利率稳定在 40% 以上")], at: 101)
         let text = InvestmentText(body: "第三季度毛利率 38%。\n\n第二段。")
         let saved = try Self.add(files, folder.id, material: "a1", text: text, resource: "Spark/笔记/旧笔记.md", at: 102)
