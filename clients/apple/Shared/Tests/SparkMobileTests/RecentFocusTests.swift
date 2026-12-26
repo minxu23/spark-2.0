@@ -133,6 +133,19 @@ import Testing
         #expect(!focus.isOn && focus.made == nil && focus.dropped == ["形式化证明"])
     }
 
+    @Test func nothingOfOneAccountStaysForAnother() async {
+        let focus = RecentFocus(), wire = Wire()
+        ready(focus, web: false)
+        await run(focus, wire, [seen(1), seen(2), seen(3)], accounts: ["甲"])
+        // Signed out, or not connected yet, takes nothing away.
+        focus.leave(unless: [])
+        focus.leave(unless: ["甲", "乙"])
+        #expect(!focus.saved.topics.isEmpty)
+        focus.drop("别的")
+        focus.leave(unless: ["乙"])
+        #expect(focus.saved.topics.isEmpty && focus.dropped.isEmpty && focus.made == nil && !focus.isDue(canSearch: false))
+    }
+
     @Test func withoutANetworkItIsTriedAgain() async {
         let focus = RecentFocus(), wire = Wire()
         ready(focus, web: true)

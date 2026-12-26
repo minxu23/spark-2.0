@@ -147,6 +147,14 @@ public struct FocusTopic: Codable, Sendable, Equatable, Identifiable {
         change { $0.usesWeb = web }
     }
 
+    /// Another account is connected than the one whose articles were read. Nothing of it stays, not even a name.
+    /// The day that was paid for still counts.
+    func leave(unless here: Set<String>) {
+        guard !here.isEmpty, !saved.accounts.isSubset(of: here) else { return }
+        stop()
+        change { ($0.topics, $0.dropped, $0.made, $0.accounts, $0.fromWeb, $0.problem) = ([], [], nil, [], false, nil) }
+    }
+
     /// 「不关注这个」.
     public func drop(_ name: String) {
         change {
@@ -289,14 +297,16 @@ extension MobileSession {
         if let step = recentFocus.step { return .working(step) }
         if let problem = recentFocus.saved.problem { return .failed(problem) }
         // Nothing is said before a first round has come to an end.
-        return focusTopics.isEmpty && recentFocus.made != nil ? .tooFew : .ready
+        // Those that the person dropped, or that another account brought, say nothing about how much was read.
+        return recentFocus.saved.topics.isEmpty && recentFocus.saved.dropped.isEmpty && recentFocus.made != nil ? .tooFew : .ready
     }
+
+    private var focusAccounts: Set<String> { Set([local?.guests?.service.identity.file, connection?.identity.file].compactMap { $0 }) }
 
     /// Those of another account are not shown.
     public var focusTopics: [FocusTopic] {
         guard recentFocus.isOn else { return [] }
-        let here = Set([local?.guests?.service.identity.file, connection?.identity.file].compactMap { $0 })
-        return recentFocus.saved.accounts.isSubset(of: here) ? recentFocus.saved.topics : []
+        return recentFocus.saved.accounts.isSubset(of: focusAccounts) ? recentFocus.saved.topics : []
     }
 
     /// Reads what was kept. Cheap, and safe to call again.
@@ -330,6 +340,7 @@ extension MobileSession {
         guard let client = assistant.briefClient, recentFocus.isDue(canSearch: focusCanSearch, now: now) else { return }
         for _ in 0..<150 where restoring { try? await pause(.milliseconds(200)) }
         await local.refreshGuests(always: false)
+        recentFocus.leave(unless: focusAccounts)
         // Another call may have been quicker.
         guard recentFocus.isDue(canSearch: focusCanSearch, now: now) else { return }
         recentFocus.start(client: client, now: now) { [weak self] in
