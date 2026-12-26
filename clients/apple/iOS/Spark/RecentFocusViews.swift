@@ -69,7 +69,7 @@ struct RecentFocusRow: View {
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(all) { one in
-                        if isWide { card(one).frame(width: 292) } else { card(one).containerRelativeFrame(.horizontal) }
+                        if isWide { card(one).frame(width: max(240, (width - 21 - 3 * 12) / 3.2)) } else { card(one).containerRelativeFrame(.horizontal) }
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -280,6 +280,7 @@ private struct OrgPage: View {
     @Environment(\.openURL) private var openURL
     @State private var opened: ReaderPage?
     @State private var isGone = false
+    @State private var width: CGFloat = 0
 
     var body: some View {
         List {
@@ -302,17 +303,12 @@ private struct OrgPage: View {
                     } else if org.changes.isEmpty {
                         Text(simplified: org.checked == nil ? "还没有检查" : "还没有发现说法变化").font(.callout).foregroundStyle(Color.tone(.muted)).linedRow(isLast: true)
                     }
-                    ForEach(org.changes) { change in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(simplified: change.who).font(.body.weight(.semibold)).foregroundStyle(Color.tone(.ink))
-                                Spacer()
-                                Text(simplified: change.kind).lettered(.meta).foregroundStyle(Color.tone(.muted))
-                            }
-                            said(change.kind == OrgChange.split ? "一说" : "以前", change.before)
-                            said(change.kind == OrgChange.split ? "另说" : "现在", change.after)
+                    if !org.changes.isEmpty {
+                        // Two columns on a wide window.
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: width >= 620 ? 2 : 1), spacing: 12) {
+                            ForEach(org.changes) { card($0) }
                         }
-                        .linedRow(isLast: change.id == org.changes.last?.id)
+                        .plainRow()
                     }
                 } header: {
                     HStack(alignment: .firstTextBaseline) {
@@ -326,10 +322,25 @@ private struct OrgPage: View {
             Text("每周检查一次，只列前后说法不同的地方，并写明是谁说的。这些机构可能投资了相关公司，看法会偏向自己。")
                 .lettered(.meta).foregroundStyle(Color.tone(.muted)).plainRow()
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .pageList().centred().solidTop().smallTitle(Self.name).subPage()
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
         .alert("这篇文章已经不在了。", isPresented: $isGone) {}
         .task { await session.updateOrgViews() }
+    }
+
+    private func card(_ change: OrgChange) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(simplified: change.who).font(.body.weight(.semibold)).foregroundStyle(Color.tone(.ink))
+                Spacer()
+                Text(simplified: change.kind).lettered(.meta).foregroundStyle(Color.tone(.muted))
+            }
+            said(change.kind == OrgChange.split ? "一说" : "以前", change.before)
+            said(change.kind == OrgChange.split ? "另说" : "现在", change.after)
+        }
+        .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private func said(_ label: String, _ one: OrgChange.Said) -> some View {
