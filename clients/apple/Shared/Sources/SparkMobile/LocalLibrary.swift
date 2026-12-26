@@ -1000,8 +1000,8 @@ public actor LocalLibrary {
     nonisolated func send(there: @escaping There = { nil }, _ states: @escaping States) -> SparkTransport.Send {
         { request, _, _ in
             if let operation = request.url?.lastPathComponent, PhoneResearch.isOperation(operation) {
-                let answer = await self.studies.answer(operation, Self.input(request))
-                return (try JSONSerialization.data(withJSONObject: answer.value, options: .withoutEscapingSlashes), Self.reply(to: request, answer.status))
+                let answer = await self.studies.answer(operation, request.httpBody)
+                return (answer.data, Self.reply(to: request, answer.status))
             }
             let (now, there) = await MainActor.run { (states(), there()) }
             if var search = try await self.search(request, now, there) {

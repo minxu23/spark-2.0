@@ -30,8 +30,15 @@ public actor PhoneResearch {
 
     public static func isOperation(_ name: String) -> Bool { name.hasPrefix("investment_") }
 
-    /// Nil for a status of 200.
-    func answer(_ operation: String, _ input: [String: Any]) -> (status: Int, value: Any) {
+    /// Takes the request's body and returns the answer's, both as JSON.
+    func answer(_ operation: String, _ body: Data?) -> (status: Int, data: Data) {
+        let input = (body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+        let (status, value) = outcome(operation, input)
+        guard let data = try? JSONSerialization.data(withJSONObject: value, options: .withoutEscapingSlashes) else { return (500, Data(#"{"error":"storage_failed"}"#.utf8)) }
+        return (status, data)
+    }
+
+    private func outcome(_ operation: String, _ input: [String: Any]) -> (Int, Any) {
         do {
             return (200, try value(operation, input))
         } catch let refused as Refused {
