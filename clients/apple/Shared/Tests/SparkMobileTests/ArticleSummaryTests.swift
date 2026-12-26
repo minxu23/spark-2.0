@@ -27,6 +27,29 @@ import Testing
         #expect(said((1...30).map { "第 \($0) 段。" }.joined(separator: "\n\n") + "\n\n作者：小林，某大学教授。").isEmpty)
     }
 
+    @Test func whatStandsBeforeTheTextGoesBehindIt() {
+        let noon = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 12))!
+        let facts = ArticleFacts(published: Int(noon.timeIntervalSince1970), seconds: 3600)
+        func opening(_ body: String, isEpisode: Bool = true) -> (said: Set<Int>, after: [String]) {
+            let blocks = ArticleBlock.parse(body), found = facts.opening(blocks, isEpisode: isEpisode, source: "某节目", original: URL(string: "https://a.example/1"))
+            return (found.said, found.after.compactMap { id in
+                switch blocks.first(where: { $0.id == id })?.kind { case .paragraph(let text), .item(let text, _, _): text; case .quote: "引用"; default: nil }
+            })
+        }
+        // The day is the same although the service knows the hour.
+        let phone = opening("发表于：2026-12-02 · 时长：1:00:00\n\n> 介绍\n\n原网页：https://a.example/1\n\n正文。")
+        #expect(phone.said == [0, 2] && phone.after == ["引用"])
+        let old = opening("- 时长：约 0:00\n- 播出时间：2026-12-02\n- 说明：本文由 AI 整理\n\n## 小结\n\n正文。")
+        #expect(old.said == [0, 1] && old.after == ["说明：本文由 AI 整理"])
+        // What the page does not say above its title stays, at the end.
+        #expect(opening("发表于：2026-11-30\n\n正文。").after == ["发表于：2026-11-30"])
+        // A text may begin with a quote or a list of its own.
+        for body in ["> 一句引语\n\n正文。", "- 第一点\n- 第二点\n\n正文。", "正文。\n\n发表于：2026-12-02"] {
+            #expect(opening(body).said.isEmpty && opening(body).after.isEmpty, "\(body)")
+        }
+        #expect(opening("- 作者：小林\n\n正文。", isEpisode: false).after.isEmpty)
+    }
+
     @Test func aSummaryWithoutPlainWordsIsStillThere() throws {
         let found = try #require(summary("正文。", "| 甲 | 乙 |\n|---|---|\n| 1 | 2 |"))
         #expect(found.sentence == nil && found.rest.isEmpty && found.left == 6)
@@ -79,7 +102,8 @@ import Testing
         let page = try await open(Self.episode)
         #expect(page.text == .body && page.summary?.section == .body)
         #expect(page.shown(asSummary: true, in: .both).map(\.id) == Array(4..<10))
-        #expect(page.shown(asSummary: false, in: .both).map(\.id) == [1, 12, 13, 14, 15, 16])
+        // The publisher's first words stand behind the text.
+        #expect(page.shown(asSummary: false, in: .both).map(\.id) == [12, 13, 14, 15, 16, 1])
         // Its headings are no parts of the text.
         #expect(page.chapters(in: .both).map(\.title) == ["开头", "节目简介"])
         #expect(page.isSummary(7, in: .body) && !page.isSummary(13, in: .body))
