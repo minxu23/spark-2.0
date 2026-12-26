@@ -2,14 +2,9 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
-/// The pages that stand beside each other under 「复盘」. The first needs a service for its projects, but what the phone follows by
-/// itself stands there too; the others need the library of this phone.
-@MainActor private func besides(_ session: MobileSession) -> [(title: String, value: ReviewChoice)] {
-    (session.connection?.research == nil && session.current?.isLocal != true ? [] : [("研究项目", .research)]) + (session.episodes == nil || session.current?.isLocal != true ? [] : [("读书笔记", .notes), ("复盘报告", .reports), ("主题", .topics)])
-}
-
 extension View {
-    /// The top of such a page: all of them side by side, and the search of this one, unless the page has its own.
+    /// The top of such a page: its title, or for the notes and the reports both side by side, and the search of this one, unless
+    /// the page has its own.
     func besidePages(_ current: ReviewChoice, search: String = "", action: (() -> Void)? = nil) -> some View { modifier(BesidePages(current: current, search: search, action: action)) }
 }
 
@@ -22,18 +17,19 @@ private struct BesidePages: ViewModifier {
     @Environment(\.isPhone) private var isPhone
 
     func body(content: Content) -> some View {
-        let all = besides(session)
         // On an open Duo the bar at the side has one search already, which searches what this page lists.
         let isSearchAside = !isPhone && UIDevice.current.userInterfaceIdiom != .pad && place.showsColumn
-        // The notes left and the reports right, like the two cards of 「复盘」 that lead here, and like the Mac.
-        let two = [ReviewChoice.notes, .reports]
-        // Each row leads only to pages that show the same row, so nothing disappears under a tap.
-        let pages = two.contains(current) ? two.compactMap { value in all.first { $0.value == value } } : all.filter { !two.contains($0.value) }
+        // The notes left and the reports right, like the two buttons of 「复盘」 that lead here, and like the Mac. Both need
+        // the library of this phone. The research stands alone, under its title.
+        let pages: [(title: String, value: ReviewChoice)] = current == .research || session.episodes == nil || session.current?.isLocal != true ? [] : [("读书笔记", .notes), ("复盘报告", .reports)]
+        let title = current == .research ? "研究项目" : current == .notes ? "读书笔记" : "复盘报告"
         content
-            .navigationTitle(pages.first { $0.value == current }?.title ?? "")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) { Siblings(pages: pages, current: current) { place.review = $0 } }
+                if pages.isEmpty { SmallTitle(title: title) } else {
+                    ToolbarItem(placement: .principal) { Siblings(pages: pages, current: current) { place.review = $0 } }
+                }
                 if let action, !isSearchAside { ToolbarItem(placement: .topBarTrailing) { Button(search, image: .search, action: action).tint(Color.tone(.ink)) } }
             }
             .subPage()
