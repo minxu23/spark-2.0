@@ -122,7 +122,7 @@ extension Connection {
     func facts(of one: Opened) -> String {
         guard let item = one.item.map(merged) else { return (one.device.map { "在「\($0)」上，" } ?? "") + one.at.formatted(.relative(presentation: .named)) }
         let marks = marks(of: item)
-        return [item.read == true ? "已读完" : progress(of: item).map { "已读 \(Int(($0 * 100).rounded()))%" }, marks > 0 ? "\(marks) 处划线" : nil,
+        return [item.read == true ? "已读完" : progress(of: item).map { "已读\(Int(($0 * 100).rounded()))%" }, marks > 0 ? "\(marks)处划线" : nil,
                 one.device.map { "在「\($0)」上打开" }].compactMap { $0 }.joined(separator: "，")
     }
 }

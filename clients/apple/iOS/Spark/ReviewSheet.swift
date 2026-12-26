@@ -76,6 +76,8 @@ struct ReviewSheet: View {
     /// What the outlook was made for.
     @State private var counted: [Int]?
     @State private var choosing = false
+    /// The library's largest topics, to pick one of for 「来龙去脉」.
+    @State private var tags = [String]()
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
 
@@ -100,6 +102,12 @@ struct ReviewSheet: View {
 
     private var canStart: Bool { outlook != nil && counted == key && outlook?.problem == nil && episodes.assistant.choice != nil }
 
+    /// Why 「生成报告」 cannot be pressed yet, said under it. While the articles are counted the line above says so.
+    private var waits: String? {
+        if canStart || counted != key { return nil }
+        return outlook?.problem ?? (episodes.assistant.choice == nil ? "先选一个模型。" : nil)
+    }
+
     private func start() {
         episodes.start(review)
         dismiss()
@@ -113,31 +121,31 @@ struct ReviewSheet: View {
                     case .reading: spans([7, 30])
                     case .clips: spans([30, 90])
                     case .topic, .claims:
+                        if wish.kind == .topic, !tags.isEmpty { Chips(choices: tags.map { ($0, $0) }, chosen: [topic]) { topic = $0; focused = false } }
                         TextField(wish.kind == .claims ? "主题，可以不填" : "主题，比如：具身智能", text: $topic).focused($focused).submitLabel(.done)
                         if wish.kind == .claims {
                             Picker("检验多久以前的判断", selection: $months) {
-                                Text("3 个月以前").tag(3)
+                                Text("3个月以前").tag(3)
                                 Text("半年以前").tag(6)
                                 Text("一年以前").tag(12)
                             }
                         }
-                    case .picked: LabeledContent("选了", value: "\(wish.articles.count) 篇")
+                    case .picked: LabeledContent("选了", value: "\(wish.articles.count)篇")
                     case .tag: LabeledContent("主题") { Text(verbatim: wish.topic) }
                     }
                 } footer: { FormWords(explanation) }
                 .listRowBackground(Color.tone(.soft))
                 Section {
-                    if counted != key { Text("正在清点…").foregroundStyle(Color.tone(.muted)) } else if let problem = outlook?.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) } else if let model = episodes.assistant.choice?.model {
+                    if counted != key { Text("正在清点…").foregroundStyle(Color.tone(.muted)) } else if let model = episodes.assistant.choice?.model {
                         LabeledContent("模型") { Text(verbatim: model) }
                     } else { Button("先选一个模型") { choosing = true } }
                 } footer: { if let words = cost { FormWords(words) } }
                 .listRowBackground(Color.tone(.soft))
             if let history {
                 Section {
-                    Button(action: start) { Text("生成报告").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 30) }
-                        .buttonStyle(.borderedProminent).tint(Color.tone(.accent)).disabled(!canStart)
+                    Button("生成报告", action: start).buttonStyle(GenerateButton()).disabled(!canStart)
                         .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-                }
+                } footer: { if let words = waits { FormWords(words) } }
                 let mine = history.items.filter { wish.kind.wrote($0) }
                 if !mine.isEmpty || history.hasMore {
                     Section("历史报告") {
@@ -158,16 +166,23 @@ struct ReviewSheet: View {
             let key = key, new = await episodes.outlook(review)
             if !Task.isCancelled { (outlook, counted) = (new, key) }
         }
+        .task {
+            guard wish.kind == .topic else { return }
+            tags = await episodes.topics()?.all.prefix(8).map(\.name) ?? []
+            if topic.isEmpty, let first = tags.first { topic = first }
+            // With nothing to pick from, the topic has to be typed.
+            if tags.isEmpty, history != nil, topic.isEmpty { focused = true }
+        }
         .onAppear {
             if wish.kind == .clips, days == 7 { days = 30 }
             // A page that is come back to keeps the keyboard down.
-            focused = history == nil && wish.kind == .topic
+            focused = history == nil && wish.kind == .topic && topic.isEmpty && tags.isEmpty
         }
         .sheet(isPresented: $choosing) { ModelSheet(assistant: episodes.assistant) {} }
     }
 
     private func spans(_ all: [Int]) -> some View {
-        Picker("看多长时间", selection: $days) { ForEach(all, id: \.self) { Text("近 \($0) 天").tag($0) } }.pickerStyle(.segmented)
+        Picker("看多长时间", selection: $days) { ForEach(all, id: \.self) { Text("近\($0)天").tag($0) } }.pickerStyle(.segmented)
     }
 
     private var explanation: String {
@@ -175,7 +190,7 @@ struct ReviewSheet: View {
         case .reading: "读了什么、主要收获、反复出现的话题。\(Review.whatIsRead)"
         case .clips: "存下来的文章归成几个话题、各自要点、关注点怎么变的。"
         case .topic: "按主题检索资料库，按时间排开写。"
-        case .claims: "从写过小结的内容里摘出当时的判断，对照后来的内容。不填主题，就检验那段时间以前的全部判断。每次最多用较早的 \(Review.mostOld) 篇和之后的 \(Review.mostNew) 篇，都从最近的取起。"
+        case .claims: "从写过小结的内容里摘出当时的判断，对照后来的内容。不填主题，就检验那段时间以前的全部判断。每次最多用较早的\(Review.mostOld)篇和之后的\(Review.mostNew)篇，都从最近的取起。"
         case .tag: "把带这个标签的文章放在一起：合起来在讲什么、互相印证和有分歧的地方。"
         case .picked: "写出这几篇共同的话题、各自的要点和分歧。"
         }
@@ -184,14 +199,29 @@ struct ReviewSheet: View {
     private var cost: String? {
         guard counted == key, let outlook, outlook.problem == nil, let model = episodes.assistant.choice?.model else { return nil }
         let what = switch wish.kind {
-        case .reading, .clips: (outlook.all > outlook.articles ? "一共 \(outlook.all) 篇，用最近的 \(outlook.articles) 篇。" : "") + "会把这 \(outlook.articles) 篇的标题、小结或开头，还有这些文章的标签（包括从服务同步来的）、你的读后感、划线和笔记（每篇最多 12 处）发给 \(model)，问 1 次。" + (wish.kind == .clips ? "也会用到更早的剪藏各标签的篇数，和同一段时间里最多 20 篇相关文章的标题和一句话。" : "")
-        case .tag: (outlook.all > outlook.articles ? "一共 \(outlook.all) 篇，用最近的 \(outlook.articles) 篇。" : "") + "会把这个标签的名称，和这 \(outlook.articles) 篇的标题、小结或开头发给 \(model)，问 1 次。"
-        case .picked: "会把这 \(outlook.articles) 篇的正文，还有你的读后感、划线和笔记（每篇最多 12 处）发给 \(model)，问 1 次。太长的只取前面一部分。" + (outlook.articles < wish.articles.count ? "其余的没有正文，或者是报告、简报，不用。" : "")
-        case .topic: "在 \(outlook.articles) 篇里检索。先把提到这个主题的几段文字发给 \(model) 弄清含义，再请它判断最多 \(Review.mostScreened) 篇的标题和片段是否相关，最后用最多 \(Review.mostOnTopic) 篇的小结或开头写。最多问 \(outlook.questions) 次。"
-        case .claims: topic.trimmingCharacters(in: .whitespaces).isEmpty ? "会把 \(outlook.articles) 篇的小结发给 \(model)，最多问 \(outlook.questions) 次。"
-            : "在 \(outlook.articles) 篇里检索。先把提到这个主题的几段文字发给 \(model) 弄清含义，再请它判断最多 \(Review.mostScreened) 篇的标题和片段是否相关，最后用找到的小结写。最多问 \(outlook.questions) 次。"
+        case .reading, .clips: (outlook.all > outlook.articles ? "一共\(outlook.all)篇，用最近的\(outlook.articles)篇。" : "") + "会把这\(outlook.articles)篇的标题、小结或开头，还有这些文章的标签（包括从服务同步来的）、你的读后感、划线和笔记（每篇最多12处）发给 \(model)，问1次。" + (wish.kind == .clips ? "也会用到更早的剪藏各标签的篇数，和同一段时间里最多20篇相关文章的标题和一句话。" : "")
+        case .tag: (outlook.all > outlook.articles ? "一共\(outlook.all)篇，用最近的\(outlook.articles)篇。" : "") + "会把这个标签的名称，和这\(outlook.articles)篇的标题、小结或开头发给 \(model)，问1次。"
+        case .picked: "会把这\(outlook.articles)篇的正文，还有你的读后感、划线和笔记（每篇最多12处）发给 \(model)，问1次。太长的只取前面一部分。" + (outlook.articles < wish.articles.count ? "其余的没有正文，或者是报告、简报，不用。" : "")
+        case .topic: "在\(outlook.articles)篇里检索。先把提到这个主题的几段文字发给 \(model) 弄清含义，再请它判断最多\(Review.mostScreened)篇的标题和片段是否相关，最后用最多 \(Review.mostOnTopic) 篇的小结或开头写。最多问\(outlook.questions)次。"
+        case .claims: topic.trimmingCharacters(in: .whitespaces).isEmpty ? "会把\(outlook.articles)篇的小结发给 \(model)，最多问\(outlook.questions)次。"
+            : "在\(outlook.articles)篇里检索。先把提到这个主题的几段文字发给 \(model) 弄清含义，再请它判断最多\(Review.mostScreened)篇的标题和片段是否相关，最后用找到的小结写。最多问\(outlook.questions)次。"
         }
         return what + "可能产生费用。"
+    }
+}
+
+/// White words on the accent, dark words on the lighter accent of the dark. Switched off, the same colours at 40%.
+private struct GenerateButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .foregroundStyle(Color.tone(.paper))
+            .background(Color.tone(.accent), in: Capsule())
+            .contentShape(Capsule())
+            .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
     }
 }
 

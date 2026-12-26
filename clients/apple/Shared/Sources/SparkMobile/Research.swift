@@ -74,7 +74,7 @@ import SparkCore
     /// Starts a project. Returns its name on the service, or what went wrong.
     public func create(name: String, kind: String) async -> (id: String?, problem: String?) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard Self.isLine(name, 120) else { return (nil, "请填写名称，最多 120 字。") }
+        guard Self.isLine(name, 120) else { return (nil, "请填写名称，最多120字。") }
         guard let connection = live else { return (nil, Self.gone) }
         let what = kind + "\0" + name, request = lost[what] ?? UUID().uuidString
         lost[what] = request

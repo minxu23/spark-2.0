@@ -6,7 +6,7 @@ import SwiftUI
 struct ExpiryNote: View {
     var body: some View {
         if Installation.endsSoon(Installation.expiry), let expiry = Installation.expiry {
-            Note(text: "这个版本 \(expiry.formatted(.dateTime.month().day().hour().minute())) 后打不开。请接上 Mac 重新安装，不要先删除 App。").plainRow()
+            Note(text: "这个版本\(expiry.formatted(.dateTime.month().day().hour().minute()))后打不开。请接上 Mac 重新安装，不要先删除 App。").plainRow()
         }
     }
 }
@@ -31,7 +31,7 @@ struct TodaySections: View {
                         .modifier(ItemActions(connection: connection, item: connection.merged(item)))
                 }
             } header: {
-                SectionTitle("今日简报", detail: brief.items.isEmpty ? "" : "未读 \(brief.unread) 篇，选出 \(brief.items.count) 篇")
+                SectionTitle("今日简报", detail: brief.items.isEmpty ? "" : "未读\(brief.unread)篇，选出\(brief.items.count)篇")
             }
         }
         if !showsResumed {
@@ -69,7 +69,7 @@ struct SyncQuestion: View {
         if connection.sync.asks {
             VStack(alignment: .leading, spacing: 4) {
                 Text("现在可以在你的设备之间同步").fontWeight(.semibold)
-                Text("这台设备上有 \(connection.store.noted) 篇的划线和笔记。同步后会存到 \(connection.service.title)，用同一个账号的手机和平板都能接着读。电脑上能看到读后感和星标，暂时还不显示划线。其他成员看不到。")
+                Text("这台设备上有\(connection.store.noted)篇的划线和笔记。同步后会存到 \(connection.service.title)，用同一个账号的手机和平板都能接着读。电脑上能看到读后感和星标，暂时还不显示划线。其他成员看不到。")
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 24) {
                     Button("开始同步") { connection.sync.turn(true) }.fontWeight(.medium)

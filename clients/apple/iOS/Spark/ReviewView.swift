@@ -242,7 +242,7 @@ struct SessionView: View {
                             Text(message.role == .user ? "我" : "Spark").font(.meta.weight(.semibold)).foregroundStyle(Color.tone(.muted))
                             Text(verbatim: message.text).lineSpacing(6).textSelection(.enabled)
                             ForEach(message.sourceIndices, id: \.self) { index in
-                                Button("原文 \(index + 1)") { open(session.sources[index]) }
+                                Button("原文\(index + 1)") { open(session.sources[index]) }
                                     .buttonStyle(RoomyButton())
                                     .accessibilityHint("回到引用的段落")
                             }

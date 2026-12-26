@@ -78,8 +78,10 @@ struct ReviewOverview: View {
             if let research = session.connection?.research {
                 List {
                     ResearchTop.row(research, asks: session.episodes != nil, articles: connection.count(of: ShelfFilter())) { find }
+                    ReviewDoors(connection: connection) { place.review = $0 }.listRowInsets(EdgeInsets(top: isPhone ? 16 : 8, leading: 21, bottom: 0, trailing: 21))
+                        .listRowSeparator(.hidden).listRowBackground(PageRowGround())
                     ResearchFront(research: research)
-                    cards
+                    reportsCard
                 }
                 .pageList()
                 .refreshable { await research.load(); await research.loadFront() }
@@ -114,6 +116,25 @@ struct ReviewOverview: View {
     private var find: some View { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) } }
 
     private var cards: some View { ReviewCards(connection: connection) { place.review = $0 }.listRowInsets(EdgeInsets(top: 14, leading: 21, bottom: 0, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround()) }
+
+    /// The two newest reports and the way to all, below the research.
+    private var reportsCard: some View {
+        let reports = Array(connection.reports.items.prefix(2)), writes = session.episodes != nil && session.current?.isLocal == true
+        return RecentCard(title: "最近的报告", add: writes ? ("生成报告", { place.review = .reports }) : nil) {
+            ForEach(reports, id: \.key) { item in
+                RecentRow { place.review = .report(item.key) } words: {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(simplified: item.title).lettered(.tag).fontWeight(.semibold).foregroundStyle(Color.tone(.ink)).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(Date(timeIntervalSince1970: Double(item.updated)).listWords).lettered(.tally).foregroundStyle(Color.tone(.muted)).monospacedDigit().lineLimit(1).fixedSize()
+                    }
+                }
+            }
+            if reports.isEmpty { RecentNone(words: "还没有报告") } else {
+                AllRow(title: "全部复盘报告", count: connection.count(of: ShelfFilter(category: "报告"))) { place.review = .reports }
+            }
+        }
+    }
 
     /// The three newest reports in one card, with the way to another.
     @ViewBuilder private var lately: some View {
@@ -196,7 +217,7 @@ struct WeekMarksPage: View {
         List {
             if back != nil {
                 HStack {
-                    Text("近 7 天，\(quotes.count.words) 处划线").lettered(.status).foregroundStyle(Color.tone(.muted))
+                    Text("近7天，\(quotes.count.words)处划线").lettered(.status).foregroundStyle(Color.tone(.muted))
                     Spacer(minLength: 0)
                     Button("全部文章") { place.review = .notes }.buttonStyle(RoomyButton()).font(.callout.weight(.semibold))
                 }
@@ -207,7 +228,7 @@ struct WeekMarksPage: View {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(verbatim: marks[0].title).lettered(.title).foregroundStyle(Color.tone(.ink))
-                        Text(verbatim: "\(marks.count.words) 处划线，\(marks[0].created.dayWords)").lettered(.meta).foregroundStyle(Color.tone(.muted))
+                        Text(verbatim: "\(marks.count.words)处划线，\(marks[0].created.dayWords)").lettered(.meta).foregroundStyle(Color.tone(.muted))
                     }
                     ForEach(marks) { quote in
                         QuoteRecord(words: quote.words, note: quote.note) { opened = connection.page(of: quote) }
@@ -269,7 +290,7 @@ struct ReportsPage: View {
                 }
                 if reports.loaded, reports.items.isEmpty, talks.isEmpty, reports.problem == nil { Note(text: "写好的复盘会列在这里。").plainRow() }
             } header: {
-                SectionTitle("历史报告", detail: (connection.count(of: ShelfFilter(category: "报告")) ?? (reports.loaded && !reports.hasMore ? reports.items.count : nil)).map { "\($0.words) 篇" } ?? "")
+                SectionTitle("历史报告", detail: (connection.count(of: ShelfFilter(category: "报告")) ?? (reports.loaded && !reports.hasMore ? reports.items.count : nil)).map { "\($0.words)篇" } ?? "")
             }
         }
         .pageList().centred().solidTop()

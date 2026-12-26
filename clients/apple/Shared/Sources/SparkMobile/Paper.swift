@@ -19,9 +19,9 @@ enum Paper {
 
     static let scanned = "这份 PDF 是扫描版，取不出文字。"
     static let locked = "这个 PDF 打不开，可能已损坏或设了密码。"
-    static let tooLarge = "PDF 超过 50 MB，没有读取。"
+    static let tooLarge = "PDF 超过50 MB，没有读取。"
     static let tooSlow = "这份 PDF 太复杂，两分钟内没有读完。"
-    static let tooLong = "PDF 超过 1000 页，没有读取。"
+    static let tooLong = "PDF 超过1000页，没有读取。"
 
     // MARK: Addresses
 

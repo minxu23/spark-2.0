@@ -94,6 +94,10 @@ enum Lettering {
     case headline, cardLine, reportName
     /// The judgement there, smaller, so that the box to ask in has its place below.
     case judgement
+    /// The research of 「复盘」: the judgement on the blue, a long one, what stands at the right above it and its counts.
+    case verdict, longVerdict, verdictState, tally
+    /// Its two cards below: the heading and the judgement under the name of a project.
+    case cardHead, preview
     /// 「读书笔记」: the sentence on the blue card, the note under it and the article it is from.
     case noteQuote, noteSaid, noteFrom
     /// Its heading, a card of an article, the line of the article it shows and the line of facts under it.
@@ -133,6 +137,12 @@ enum Lettering {
         case .tile: (16, 22, .semibold, .callout)
         case .headline: (27, 38, .bold, .title)
         case .judgement: (24, 31, .bold, .title)
+        case .verdict: (25, 34, .bold, .title)
+        case .longVerdict: (21, 28, .bold, .title3)
+        case .verdictState: (14, 22, .regular, .subheadline)
+        case .tally: (13, 18, .regular, .footnote)
+        case .cardHead: (17, 25.5, .bold, .body)
+        case .preview: (14.5, 21, .regular, .subheadline)
         case .cardLine: (15, 22, .regular, .subheadline)
         case .reportName: (16.5, 24, .semibold, .callout)
         case .noteQuote: (18, 28, .bold, .body)

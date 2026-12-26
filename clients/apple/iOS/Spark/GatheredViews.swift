@@ -54,13 +54,13 @@ struct GatheredListing: View {
         if let first = groups.first {
             Button { place.steps.meeting = first.name } label: { MeetingCard(gathering: first) }
                 .buttonStyle(.plain).cardRow()
-            figures("\(groups.count) 场，\(groups.reduce(0) { $0 + $1.talks.count }) 个议题",
+            figures("\(groups.count)场，\(groups.reduce(0) { $0 + $1.talks.count })个议题",
                     choice: $byUpdate, off: "按会议时间", on: "最近更新")
             ForEach(groups.dropFirst()) { group in
                 Button { place.steps.meeting = group.name } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(simplified: group.title).lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(2)
-                        Text("\(Gatherings.span(group.first, group.last))，\(group.talks.count) 个议题").lettered(.meta).foregroundStyle(Color.tone(.muted))
+                        Text("\(Gatherings.span(group.first, group.last))，\(group.talks.count)个议题").lettered(.meta).foregroundStyle(Color.tone(.muted))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                 }
@@ -83,7 +83,7 @@ struct GatheredListing: View {
         if let first {
             ShowCard(show: first.show, talk: first.talk) { place.steps.show = first.show.name } read: { open(first.talk) }.cardRow()
         }
-        figures("\(groups.count) 个节目，\(count) 期", choice: $byTime, off: "按节目", on: "按时间")
+        figures("\(groups.count)个节目，\(count)期", choice: $byTime, off: "按节目", on: "按时间")
         if byTime { times(without: first?.talk.id) } else {
             let others = groups.filter { $0.name != first?.show.name }
             ForEach(others) { group in
@@ -93,7 +93,7 @@ struct GatheredListing: View {
                         HStack(alignment: .firstTextBaseline) {
                             Text(simplified: group.title).lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(1)
                             Spacer(minLength: 8)
-                            Text("\(group.talks.count + group.shorts.count) 期").lettered(.meta).foregroundStyle(Color.tone(.muted)).layoutPriority(1)
+                            Text("\(group.talks.count + group.shorts.count)期").lettered(.meta).foregroundStyle(Color.tone(.muted)).layoutPriority(1)
                         }
                         if let latest {
                             Text(simplified: latest.title).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(2)
@@ -332,7 +332,7 @@ private struct MoreRow: View {
     let more: () -> Void
 
     var body: some View {
-        Button("再显示 \(min(Gathered.page, left)) \(unit)", action: more).buttonStyle(RoomyButton()).plainRow()
+        Button("再显示\(min(Gathered.page, left))\(unit)", action: more).buttonStyle(RoomyButton()).plainRow()
     }
 }
 
@@ -419,11 +419,11 @@ struct MeetingPage: View {
 
     @ViewBuilder private func results(_ group: Gathering) -> some View {
         let found = group.found(words)
-        Gathered.heading("\(found.count) 个结果")
+        Gathered.heading("\(found.count)个结果")
         ForEach(found.prefix(100)) { talk in
             TalkRow(connection: connection, talk: talk, work: work, extra: [talk.track ?? ""], isLast: talk.id == found.prefix(100).last?.id, chosen: marks && selection == talk.id) { open(talk) }
         }
-        if found.count > 100 { Text("只列前 100 个，多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
+        if found.count > 100 { Text("只列前100个，多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
     }
 
     @ViewBuilder private func talks(_ group: Gathering) -> some View {
@@ -454,7 +454,7 @@ struct MeetingPage: View {
             ChoiceHead(choice: choice, count: count, items: items).plainRow().listRowInsets(EdgeInsets(top: 10, leading: 21, bottom: 0, trailing: 21))
         } else if session.librarySync?.isPossible == true, items.contains(where: LibrarySync.canTake) {
             HStack {
-                Text(tracks.isEmpty ? "\(items.count) 个议题" : "\(tracks.count) 个分会")
+                Text(tracks.isEmpty ? "\(items.count)个议题" : "\(tracks.count)个分会")
                 Spacer(minLength: 0)
                 Button("选择") { choice.picked = [] }.buttonStyle(RoomyButton()).fontWeight(.semibold)
             }
@@ -469,7 +469,7 @@ struct MeetingPage: View {
                 if picks { PickMark(isOn: choice.has(items)) }
                 Text(simplified: name).lettered(.title).foregroundStyle(Color.tone(.ink)).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
-                Text(moving.map { "正在下载 \($0.done) / \($0.all)" } ?? (picks && isHere ? "已下载" : "\(items.count)")).lettered(.meta).monospacedDigit().foregroundStyle(Color.tone(.muted))
+                Text(moving.map { "正在下载\($0.done) / \($0.all)" } ?? (picks && isHere ? "已下载" : "\(items.count)")).lettered(.meta).monospacedDigit().foregroundStyle(Color.tone(.muted))
                 if !picks { Chevron() }
             }
             .contentShape(.rect)
@@ -489,7 +489,7 @@ struct MeetingPage: View {
 
     @ViewBuilder private func days(_ group: Gathering) -> some View {
         let all = Gathered.byDay(group.talks), years = Gatherings.year(group.first) != Gatherings.year(group.last)
-        ForEach(Gathered.runs(Array(all.prefix(shown))) { (years ? "\(Gatherings.year($0.moment)) 年 " : "") + Gatherings.day($0.moment) }, id: \.title) { day in
+        ForEach(Gathered.runs(Array(all.prefix(shown))) { (years ? "\(Gatherings.year($0.moment))年" : "") + Gatherings.day($0.moment) }, id: \.title) { day in
             Gathered.heading(day.title)
             ForEach(day.talks) { talk in
                 TalkRow(connection: connection, talk: talk, work: work, extra: [talk.track ?? ""], isLast: talk.id == day.talks.last?.id, chosen: marks && selection == talk.id) { open(talk) }
@@ -515,7 +515,7 @@ private struct TrackPage: View {
         List {
             VStack(alignment: .leading, spacing: 4) {
                 Text(simplified: track).font(.title2.weight(.bold)).foregroundStyle(Color.tone(.ink)).accessibilityAddTraits(.isHeader)
-                Text(simplified: "\(group?.title ?? "")，\(talks.count) 个议题").lettered(.meta).foregroundStyle(Color.tone(.muted))
+                Text(simplified: "\(group?.title ?? "")，\(talks.count)个议题").lettered(.meta).foregroundStyle(Color.tone(.muted))
             }
             .plainRow()
             ForEach(group?.pages.filter { $0.track == track } ?? []) { page in

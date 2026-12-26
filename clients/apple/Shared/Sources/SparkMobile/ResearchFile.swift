@@ -67,7 +67,7 @@ public struct ResearchContents: Sendable {
         news = confirmed.map { one in
             ResearchWords.types.compactMap { type in
                 let count = (current[type.id] ?? []).count(where: { $0.seq > one.seq })
-                return count == 0 ? nil : "\(count) 项\(type.name)"
+                return count == 0 ? nil : "\(count)项\(type.name)"
             }
         } ?? []
         let tasks = latest("task").filter { $0.text("state") == "open" }.sorted { (Self.day($0, "due"), $0.seq) < (Self.day($1, "due"), $1.seq) }
@@ -306,7 +306,7 @@ public struct ResearchContents: Sendable {
     /// What is wrong with words that somebody typed.
     private static func fault(_ text: String, _ name: String, _ limit: Int) -> String? {
         if !SparkText.hasVisibleText(text) { return "请填写\(name)。" }
-        return words(text).unicodeScalars.count > limit ? "\(name)最多 \(limit) 字。" : nil
+        return words(text).unicodeScalars.count > limit ? "\(name)最多\(limit)字。" : nil
     }
 
     /// Keeps the status, the next day and the reason of a review together. Everything else stays as this version has it.
@@ -364,7 +364,7 @@ public struct ResearchContents: Sendable {
         var number = entry.value.filter { !$0.isWhitespace && $0 != "," && $0 != "，" }.replacingOccurrences(of: "−", with: "-")
         if number.hasPrefix("+") { number.removeFirst() }
         if entry.metric == nil {
-            guard Research.isLine(name, 120) else { return "请填写指标名称，最多 120 字。" }
+            guard Research.isLine(name, 120) else { return "请填写指标名称，最多120字。" }
             guard Research.isLine(unit, 40) else { return "请填写单位，例如 % 或 亿元。" }
             // After a lost answer the metric may be there already, because this page made it.
             if !lost.keys.contains(where: { $0.hasPrefix("figure\0\0\(name)\0") }), contents.figures.contains(where: { $0.metric.text("name") == name }) { return "已有同名的指标，请直接选择它。" }

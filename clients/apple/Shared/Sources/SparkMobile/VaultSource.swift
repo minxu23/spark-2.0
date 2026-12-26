@@ -40,7 +40,7 @@ public final class PickedVault: VaultSource, @unchecked Sendable {
             if names.contains(where: { VaultFormat.id(of: $0) != nil }) { hasArticles = true }
         }
         throw Vault.Problem(hasArticles ? "里面有加密文章，但缺少隐藏文件 .vault.json，没有它打不开。请把整个「保险箱」文件夹重新传一次。"
-                                        : "没有找到保险箱。请选 1.0 资料库里的「保险箱」文件夹，或包含它的资料库文件夹。")
+                                        : "没有找到保险箱。请选1.0资料库里的「保险箱」文件夹，或包含它的资料库文件夹。")
     }
 
     private func list(_ folder: URL) throws -> [String] {

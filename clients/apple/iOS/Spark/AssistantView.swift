@@ -24,7 +24,7 @@ struct AssistantView: View {
             Section {
                 Picker("模型服务", selection: $provider) { ForEach(ModelChoice.Provider.allCases) { Text($0.title).tag($0) } }
                 if provider == .compatible {
-                    TextField("接口地址，如 https://api.deepseek.com/v1", text: $base, axis: .vertical).keyboardType(.URL).entersCode()
+                    TextField("接口地址，如 https://api.deepseek.com/v1", text: $base).keyboardType(.URL).entersCode()
                 }
                 SecureField(hasKey ? "密钥已保存，要换就重新填" : "密钥", text: $key).entersCode()
                 if hasKey { Button("删除密钥", role: .destructive) { removing = true } }
@@ -33,9 +33,9 @@ struct AssistantView: View {
             }
             .listRowBackground(Color.tone(.soft))
             Section {
-                TextField("模型名", text: $model, axis: .vertical).entersCode()
+                TextField("模型名", text: $model).entersCode()
                 if !provider.suggestions.isEmpty {
-                    Chips(choices: provider.suggestions.map { (Self.short($0), $0) }, chosen: [model]) { model = $0 }
+                    Chips(choices: provider.suggestions.map { (ModelChoice.short($0), $0) }, chosen: [model]) { model = $0 }
                 }
             } header: {
                 FormWords("默认模型")
@@ -62,15 +62,15 @@ struct AssistantView: View {
             Section {
                 Toggle("每天写今日简报", isOn: Binding(get: { assistant.writesBriefs }, set: { assistant.writesBriefs = $0 })).toggleStyle(.palette)
                 if assistant.writesBriefs {
-                    TextField("写简报的模型名", text: $briefModel, axis: .vertical).entersCode()
+                    TextField("写简报的模型名", text: $briefModel).entersCode()
                     if !provider.briefSuggestions.isEmpty {
-                        Chips(choices: provider.briefSuggestions.map { (Self.short($0), $0) }, chosen: [briefModel]) { briefModel = $0 }
+                        Chips(choices: provider.briefSuggestions.map { (ModelChoice.short($0), $0) }, chosen: [briefModel]) { briefModel = $0 }
                     }
                 }
             } header: {
                 FormWords("今日简报")
             } footer: {
-                FormWords("每天早上 5 点以后第一次打开 Spark 时写一份，一天最多一份，没有新内容就不写。用上面的服务和密钥，模型另选，改了模型要点「保存」。会把最近新增内容的标题和摘要、随手记、最近的划线和批注，以及研究项目的名称发给这个模型，别人分享的不发。")
+                FormWords("每天早上5点以后第一次打开 Spark 时写一份，一天最多一份，没有新内容就不写。用上面的服务和密钥，模型另选，改了模型要点「保存」。会把最近新增内容的标题和摘要、随手记、最近的划线和批注，以及研究项目的名称发给这个模型，别人分享的不发。")
             }
             .listRowBackground(Color.tone(.soft))
         }
@@ -94,8 +94,6 @@ struct AssistantView: View {
     }
 
     /// The names of OpenRouter carry their maker.
-    private static func short(_ name: String) -> String { name.split(separator: "/").last.map(String.init) ?? name }
-
     private var isSame: Bool { key.isEmpty && assistant.choice == entry && assistant.briefModel(provider) == briefModel.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func fill() {

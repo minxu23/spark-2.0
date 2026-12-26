@@ -343,7 +343,7 @@ extension Episodes {
             // Now, because an article or the service may be gone when the answer comes.
             var accounts = interests.accounts.union(try await library.accounts(of: items.map(\.news.key).filter { !$0.isAway }.map(\.id), states))
             if items.contains(where: \.news.key.isAway), let service = local.guests?.service { accounts.insert(service.identity.file) }
-            step(id, "正在用 \(items.count) 篇写简报")
+            step(id, "正在用\(items.count)篇写简报")
             let prompt = PhoneBrief.prompt(items, interests), answer = try await ask(desk, client)(prompt, 3000, 600)
             guard let (lead, rest, used) = PhoneBrief.read(answer, count: items.count) else {
                 // Another try has to ask again.

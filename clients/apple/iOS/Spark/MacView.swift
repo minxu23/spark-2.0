@@ -24,7 +24,7 @@ struct MacSection: View {
     }
 
     private var state: String {
-        if let progress = mac.progress { return "\(progress.done) / \(progress.all) 篇" }
+        if let progress = mac.progress { return "\(progress.done) / \(progress.all)篇" }
         if mac.problem != nil { return "需要处理" }
         if mac.isWaiting || mac.isWorking && mac.last == nil { return "正在同步" }
         return mac.last.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "已连接"
@@ -43,7 +43,7 @@ struct MacView: View {
             Section {
                 if let problem = mac.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)).padding(.vertical, 4) }
                 if mac.isWorking {
-                    LabeledContent(mac.isWaiting ? "Mac 正在准备资料库" : "正在同步", value: mac.progress.map { "\($0.done) / \($0.all) 篇" } ?? "")
+                    LabeledContent(mac.isWaiting ? "Mac 正在准备资料库" : "正在同步", value: mac.progress.map { "\($0.done) / \($0.all)篇" } ?? "")
                 } else if mac.isAway {
                     Text("现在连不上 Mac。它可能睡眠了、Spark 没有开着，或和这台设备不在同一个局域网。连上后会自己继续。").foregroundStyle(Color.tone(.muted))
                 }
@@ -90,7 +90,7 @@ struct MacView: View {
                     if !item.files.isEmpty { Text(verbatim: item.files.joined(separator: "、")).font(.footnote).foregroundStyle(Color.tone(.muted)).lineLimit(3) }
                 }
             }
-            if items.count > 50 { Text("还有 \(items.count - 50) 篇").foregroundStyle(Color.tone(.muted)) }
+            if items.count > 50 { Text("还有\(items.count - 50)篇").foregroundStyle(Color.tone(.muted)) }
         } header: { FormWords(title) } footer: { FormWords(words) }
             .listRowBackground(Color.tone(.soft))
     }

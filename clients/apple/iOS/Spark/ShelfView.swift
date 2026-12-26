@@ -128,10 +128,10 @@ struct ShelfView: View {
                 TitledSection {
                     ForEach(connection.shelves, id: \.self) { filter in
                         let unread = connection.unread(of: filter) ?? 0
-                        row(filter, unread > 0 ? "\(unread.words) 篇未读" : "\((connection.count(of: filter) ?? 0).words) 篇", isFirst: filter == connection.shelves.first)
+                        row(filter, unread > 0 ? "\(unread.words)篇未读" : "\((connection.count(of: filter) ?? 0).words)篇", isFirst: filter == connection.shelves.first)
                     }
                     if !isPhone { row(ShelfFilter(list: .recent), isFirst: connection.shelves.isEmpty) }
-                    row(ShelfFilter(), "\(facets.total.words) 篇", isFirst: connection.shelves.isEmpty && isPhone, isLast: !connection.canWrite)
+                    row(ShelfFilter(), "\(facets.total.words)篇", isFirst: connection.shelves.isEmpty && isPhone, isLast: !connection.canWrite)
                     if connection.canWrite { trash }
                 } header: {
                     SectionTitle("分类", isFirst: true)

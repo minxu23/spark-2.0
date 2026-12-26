@@ -22,7 +22,7 @@ public struct ShelfDays: Identifiable {
             let place = known[id] ?? days.count
             if place == days.count {
                 known[id] = place
-                days.append(ShelfDays(id: id, title: isRecent ? title(of: date, today, calendar) : "\(parts.year!) 年 \(parts.month!) 月", items: []))
+                days.append(ShelfDays(id: id, title: isRecent ? title(of: date, today, calendar) : "\(parts.year!)年\(parts.month!)月", items: []))
             }
             days[place].items.append(item)
             // The month in which the week begins ends there.
@@ -33,7 +33,7 @@ public struct ShelfDays: Identifiable {
 
     private static func title(of date: Date, _ today: Date, _ calendar: Calendar) -> String {
         let day = calendar.dateComponents([.month, .day, .weekday], from: date)
-        let name = "\(day.month!) 月 \(day.day!) 日 周" + ["日", "一", "二", "三", "四", "五", "六"][day.weekday! - 1]
+        let name = "\(day.month!)月\(day.day!)日 周" + ["日", "一", "二", "三", "四", "五", "六"][day.weekday! - 1]
         switch calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: date)).day {
         case 0: return "今天，" + name
         case -1: return "昨天，" + name

@@ -693,7 +693,7 @@ public extension ShelfItem {
             pairing = .confirm(try PairingLink(service: service, route: route,
                                                code: code.trimmingCharacters(in: .whitespacesAndNewlines)))
         } catch {
-            pairing = .failed("请核对服务地址和配对码。地址以 https:// 开头，配对码共 43 个字符。")
+            pairing = .failed("请核对服务地址和配对码。地址以 https:// 开头，配对码共43个字符。")
         }
     }
 
@@ -1159,7 +1159,7 @@ public extension ShelfItem {
     // MARK: Messages
 
     static let pairFirst = "请先在这台设备上配对同一个账号，才能接着看。"
-    static let expiredNotice = "这台设备的授权满 30 天，已经到期。重新配对同一个账号后，这里的划线、笔记和待提交内容都还在。"
+    static let expiredNotice = "这台设备的授权满30天，已经到期。重新配对同一个账号后，这里的划线、笔记和待提交内容都还在。"
 
     static func pairingMessage(_ error: Error, _ link: PairingLink) -> String {
         switch error as? ReadingProblem {

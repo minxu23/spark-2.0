@@ -26,7 +26,7 @@ extension Connection {
         await refreshLists()
         guard left > 0 else { return nil }
         let why = reason ?? "连接已经断开。"
-        return items.count == 1 ? why : "有 \(left) 篇没有移动。" + why
+        return items.count == 1 ? why : "有\(left)篇没有移动。" + why
     }
 
     /// The article of this phone, and the one of the service where the row shows that.

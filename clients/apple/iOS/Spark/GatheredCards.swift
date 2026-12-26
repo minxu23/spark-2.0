@@ -37,9 +37,9 @@ struct MeetingCard: View {
             Spacer(minLength: 16)
             Text(simplified: gathering.title).font(.system(.title, weight: .bold)).lineLimit(2)
             HStack {
-                Text("\(gathering.talks.count) 个议题")
+                Text("\(gathering.talks.count)个议题")
                 Spacer()
-                if !gathering.tracks.isEmpty { Text("\(gathering.tracks.count) 个分会") }
+                if !gathering.tracks.isEmpty { Text("\(gathering.tracks.count)个分会") }
             }
             .font(.footnote).foregroundStyle(soft).padding(.top, 12)
         }
@@ -64,7 +64,7 @@ struct ShowCard: View {
                 HStack {
                     Text(simplified: show.title).fontWeight(.bold).lineLimit(1)
                     Spacer(minLength: 8)
-                    Text("\(show.talks.count + show.shorts.count) 期").foregroundStyle(soft).layoutPriority(1)
+                    Text("\(show.talks.count + show.shorts.count)期").foregroundStyle(soft).layoutPriority(1)
                     Image(systemName: "chevron.right").imageScale(.small).foregroundStyle(soft).accessibilityHidden(true)
                 }
                 .font(.footnote).frame(minHeight: 30).contentShape(.rect)
@@ -92,9 +92,9 @@ struct ProgrammeCard: View {
             Spacer(minLength: 16)
             Text(simplified: show.title).font(.system(.title, weight: .bold)).lineLimit(2)
             HStack {
-                Text("\(all.count) 期")
+                Text("\(all.count)期")
                 Spacer()
-                if let first = years.min(), first != years.max() { Text(verbatim: "\(first) 年起") }
+                if let first = years.min(), first != years.max() { Text(verbatim: "\(first)年起") }
             }
             .font(.footnote).foregroundStyle(soft).padding(.top, 12)
         }

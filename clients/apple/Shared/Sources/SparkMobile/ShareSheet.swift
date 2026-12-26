@@ -221,10 +221,10 @@ public struct ShareSheet<Later: View>: View {
                 Text(verbatim: shared.text).font(font(16)).lineSpacing(7).lineLimit(4)
             }
             files(shared)
-            if shared.tooLarge > 0 { words("合计超过 10 MB，\(shared.tooLarge) 个文件未收录", colour: colours.warm) }
-            if shared.tooMany > 0 { words("超过 32 个，\(shared.tooMany) 个文件未收录", colour: colours.warm) }
-            if shared.refused > 0 { words("\(shared.refused) 个文件类型不支持，未收录", colour: colours.warm) }
-            if shared.missed > 0 { words("\(shared.missed) 项没读到，未收录", colour: colours.warm) }
+            if shared.tooLarge > 0 { words("合计超过10 MB，\(shared.tooLarge)个文件未收录", colour: colours.warm) }
+            if shared.tooMany > 0 { words("超过32个，\(shared.tooMany)个文件未收录", colour: colours.warm) }
+            if shared.refused > 0 { words("\(shared.refused)个文件类型不支持，未收录", colour: colours.warm) }
+            if shared.missed > 0 { words("\(shared.missed)项没读到，未收录", colour: colours.warm) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -260,7 +260,7 @@ public struct ShareSheet<Later: View>: View {
                     Color.clear.aspectRatio(1, contentMode: .fit).overlay { Text(verbatim: "+\(pictures.count - shown)").font(font(15, .semibold)).foregroundStyle(colours.muted) }
                 }
             }
-            words("\(pictures.count) 张图片，合计 \(Self.size(pictures.reduce(0) { $0 + $1.data.count }))", colour: colours.muted)
+            words("\(pictures.count)张图片，合计\(Self.size(pictures.reduce(0) { $0 + $1.data.count }))", colour: colours.muted)
         } else {
             ForEach(Array(shared.files.enumerated()), id: \.offset) { _, file in
                 HStack(spacing: 12) {

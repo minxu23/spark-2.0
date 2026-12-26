@@ -367,7 +367,7 @@ import SparkCore
                     page.refuse(steps.filter { if case .mark = $0 { true } else { false } })
                     steps.removeAll { if case .mark = $0 { true } else { false } }
                 }
-                problem = "一篇最多同步 500 条划线，多出的只留在这台设备上。"
+                problem = "一篇最多同步500条划线，多出的只留在这台设备上。"
                 continue
             }
             guard !connection.ended, store.erasures == erasures else { return }

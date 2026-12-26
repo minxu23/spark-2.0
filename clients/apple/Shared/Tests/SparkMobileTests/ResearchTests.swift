@@ -378,10 +378,41 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
         #expect(research.lead?.isDue == true && research.lead?.statement == "判断" && research.lead?.supports == nil)
         #expect(research.outlines.count == 3 && research.outlines.allSatisfy { $0.judgements == nil && $0.day == "2026-01-02" })
         await research.loadFront()
-        #expect(Set(projects.asked("investment_get").compactMap { $0["id"] as? String }) == ["a", "b", "c"])
+        // The one that is due first, then the two that changed last.
+        #expect(Set(projects.asked("investment_get").compactMap { $0["id"] as? String }) == ["a", "c", "d"])
         let lead = try #require(research.lead)
         #expect(lead.supports == 1 && lead.opposes == 1 && lead.evidence == [true, false] && lead.fresh == 2)
         #expect(research.outlines.allSatisfy { $0.judgements == 1 && $0.fresh == 2 } && !research.hasNoJudgement)
+    }
+
+    /// The card shows the two projects that changed last, and never the judgement that stands on the blue.
+    @Test func theRecentProjectsAreThoseThatChangedLast() async throws {
+        let (_, research, _) = try await file()
+        projects.list(["a", "b"])
+        let calm = record("thesis", "u", 7, rev: 2, ["statement": "另一个", "status": "pending", "owner": "owner", "nextReview": "2099-01-01"])
+        projects.get { input in
+            let id = input["id"] as? String ?? ""
+            return answer(id == "b" ? [thesis(6, 2)] : [thesis(6, 2), calm], project: Projects.project(id))
+        }
+        await research.load()
+        #expect(research.recent.map(\.project.id) == ["b", "a"] && research.recent.allSatisfy { $0.statement == nil && $0.judgements == nil })
+        await research.loadFront()
+        let lead = try #require(research.lead), recent = research.recent
+        #expect(lead.project.id == "a" && lead.thesis == "t")
+        // Where the only judgement of the other project is due, it is shown as such.
+        #expect(recent[0].statement == "判断" && recent[0].state == .due)
+        #expect(recent[1].statement == "另一个" && recent[1].state == .day("2099-01-01"))
+    }
+
+    /// Where the judgement on the blue is the only one, the numbers say what its project has.
+    @Test func theOnlyJudgementIsNotShownTwice() async throws {
+        let (_, research, _) = try await file()
+        projects.list(["a"])
+        projects.get { _ in answer([thesis(6, 2), record("evidence", "x", 7, ["material": "m"]), record("link", "l", 8, ["evidence": "x", "target": ["type": "thesis", "id": "t"], "relation": "supports"])], project: Projects.project("a")) }
+        await research.load()
+        await research.loadFront()
+        let one = try #require(research.recent.first)
+        #expect(one.statement == nil && one.judgements == 1 && one.evidence == 1 && one.state == .fresh(1))
     }
 
     /// What is new stands beside the judgement it belongs to.

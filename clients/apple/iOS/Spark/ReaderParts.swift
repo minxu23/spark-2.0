@@ -108,7 +108,7 @@ struct LanguageCapsule: View {
         case .summary: words = "摘要"
         case .end: (found, words) = (chapters.last?.id, "文末")
         case .text(let block):
-            if let place = chapters.lastIndex(where: { $0.id <= block }) { (found, words) = (chapters[place].id, "第 \(place + 1) 节") }
+            if let place = chapters.lastIndex(where: { $0.id <= block }) { (found, words) = (chapters[place].id, "第\(place + 1)节") }
         }
         if words != self.words { self.words = words }
         if found != chapter { chapter = found }
@@ -268,7 +268,7 @@ struct ContentsView: View {
                 List {
                     Picker("", selection: $showsMarks) {
                         Text("章节").tag(false)
-                        Text("划线 \(marked.count)").tag(true)
+                        Text("划线\(marked.count)").tag(true)
                     }
                     .pickerStyle(.segmented).controlSize(.large).labelsHidden().plainRow()
                     if showsMarks {

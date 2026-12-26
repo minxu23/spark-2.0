@@ -22,7 +22,7 @@ struct InboxView: View {
         }
         List {
             if let problem = inbox.problem { Note(text: problem).plainRow() }
-            if inbox.damaged > 0 { Note(text: "有 \(inbox.damaged) 项暂时读不出来，内容仍在这台设备上。").plainRow() }
+            if inbox.damaged > 0 { Note(text: "有\(inbox.damaged)项暂时读不出来，内容仍在这台设备上。").plainRow() }
             if inbox.items.isEmpty {
                 Note(text: session.connection == nil && session.hasLibrary && !session.isExpired ? "没有待提交的内容。没有连接服务时，收录的内容直接进本机资料库。" : "还没有待提交的内容。在其他 App 里点「分享」，选「Spark」，或在「今天」点＋。").plainRow()
             }
@@ -202,7 +202,7 @@ private struct SubmitView: View {
                 } footer: {
                     if asEpisode {
                         if let offer, offer.isAcceptable {
-                            FormWords("在 \(service) 上整理成小结和文稿，结果只有你能看，" + (offer.ownModel.map { "翻译和小结用你选的 \($0)，费用由模型服务商向你收取。" } ?? "不产生模型费用。") + "标题和备注只留在这台设备上。24 小时内还能提交 \(offer.remaining) 次。")
+                            FormWords("在 \(service) 上整理成小结和文稿，结果只有你能看，" + (offer.ownModel.map { "翻译和小结用你选的\($0)，费用由模型服务商向你收取。" } ?? "不产生模型费用。") + "标题和备注只留在这台设备上。24小时内还能提交\(offer.remaining)次。")
                         } else if offer == nil, problem == nil {
                             FormWords("正在向 \(service) 核对处理条件…")
                         }
@@ -290,7 +290,7 @@ struct AddView: View {
                     ForEach(files, id: \.self) { Text(verbatim: $0.lastPathComponent) }.onDelete { files.remove(atOffsets: $0) }
                     Button("选择文件") { picking = true }
                 } footer: {
-                    FormWords("文件合计不超过 10 MB，点「存下」后才会留在这台设备上。" + (connection.isLocal ? "单独存一份 PDF，会在手机上取出文字，记成论文。第一页印着 arXiv 编号的，会用编号向 arXiv 查作者和日期。" : ""))
+                    FormWords("文件合计不超过10 MB，点「存下」后才会留在这台设备上。" + (connection.isLocal ? "单独存一份 PDF，会在手机上取出文字，记成论文。第一页印着 arXiv 编号的，会用编号向 arXiv 查作者和日期。" : ""))
                 }
                 .listRowBackground(Color.tone(.soft))
                 if let problem = problem ?? inbox.problem { Section { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }.listRowBackground(Color.tone(.soft)) }

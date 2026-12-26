@@ -164,7 +164,7 @@ import SparkCore
     private var fault: String? {
         if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请先写标题。" }
         if body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "正文不能为空。不要这篇的话，可以移到废纸篓。" }
-        if title.unicodeScalars.count > 500 { return "标题不能超过 500 字。" }
+        if title.unicodeScalars.count > 500 { return "标题不能超过500字。" }
         if body.unicodeScalars.count > 8_000_000 { return "正文太长，服务存不下。" }
         return nil
     }

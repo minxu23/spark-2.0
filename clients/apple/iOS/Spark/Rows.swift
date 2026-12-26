@@ -166,7 +166,7 @@ extension ShelfItem {
 
 extension Date {
     /// 「12 月 25 日」, whatever region the phone is set to.
-    var dayWords: String { let parts = Calendar.current.dateComponents([.month, .day], from: self); return "\(parts.month!) 月 \(parts.day!) 日" }
+    var dayWords: String { let parts = Calendar.current.dateComponents([.month, .day], from: self); return "\(parts.month!)月\(parts.day!)日" }
     /// The time of today, else 「昨天」 or the day.
     var listWords: String {
         let calendar = Calendar.current
@@ -174,7 +174,7 @@ extension Date {
         if calendar.isDateInYesterday(self) { return "昨天" }
         return calendar.isDate(self, equalTo: .now, toGranularity: .year) ? dayWords : yearWords + dayWords
     }
-    fileprivate var yearWords: String { "\(Calendar.current.component(.year, from: self)) 年 " }
+    fileprivate var yearWords: String { "\(Calendar.current.component(.year, from: self))年" }
 }
 
 extension Int {
