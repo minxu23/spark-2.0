@@ -129,8 +129,19 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
                             HStack(spacing: 0) { buttons }.buttonStyle(RoundButton()).floating().fixedSize()
                         }
                         .padding(.horizontal, 21).frame(minHeight: 51)
-                            .background(Color.tone(.paper).ignoresSafeArea(edges: .top))
-                            .overlay(alignment: .bottom) { PaperFade(edge: .top).frame(height: 12).offset(y: 12) }
+                            // In the dark the colour has not left the screen yet, and the page colour would be a black block on it.
+                            .background {
+                                if isWash {
+                                    GeometryReader { row in
+                                        let top = row.frame(in: .global).minY + moved
+                                        LinearGradient(colors: [BlueWash.colour(at: top), BlueWash.colour(at: top + row.size.height)], startPoint: .top, endPoint: .bottom)
+                                    }
+                                    .ignoresSafeArea(edges: .top)
+                                } else {
+                                    Color.tone(.paper).ignoresSafeArea(edges: .top)
+                                }
+                            }
+                            .overlay(alignment: .bottom) { if !isWash { PaperFade(edge: .top).frame(height: 12).offset(y: 12) } }
                     } else if isPassing {
                         // Only the status bar is covered, with the colour that stands there.
                         BlueTopEdge(moved: moved).frame(height: 0).background(alignment: .bottom) { BlueTopEdge(moved: moved).frame(height: room) }
