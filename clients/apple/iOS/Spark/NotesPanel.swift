@@ -208,7 +208,7 @@ struct NoteEditor: View {
                     .focused($writing).modifier(Written(page: page, isWriting: writing)).modifier(Limited(text: $text, kept: kept ?? ""))
                     .scrollContentBackground(.hidden)
                     .padding(8)
-                    .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14))
+                    .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityLabel("笔记")
                 HStack {
                     if let problem = page.notesProblem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
@@ -317,7 +317,7 @@ private struct MarkEditor: View {
                 TextEditor(text: $text)
                     .scrollContentBackground(.hidden)
                     .padding(8)
-                    .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14))
+                    .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityLabel("批注").modifier(Limited(text: $text, kept: mark.note))
                 if let problem = page.markProblem { Text(simplified: problem).font(.callout).foregroundStyle(Color.tone(.warm)) }
                 if let left {

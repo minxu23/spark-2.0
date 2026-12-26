@@ -241,7 +241,7 @@ struct ResearchFront: View {
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.tone(.paper)).frame(width: 38, height: 38).background(Color.tone(.accent), in: Circle())
             }
-            .padding(.leading, 17).padding(.trailing, 6).padding(.vertical, 6).background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 25)).contentShape(.rect)
+            .padding(.leading, 17).padding(.trailing, 6).padding(.vertical, 6).background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 25, style: .continuous)).contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityHint("回答注明出处")
     }

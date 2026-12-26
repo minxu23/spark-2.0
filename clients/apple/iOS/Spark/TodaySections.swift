@@ -79,7 +79,7 @@ struct SyncQuestion: View {
             }
             .font(.callout).foregroundStyle(Color.tone(.ink))
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 12)
-            .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 16))
+            .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .plainRow()
         }
     }

@@ -100,7 +100,7 @@ struct VaultPage: View {
             Button(isShown ? "隐藏密码" : "显示密码", systemImage: isShown ? "eye.slash" : "eye") { isShown.toggle() }
                 .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.tone(.muted)).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
         }
-        .padding(.leading, 16).padding(.trailing, 4).background(Color.tone(.side), in: .rect(cornerRadius: 24)).plainRow()
+        .padding(.leading, 16).padding(.trailing, 4).background(Color.tone(.side), in: .rect(cornerRadius: 24, style: .continuous)).plainRow()
         Button(vault.isUnlocking ? "正在解锁…" : "解锁", action: unlock).buttonStyle(PrimaryButton()).disabled(vault.isBusy || password.isEmpty).plainRow()
         if isKept, let quick { Button("用\(quick)解锁", action: unlockQuickly).buttonStyle(RoomyButton()).disabled(vault.isBusy).plainRow() }
         line("只能阅读。解密后的内容只在内存里，不进搜索、同步和模型。离开 Spark 一分钟后会自动锁上。")
@@ -142,7 +142,7 @@ struct VaultPage: View {
                 Image(.search).accessibilityHidden(true)
                 TextField("搜索标题和来源", text: $words).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search).foregroundStyle(Color.tone(.ink)).frame(minHeight: 46)
             }
-            .foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).background(Color.tone(.side), in: .rect(cornerRadius: 23)).plainRow()
+            .foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).background(Color.tone(.side), in: .rect(cornerRadius: 23, style: .continuous)).plainRow()
             line("\(found.count.words) 篇")
             ForEach(found) { item in
                 let detail = item.problem ?? [item.source, item.date, item.kind, item.isCopy ? "另一份副本" : ""].filter { !$0.isEmpty }.joined(separator: "，")

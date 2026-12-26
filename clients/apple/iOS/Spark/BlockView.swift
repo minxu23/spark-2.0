@@ -87,7 +87,7 @@ struct BlockView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             Text(verbatim: text).font(.system(size: size * 0.78, design: .monospaced)).textSelection(.enabled).padding(12)
         }
-        .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .foregroundStyle(Color.tone(.ink))
         .padding(.bottom, gap)
     }
@@ -133,7 +133,7 @@ private struct TableView: View {
             }
         }
         .padding(.horizontal, 16)
-        .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 10))
+        .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -158,7 +158,7 @@ private struct PictureView: View {
                 Button { if let name = ArticleBlock.attachment(source) { marking.file = .init(name: name) } } label: {
                     Image(uiImage: picture).resizable().scaledToFit()
                         .frame(maxWidth: picture.size.width)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity)
@@ -169,7 +169,7 @@ private struct PictureView: View {
                 Note(text: "这张图片缺失或已损坏\(alt.isEmpty ? "。" : "：\(alt)")")
             } else {
                 // Also while decoding: a view without content would never start its task.
-                RoundedRectangle(cornerRadius: 6).fill(Color.tone(.side)).frame(height: 160).overlay { ProgressView() }
+                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.tone(.side)).frame(height: 160).overlay { ProgressView() }
                     .accessibilityLabel("正在读取图片")
             }
         }

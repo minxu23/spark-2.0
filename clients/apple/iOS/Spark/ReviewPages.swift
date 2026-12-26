@@ -152,7 +152,7 @@ struct ReviewOverview: View {
                 Spacer(minLength: 0)
             }
             .foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).frame(minHeight: 46)
-            .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23)).contentShape(.rect)
+            .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23, style: .continuous)).contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityHint("向整个资料库提问，回答注明出处")
     }

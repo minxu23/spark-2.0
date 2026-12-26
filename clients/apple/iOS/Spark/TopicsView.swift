@@ -268,7 +268,7 @@ private struct TopicFindPage: View {
                 }
             }
             .foregroundStyle(Color.tone(.muted))
-            .padding(.horizontal, 16).frame(minHeight: 46).background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23))
+            .padding(.horizontal, 16).frame(minHeight: 46).background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23, style: .continuous))
             .padding(.horizontal, 21).padding(.vertical, 6).background(Color.tone(.paper))
         }
         .navigationDestination(item: $topic) { TopicView(name: $0, connection: connection, episodes: episodes) }

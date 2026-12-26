@@ -835,7 +835,7 @@ struct RowBackground: View {
         PageRowGround()
             .overlay {
                 if selected {
-                    RoundedRectangle(cornerRadius: 4).fill(Color.chosen)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.chosen)
                         .overlay(alignment: .leading) { Color.tone(.signal).frame(width: 3).padding(.vertical, 12) }
                         .padding(.horizontal, 9)
                 }

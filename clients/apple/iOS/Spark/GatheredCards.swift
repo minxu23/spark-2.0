@@ -21,7 +21,7 @@ private struct Card<Content: View>: View {
                         .frame(width: 148, height: 148).offset(x: 12, y: -10).opacity(0.16)
                 }
             }
-            .clipShape(.rect(cornerRadius: 26))
+            .clipShape(.rect(cornerRadius: 26, style: .continuous))
             .contentShape(.rect)
     }
 }

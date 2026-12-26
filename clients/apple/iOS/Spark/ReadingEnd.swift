@@ -135,7 +135,7 @@ struct ReflectionEditor: View {
                     .focused($focused).modifier(Written(page: page, isWriting: focused))
                     .scrollContentBackground(.hidden)
                     .padding(8)
-                    .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14))
+                    .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityLabel("读后感")
                 if let problem = page.notesProblem { Note(text: problem) }
                 if page.canSync, text.unicodeScalars.count > ReaderPage.reflectionLimit {

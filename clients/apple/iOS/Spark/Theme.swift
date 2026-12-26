@@ -122,7 +122,7 @@ enum Lettering {
         case .readTitle: (17, 26, .regular, .body)
         case .summary: (14.5, 22, .regular, .subheadline)
         case .meta: (13, 18, .regular, .footnote)
-        case .shelf: (17, 24, .medium, .body)
+        case .shelf: (17, 26, .medium, .body)
         case .brief: (18, 31, .regular, .body)
         case .wideBrief: (17, 30, .regular, .body)
         case .roomyBrief: (20, 31, .regular, .body)
@@ -256,7 +256,7 @@ struct Note: View {
         .font(.callout)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14).padding(.vertical, 12)
-        .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 16))
+        .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 
