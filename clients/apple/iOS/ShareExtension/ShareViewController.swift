@@ -45,5 +45,16 @@ final class ShareViewController: UIViewController {
         content.didMove(toParent: self)
     }
 
+    /// The system lays its own opaque sheet under this page. Without it the other app shows around the page.
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        var under: UIView? = view
+        while let one = under {
+            one.backgroundColor = .clear
+            one.isOpaque = false
+            under = one.superview
+        }
+    }
+
     private struct Unshared: Error {}
 }

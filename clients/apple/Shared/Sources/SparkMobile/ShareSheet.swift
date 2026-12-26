@@ -12,9 +12,9 @@ public struct ShareColours {
 
 /// How the sheet stands on the screen. The numbers are those of the design.
 public enum ShareLayout: Equatable, Sendable {
-    /// From the top of the sheet of a phone.
+    /// At the bottom of a phone.
     case phone
-    /// The same on an iPad, no wider than a card.
+    /// A card in the middle of an iPad.
     case pad
     /// The window of the Mac, with its buttons at the lower right.
     case mac
@@ -74,18 +74,30 @@ public struct ShareSheet<Later: View>: View {
             }
     }
 
+    /// The rest of the page: a tap there closes it. The system already darkens the other app, and a second
+    /// shade here would only show the outline of the system's sheet. Not quite clear, or no tap arrives.
+    private var outside: some View {
+        Color.black.opacity(0.01).ignoresSafeArea().onTapGesture { cancel() }.accessibilityHidden(true)
+    }
+
     @ViewBuilder private var placed: some View {
         switch layout {
-        case .phone, .pad:
-            // iOS puts a sheet of its own between this page and the other app, which cannot be seen through or
-            // made lower. So the page fills that sheet from the top: a card inside it would sit in a grey frame.
+        case .phone:
             VStack(spacing: 0) {
-                sheet.frame(maxWidth: 480)
-                Spacer(minLength: 0)
+                // The other app stays in sight above the sheet.
+                outside
+                // First in line for the height, or the stack would give it only half.
+                sheet.background {
+                    UnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30, style: .continuous).fill(colours.paper).ignoresSafeArea(edges: .bottom)
+                }
+                .layoutPriority(1)
             }
-            .padding(.top, 4)
-            .frame(maxWidth: .infinity)
-            .background(colours.paper.ignoresSafeArea())
+            .background(alignment: .bottom) { colours.paper.frame(height: 1).ignoresSafeArea() }
+        case .pad:
+            ZStack {
+                outside
+                sheet.frame(maxWidth: 480).background(colours.paper, in: RoundedRectangle(cornerRadius: 26, style: .continuous)).padding(20)
+            }
         case .mac:
             sheet.frame(width: 520).frame(maxHeight: .infinity).background(colours.paper)
         }
