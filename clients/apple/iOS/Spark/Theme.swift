@@ -25,7 +25,7 @@ struct SmallTitle: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .principal) {
-            Text(title).font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(1).accessibilityAddTraits(.isHeader).accessibilityShowsLargeContentViewer()
+            Text(simplified: title).font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(1).accessibilityAddTraits(.isHeader).accessibilityShowsLargeContentViewer()
         }
     }
 }
