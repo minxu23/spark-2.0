@@ -182,7 +182,7 @@ class Episodes internal constructor(
         _state.update { it.copy(problem = null, halt = saved.halt, jobs = saved.jobs.map { job ->
             if (job.step != Job.Step.RUNNING) job
             // Otherwise a file that ends the app would end it again at every start.
-            else if (job.begun >= 3) job.copy(step = Job.Step.FAILED, words = "做这一篇时 Spark 连续 3 次意外关闭，先不再试。", begun = 0)
+            else if (job.begun >= 3) job.copy(step = Job.Step.FAILED, words = "做这一篇时 Spark 连续3次意外关闭，先不再试。", begun = 0)
             else job.copy(step = Job.Step.WAITING, words = "上次被打断，接着做")
         }) }
         loaded = true
@@ -299,7 +299,7 @@ class Episodes internal constructor(
         data class Article(val id: String, val title: String)
 
         val skipped get() = listOf(done to "已有小结或正在排队", silent to "只有音频，要逐篇点「转写」", unfit to "正文太短或还没取到")
-            .filter { it.first > 0 }.joinToString("，") { (count, words) -> "$count 篇$words" }
+            .filter { it.first > 0 }.joinToString("，") { (count, words) -> "${count}篇$words" }
     }
 
     suspend fun plan(ids: List<String>): Plan {
@@ -436,7 +436,7 @@ class Episodes internal constructor(
             if (next.isAutomatic) {
                 spent = spent.filter { abs(session.now() - it) < 24 * 3600 }
                 // A source may bring any number of episodes, and each one costs money.
-                if (spent.size >= MOST_AUTOMATIC && !next.isCounted) { stop("一天内已经自动整理了 $MOST_AUTOMATIC 篇，先停下了，免得多花钱。"); continue }
+                if (spent.size >= MOST_AUTOMATIC && !next.isCounted) { stop("一天内已经自动整理了${MOST_AUTOMATIC}篇，先停下了，免得多花钱。"); continue }
             }
             change(id, keeps = false) { it.copy(step = Job.Step.RUNNING, words = "正在准备", begun = it.begun + 1) }
             files.withLock { store() }
@@ -484,7 +484,7 @@ class Episodes internal constructor(
             }
             if (error is ModelClient.Interrupted && error.isBroken) {
                 change(id) { it.copy(broken = it.broken + 1) }
-                if ((job(id)?.broken ?: 0) >= 3) error = ModelClient.Failure("和模型服务的连接连续断了 3 次，先不再试，免得重复付费。请检查网络后重试。")
+                if ((job(id)?.broken ?: 0) >= 3) error = ModelClient.Failure("和模型服务的连接连续断了3次，先不再试，免得重复付费。请检查网络后重试。")
             }
             if (error is Listener.Paused && !pausing) {
                 // The others need no recognizer.
@@ -524,7 +524,7 @@ class Episodes internal constructor(
             look(id)
             if (isWordless) continue
             failures += 1
-            if (failures == 3 && now.jobs.any { it.step == Job.Step.WAITING }) return stop("连续 3 篇没有做成，先停下了。" + message(error))
+            if (failures == 3 && now.jobs.any { it.step == Job.Step.WAITING }) return stop("连续3篇没有做成，先停下了。" + message(error))
         }
     }
 
@@ -643,7 +643,7 @@ class Episodes internal constructor(
     /** The longest episode needs less than [MOST_QUESTIONS]. A text can be made so that every answer leaves something open. */
     private fun pay(id: String) {
         val job = job(id) ?: return
-        if (job.paid >= MOST_QUESTIONS) throw ModelClient.Failure("已经问了模型 $MOST_QUESTIONS 次还没有做完，停在「${job.words}」，免得多花钱。要接着做，请点重试。", isRefusal = true)
+        if (job.paid >= MOST_QUESTIONS) throw ModelClient.Failure("已经问了模型${MOST_QUESTIONS}次还没有做完，停在「${job.words}」，免得多花钱。要接着做，请点重试。", isRefusal = true)
         if (job.isAutomatic && !job.isCounted) spent += session.now()
         change(id) { it.copy(paid = it.paid + 1, isCounted = it.isCounted || it.isAutomatic) }
     }
@@ -655,7 +655,7 @@ class Episodes internal constructor(
         val ask = onMain(ask(LocalLibrary.Desk.Article(id), chosen()))
         val places = pieces.indices.filter { pieces[it].wants }
         if (isTooLong(places.map { pieces[it].source })) throw ModelClient.Failure("这篇太长，不翻译。")
-        step(id, "正在翻译 ${places.size} 段")
+        step(id, "正在翻译${places.size}段")
         val language = Transcript.language(material.text)
         val name = if (language.startsWith("en")) "英文" else SpeechScript.languageName(language)
         // A paragraph that is longer than any answer is not translated.
@@ -682,8 +682,8 @@ class Episodes internal constructor(
         look(id)
         session.openLibrary()?.changed(id)
         val missing = places.size - translations.size
-        if (problem != null) throw ModelClient.Failure("已配上 ${translations.size} 段译文，还缺 $missing 段：" + message(problem) + "重试只补缺的部分。")
-        return Outcome("已配上中文译文" + if (missing == 0) "" else "，有 $missing 段模型没有译出", true)
+        if (problem != null) throw ModelClient.Failure("已配上${translations.size}段译文，还缺${missing}段：" + message(problem) + "重试只补缺的部分。")
+        return Outcome("已配上中文译文" + if (missing == 0) "" else "，有${missing}段模型没有译出", true)
     }
 
     private suspend fun write(job: Job, review: Review): Outcome {
@@ -710,7 +710,7 @@ class Episodes internal constructor(
             }
             // Now, because an article may be gone when the answer comes.
             val accounts = keep.accounts(draft.sources + draft.seen, states)
-            step(id, "正在用 ${draft.sources.size} 篇写复盘")
+            step(id, "正在用${draft.sources.size}篇写复盘")
             val answer = ask.ask(draft.prompt, 8000, 1200)
             val (title, text) = if (review.kind == Review.Kind.CLAIMS) "" to answer else ReviewPrompt.splitTitle(answer)
             if (text.isBlank()) {
@@ -803,7 +803,7 @@ class Episodes internal constructor(
 
     private fun summary(summary: EpisodePrompt.Summary, video: String?, client: ModelClient, source: String, count: Int, heading: String = "小结", most: Int = EpisodePrompt.MOST): String {
         // Nothing after that was sent.
-        val part = if (count > most) "的前 ${maxOf(1, most * 100L / count)}%" else ""
+        val part = if (count > most) "的前${maxOf(1, most * 100L / count)}%" else ""
         return listOf(
             "## $heading",
             if (summary.tldr.isEmpty()) "" else "**${EpisodePrompt.contained(summary.tldr)}**",
@@ -853,7 +853,7 @@ class Episodes internal constructor(
         change(id) { it.copy(lacksTranslation = problem != null) }
         if (problem != null) throw ModelClient.Failure("已写好小结，译文没有写全：" + message(problem) + "重试只补缺的部分。")
         return Outcome(if (translations.isEmpty()) "已写好小结" + if (missing == 0) "" else "，模型给的译文不能用，没有配上"
-                       else "已写好小结，文字稿配了译文" + if (missing == 0) "" else "，有 $missing 段模型没有译出", true)
+                       else "已写好小结，文字稿配了译文" + if (missing == 0) "" else "，有${missing}段模型没有译出", true)
     }
 
     /** What an attempt decided once for all of its questions. */

@@ -1,5 +1,6 @@
 package dev.sparkcloud.spark2
 
+import androidx.compose.ui.test.longClick
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -140,7 +141,7 @@ class ScreensTest {
         waitFor("选择文件", gone = true)
         waitFor("第一条随手记")
         shot("04-today")
-        screen.onNodeWithText("第一条随手记").performClick()
+        screen.onAllNodesWithText("第一条随手记").onLast().performClick()
         wait { texts().any { "这里是正文" in it.text } }
         shot("05-reader")
     }
@@ -210,12 +211,12 @@ let x = 1
         waitFor("撤销", gone = true)
         // It ends above the bar once the list is at its end.
         screen.onRoot().performTouchInput { swipeUp() }
-        screen.onNodeWithText("废纸篓").performClick()
+        screen.onNodeWithText("废纸篓").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("恢复")
         screen.onNodeWithText("恢复").performClick()
         waitFor("废纸篓是空的")
         screen.onNodeWithContentDescription("返回").performClick()
-        screen.onNodeWithText("全部资料").performClick()
+        screen.onNodeWithText("全部资料").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("阅读样式")
         shot("16-list")
         screen.onNodeWithText("我的").performClick()
@@ -234,9 +235,9 @@ let x = 1
 
     private val both = "# Reading at the sea\n\n> 海边的阅读\n\nThe first paragraph tells of the sea and of a book.\n\n> 第一段讲海，也讲一本书。\n\n" +
         "The second one is a little longer, so that its lines break somewhere on the screen of a phone.\n\n> 第二段长一些，这样它在手机屏幕上会折行，看得出行距。\n\n- An item\n\n> 一项\n\n" +
-        (3..30).joinToString("\n\n") { "Paragraph $it has a few words of its own.\n\n> 第 $it 段有几句自己的话。" }
+        (3..30).joinToString("\n\n") { "Paragraph $it has a few words of its own.\n\n> 第${it}段有几句自己的话。" }
 
-    private val made = "## 小结\n\n**先分级，再谈权限**\n\n嘉宾：小林\n\n### 要点\n\n" + (1..12).joinToString("\n") { "- 第 $it 点写得长一些，看看收起以后是不是正好四行，也看看展开以后的行距。" } +
+    private val made = "## 小结\n\n**先分级，再谈权限**\n\n嘉宾：小林\n\n### 要点\n\n" + (1..12).joinToString("\n") { "- 第${it}点写得长一些，看看收起以后是不是正好四行，也看看展开以后的行距。" } +
         "\n\n*由 某模型 根据原文写成，可能有误。*\n\n## 原文\n\n" + (1..5).joinToString("\n\n") { "### 第 $it 章\n\n" + "这是第 $it 章的正文，说的是智能体的权限。".repeat(12) }
 
     @Test fun theSummaryStandsFoldedInFrontOfTheText() {
@@ -249,7 +250,7 @@ let x = 1
         screen.onNodeWithText("可能有误", substring = true).assertDoesNotExist()
         shot("20-folded")
         screen.onNodeWithText("展开").performClick()
-        wait { texts().any { "第 12 点" in it.text } }
+        wait { texts().any { "第12点" in it.text } }
         shot("21-unfolded")
         val page = app.session.openLibrary()!!.page(ShelfItem.Key(ResourceKind.DOC, id))!!
         // The line that folds it stays at the top.
@@ -257,11 +258,11 @@ let x = 1
         shot("22-holds")
         screen.onNodeWithText("收起").performClick()
         waitFor("展开")
-        screen.onNodeWithText("第 1 节").performClick()
+        screen.onNodeWithText("第1节").performClick()
         waitFor("读后感和笔记")
         shot("23-contents")
         screen.onNodeWithText("第 3 章").performClick()
-        waitFor("第 3 节")
+        waitFor("第3节")
         val words = texts().first { it.text.startsWith("这是第 3 章") }
         select(words, 2, 8, 0)
         waitFor("撤销")
@@ -284,7 +285,7 @@ let x = 1
         assertEquals(0, page.state.value.highlights.size)
         screen.onNodeWithText("撤销").performClick()
         wait { page.state.value.highlights.size == 1 }
-        screen.onNodeWithText("第 3 节").performClick()
+        screen.onNodeWithText("第3节").performClick()
         screen.onNodeWithText("划线 1").performClick()
         shot("25-marks")
         screen.onNodeWithText("章节").performClick()
@@ -311,7 +312,7 @@ let x = 1
         assertEquals(null, page.state.value.record.read)
         screen.runOnUiThread { page.go(ReadingSection.BODY, 13) }
         waitFor("收起")
-        wait { texts().any { "第 9 点" in it.text } }
+        wait { texts().any { "第9点" in it.text } }
         shot("26b-in-summary")
         val place = page.place(ReadingSection.BODY)!!
         assertTrue("$place", place in 12..14)
@@ -533,10 +534,10 @@ let x = 1
 
     @Test fun whatIsNewStandsOnTopWhenThePersonComesBack() {
         start()
-        repeat(20) { collect("旧的第 $it 篇", "正文") }
+        repeat(20) { collect("旧的第${it}篇", "正文") }
         screen.onNodeWithText("书架").performClick()
         waitFor("全部资料")
-        screen.onNodeWithText("全部资料").performClick()
+        screen.onNodeWithText("全部资料").performSemanticsAction(SemanticsActions.OnClick)
         // Those of the same second stand in any order.
         waitFor("旧的第")
         Thread.sleep(1100)
@@ -546,6 +547,24 @@ let x = 1
         screen.onNodeWithText("书架").performClick()
         waitFor("新的一篇")
         screen.onNodeWithText("新的一篇").assertIsDisplayed()
+    }
+
+    @Test fun whatIsNewCanBeChosenAndFolded() {
+        shared("甲的第一篇", "正文", "news.example.com")
+        shared("甲的第二篇", "正文", "news.example.com")
+        start()
+        waitFor("甲的第二篇")
+        screen.onAllNodesWithText("甲的第二篇").onLast().performTouchInput { longClick() }
+        waitFor("选择多篇")
+        screen.onNodeWithText("选择多篇").performClick()
+        waitFor("已选1篇")
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        screen.waitForIdle()
+        waitFor("已选1篇", gone = true)
+        // A folded source stands as one row here too.
+        screen.runOnUiThread { app.session.openLibrary()!!.folded!!.set("news.example.com", true) }
+        screen.waitForIdle()
+        waitFor("2篇，2篇未读")
     }
 
     @Test fun anArticleInTheTrashIsNotOfferedAgain() {
@@ -586,7 +605,7 @@ let x = 1
         screen.onNodeWithText("我的").performClick()
         screen.onNodeWithText("订阅").performScrollTo().performClick()
         waitFor("blog.example.org")
-        waitFor("1 篇未读")
+        waitFor("1篇未读")
         shot("31-subscriptions")
         screen.onNodeWithContentDescription("「技术」这一组").performClick()
         waitFor("只检查这一组")
@@ -622,7 +641,7 @@ let x = 1
         shared("丙篇", "第三篇", "blog.example.org")
         screen.onNodeWithText("书架").performClick()
         waitFor("全部资料")
-        screen.onNodeWithText("全部资料").performClick()
+        screen.onNodeWithText("全部资料").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("甲篇")
         waitFor("今天，")
         shot("40-shelf-days")
@@ -632,7 +651,7 @@ let x = 1
         screen.onNodeWithText("今天，", substring = true).performClick()
         waitFor("甲篇")
         screen.runOnUiThread { app.session.openLibrary()!!.folded!!.set("news.example.com", true) }
-        waitFor("2 篇未读")
+        waitFor("2篇未读")
         shot("41-folded")
         screen.onNodeWithText("news.example.com").performClick()
         waitFor("甲篇")
@@ -642,7 +661,7 @@ let x = 1
         screen.onNodeWithText("不再折成一行").performClick()
         screen.onNodeWithContentDescription("搜索").performClick()
         screen.onNode(hasSetTextAction()).performTextInput("量子计算机")
-        waitFor("1 篇")
+        waitFor("1篇")
         waitFor("这里说到量子计算机。")
         shot("43-search")
         screen.onNodeWithText("甲篇").performClick()
@@ -657,13 +676,13 @@ let x = 1
         waitFor("乙篇")
         screen.onNodeWithText("最近更新").performClick()
         screen.onNodeWithText("选择多篇").performClick()
-        waitFor("已选 0 篇")
+        waitFor("已选0篇")
         screen.onNodeWithText("全选").performClick()
-        waitFor("已选 2 篇")
+        waitFor("已选2篇")
         shot("44-picked")
         screen.onNodeWithText("处理").performClick()
         screen.onNodeWithText("移到废纸篓").performClick()
-        waitFor("把 2 篇移到废纸篓？")
+        waitFor("把2篇移到废纸篓？")
         shot("45-question")
         screen.onAllNodesWithText("移到废纸篓").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
         waitFor("这里还没有资料")
@@ -714,7 +733,7 @@ let x = 1
         File(folder, "body-1.md").writeText("简介。")
         File(folder, "words.json").writeText("""{"parts":[{"at":0,"text":"大家好，欢迎收听。","speaker":"主持人"},{"at":65,"text":"谢谢邀请。","speaker":"嘉宾"},{"at":3700.5,"text":"我们下期再见。","speaker":"主持人"}],"language":"zh-Hans","origin":"published"}""")
         File(app.filesDir, "Library/jobs.json").writeText("""{"jobs":[{"id":"$id","title":"第一期节目","wish":"a","step":"failed","words":"这一期没有字幕或文字稿。可以下载音频，在这台设备上转写。","isWordless":true,"changed":1798000000},
-            {"id":"x","title":"第二期节目","wish":"b","step":"waiting","words":"在排队","isAutomatic":true},{"id":"y","title":"第三期节目","wish":"c","step":"done","words":"已写好小结和整理稿","changed":1798000000}],"halt":"连续 3 篇没有做成，先停下了。密钥不对。"}""")
+            {"id":"x","title":"第二期节目","wish":"b","step":"waiting","words":"在排队","isAutomatic":true},{"id":"y","title":"第三期节目","wish":"c","step":"done","words":"已写好小结和整理稿","changed":1798000000}],"halt":"连续3篇没有做成，先停下了。密钥不对。"}""")
         start()
         waitFor("先停下了")
         shot("56-today-halt")
@@ -735,7 +754,7 @@ let x = 1
         shot("59-words")
     }
 
-    @Test fun todayChoosesAndTheShelfLeadsThrough() {
+    @Test @Config(qualifiers = "zh-rCN-w900dp-h900dp-xhdpi") fun todayChoosesAndTheShelfLeadsThrough() {
         val now = System.currentTimeMillis() / 1000
         val titles = listOf("播客" to "和一位灯塔看守人聊独处", "会议" to "从机柜到电网，重新计算 AI 的成本，以及数据中心怎样和城市共用电力", "信息" to "模型开始规划自己的推理过程", "信息" to "电网接入为什么要排队",
                             "剪藏" to "一座城市怎样决定拆掉高架桥", "论文" to "小模型如何从老师的错误中学习", "播客" to "为什么我们需要无聊", "剪藏" to "成本之外，算力还缺什么")
@@ -743,10 +762,10 @@ let x = 1
             val id = "2222222$index-1111-4111-8111-111111111111"
             val folder = File(app.filesDir, "Library/Documents/$id").apply { mkdirs() }
             File(folder, "entry.json").writeText("""{"id":"$id","title":"$title","rev":1,"created":$now,"updated":${now - index * 30_000},"category":"$category","source":"来源$index","summary":"这一篇讲了什么，用一两句话说明。"}""")
-            File(folder, "body-1.md").writeText((0..40).joinToString("\n\n") { "第 $it 段，有几句话。" })
+            File(folder, "body-1.md").writeText((0..40).joinToString("\n\n") { "第${it}段，有几句话。" })
         }
         start()
-        waitFor("8 篇未读")
+        waitFor("8篇未读")
         waitFor("换一批")
         val connection = app.session.openLibrary()!!
         wait { connection.picks.value?.size == 3 }
@@ -767,7 +786,9 @@ let x = 1
         val pick = connection.picks.value!!.first().item
         fun pull(by: Float) = screen.onAllNodesWithText(pick.title)[0].performTouchInput { down(center); repeat(8) { moveBy(androidx.compose.ui.geometry.Offset(by, 0f)); advanceEventTime(40) }; up() }
         val middle = screen.onAllNodesWithText(pick.title)[0].fetchSemanticsNode().boundsInRoot.center.y
-        fun press(x: Float) { screen.waitForIdle(); screen.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(if (x < 0) width + x else x, middle)) }; screen.waitForIdle() }
+        // The list does not begin at the left edge of a wide window.
+        val pane = screen.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction())[0].fetchSemanticsNode().boundsInRoot
+        fun press(x: Float) { screen.waitForIdle(); screen.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(if (x < 0) pane.right + x else pane.left + x, middle)) }; screen.waitForIdle() }
         pull(50f)
         shot("81-swiped")
         press(60f)
@@ -777,17 +798,17 @@ let x = 1
         waitFor("已移到废纸篓")
         wait { connection.picks.value!!.run { size == 3 && none { it.item.id == pick.id } } }
         screen.onNodeWithText("撤销").performClick()
-        waitFor("8 篇未读")
+        waitFor("8篇未读")
         screen.runOnUiThread { app.isOnline.value = false }
         waitFor("离线")
         shot("82-offline")
         screen.runOnUiThread { app.isOnline.value = true }
 
         screen.onNodeWithText("书架").performClick()
-        waitFor("2 篇未读")
+        waitFor("2篇未读")
         shot("83-shelf")
         screen.onNodeWithText("剪藏").performClick()
-        waitFor("2 篇，2 篇未读")
+        waitFor("2篇，2篇未读")
         shot("84-category")
         screen.onNodeWithText("论文").performClick()
         waitFor("小模型如何")
@@ -827,7 +848,7 @@ let x = 1
         shared("夜里读的文章", long, "news.example.com")
         start()
         waitFor("夜里读的文章")
-        fun ground() = picture().getPixel(3, 300)
+        fun ground() = picture().getPixel(3, 1480)
         assertEquals(0xFFF0EEE9.toInt(), ground())
         screen.runOnUiThread { app.appearance.look = DayNight.DARK }
         screen.waitForIdle()
@@ -859,7 +880,7 @@ let x = 1
                 screen.runOnUiThread { app.appearance.palette = palette; app.appearance.look = look }
                 screen.waitForIdle()
                 val colors = colors(palette, look == DayNight.DARK)
-                assertEquals("$palette $look", colors.paper.toArgb(), picture().getPixel(3, 300))
+                assertEquals("$palette $look", colors.paper.toArgb(), picture().getPixel(3, if (name == "today") 1480 else 300))
                 fun reads(words: androidx.compose.ui.graphics.Color, ground: androidx.compose.ui.graphics.Color) =
                     assertTrue("$palette $look", androidx.core.graphics.ColorUtils.calculateContrast(words.toArgb(), ground.toArgb()) >= 4.5)
                 for (ground in listOf(colors.paper, colors.soft, colors.bar, colors.sheet)) for (words in listOf(colors.ink, colors.muted, colors.accent)) reads(words, ground)
@@ -883,7 +904,7 @@ let x = 1
         screen.onAllNodesWithText("智能体权限的设计方法")[0].performClick()
         waitFor("展开")
         screen.runOnUiThread { page.go(ReadingSection.BODY, page.state.value.text.outline(dev.sparkcloud.spark2.core.Bilingual.Language.BOTH)[2].block) }
-        waitFor("第 3 节")
+        waitFor("第3节")
         select(texts().first { it.text.startsWith("这是第 3 章") }, 2, 8, 0)
         waitFor("撤销", gone = true)
         everyLook("article")
@@ -899,15 +920,15 @@ let x = 1
         collect("短文章", "只有一句。")
         screen.onNodeWithText("书架").performClick()
         waitFor("全部资料")
-        screen.onNodeWithText("全部资料").performClick()
+        screen.onNodeWithText("全部资料").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("长文章")
         screen.onNodeWithText("最近更新").performClick()
         screen.onNodeWithText("选择多篇").performClick()
         screen.onNodeWithText("全选").performClick()
         screen.onNodeWithText("处理").performClick()
         screen.onNodeWithText("整理…").performClick()
-        waitFor("整理 1 篇？")
-        waitFor("1 篇正文太短")
+        waitFor("整理1篇？")
+        waitFor("1篇正文太短")
         shot("60-plan")
         assertEquals(0, app.session.episodes!!.state.value.jobs.size)
     }
@@ -947,17 +968,20 @@ let x = 1
         waitFor("周末读到的一篇好文章")
         shot("a3-square")
         click("全文")
-        wait { screen.onAllNodesWithContentDescription("图片 1").fetchSemanticsNodes().isNotEmpty() }
+        wait { screen.onAllNodesWithContentDescription("图片1").fetchSemanticsNodes().isNotEmpty() }
         shot("a4-post")
         // An own article on the service can be recommended.
         click("今天")
         waitFor("服务上的文章")
-        screen.onAllNodesWithText("服务上的文章")[0].performClick()
+        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("服务上的文章"))
+        screen.onAllNodesWithText("服务上的文章")[0].performSemanticsAction(SemanticsActions.OnClick)
+        // A wait alone may never draw what the click asked for.
+        screen.waitForIdle()
         wait { texts().any { "说说同步" in it.text } }
         screen.onNodeWithContentDescription("更多操作").performClick()
         waitFor("推荐到广场…")
         click("公开划线")
-        waitFor("4 人划过")
+        waitFor("4人划过")
         shot("a5-marks")
         screen.onNodeWithContentDescription("返回").performClick()
         screen.onNodeWithContentDescription("更多操作").performClick()
@@ -986,9 +1010,12 @@ let x = 1
         assertEquals(0, screen.onAllNodesWithText("研究项目").fetchSemanticsNodes().size)
         pair()
         click("今天")
-        waitFor("研究复核")
-        shot("b0-today")
-        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("主要客户会在一年内引入第三家供应商"))
+        // A dot on the tab says that something is due.
+        wait { screen.onAllNodesWithContentDescription("有到期的复核").fetchSemanticsNodes().isNotEmpty() }
+        click("复盘")
+        waitFor("今天复核")
+        wait { listOf("暂无证据", "支持", "反驳").any { screen.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() } }
+        shot("b0-review")
         click("主要客户会在一年内引入第三家供应商")
         waitFor("主要客户把两家供应商增加到三家，新供应商的份额约一成。")
         shot("b1-judgement")
@@ -1006,11 +1033,11 @@ let x = 1
         screen.onNodeWithText("保存").performScrollTo().performClick()
         waitFor("，第三家已通过认证")
         screen.onNodeWithContentDescription("返回").performClick()
-        waitFor("研究复核", gone = true)
-        click("书架")
-        waitFor("研究项目")
-        shot("b4-shelf")
-        click("研究项目")
+        wait { screen.onAllNodesWithContentDescription("有到期的复核").fetchSemanticsNodes().isEmpty() }
+        click("复盘")
+        waitFor("全部研究项目")
+        shot("b4-review")
+        screen.onNodeWithText("全部研究项目").performScrollTo().performClick()
         waitFor("供应链重组")
         shot("b5-projects")
         click("供应链重组")
@@ -1096,7 +1123,7 @@ let x = 1
         waitFor("选择压缩包")
         shot("b0-vault-empty")
         screen.runOnUiThread { app.session.work { app.vault.bring(object : dev.sparkcloud.spark2.core.Vault.Source { override fun entries() = files.asSequence().map { (name, data) -> dev.sparkcloud.spark2.core.Vault.Source.Entry(name) { data.inputStream() } } }) } }
-        waitFor("2 篇，已锁上")
+        waitFor("2篇，已锁上")
         assertTrue(screen.activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
         screen.onNode(hasSetTextAction()).performTextInput("wrong")
         click("解锁")
@@ -1134,7 +1161,7 @@ let x = 1
         screen.onNodeWithText("有多余图片的文章").performClick()
         shot("c0-cleanup")
         screen.onNodeWithText("清理（", substring = true).performClick()
-        waitFor("删除 1 张图片？")
+        waitFor("删除1张图片？")
         shot("c1-ask")
         click("删除")
         waitFor("没有可以清理的内容")
@@ -1153,8 +1180,8 @@ let x = 1
         shot("70-sync-question")
         assertEquals(null, service.body(id))
         // What lies on the service stands in the same lists, marked as what is not on the phone.
-        waitFor("手机上的随手记")
-        waitFor("别人分享")
+        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("手机上的随手记"))
+        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("别人分享", substring = true))
         assertEquals(1, screen.onAllNodesWithText("服务上的文章").fetchSemanticsNodes().size)
         screen.onNodeWithText("书架").performClick()
         waitFor("与我共享")
@@ -1219,26 +1246,26 @@ let x = 1
                 """{"reply":"找到这些文章，核对后点执行。","plans":[{"action":"add_tag","tag":"机器人","where":{"title_contains":"机器人"}},{"action":"replace_text","find":"人形","replace":"双足","where":{"title_contains":"机器人"}},{"action":"fold","name":"贴文","where":{"domains":["x.com"]}},{"action":"delete","where":{}}]}""",
                 """{"reply":"这个我做不了。没有换图标的动作。暂时没有替代办法。","plans":[]}""")
         start()
-        val ids = (1..8).map { collect("机器人进工厂，第 $it 篇", "人形机器人走进第 $it 间工厂。") }
+        val ids = (1..8).map { collect("机器人进工厂，第${it}篇", "人形机器人走进第 $it 间工厂。") }
         for (n in 1..3) collect("一条贴文 $n", "贴文的内容 $n。", link = "https://x.com/maker/status/$n")
         screen.runOnUiThread { assertNull(app.session.episodes!!.assistant.save(ModelChoice(ModelChoice.Provider.OPEN_ROUTER, "maker/trial-model"), "synthetic")) }
         screen.onNodeWithText("书架").performClick()
-        waitFor("共 11 篇")
+        waitFor("共11篇")
         screen.onRoot().performTouchInput { swipeUp() }
         shot("119-shelf")
-        screen.onNodeWithText("整理资料库").performClick()
+        screen.onNodeWithText("整理资料库").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("改动会先列出来")
         shot("120-tidy")
         screen.onNode(hasSetTextAction() and hasText("输入要求")).performTextInput("给机器人的文章加标签，再把人形换成双足")
         screen.onNodeWithText("发送").performClick()
         waitFor("找到这些文章")
-        waitFor("全部 8 篇")
+        waitFor("全部8篇")
         shot("121-tidy-answer")
         screen.onAllNodesWithText("执行")[0].performScrollTo().performClick()
-        waitFor("改了 8 篇")
+        waitFor("改了8篇")
         shot("122-tidy-done")
         screen.onAllNodesWithText("执行")[0].performScrollTo().performClick()
-        waitFor("改了 8 篇")
+        waitFor("改了8篇")
         screen.onAllNodesWithText("执行")[0].performScrollTo().performClick()
         waitFor("已折叠成一组")
         waitFor("正在执行", gone = true)
@@ -1265,8 +1292,8 @@ let x = 1
         assertEquals("人形机器人走进第 1 间工厂。", body.trim().lines().last())
         screen.onNodeWithContentDescription("返回").performClick()
         screen.onNodeWithContentDescription("返回").performClick()
-        screen.onNodeWithText("全部资料").performScrollTo().performClick()
-        waitFor("3 篇，3 篇未读")
+        screen.onNodeWithText("全部资料").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("3篇，3篇未读")
         shot("126-folded")
         screen.onNodeWithText("贴文").performClick()
         waitFor("一条贴文 1")
@@ -1287,21 +1314,21 @@ let x = 1
         waitFor("写好的复盘会列在这里")
         shot("60-review")
         screen.onNodeWithText("阅读复盘").performClick()
-        waitFor("近 7 天没有阅读记录")
+        waitFor("近7天没有阅读记录")
         screen.onNodeWithText("取消").performClick()
         screen.onNodeWithText("剪藏复盘").performClick()
         waitFor("先选一个模型")
-        waitFor("会用到 1 篇")
+        waitFor("会用到1篇")
         screen.onNodeWithText("先选一个模型").performClick()
         waitFor("模型服务")
         screen.runOnUiThread { app.session.episodes!!.assistant.save(ModelChoice(ModelChoice.Provider.OPEN_ROUTER, "maker/trial-model"), "synthetic") }
         screen.onNodeWithContentDescription("返回").performClick()
-        waitFor("会把这 1 篇的标题")
+        waitFor("会把这1篇的标题")
         shot("61-write")
         screen.onNodeWithText("取消").performClick()
         screen.onNodeWithContentDescription("返回").performClick()
-        waitFor("提问")
-        screen.onNodeWithText("提问").performClick()
+        waitFor("资料提问")
+        screen.onNode(hasText("资料提问", substring = true)).performClick()
         waitFor("几篇都说要留白")
         shot("62-discussion")
         screen.onNodeWithText("怎样过早晨").performClick()
@@ -1311,9 +1338,9 @@ let x = 1
         screen.onNodeWithText("存成复盘").performClick()
         waitFor("已存成一篇复盘")
         screen.onNodeWithText("打开").performClick()
-        waitFor("用到的原文 1 篇")
+        waitFor("用到的原文1篇")
         shot("63-report")
-        screen.onNodeWithText("用到的原文 1 篇").performClick()
+        screen.onNodeWithText("用到的原文1篇").performClick()
         screen.onAllNodesWithText("怎样过早晨").onLast().performClick()
         wait { texts().any { "早晨要留白" in it.text } }
         repeat(3) { screen.onNodeWithContentDescription("返回").performClick(); screen.waitForIdle() }
@@ -1323,13 +1350,13 @@ let x = 1
         waitFor("讨论：早晨怎么过比较好？")
         shot("64-reviews")
         screen.onNodeWithText("书架").performClick()
-        screen.onNodeWithText("全部资料").performClick()
+        screen.onNodeWithText("全部资料").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("A quiet morning")
         screen.onNodeWithText("A quiet morning").performClick()
         waitFor("翻译成中文")
         shot("65-foreign")
         screen.onNodeWithText("翻译成中文").performClick()
-        waitFor("还没有译文的 7 段")
+        waitFor("还没有译文的7段")
         shot("66-translate")
         screen.onNodeWithText("取消").performClick()
         screen.onNodeWithContentDescription("更多操作").performClick()
@@ -1356,26 +1383,26 @@ let x = 1
         } }
         wait { isReady }
         screen.onNodeWithText("复盘").performClick()
-        waitFor("划线最多的主题，共 4 处")
+        waitFor("读书笔记")
+        screen.onNodeWithText("读书笔记").performScrollTo().performClick()
+        waitFor("划线最多的主题，共4处")
         shot("100-look-back")
-        screen.onNodeWithText("写批注").performScrollTo().performClick()
+        screen.onNodeWithText("写批注").performSemanticsAction(SemanticsActions.OnClick)
         screen.onAllNodes(hasSetTextAction()).onLast().performTextInput("以后再看")
         shot("101-remark")
         screen.onNodeWithText("完成").performClick()
         waitFor("批注：以后再看")
         screen.onNodeWithText("查看划线").performClick()
-        waitFor("近 7 天，4 处划线")
+        waitFor("近7天，4处划线")
         shot("102-marks")
         screen.onNodeWithContentDescription("返回").performClick()
-        waitFor("提问")
-        screen.onNodeWithText("读书笔记").performScrollTo().performClick()
-        waitFor("2 篇，4 处划线")
-        waitFor("2 处划线，1 条批注")
+        waitFor("2篇，4处划线")
+        waitFor("2处划线，1条批注")
         shot("103-notes")
         screen.onNodeWithText("有批注").performClick()
-        waitFor("2 处划线，1 条批注")
+        waitFor("2处划线，1条批注")
         screen.onNodeWithText("主题").performClick()
-        waitFor("4 个")
+        waitFor("4个")
         shot("104-topics")
         screen.onNodeWithText("相近主题").performClick()
         waitFor("不是同一个")
@@ -1393,7 +1420,7 @@ let x = 1
         waitFor("具身智能")
         screen.onAllNodesWithText("具身智能").onLast().performClick()
         waitFor("机器人进工厂")
-        waitFor("2 篇")
+        waitFor("2篇")
         screen.onNodeWithContentDescription("更多操作").performClick()
         shot("106-topic")
         screen.onNodeWithText("分类：机构").performClick()
@@ -1410,8 +1437,9 @@ let x = 1
         screen.activityRule.scenario.recreate()
         waitFor("机器人进工厂")
         screen.onNodeWithContentDescription("返回").performClick()
-        waitFor("5 个")
+        waitFor("5个")
         screen.onNodeWithContentDescription("返回").performClick()
+        screen.onNodeWithText("读书笔记").performScrollTo().performClick()
         waitFor("不准确")
         shot("107b-again")
         screen.onNodeWithText("不准确").performScrollTo().performClick()

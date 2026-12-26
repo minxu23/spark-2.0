@@ -95,20 +95,20 @@ fun WriteScreen(wish: ReviewWish, episodes: Episodes, place: Place, close: () ->
     }) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (wish.kind) {
-                Review.Kind.READING, Review.Kind.CLIPS -> Pills((if (wish.kind == Review.Kind.READING) listOf(7, 30) else listOf(30, 90)).map { it to "近 $it 天" }, wish.days) { wish.days = it }
-                Review.Kind.PICKED -> Text("选了 ${wish.articles.size} 篇")
+                Review.Kind.READING, Review.Kind.CLIPS -> Pills((if (wish.kind == Review.Kind.READING) listOf(7, 30) else listOf(30, 90)).map { it to "近${it}天" }, wish.days) { wish.days = it }
+                Review.Kind.PICKED -> Text("选了${wish.articles.size}篇")
                 Review.Kind.TAG -> Text("主题：${wish.topic}")
                 else -> (if (wish.kind == Review.Kind.CLAIMS) "主题，可以不填" else "主题，比如：具身智能").let { hint -> Field(wish.topic, { wish.topic = it }, "主题", hint = hint) }
             }
             if (wish.kind == Review.Kind.CLAIMS) {
                 Text("检验多久以前的判断", Modifier.padding(top = 8.dp))
-                Pills(listOf(3 to "3 个月以前", 6 to "半年以前", 12 to "一年以前"), wish.months) { wish.months = it }
+                Pills(listOf(3 to "3个月以前", 6 to "半年以前", 12 to "一年以前"), wish.months) { wish.months = it }
             }
             Meta(when (wish.kind) {
                 Review.Kind.READING -> "读了什么、主要收获、反复出现的话题。${Review.WHAT_IS_READ}"
                 Review.Kind.CLIPS -> "存下来的文章归成几个话题、各自要点、关注点怎么变的。"
                 Review.Kind.TOPIC -> "按主题检索资料库，按时间排开写。"
-                Review.Kind.CLAIMS -> "从写过小结的内容里摘出当时的判断，对照后来的内容。不填主题，就检验那段时间以前的全部判断。每次最多用较早的 ${Review.MOST_OLD} 篇和之后的 ${Review.MOST_NEW} 篇，都从最近的取起。"
+                Review.Kind.CLAIMS -> "从写过小结的内容里摘出当时的判断，对照后来的内容。不填主题，就检验那段时间以前的全部判断。每次最多用较早的${Review.MOST_OLD}篇和之后的${Review.MOST_NEW}篇，都从最近的取起。"
                 Review.Kind.PICKED -> "写出这几篇共同的话题、各自的要点和分歧。"
                 Review.Kind.TAG -> "写出这个主题下各篇合起来讲什么、相互印证的看法和分歧。"
             })
@@ -118,7 +118,7 @@ fun WriteScreen(wish: ReviewWish, episodes: Episodes, place: Place, close: () ->
             if (outlook == null) Text("正在清点…", color = Spark.colors.muted)
             else if (problem != null) { if (!(hasTopic && wish.kind == Review.Kind.TOPIC && wish.topic.isBlank())) Text(problem, color = Spark.colors.warm) else Text(problem, color = Spark.colors.muted) }
             else if (model == null) {
-                Text("${if (hasTopic) "检索范围" else "会用到"} ${outlook.articles} 篇")
+                Text("${if (hasTopic) "检索范围" else "会用到"}${outlook.articles}篇")
                 PlainButton("先选一个模型") { episodes.withModel(place) {} }
             }
             else { Text("模型：$model"); Meta(cost(wish, outlook, model)) }
@@ -128,13 +128,13 @@ fun WriteScreen(wish: ReviewWish, episodes: Episodes, place: Place, close: () ->
 
 private fun cost(wish: ReviewWish, outlook: Review.Outlook, model: String): String {
     val count = outlook.articles
-    val search = "在 $count 篇里检索。先把提到这个主题的几段文字发给 $model 弄清含义，再请它判断最多 ${Review.MOST_SCREENED} 篇的标题和片段是否相关，最后用"
-    val yours = "还有你的读后感、划线和笔记（每篇最多 12 处）发给 $model，问 1 次。"
+    val search = "在${count}篇里检索。先把提到这个主题的几段文字发给 $model 弄清含义，再请它判断最多${Review.MOST_SCREENED}篇的标题和片段是否相关，最后用"
+    val yours = "还有你的读后感、划线和笔记（每篇最多12处）发给 $model，问1次。"
     return when (wish.kind) {
-        Review.Kind.TAG -> (if (outlook.all > count) "一共 ${outlook.all} 篇，用最近的 $count 篇。" else "") + "会把这 $count 篇的标题、小结或开头发给 $model，问 1 次。"
-        Review.Kind.READING, Review.Kind.CLIPS -> (if (outlook.all > count) "一共 ${outlook.all} 篇，用最近的 $count 篇。" else "") + "会把这 $count 篇的标题、小结或开头，$yours"
-        Review.Kind.PICKED -> "会把这 $count 篇的正文，${yours}太长的只取前面一部分。" + if (count < wish.articles.size) "其余的没有正文，或者是报告、简报，不用。" else ""
-        Review.Kind.TOPIC -> "${search}最多 ${Review.MOST_ON_TOPIC} 篇的小结或开头写。最多问 ${outlook.questions} 次。"
-        Review.Kind.CLAIMS -> if (wish.topic.isBlank()) "会把 $count 篇的小结发给 $model，最多问 ${outlook.questions} 次。" else "${search}找到的小结写。最多问 ${outlook.questions} 次。"
+        Review.Kind.TAG -> (if (outlook.all > count) "一共${outlook.all}篇，用最近的${count}篇。" else "") + "会把这${count}篇的标题、小结或开头发给 $model，问1次。"
+        Review.Kind.READING, Review.Kind.CLIPS -> (if (outlook.all > count) "一共${outlook.all}篇，用最近的${count}篇。" else "") + "会把这${count}篇的标题、小结或开头，$yours"
+        Review.Kind.PICKED -> "会把这${count}篇的正文，${yours}太长的只取前面一部分。" + if (count < wish.articles.size) "其余的没有正文，或者是报告、简报，不用。" else ""
+        Review.Kind.TOPIC -> "${search}最多${Review.MOST_ON_TOPIC}篇的小结或开头写。最多问${outlook.questions}次。"
+        Review.Kind.CLAIMS -> if (wish.topic.isBlank()) "会把${count}篇的小结发给 $model，最多问${outlook.questions}次。" else "${search}找到的小结写。最多问${outlook.questions}次。"
     } + "可能产生费用。"
 }

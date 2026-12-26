@@ -44,7 +44,7 @@ class LookBackTest {
     }
 
     @Test fun aRowSaysOnlyWhatIsThere() {
-        assertEquals("2 处划线，1 篇读后感", Jottings(2, 0, 1).toString())
+        assertEquals("2处划线，1篇读后感", Jottings(2, 0, 1).toString())
         assertEquals("", Jottings(0, 0, 0).toString())
     }
 }

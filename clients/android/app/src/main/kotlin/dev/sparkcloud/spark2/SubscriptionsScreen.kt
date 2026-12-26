@@ -70,7 +70,7 @@ private val Subscriptions.State.status: String
     get() {
         progress?.let { return "正在检查订阅，${it.done}/${it.total}" }
         result?.let { words -> return (told?.let { agoText(it) + "检查，" } ?: "") + words }
-        val last = lastChecked ?: return feeds.count { it.checked == null }.let { if (it == feeds.size) "订阅还没有检查过" else "有 $it 个订阅还没有检查过" }
+        val last = lastChecked ?: return feeds.count { it.checked == null }.let { if (it == feeds.size) "订阅还没有检查过" else "有${it}个订阅还没有检查过" }
         return agoText(last) + "检查过订阅"
     }
 
@@ -140,8 +140,8 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
                     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                         if (state.feeds.isNotEmpty()) Meta(state.status)
                         (problem ?: state.problem)?.let { Note(it) }
-                        if (state.damaged > 0) Note("有 ${state.damaged} 个订阅读不出来，文件仍在这台手机上。")
-                        if (state.failed.isNotEmpty() && state.progress == null) PlainButton("重试没有打开的 ${state.failed.size} 个") { check(state.failed.map { it.id }.toSet()) }
+                        if (state.damaged > 0) Note("有${state.damaged}个订阅读不出来，文件仍在这台手机上。")
+                        if (state.failed.isNotEmpty() && state.progress == null) PlainButton("重试没有打开的${state.failed.size}个") { check(state.failed.map { it.id }.toSet()) }
                         if (!state.loaded) Working("正在读取…")
                         else if (state.feeds.isEmpty()) Note("还没有订阅。可以加网站、博客、播客、YouTube 频道或播放列表，新内容会直接收到这台手机上。", "添加订阅") { adding = true }
                         else Field(words, { words = it }, "搜索名称或分组", hint = "搜索名称或分组", keyboard = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search))
@@ -159,7 +159,7 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
                 item("group $name") {
                     Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(end = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                         val unread = state.unread(feeds)
-                        FoldingTitle(name, if (unread > 0) "$unread 篇未读" else "${feeds.size} 个", isOpen, Modifier.weight(1f)) { if (wanted.isEmpty()) turned = if (name in turned) turned - name else turned + name }
+                        FoldingTitle(name, if (unread > 0) "${unread}篇未读" else "${feeds.size}个", isOpen, Modifier.weight(1f)) { if (wanted.isEmpty()) turned = if (name in turned) turned - name else turned + name }
                         var more by remember { mutableStateOf(false) }
                         Box {
                             IconButton({ more = true }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.more), "「$name」这一组", tint = Spark.colors.accent) }
@@ -179,7 +179,7 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
                             Text(detail(feed, tally), color = if (feed.failure == null) Spark.colors.muted else Spark.colors.warm, style = Spark.meta)
                         }
                         val unread = tally?.unread ?: 0
-                        if (unread > 0) Text("$unread", Modifier.background(Spark.colors.side, CircleShape).padding(horizontal = 8.dp, vertical = 1.dp).semantics { contentDescription = "$unread 篇未读" },
+                        if (unread > 0) Text("$unread", Modifier.background(Spark.colors.side, CircleShape).padding(horizontal = 8.dp, vertical = 1.dp).semantics { contentDescription = "${unread}篇未读" },
                                              color = Spark.colors.accent, style = Spark.meta, fontWeight = FontWeight.SemiBold)
                         IconButton({ changing = feed.id }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.more), "「${feed.title}」的设置", tint = Spark.colors.muted) }
                     }
@@ -193,7 +193,7 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
 }
 
 private fun detail(feed: Feed, tally: LocalLibrary.Tally?): String = feed.failure
-    ?: if (tally == null) feed.kind + if (feed.checked == null) "，还没有检查" else "，还没有内容" else "${tally.count} 篇，${if (isToday(tally.latest)) "今天" else shortDay(tally.latest)}更新"
+    ?: if (tally == null) feed.kind + if (feed.checked == null) "，还没有检查" else "，还没有内容" else "${tally.count}篇，${if (isToday(tally.latest)) "今天" else shortDay(tally.latest)}更新"
 
 /** One subscription: its articles, its name and what it leaves out. */
 @Composable
@@ -318,7 +318,7 @@ private fun AddFeedScreen(subscriptions: Subscriptions, state: Subscriptions.Sta
         if (found == null) return@Sheet
         Field(title, { title = it }, "名称", hint = "名称")
         FeedPlace(state, kind, { kind = it }, group) { group = it }
-        Stepper("先收最近 $start 篇", start, 0..20) { start = it }
+        Stepper("先收最近${start}篇", start, 0..20) { start = it }
         Meta("更早的不收。" + if (state.isAutomatic) "以后打开 Spark 时自动收新内容。" else "以后检查时再收新内容。")
         if (found.recent.isNotEmpty()) Panel {
             Meta("最近的内容")
@@ -332,10 +332,10 @@ private fun ImportScreen(session: MobileSession, subscriptions: Subscriptions, l
     var start by remember { mutableIntStateOf(1) }
     BackHandler(onBack = close)
     Sheet("导入订阅清单", "取消", close, if (listing.count == 0) null else ({ PlainButton("导入") { session.work { subscriptions.add(listing, start) }; close() } })) {
-        Fact("可以导入", "${listing.count} 个")
-        if (listing.known > 0) Fact("已经订阅", "${listing.known} 个")
-        if (listing.left > 0) Fact("没有订阅地址，不导入", "${listing.left} 个")
-        Stepper("每个来源先收 $start 篇", start, 0..5) { start = it }
+        Fact("可以导入", "${listing.count}个")
+        if (listing.known > 0) Fact("已经订阅", "${listing.known}个")
+        if (listing.left > 0) Fact("没有订阅地址，不导入", "${listing.left}个")
+        Stepper("每个来源先收${start}篇", start, 0..5) { start = it }
         Meta("导入后会逐个检查，来源多时要几分钟，可以随时停止。")
     }
 }

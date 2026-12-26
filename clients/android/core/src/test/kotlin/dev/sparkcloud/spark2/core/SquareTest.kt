@@ -87,7 +87,7 @@ class SquareTest {
         assertEquals(0, service.asked("public_suggest").size)
         assertTrue(square.suggest(" 名 ", "info", "https://a.example/feed ", "").let { it.isDone && it.words.contains("已有") })
         service.answers["public_suggest"] = { 429 to "suggestion_limit" }
-        assertTrue(square.suggest("名", "info", "https://a.example/feed", "").words.contains("20 条"))
+        assertTrue(square.suggest("名", "info", "https://a.example/feed", "").words.contains("20条"))
     }
 
     @Test fun aFoldedTextBeginsWithItsWords() =

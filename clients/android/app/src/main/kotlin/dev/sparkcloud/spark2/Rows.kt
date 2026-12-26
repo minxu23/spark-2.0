@@ -155,7 +155,7 @@ fun ListMenu(connection: Connection, list: ShelfList, place: Place, work: RowWor
                 DropdownMenuItem({ Text("整理没读过的…") }, { open = false; place.wish.ask(app.session, place) { app.session.subscriptions?.unread(setOf(source)).orEmpty() } })
             base.fold?.let { rule ->
                 val near = state.items.filter { it.away == null }.take(Review.MOST_PICKED)
-                if (app.session.episodes != null && near.size > 1) DropdownMenuItem({ Text("综合小结：最近 ${near.size} 篇…") }, {
+                if (app.session.episodes != null && near.size > 1) DropdownMenuItem({ Text("综合小结：最近${near.size}篇…") }, {
                     open = false
                     place.over = Place.Over.Write(ReviewWish(Review.Kind.PICKED, near.map { it.id }) { tell(app, "已开始写，进度和结果在「复盘」里") })
                 })
@@ -264,7 +264,7 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
                     }
                 }
                 if (state.loaded && state.items.isEmpty() && !state.loading) item("empty") { Inset { empty() } }
-                if (state.isCut) item("cut") { Inset { Meta("只列前 ${state.items.size} 条，多写几个字可以缩小范围。") } }
+                if (state.isCut) item("cut") { Inset { Meta("只列前${state.items.size}条，多写几个字可以缩小范围。") } }
                 if (days.isEmpty()) {
                     lines(lines, false)
                     following(false)
@@ -276,7 +276,7 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
                         val shown = if (isClosed) emptyList() else day.items.filter { it.key in kept }
                         if (!isClosed && shown.isEmpty() && !isLast) return@forEach
                         item("day ${day.id}") {
-                            FoldingTitle(if (today && day.id == "$date") "最新" else day.title, if (isLast && state.hasMore) "" else "${day.items.size} 篇", !isClosed) { place.closed[list] = if (isClosed) closed - day.id else closed + day.id }
+                            FoldingTitle(if (today && day.id == "$date") "最新" else day.title, if (isLast && state.hasMore) "" else "${day.items.size}篇", !isClosed) { place.closed[list] = if (isClosed) closed - day.id else closed + day.id }
                         }
                         lines(shown, true)
                         if (isLast) following(isClosed)
@@ -404,7 +404,7 @@ private fun MobileSession.discard(connection: Connection, items: List<ShelfItem>
     work {
         val problem = connection.archive(items)
         done(problem == null)
-        val name = if (gone.count == 1) "已移到废纸篓" else "已把 ${gone.count} 篇移到废纸篓"
+        val name = if (gone.count == 1) "已移到废纸篓" else "已把${gone.count}篇移到废纸篓"
         place.undo = if (problem != null) Undo(problem, null) else Undo(if (items.all { it.away == null } && librarySync.value?.state?.value?.isOn == true) "$name，同步过的在服务上也会移到" else name) {
             work { connection.putBack(gone)?.let { place.undo = Undo(it, null) } }
         }
@@ -421,12 +421,12 @@ fun LeavingQuestion(connection: Connection, place: Place) {
     val hasBoth = remember(leaving) { connection.discarding(items).hasBoth }
     val shared = there.count { it.shared == true }
     Question({ place.leaving = null }, { PlainButton("移到废纸篓", Spark.colors.warm) { place.leaving = null; leaving.run() } }, { PlainButton("取消") { place.leaving = null } },
-             { Text(if (items.size == 1) "移到废纸篓？" else "把 ${items.size} 篇移到废纸篓？") }) {
+             { Text(if (items.size == 1) "移到废纸篓？" else "把${items.size}篇移到废纸篓？") }) {
         Text(buildString {
             if (items.size == 1) append("「${items[0].title}」\n")
             if (there.isNotEmpty()) append(when {
                 hasBoth -> "手机上和 $name 上的两份都会移走。"
-                there.size < items.size -> "其中 ${there.size} 篇在 $name 上，移走后所有设备上都不再显示。"
+                there.size < items.size -> "其中${there.size}篇在 $name 上，移走后所有设备上都不再显示。"
                 else -> "移走后所有设备上都不再显示。"
             })
             if (there.size < items.size || hasBoth) append("手机上的可以在书架底部的废纸篓里恢复。")
@@ -455,7 +455,7 @@ private val ShelfHit.Place.label get() = when (this) {
 /** All articles of a source or a group as one row, which opens them. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FoldedRow(connection: Connection, item: ShelfItem, rule: FoldRule?, place: Place, open: () -> Unit) {
+internal fun FoldedRow(connection: Connection, item: ShelfItem, rule: FoldRule?, place: Place, open: () -> Unit) {
     val source = item.source.orEmpty()
     val facets by connection.facets.state.collectAsStateWithLifecycle()
     val tally = remember(facets.value, source, rule) { facets.value?.run { if (rule != null) groups.firstOrNull { it.name == rule.id } else sources.firstOrNull { it.name == source } } }
@@ -466,7 +466,7 @@ private fun FoldedRow(connection: Connection, item: ShelfItem, rule: FoldRule?, 
             Column(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 14.dp)) {
                 Text(rule?.name ?: source, style = Spark.row, fontWeight = if ((tally?.unread ?: 1) > 0) FontWeight.SemiBold else FontWeight.Normal)
                 Text(item.title, Modifier.padding(top = 3.dp), color = Spark.colors.muted, style = Spark.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                tally?.let { Meta("${it.count} 篇" + if ((it.unread ?: 0) > 0) "，${it.unread} 篇未读" else "", Modifier.padding(top = 6.dp)) }
+                tally?.let { Meta("${it.count}篇" + if ((it.unread ?: 0) > 0) "，${it.unread}篇未读" else "", Modifier.padding(top = 6.dp)) }
             }
             HorizontalDivider(color = Spark.colors.rule)
         }
@@ -511,7 +511,7 @@ private fun Context.share(found: Connection.Shared) = when (found) {
 
 /** What can be done with the rows that were chosen. */
 @Composable
-private fun PickedBar(connection: Connection, items: List<ShelfItem>, work: RowWork, place: Place) {
+internal fun PickedBar(connection: Connection, items: List<ShelfItem>, work: RowWork, place: Place) {
     val context = LocalContext.current
     val session = (context.applicationContext as SparkApp).session
     val chosen = items.filter { it.key in work.picked.orEmpty() }
@@ -521,7 +521,7 @@ private fun PickedBar(connection: Connection, items: List<ShelfItem>, work: RowW
     val own = chosen.filter(connection::canArchive)
     val isAll = chosen.size == items.size
     FlowRow(Modifier.fillMaxWidth().background(Spark.colors.bar).navigationBarsPadding().padding(horizontal = 21.dp, vertical = 4.dp), Arrangement.spacedBy(18.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-        Text(if (work.moving) "正在移到废纸篓…" else "已选 ${chosen.size} 篇", Modifier.weight(1f).widthIn(min = 96.dp))
+        Text(if (work.moving) "正在移到废纸篓…" else "已选${chosen.size}篇", Modifier.weight(1f).widthIn(min = 96.dp))
         PlainButton(if (isAll) "全不选" else "全选") { if (!work.moving) work.picked = if (isAll) emptySet() else items.mapTo(HashSet()) { it.key } }
         Box {
             val rests = chosen.isEmpty() || work.moving
@@ -536,7 +536,7 @@ private fun PickedBar(connection: Connection, items: List<ShelfItem>, work: RowW
                         place.over = Place.Over.Write(ReviewWish(Review.Kind.PICKED, near.map { it.id }) { work.picked = null; tell(context, "已开始写，进度和结果在「复盘」里") })
                     })
                 }
-                if (own.isNotEmpty()) DropdownMenuItem({ Text(if (own.size == chosen.size) "移到废纸篓" else "把自己的 ${own.size} 篇移到废纸篓", color = Spark.colors.warm) }, {
+                if (own.isNotEmpty()) DropdownMenuItem({ Text(if (own.size == chosen.size) "移到废纸篓" else "把自己的${own.size}篇移到废纸篓", color = Spark.colors.warm) }, {
                     menu = false
                     place.leaving = Leaving(own) {
                         work.moving = true

@@ -215,12 +215,12 @@ class Square internal constructor(private val connection: Connection) {
         val title = name.trim()
         val link = address.trim()
         when {
-            !isLine(title, 128, false) -> return Suggested("请填写名称，最多 128 字。", false)
+            !isLine(title, 128, false) -> return Suggested("请填写名称，最多128字。", false)
             !isLink(link) -> return Suggested("订阅地址要以 https:// 开头，不能有空格和 # 号。", false)
-            !isLine(note.trim(), 500, true) -> return Suggested("说明最多 500 字，不能换行。", false)
+            !isLine(note.trim(), 500, true) -> return Suggested("说明最多500字，不能换行。", false)
         }
         var listed = false
-        val problem = attempt({ if (it.reason == "suggestion_limit") "你还有 20 条建议没有处理，请等管理员处理后再提交。" else if (it.reason == "source_unreadable") "这个网站的内容抓不到，不能加入目录。" else message(it) }) {
+        val problem = attempt({ if (it.reason == "suggestion_limit") "你还有20条建议没有处理，请等管理员处理后再提交。" else if (it.reason == "source_unreadable") "这个网站的内容抓不到，不能加入目录。" else message(it) }) {
             listed = connection.writer.suggest(title, kind, link, note.trim())
             directory.load()
         }
@@ -450,10 +450,10 @@ class PublicDraft internal constructor(private val connection: Connection, priva
         val most = if (now.kind == Kind.CLIP) 300_000 else 50_000
         val problem = when {
             now.pictures.any { it.data == null && it.problem == null } -> "图片还在读取，请稍等。"
-            !Square.isLine(now.title, 256, false) -> "请填写标题，最多 256 字，不能换行。"
-            !Square.isLine(now.nickname, 64, false) -> "请填写公开昵称，最多 64 字。"
+            !Square.isLine(now.title, 256, false) -> "请填写标题，最多256字，不能换行。"
+            !Square.isLine(now.nickname, 64, false) -> "请填写公开昵称，最多64字。"
             !SparkText.hasVisibleText(now.published) -> "正文是空的。"
-            now.published.codePointCount(0, now.published.length) > most -> "正文太长，最多 ${most / 10_000} 万字。"
+            now.published.codePointCount(0, now.published.length) > most -> "正文太长，最多 ${most / 10_000}万字。"
             now.url.isNotBlank() && !Square.isLink(now.url.trim()) -> "原文链接要以 https:// 开头，不能有空格和 # 号，也可以留空。"
             else -> null
         }

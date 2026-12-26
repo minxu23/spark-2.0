@@ -31,6 +31,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -111,9 +114,22 @@ private fun Modifier.faded() = graphicsLayer(compositingStrategy = CompositingSt
     drawRect(Brush.horizontalGradient(0f to Color.Transparent, edge to Color.Black, 1 - edge to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
 }
 
+/** Whether a judgement waits to be looked at again. */
+@Composable
+fun hasDueReview(): Boolean {
+    val research = research
+    RefreshResearch(research)
+    return research?.state?.collectAsStateWithLifecycle()?.value?.reviews?.isNotEmpty() == true
+}
+
+/** The dot on the tab of 复盘. */
+@Composable
+fun DueDot(modifier: Modifier) = Box(modifier.size(7.dp).background(Spark.colors.warm, CircleShape).semantics { contentDescription = "有到期的复核" })
+
 /** The four main pages, over the end of the list. */
 @Composable
-fun TabBar(place: Place, modifier: Modifier) =
+fun TabBar(place: Place, modifier: Modifier) {
+    val isDue = hasDueReview()
     Row(modifier.widthIn(max = 460.dp).fillMaxWidth().floating(9.dp)
             .pointerInput(Unit) { detectTapGestures {} }.heightIn(min = 62.dp).padding(4.dp).selectableGroup()) {
         // Large letters would push each other out. The picture and the place say the same.
@@ -123,11 +139,15 @@ fun TabBar(place: Place, modifier: Modifier) =
             Column(Modifier.weight(1f).clip(CircleShape).background(if (on) Spark.colors.chosen else Color.Transparent)
                        .selectable(on, role = Role.Tab) { place.choose(tab) }.heightIn(min = 54.dp), Arrangement.spacedBy(2.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
                 val color = if (on) Spark.colors.accent else Spark.colors.ink
-                Icon(painterResource(if (on) tab.chosen else tab.icon), null, Modifier.size(25.dp), color)
+                Box {
+                    Icon(painterResource(if (on) tab.chosen else tab.icon), null, Modifier.size(25.dp), color)
+                    if (isDue && tab == Place.Tab.REVIEW) DueDot(Modifier.align(Alignment.TopEnd))
+                }
                 Text(tab.title, color = color, fontSize = 10.5.sp * small, lineHeight = 13.sp * small, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
             }
         }
     }
+}
 
 /** Something that was done a moment ago, and the way back. */
 class Undo(val words: String, /** Null when there is nothing to take back. */ val run: (() -> Unit)?)
@@ -183,7 +203,8 @@ fun Swiped(place: Place, key: Any, start: List<Swipe>, end: List<Swipe>, content
                 }
             }
         }
-        Box(Modifier.offset { IntOffset(shift.value.roundToInt(), 0) }.background(Spark.colors.paper)) {
+        // Paper only while it moves, so that the wash of a page shows through a row at rest.
+        Box(Modifier.offset { IntOffset(shift.value.roundToInt(), 0) }.then(if (shift.value == 0f) Modifier else Modifier.background(Spark.colors.paper))) {
             content()
             // The first touch only brings the row back.
             if (shift.value != 0f && !shift.isRunning && place.swiped == key) Box(Modifier.matchParentSize().clickable(remember { MutableInteractionSource() }, null, onClick = ::close))

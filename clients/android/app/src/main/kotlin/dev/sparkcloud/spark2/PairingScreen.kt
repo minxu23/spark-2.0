@@ -73,7 +73,7 @@ fun PairingScreen(session: MobileSession, pairing: Pairing) {
                     .semantics { contentDescription = digits.toList().joinToString(" ") },
                      fontSize = 56.sp, lineHeight = 68.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center)
                 Text("到电脑上确认显示的数字和这里一致，再点「允许」。数字不同就点「拒绝」。")
-                Working("${timeText(pairing.status.expires)} 前有效")
+                Working("${timeText(pairing.status.expires)}前有效")
             }
             is Pairing.Failed -> {
                 Heading("没有完成配对")
@@ -103,7 +103,7 @@ private fun Confirmation(session: MobileSession, link: PairingLink, label: Strin
         Field(label, rename, "设备名")
         Meta("电脑上会显示这个名字。")
     }
-    Toggle("在这台设备上保持连接", "凭据加密后存在这台设备上，30 天内有效。不打开时，退出 App 后需要重新配对。", remember, change = keep)
+    Toggle("在这台设备上保持连接", "凭据加密后存在这台设备上，30天内有效。不打开时，退出 App 后需要重新配对。", remember, change = keep)
     connection?.let { Note("配对成功后，会断开现在的 ${it.service.title}。") }
 }
 

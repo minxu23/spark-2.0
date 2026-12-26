@@ -75,7 +75,7 @@ internal fun RefreshResearch(research: Research?) {
 }
 
 /** 「2026-03-01」 as people read it. */
-private fun dayText(date: String): String = runCatching { LocalDate.parse(date) }.getOrNull()?.let { (if (it.year == LocalDate.now().year) "" else "${it.year} 年 ") + "${it.monthValue} 月 ${it.dayOfMonth} 日" } ?: date
+private fun dayText(date: String): String = runCatching { LocalDate.parse(date) }.getOrNull()?.let { (if (it.year == LocalDate.now().year) "" else "${it.year}年 ") + "${it.monthValue}月${it.dayOfMonth}日" } ?: date
 
 private fun dueText(date: String, today: String) = if (date <= today) "今天复核" else "${dayText(date)}复核"
 
@@ -83,7 +83,7 @@ private fun dueText(date: String, today: String) = if (date <= today) "今天复
 
 /** One line for the project whose judgement has waited longest. */
 @Composable
-internal fun ReviewRow(project: String, due: ResearchDue, count: Int, open: () -> Unit) = LineRow("研究，$project", if (count > 1) "$count 项待复核" else "今天复核", due.label, open = open)
+internal fun ReviewRow(project: String, due: ResearchDue, count: Int, open: () -> Unit) = LineRow("研究，$project", if (count > 1) "${count}项待复核" else "今天复核", due.label, open = open)
 
 @Composable
 private fun LineRow(kind: String, state: String, title: String, isWarm: Boolean = false, about: String = "", open: (() -> Unit)?) =
@@ -124,7 +124,7 @@ internal fun ColumnScope.ProjectsPage(place: Place, back: () -> Unit) {
         if (projects.isEmpty()) item("empty") { Inset { Note("暂无项目。") } }
         items(projects, { it.id }) { project ->
             val count = state.agenda.firstOrNull { it.id == project.id }?.reviews?.size ?: 0
-            LineRow(project.topic, if (count > 0) "$count 项待复核" else "${shortDay(project.updated)}更新", project.name) { place.look(Side.Project(project.id)) }
+            LineRow(project.topic, if (count > 0) "${count}项待复核" else "${shortDay(project.updated)}更新", project.name) { place.look(Side.Project(project.id)) }
         }
     }
 }
@@ -189,7 +189,7 @@ internal fun ColumnScope.ProjectPage(place: Place, look: Side.Project, back: () 
 private fun Judgement(state: ResearchFile.State, one: ResearchRecord, open: () -> Unit) {
     val next = one.text("nextReview")
     LineRow(ResearchWords.status(one.text("status")), if (next.isEmpty() || !state.isActive(one)) "" else dueText(next, state.today), one.text("statement"),
-            about = state.proofs("thesis", one.id).size.let { if (it == 0) "" else "$it 条证据" }, open = open)
+            about = state.proofs("thesis", one.id).size.let { if (it == 0) "" else "${it}条证据" }, open = open)
 }
 
 private fun LazyListScope.overview(state: ResearchFile.State, place: Place, file: ResearchFile) {
@@ -222,7 +222,7 @@ private fun FigureRow(state: ResearchFile.State, figure: ResearchFile.Figure) = 
             Meta(one.period + if (one.text("confirmed") == "true") "" else "，未核对", Modifier.weight(1f))
             Text(state.value(one), fontWeight = FontWeight.SemiBold)
         }
-        if (figure.values.size > 1 && !isOpen) Meta("共 ${figure.values.size} 期")
+        if (figure.values.size > 1 && !isOpen) Meta("共${figure.values.size}期")
     }
     HorizontalDivider(color = Spark.colors.rule)
 }
@@ -258,7 +258,7 @@ internal fun ColumnScope.JudgementPage(place: Place, look: Side.Judgement, back:
             }
         }
         val proofs = state.proofs("thesis", one.id)
-        item("proofs title") { SectionTitle("证据") { Meta("${proofs.size} 条") } }
+        item("proofs title") { SectionTitle("证据") { Meta("${proofs.size}条") } }
         if (proofs.isEmpty()) item("no proofs") { Wide { Text("尚未记录"); Meta("阅读时选中文字，点「加入研究」。", Modifier.padding(top = 4.dp)) } }
         items(proofs, { it.link.id }) { proof -> ProofRow(file, proof) { place.over = Place.Over.ProjectText(look.project, it, proof.place) } }
     }
@@ -333,7 +333,7 @@ private fun <T> Choices(title: String, all: Collection<T>, now: T?, name: (T) ->
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { all.forEach { one -> Choice(name(one), one == now) { choose(one) } } }
 }
 
-private enum class Later(val title: String, val months: Long?) { MONTH("1 个月后", 1), QUARTER("3 个月后", 3), HALF("半年后", 6), NONE("不设定", null);
+private enum class Later(val title: String, val months: Long?) { MONTH("1个月后", 1), QUARTER("3个月后", 3), HALF("半年后", 6), NONE("不设定", null);
     fun day(today: String): LocalDate? = months?.let { (runCatching { LocalDate.parse(today) }.getOrNull() ?: LocalDate.now()).plusMonths(it) }
 }
 

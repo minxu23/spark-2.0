@@ -31,7 +31,7 @@ suspend fun Connection.archive(items: List<ShelfItem>): String? = whole {
         if (problem == null) row = 0 else { left += 1; row += 1; reason = reason ?: problem }
     }
     refreshLists()
-    if (left == 0) null else if (items.size == 1) reason else "有 $left 篇没有移动。$reason"
+    if (left == 0) null else if (items.size == 1) reason else "有${left}篇没有移动。$reason"
 }
 
 private suspend fun Connection.moveAll(item: ShelfItem): String? {

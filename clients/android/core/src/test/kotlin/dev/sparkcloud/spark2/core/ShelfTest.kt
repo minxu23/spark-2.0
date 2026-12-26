@@ -134,7 +134,7 @@ class ShelfTest {
             assertEquals(Integer.signum(order.compare(one, two)), -Integer.signum(order.compare(two, one)))
             if (one[0] in '0'..'9' && two[0] !in '0'..'9') assertTrue(order.compare(one, two) < 0)
         }
-        assertTrue(order.compare("Apple 1", "apple 2") < 0 && order.compare("第 2 期", "第 10 期") < 0)
+        assertTrue(order.compare("Apple 1", "apple 2") < 0 && order.compare("第2期", "第10期") < 0)
     }
 
     @Test fun aServiceIsNeverAskedForAnotherOrder() = runTest {
@@ -321,7 +321,7 @@ class ShelfTest {
         assertEquals(listOf("二"), connection.shelf.titles)
         assertEquals(setOf("一", "三"), connection.trash().map { it.title }.toSet())
         val missing = listOf("x", "y").map { ShelfItem(ResourceKind.DOC, it, "", 1, 1) }
-        assertTrue(connection.archive(missing + connection.shelf.items)!!.startsWith("有 2 篇没有移动。"))
+        assertTrue(connection.archive(missing + connection.shelf.items)!!.startsWith("有2篇没有移动。"))
         assertTrue(connection.shelf.items.isEmpty())
     }
 

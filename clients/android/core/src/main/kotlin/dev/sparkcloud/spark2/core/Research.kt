@@ -76,15 +76,15 @@ object ResearchWords {
     fun event(value: String) = events[value] ?: value
     internal fun missing(value: String) = missing[value] ?: value
 
-    /** 「2026 年第 3 季度」 */
+    /** 「2026年第 3 季度」 */
     internal fun period(value: JsonObject?): String {
         val year = value.text("year")
         val number = value.text("n")
         return when (value.text("type")) {
-            "year" -> "$year 年"
-            "half" -> "$year 年" + if (number == "1") "上半年" else "下半年"
-            "quarter" -> "$year 年第 $number 季度"
-            "month" -> "$year 年 $number 月"
+            "year" -> "${year}年"
+            "half" -> "${year}年" + if (number == "1") "上半年" else "下半年"
+            "quarter" -> "${year}年第${number}季度"
+            "month" -> "${year}年${number}月"
             else -> ""
         }
     }
@@ -116,7 +116,7 @@ data class ResearchPeriod(val type: String, val year: Int, val number: Int) {
 
 /** Where a quotation stands in a stored text. */
 class ResearchPlace internal constructor(internal val field: JsonObject?) {
-    /** 「正文第 3 段」 */
+    /** 「正文第3段」 */
     val title get() = ResearchPlaces.title(field)
 }
 
@@ -154,13 +154,13 @@ internal object ResearchPlaces {
         return if (start in 0 until end && end <= points.size) points.text(start, end) else null
     }
 
-    /** 「正文第 3 段」 */
+    /** 「正文第3段」 */
     fun title(position: JsonObject?): String {
-        (position?.get("page") as? JsonPrimitive)?.intOrNull?.let { return "第 $it 页" }
+        (position?.get("page") as? JsonPrimitive)?.intOrNull?.let { return "第${it}页" }
         val ms = (position?.get("ms") as? JsonPrimitive)?.intOrNull?.let { "%d:%02d".format(it / 60_000, it / 1000 % 60) }
         val first = (position?.get("paragraph") as? JsonPrimitive)?.intOrNull ?: return ms.orEmpty()
         val last = (position["through"] as? JsonPrimitive)?.intOrNull
-        return listOfNotNull(ms, (if (position.text("section") == "summary") "摘要" else "正文") + "第 ${first + 1}" + (if (last == null || last == first) "" else " 至 ${last + 1}") + " 段").joinToString("，")
+        return listOfNotNull(ms, (if (position.text("section") == "summary") "摘要" else "正文") + "第${first + 1}" + (if (last == null || last == first) "" else "至${last + 1}") + "段").joinToString("，")
     }
 
     private fun plain(text: String) = SparkText.nfc(ArticleText.plain(text)).split(Regex("\\s+")).joinToString(" ").trim()
@@ -276,7 +276,7 @@ class Research internal constructor(private val connection: Connection) {
 
     suspend fun create(name: String, kind: String): Made {
         val title = name.trim()
-        if (!Square.isLine(title, 120, false)) return Made(problem = "请填写名称，最多 120 字。")
+        if (!Square.isLine(title, 120, false)) return Made(problem = "请填写名称，最多120字。")
         if (connection.ended) return Made(problem = GONE)
         val what = "$kind $title"
         val request = lost?.takeIf { it.first == what }?.second ?: UUID.randomUUID().toString()
@@ -374,7 +374,7 @@ class ResearchFile internal constructor(private val connection: Connection, priv
         /** What came or changed since the last confirmed judgement. */
         val news by lazy {
             val since = confirmed?.seq ?: return@lazy emptyList()
-            records.values.filter { it.seq > since && it.data != null && it.type in ResearchWords.types }.groupingBy { it.type }.eachCount().map { (type, count) -> "$count 项${ResearchWords.types[type]}" }
+            records.values.filter { it.seq > since && it.data != null && it.type in ResearchWords.types }.groupingBy { it.type }.eachCount().map { (type, count) -> "${count}项${ResearchWords.types[type]}" }
         }
 
         fun proofs(type: String, id: String): List<Proof> = current("link").filter { link -> (link.data?.get("target") as? JsonObject).let { it.text("type") == type && it.text("id") == id } }.sortedByDescending { it.seq }
@@ -538,7 +538,7 @@ class ResearchFile internal constructor(private val connection: Connection, priv
     /** Keeps the status, the next day and the reason of a review together. Everything else stays as the latest version has it. */
     suspend fun review(thesis: ResearchRecord, status: String, next: LocalDate?, reason: String): String? {
         val why = words(reason) ?: return "请写下理由。"
-        if (isTooLong(reason, 2000)) return "理由最多 2000 字。"
+        if (isTooLong(reason, 2000)) return "理由最多2000字。"
         val data = thesis.data ?: return "判断已被删除。"
         return write(listOf("review", thesis.id, thesis.rev, status, next, reason.trim()).joinToString("\u0000")) {
             val rest = data - setOf("signal", "nextReview")
@@ -548,26 +548,26 @@ class ResearchFile internal constructor(private val connection: Connection, priv
 
     suspend fun addJudgement(statement: String, next: LocalDate?): String? {
         val text = words(statement) ?: return "请写下判断。"
-        if (isTooLong(statement, 2000)) return "判断最多 2000 字。"
+        if (isTooLong(statement, 2000)) return "判断最多2000字。"
         return write("thesis\u0000$next\u0000${statement.trim()}") { listOf(new("thesis", "statement" to text, "status" to JsonPrimitive("pending"), "owner" to JsonPrimitive(research.me), "nextReview" to next?.let { JsonPrimitive(it.toString()) })) }
     }
 
     suspend fun addTask(question: String, due: LocalDate?): String? {
         val text = words(question) ?: return "请写下待办。"
-        if (isTooLong(question, 2000)) return "待办最多 2000 字。"
+        if (isTooLong(question, 2000)) return "待办最多2000字。"
         return write("task\u0000$due\u0000${question.trim()}") { listOf(new("task", "question" to text, "owner" to JsonPrimitive(research.me), "blocking" to JsonPrimitive(false), "state" to JsonPrimitive("open"), "due" to due?.let { JsonPrimitive(it.toString()) })) }
     }
 
     suspend fun closeTask(task: ResearchRecord, result: String): String? {
         val text = words(result) ?: return "请写下处理结果。"
-        if (isTooLong(result, 2000)) return "处理结果最多 2000 字。"
+        if (isTooLong(result, 2000)) return "处理结果最多2000字。"
         val data = task.data ?: return "待办已被删除。"
         return write(listOf("close", task.id, task.rev, result.trim()).joinToString("\u0000")) { listOf(ResearchChange("task", task.id, task.rev, data + mapOf("state" to JsonPrimitive("closed"), "closing" to text))) }
     }
 
     suspend fun addDiary(reason: String, action: String): String? {
         val text = words(reason) ?: return "请写下内容。"
-        if (isTooLong(reason, 8000)) return "日记最多 8000 字。"
+        if (isTooLong(reason, 8000)) return "日记最多8000字。"
         return write("diary\u0000$action\u0000${reason.trim()}") { listOf(new("decision", "kind" to JsonPrimitive("diary"), "action" to JsonPrimitive(action), "reason" to text)) }
     }
 
@@ -582,7 +582,7 @@ class ResearchFile internal constructor(private val connection: Connection, priv
     suspend fun addFigure(metric: ResearchRecord?, name: String, unit: String, value: String, period: ResearchPeriod, isChecked: Boolean, correction: String): String? {
         val number = value.filter { !it.isWhitespace() && it != ',' && it != '，' }.replace('−', '-').let { if (it.startsWith("+")) it.drop(1) else it }
         if (metric == null) {
-            if (!Square.isLine(name.trim(), 120, false)) return "请填写指标名称，最多 120 字。"
+            if (!Square.isLine(name.trim(), 120, false)) return "请填写指标名称，最多120字。"
             if (!Square.isLine(unit.trim(), 40, false)) return "请填写单位，例如 % 或 亿元。"
             if (state.value.current("metric").any { it.text("name") == name.trim() }) return "已有同名的指标，请直接选择它。"
         }
@@ -590,7 +590,7 @@ class ResearchFile internal constructor(private val connection: Connection, priv
         val old = metric?.let { figure(it, period) }
         if (old != null && state.value.isLocked(old)) return "依据的材料你无权查看，不能更正这个数值。"
         if (old != null && words(correction) == null) return "这一期已有数值，请写下更正原因。"
-        if (isTooLong(correction, 2000)) return "更正原因最多 2000 字。"
+        if (isTooLong(correction, 2000)) return "更正原因最多2000字。"
         return write(listOf("figure", metric?.id, name.trim(), unit.trim(), number, period, isChecked, correction.trim(), old?.rev).joinToString("\u0000")) {
             val made = if (metric == null) new("metric", "name" to JsonPrimitive(name.trim()), "unit" to JsonPrimitive(unit.trim()), "scope" to JsonPrimitive("consolidated"), "span" to JsonPrimitive("single")) else null
             val fields = tidy("metric" to JsonPrimitive(metric?.id ?: made!!.id), "period" to ((old?.data?.get("period")) ?: period.field), "kind" to JsonPrimitive("actual"), "value" to JsonPrimitive(number), "confirmed" to JsonPrimitive(isChecked))

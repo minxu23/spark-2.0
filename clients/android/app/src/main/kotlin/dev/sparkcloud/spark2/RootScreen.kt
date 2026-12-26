@@ -493,11 +493,17 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
 /** The tabs at the side of a wide window, where it also stays while somebody reads. */
 @Composable
 private fun Rail(place: Place) = NavigationRail(containerColor = Spark.colors.paper) {
+    val isDue = hasDueReview()
     Spacer(Modifier.weight(1f))
     Place.Tab.entries.forEach { tab ->
         NavigationRailItem(
             place.tab == tab, { place.choose(tab) }, modifier = Modifier.padding(vertical = 6.dp),
-            icon = { Icon(painterResource(if (place.tab == tab) tab.chosen else tab.icon), null, Modifier.size(24.dp)) },
+            icon = {
+                Box {
+                    Icon(painterResource(if (place.tab == tab) tab.chosen else tab.icon), null, Modifier.size(24.dp))
+                    if (isDue && tab == Place.Tab.REVIEW) DueDot(Modifier.align(Alignment.TopEnd))
+                }
+            },
             label = { Text(tab.title, fontWeight = if (place.tab == tab) FontWeight.Bold else FontWeight.Medium) },
             colors = NavigationRailItemDefaults.colors(
                 selectedIconColor = Spark.colors.accent, selectedTextColor = Spark.colors.accent, indicatorColor = Spark.colors.side,

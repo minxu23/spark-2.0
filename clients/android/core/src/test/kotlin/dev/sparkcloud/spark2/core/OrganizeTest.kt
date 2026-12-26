@@ -101,7 +101,7 @@ class OrganizeTest {
         for (text in listOf("{}", """{"title": "x"}""", """{"categories": []}""", """{"categories": ["视频"]}""", """{"domains": ["https://x.com/a"]}""", """{"title_contains": " "}""", """{"title_contains": 3}""", """{"date_from": "昨天"}""", """{"date_from": "2026-12-02", "date_to": "2026-12-01"}""", """[]"""))
             try { where(text); throw AssertionError(text) } catch (_: Plan.Wrong) {}
         assertTrue(where("{}", true).isEmpty)
-        assertEquals("来源名里有「a16z」的 3 篇信息", Where(listOf("信息"), source = "a16z").words(3))
+        assertEquals("来源名里有「a16z」的3篇信息", Where(listOf("信息"), source = "a16z").words(3))
     }
 
     @Test fun plansThatAreNotKnownAreRefused() {
@@ -119,7 +119,7 @@ class OrganizeTest {
         val text = "旧词 [旧词](https://a.example/旧词) ![[旧词.png]] `旧词` https://b.example/旧词 旧词\n```\n旧词\n```\n\$\$\n旧词\n\$\$\n<旧词> 旧词"
         val places = PlainWords.find(text, "旧词", true, 100)
         assertEquals("新 [新](https://a.example/旧词) ![[旧词.png]] `旧词` https://b.example/旧词 新\n```\n旧词\n```\n\$\$\n旧词\n\$\$\n<旧词> 新", PlainWords.replace(text, places, "新"))
-        assertEquals(1, PlainWords.find("![图 1](a.png) 见[^1]，共 1 处", "1", true, 9).size)
+        assertEquals(1, PlainWords.find("![图 1](a.png) 见[^1]，共1处", "1", true, 9).size)
         assertEquals(2, PlainWords.find("Spark spark", "SPARK", false, 9).size)
         assertEquals(0, PlainWords.find("Spark spark", "SPARK", true, 9).size)
         val hostile = "![[".repeat(60_000) + "](".repeat(60_000) + "`".repeat(9999) + "a"
@@ -193,7 +193,7 @@ class OrganizeTest {
         session.library!!.setArchived("c", true)
         session.add("d", "机器人 d")
         val done = run(session, card)!!
-        assertEquals("改了 1 篇", done.result)
+        assertEquals("改了1篇", done.result)
         assertEquals(listOf("旧", "新"), session.tags("a"))
         assertTrue(session.tags("d").isEmpty())
         session.tag("a", "旧", "新", "后来的")
@@ -387,7 +387,7 @@ class OrganizeTest {
         val done = run(session, ask(session, "改", plan("""{"action": "replace_text", "find": "旧词", "replace": "新词", "where": {"title_contains": "甲"}}"""))!!.cards.single())!!
         session = session()
         session.organizer.load()
-        assertEquals("改了 1 篇", session.organizer.state.value.operations.single().result)
+        assertEquals("改了1篇", session.organizer.state.value.operations.single().result)
         undo(session, done.id)
         assertEquals("旧词", session.body("a"))
     }

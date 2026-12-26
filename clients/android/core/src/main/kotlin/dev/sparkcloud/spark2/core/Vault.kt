@@ -234,7 +234,7 @@ class Vault(private val root: File, private val scope: CoroutineScope, private v
                 var total = 0L
                 for (entry in source.entries()) {
                     if (entry.name != VaultFormat.HEADER && VaultFormat.id(entry.name) == null) continue
-                    if (++count > MOST) return@disk "文件太多，最多 $MOST 个。"
+                    if (++count > MOST) return@disk "文件太多，最多${MOST}个。"
                     val file = File(making, entry.name)
                     // The same name twice means two vaults, and only one of them fits the password.
                     if (file.exists()) return@disk "里面不止一个保险箱，请只选其中一个。"
@@ -421,6 +421,6 @@ class Vault(private val root: File, private val scope: CoroutineScope, private v
 
         /** Seconds that [wrong] passwords in a row cost: nothing at first, then half a minute, doubled up to ten. */
         fun cost(wrong: Int): Int = if (wrong < 5) 0 else (30 shl minOf(wrong - 5, 5)).coerceAtMost(600)
-        fun waiting(seconds: Int) = "请 ${if (seconds >= 60) "${ceil(seconds / 60.0).toInt()} 分钟" else "$seconds 秒"}后再试。"
+        fun waiting(seconds: Int) = "请${if (seconds >= 60) "${ceil(seconds / 60.0).toInt()}分钟" else "${seconds}秒"}后再试。"
     }
 }

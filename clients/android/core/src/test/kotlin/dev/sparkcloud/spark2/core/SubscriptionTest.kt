@@ -85,7 +85,7 @@ class SubscriptionTest {
         web[FEED] = rss(listOf("d" to 4, "c" to 3, "b" to 2, "a" to 1))
         feeds.check()
         assertEquals(listOf("d", "c", "b"), session.titles())
-        assertTrue(feeds.now.result == "收到 1 篇新内容。" && feeds.now.progress == null)
+        assertTrue(feeds.now.result == "收到1篇新内容。" && feeds.now.progress == null)
         val item = session.items().first()
         assertTrue(item.category == "信息" && item.source == "海边 & 书房" && item.summary!!.startsWith("这是正文里的一句话。"))
     }
@@ -344,16 +344,16 @@ class SubscriptionTest {
     /** Many shows name their own page as the address of every episode. */
     @Test fun episodesWithTheSameAddressAllComeIn() = runTest {
         fun show(days: List<Int>) = "<rss><channel><title>节目</title>" + days.joinToString("") {
-            "<item><title>第 $it 期</title><link>https://example.com/show</link><guid>e$it</guid><pubDate>0$it Dec 2026 08:00:00 +0000</pubDate><enclosure url=\"https://example.com/$it.mp3\" type=\"audio/mpeg\"/></item>"
+            "<item><title>第${it}期</title><link>https://example.com/show</link><guid>e$it</guid><pubDate>0$it Dec 2026 08:00:00 +0000</pubDate><enclosure url=\"https://example.com/$it.mp3\" type=\"audio/mpeg\"/></item>"
         } + "</channel></rss>"
         val session = opened()
         web[FEED] = show(listOf(3, 2, 1))
         session.feeds.take(FEED, kind = "播客")
-        assertEquals(listOf("第 3 期", "第 2 期", "第 1 期"), session.titles())
+        assertEquals(listOf("第3期", "第2期", "第1期"), session.titles())
         // Also when only one is left in the feed.
         web[FEED] = show(listOf(4))
         session.feeds.check()
-        assertEquals("第 4 期", session.titles().first())
+        assertEquals("第4期", session.titles().first())
         // Subscribing once more brings none of them twice.
         session.feeds.remove(session.feeds.now.feeds.single().id)
         session.feeds.take(FEED, kind = "播客")
@@ -474,7 +474,7 @@ class SubscriptionTest {
         time += 100 * 86_400
         feeds.check()
         // Some are left, so the whole feed has to come once more.
-        assertTrue("还有 7 篇" in feeds.now.result!!)
+        assertTrue("还有7篇" in feeds.now.result!!)
         feeds.check()
         assertEquals(29, session.titles().size)
     }
@@ -598,7 +598,7 @@ class SubscriptionTest {
         File(root, "Local/Feeds").run { deleteRecursively(); writeText("") }
         feeds.add(list, 1)
         delay(1000)
-        assertTrue(feeds.now.problem!!.startsWith("只导入了 0 个订阅，还有 2 个"))
+        assertTrue(feeds.now.problem!!.startsWith("只导入了0个订阅，还有2个"))
     }
 
     @Test fun aFullDiskDoesNotAskTheSourcesAgainAndAgain() = runTest {

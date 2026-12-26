@@ -73,7 +73,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             CHANGED("这篇刚刚改过。请看过最新内容再试。"),
             GONE("这篇已经不在资料库里。"),
             TOO_LARGE("文件合计超过 10 MB，没有存下。"),
-            TOO_MANY("一次最多收录 32 个文件。"),
+            TOO_MANY("一次最多收录32个文件。"),
             EMPTY("没有可以收录的内容。"),
         }
 
@@ -843,6 +843,57 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             Picks.Article(it.id, it.category, it.source, it.updated, isReady, states[it.id] ?: State(), away?.away == ShelfItem.Away.SHARED && guests != null && guests.now - it.updated < 7 * 86_400)
         }).choose()
         chosen.mapNotNull { (id, reason) -> all.firstOrNull { it.id == id }?.let { Pick(lists.row(it, states[id]), reason) } }
+    }
+
+    /**
+     * What came lately, as 「新到」 of 「今天」 lists it, the newest first. What one meeting or programme brought since [since]
+     * stands as one line. Summaries and other pages about them are no news. [group] names what a folded source belongs to.
+     */
+    internal suspend fun arrivals(since: Long, limit: Int, own: Map<String, State>, guests: Guests.Snapshot?, group: (ShelfItem) -> String? = { null }): List<Arrival> = work {
+        val (lists, states) = lists(own, guests)
+        val present = lists.present().filter { it.category != "简报" && !isAbout(it, Guests.key(it.id).isAway) }
+        fun batch(entry: Entry) = if (entry.category in GATHERED && entry.source.isNotEmpty() && entry.updated >= since) entry.category + "\n" + entry.source else null
+        val counts = present.mapNotNull(::batch).groupingBy { it }.eachCount()
+        val result = mutableListOf<Arrival>()
+        val listed = mutableSetOf<String>()
+        val folded = mutableSetOf<String>()
+        for (entry in present) {
+            if (result.size >= limit) break
+            val name = batch(entry)
+            if (name != null) {
+                if (listed.add(name)) result += Arrival.Batch(entry.category, entry.source, counts.getValue(name), entry.updated)
+            } else {
+                val item = lists.row(entry, states[entry.id])
+                if (group(item)?.let { !folded.add(it) } == true) continue
+                result += Arrival.Article(item)
+            }
+        }
+        result
+    }
+
+    /** A page about a meeting or a programme, which is no issue of it: its summary, and of a meeting also its list and theme pages. */
+    private fun isAbout(entry: Entry, away: Boolean): Boolean {
+        if (entry.source.isEmpty() || entry.category !in GATHERED) return false
+        val named = entry.title == entry.source
+        // 「节目名」 or 「节目名 节目总结」, and no more: an episode may begin with the name of its programme and have such a part too.
+        val rest = entry.title.replace(entry.source, "").trim { it.isWhitespace() || !it.isLetterOrDigit() }
+        val summarizes = named || rest == "节目总结" || rest == "总结"
+        fun says(words: String): Boolean {
+            // What lies only on a service cannot be read here, so its name decides.
+            if (away) return if (entry.category == "播客") summarizes else named
+            if (entry.page != null) return false
+            return try { text(entry).lineSequence().any { it.startsWith("#") && it.trimStart('#').trim() == words } } catch (_: Problem) { false }
+        }
+        if (entry.category == "会议") return entry.title.startsWith("大会总结") || named && says("大会总结")
+        return summarizes && says("节目总结")
+    }
+
+    /** The latest 随手记, with the first words of it. */
+    internal suspend fun lastNote(): Pair<ShelfItem, String>? = work {
+        val entry = present().firstOrNull { it.category == "随手记" && it.page == null } ?: return@work null
+        val words = try { // As it reads, not as it is written. A line that is only a picture says nothing.
+            text(entry).lineSequence().map { it.trim() }.filterNot { it.startsWith("![") }.map { ArticleText.plain(it.trimStart('#', '>').removePrefix("- ").removePrefix("* ").trim()).trim() }.firstOrNull { it.isNotEmpty() } } catch (_: Problem) { null }
+        row(entry, null) to (words ?: entry.title)
     }
 
     /** The row of an article as the lists show it, whichever of its names is asked for. Null when it is gone. */

@@ -30,11 +30,15 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,7 +66,6 @@ import dev.sparkcloud.spark2.core.setTags
 import dev.sparkcloud.spark2.core.tags
 import dev.sparkcloud.spark2.core.topics
 import dev.sparkcloud.spark2.core.usedTags
-import kotlinx.coroutines.launch
 
 /** A page behind 「复盘」. */
 sealed interface Side {
@@ -128,65 +131,17 @@ fun talk(place: Place, covered: Boolean): (@Composable () -> Unit)? {
 @Composable
 fun ReviewScreen(connection: Connection, place: Place, covered: Boolean) = Listing(connection, place, covered, talk(place, covered)) {
     val look = place.look
-    if (look != null) SidePage(connection, place, look, covered) else Overview(connection, place)
+    if (look != null) SidePage(connection, place, look, covered) else ReviewOverview(connection, place, covered)
 }
 
 /** Read again whenever something was marked, read or tagged. */
 @Composable
-private fun rememberLookBack(connection: Connection, tried: () -> Unit = {}): LookBack? {
+internal fun rememberLookBack(connection: Connection, tried: () -> Unit = {}): LookBack? {
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
     val changes by connection.changes.collectAsStateWithLifecycle()
     var back by remember(connection) { mutableStateOf(connection.looked) }
     LaunchedEffect(connection, stamp, changes) { connection.lookBack()?.let { back = it }; tried() }
     return back
-}
-
-@Composable
-private fun Overview(connection: Connection, place: Place) {
-    // Nothing stands there before everything does, so that nothing moves.
-    var isReady by remember(connection) { mutableStateOf(connection.looked != null) }
-    val back = rememberLookBack(connection) { isReady = true }
-    val session = session
-    Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        MainTop("复盘") { PictureButton(R.drawable.search, "搜索") { place.search() } }
-        if (isReady) LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (back != null) {
-                item("days") { Wide { Text("近 7 天，阅读 ${back.read} 篇，划线 ${back.marked} 处", color = Spark.colors.muted, style = Spark.status) } }
-                back.top?.let { top ->
-                    item("top") {
-                        SectionTitle(top.name)
-                        Wide {
-                            Text("划线最多的主题，共 ${top.quotes.size} 处", color = Spark.colors.muted, style = Spark.note)
-                            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                                PlainLink("查看划线") { place.look(Side.Marks) }
-                                PlainLink("不准确") { session.work { connection.dismiss(top) } }
-                            }
-                        }
-                    }
-                }
-                back.quotes.takeIf { it.isNotEmpty() }?.let { all ->
-                    item("quote") {
-                        val at = all.indexOfFirst { it.article.id to it.id == place.quote }.coerceAtLeast(0)
-                        val quote = all[at]
-                        SectionTitle("往期划线")
-                        Wide {
-                            Text(quote.words, Modifier.clickable(onClickLabel = "打开这一处", role = Role.Button) { session.show(connection, quote, place) }.background(Spark.colors.mark), style = Spark.body, maxLines = 12, overflow = TextOverflow.Ellipsis)
-                            Meta("${quote.title}，${shortDay(quote.created)}", Modifier.padding(top = 4.dp))
-                            if (quote.note.isNotEmpty()) Text("批注：${quote.note}", Modifier.padding(top = 6.dp), style = Spark.note)
-                            Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(10.dp)) {
-                                Pill(if (quote.note.isEmpty()) "写批注" else "改批注") { connection.noted(quote.article)?.let { place.over = Place.Over.Mark(it, quote.id) } }
-                                if (all.size > 1) Pill("换一条") { place.quote = all[(at + 1) % all.size].let { it.article.id to it.id } }
-                            }
-                        }
-                    }
-                }
-            }
-            if (session.episodes != null) item("ask") { Column(Modifier.padding(top = 10.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) { SearchButton("提问", R.drawable.review_discuss) { place.talk() } } }
-            item("notes") { Entry("读书笔记", R.drawable.notes, back?.let { "${it.noted} 篇" }.orEmpty()) { place.look(Side.Notes) } }
-            item("reports") { Entry("复盘报告", R.drawable.report, back?.let { "${it.reports} 篇" }.orEmpty()) { place.look(Side.Reports) } }
-            item("topics") { Entry("主题", R.drawable.review_topic, back?.let { "${it.topics} 个" }.orEmpty()) { place.look(Side.Topics) } }
-        }
-    }
 }
 
 @Composable
@@ -209,7 +164,7 @@ fun SidePage(connection: Connection, place: Place, look: Side, covered: Boolean)
             Side.Notes -> Noted(connection, place, covered) { SubTop("读书笔记", back, beside) { PictureButton(R.drawable.search, "搜索") { place.search(ShelfFilter(list = ShelfFilter.Collected.NOTES)) } } }
             Side.Reports -> Reports(connection, place, covered) { SubTop("复盘报告", back, beside) { PictureButton(R.drawable.search, "搜索") { place.search(ShelfFilter(category = "报告")) } } }
             Side.Topics -> AllTopics(connection, place) { SubTop("主题", back, beside) { PictureButton(R.drawable.search, "搜索") { place.searchTopics() } } }
-            is Side.Kind -> OneKind(connection, place, look) { SubTop(look.kind.title + if (look.isSingle) "，仅 1 篇" else "", back) }
+            is Side.Kind -> OneKind(connection, place, look) { SubTop(look.kind.title + if (look.isSingle) "，仅1篇" else "", back) }
             Side.Alike -> Alike(connection, place) { SubTop("相近主题", back) }
             is Side.Topic -> OneTopic(connection, place, look.name, covered, back)
             Side.Marks -> Marks(connection, place) { SubTop(it, back) }
@@ -231,12 +186,53 @@ private fun ColumnScope.Noted(connection: Connection, place: Place, covered: Boo
     LaunchedEffect(list) { if (!list.state.value.loaded || list.isStale) list.reload() }
     top()
     Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).heightIn(min = 48.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Text(back?.let { if (isRemarked) "${it.remarked} 篇" else "${it.noted} 篇，${it.marks} 处划线" }.orEmpty(), Modifier.weight(1f), color = Spark.colors.muted, style = Spark.status)
+        Text(back?.let { if (isRemarked) "${it.remarked}篇" else "${it.noted}篇，${it.marks}处划线" }.orEmpty(), Modifier.weight(1f), color = Spark.colors.muted, style = Spark.status)
         Choice("全部", !isRemarked) { isRemarked = false }
         Choice("有批注", isRemarked) { isRemarked = true }
     }
     Rows(connection, list, place, place.rows(filter), Modifier.weight(1f), today = false, work = work, covered = covered, note = { connection.jottings(it).toString() }, reload = { list.reload(); connection.refreshGuests() },
-         empty = { Note(if (isRemarked) "暂无批注。" else "暂无笔记。阅读时选中文字，可以划线和写批注。") }, show = { place.open = it.key })
+         empty = { Note(if (isRemarked) "暂无批注。" else "暂无笔记。阅读时选中文字，可以划线和写批注。") }, show = { place.open = it.key }) {
+        if (back != null) earlier(connection, place, back)
+    }
+}
+
+/** What was read and marked lately, the topic of these days, and a highlight of an earlier day. */
+private fun LazyListScope.earlier(connection: Connection, place: Place, back: LookBack) {
+    item("days") { Wide { Text("近7天，阅读${back.read}篇，划线${back.marked}处", color = Spark.colors.muted, style = Spark.status) } }
+    back.top?.let { top ->
+        item("top topic") {
+            SectionTitle(top.name)
+            Wide {
+                Text("划线最多的主题，共${top.quotes.size}处", color = Spark.colors.muted, style = Spark.note)
+                val session = session
+                Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    PlainLink("查看划线") { place.look(Side.Marks) }
+                    PlainLink("不准确") { session.work { connection.dismiss(top) } }
+                }
+            }
+        }
+    }
+    back.quotes.takeIf { it.isNotEmpty() }?.let { all ->
+        item("quote") {
+            val at = all.indexOfFirst { it.article.id to it.id == place.quote }.coerceAtLeast(0)
+            val quote = all[at]
+            val session = session
+            val dark = Spark.colors.isDark
+            Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp, vertical = 8.dp).clip(RoundedCornerShape(26.dp))
+                       .background(Spark.colors.accent).drawBehind { if (!dark) topLight() }.heightIn(min = 212.dp).padding(20.dp), Arrangement.spacedBy(10.dp)) {
+                val words = if (dark) Spark.colors.paper else Color.White
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    Text("往期划线", color = words.copy(alpha = 0.78f), style = Spark.meta)
+                    if (all.size > 1) Text("换一条", Modifier.clickable(role = Role.Button) { place.quote = all[(at + 1) % all.size].let { it.article.id to it.id } }.padding(vertical = 6.dp), words, style = Spark.meta, fontWeight = FontWeight.SemiBold)
+                }
+                Text(quote.words, Modifier.clickable(onClickLabel = "打开这一处", role = Role.Button) { session.show(connection, quote, place) }, words, fontSize = 18.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                if (quote.note.isNotEmpty()) Text("批注：${quote.note}", color = words, style = Spark.note, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text("${quote.title}，${shortDay(quote.created)}", color = words.copy(alpha = 0.78f), style = Spark.meta, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (quote.note.isEmpty()) "写批注" else "改批注", Modifier.clickable(role = Role.Button) { connection.noted(quote.article)?.let { place.over = Place.Over.Mark(it, quote.id) } }.padding(vertical = 6.dp),
+                     words, style = Spark.status, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
 }
 
 private val WAYS = listOf(Triple(Review.Kind.READING, "一段时间的阅读与收获", R.drawable.review_reading), Triple(Review.Kind.CLIPS, "剪藏文章的内容归纳", R.drawable.review_clips),
@@ -267,7 +263,7 @@ private fun ColumnScope.Reports(connection: Connection, place: Place, covered: B
             if (writing.isNotEmpty()) item("writing") { SectionTitle(if (writing.any { it.isOpen }) "正在写" else "没有写成") }
             items(writing, { "job ${it.id}" }) { JobRow(it, episodes, place, state?.running == null) }
         }
-        item("history") { SectionTitle("历史报告") { facets.value?.categories?.firstOrNull { it.name == "报告" }?.let { Meta("${it.count} 篇") } } }
+        item("history") { SectionTitle("历史报告") { facets.value?.categories?.firstOrNull { it.name == "报告" }?.let { Meta("${it.count}篇") } } }
     }
 }
 
@@ -289,26 +285,26 @@ private fun ColumnScope.Lines(content: LazyListScope.() -> Unit) =
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally, content = content)
 
 @Composable
-private fun TopicRow(topic: Topics.Topic, place: Place, detail: String = "${topic.count} 篇") = Entry(topic.name, detail = detail) { place.look(Side.Topic(topic.name)) }
+private fun TopicRow(topic: Topics.Topic, place: Place, detail: String = "${topic.count}篇") = Entry(topic.name, detail = detail) { place.look(Side.Topic(topic.name)) }
 
 @Composable
 private fun ColumnScope.AllTopics(connection: Connection, place: Place, top: @Composable () -> Unit) {
     val topics = rememberTopics(connection)
     top()
     if (topics == null) return
-    Count("${topics.all.size} 个")
+    Count("${topics.all.size}个")
     Lines {
         if (topics.all.isEmpty()) item { Inset { Note("暂无主题。整理文章时会写入标签，也可以在文章的「更多操作」里自己加。") } }
         if (topics.isSmall) items(topics.all, { it.name }) { TopicRow(it, place) }
         else {
-            if (topics.latest.isNotEmpty()) item("latest") { SectionTitle("近 30 天") }
-            items(topics.latest, { it.name }) { TopicRow(it, place, "新增 ${it.fresh} 篇") }
+            if (topics.latest.isNotEmpty()) item("latest") { SectionTitle("近30天") }
+            items(topics.latest, { it.name }) { TopicRow(it, place, "新增${it.fresh}篇") }
             item("kinds") { SectionTitle("分类") }
-            items(Topics.Kind.entries, { "kind ${it.name}" }) { kind -> Entry(kind.title, detail = "${topics.of(kind).size} 个") { place.look(Side.Kind(kind)) } }
+            items(Topics.Kind.entries, { "kind ${it.name}" }) { kind -> Entry(kind.title, detail = "${topics.of(kind).size}个") { place.look(Side.Kind(kind)) } }
         }
         if (topics.alike.isNotEmpty()) {
             item("tidy") { SectionTitle("整理") }
-            item("alike") { Entry("相近主题", detail = "${topics.alike.size} 组") { place.look(Side.Alike) } }
+            item("alike") { Entry("相近主题", detail = "${topics.alike.size}组") { place.look(Side.Alike) } }
         }
     }
 }
@@ -321,13 +317,13 @@ private fun ColumnScope.OneKind(connection: Connection, place: Place, look: Side
     if (topics == null) return
     val all = remember(topics) { topics.of(look.kind) }
     val shown = remember(topics) { all.filter { (it.count == 1) == look.isSingle } }
-    Count("${if (look.isSingle) shown.size else all.size} 个")
+    Count("${if (look.isSingle) shown.size else all.size}个")
     Lines {
         if (all.isEmpty()) item { Inset { Note("暂无主题。打开一个主题，可以在「更多操作」里改分类。") } }
         items(shown.take(most), { it.name }) { TopicRow(it, place) }
-        if (shown.size > most) item("more") { Wide { PlainLink("继续显示，还有 ${shown.size - most} 个") { most += STEP } } }
+        if (shown.size > most) item("more") { Wide { PlainLink("继续显示，还有${shown.size - most}个") { most += STEP } } }
         val single = all.size - shown.size
-        if (!look.isSingle && single > 0) item("single") { Entry("仅 1 篇的主题", detail = "$single 个") { place.look(look.copy(isSingle = true)) } }
+        if (!look.isSingle && single > 0) item("single") { Entry("仅1篇的主题", detail = "${single}个") { place.look(look.copy(isSingle = true)) } }
     }
 }
 
@@ -339,14 +335,14 @@ private fun ColumnScope.Alike(connection: Connection, place: Place, top: @Compos
     val session = session
     top()
     if (topics == null) return
-    Count("${topics.alike.size} 组")
+    Count("${topics.alike.size}组")
     Lines {
         if (topics.alike.isEmpty()) item { Inset { Note("暂无相近主题。") } }
         items(topics.alike, { it.one.name + "\n" + it.other.name }) { pair ->
             val (one, other) = pair
             Wide {
                 Text(one.name, Modifier.padding(top = 13.dp), style = Spark.row, fontWeight = FontWeight.Medium)
-                Meta("${one.count} 篇，另有「${other.name}」${other.count} 篇", Modifier.padding(top = 3.dp))
+                Meta("${one.count}篇，另有「${other.name}」${other.count}篇", Modifier.padding(top = 3.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                     PlainLink("合并") {
                         val earlier = connection.mergeTopics(other.name, one.name)
@@ -385,7 +381,7 @@ private fun ColumnScope.OneTopic(connection: Connection, place: Place, name: Str
             OrderItems(Topics.Kind.entries, topics?.kind(name) ?: Topics.Kind.TECHNOLOGY, { "分类：${it.title}" }) { menu = false; session.work { connection.setKind(name, it) } }
         }
     }
-    Count(topics?.let { "${topic?.count ?: 0} 篇" }.orEmpty())
+    Count(topics?.let { "${topic?.count ?: 0}篇" }.orEmpty())
     Rows(connection, list, place, place.rows(filter), Modifier.weight(1f), today = false, work = work, covered = covered, reload = { list.reload() }, empty = { Note("这个主题下暂无文章。") }, show = { place.open = it.key })
 }
 
@@ -395,7 +391,7 @@ private fun ColumnScope.Marks(connection: Connection, place: Place, top: @Compos
     val session = session
     top(found?.top?.name.orEmpty())
     val quotes = found?.top?.quotes ?: return
-    Count("近 7 天，${quotes.size} 处划线")
+    Count("近7天，${quotes.size}处划线")
     Lines {
         items(quotes, { "${it.article} ${it.id}" }) { quote ->
             Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().clickable(role = Role.Button) { session.show(connection, quote, place) }.padding(horizontal = 21.dp)) {
@@ -418,9 +414,9 @@ fun TopicSearch(connection: Connection, place: Place, find: Place.Find, covered:
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         SearchField(find) { place.endSearch() }
         Lines {
-            if (words.isEmpty()) item("head") { if (!found.isNullOrEmpty()) SectionTitle("近 30 天") }
+            if (words.isEmpty()) item("head") { if (!found.isNullOrEmpty()) SectionTitle("近30天") }
             else if (found?.isEmpty() == true) item("head") { Inset { Note("没有找到主题。") } }
-            items(found.orEmpty().take(200), { it.name }) { topic -> Entry(topic.name, detail = if (words.isEmpty()) "新增 ${topic.fresh} 篇" else "${topic.count} 篇") { place.endSearch(); place.look(Side.Topic(topic.name)) } }
+            items(found.orEmpty().take(200), { it.name }) { topic -> Entry(topic.name, detail = if (words.isEmpty()) "新增${topic.fresh}篇" else "${topic.count}篇") { place.endSearch(); place.look(Side.Topic(topic.name)) } }
         }
     }
 }
@@ -440,7 +436,7 @@ fun TagsScreen(connection: Connection, page: ReaderPage, place: Place, close: ()
     Sheet("标签", "完成", { if (name != null) add(name); close() }) {
         if (tags.isEmpty()) Text("还没有标签。", color = Spark.colors.muted)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { tags.forEach { tag -> Pill("$tag ×", "去掉标签 $tag") { page.setTags(tags - tag) } } }
-        if (isFull) Meta("一篇最多 ${ArticleTags.MOST} 个标签。")
+        if (isFull) Meta("一篇最多${ArticleTags.MOST}个标签。")
         else {
             Field(words, { words = it }, "新标签", hint = "输入标签")
             if (name != null && name !in tags) PlainButton("加上「$name」") { add(name); words = "" }

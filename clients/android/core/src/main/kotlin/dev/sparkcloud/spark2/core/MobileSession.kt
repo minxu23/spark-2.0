@@ -224,6 +224,19 @@ class Connection internal constructor(
         return null
     }
 
+    /** The articles left in the middle, the one read last first. */
+    suspend fun begun(limit: Int = 3): List<ShelfItem> {
+        val found = mutableListOf<ShelfItem>()
+        for (key in latest { it.read?.value != true && (it.part ?: 0f) > 0f }) {
+            find(key)?.takeIf { merged(it).read != true }?.let { if (found.none { one -> one.key == it.key }) found += it }
+            if (found.size == limit) break
+        }
+        return found
+    }
+
+    /** What folded sources and groups of this phone gather. */
+    internal fun folding(): (ShelfItem) -> String? = { item -> folded?.group(item) }
+
     /** What was read last, here or on the service, with the latest first. */
     private fun latest(counts: (ReadingRecord) -> Boolean = { true }): List<ShelfItem.Key> =
         (store.all.entries.map { it.key to it.value } + guests?.service?.store?.all?.entries?.map { it.key.copy(isAway = true) to it.value }.orEmpty())
@@ -235,6 +248,9 @@ class Connection internal constructor(
     /** How much of an article lies above the screen, from 0 to 1, where it was read last. */
     fun part(item: ShelfItem): Float = (listOf(item.key) + guests?.others(item.key).orEmpty()).mapNotNull { key -> host(key)?.store?.record(key.there) }.maxByOrNull { it.moved ?: 0 }?.part ?: 0f
 
+    /** 「新到」 as it was read last, so that the page does not first show the rows one by one. */
+    var lately: List<Arrival>? = null
+        internal set
     private val _picks = MutableStateFlow<List<Pick>?>(null)
     /** Three articles to begin with. They stay until the person wants others, so nothing moves while they are read. */
     val picks: StateFlow<List<Pick>?> = _picks.asStateFlow()
@@ -376,7 +392,7 @@ class Connection internal constructor(
         val (freed, kept) = try { library?.clean(chosen, remains) ?: (0L to 0) } catch (problem: LocalLibrary.Problem) { return@whole 0L to problem.words }
         for (id in chosen.map { it.article }.toSet()) changed(id)
         refreshLists()
-        freed to if (kept > 0) "$kept 张图片刚刚又被用到，没有删除。" else null
+        freed to if (kept > 0) "${kept}张图片刚刚又被用到，没有删除。" else null
     }
 
     /** One of these pictures, to look at. */
@@ -633,7 +649,7 @@ class MobileSession(
 
     /** Only for a service with a public certificate, because nobody can compare a fingerprint by hand. */
     fun open(service: ServiceMode, address: String, code: String) =
-        confirm("请核对服务地址和配对码。地址以 https:// 开头，配对码共 43 个字符。") {
+        confirm("请核对服务地址和配对码。地址以 https:// 开头，配对码共43个字符。") {
             PairingLink(service, ServiceRoute(listOf(address.trim())), code.trim())
         }
 
@@ -924,7 +940,7 @@ class MobileSession(
 
     internal companion object {
         const val NOT_KEPT = "无法在这台设备上安全保存凭据，退出 App 后需要重新配对。"
-        const val EXPIRED = "这台设备的授权满 30 天，已经到期。重新配对同一个账号后，这里的划线、笔记和阅读位置都还在。"
+        const val EXPIRED = "这台设备的授权满30天，已经到期。重新配对同一个账号后，这里的划线、笔记和阅读位置都还在。"
         const val ENDED = "这台设备的授权已结束，可能已过期或被解除。请重新配对。"
 
         fun pairingMessage(problem: ReadingProblem, link: PairingLink): String = when {

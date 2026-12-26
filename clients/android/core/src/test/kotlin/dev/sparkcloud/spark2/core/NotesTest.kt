@@ -142,13 +142,13 @@ class NotesTest {
 
     @Test fun placesReturnAfterANewStartAndAnEdit() = runTest {
         val first = connection()
-        val page = first.open((0 until 20).joinToString("\n\n") { "第 $it 段" })
+        val page = first.open((0 until 20).joinToString("\n\n") { "第${it}段" })
         page.keepPlace(ReadingSection.BODY, 7)
         first.store.flush()
         val again = connection()
-        val back = again.open((0 until 20).joinToString("\n\n") { "第 $it 段" })
+        val back = again.open((0 until 20).joinToString("\n\n") { "第${it}段" })
         assertEquals(7, back.place(ReadingSection.BODY))
-        again.edit("插入\n\n" + (0 until 20).joinToString("\n\n") { "第 $it 段" })
+        again.edit("插入\n\n" + (0 until 20).joinToString("\n\n") { "第${it}段" })
         assertEquals(8, back.place(ReadingSection.BODY))
         assertEquals(8, back.state.value.jump?.row)
         assertEquals("doc", again.resumed()?.id)

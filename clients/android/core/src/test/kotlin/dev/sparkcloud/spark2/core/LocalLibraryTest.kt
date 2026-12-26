@@ -75,7 +75,7 @@ class LocalLibraryTest {
         library.save(other, 2, "另一篇", "正文 ![](attachments/x.png)")
         val (freed, words) = connection.clean(found.pictures, remains = true)
         assertEquals(30L + 7 + "旧的".toByteArray().size, freed)
-        assertTrue(words!!.contains("1 张"))
+        assertTrue(words!!.contains("1张"))
         val entry = library.entry(id)!!
         assertEquals(listOf("图 1.png", "b.png", "论文.pdf"), entry.files.map { it.name })
         assertEquals(3, entry.rev)
@@ -141,7 +141,7 @@ class LocalLibraryTest {
         assertEquals("https://a.example/story", page.state.value.original)
         // One picture lies at home, and nobody is asked for it by the loader of the app.
         assertNull(WebAddress.encrypted("https://192.168.1.1/x.png"))
-        assertEquals("有 1 张图片没有取到，可以在浏览器里看。", connection.clipper!!.states.value[id]!!.pictures)
+        assertEquals("有1张图片没有取到，可以在浏览器里看。", connection.clipper!!.states.value[id]!!.pictures)
         connection.ids()
         assertEquals("为什么存 开头 中间  图", connection.list(ShelfFilter()).state.value.items.single().summary)
 
@@ -271,7 +271,7 @@ class LocalLibraryTest {
 
     @Test fun longListsComeInPagesAndSearchLooksIntoNotes() = runTest {
         val library = library()
-        repeat(205) { library.collect(Clip("第 $it 篇", text = "正文 $it", id = "n%03d".format(it))) }
+        repeat(205) { library.collect(Clip("第${it}篇", text = "正文 $it", id = "n%03d".format(it))) }
         val connection = connection(library)
         val list = connection.list(ShelfFilter())
         list.reload()
@@ -555,7 +555,7 @@ class LocalLibraryTest {
         val many = "x![a](https://a.example/1.png)".repeat(1999) + "\n" + "y\n".repeat(500_000)
         assertEquals(1, pictures.take(many, emptyList(), isNew = true).files.size)
         val rest = pictures.take((1..36).joinToString("\n\n") { "![a](https://a.example/$it.png)" }, emptyList(), isNew = true)
-        assertTrue(rest.files.size == 24 && "还有 12 张没有存" in rest.note!!)
+        assertTrue(rest.files.size == 24 && "还有12张没有存" in rest.note!!)
         assertTrue(ReaderPage.parts(ArticleText("字".repeat(8_000_000), emptyList())).size > 1000)
     }
 }

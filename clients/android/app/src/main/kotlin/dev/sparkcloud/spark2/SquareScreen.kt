@@ -151,7 +151,7 @@ private fun ColumnScope.Sources(square: Square, place: Place) {
     LaunchedEffect(square) { square.directory.load() }
     val all = state.value?.sources.orEmpty().filter { it.active || it.followed }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 21.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Text(state.value?.let { "已关注 ${all.count { one -> one.followed }} 个，共 ${all.size} 个" }.orEmpty(), Modifier.weight(1f), color = Spark.colors.muted, style = Spark.status)
+        Text(state.value?.let { "已关注${all.count { one -> one.followed }}个，共${all.size}个" }.orEmpty(), Modifier.weight(1f), color = Spark.colors.muted, style = Spark.status)
         for (one in listOf("") + PublicDirectory.KINDS) Choice(if (one.isEmpty()) "全部" else PublicDirectory.kindTitle(one), kind == one) { kind = one }
     }
     Lines(square.directory::load) {
@@ -262,7 +262,7 @@ private fun PublicText(text: String, count: Int, load: suspend () -> List<ByteAr
     if (isMissing) Note("图片没有取到。", "重试") { tries += 1 }
     for (part in parts) when (part) {
         is PublicPictures.Part.Words -> PlainArticle(part.text)
-        is PublicPictures.Part.Picture -> pictures?.getOrNull(part.number)?.let { PublicPicture(it, "图片 ${part.number + 1}") } ?: if (!isMissing) Meta("图片 ${part.number + 1}，正在读取…") else Unit
+        is PublicPictures.Part.Picture -> pictures?.getOrNull(part.number)?.let { PublicPicture(it, "图片${part.number + 1}") } ?: if (!isMissing) Meta("图片${part.number + 1}，正在读取…") else Unit
     }
 }
 
@@ -307,9 +307,9 @@ fun PublishScreen(published: () -> Unit, close: () -> Unit) {
 @Composable
 private fun Writing(draft: PublicDraft, state: PublicDraft.State) {
     Meta("公开的是一份副本，这台 Cloud 的所有成员都能看到。私人笔记不会公开，以后改文章也不会改动它。")
-    if (state.removed > 0) Meta("已去掉 ${state.removed} 处私人批注或划线。")
+    if (state.removed > 0) Meta("已去掉${state.removed}处私人批注或划线。")
     if (state.hasPaths) Text("正文里有像是电脑文件位置的文字，请检查。", color = Spark.colors.warm, style = Spark.meta)
-    if (state.heic > 0) Meta("${state.heic} 张 HEIC 图片不能公开，已去掉。")
+    if (state.heic > 0) Meta("${state.heic}张 HEIC 图片不能公开，已去掉。")
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Meta("标题"); Field(state.title, draft::setTitle, "标题") }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Meta("公开昵称"); Field(state.nickname, draft::setNickname, "公开昵称", hint = "别人看到的名字") }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Meta("原文链接（可不填）"); Field(state.url, draft::setUrl, "原文链接", hint = "https://…", keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri)) }
@@ -320,8 +320,8 @@ private fun Writing(draft: PublicDraft, state: PublicDraft.State) {
             Meta("位置信息会去掉，图上的人脸和文字不会处理。")
             state.pictures.forEachIndexed { index, picture ->
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    picture.data?.let { PublicPicture(it, "图片 ${index + 1}", Modifier.size(64.dp)) }
-                    Column(Modifier.weight(1f)) { Toggle("图片 ${index + 1}", picture.problem ?: if (picture.data == null) "正在读取…" else "", picture.isOn, picture.data != null) { draft.setPicture(index, it) } }
+                    picture.data?.let { PublicPicture(it, "图片${index + 1}", Modifier.size(64.dp)) }
+                    Column(Modifier.weight(1f)) { Toggle("图片${index + 1}", picture.problem ?: if (picture.data == null) "正在读取…" else "", picture.isOn, picture.data != null) { draft.setPicture(index, it) } }
                 }
             }
             if (state.pictures.any { it.problem != null }) PlainButton("重新读取图片", run = draft::retryPictures)
@@ -374,7 +374,7 @@ fun PublicMarksScreen(page: ReaderPage, there: ShelfItem.Key, close: () -> Unit)
                 about.passages.forEach { passage ->
                     Panel {
                         Text(passage.words, maxLines = 6, overflow = TextOverflow.Ellipsis)
-                        if (passage.count > 0) Meta("${passage.count} 人划过")
+                        if (passage.count > 0) Meta("${passage.count}人划过")
                         passage.notes.forEach { PublicNote(it) }
                         PlainButton("看原文") { if (page.goTo(passage.words)) close() else tell(context, "手机上的这一篇没有这一段。") }
                     }

@@ -209,8 +209,8 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
                 private val over: Int = 0, private val isFull: Boolean = false) {
         val note get() = when {
             missing > 0 || over > 0 -> listOf(
-                if (over == 0) "" else if (isFull) "一篇最多存 ${LocalLibrary.MOST_FILES} 个附件，还有 $over 张图片没有存，可以在浏览器里看。" else "图片很多，还有 $over 张没有存。可以在右上角的菜单里点「把图片存到手机」接着存。",
-                if (missing == 0) "" else "有 $missing 张图片没有取到，可以在浏览器里看。").joinToString("")
+                if (over == 0) "" else if (isFull) "一篇最多存${LocalLibrary.MOST_FILES}个附件，还有${over}张图片没有存，可以在浏览器里看。" else "图片很多，还有${over}张没有存。可以在右上角的菜单里点「把图片存到手机」接着存。",
+                if (missing == 0) "" else "有${missing}张图片没有取到，可以在浏览器里看。").joinToString("")
             tiny > 0 && files.isEmpty() -> "网页里只有图标大小的图片，没有存下。"
             else -> null
         }
