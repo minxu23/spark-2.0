@@ -20,20 +20,20 @@ struct ReviewDesk: View {
 
     var body: some View {
         let place = workspace.reviewPlace
-        let position = Binding { workspace.reviewPositions[place] } set: { workspace.reviewPositions[place] = $0 }
+        let spot = workspace.reviewSpots(place)
         Group {
             switch place {
-            case .page(let page): ReviewPages(workspace: workspace, facts: facts, page: page, relationIndex: relationIndex, position: position) { organizing = true }
+            case .page(let page): ReviewPages(workspace: workspace, facts: facts, page: page, relationIndex: relationIndex, spot: spot) { organizing = true }
             case .ask:
                 if let jobs = workspace.jobs, workspace.isLocal {
-                    AskPage(workspace: workspace, jobs: jobs, relationIndex: relationIndex, position: position)
-                } else { SampleAskPage(workspace: workspace, position: position) }
-            case .topic(let name): TopicPage(workspace: workspace, name: name, position: position)
-            case .marks(let name): MarksPage(workspace: workspace, facts: facts, name: name, position: position)
+                    AskPage(workspace: workspace, jobs: jobs, relationIndex: relationIndex, spot: spot)
+                } else { SampleAskPage(workspace: workspace, spot: spot) }
+            case .topic(let name): TopicPage(workspace: workspace, name: name, spot: spot)
+            case .marks(let name): MarksPage(workspace: workspace, facts: facts, name: name, spot: spot)
             case .report(let id):
                 if let jobs = workspace.jobs, let draft = jobs.review.reports.first(where: { $0.id == id }) {
-                    ReportPage(workspace: workspace, jobs: jobs, draft: draft, facts: facts, position: position)
-                } else { ReviewPages(workspace: workspace, facts: facts, page: .reports, relationIndex: relationIndex, position: position) { organizing = true } }
+                    ReportPage(workspace: workspace, jobs: jobs, draft: draft, facts: facts, spot: spot)
+                } else { ReviewPages(workspace: workspace, facts: facts, page: .reports, relationIndex: relationIndex, spot: spot) { organizing = true } }
             }
         }
         .id(place)
@@ -54,7 +54,7 @@ private struct ReviewPages: View {
     let facts: ReviewFacts
     let page: ReviewPage
     let relationIndex: ContentRelationIndex
-    @Binding var position: String?
+    let spot: ScrollSpot
     let organize: () -> Void
     @State private var passage = Int(Date.now.timeIntervalSince1970 / 86_400)
     @State private var filter = "全部"
@@ -65,7 +65,7 @@ private struct ReviewPages: View {
     @State private var exporter = NotesExporter()
 
     var body: some View {
-        PageFrame(position: $position) { shape in
+        PageFrame(spot: spot) { shape in
             PageTitle("复盘")
             Section {
                 switch page {
@@ -105,7 +105,7 @@ private struct ReviewPages: View {
         let reports = history
         if !reports.isEmpty {
             PageHeading(text: "最近报告") { PageLink("全部") { workspace.show(.page(.reports)) } }
-            ForEach(reports.prefix(3)) { ArticleLine(workspace: workspace, article: $0).id($0.id) }
+            ForEach(reports.prefix(3)) { ArticleLine(workspace: workspace, article: $0).placed($0.id) }
         }
     }
 
@@ -140,7 +140,7 @@ private struct ReviewPages: View {
                 Text("共同主题：" + common.map { "\($0.name) \($0.count) 篇" }.joined(separator: "，")).font(.system(size: 14)).foregroundStyle(Theme.muted).padding(.top, 8)
             }
         }
-        ForEach(rows) { NotedArticle(workspace: workspace, row: $0, commentsOnly: filter == "有批注", exporter: exporter).id($0.id) }
+        ForEach(rows) { NotedArticle(workspace: workspace, row: $0, commentsOnly: filter == "有批注", exporter: exporter).placed($0.id) }
         if rows.isEmpty { Text(filter == "全部" ? "阅读时划线、写批注或读后感，会列在这里。" : "没有符合条件的笔记").foregroundStyle(Theme.muted).padding(.vertical, 18) }
     }
 
@@ -186,12 +186,12 @@ private struct ReviewPages: View {
             PageHeading(text: "主题综述") {
                 if roundups.count > 3 { PageLink(allRoundups ? "收起" : "全部 \(roundups.count) 篇") { allRoundups.toggle() } }
             }
-            ForEach(roundups.prefix(allRoundups ? roundups.count : 3)) { ArticleLine(workspace: workspace, article: $0).id($0.id) }
+            ForEach(roundups.prefix(allRoundups ? roundups.count : 3)) { ArticleLine(workspace: workspace, article: $0).placed($0.id) }
         }
         let history = history
         PageHeading(text: "历史报告") { Text("\(history.count) 篇").font(.system(size: 13)).foregroundStyle(Theme.muted) }
         ForEach(history) { report in
-            ArticleLine(workspace: workspace, article: report, extra: append(to: report)).id(report.id)
+            ArticleLine(workspace: workspace, article: report, extra: append(to: report)).placed(report.id)
         }
         if history.isEmpty { Text("还没有报告").foregroundStyle(Theme.muted).padding(.vertical, 18) }
     }
@@ -477,14 +477,14 @@ private struct MarksPage: View {
     let workspace: Workspace
     let facts: ReviewFacts
     let name: String
-    @Binding var position: String?
+    let spot: ScrollSpot
 
     var body: some View {
         let rows = facts.noted.filter { $0.article.tags.contains(name) && !$0.marks.isEmpty }
-        PageFrame(position: $position) { shape in
+        PageFrame(spot: spot) { shape in
             PageTitle(name)
             PageStatus(text: "\(rows.reduce(0) { $0 + $1.marks.count }) 处划线") { PageLink("全部文章") { workspace.show(.topic(name)) } }
-            ForEach(rows) { NotedArticle(workspace: workspace, row: $0).id($0.id) }
+            ForEach(rows) { NotedArticle(workspace: workspace, row: $0).placed($0.id) }
             if !shape.hasColumn { VStack(alignment: .leading, spacing: 0) { side }.padding(.top, 44) }
         } side: { side }
     }
@@ -498,17 +498,17 @@ private struct MarksPage: View {
 private struct TopicPage: View {
     let workspace: Workspace
     let name: String
-    @Binding var position: String?
+    let spot: ScrollSpot
 
     var body: some View {
         let articles = workspace.articles.filter { $0.tags.contains(name) }.sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }
         let related = ReviewFacts.ranked(articles.lazy.map { ($0.tags.filter { $0 != name }, 1) }).prefix(12)
-        PageFrame(position: $position) { shape in
+        PageFrame(spot: spot) { shape in
             PageTitle(name)
             PageStatus(text: "\(articles.count) 篇") {
                 if workspace.isLocal, !articles.isEmpty { PageLink("生成来龙去脉") { workspace.makeReport(ReportDraft(.topic, topic: name)) } }
             }
-            ForEach(articles) { ArticleLine(workspace: workspace, article: $0).id($0.id) }
+            ForEach(articles) { ArticleLine(workspace: workspace, article: $0).placed($0.id) }
             if articles.isEmpty { Text("没有这个主题的文章").foregroundStyle(Theme.muted).padding(.vertical, 18) }
             if !shape.hasColumn { VStack(alignment: .leading, spacing: 0) { side(Array(related)) }.padding(.top, 44) }
         } side: { side(Array(related)) }

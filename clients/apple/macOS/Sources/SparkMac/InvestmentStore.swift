@@ -118,7 +118,7 @@ final class InvestmentStore {
     private(set) var worth: [String: InvestmentWorth] = [:]
     private(set) var worthProblem = ""
     @ObservationIgnored private var savedWorth: [String: InvestmentWorth]?
-    var positions: [String: String] = [:]
+    let spots = ScrollSpots<String>()
     /// Reviews that are being written, by project and judgement.
     var reviews: [String: ThesisReview] = [:]
     var creating = false
@@ -216,7 +216,7 @@ final class InvestmentStore {
         longReports[id] = nil
         unanswered[id] = nil
         tabs[id] = nil
-        positions[id] = nil
+        spots(id).reset()
         reviews = reviews.filter { !$0.key.hasPrefix(id + "|") }
         if reviewing == id { reviewing = nil }
         if lastUsed == id { lastUsed = nil }

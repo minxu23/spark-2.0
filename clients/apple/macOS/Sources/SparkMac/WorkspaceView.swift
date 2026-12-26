@@ -33,6 +33,7 @@ struct WorkspaceView: View {
     @State private var chooseLibraryAfterDismissal = false
     @State private var searchServices = false
     @State private var listPosition: String?
+    @State private var shelfSpots = ScrollSpots<String>()
     @State private var showCapture = false
     @State private var captureURL = ""
     @State private var editingLayout = false
@@ -743,7 +744,7 @@ struct WorkspaceView: View {
             } else if let project = workspace.route.project {
                 InvestmentPage(workspace: workspace, id: project).id(project)
             } else {
-                ShelfView(workspace: workspace, position: $listPosition, discover: navigateManagement)
+                ShelfView(workspace: workspace, position: $listPosition, spots: shelfSpots, discover: navigateManagement)
             }
         case .today:
             TodayView(workspace: workspace)

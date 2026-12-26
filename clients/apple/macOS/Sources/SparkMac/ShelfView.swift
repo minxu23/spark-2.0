@@ -4,7 +4,10 @@ import SwiftUI
 struct ShelfView: View {
     @Environment(ReaderPreferences.self) private var prefs
     @Bindable var workspace: Workspace
+    /// The first row in sight, which the narrow list beside an open article starts at.
     @Binding var position: String?
+    /// How far down each list was left.
+    let spots: ScrollSpots<String>
     let discover: (ManagementRoute) -> Void
     @State private var filtering = false
 
@@ -46,14 +49,15 @@ struct ShelfView: View {
     // MARK: The list
 
     private var list: some View {
-        LibrarySearch(workspace: workspace, query: workspace.shelfQuery) { phase in
-            PageFrame(position: $position) { shape in
+        let key = [scope, query, workspace.place, workspace.ownership, "\(workspace.shelfOrder)"].joined(separator: "\n")
+        return LibrarySearch(workspace: workspace, query: workspace.shelfQuery) { phase in
+            PageFrame(spot: spots(key)) { shape in
                 let items = items(phase)
                 PageTitle(title)
                 Section {
                     PageStatus(text: status(items)) { tools }
                     if let items {
-                        ForEach(items) { ArticleLine(workspace: workspace, article: $0).id($0.id) }
+                        ForEach(items) { ArticleLine(workspace: workspace, article: $0).placed($0.id) }
                         if items.isEmpty { nothing }
                     } else { SearchWait(phase: phase) }
                     if !shape.hasColumn { VStack(alignment: .leading, spacing: 0) { side }.padding(.top, 44) }
@@ -61,6 +65,9 @@ struct ShelfView: View {
                     if hasTabs { tabs }
                 }
             } side: { side }
+            .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.5) { ids in
+                if let first = ids.first(where: { !Article.shelfTabs.contains($0) }) { position = first }
+            }
         }
     }
 
@@ -234,12 +241,11 @@ struct SearchPage: View {
     let workspace: Workspace
     /// Opens the search in the connected services.
     let services: () -> Void
-    @State private var position: String?
 
     var body: some View {
         let query = workspace.search.trimmingCharacters(in: .whitespacesAndNewlines)
         LibrarySearch(workspace: workspace, query: query) { phase in
-            PageFrame(column: false, position: $position) { _ in
+            PageFrame(column: false) { _ in
                 PageTitle("搜索")
                 if case .ready(let matches) = phase {
                     PageStatus(text: "「\(query)」，\(matches.count) 篇") {
@@ -250,6 +256,5 @@ struct SearchPage: View {
                 } else { SearchWait(phase: phase) }
             } side: { EmptyView() }
         }
-        .onChange(of: workspace.search) { position = nil }
     }
 }
