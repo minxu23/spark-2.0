@@ -8,6 +8,7 @@ enum InvestmentSheet: Identifiable {
     case sources, importing, intake, starters, subjects, assign, preview, calculation(InvestmentRecord?), plan(InvestmentRecord?)
     case round, cancelRound(InvestmentRecord), opinion(InvestmentRecord), critique(InvestmentRecord), reply(InvestmentRecord, Int)
     case writeMemo, memo(InvestmentRecord), renew(InvestmentRecord), renewed(InvestmentRecord)
+    case longReport
 
     var id: String {
         switch self {
@@ -45,6 +46,7 @@ enum InvestmentSheet: Identifiable {
         case .memo(let item): "memo" + item.id
         case .renew(let item): "renew" + item.id
         case .renewed(let item): "renewed" + item.id
+        case .longReport: "longReport"
         }
     }
 }
@@ -778,6 +780,9 @@ private struct InvestmentMaterials: View {
             if context.editable {
                 Button("手工录入…") { context.present(.manual) }
                 Button("从文件夹导入…") { context.present(.intake) }
+            }
+            if context.current, materials.filter(\.available).count > 1 {
+                Button("写长报告…") { context.present(.longReport) }.accessibilityIdentifier("research.report")
             }
         }
         if context.entry.outlook, let interviews = context.project.interviews { Text(interviews).font(.callout).foregroundStyle(Theme.muted).padding(.bottom, 6) }

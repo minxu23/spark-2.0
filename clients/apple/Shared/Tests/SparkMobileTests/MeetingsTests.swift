@@ -63,7 +63,8 @@ import Testing
                                                    piece("q", "本分会小结", of: "会", track: "电网", role: "theme")], category: "会议").first)
         #expect(group.general.map(\.item.id) == ["p"])
         let show = try #require(Gatherings.make([piece("e", "一期", of: "节目", role: "theme")], category: "播客").first)
-        #expect(show.talks.map(\.item.id) == ["e"])
+        // In a programme it is what several episodes say about one theme.
+        #expect(show.talks.isEmpty && show.pages.isEmpty && show.roundups.map(\.item.id) == ["e"])
     }
 
     @Test func shortVideosStandApartInAProgramme() throws {

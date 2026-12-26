@@ -1,0 +1,148 @@
+import Foundation
+import Testing
+@testable import SparkMobile
+
+@Suite struct LongReportTests {
+    static let outline = """
+    ## 报告标题
+    推理成本的两条路线
+
+    ## 副标题
+    电力先成为约束
+
+    ## 主题簇
+    ### T1. 推理成本
+    - 概括：单价下降
+    - 相关资料：[1][2]
+    - 核心张力：需求是否增长得更快
+    ### **T2. 电力供应**
+    - 概括：并网排队
+    - 相关资料：[3]
+
+    ## 全局判断
+    - J1. 成本下降，依据 [1]
+    """
+
+    @Test func anOutlineIsReadWithItsChapters() {
+        let read = LongReport.outline(Self.outline)
+        #expect(read.title == "推理成本的两条路线")
+        #expect(read.subtitle == "电力先成为约束")
+        #expect(read.chapters.map(\.topic) == ["推理成本", "电力供应"])
+        #expect(read.chapters.map(\.numbers) == [[1, 2], [3]])
+        #expect(read.chapters[0].tension == "需求是否增长得更快")
+        #expect(read.chapters[1].tension == "并网排队")
+    }
+
+    @Test func judgementsAndSignalsAreReadOutOfAReport() {
+        let body = """
+        ## 关键判断
+        **判断1：推理单价继续下降** [1]
+        展开说明。（依据 [2]）
+        **判断 2: 电力先成为约束**（依据 [3]）
+
+        ## 信号与展望
+        ### 可观测信号
+        - 并网排队时间超过4年 [3]
+        2. 单价半年降幅低于30%
+
+        ## 启示
+        - 不算信号
+        """
+        #expect(LongReport.judgements(in: body) == ["推理单价继续下降", "电力先成为约束"])
+        #expect(LongReport.signals(in: body) == ["并网排队时间超过4年", "单价半年降幅低于30%"])
+    }
+
+    @Test func headingsOfASectionStartAtTheSecondLevel() {
+        #expect(LongReport.section("```markdown\n# 一\n### 二\n```") == "## 一\n#### 二")
+        #expect(LongReport.section("## 一\n正文 #标签") == "## 一\n正文 #标签")
+    }
+
+    @Test func aLongTextIsCutBetweenParagraphs() {
+        let parts = LongReport.chunks(String(repeating: "甲", count: 60) + "\n" + String(repeating: "乙", count: 60), size: 100)
+        #expect(parts == [String(repeating: "甲", count: 60), String(repeating: "乙", count: 60)])
+        #expect(LongReport.chunks("", size: 100) == [""])
+    }
+
+    @Test func everyCardKeepsAShareOfTheRoom() {
+        let cards = (1...10).map { LongReport.Card(number: $0, title: "题\($0)", day: "", text: String(repeating: "字", count: 2000)) }
+        let text = LongReport.text(cards, room: 8000)
+        #expect(text.count <= 8100)
+        #expect(text.contains("[10]"))
+    }
+
+    @Test func theEstimateCountsTheCalls() {
+        let small = LongReport.estimate([1000, 1000], depth: .brief, smallRoom: 60_000, largeRoom: 60_000)
+        #expect(small.cardCalls == 2)
+        #expect(small.writeCalls == 6)
+        // Three parts and the card that joins them.
+        #expect(LongReport.estimate([80_000], depth: .brief, smallRoom: 60_000, largeRoom: 60_000).cardCalls == 4)
+    }
+
+    @MainActor @Test func theReportIsWrittenFromTheCardsAndKeptCardsAreNotAskedAgain() async throws {
+        let materials = (1...4).map { LongReport.Material(id: "\($0)", title: "资料\($0)", day: "2026-12-0\($0)", text: "正文\($0)") }
+        var asked = [String]()
+        let small: LongReport.Ask = { prompt, _, _ in
+            if prompt.contains("资料3") { throw LongReport.Problem("读不了") }
+            asked.append("card")
+            return "## 一句话主旨\n内容"
+        }
+        let large: LongReport.Ask = { prompt, _, _ in
+            asked.append("large")
+            if prompt.contains("设计一份洞察报告的骨架") { return Self.outline }
+            return "## 一节\n见 [1]"
+        }
+        let cards = LongReport.Cards()
+        var steps = [LongReport.Step]()
+        let result = try await LongReport.write(materials, focus: "推理", depth: .brief, smallRoom: 60_000, largeRoom: 60_000, maker: "甲", cards: cards,
+                                                small: small, large: large) { steps.append($0) }
+        #expect(result.title == "推理成本的两条路线")
+        #expect(result.failed == ["资料3"])
+        #expect(result.body.contains("| 第1章 | 推理成本 |"))
+        #expect(result.body.contains("有1篇没有读成"))
+        // Head, two chapters and tail after the outline.
+        #expect(asked.filter { $0 == "large" }.count == 5)
+        #expect(steps.last == .writing(done: 3, of: 4))
+        asked = []
+        _ = try await LongReport.write(materials, focus: "推理", depth: .brief, smallRoom: 60_000, largeRoom: 60_000, maker: "甲", cards: cards, small: small, large: large) { _ in }
+        #expect(!asked.contains("card"))
+    }
+
+    @MainActor @Test func manyCardsReachASmallModelAndAFailedEndIsNotPaidTwice() async throws {
+        let materials = (1...60).map { LongReport.Material(id: "\($0)", title: "资料\($0)", day: "", text: "正文") }
+        var written = [String](), broken = true
+        let large: LongReport.Ask = { prompt, _, _ in
+            #expect(prompt.count <= 16_000)
+            written.append(prompt)
+            if prompt.contains("批次要点，保留") {
+                // Every article that went into a batch is still named in its shorter form.
+                return prompt.matches(of: /===== \[\d+\]/).map { String($0.0.filter(\.isNumber)) }.joined(separator: " ")
+            }
+            if prompt.contains("设计一份洞察报告的骨架") { return Self.outline }
+            if prompt.contains("的收尾部分"), broken { broken = false; throw LongReport.Problem("超时") }
+            return "## 一节"
+        }
+        let small: LongReport.Ask = { _, _, _ in String(repeating: "卡", count: 1500) }
+        let cards = LongReport.Cards()
+        func run() async throws -> LongReport.Result {
+            try await LongReport.write(materials, focus: "", depth: .brief, smallRoom: 16_000, largeRoom: 16_000, maker: "甲",
+                                       cards: cards, small: small, large: large) { _ in }
+        }
+        await #expect(throws: LongReport.Problem.self) { _ = try await run() }
+        let outline = try #require(written.first { $0.contains("设计一份洞察报告的骨架") })
+        #expect(outline.contains("59 60"))
+        let before = written.count
+        _ = try await run()
+        #expect(written.count == before + 1)
+    }
+
+    @MainActor @Test func aModelThatAlwaysFailsStopsTheWork() async {
+        let materials = (1...20).map { LongReport.Material(id: "\($0)", title: "资料\($0)", day: "", text: "正文") }
+        var asked = 0
+        await #expect(throws: LongReport.Problem.self) {
+            _ = try await LongReport.write(materials, focus: "", depth: .brief, smallRoom: 60_000, largeRoom: 60_000, maker: "甲", cards: LongReport.Cards(),
+                                           small: { _, _, _ in asked += 1; throw LongReport.Problem("没有密钥") },
+                                           large: { _, _, _ in "" }) { _ in }
+        }
+        #expect(asked <= 2 * LongReport.atOnce + 1)
+    }
+}

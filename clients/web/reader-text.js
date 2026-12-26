@@ -364,5 +364,36 @@ globalThis.createReaderText = () => {
       published: day(found.发布时间), collected: day(found.收录时间) };
   }
 
-  return { languages, ranges, choices, defaults, checked, load, save, apply, survey, written, html, text, pairs, quote, sourceLines };
+  // What stands before the text of an article and is about it: facts, the list of an episode, the first words of the
+  // publisher and the address. What the line under the title says is left out, and the rest goes behind the text.
+  const fact = /^(?:- )?(作者|author|发表于|发表时间|发布时间|播出时间|published|时长)[:：]\s*(.*)$/i;
+  const listed = /^- (来源|收录时间|说明)[:：]\s*(.*)$/;
+  function opening(paragraphs, { updated = 0, source = "", episode = false } = {}) {
+    const told = new Set(), after = [];
+    const same = value => {
+      const [, y, month, day] = /^(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?$/.exec(value) ?? [];
+      const shown = new Date(updated * 1000);
+      return !!y && updated > 0 && shown.getFullYear() === Number(y) && shown.getMonth() + 1 === Number(month) && shown.getDate() === Number(day);
+    };
+    const said = (name, value) => /^(发表于|发表时间|发布时间|播出时间|published)$/i.test(name) ? same(value)
+      : /^(作者|author|来源)$/i.test(name) ? value === source : name === "时长" && /^约\s*[0:]+$/.test(value);
+    let about = false;
+    for (let index = 0; index < paragraphs.length; index++) {
+      const words = String(paragraphs[index]).trim();
+      const lines = words.split("\n").map(line => line.trim()).filter(Boolean);
+      const address = /^原网页：\S+$/.test(words);
+      const parts = lines.flatMap(line => line.split(" · ")).map(part => fact.exec(part) ?? (episode ? listed.exec(part) : null));
+      const facts = parts.length > 0 && parts.every(Boolean) && (episode || lines.every(line => !line.startsWith("- ")));
+      // A quote belongs here only with the address right below it, as the phone writes an episode.
+      if (!address && !facts && !(words.startsWith(">") && /^原网页：\S+$/.test(String(paragraphs[index + 1] ?? "").trim())))
+        return about ? { told, after } : { told: new Set(), after: [] };
+      about ||= address || facts;
+      if (facts && parts.every(([, name, value]) => said(name, value.trim()))) told.add(index);
+      else after.push(index);
+    }
+    // There is no text to go behind.
+    return { told, after: [] };
+  }
+
+  return { languages, ranges, choices, defaults, checked, load, save, apply, survey, written, html, text, pairs, quote, sourceLines, opening };
 };

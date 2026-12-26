@@ -17,6 +17,14 @@ struct YouTubeCaptionSelectionTests {
         return try JSONSerialization.data(withJSONObject: info)
     }
 
+    @Test func copiesOfUploadedCaptionsAreNoRecognition() throws {
+        let both = ["en-GB": "vtt", "zh-CN": "vtt"]
+        let copied = try listing(manual: both, automatic: both)
+        #expect(try YouTubeCaptions.select(copied) == .init(code: "zh-CN", manual: true))
+        let recognized = try listing(manual: both, automatic: ["en": "vtt", "zh-Hans": "vtt"])
+        #expect(try YouTubeCaptions.select(recognized) == .init(code: "en-GB", manual: true))
+    }
+
     @Test func ignoresUnrelatedManualAndPrefersUploaderRegionalTrack() throws {
         let unrelated = try listing(language: "en", manual: ["fr": "vtt"],
                                     automatic: ["en-orig": "vtt", "en": "vtt"])

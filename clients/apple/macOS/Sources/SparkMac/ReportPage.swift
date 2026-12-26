@@ -1,4 +1,5 @@
 import SwiftUI
+import SparkMobile
 
 /// Chooses the articles of a report, shows how it is written, and holds the draft until it is saved.
 struct ReportPage: View {
@@ -18,6 +19,7 @@ struct ReportPage: View {
             case .running: running
             case .draft: text
             }
+            if draft.stage == .choosing, draft.isWorthKeeping { PageLink("放弃草稿") { confirmsDrop = true }.frame(height: 34).padding(.top, 10) }
             if !draft.error.isEmpty { Text(draft.error).foregroundStyle(.red).textSelection(.enabled).padding(.top, 14).accessibilityIdentifier("review.report.error") }
             if !shape.hasColumn { VStack(alignment: .leading, spacing: 0) { side }.padding(.top, 44) }
         } side: { side }
@@ -43,13 +45,14 @@ struct ReportPage: View {
             if draft.kind == .claims, index == 0 || index == materials.old {
                 Text(index < materials.old ? "较早的资料" : "之后的资料").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.muted).padding(.top, 16)
             }
-            MaterialToggle(article: article, isOn: Binding { !draft.excluded.contains(article.id) } set: { on in
+            MaterialToggle(article: article, note: relevance(article.id), isOn: Binding { !draft.excluded.contains(article.id) } set: { on in
                 if on { draft.excluded.remove(article.id) } else { draft.excluded.insert(article.id) }
             }).padding(.bottom, 12).overlay(alignment: .bottom) { Theme.rule.frame(height: 1) }
         }
+        if draft.kind == .long, !draft.remark.isEmpty { Text(draft.remark).font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 12) }
         if let problem { Text(problem).font(.system(size: 14.5)).foregroundStyle(Theme.muted).padding(.top, 18) }
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Button { settings = true } label: { Text(cost).font(.system(size: 14)).foregroundStyle(Theme.muted).multilineTextAlignment(.leading).contentShape(Rectangle()) }
+            Button { settings = true } label: { Text(draft.kind == .long ? workspace.longReportCost(draft, materials.items.filter { !draft.excluded.contains($0.id) }) : cost).font(.system(size: 14)).foregroundStyle(Theme.muted).multilineTextAlignment(.leading).contentShape(Rectangle()) }
                 .buttonStyle(.plain).help("设置模型")
                 .popover(isPresented: $settings) { Form { ModelPanel(jobs: jobs) }.formStyle(.grouped).frame(width: 520, height: 570) }
             Spacer(minLength: 0)
@@ -81,7 +84,37 @@ struct ReportPage: View {
                 ForEach(orderedUnique((draft.topic.isEmpty ? [] : [draft.topic]) + known), id: \.self) { Text($0).tag($0) }
             }.secondaryPicker().fixedSize()
         case .picked: EmptyView()
+        case .long: longControls
         }
+    }
+
+    @ViewBuilder private var longControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if draft.picked.isEmpty {
+                HStack(spacing: 10) {
+                    TextField("主题，例如：AI推理成本", text: $draft.topic).textFieldStyle(.roundedBorder)
+                        .onSubmit { workspace.searchLongReport(draft) }.accessibilityIdentifier("review.report.topic")
+                    if draft.searching {
+                        ProgressView().controlSize(.small).accessibilityLabel("正在检索")
+                        PageLink("停止") { jobs.review.stop() }
+                    } else {
+                        PageButton("检索相关资料") { workspace.searchLongReport(draft) }
+                            .disabled(jobs.review.pending || draft.topic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .accessibilityIdentifier("review.report.search")
+                    }
+                }
+                Text("检索会调用模型，最多\(TopicFinder.calls)次。相关度3分以上的自动选中。").font(.system(size: 13)).foregroundStyle(Theme.muted)
+            }
+            TextField("关注点（可不填）", text: $draft.focus, axis: .vertical).textFieldStyle(.roundedBorder).lineLimit(1...4)
+            PageChoice(names: LongReport.Depth.allCases.map(\.rawValue), choice: Binding { draft.depth.rawValue } set: {
+                draft.depth = LongReport.Depth(rawValue: $0) ?? .standard
+            }).padding(.leading, -10)
+            Text("\(draft.depth.chapters)章，\(draft.depth.length)").font(.system(size: 13)).foregroundStyle(Theme.muted)
+        }
+    }
+
+    private func relevance(_ id: String) -> String? {
+        draft.kind == .long && draft.picked.isEmpty ? draft.found.first { $0.id == id }.map { "相关度\($0.relevance)" } : nil
     }
 
     // MARK: Meanwhile
@@ -91,7 +124,7 @@ struct ReportPage: View {
         PageStatus(text: "正在生成，离开这一页不会中断") {}
         ForEach(draft.steps.indices, id: \.self) { index in
             HStack {
-                Text(draft.steps[index]).font(.system(size: 15.5, weight: index == draft.step ? .semibold : .regular))
+                Text(draft.steps[index] + (index == draft.step && !draft.detail.isEmpty ? " " + draft.detail : "")).font(.system(size: 15.5, weight: index == draft.step ? .semibold : .regular))
                     .foregroundStyle(index > draft.step ? Theme.muted : Theme.ink)
                 Spacer(minLength: 0)
                 if index < draft.step { Image(systemName: "checkmark").foregroundStyle(prefs.accent).accessibilityLabel("已完成") }

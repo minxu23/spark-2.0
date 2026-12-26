@@ -172,7 +172,7 @@ struct GatheredListing: View {
 
     func item(_ key: ShelfItem.Key) -> ShelfItem? {
         for group in groups ?? [] {
-            if let talk = (group.talks + group.shorts + group.pages + (group.overview.map { [$0] } ?? [])).first(where: { $0.id == key }) { return talk.item }
+            if let talk = group.all.first(where: { $0.id == key }) { return talk.item }
         }
         return nil
     }
@@ -523,8 +523,11 @@ struct ShowPage: View {
     @Binding var selection: ShelfItem.Key?
     @Environment(Place.self) private var place
     @State private var work = RowWork()
-    @State private var isShort = false
+    @State private var part = Part.all
     @State private var shown = Gathered.page
+
+    /// The kinds of what a programme holds. Only those that are there can be chosen.
+    private enum Part: Hashable { case all, episodes, shorts, roundups }
 
     private func open(_ talk: Talk) { place.open(talk, at: .page, of: connection, beside: marks ? $selection : nil) }
 
@@ -537,14 +540,18 @@ struct ShowPage: View {
                     Button { open(page) } label: { HStack { Text(simplified: page.title).lettered(.summary).foregroundStyle(Color.tone(.ink)); Spacer(); Chevron() }.contentShape(.rect) }
                         .buttonStyle(.plain).linedRow(top: 8, bottom: 8)
                 }
-                if !group.shorts.isEmpty, !group.talks.isEmpty {
-                    Chips(choices: [("全部", false), ("简讯", true)], chosen: [isShort]) { isShort = $0; shown = Gathered.page }.plainRow()
+                let parts: [(title: String, value: Part, talks: [Talk])] = [("播客", .episodes, group.talks), ("简讯", .shorts, group.shorts), ("综述", .roundups, group.roundups)]
+                    .filter { !$0.talks.isEmpty }
+                // What was chosen may be gone, such as after the last short was deleted.
+                let chosen = parts.first { $0.value == part }
+                if parts.count > 1 {
+                    Chips(choices: [("全部", Part.all)] + parts.map { ($0.title, $0.value) }, chosen: [chosen?.value ?? .all]) { part = $0; shown = Gathered.page }.plainRow()
                 }
-                let talks = isShort || group.talks.isEmpty ? group.shorts : group.talks
+                let talks = chosen?.talks ?? parts.flatMap(\.talks).sorted { ($0.moment, $1.item.id) > ($1.moment, $0.item.id) }
                 ForEach(Gathered.months(Array(talks.prefix(shown))), id: \.title) { month in
                     Gathered.heading(month.title)
                     ForEach(month.talks) { talk in
-                        TalkRow(connection: connection, talk: talk, work: work, extra: [Gatherings.day(talk.moment)], isLast: talk.id == month.talks.last?.id,
+                        TalkRow(connection: connection, talk: talk, work: work, extra: [talk.role == .theme ? "主题综述" : "", Gatherings.day(talk.moment)], isLast: talk.id == month.talks.last?.id,
                                 chosen: marks && selection == talk.id) { open(talk) }
                     }
                 }

@@ -91,8 +91,70 @@ extension ArticleFacts {
             // A name that was shortened or put in order is not the same words.
             case "作者", "author": value == author
             case "时长": seconds != nil && FeedReader.seconds(value) == seconds
-            default: published != nil && value.wholeMatch(of: /\d{4}[-\/年]\d{1,2}[-\/月]\d{1,2}/) != nil && Self.moment(value) == published
+            // The text names the day, and the moment behind the title may say the hour too.
+            default: value.wholeMatch(of: /\d{4}[-\/年]\d{1,2}[-\/月]\d{1,2}日?/) != nil && isSameDay(Self.moment(value))
             }
         }
+    }
+
+    private func isSameDay(_ moment: Int?) -> Bool {
+        guard let moment, let published else { return false }
+        return Calendar.current.isDate(Date(timeIntervalSince1970: Double(moment)), inSameDayAs: Date(timeIntervalSince1970: Double(published)))
+    }
+
+    /// What may stand in the list at the start of an episode or a talk of Spark 1.0, besides the facts.
+    private static var listed: Regex<(Substring, Substring)> { /(?:- )?(来源|收录时间|说明)[:：]/ }
+
+    /// What stands before the text of an article and is about it: facts, the list of an episode of Spark 1.0, the first words
+    /// of the publisher and the address. What the page says above its title or beside its button is left out,
+    /// and the rest goes behind the text. The text itself keeps the order, so marks and places stay where they are.
+    /// `said` counts the places of the blocks, `after` holds their ids.
+    func opening(_ blocks: [ArticleBlock], isEpisode: Bool, source: String?, original: URL?) -> (said: Set<Int>, after: [Int]) {
+        func isAddress(_ block: ArticleBlock?) -> Bool {
+            if case .paragraph(let text) = block?.kind { text.hasPrefix("原网页：") && !text.contains(where: \.isNewline) } else { false }
+        }
+        func isFacts(_ line: String, listed: Bool) -> Bool {
+            line.utf8.count <= 1000 && line.components(separatedBy: " · ").allSatisfy {
+                $0.prefixMatch(of: Self.label) != nil || listed && $0.prefixMatch(of: Self.listed) != nil
+            }
+        }
+        /// "About 0:00" is what Spark 1.0 wrote when it did not know the length.
+        func isSaid(_ line: String) -> Bool {
+            if isKnown(line, original) { return true }
+            guard let found = line.prefixMatch(of: Self.label) ?? line.prefixMatch(of: Self.listed) else { return false }
+            let value = Self.value(line[found.range.upperBound...])
+            switch found.1 {
+            case "来源": return value == source
+            case "时长":
+                guard value.hasPrefix("约") else { return false }
+                let length = Self.value(value.dropFirst()), told = FeedReader.seconds(length)
+                if !length.isEmpty, length.allSatisfy({ $0 == "0" || $0 == ":" }) { return true }
+                return told > 0 && seconds.map { abs($0 - told) <= 60 } == true
+            default: return false
+            }
+        }
+        var said = Set<Int>(), after = [Int](), isAbout = false
+        for (place, block) in blocks.enumerated() {
+            let lines: [String]
+            switch block.kind {
+            case .paragraph(let text) where isAddress(block):
+                isAbout = true
+                lines = [text]
+            case .paragraph(let text) where text.split(whereSeparator: \.isNewline).allSatisfy({ isFacts(String($0), listed: false) }):
+                isAbout = true
+                lines = text.split(whereSeparator: \.isNewline).map(String.init)
+            case .item(let text, _, 0) where isEpisode && isFacts(text, listed: true):
+                isAbout = true
+                lines = [text]
+            // A quote belongs here only with the address right below it, as the phone writes an episode.
+            case .quote where isAddress(blocks.dropFirst(place + 1).first):
+                lines = []
+            default:
+                return isAbout ? (said, after) : ([], [])
+            }
+            if !lines.isEmpty && lines.allSatisfy(isSaid) { said.insert(place) } else { after.append(block.id) }
+        }
+        // There is no text to go behind.
+        return (said, [])
     }
 }

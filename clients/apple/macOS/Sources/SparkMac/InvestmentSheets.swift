@@ -45,6 +45,7 @@ struct InvestmentSheetView: View {
             case .memo(let memo): InvestmentMemoSheet(entry: entry, memo: memo)
             case .renew(let decision): InvestmentRenewForm(store: store, project: project, decision: decision)
             case .renewed(let decision): InvestmentRenewedSheet(entry: entry, decision: decision)
+            case .longReport: InvestmentLongReportSheet(workspace: workspace, project: project)
             }
         } else { InvestmentFrame("项目不可用") { Text(project.contains("/") ? "你已不在这个项目里，或者项目已被移除。" : "项目文件已被移动或删除。") } }
     }
