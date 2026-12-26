@@ -122,6 +122,8 @@ import SparkCore
     /// More articles at once wait for a tap.
     public nonisolated static let mostDirect = AgentPlan.mostDirect
     nonisolated static let cannot = "这个我做不了"
+    /// Whether a word of the model begins by saying that it cannot do this. Small models do not keep to the exact words.
+    nonisolated static func refuses(_ words: String) -> Bool { words.split(separator: "。", maxSplits: 1).first?.contains(/做不了|做不到|没法替你|没有这个功能/) == true }
     nonisolated static let rounds = 3, mostListed = 120, mostReads = 5
     /// So much of the library goes to the model for one word of the person.
     private nonisolated static let mostData = 24_000, mostCalls = 8, mostOperations = 30, mostRefusals = 100
@@ -296,7 +298,7 @@ import SparkCore
         let client = try episodes.chosen(), complete = episodes.ask(.organizer, client), catalog = try await catalog()
         // What was cut off once must not come back.
         await library.forgetAnswers(for: .organizer)
-        var prompt = prompt(catalog), room = Self.mostData, reads = 0, questions = 0, reply = AgentPlan.Reply()
+        var prompt = prompt(catalog), room = Self.mostData, reads = 0, questions = 0, isReminded = false, reply = AgentPlan.Reply()
         for round in 0...Self.rounds {
             let answer = try await complete(prompt, 4000, 180)
             questions += 1
@@ -304,6 +306,11 @@ import SparkCore
             await library.forgetAnswers(for: .organizer)
             try Task.checkCancellation()
             reply = try AgentPlan.read(answer)
+            if reply.isPromise, !isReminded, round < Self.rounds {
+                isReminded = true
+                prompt += "\n\n===== 你刚才的回答 =====\n\(answer.short(2000))\n\n你说了要做，可是没有给指令，所以什么都不会发生。请重新回一个 JSON：要做就把指令写进 plans，要先看数据就用 tools，缺信息就在 reply 里问我。"
+                continue
+            }
             if reply.tools.isEmpty { break }
             guard round < Self.rounds else { throw AgentPlan.Wrong("查了\(Self.rounds)轮还没有结果。请说得具体一些。") }
             status = "正在查资料库…"
@@ -338,11 +345,11 @@ import SparkCore
         }
         try Task.checkCancellation()
         if reply.dropped > 0 { cards.append(Card(problem: "还有\(reply.dropped)条超过了一次\(AgentPlan.most)条，没有采用。")) }
-        if cards.isEmpty, reply.words.hasPrefix(Self.cannot) {
-            let reason = reply.words.dropFirst(Self.cannot.count).drop { "。， \n".contains($0) }
+        if cards.isEmpty, Self.refuses(reply.words) {
+            let reason = reply.words.dropFirst(reply.words.hasPrefix(Self.cannot) ? Self.cannot.count : 0).drop { "。， \n".contains($0) }
             note(reason.isEmpty ? reply.words : String(reason), asked: asked)
         }
-        return Message(isMine: false, text: reply.words, cards: cards, model: client.choice.model, questions: questions)
+        return Message(isMine: false, text: Self.plain(reply.words), cards: cards, model: client.choice.model, questions: questions)
     }
 
     /// The conversation about the library answers what the articles say, with its sources. The answer stays there too.
@@ -373,7 +380,7 @@ import SparkCore
             (card.operation.map { done[$0] == true ? "[已撤销] " : "[已执行] " } ?? (card.isDismissed ? "[我不要这条] " : "[还没执行] ")) + card.source
         }.joined(separator: "\n")
         // A small model that reads its own refusal refuses again.
-        var talk = messages.filter { $0.isMine || !$0.text.hasPrefix(Self.cannot) }.suffix(20).map { ($0.isMine ? "我：" : "你：") + $0.text.short($0.turn == nil ? 2000 : 500) }
+        var talk = messages.filter { $0.isMine || !Self.refuses($0.text) }.suffix(20).map { ($0.isMine ? "我：" : "你：") + $0.text.short($0.turn == nil ? 2000 : 500) }
         while talk.count > 1, talk.reduce(0, { $0 + $1.count }) > 8000 { talk.removeFirst() }
         facts.history = talk.joined(separator: "\n")
         return OrganizerPrompt.text(facts)
@@ -397,7 +404,7 @@ import SparkCore
         case "list_articles":
             let all = try meant()
             return (["共\(all.count)篇" + (all.count > Self.mostListed ? "，只列最近的\(Self.mostListed)篇" : "")] + all.prefix(Self.mostListed).map {
-                "\(number($0.id)) | \($0.title.replacing("\n", with: " ").short(80)) | \(($0.source.isEmpty ? $0.category : $0.source).short(30)) | \($0.day)"
+                "\(number($0.id)) | \($0.title.replacing("\n", with: " ").short(80)) | \(($0.source.isEmpty ? $0.category : $0.source).short(30)) | \($0.day) | \($0.tags.isEmpty ? "没有标签" : $0.tags.joined(separator: "、").short(80))"
             }).joined(separator: "\n")
         case "read_article":
             guard let text = try await library.rest(try one().id)?.text else { throw AgentPlan.Wrong("这一篇还没有正文。") }
@@ -407,6 +414,11 @@ import SparkCore
             return lines.isEmpty ? "没有读后感和划线。" : lines.short(3000)
         default: throw AgentPlan.Wrong("没有这个工具。")
         }
+    }
+
+    /// The short numbers are only between Spark and the model.
+    nonisolated static func plain(_ words: String) -> String {
+        words.replacing(/[（(]编号\s*#?\d+[）)]/, with: "").replacing(/编号\s*#?\d+(?:的)?(?:那篇|这篇|的文章)?/, with: "")
     }
 
     nonisolated static func part(of text: String, _ heading: String) throws -> String {
