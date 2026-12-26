@@ -1,0 +1,317 @@
+package dev.sparkcloud.spark2.core
+
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The brief that the phone writes once a day. All material is made up, and so is the model. The cases are those of `DailyBriefTests.swift`. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class DailyBriefTest {
+    private val root: File = Files.createTempDirectory("spark-brief").toFile()
+    private var time = NOW
+    private val asked = mutableListOf<String>()
+    private var model: (String) -> String = { ANSWER }
+    private val keys = object : ModelKeys {
+        val all = mutableMapOf<String, String>()
+        override fun key(name: String) = all[name]
+        override fun set(name: String, key: String): Boolean { all[name] = key; return true }
+    }
+    private val load = object : FeedSource.Load {
+        override suspend fun load(address: String, body: String?, mark: String?) = throw WebLoader.Refused(404)
+        override suspend fun load(address: String, body: String?, mark: String?, headers: Map<String, String>) = throw WebLoader.Refused(404)
+    }
+
+    @After fun clean() { root.deleteRecursively() }
+
+    private fun TestScope.session(choice: ModelChoice? = ModelChoice(ModelChoice.Provider.OPEN_ROUTER, "maker/weak")) = StandardTestDispatcher(testScheduler).let { here ->
+        MobileSession(MemoryStore(), FakeService(), backgroundScope, here, File(root, "Reading"),
+            Standalone(LocalLibrary(File(root, "Local"), here) { time }, { throw PageReader.Offline() }, { _, _ -> throw IOException("gone") }, { PictureFitter.Answer.Missing }, load, keys, { question ->
+                val prompt = json.parseToJsonElement(question.body).jsonObject["messages"]!!.jsonArray[0].jsonObject["content"]!!.jsonPrimitive.content
+                asked += prompt
+                ModelClient.Reply(200, """{"choices":[{"finish_reason":"stop","message":{"content":${json.encodeToString(model(prompt))}}}]}""")
+            })) { time }.also {
+            it.showLibrary()
+            if (choice != null) assertNull(it.episodes!!.assistant.save(choice, "synthetic"))
+        }
+    }
+
+    private suspend fun MobileSession.add(id: String, title: String, body: String = "说的是电网。", category: String = "信息", hoursAgo: Int = 1, origin: String? = null) {
+        val at = time - hoursAgo * 3600L
+        library!!.make(LocalLibrary.Entry(id = id, title = title, rev = 1, created = at, updated = at, category = category, source = "某来源", origin = origin), body)
+    }
+
+    private suspend fun TestScope.write(session: MobileSession) {
+        session.writeBrief()
+        runCurrent()
+        session.episodes!!.finished()
+    }
+
+    private val MobileSession.jobs get() = episodes!!.state.value.jobs
+    private val MobileSession.status get() = episodes!!.briefStatus(episodes!!.state.value, episodes!!.assistant.state.value)
+    private suspend fun MobileSession.briefs() = library!!.all().filter { it.category == "简报" }
+    private suspend fun MobileSession.card() = openLibrary()!!.edition()
+
+    @Test fun oneADayWithTheStrongModel() = runTest {
+        val session = session()
+        session.add("a", "甲", hoursAgo = 1)
+        session.add("b", "乙", hoursAgo = 2, origin = "one")
+        session.add("old", "旧的", hoursAgo = 30)
+        session.add("report", "报告", category = "报告")
+        write(session)
+        val job = session.jobs.single()
+        assertEquals(job.words, Episodes.Job.Step.DONE, job.step)
+        assertTrue(job.isBrief && job.review == null && job.hasPage)
+        assertNull(session.status)
+        val prompt = asked.single()
+        assertTrue("《甲》" in prompt && "《乙》" in prompt && "旧的" !in prompt && "《报告》" !in prompt)
+        assertTrue(prompt, "（某来源，${day(time - 3600)} 收到）" in prompt)
+        val brief = session.briefs().single()
+        // Not the model for everything else.
+        assertEquals("OpenRouter · anthropic/claude-sonnet-5.6", brief.writer)
+        assertEquals("今日简报", brief.source)
+        assertEquals("one", brief.origin)
+        assertEquals(listOf("b", "a"), brief.sources)
+        val edition = session.card()!!
+        assertEquals(Edition.Kind.BRIEF, edition.kind)
+        assertEquals("电网排队变长[1]。储能在补位[2][1]。", edition.words)
+        session.add("c", "丙", hoursAgo = 0)
+        write(session)
+        assertEquals(1, asked.size)
+        // The next day has only what came since.
+        assertTrue(!session.episodes!!.isBriefDue())
+        time += 86_400
+        assertTrue(session.episodes!!.isBriefDue())
+        time -= 86_400
+        // A start of Spark forgets nothing.
+        val next = session(null)
+        write(next)
+        assertEquals(1, asked.size)
+    }
+
+    @Test fun nothingNewCostsNothing() = runTest {
+        val session = session()
+        session.add("note", "一条随手记", "记下一句话。", category = "随手记", hoursAgo = 90)
+        write(session)
+        assertTrue(asked.isEmpty() && session.jobs.isEmpty() && session.episodes!!.isBriefDue())
+        assertEquals(Edition.Kind.NOTE, session.card()!!.kind)
+    }
+
+    @Test fun highlightsGoToTheModel() = runTest {
+        val session = session()
+        session.add("a", "甲")
+        val mark = Highlight(section = ReadingSection.BODY, paragraph = 0, leaf = 0, start = 0, seal = PassageSeal.of("说的是".points(), 0, 3), quote = "说的是", note = "要跟进", created = time - 100, updated = time - 100)
+        session.openLibrary()!!.store.change(ShelfItem.Key(ResourceKind.DOC, "a")) { it.copy(highlights = listOf(mark)) }
+        write(session)
+        assertTrue("- 说的是（我的批注：要跟进）" in asked.single())
+    }
+
+    @Test fun whatFailedSaysSoAndIsTriedAgain() = runTest {
+        model = { "没有出处的一段话。" }
+        val session = session()
+        session.add("a", "甲")
+        write(session)
+        assertTrue((session.status as Episodes.BriefStatus.Failed).why.contains("出处"))
+        assertTrue(session.briefs().isEmpty())
+        model = { "电网排队变长 [1]。" }
+        session.episodes!!.retry(session.jobs.single().id)
+        runCurrent()
+        session.episodes!!.finished()
+        assertNull(session.status)
+        assertEquals(2, asked.size)
+        assertEquals(1, session.briefs().size)
+    }
+
+    /** The days of one that was never written belong to the next. */
+    @Test fun anUnwrittenOneLeavesItsDaysToTheNext() = runTest {
+        model = { throw PageReader.Offline() }
+        val session = session()
+        session.add("a", "甲", hoursAgo = 20)
+        write(session)
+        assertTrue(session.status is Episodes.BriefStatus.Waiting)
+        model = { "电网 [1]。" }
+        time += 86_400
+        write(session)
+        assertEquals(Episodes.Job.Step.DONE, session.jobs.single().step)
+        assertTrue("《甲》" in asked.last())
+    }
+
+    @Test fun noModelIsPickedWhereNobodyKnowsAStrongOne() = runTest {
+        val session = session(ModelChoice(ModelChoice.Provider.COMPATIBLE, "small", "https://models.example/v1"))
+        val assistant = session.episodes!!.assistant
+        session.add("a", "甲")
+        write(session)
+        assertTrue(session.jobs.isEmpty())
+        assertEquals(Episodes.BriefStatus.NeedsModel, session.status)
+        assertTrue(assistant.setBriefModel("large", ModelChoice.Provider.COMPATIBLE))
+        assertEquals("large", assistant.state.value.briefChoice?.model)
+        assertEquals("small", assistant.state.value.choice?.model)
+        assistant.setWritesBriefs(false)
+        write(session)
+        assertTrue(session.jobs.isEmpty() && asked.isEmpty())
+        assertNull(session.status)
+    }
+
+    @Test fun whatIsChosenIsKept() = runTest {
+        val assistant = session().episodes!!.assistant
+        assertTrue(assistant.state.value.writesBriefs)
+        assistant.setBriefModel("maker/large", ModelChoice.Provider.OPEN_ROUTER)
+        assistant.setWritesBriefs(false)
+        val next = session(null).episodes!!.assistant
+        assertTrue(!next.state.value.writesBriefs)
+        assertEquals("maker/large", next.state.value.briefChoice?.model)
+        // An empty name goes back to the suggestion.
+        next.setBriefModel(" ", ModelChoice.Provider.OPEN_ROUTER)
+        assertEquals("anthropic/claude-sonnet-5.6", next.state.value.briefChoice?.model)
+    }
+
+    @Test fun sourcesTakeTurnsAndWhatIsCaredAboutComesFirst() {
+        fun news(id: Int, title: String, source: String, category: String = "会议") =
+            PhoneBrief.News(ShelfItem.Key(ResourceKind.DOC, "$id"), title, category, source, "", 1000L - id)
+        val all = (0 until 100).map { news(it, "议题 $it", "大会") } + news(200, "别的", "周刊", "信息") + news(300, "说到储能的一期", "节目", "播客")
+        val chosen = PhoneBrief.choose(all, PhoneBrief.Interests(projects = listOf("储能")))
+        assertEquals(PhoneBrief.MOST, chosen.size)
+        assertEquals("300", chosen[0].key.id)
+        assertTrue(chosen.take(4).any { it.key.id == "200" })
+    }
+
+    /** The card has four lines, whatever the model writes. */
+    @Test fun theCardHoldsWholeSentences() {
+        val sentence = "电网接入成了新建机房的主要限制 [1]。"
+        val (card, others) = PhoneBrief.fit(sentence.repeat(6))
+        assertEquals("电网接入成了新建机房的主要限制[1]。".repeat(3), card)
+        assertEquals(card, others)
+        assertTrue(PhoneBrief.width(card) <= PhoneBrief.ROOM)
+        // The number may stand behind the full stop.
+        assertEquals("甲变了。[1]乙没变。[2]", PhoneBrief.fit("甲变了。[1]乙没变。[2]").first)
+        val long = "很长".repeat(60)
+        assertEquals("", PhoneBrief.fit("$long[1]。").first)
+        assertTrue(PhoneBrief.cut(long).endsWith("…") && PhoneBrief.width(PhoneBrief.cut(long)) <= PhoneBrief.ROOM)
+        assertEquals("短的", PhoneBrief.cut("短的"))
+        assertTrue(PhoneBrief.width("GPT") < 2)
+    }
+
+    @Test fun marksOfSourcesAreReadAsNumbers() {
+        assertEquals("甲[1][2]乙[3](链接)", PhoneBrief.cited("甲【1、2】乙[3](链接)[9]", 2).replace("[9]", ""))
+        assertEquals("甲[2][1]", PhoneBrief.cited("甲[资料2, 1]", 2))
+        assertEquals("1月8日增长30%以上 [1]。\n1. 甲\n- 3篇", PhoneBrief.tight("1 月 8 日增长 30% 以上 [1]。\n1. 甲\n- 3 篇"))
+    }
+
+    @Test fun aLongFirstSentenceIsMadeShorterOnce() = runTest {
+        model = { if ("改短" in it) "短的一句 [1]。" else "很长".repeat(60) + "[1]。" }
+        val session = session()
+        session.add("a", "甲")
+        write(session)
+        assertEquals(2, asked.size)
+        assertEquals("短的一句[1]。", session.card()!!.words)
+        // Not the same thing twice.
+        assertTrue("很长很长" !in session.library!!.content(session.briefs().single().id).body)
+    }
+
+    /** A short sentence before one that does not fit would leave the card nearly empty. */
+    @Test fun aCardThatWouldBeNearlyEmptyIsWrittenAgain() = runTest {
+        model = { if ("改短" in it) "两件事合在一起说完整 [1]。" else "短的 [1]。" + "很长".repeat(40) + "[1]。" }
+        val session = session()
+        session.add("a", "甲")
+        write(session)
+        assertEquals(2, asked.size)
+        assertEquals("两件事合在一起说完整[1]。", session.card()!!.words)
+    }
+
+    @Test fun theOneOfTodayIsWrittenAgainWhenAsked() = runTest {
+        model = { "第一次 [1]。" }
+        val session = session()
+        assertTrue(session.rewriteBrief() != null && asked.isEmpty())
+        session.add("a", "甲", hoursAgo = 20)
+        write(session)
+        model = { "第二次 [1]。" }
+        time += 2
+        assertNull(session.rewriteBrief())
+        runCurrent()
+        session.episodes!!.finished()
+        assertEquals(2, asked.size)
+        assertTrue("《甲》" in asked.last())
+        // The earlier one stays, and the day has had its brief.
+        assertEquals(2, session.briefs().size)
+        assertTrue(!session.episodes!!.isBriefDue())
+        assertEquals("第二次[1]。", session.card()!!.words)
+        // Also when the list was cleared.
+        session.episodes!!.clearDone()
+        assertNull(session.rewriteBrief())
+        runCurrent()
+        session.episodes!!.finished()
+        assertEquals(3, asked.size)
+    }
+
+    /** The second question brings nothing, and the brief is there all the same. */
+    @Test fun aBriefDoesNotWaitForAShorterSentence() = runTest {
+        model = { if ("改短" in it) throw PageReader.Offline() else "很长".repeat(60) + "[1]。" }
+        val session = session()
+        session.add("a", "甲")
+        write(session)
+        assertEquals(Episodes.Job.Step.DONE, session.jobs.single().step)
+        val words = session.card()!!.words
+        assertTrue(words, words.endsWith("…[1]") && PhoneBrief.width(words) <= PhoneBrief.ROOM)
+    }
+
+    /** What was read or marked between two attempts does not make it another question, which would be paid for again. */
+    @Test fun anotherTryAsksTheSameQuestion() = runTest {
+        model = { "没有出处。" }
+        val session = session()
+        session.add("a", "甲")
+        write(session)
+        session.add("b", "乙", hoursAgo = 0)
+        session.episodes!!.retry(session.jobs.single().id)
+        runCurrent()
+        session.episodes!!.finished()
+        assertEquals(asked[0], asked[1])
+    }
+
+    /** A rewrite at the person's word also goes on when the automatic work was stopped, and covers the same days after the list was cleared. */
+    @Test fun aRewriteCoversTheSameDays() = runTest {
+        val session = session()
+        session.add("a", "甲", hoursAgo = 20)
+        write(session)
+        session.episodes!!.clearDone()
+        time += 6 * 3600
+        assertNull(session.rewriteBrief())
+        runCurrent()
+        session.episodes!!.finished()
+        assertTrue("《甲》" in asked.last())
+    }
+
+    @Test fun theDayBeginsInTheMorning() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        fun moment(day: Int, hour: Int) = ZonedDateTime.of(2026, 12, day, hour, 0, 0, 0, zone).toEpochSecond()
+        assertEquals(moment(26, 5), PhoneBrief.day(moment(26, 8), zone))
+        assertEquals(moment(25, 5), PhoneBrief.day(moment(26, 1), zone))
+        assertEquals(moment(23, 8), PhoneBrief.since(moment(20, 8), moment(26, 8)))
+        assertEquals(moment(25, 8), PhoneBrief.since(null, moment(26, 8)))
+        assertEquals("今日简报：2026年12月26日", PhoneBrief.title(moment(26, 8), zone))
+    }
+
+    @Test fun aSourceCannotBreakItsLine() {
+        val one = PhoneBrief.News(ShelfItem.Key(ResourceKind.DOC, "a"), "[坏](x)", "信息", "", "", 0, "javascript:alert(1)")
+        assertEquals("《【坏】(x)》，信息", PhoneBrief.line(one))
+        assertEquals("[【坏】(x)](https://a.example/b)，信息", PhoneBrief.line(one.copy(link = "https://a.example/b")))
+    }
+
+    private companion object {
+        const val ANSWER = "# 简报\n\n电网排队变长 [2]。储能在补位【1、2】。\n\n## 值得看\n- 第一条 [2]\n- 没有这篇 [9]"
+    }
+}

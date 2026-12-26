@@ -26,6 +26,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Assistant
+import dev.sparkcloud.spark2.core.Episodes
+import dev.sparkcloud.spark2.core.rewriteBrief
 import dev.sparkcloud.spark2.core.ModelChoice
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -42,8 +44,12 @@ fun AssistantScreen(assistant: Assistant, saved: () -> Unit, close: () -> Unit) 
     var note by remember { mutableStateOf<Assistant.Test?>(null) }
     var test by remember { mutableStateOf<Job?>(null) }
     var removing by remember { mutableStateOf(false) }
+    var briefModel by remember { mutableStateOf(assistant.briefModel(provider)) }
+    var rewriting by remember { mutableStateOf(false) }
+    var briefNote by remember { mutableStateOf<String?>(null) }
+    val session = session
     val entry = ModelChoice(provider, model, base)
-    val isSame = key.isEmpty() && state.choice == entry
+    val isSame = key.isEmpty() && state.choice == entry && assistant.briefModel(provider) == briefModel.trim()
 
     /** An answer about what stood here before would mislead. */
     fun changed() {
@@ -58,6 +64,7 @@ fun AssistantScreen(assistant: Assistant, saved: () -> Unit, close: () -> Unit) 
         model = known.model
         base = known.base
         key = ""
+        briefModel = assistant.briefModel(new)
     }
 
     BackHandler(onBack = close)
@@ -65,7 +72,9 @@ fun AssistantScreen(assistant: Assistant, saved: () -> Unit, close: () -> Unit) 
         PlainButton("保存", if (isSame) Spark.colors.muted else Spark.colors.accent) {
             if (isSame) return@PlainButton
             changed()
-            val problem = assistant.save(entry, key)
+            // Saving the model again would stop what is being written, also when only the model of the brief changed.
+            val unchanged = key.isEmpty() && state.choice == entry
+            val problem = (if (unchanged) null else assistant.save(entry, key)) ?: if (assistant.setBriefModel(briefModel, provider)) null else assistant.state.value.problem ?: "设置没有存下。"
             if (problem == null) fill(provider)
             note = Assistant.Test(problem == null, problem ?: "已保存。")
             if (problem == null) saved()
@@ -86,7 +95,7 @@ fun AssistantScreen(assistant: Assistant, saved: () -> Unit, close: () -> Unit) 
             Field(model, { model = it; changed() }, "模型名", hint = "模型名", keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
             // The names of OpenRouter carry their maker.
             Pills(provider.suggestions.map { it to it.substringAfterLast('/') }, model) { model = it; changed() }
-            Meta("小结、翻译、提问和复盘都用这个模型。用到时，会把相关文章的正文、笔记或节目的文字稿发给这个模型服务。Spark 不会自动换成别的。")
+            Meta("小结、翻译、提问和复盘都用这个模型，今日简报在下面另选。用到时，会把相关文章的正文、笔记或节目的文字稿发给这个模型服务。Spark 不会自动换成别的。")
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (test != null) Working("正在测试…") else PlainButton("测试一下") {
@@ -102,6 +111,36 @@ fun AssistantScreen(assistant: Assistant, saved: () -> Unit, close: () -> Unit) 
         val hasChoice = state.choice != null
         Toggle("自动整理新节目", if (hasChoice) "关闭时，点「整理」才会调用模型。打开后，订阅收到有字幕或文字稿的新节目就会整理，每一期都会产生费用。不会下载音频。" else "先选好模型并保存，才能打开。",
                state.isAutomatic && hasChoice, hasChoice, assistant::setAutomatic)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Heading("今日简报")
+            Toggle("每天写今日简报", "", state.writesBriefs, true, assistant::setWritesBriefs)
+            val episodes = session.episodes
+            if (state.writesBriefs) {
+                Field(briefModel, { briefModel = it; briefNote = null }, "写简报的模型名", hint = "写简报的模型名", keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
+                if (provider.briefSuggestions.isNotEmpty()) Pills(provider.briefSuggestions.map { it to it.substringAfterLast('/') }, briefModel) { briefModel = it; briefNote = null }
+                if (episodes != null) {
+                    val work by episodes.state.collectAsStateWithLifecycle()
+                    val status = episodes.briefStatus(work, state)
+                    if (rewriting || status == Episodes.BriefStatus.Writing) Working("正在写今日简报…")
+                    else PlainButton("重写今天的简报", if (episodes.canRewriteBrief(work, state) && isSame) Spark.colors.accent else Spark.colors.muted) {
+                        if (!episodes.canRewriteBrief(work, state) || !isSame) return@PlainButton
+                        rewriting = true
+                        briefNote = null
+                        // It goes on when this page is left.
+                        session.work {
+                            briefNote = session.rewriteBrief()
+                            rewriting = false
+                        }
+                    }
+                    (briefNote ?: when (status) {
+                        is Episodes.BriefStatus.Waiting -> "稍后再写，${status.why}"
+                        is Episodes.BriefStatus.Failed -> "没写成，${status.why}"
+                        else -> null
+                    })?.let { Text(it, color = Spark.colors.warm) }
+                }
+            }
+            Meta("每天早上5点以后第一次打开 Spark 时写一份，一天最多一份，没有新内容就不写。重写会再调用一次模型，原来那份留在资料库里。用上面的服务和密钥，模型另选，改了模型要点「保存」。会把最近新增内容的标题和摘要、随手记、最近的划线和批注，以及研究项目的名称发给这个模型，别人分享的不发。")
+        }
     }
     if (removing) Question({ removing = false }, { PlainButton("删除", Spark.colors.warm) { removing = false; assistant.removeKey(provider); fill(provider) } },
                               dismissButton = { PlainButton("取消") { removing = false } }, title = { Text("删除 ${provider.title} 的密钥？") }, text = { Text("以后要用这个服务，需要重新填写。") })

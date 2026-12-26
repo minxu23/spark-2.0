@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Connection
+import dev.sparkcloud.spark2.core.Episodes
 import dev.sparkcloud.spark2.core.ShelfFacets
 import dev.sparkcloud.spark2.core.ShelfFilter
 import dev.sparkcloud.spark2.core.ShelfItem
@@ -78,7 +79,7 @@ fun Listing(connection: Connection, place: Place, covered: Boolean, other: (@Com
 
 /** One line below the title, so that nothing moves when it changes: what keeps Spark from working, what it does, or how much there is to read. */
 @Composable
-fun Status(connection: Connection, place: Place, count: String?) {
+fun Status(connection: Connection, place: Place, count: String?, hasBrief: Boolean = false) {
     val app = LocalContext.current.applicationContext as SparkApp
     val session = app.session
     val isOnline by app.isOnline.collectAsStateWithLifecycle()
@@ -94,6 +95,10 @@ fun Status(connection: Connection, place: Place, count: String?) {
     LaunchedEffect(feeds) { feeds?.open() }
     val feed = feeds?.state?.collectAsStateWithLifecycle()?.value
     val work = episodes?.state?.collectAsStateWithLifecycle()?.value
+    val choice = episodes?.assistant?.state?.collectAsStateWithLifecycle()?.value
+    // The brief is not a programme, and it has words of its own below.
+    val programmes = work?.open.orEmpty().filter { !it.isBrief }
+    val brief = if (hasBrief || !connection.isLocal || work == null || choice == null) null else episodes.briefStatus(work, choice)
     val jobs = { place.over = Place.Over.Jobs }
     val news = { place.over = Place.Over.Feeds }
     val mine = { place.tab = Place.Tab.MINE }
@@ -107,9 +112,13 @@ fun Status(connection: Connection, place: Place, count: String?) {
         service == null && notice != null -> Triple("与服务的连接已结束", Spark.colors.warm, mine)
         restoring -> Triple("正在连接服务", Spark.colors.accent, mine)
         there != null && there.loading && there.last == null -> Triple("正在读取 ${guests.name}", Spark.colors.accent, mine)
-        work != null && work.running != null -> Triple("正在整理${work.open.size}篇", Spark.colors.accent, jobs)
+        work?.running != null && programmes.isNotEmpty() -> Triple("正在整理${programmes.size}篇", Spark.colors.accent, jobs)
         feed?.progress != null -> Triple("正在检查订阅，${feed.progress!!.done}/${feed.progress!!.total}", Spark.colors.accent, news)
-        work != null && work.open.isNotEmpty() -> Triple("${work.open.size}篇等待整理", Spark.colors.accent, jobs)
+        programmes.isNotEmpty() -> Triple("${programmes.size}篇等待整理", Spark.colors.accent, jobs)
+        brief == Episodes.BriefStatus.Writing -> Triple("正在写今日简报", Spark.colors.accent, jobs)
+        brief is Episodes.BriefStatus.Waiting -> Triple("简报稍后再写，${brief.why}", onBlueFaint, jobs)
+        brief is Episodes.BriefStatus.Failed -> Triple("简报没写成，${brief.why}", Spark.colors.warm, jobs)
+        brief == Episodes.BriefStatus.NeedsModel -> Triple("选一个模型，才能写今日简报", onBlueFaint, { place.over = Place.Over.Assistant() })
         else -> Triple("${now.monthValue}月${now.dayOfMonth}日，${now.format(WEEKDAY)}" + (count?.let { " | $it" } ?: ""), onBlueFaint, null)
     }
     val (words, color, open) = line

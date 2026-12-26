@@ -89,6 +89,12 @@ class Clipper internal constructor(
         run()
     }
 
+    /** Reads what waits and comes back when that is done. */
+    internal suspend fun settled() {
+        run()
+        work?.join()
+    }
+
     /** Goes on for as long as pages wait, whatever screen is open. */
     fun run() {
         again = true
