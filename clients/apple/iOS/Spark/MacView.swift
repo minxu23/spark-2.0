@@ -47,7 +47,7 @@ struct MacView: View {
                 } else if mac.isAway {
                     Text("现在连不上 Mac。它可能睡眠了、Spark 没有开着，或没有插着数据线、也不在同一个局域网。连上后会自己继续。").foregroundStyle(Color.tone(.muted))
                 }
-                if let last = mac.last { LabeledContent("上次同步", value: mac.isByCable ? "\(last.syncWords)（数据线）" : last.syncWords) }
+                if let last = mac.last { LabeledContent("上次同步", value: mac.lastByCable ? "\(last.syncWords)（数据线）" : last.syncWords) }
                 if !mac.isWorking { Button("立即同步") { Task { await mac.run() } } }
             } footer: {
                 FormWords("Spark 开着时，每分钟看一次 Mac 上有没有变化；插上数据线时走数据线。这里收录、修改和划线的也会回到 Mac。订阅带来而没有动过的文章只留在这里。")

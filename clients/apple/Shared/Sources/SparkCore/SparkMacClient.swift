@@ -40,7 +40,8 @@ public actor MacClient {
                 switch failure {
                 case .unreachable: continue
                 // Another computer may have that address in this network.
-                case .lost, .certificate: problem = failure
+                // Nor is what was plugged into over a cable: that may be another Mac.
+                case .lost, .certificate: if cable == nil || index != 0 { problem = failure }
                 default: throw failure
                 }
             }
@@ -48,7 +49,18 @@ public actor MacClient {
         throw problem
     }
 
-    public func leave() async throws { try await own.leave() }
+    /// Over the cable when there is one, otherwise over the network.
+    public func leave() async throws {
+        if cable != nil {
+            do {
+                struct Left: Decodable {}
+                let (data, response) = try await ask("pair_leave", [:], at: 0, idle: 8, total: 20)
+                let _: Left = try ReadingClient.decode(data, response)
+                return
+            } catch ReadingProblem.unreachable {} catch ReadingProblem.lost {} catch ReadingProblem.certificate {}
+        }
+        try await own.leave()
+    }
 
     public func call<T: Decodable & Sendable>(_ operation: String, _ payload: [String: any Sendable] = [:]) async throws -> T {
         // The Mac may load pictures from the web before it answers.

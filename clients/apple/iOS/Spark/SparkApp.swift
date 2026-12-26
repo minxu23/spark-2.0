@@ -39,11 +39,12 @@ import SwiftUI
                     // Pages that waited while Spark stayed open.
                     for await path in NWPathMonitor() {
                         session.isOffline = path.status != .satisfied
+                        // A cable needs no network.
+                        session.mac?.resume()
                         guard !session.isOffline else { continue }
                         session.reconnect()
                         session.episodes?.resume()
                         await session.local?.clipper?.run()
-                        session.mac?.resume()
                         await session.librarySync?.resume()
                         await session.local?.refreshGuests(always: false)
                         await session.writeBrief()

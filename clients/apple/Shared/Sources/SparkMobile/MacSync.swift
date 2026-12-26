@@ -50,6 +50,8 @@ import SparkCore
         var stamp: String?
         var last: Date?
         var takesLarge = false
+        /// Whether the last sync went over the cable.
+        var byCable: Bool?
         var pairs = [String: Pair]()
         /// New articles that the Mac does not take, with their revision then.
         var refused: [String: Int]?
@@ -74,8 +76,12 @@ import SparkCore
     public private(set) var problem: String?
     /// The Mac did not answer. That is common, because it sleeps or is somewhere else.
     public private(set) var isAway = false
-    /// The Mac answered over the cable.
-    public private(set) var isByCable = false
+    /// The last sync went over the cable.
+    public private(set) var lastByCable = false
+    /// The Mac answers over the cable in this round.
+    @ObservationIgnored private var isByCable = false
+    /// After a cable failed in the middle of a round, the next one goes over the network.
+    @ObservationIgnored private var avoidsCable = false
     /// Changed on both sides.
     public private(set) var held = [Kept]()
     /// With files that are too large for this device.
@@ -134,7 +140,7 @@ import SparkCore
             contents = Contents()
         } catch { return false }
         isLoaded = true
-        (name, last) = (contents.name, contents.last)
+        (name, last, lastByCable) = (contents.name, contents.last, contents.byCable == true)
         return true
     }
 
@@ -162,8 +168,13 @@ import SparkCore
     /// The articles stay. False when the Mac did not hear of it.
     @discardableResult public func disconnect() async -> Bool {
         let old = client ?? device.load().map { MacClient(route: $0.route, token: $0.token, send: send) }
-        rest()
+        following?.cancel()
+        following = nil
+        round?.cancel()
+        // The Mac may be there by the cable only, so the link stays until it was told.
+        await old?.take(cable: cable?.address)
         forget(nil)
+        defer { if !isPaired { cable?.stop() } }
         guard let old else { return true }
         do { try await old.leave() } catch let problem as ReadingProblem where problem.endsSession {} catch { return false }
         return true
@@ -179,10 +190,12 @@ import SparkCore
     /// While the app is open, the Mac is asked again every minute. That is one short question as long as nothing changed.
     public func resume() {
         guard isPaired else { return }
-        cable?.start { [weak self] in Task { @MainActor in await self?.cableArrived() } }
+        listenForCable()
         guard following == nil else { return }
         following = Task { [weak self] in
             while !Task.isCancelled {
+                // A port that did not open is tried again.
+                if self?.isPaired == true { self?.listenForCable() }
                 await self?.run()
                 guard let pause = self?.pause, (try? await pause(.seconds(60))) != nil else { return }
             }
@@ -197,6 +210,10 @@ import SparkCore
         cable?.stop()
     }
 
+    private func listenForCable() {
+        cable?.start { [weak self] in Task { @MainActor in await self?.cableArrived() } }
+    }
+
     private func cableArrived() async {
         guard following != nil else { return }
         await run()
@@ -205,10 +222,12 @@ import SparkCore
     }
 
     public func run() async {
-        await once()
-        guard isCut else { return }
         isCut = false
         await once()
+        guard isCut else { return }
+        (isCut, avoidsCable) = (false, true)
+        await once()
+        avoidsCable = false
     }
 
     private func once() async {
@@ -234,7 +253,7 @@ import SparkCore
             client = MacClient(route: saved.route, token: saved.token, send: send)
         }
         guard let client else { return }
-        await client.take(cable: cable?.address)
+        await client.take(cable: avoidsCable ? nil : cable?.address)
         isByCable = false
         do {
             let status = try await client.status()
@@ -247,8 +266,12 @@ import SparkCore
         } catch let failure as ReadingProblem {
             guard client === self.client else { return }
             switch failure {
-            case .expired: forget("这台设备和 Mac 已经超过30天没有联系。请重新扫码配对，已经同步的资料都还在。")
-            case _ where failure.endsSession: forget("Mac 上已经移除了这台设备。需要同步时请重新扫码，已经同步的资料都还在。")
+            case .expired:
+                cable?.stop()
+                forget("这台设备和 Mac 已经超过30天没有联系。请重新扫码配对，已经同步的资料都还在。")
+            case _ where failure.endsSession:
+                cable?.stop()
+                forget("Mac 上已经移除了这台设备。需要同步时请重新扫码，已经同步的资料都还在。")
             // A cable that was pulled is no reason to say that the Mac is away. The network is tried at once.
             case .unreachable, .lost:
                 if isByCable { (isByCable, isCut) = (false, true) } else { isAway = true }
@@ -281,6 +304,7 @@ import SparkCore
             try await merge(self.list(client), client)
         }
         (contents.last, last) = (Date(), Date())
+        (contents.byCable, lastByCable) = (isByCable, isByCable)
         await tell()
         try? FileManager.default.removeItem(at: arriving)
     }
