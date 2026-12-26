@@ -35,11 +35,14 @@ struct TodayStatus: View {
     }
 
     private func words(_ line: Line) -> some View {
-        HStack(spacing: 6) {
+        // Very large letters leave no room for both on a line, so what stands behind the rule goes below.
+        let isStacked = onBlue && line.more != nil && textSize.isAccessibilitySize
+        let layout = isStacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 6))
+        return layout {
             if let symbol = line.symbol ?? (onBlue && line.tone == .warm ? "exclamationmark.triangle" : nil) { Image(systemName: symbol).accessibilityHidden(true) }
             Text(simplified: onBlue ? line.text : [line.text, line.more].compactMap { $0 }.joined(separator: "，")).lineLimit(textSize.isAccessibilitySize ? 2 : 1).monospacedDigit()
             if onBlue, let more = line.more {
-                Rectangle().frame(width: 1, height: 12).opacity(0.4).padding(.horizontal, 4).accessibilityHidden(true)
+                if !isStacked { Rectangle().frame(width: 1, height: 12).opacity(0.4).padding(.horizontal, 4).accessibilityHidden(true) }
                 Text(simplified: more).lineLimit(1).monospacedDigit()
             }
         }

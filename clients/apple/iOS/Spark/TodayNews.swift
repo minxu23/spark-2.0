@@ -79,7 +79,7 @@ struct TodayAsk: View {
     var body: some View {
         Button(action: ask) {
             HStack(spacing: 11) {
-                Text("提问，或交代一件事").lettered(.field).foregroundStyle(Color.tone(.muted)).lineLimit(1)
+                Text("提问，或交代一件事").lettered(.field).foregroundStyle(Color.tone(.muted)).lineLimit(1).minimumScaleFactor(0.5)
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.up").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.tone(scheme == .dark ? .paper : .soft))
                     .frame(width: 38, height: 38).background(Color.tone(.accent), in: Circle()).accessibilityHidden(true)

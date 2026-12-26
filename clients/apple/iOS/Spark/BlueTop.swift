@@ -206,7 +206,7 @@ struct TopRings: View {
 
     var body: some View {
         Canvas { context, size in
-            let centre = CGPoint(x: size.width - 95, y: isPhone ? room + 89 : 143)
+            let centre = CGPoint(x: size.width - 95, y: isPhone ? max(room, BlueTopMeasure.titleTop) + 89 : 143)
             // Fainter outwards. The whole layer is shown at three tenths, so these are 0.12 to 0.042 in the end.
             for (radius, strength) in [(15.75, 0.40), (45, 0.33), (74.25, 0.27), (103.5, 0.20), (127, 0.14)] as [(CGFloat, Double)] {
                 var ring = context
