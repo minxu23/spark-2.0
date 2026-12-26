@@ -130,6 +130,8 @@ private extension Character {
     }
     // Keep scroll events out of the full library filtering and grouping pass.
     @ObservationIgnored var scrollID:String?
+    /// Whether the list stands at its top, where the first row it names is below the filters and headings.
+    @ObservationIgnored var atTop=false
     var view = Browse() {
         didSet { if oldValue.anchor != view.anchor || oldValue.limit >= view.limit { scrollID=view.anchor } }
     }
@@ -254,7 +256,7 @@ private extension Character {
     func drill(_ name:String,workspace:Workspace) {
         if parent == nil {
             var saved=view
-            saved.anchor=scrollID
+            saved.anchor=atTop ? nil : scrollID
             parent=(saved,workspace.shelfQuery)
         }
         view = Browse()

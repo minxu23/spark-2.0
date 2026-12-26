@@ -37,7 +37,6 @@ struct SourcesPage: View {
     /// Can't be the id of a project, which starts with a name or a workspace.
     static let route = "#sources"
     let workspace: Workspace
-    @State private var position: String?
     @State private var kind = "全部"
 
     private struct Source: Identifiable {
@@ -69,7 +68,7 @@ struct SourcesPage: View {
         let names = ["全部"] + Article.categories.filter { name in name != "全部" && all.contains { $0.kinds[name] != nil } }
         let query = workspace.sourceQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let shown = all.filter { (kind == "全部" || $0.kinds[kind] != nil) && (query.isEmpty || $0.id.localizedCaseInsensitiveContains(query)) }
-        PageFrame(position: $position) { shape in
+        PageFrame { shape in
             PageTitle("来源")
             Section {
                 PageStatus(text: query.isEmpty ? "\(shown.count) 个来源" : "「\(query)」，\(shown.count) 个来源") {
@@ -82,8 +81,6 @@ struct SourcesPage: View {
                 if !shape.hasColumn { VStack(alignment: .leading, spacing: 0) { side }.padding(.top, 44) }
             } header: { PageTabs(names: names, choice: $kind) }
         } side: { side }
-        .onChange(of: kind) { position = nil }
-        .onChange(of: workspace.sourceQuery) { position = nil }
         .onDisappear { workspace.sourceQuery = "" }
         .accessibilityIdentifier("sources.page")
     }

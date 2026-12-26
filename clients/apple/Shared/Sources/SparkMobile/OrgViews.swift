@@ -311,10 +311,7 @@ extension LocalLibrary {
             let stored = row == nil ? entries[entry.id] : nil
             let moment = stored?.published ?? min(entry.created, entry.updated)
             guard moment >= begin, entry.source.localizedCaseInsensitiveContains(name) || entry.title.localizedCaseInsensitiveContains(name) else { continue }
-            var words = entry.summary
-            if let stored, stored.page == nil, stored.writer == nil || words.isEmpty, let parts = try? LibraryText(stored, in: folder(entry.id)).parts() {
-                words = parts.summary.isEmpty ? parts.text : parts.summary
-            }
+            let words = row == nil ? beginning(of: entry) : entry.summary
             result.append(.init(key: row?.key ?? ShelfItem.Key(kind: .doc, id: entry.id), title: entry.title, source: entry.source, words: words,
                                 moment: moment, isClipped: false, isMarked: false))
         }

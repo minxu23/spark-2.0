@@ -123,6 +123,16 @@ import Testing
         #expect(seen.map(\.key.id) == ["b"])
     }
 
+    /// An article that came with a summary has one short line in the list. The model reads more than that line.
+    @Test func moreThanTheLineOfTheListIsRead() async throws {
+        let library = LocalLibrary(root.appending(path: "Local"))
+        _ = try await library.report("a", title: "文章", body: "## 摘要\n\n先说结论。\n\n## 原文\n\n正文里才有的细节。", summary: "一句话", writer: "w", sources: [],
+                                     accounts: [PhoneCopy.origin], category: "剪藏", source: "某机构")
+        let named = try await library.naming("某机构", since: .distantPast, [:], nil)
+        let seen = try await library.seen(since: .distantPast, [:], nil)
+        #expect(named.first?.words.contains("正文里才有的细节") == true && seen.first?.words.contains("正文里才有的细节") == true)
+    }
+
     @Test func aLongNameThatWasTypedIsTaken() {
         let orgs = OrgViews()
         orgs.open(root)

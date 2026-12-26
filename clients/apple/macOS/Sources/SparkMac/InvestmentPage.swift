@@ -100,8 +100,7 @@ struct InvestmentPage: View {
 
     private func pages(_ live: InvestmentStore.Entry, context: InvestmentContext, late: [InvestmentMaterial]) -> some View {
         let tab = store.tabs[id] ?? .overview
-        let position = Binding(get: { store.positions[id] }, set: { store.positions[id] = $0 })
-        return PageFrame(position: position) { shape in
+        return PageFrame(spot: store.spots(id)) { shape in
             header(live)
             Section {
                 notices(live, late: late)
@@ -118,7 +117,7 @@ struct InvestmentPage: View {
                 PageTabs(names: InvestmentTab.allCases.filter { $0 != .review || live.reviews }.map(\.rawValue),
                          choice: Binding(get: { tab.rawValue }, set: {
                              store.tabs[id] = InvestmentTab(rawValue: $0) ?? .overview
-                             store.positions[id] = nil
+                             store.spots(id).reset()
                          }))
             }
         } side: { InvestmentColumn(context: context) }
