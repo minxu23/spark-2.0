@@ -27,7 +27,9 @@ extension MacSync {
                 }
                 if pair.isTrashed == true {
                     // Taken out of the trash again here. The Mac gets it anew.
-                    (contents.pairs[entry.id]?.isTrashed, contents.pairs[entry.id]?.text, contents.pairs[entry.id]?.content) = (nil, "", nil)
+                    contents.pairs[entry.id]?.isTrashed = nil
+                    contents.pairs[entry.id]?.text = ""
+                    contents.pairs[entry.id]?.content = nil
                 }
                 if try await change(entry, client) { sent = true }
                 if try await note(entry, store, client) { sent = true }
@@ -102,7 +104,8 @@ extension MacSync {
         change.isTrash = true
         let done: MacShare.Done = try await client.call(MacShare.Operation.change.rawValue, Self.payload(change))
         guard done.outcome != .asked else { isAsked = true; return false }
-        (contents.pairs[entry.id]?.isTrashed, contents.pairs[entry.id]?.request) = (true, nil)
+        contents.pairs[entry.id]?.isTrashed = true
+        contents.pairs[entry.id]?.request = nil
         try save()
         return done.outcome == .written
     }

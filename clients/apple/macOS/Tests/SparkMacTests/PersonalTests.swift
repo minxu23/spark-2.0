@@ -89,12 +89,20 @@ struct PersonalLedgerTests {
 struct PersonalTrashTests {
     @Test func manyAtOnceAreAskedAbout() {
         var ledger = PersonalLedger()
-        for count in 0..<PersonalLedger.most { #expect(ledger.mayTrash(of: 100 - count, now: 1000)) }
-        #expect(!ledger.mayTrash(of: 80, now: 1001) && ledger.asked == 1)
-        #expect(ledger.mayTrash(of: 80, now: 1000 + 3601))
+        for count in 0..<PersonalLedger.most {
+            let may = ledger.mayTrash(of: 100 - count, now: 1000)
+            #expect(may)
+        }
+        let over = ledger.mayTrash(of: 80, now: 1001)
+        #expect(!over && ledger.asked == 1)
+        let later = ledger.mayTrash(of: 80, now: 1000 + 3601)
+        #expect(later)
         // A large library may lose twenty without a question.
         var large = PersonalLedger()
-        for _ in 0..<30 { #expect(large.mayTrash(of: 3000, now: 1000)) }
+        for _ in 0..<30 {
+            let may = large.mayTrash(of: 3000, now: 1000)
+            #expect(may)
+        }
     }
 }
 
@@ -310,7 +318,10 @@ struct PersonalServerTests {
         let notes = try FileManager.default.subpathsOfDirectory(atPath: folder.path).filter { $0.contains("随手记") && $0.hasSuffix(".md") }
         #expect(notes.count == 1)
         #expect(try file(#require(notes.first)).contains("一条合成的笔记。"))
-        #expect(try await library.all().count == 4 && library.entry(made.id)?.origin == "mac" && library.data(of: library.entry(made.id)?.files.first?.name ?? "", in: made.id) == Data("图".utf8))
+        let count = try await library.all().count, back = try await library.entry(made.id)
+        #expect(count == 4 && back?.origin == "mac")
+        let picture = try await library.data(of: back?.files.first?.name ?? "", in: made.id)
+        #expect(picture == Data("图".utf8))
 
         // Changed on both sides: both texts stay.
         let other = try await entry("乙").id

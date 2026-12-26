@@ -109,7 +109,7 @@ extension PersonalCatalog {
     /// A file of its own.
     private func add(_ change: MacShare.Change, to library: LocalLibrary, isCopy: Bool) throws {
         let title = isCopy ? change.title + "（手机上的改动）" : change.title
-        let kind = LocalLibrary.categories.contains(change.category) ? change.category : "随手记", date = Date(timeIntervalSince1970: Double(change.created ?? Int(now().timeIntervalSince1970)))
+        let kind = Article.categories.dropFirst().contains(change.category) ? change.category : "随手记", date = Date(timeIntervalSince1970: Double(change.created ?? Int(now().timeIntervalSince1970)))
         let destination = LibraryWriter.archiveDestination(library, kind: kind, title: title, source: change.source, reportType: "", date: date)
         var body = change.body
         // The Mac says it by itself, from the head of the file.
@@ -118,7 +118,8 @@ extension PersonalCatalog {
         var pdf: String?
         for file in change.files {
             let asset = OfflineCapture.Asset(data: try arrived(file), ext: (file.name as NSString).pathExtension.lowercased())
-            try OfflineCapture.store(asset, at: folder + "/attachments/" + asset.name, library: library)
+            // The path names a note beside the file, which is what decides the folder. The file is named by what it holds.
+            try OfflineCapture.store(asset, at: folder + "/attachments/attachment.md", library: library)
             for name in [file.name, file.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file.name] {
                 body = body.replacing("](attachments/\(name))", with: "](attachments/\(asset.name))").replacing("](<attachments/\(name)>)", with: "](attachments/\(asset.name))")
                     .replacing("](<\(name)>)", with: "](attachments/\(asset.name))").replacing("](\(name))", with: "](attachments/\(asset.name))")
@@ -147,7 +148,8 @@ extension PersonalCatalog {
 
     /// The person said on the Mac that so many may go.
     func allowTrash() throws {
-        (ledger?.asked, ledger?.allowed) = (nil, Int(now().timeIntervalSince1970) + 3600)
+        ledger?.asked = nil
+        ledger?.allowed = Int(now().timeIntervalSince1970) + 3600
         try store.write(ledger, name)
     }
 
