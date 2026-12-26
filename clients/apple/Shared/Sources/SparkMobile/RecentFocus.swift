@@ -73,6 +73,8 @@ public struct FocusTopic: Codable, Sendable, Equatable, Identifiable {
 
     public enum Status: Equatable, Sendable {
         case off, needsModel
+        /// 「联网与花费」 is off.
+        case needsSpending
         case working(String)
         case failed(String)
         /// Too little was read to speak of a topic.
@@ -233,8 +235,8 @@ public struct FocusTopic: Codable, Sendable, Equatable, Identifiable {
                 let broken = error as? ModelClient.Interrupted
                 self.change {
                     $0.problem = broken?.reason ?? error.localizedDescription
-                    // Without a network before the first answer nothing was paid, and it goes on by itself.
-                    if let broken, !broken.isBroken, !answered.withLock({ $0 }) { ($0.tried, $0.triedWithWeb) = before }
+                    // Without a network, or stopped by the limit, before the first answer nothing was paid, and it goes on by itself.
+                    if broken.map({ !$0.isBroken }) ?? (error is Spending.Stopped), !answered.withLock({ $0 }) { ($0.tried, $0.triedWithWeb) = before }
                 }
             }
             self?.finish(mine)
@@ -296,6 +298,7 @@ extension MobileSession {
     public var focusStatus: RecentFocus.Status {
         if !recentFocus.isOn { return .off }
         if focusModel == nil { return .needsModel }
+        if !spending.isOn { return .needsSpending }
         if let step = recentFocus.step { return .working(step) }
         if let problem = recentFocus.saved.problem { return .failed(problem) }
         // Nothing is said before a first round has come to an end.
@@ -314,18 +317,30 @@ extension MobileSession {
     /// Reads what was kept. Cheap, and safe to call again.
     public func openFocus() {
         openLibrary()
-        if let library { recentFocus.open(library.root) }
+        if let library {
+            recentFocus.open(library.root)
+            spending.open(library.root)
+        }
+    }
+
+    /// 「联网与花费」. Turning it off stops what goes on; turning it on begins what is due.
+    public func setSpending(on: Bool) {
+        openFocus()
+        openOrgViews()
+        spending.turn(on: on)
+        if !on {
+            recentFocus.turn(web: false)
+            return
+        }
+        Task {
+            await updateFocus()
+            await updateOrgViews()
+        }
     }
 
     public func setFocus(on: Bool) {
         openFocus()
         recentFocus.turn(on: on)
-        Task { await updateFocus() }
-    }
-
-    public func setFocus(web: Bool) {
-        openFocus()
-        recentFocus.turn(web: web)
         Task { await updateFocus() }
     }
 
@@ -339,7 +354,12 @@ extension MobileSession {
         openFocus()
         guard !isOffline, let local, let assistant = focusAssistant else { return }
         assistant.reload()
-        guard let client = assistant.briefClient, recentFocus.isDue(canSearch: focusCanSearch, now: now) else { return }
+        guard spending.isOn else { return }
+        // Searching the web is what that switch allows.
+        if !recentFocus.usesWeb { recentFocus.turn(web: true) }
+        guard let chosen = assistant.briefClient else { return }
+        let client = ModelClient(choice: chosen.choice, key: chosen.key, load: spending.metered(chosen.load))
+        guard recentFocus.isDue(canSearch: focusCanSearch, now: now) else { return }
         for _ in 0..<150 where restoring { try? await pause(.milliseconds(200)) }
         await local.refreshGuests(always: false)
         recentFocus.leave(unless: focusAccounts)
