@@ -61,9 +61,14 @@ import Testing
         let data = try #require(thesis.data).setting("conditions", .list([.text(condition.id)])).setting("reason", "挂上条件")
         try await writer.writeResearch(id, request: UUID().uuidString.lowercased(), changes: [ResearchChange(type: "thesis", id: thesis.id, base: thesis.rev, data: data)])
 
+        // A page can come without a title.
+        let evidence = ResearchChange(type: "evidence", data: ["material": "m1", "position": ["section": "body", "paragraph": 0], "nature": "third"])
+        try await writer.writeResearch(id, request: UUID().uuidString.lowercased(), changes: [evidence], material: ["id": "m1", "title": "", "text": "正文。", "summary": ""])
+
         let store = try #require(session.library?.studies)
-        let changes = try await store.upload(id, to: "team").writes.flatMap(\.changes)
-        #expect(changes.map(\.type) == ["thesis", "decision", "thesis"])
+        let writes = try await store.upload(id, to: "team").writes, changes = writes.flatMap(\.changes)
+        #expect(changes.map(\.type) == ["thesis", "decision", "thesis", "evidence"])
+        #expect(writes.compactMap(\.material).map { $0["title"]?.string } == ["未命名"])
         #expect(changes.allSatisfy { $0.data["snapshot"] == nil && $0.data["conditions"] == nil })
     }
 }

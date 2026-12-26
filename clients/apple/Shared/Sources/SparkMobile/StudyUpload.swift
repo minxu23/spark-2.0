@@ -123,7 +123,8 @@ extension PhoneResearch {
                     value = value.setting("material", .text(used))
                     if brought.insert(used).inserted {
                         var entry: InvestmentValue = ["id": .text(used), "kind": .text(["manual", "pdf", "transcript"].contains(source.kind) ? source.kind : "document"),
-                                                      "title": .text(source.title), "text": .text(words.body), "summary": .text(words.summary)]
+                                                      // The service takes no text without a name.
+                                                      "title": .text(SparkText.hasVisibleText(source.title) ? source.title : "未命名"), "text": .text(words.body), "summary": .text(words.summary)]
                         if !source.origin.isEmpty { entry = entry.setting("origin", .text(source.origin)) }
                         if !source.published.isEmpty { entry = entry.setting("published", .text(source.published)) }
                         new = entry
