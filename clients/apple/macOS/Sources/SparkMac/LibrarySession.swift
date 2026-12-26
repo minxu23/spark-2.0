@@ -148,8 +148,8 @@ final class LibrarySession {
     }
 
     /// Spark 1.0 and other programs write into the same folder. Reads what is new without covering the window,
-    /// and leaves the window as it is when nothing changed. While Spark saves, runs a task or shows the task panel,
-    /// it waits.
+    /// and leaves the window as it is when nothing changed. While an article is open (a reload would draw it anew),
+    /// a task runs or the task panel shows, it waits.
     func catchUp() {
         guard catchingUp == nil else { changedAgain = true; return }
         guard workspace.local != nil else { return }
@@ -168,13 +168,13 @@ final class LibrarySession {
     private func readNewFiles() async -> Bool {
         let target = workspace
         guard let library = target.local else { return true }
-        guard !busy, target.jobs?.busy != true, !target.showTools else { return false }
+        guard !busy, target.jobs?.busy != true, !target.showTools, target.route.articleID == nil else { return false }
         // A folder that cannot be read is reported by the window, not from here.
         guard let preview = try? await LocalLibrary.scan(library.location), preview.stamp != library.stamp,
               let fresh = try? await LocalLibrary.load(preview, replacing: library) else { return true }
         // Spark may have saved, switched libraries or started a task in the meantime.
         guard workspace === target, target.local?.generation == library.generation, !busy,
-              target.jobs?.busy != true, !target.showTools else { return false }
+              target.jobs?.busy != true, !target.showTools, target.route.articleID == nil else { return false }
         target.reload(fresh)
         return true
     }
