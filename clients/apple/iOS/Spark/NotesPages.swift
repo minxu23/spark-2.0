@@ -283,7 +283,7 @@ struct ArticleNotesPage: View {
     }
 
     private func note(_ quote: LookBack.Quote) {
-        noting = Noting(page: connection.page(of: quote, seeking: false), id: quote.mark)
+        noting = Noting(page: connection.page(of: quote, seeking: false), id: quote.noted)
     }
 
     private func choice(_ title: String, _ remarked: Bool) -> some View {

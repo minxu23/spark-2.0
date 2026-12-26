@@ -104,6 +104,24 @@ import Testing
         #expect(Set(page.marked.map(\.ids)) == Set([ids, [old]] + others.map { [$0] }))
     }
 
+    /// What was marked in one go over two paragraphs stays one passage when its note is written from 「读书笔记」.
+    @Test func aNoteFromTheListKeepsAPassageTogether() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "第一段文字\n\n第二段文字") }
+        let connection = try await connection(service)
+        let page = connection.page(.sample("a"))
+        await page.open()
+        let blocks = page.current
+        let ids = page.highlight([RunMap.Part(path: [blocks[0].id], range: 0..<5), .init(path: [blocks[1].id], range: 0..<5)])
+        for words in ["想法", "改过的想法"] {
+            let quote = try #require(connection.notes(.sample("a")).quotes.first)
+            page.setNote(quote.noted, words)
+            let after = connection.notes(.sample("a")).quotes
+            #expect(after.map(\.words) == ["第一段文字\n第二段文字"] && after.map(\.note) == [words])
+            #expect(after.first?.mark == ids.first && after.first?.noted == ids.last && page.marked.map(\.ids) == [ids])
+        }
+    }
+
     @Test func theNotesOfAnArticleAreReadWithoutIt() async throws {
         let service = FakeService()
         await service.set { $0.documents["a"] = Self.document("a", body: "第一段文字\n\n第二段文字") }
