@@ -37,7 +37,7 @@ public struct ArticleFacts: Sendable, Equatable {
     }
 
     /// Reads the beginning of a text of this phone, of the Mac or with a header.
-    init(in body: String) {
+    public init(in body: String) {
         for line in body.split(maxSplits: 20, whereSeparator: \.isNewline).prefix(20) {
             // A line of facts is short, and a page may bring one without end.
             guard line.utf8.count <= 1000 else { continue }
