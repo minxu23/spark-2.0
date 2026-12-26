@@ -249,10 +249,10 @@ extension Connection {
         return Edition(kind: .note, item: item, words: PhoneBrief.cut(note.words))
     }
 
-    func interests(now: Date) async -> PhoneBrief.Interests {
+    func interests(now: Date, projects: Bool = true) async -> PhoneBrief.Interests {
         var result = PhoneBrief.Interests()
         guard let library = session?.library else { return result }
-        if let service = session?.connection, !service.unconfirmed, let research = service.research {
+        if projects, let service = session?.connection, !service.unconfirmed, let research = service.research {
             if research.projects == nil { await research.load() }
             result.projects = (research.projects ?? []).filter { $0.state == "active" && !$0.name.isEmpty }.prefix(PhoneBrief.mostProjects).map { String($0.name.prefix(60)) }
             if !result.projects.isEmpty { result.accounts.insert(service.identity.file) }

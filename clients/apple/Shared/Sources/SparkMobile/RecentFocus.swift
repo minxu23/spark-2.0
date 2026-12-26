@@ -190,6 +190,8 @@ public struct FocusTopic: Codable, Sendable, Equatable, Identifiable {
         let mine = round
         step = "正在挑选最近读过的内容"
         work = Task { [weak self] in
+            // The notes of an earlier round of today, which was paid for.
+            var before: (tried: Date?, web: Date?) = (nil, nil)
             do {
                 let input = try await input()
                 guard let self, self.round == mine else { return }
@@ -199,6 +201,7 @@ public struct FocusTopic: Codable, Sendable, Equatable, Identifiable {
                     self.finish(mine)
                     return
                 }
+                before = (self.saved.tried, self.saved.triedWithWeb)
                 let isNoted = self.change {
                     $0.tried = now
                     if search != nil { $0.triedWithWeb = now }
@@ -222,7 +225,7 @@ public struct FocusTopic: Codable, Sendable, Equatable, Identifiable {
                 self.change {
                     $0.problem = broken?.reason ?? error.localizedDescription
                     // Without a network before the first answer nothing was paid, and it goes on by itself.
-                    if let broken, !broken.isBroken, !answered.withLock({ $0 }) { ($0.tried, $0.triedWithWeb) = (nil, nil) }
+                    if let broken, !broken.isBroken, !answered.withLock({ $0 }) { ($0.tried, $0.triedWithWeb) = before }
                 }
             }
             self?.finish(mine)
@@ -334,7 +337,8 @@ extension MobileSession {
             let articles = try await library.seen(since: since, states, local.guests?.snapshot)
             var accounts = try await library.accounts(of: articles.filter { !$0.key.isAway }.map(\.key.id), states)
             if articles.contains(where: \.key.isAway), let service = local.guests?.service { accounts.insert(service.identity.file) }
-            let interests = await local.interests(now: now)
+            // Only the highlights are sent, so only their accounts count.
+            let interests = await local.interests(now: now, projects: false)
             return .init(articles: articles, quotes: interests.quotes, accounts: accounts.union(interests.accounts))
         } stillAllowed: { [weak assistant] in
             assistant?.allows(client.choice) == true

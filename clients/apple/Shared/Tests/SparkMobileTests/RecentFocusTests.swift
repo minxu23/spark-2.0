@@ -155,6 +155,18 @@ import Testing
         #expect(focus.saved.problem != nil && !focus.isDue(canSearch: true))
     }
 
+    @Test func offlineAfterAPaidRoundKeepsItsNote() async {
+        let focus = RecentFocus(), wire = Wire()
+        ready(focus, web: false)
+        await run(focus, wire, [seen(1), seen(2), seen(3)])
+        focus.turn(web: true)
+        wire.failure.withLock { $0 = .notConnectedToInternet }
+        wire.spared.withLock { $0 = 0 }
+        await run(focus, wire, [seen(1), seen(2), seen(3)])
+        // The round with the web is still to come, but none without it.
+        #expect(focus.isDue(canSearch: true) && !focus.isDue(canSearch: false))
+    }
+
     @Test func nothingIsPaidWhenTheTryCannotBeNoted() async throws {
         let focus = RecentFocus(), wire = Wire()
         ready(focus, web: true)
@@ -183,6 +195,7 @@ import Testing
 
     @Test func keyWordsCarryNoPassages() {
         #expect(FocusWriting.word("Lean 4", most: 30) == "Lean 4")
+        #expect(FocusWriting.word("证明通过了检查。", most: 30) == nil && FocusWriting.word("这是从文章里抄出来的一整句话啊", most: 30) == nil)
         #expect(FocusWriting.word(String(repeating: "长", count: 40), most: 30) == nil)
         #expect(FocusWriting.word("a@b.com", most: 30) == nil && FocusWriting.word("https://x", most: 30) == nil)
         #expect(FocusSearch.request("lean\" repo:secret/x", now: .now)?.url?.query(percentEncoded: false)?.contains("repo:") == false)

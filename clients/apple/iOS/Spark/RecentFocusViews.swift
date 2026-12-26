@@ -120,7 +120,7 @@ private struct FocusSettings: View {
                 if session.recentFocus.isOn {
                     Section {
                         Toggle("联网查近况", isOn: Binding(get: { session.recentFocus.usesWeb }, set: { session.setFocus(web: $0) }))
-                            .toggleStyle(.palette).disabled(!session.focusCanSearch)
+                            .toggleStyle(.palette).disabled(!session.focusCanSearch && !session.recentFocus.usesWeb)
                     } footer: {
                         Text(simplified: session.focusCanSearch
                              ? "用所选模型服务自带的联网搜索和GitHub搜索。搜索时只给主题名和关键词，不给文章内容。搜索另外收费：按标价估算，Sonnet一天约0.2到0.5美元。"
@@ -175,7 +175,7 @@ struct FocusPage: View {
                 }
                 Section {
                     if topic.projects.isEmpty {
-                        Text(simplified: session.recentFocus.fromWeb ? "近期没有明显出圈的项目" : "没有联网查。").font(.callout).foregroundStyle(Color.tone(.muted)).linedRow(isLast: true)
+                        Text(simplified: session.recentFocus.fromWeb ? "没有查到近期出圈的项目。" : "没有联网查。").font(.callout).foregroundStyle(Color.tone(.muted)).linedRow(isLast: true)
                     }
                     ForEach(topic.projects) { project in
                         Button { openURL(project.link) } label: { row(project.name, project.about) }
