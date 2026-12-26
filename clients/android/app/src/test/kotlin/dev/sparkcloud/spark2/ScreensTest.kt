@@ -186,7 +186,7 @@ let x = 1
             val menu = org.robolectric.fakes.RoboMenu(app)
             val mode = words.startActionMode(words.customSelectionActionModeCallback, android.view.ActionMode.TYPE_FLOATING)!!
             words.customSelectionActionModeCallback.onCreateActionMode(mode, menu)
-            assertEquals(listOf("划线", "写笔记"), (0 until menu.size()).map { menu.getItem(it).title })
+            assertEquals(listOf("划线", "写笔记", "加入研究"), (0 until menu.size()).map { menu.getItem(it).title })
             words.customSelectionActionModeCallback.onActionItemClicked(mode, menu.getItem(1))
         }
         waitFor("删除划线")
@@ -1106,7 +1106,6 @@ let x = 1
         service.hasResearch = true
         service.put("far", "服务上的文章", "第一段，说说同步。\n\n第二段写到**新供应商**已经通过认证。")
         start()
-        assertEquals(0, screen.onAllNodesWithText("研究项目").fetchSemanticsNodes().size)
         pair()
         click("今天")
         // A dot on the tab says that something is due.
@@ -1168,12 +1167,94 @@ let x = 1
         screen.onNodeWithText("加入").performScrollTo().performClick()
         waitFor("加入研究", gone = true)
         wait { texts().any { "新供应商" in it.text } }
-        val file = app.session.connection.value!!.research!!.file("p1")
+        val file = app.session.research!!.file("p1")
         assertEquals(listOf("opposes", "opposes", "supports"), file.state.value.proofs("thesis", "t1").map { it.relation })
         // Nothing stays when the service goes.
         screen.runOnUiThread { app.session.disconnect() }
         wait { app.session.connection.value == null }
         assertEquals(null, file.state.value.project)
+    }
+
+    @Test fun aResearchProjectLivesOnThePhoneAndGoesToTheService() {
+        val service = (app as TrialApp).service
+        service.hasResearch = true
+        service.takesResearch = true
+        service.put("far", "服务上的文章", "第一段。")
+        start()
+        collect("产能的报道", "开头一段。\n\n新产线的产能在去年翻了一倍。")
+        click("复盘")
+        waitFor("研究项目")
+        shot("c0-review-empty")
+        screen.onNodeWithText("全部研究项目").performScrollTo().performClick()
+        wait { screen.onAllNodesWithContentDescription("新建研究项目").fetchSemanticsNodes().size == 1 }
+        shot("c1-projects-empty")
+        screen.onNodeWithContentDescription("新建研究项目").performClick()
+        waitFor("名称")
+        // With one place there is nothing to choose.
+        assertEquals(0, screen.onAllNodesWithText("保存在").fetchSemanticsNodes().size)
+        screen.onNode(hasSetTextAction() and androidx.compose.ui.test.hasContentDescription("名称")).performTextInput("产能跟踪")
+        shot("c2-new")
+        screen.onNodeWithText("新建").performScrollTo().performClick()
+        waitFor("新建研究项目", gone = true)
+        waitFor("存在这部手机")
+        val research = app.session.research!!
+        val id = research.state.value.projects!!.single().id
+        shot("c3-overview")
+        var done = false
+        screen.runOnUiThread { app.session.work { assertNull(research.file(id).addJudgement("行业会出现产能过剩", java.time.LocalDate.now())); done = true } }
+        wait { done }
+        screen.onNodeWithContentDescription("返回").performClick()
+        click("今天")
+        waitFor("产能的报道")
+        screen.onAllNodesWithText("产能的报道")[0].performClick()
+        wait { texts().any { "翻了一倍" in it.text } }
+        val words = texts().first { "翻了一倍" in it.text }
+        val at = words.text.indexOf("新产线")
+        select(words, at, at + 13, 2)
+        waitFor("这篇文章现在的全文会存进项目。")
+        shot("c4-gather")
+        screen.onNodeWithText("加入").performScrollTo().performClick()
+        waitFor("加入研究", gone = true)
+        assertEquals(listOf("supports"), research.file(id).state.value.let { it.proofs("thesis", it.judgements.single().id) }.map { it.relation })
+        screen.onNodeWithContentDescription("返回").performClick()
+        // With a service there are two places, and the project can be put there.
+        pair()
+        click("复盘")
+        // The list of projects was left open there. It reads the service by itself.
+        waitFor("供应链重组")
+        waitFor("产能跟踪")
+        shot("c5-both")
+        click("产能跟踪")
+        waitFor("存在这部手机")
+        screen.onRoot().performTouchInput { swipeUp() }
+        waitFor("传到Team…")
+        shot("c6-upload")
+        screen.onNodeWithText("传到Team…").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("把这个项目传到Team？")
+        shot("c7-question")
+        screen.onNodeWithText("传到Team").performClick()
+        waitFor("已传到Team。")
+        shot("c8-uploaded")
+        assertEquals(3, research.state.value.projects!!.size)
+        // What is open stays when the service goes, as it is no part of it.
+        screen.runOnUiThread { app.session.disconnect() }
+        wait { app.session.connection.value == null }
+        waitFor("存在这部手机")
+        assertEquals(listOf("产能跟踪"), research.state.value.projects!!.map { it.name })
+    }
+
+    @Test fun theChoiceOfPlaceShowsWithAService() {
+        (app as TrialApp).service.hasResearch = true
+        start()
+        pair()
+        click("复盘")
+        waitFor("全部研究项目")
+        screen.onNodeWithText("全部研究项目").performScrollTo().performClick()
+        waitFor("供应链重组")
+        screen.onNodeWithContentDescription("新建研究项目").performClick()
+        waitFor("保存在")
+        waitFor("不会传给服务")
+        shot("c9-place")
     }
 
     @Test fun whatLiesOnTheServiceGoesToTheTrashAfterAQuestion() {
@@ -1490,6 +1571,7 @@ let x = 1
         screen.onNodeWithText("有批注").performClick()
         screen.onNodeWithText("全部").performClick()
         waitFor("有划线的文章")
+        waitFor("具身智能的一年")
         screen.onNodeWithText("具身智能的一年").performClick()
         waitFor("划线和批注")
         screen.onNodeWithText("第二段也值", substring = true).performSemanticsAction(SemanticsActions.OnLongClick)

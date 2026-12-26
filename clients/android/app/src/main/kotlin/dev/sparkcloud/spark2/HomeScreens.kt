@@ -387,7 +387,7 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                 val projects = study?.projects
                 Recent("最近的研究", research?.let { "新建研究项目" }, { place.over = Place.Over.NewProject() }) {
                     if (research == null) RecentNone(if (service == null) "连接 Spark 服务后可以使用" else "当前服务还不支持研究项目")
-                    else if (projects?.isEmpty() == true) RecentNone("还没有研究项目")
+                    else if (study?.problem != null) RecentNone(study.problem.orEmpty()) else if (projects?.isEmpty() == true) RecentNone("还没有研究项目")
                     projects?.take(2)?.forEach { RecentRow(it.name, "${shortDay(it.updated)}更新", it.topic) { place.look(Side.Project(it.id)) } }
                     AllRow("全部研究项目", projects?.size) { place.look(Side.Projects) }
                 }

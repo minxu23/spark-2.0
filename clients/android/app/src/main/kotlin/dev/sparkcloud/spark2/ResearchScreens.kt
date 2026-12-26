@@ -63,14 +63,20 @@ import dev.sparkcloud.spark2.core.ResearchWords
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 
-/** The research projects of the connected service, where it opens them to phones. */
-internal val research @Composable get(): Research? = session.connection.collectAsStateWithLifecycle().value?.research
+/** The research projects of this phone and of the connected service. */
+internal val research: Research? @Composable get() {
+    val session = session
+    // A service may bring research, or take its own away.
+    session.connection.collectAsStateWithLifecycle().value
+    return session.research
+}
 
 /** What is due may change over night, and on other devices. */
 @Composable
 internal fun RefreshResearch(research: Research?) {
     val scope = rememberCoroutineScope()
-    LaunchedEffect(research) { if (research != null && research.state.value.projects == null) research.load() }
+    val service = session.connection.collectAsStateWithLifecycle().value
+    LaunchedEffect(research, service) { if (research?.isRead == false) research.load() }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { if (research?.state?.value?.projects != null) scope.launch { research.load() } }
 }
 
@@ -124,7 +130,7 @@ internal fun ColumnScope.ProjectsPage(place: Place, back: () -> Unit) {
         if (projects.isEmpty()) item("empty") { Inset { Note("暂无项目。") } }
         items(projects, { it.id }) { project ->
             val count = state.agenda.firstOrNull { it.id == project.id }?.reviews?.size ?: 0
-            LineRow(project.topic, if (count > 0) "${count}项待复核" else "${shortDay(project.updated)}更新", project.name) { place.look(Side.Project(project.id)) }
+            LineRow(project.topic + if (research.hasTwoPlaces && Research.isOnPhone(project.id)) "，这部手机" else "", if (count > 0) "${count}项待复核" else "${shortDay(project.updated)}更新", project.name) { place.look(Side.Project(project.id)) }
         }
     }
 }
@@ -151,9 +157,12 @@ internal fun ColumnScope.ProjectPage(place: Place, look: Side.Project, back: () 
     Lines(file::load) {
         state.problem?.let { item("problem") { Inset { if (state.isGone) Note(it) else Note(it, "重试") { scope.launch { file.load() } } } } }
         if (project == null) { if (state.problem == null) item("loading") { Inset { Working("正在读取…") } }; return@Lines }
-        item("name") { Wide { Text(project.name, Modifier.padding(top = 8.dp), style = Spark.heading); Meta(listOfNotNull(project.topic, if (project.isOpen) null else "只能查看").joinToString("，"), Modifier.padding(top = 4.dp, bottom = 6.dp)) } }
+        item("name") { Wide { Text(project.name, Modifier.padding(top = 8.dp), style = Spark.heading); Meta(listOfNotNull(project.topic, if (state.isOnPhone) "存在这部手机" else null, if (project.isOpen) null else "只能查看").joinToString("，"), Modifier.padding(top = 4.dp, bottom = 6.dp)) } }
         when (look.part) {
-            Side.Project.Part.OVERVIEW -> overview(state, place, file)
+            Side.Project.Part.OVERVIEW -> {
+                overview(state, place, file)
+                if (state.isOnPhone) item("upload") { UploadRow(look.id) }
+            }
             Side.Project.Part.JUDGEMENTS -> {
                 if (state.judgements.isEmpty()) item("empty") { Inset { Note("尚未记录") } }
                 items(state.judgements, { it.id }) { Judgement(state, it) { place.look(Side.Judgement(look.id, it.id)) } }
@@ -177,7 +186,7 @@ internal fun ColumnScope.ProjectPage(place: Place, look: Side.Project, back: () 
                 if (state.reports.isEmpty()) item("empty") { Inset { Note("尚未记录") } }
                 items(state.reports, { it.id }) { report ->
                     val material = state.materials.firstOrNull { it.id == report.text("material") }
-                    LineRow("报告", dayText(report.text("asOf")), report.text("title"), about = if (material?.readable == true) "" else "原文不在服务上，或你无权查看",
+                    LineRow("报告", dayText(report.text("asOf")), report.text("title"), about = if (material?.readable == true) "" else if (state.isOnPhone) "原文不在这部手机上" else "原文不在服务上，或你无权查看",
                             open = if (material?.readable == true) ({ place.over = Place.Over.ProjectText(look.id, material.id, null) }) else null)
                 }
             }
@@ -210,6 +219,28 @@ private fun LazyListScope.overview(state: ResearchFile.State, place: Place, file
             Wide { Column(Modifier.padding(vertical = 12.dp)) { Fact("${shortDay(one.at)}，${ResearchWords.actions[one.text("action")] ?: one.text("action")}", one.text("reason")) }; HorizontalDivider(color = Spark.colors.rule) }
         }
     }
+}
+
+/** Puts a project of this phone on the connected service, where there is one that takes it. */
+@Composable
+private fun UploadRow(project: String) {
+    val research = research ?: return
+    val name = research.targetName ?: return
+    var done by remember(project, name) { mutableStateOf<Long?>(null) }
+    var isKnown by remember(project, name) { mutableStateOf(false) }
+    var asks by remember { mutableStateOf(false) }
+    val sending = rememberSaving("没有传完")
+    LaunchedEffect(project, name, sending.busy) { if (!sending.busy) { done = research.uploaded(project); isKnown = true } }
+    if (!isKnown) return
+    Wide {
+        val day = done
+        if (day != null) Meta("${shortDay(day)}已传到$name。以后两边各改各的，这部手机上的改动不会再传过去。", Modifier.padding(vertical = 14.dp)) else {
+            sending.problem?.let { Text(it, Modifier.padding(top = 12.dp), Spark.colors.warm) }
+            if (sending.busy) Meta("正在传到$name…", Modifier.padding(vertical = 14.dp)) else PlainButton("传到$name…") { asks = true }
+        }
+    }
+    if (asks) Question({ asks = false }, { PlainButton("传到$name") { asks = false; sending.run({}) { research.upload(project) } } }, dismissButton = { PlainButton("取消") { asks = false } }, title = { Text("把这个项目传到$name？") },
+                       text = { Text("判断、证据、待办、指标、日记和引用的原文会一起传上去，参与这个项目的人能读到原文。手机上的这一份保留，之后两边不再互相同步。") })
 }
 
 @Composable
@@ -299,7 +330,7 @@ internal fun ProjectTextScreen(over: Place.Over.ProjectText, close: () -> Unit) 
 // Changes
 
 /** Runs a change that goes on when the page closes. Its words stay until the service has them. */
-private class Saving(private val start: (suspend () -> Unit) -> Unit, private val tell: (String) -> Unit) {
+private class Saving(private val failed: String, private val start: (suspend () -> Unit) -> Unit, private val tell: (String) -> Unit) {
     /** Once the page has closed, another one may lie there. */
     var isShown = true
     var busy by mutableStateOf(false)
@@ -307,15 +338,15 @@ private class Saving(private val start: (suspend () -> Unit) -> Unit, private va
     fun run(done: () -> Unit, change: suspend () -> String?) {
         if (busy) return
         busy = true
-        start { try { problem = change(); if (isShown) { if (problem == null) done() } else problem?.let { tell("没有保存：$it") } } finally { busy = false } }
+        start { try { problem = change(); if (isShown) { if (problem == null) done() } else problem?.let { tell("$failed：$it") } } finally { busy = false } }
     }
 }
 
 @Composable
-private fun rememberSaving(): Saving {
+private fun rememberSaving(failed: String = "没有保存"): Saving {
     val session = session
     val context = LocalContext.current
-    val saving = remember(session) { Saving({ run -> session.work { run() } }) { tell(context, it) } }
+    val saving = remember(session) { Saving(failed, { run -> session.work { run() } }) { tell(context, it) } }
     DisposableEffect(saving) { saving.isShown = true; onDispose { saving.isShown = false } }
     return saving
 }
@@ -342,13 +373,20 @@ internal fun NewProjectScreen(done: (String) -> Unit, close: () -> Unit) {
     val research = research
     var name by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf(ResearchWords.kinds.keys.first()) }
+    var onService by remember { mutableStateOf(false) }
     val saving = rememberSaving()
     BackHandler(onBack = close)
     Sheet("新建研究项目", "取消", close) {
         Field(name, { name = it }, "名称", hint = "名称")
         Choices("类型", ResearchWords.kinds.keys, kind, { ResearchWords.kinds.getValue(it) }) { kind = it }
+        val service = session.connection.collectAsStateWithLifecycle().value
+        val isTwo = remember(research, service) { research?.hasTwoPlaces == true }
+        if (isTwo) {
+            Choices("保存在", listOf(false, true), onService, { if (it) "连接的 ${service?.service?.title ?: "服务"}" else "这部手机" }) { onService = it }
+            Meta(if (onService) "存在服务上，断开连接后手机上看不到。" else "只存在这部手机上，不会传给服务。卸载 Spark 会一起删掉。")
+        } else Meta("存在这部手机上，不需要连接服务。卸载 Spark 会一起删掉。")
         var made = ""
-        saving.Bottom("新建", research != null) { saving.run({ done(made) }) { research!!.create(name, kind).let { made = it.id.orEmpty(); it.problem } } }
+        saving.Bottom("新建", research != null) { saving.run({ done(made) }) { research!!.create(name, kind, isTwo && onService).let { made = it.id.orEmpty(); it.problem } } }
     }
 }
 
@@ -468,8 +506,6 @@ internal fun GatherScreen(over: Place.Over.Gather, add: (String) -> Unit, close:
     BackHandler(onBack = close)
     Sheet("加入研究", "取消", close) {
         if (research == null) return@Sheet Note("连接支持研究项目的服务后可以使用。")
-        val source = remember(over, research) { research.source(over.page) }
-        if (source == null) return@Sheet Note("只能加入属于你、并且已经同步到服务的文章。")
         val list by research.state.collectAsStateWithLifecycle()
         LaunchedEffect(research) { research.load() }
         Text(over.passage.words, Modifier.background(Spark.colors.mark), maxLines = 8, overflow = TextOverflow.Ellipsis)
@@ -477,7 +513,10 @@ internal fun GatherScreen(over: Place.Over.Gather, add: (String) -> Unit, close:
         if (projects.isEmpty()) return@Sheet Note("还没有可以加入的项目。", "新建研究项目") { add("") }
         var project by remember { mutableStateOf(projects.first().id) }
         val id = projects.firstOrNull { it.id == project }?.id ?: projects.first().id
-        Choices("项目", projects.map { it.id }, id, { one -> projects.first { it.id == one }.name }) { project = it }
+        Choices("项目", projects.map { it.id }, id, { one -> projects.first { it.id == one }.name + if (research.hasTwoPlaces && Research.isOnPhone(one)) "（这部手机）" else "" }) { project = it }
+        val page by over.page.state.collectAsStateWithLifecycle()
+        val source = remember(over, research, id, page.document) { research.source(over.page, id) }
+            ?: return@Sheet Note(if (Research.isOnPhone(id)) "只能加入属于你的文章。" else "只能加入属于你、并且已经同步到服务的文章。")
         val file = remember(research, id) { research.file(id) }
         val state by file.state.collectAsStateWithLifecycle()
         LaunchedEffect(file) { file.load() }
@@ -499,7 +538,7 @@ internal fun GatherScreen(over: Place.Over.Gather, add: (String) -> Unit, close:
             }
         }
         Segments(ResearchWords.relations.keys.toList(), relation, { ResearchWords.relations.getValue(it) }) { relation = it }
-        if (state.others) Meta("加入后，项目的其他参与人可以阅读这篇文章的全文。")
+        Meta(if (state.others) "加入后，项目的其他参与人可以阅读这篇文章的全文。" else if (state.isOnPhone) "这篇文章现在的全文会存进项目。" else "服务会把这篇文章的全文存进项目。")
         val saving = rememberSaving()
         saving.Bottom("加入") { saving.run({ close(); tell(context, "已加入研究") }) { file.addEvidence(source, over.section, over.passage.paragraphs, over.passage.words.takeIf { over.passage.isOne }.orEmpty(), chosen, relation) } }
     }

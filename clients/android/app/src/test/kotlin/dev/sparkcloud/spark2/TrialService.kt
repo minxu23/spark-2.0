@@ -19,6 +19,7 @@ class TrialService : Transport {
     var isCloud = false
     private val square = Square()
     var hasResearch = false
+    var takesResearch = false
     private val research = Research()
     private val articles = java.util.Collections.synchronizedMap(sortedMapOf<String, Article>())
 
@@ -41,7 +42,7 @@ class TrialService : Transport {
             "pair_leave" -> reply("revoked" to true)
             "capabilities" -> reply("version" to 1, "workspace" to "synthetic", "service" to "team", "member" to "owner", "role" to "owner", "paired" to true, "reading" to true,
                                     *listOf("publicSources", "publicMarks", "publicationHistory", "publicationPictures", "publicationLayout").map { it to isCloud }.toTypedArray(),
-                                    "investment" to JSONObject().put("available", false).put("phone", hasResearch),
+                                    "investment" to JSONObject().put("available", false).put("phone", hasResearch).put("upload", takesResearch),
                                     "library" to JSONObject("""{"version":1,"labels":true,"filters":true,"lists":true,"brief":false}"""), "continuity" to JSONObject("""{"version":1,"personal":true,"exactMarks":true}"""))
             "shelf" -> reply("items" to JSONArray(articles.filter { !it.value.isArchived && (input.optString("owned") != "mine" || it.value.owner == "owner") && input.optString("query") in it.value.body }.map { row(it.key, it.value) }), "next" to null)
             "shelf_facets" -> reply("total" to articles.size, "mine" to articles.size, "categories" to JSONArray(), "sources" to JSONArray(), "lists" to JSONObject("""{"starred":0,"later":0,"unread":1,"notes":0}"""))
@@ -128,9 +129,9 @@ class TrialService : Transport {
             "investment_material_read" -> JSONObject().put("id", input.getString("material")).put("title", "行业周报：供应商名单").put("body", texts[input.getString("material")]).put("summary", "")
             "investment_create" -> { projects += project("p${projects.size + 1}", input.getJSONObject("data").getString("name"), input.getString("kind")); JSONObject().put("id", "p${projects.size}").put("rev", 1) }
             else -> {
-                input.optJSONObject("material")?.let { texts[it.getString("id")] = body(it.getJSONObject("source").getString("id")) }
+                input.optJSONObject("material")?.let { texts[it.getString("id")] = it.optString("text").ifEmpty { body(it.getJSONObject("source").getString("id")) } }
                 val changes = input.getJSONArray("changes")
-                for (index in 0 until changes.length()) changes.getJSONObject(index).let { add(it.getString("type"), it.getString("id"), it.getJSONObject("data").toString(), it.getInt("base") + 1) }
+                if (input.getString("id") == "p1") for (index in 0 until changes.length()) changes.getJSONObject(index).let { add(it.getString("type"), it.getString("id"), it.getJSONObject("data").toString(), it.getInt("base") + 1) }
                 JSONObject().put("id", input.getString("id")).put("rev", seq)
             }
         }

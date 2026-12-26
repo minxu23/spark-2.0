@@ -64,11 +64,11 @@ class ResearchTest {
         session.pair()
         until("connected") { session.connection.value != null }
     }
-    private fun TestScope.research() = session().connection.value!!.research!!
+    private fun TestScope.research() = session().research!!
 
     @Test fun anOlderServiceOffersNone() = runTest {
-        assertNull(connect(FakeService()).connection.value!!.research)
-        assertNull(connect(FakeService().also { it.abilities = mapOf("investment" to mapOf("available" to true)) }).connection.value!!.research)
+        assertNull(connect(FakeService()).research)
+        assertNull(connect(FakeService().also { it.abilities = mapOf("investment" to mapOf("available" to true)) }).research)
     }
 
     @Test fun oneLineForEachProjectAndOnlyForJudgements() = runTest {
@@ -114,7 +114,7 @@ class ResearchTest {
 
     @Test fun nothingStaysAfterTheAccessEnds() = runTest {
         val session = session()
-        val research = session.connection.value!!.research!!
+        val research = session.research!!
         val file = research.file("p")
         service.get = { answer(thesis(5, 1)) }
         research.load()

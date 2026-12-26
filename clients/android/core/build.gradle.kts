@@ -27,9 +27,13 @@ dependencies {
 }
 
 tasks.test {
+    // Folders of the library have Chinese names, which Java cannot write where no language is set.
+    environment("LC_ALL", "C.UTF-8")
     val samples = rootDir.resolve("../../contracts/formats/mobile-samples.json")
     val questions = rootDir.resolve("../apple/Shared/Tests/SparkMobileTests/Fixtures/discuss_query_cases.json")
-    inputs.files(samples, questions)
+    val investment = rootDir.resolve("../../contracts/schemas/investment")
+    inputs.files(samples, questions, investment.resolve("records.json"), investment.resolve("samples.json"))
+    systemProperty("spark.investment", investment.path)
     systemProperty("spark.questions", questions.path)
     systemProperty("spark.samples", samples.path)
     // The file that tools/pairing-live.py writes. Without it the test over a real connection is skipped.

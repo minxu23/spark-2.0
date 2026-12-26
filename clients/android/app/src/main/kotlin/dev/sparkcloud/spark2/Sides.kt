@@ -77,6 +77,7 @@ import dev.sparkcloud.spark2.core.LookBack
 import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.ReaderPage
 import dev.sparkcloud.spark2.core.QuoteMarkup
+import dev.sparkcloud.spark2.core.Research
 import dev.sparkcloud.spark2.core.Review
 import dev.sparkcloud.spark2.core.ShelfFilter
 import dev.sparkcloud.spark2.core.ShelfHit
@@ -115,7 +116,7 @@ sealed interface Side {
     data class Project(val id: String, val part: Part = Part.OVERVIEW) : Side { enum class Part(val title: String) { OVERVIEW("概览"), JUDGEMENTS("判断"), FIGURES("指标"), CALENDAR("日历"), REPORTS("报告") } }
     data class Judgement(val project: String, val id: String) : Side
     /** It shows what only the connected service has. */
-    val isRemote get() = this is Public || this == Projects || this is Project || this is Judgement
+    val isRemote get() = this is Public || this is Project && !Research.isOnPhone(id) || this is Judgement && !Research.isOnPhone(project)
 
     val saved: String
         get() = when (this) {
@@ -129,7 +130,10 @@ sealed interface Side {
             is Kind -> (if (isSingle) "single " else "kind ") + kind.name
             is Topic -> "topic $name"
             // It needs the connection, which is not there at once after a new start.
-            is Public, Projects, is Project, is Judgement -> ""
+            is Public -> ""
+            Projects -> "projects"
+            is Project -> if (isRemote) "" else "project ${part.name} $id"
+            is Judgement -> if (isRemote) "" else "judgement $project $id"
         }
 
     companion object {
@@ -143,6 +147,9 @@ sealed interface Side {
                 "marks" -> Marks
                 "noted" -> name.split(' ', limit = 2).takeIf { it.size == 2 }?.let { (kind, id) -> ResourceKind.entries.firstOrNull { it.name == kind }?.let { Noted(ShelfItem.Key(it, id)) } }
                 "topic" -> Topic(name)
+                "projects" -> Projects
+                "project" -> name.split(' ').takeIf { it.size == 2 }?.let { (part, id) -> Project.Part.entries.firstOrNull { it.name == part }?.let { Project(id, it) } }
+                "judgement" -> name.split(' ').takeIf { it.size == 2 }?.let { (project, id) -> Judgement(project, id) }
                 "kind", "single" -> dev.sparkcloud.spark2.core.Topics.Kind.entries.firstOrNull { it.name == name }?.let { Kind(it, saved.startsWith("single")) }
                 else -> null
             }

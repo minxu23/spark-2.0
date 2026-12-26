@@ -156,6 +156,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     class Content(val title: String, val body: String, val rev: Int)
 
     private val documents = File(root, "Documents")
+    /** The research projects of this phone, which its pages ask for in the way of a service. */
+    internal val studies = PhoneResearch(File(root, PhoneResearch.FOLDER), clock)
     private val lock = Mutex()
     private var entries = mutableMapOf<String, Entry>()
     private var loaded = false
@@ -1111,6 +1113,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     /** Requests to [ROUTE] never leave the app. */
     internal fun transport(states: () -> Map<String, State>, guests: () -> Guests.Snapshot? = { null }) = Transport { message ->
+        val operation = message.url.substringAfterLast('/')
+        if (PhoneResearch.isOperation(operation)) return@Transport withContext(context) { studies.answer(operation, json.parseToJsonElement(message.body).jsonObject) }
         // Asked on the thread of the caller, to which the reading state belongs.
         val now = states()
         val there = guests()
@@ -1122,7 +1126,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                 val active = { ensureActive() }
                 Transport.Reply(200, lock.withLock {
                     load()
-                    answer(message.url.substringAfterLast('/'), input, now, there, active)
+                    answer(operation, input, now, there, active)
                 })
             } catch (refused: Refused) {
                 Transport.Reply(refused.status, json.encodeToString(mapOf("error" to refused.reason)))
