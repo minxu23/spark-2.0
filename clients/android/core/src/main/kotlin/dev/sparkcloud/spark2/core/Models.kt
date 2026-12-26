@@ -51,7 +51,7 @@ data class Capabilities(val version: Int, val workspace: String, val service: St
 
     /** Research projects. Older services refuse them to phones and do not name [phone]. */
     @Serializable
-    data class Investment(val phone: Boolean = false)
+    data class Investment(val phone: Boolean = false, /** It takes projects of a phone with the texts they quote. */ val upload: Boolean = false)
 
     val mayWrite get() = role == "owner" || role == "member"
 

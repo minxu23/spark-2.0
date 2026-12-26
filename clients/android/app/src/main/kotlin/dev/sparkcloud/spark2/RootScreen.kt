@@ -71,6 +71,7 @@ import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.NoteDraft
 import dev.sparkcloud.spark2.core.ReaderPage
 import dev.sparkcloud.spark2.core.ResourceKind
+import dev.sparkcloud.spark2.core.Research
 import dev.sparkcloud.spark2.core.ShelfFilter
 import dev.sparkcloud.spark2.core.ShelfItem
 import dev.sparkcloud.spark2.core.ShelfList
@@ -115,8 +116,18 @@ class Place {
         data object Suggest : Over
         data object Vault : Over
         data object Cleanup : Over
-        /** About research projects, which only the connected service has. */
-        sealed interface OfResearch : Over
+        /** About research projects, of this phone or of the connected service. */
+        sealed interface OfResearch : Over {
+            /** Whether it shows something of a service that is gone. */
+            val hasEnded: Boolean get() = when (this) {
+                is NewProject -> (back as? OfResearch)?.hasEnded == true
+                is Review -> !Research.isOnPhone(project)
+                is CloseTask -> !Research.isOnPhone(project)
+                is AddRecord -> !Research.isOnPhone(project) || (back as? OfResearch)?.hasEnded == true
+                is ProjectText -> !Research.isOnPhone(project)
+                is Gather -> page.hasEnded
+            }
+        }
         /** [then] goes on with its name. */
         class NewProject(val back: Over? = null) : OfResearch
         class Review(val project: String, val id: String) : OfResearch
@@ -355,7 +366,7 @@ class Place {
             is Over.File -> over.page
             else -> null
         }?.let { if (it.hasEnded) this.over = null }
-        if (over is Over.Publish || over is Over.PublicMarks || over == Over.Suggest || over is Over.OfResearch) over = null
+        if (over is Over.Publish || over is Over.PublicMarks || over == Over.Suggest || (over as? Over.OfResearch)?.hasEnded == true) over = null
         for (tab in Tab.entries) looks[tab]?.let { all -> looks[tab] = all.filter { !it.isRemote && !(it is Side.Noted && it.article.isAway) } }
         gathered.clear()
         roundups = emptyList()

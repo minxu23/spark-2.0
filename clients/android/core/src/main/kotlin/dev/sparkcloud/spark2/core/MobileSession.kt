@@ -43,8 +43,6 @@ class Connection internal constructor(
     val sync = ReadingSync(this)
     /** The public directory and the square, on a Cloud that opens them to phones. */
     val square: Square? = if (isLocal || !info.publicSources) null else Square(this)
-    /** Research projects, on a service that opens them to phones. */
-    val research: Research? = if (isLocal || !info.investment.phone) null else Research(this)
     /** The items as the service listed them last. */
     private val known = mutableMapOf<ShelfItem.Key, ShelfItem>()
     internal val pages = mutableMapOf<ShelfItem.Key, ReaderPage>()
@@ -526,6 +524,10 @@ class MobileSession(
     /** The summaries that this phone writes, and the model that the person chose for them. */
     val episodes: Episodes? = standalone?.let { Episodes(it.library, Assistant(it.library.root, it.keys, it.models), it.feeds, it.listener, this) }
     private var showsLocal = false
+    /** Behind [research]. It is there even where there is nothing to show. */
+    internal val studies = Research(this)
+    /** Research projects: those of this phone, and those of a service that opens them to phones. */
+    val research: Research? get() = studies.takeIf { library != null || it.service != null }
 
     private val _librarySync = MutableStateFlow<LibrarySync?>(null)
     /** Keeps the library of this phone and the connected service alike. */
@@ -762,7 +764,8 @@ class MobileSession(
         if (!keepsQuotes) store.dropQuotes()
         store.flush()
         ended = true
-        research?.clear()
+        // What the projects of this service said goes too. Those of the phone are no part of it.
+        if (!isLocal) session.studies.dropService()
         pages.values.forEach { it.end() }
         pages.clear()
     }

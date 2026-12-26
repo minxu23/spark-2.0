@@ -34,6 +34,7 @@ data class ResearchProject(val id: String, val kind: String, val state: String, 
 /** The latest version of one record. [data] is null once it was deleted. */
 @Serializable
 data class ResearchRecord(val type: String, val id: String, val rev: Int, val seq: Int, val at: Long, val author: String, val data: JsonObject? = null) {
+    internal val key get() = "$type:$id"
     fun text(name: String) = data.text(name)
     /** The time that a figure stands for. */
     val period get() = ResearchWords.period(data?.get("period") as? JsonObject)
@@ -220,19 +221,17 @@ internal class ResearchReceipt(val id: String, val rev: Int, val material: Strin
 
 /** A change of one record. [base] is the version that it was made from, or 0 for a new one. */
 internal class ResearchChange(val type: String, val id: String, val base: Int, val data: Map<String, JsonElement>) {
+    val key get() = "$type:$id"
     val field get() = JsonObject(mapOf("type" to JsonPrimitive(type), "id" to JsonPrimitive(id), "base" to JsonPrimitive(base), "data" to JsonObject(data)))
 }
 
 /**
- * The research projects of the connected service, with the rights that the person has there.
+ * The research projects that live on this phone, and those of the connected service with the rights that the person has there.
  *
- * The rules are in `contracts/api/投资研究.md`. Everything stays in memory: nothing of a project is written to this phone,
- * and all of it is gone once the connection ends.
+ * The rules are in `contracts/api/投资研究.md`. Those of the phone are stored by [PhoneResearch], which answers in the way of a service.
+ * Nothing of a service project is written to this phone, and all of it is gone once the connection ends.
  */
-class Research internal constructor(private val connection: Connection) {
-    private val session get() = connection.session
-    val me get() = connection.info.member
-
+class Research internal constructor(internal val session: MobileSession) {
     data class State(val projects: List<ResearchProject>? = null, val agenda: List<ResearchAgenda> = emptyList(), val loading: Boolean = false, val problem: String? = null) {
         /** One line for each project, the one that has waited longest. */
         val reviews get() = agenda.mapNotNull { project -> project.reviews.minByOrNull { it.date }?.let { project to it } }.sortedBy { it.second.date }
@@ -242,49 +241,106 @@ class Research internal constructor(private val connection: Connection) {
     val state: StateFlow<State> = _state.asStateFlow()
     private val open = mutableMapOf<String, ResearchFile>()
     private var round = 0
+    /** The places whose list has come. */
+    private val heard = mutableSetOf<Connection>()
+    // Several may read the phone at a time. One that began earlier does not write over a later one.
+    private var asked = 0
+    private var shown = 0
+
+    /** The library of this phone. */
+    internal val phone: Connection? get() = session.openLibrary()
+    /** The connected service, where it opens its projects to phones. */
+    internal val service: Connection? get() = session.connection.value?.takeIf { !it.ended && it.info.investment.phone }
+    /** Where the project with this id is asked for. Null once a connection has ended. */
+    internal fun live(id: String): Connection? = if (isOnPhone(id)) phone else service
+    /** Who the person is in that project. */
+    internal fun me(id: String) = if (isOnPhone(id)) PhoneResearch.MEMBER else service?.info?.member.orEmpty()
+    /** Whether a new project can be kept on this phone or on a service, so that the person has to say where. */
+    val hasTwoPlaces get() = phone != null && service != null
+    /** Whether every place has been asked. */
+    val isRead get() = listOfNotNull(phone, service).all { it in heard }
 
     /** Reads the list of projects and what they ask for today. */
     suspend fun load() {
-        if (connection.ended) return
+        // The phone first: it answers at once, and its projects show whatever the service does.
+        val sources = listOfNotNull(phone, service)
+        if (sources.isEmpty()) return
         round += 1
-        val mine = round
+        var mine = round
         _state.update { it.copy(loading = true, problem = null) }
         try {
-            val projects = connection.client.researchProjects()
-            val agenda = connection.client.researchToday()
-            if (mine != round || connection.ended) return
-            // The person takes part in the others no more, or they were closed.
-            open.values.filter { file -> projects.none { it.id == file.id } }.forEach { it.close(isGone = true) }
-            _state.value = State(projects.sortedByDescending { it.updated }, agenda)
-        } catch (stopped: CancellationException) {
+            for (connection in sources) try {
+                if (connection.isLocal) readPhone(connection) else {
+                    val (projects, agenda) = ask(connection)
+                    if (mine != round || connection.ended) return
+                    publish(projects, agenda, connection)
+                }
+                if (mine != round) return
+            } catch (problem: ReadingProblem) {
+                if (mine != round || connection.ended) return
+                if (!connection.isLocal && problem.hidesContent) {
+                    // Nothing of the service may stay. What the phone itself has was read before.
+                    dropService()
+                    mine = round
+                }
+                _state.update { it.copy(problem = message(problem)) }
+                session.check(problem, connection)
+            }
+        } finally {
             if (mine == round) _state.update { it.copy(loading = false) }
-            throw stopped
-        } catch (problem: ReadingProblem) {
-            if (mine != round || connection.ended) return
-            if (problem.hidesContent) clear()
-            _state.update { it.copy(loading = false, problem = message(problem)) }
-            connection.session.check(problem, connection)
         }
     }
 
-    fun file(id: String): ResearchFile = open.getOrPut(id) { ResearchFile(connection, this, id) }
+    private suspend fun ask(connection: Connection) = connection.client.researchProjects() to connection.client.researchToday()
+
+    /** Reads the projects of the phone alone, so that what was just written there does not wait for a service. */
+    internal suspend fun loadPhone() {
+        val connection = phone ?: return
+        try { readPhone(connection) } catch (problem: ReadingProblem) { _state.update { it.copy(problem = message(problem)) } }
+    }
+
+    private suspend fun readPhone(connection: Connection) {
+        asked += 1
+        val mine = asked
+        val (projects, agenda) = ask(connection)
+        if (mine < shown) return
+        shown = mine
+        publish(projects, agenda, connection)
+    }
+
+    /** Puts what one of the two places has in the stead of what it had. */
+    private fun publish(projects: List<ResearchProject>, agenda: List<ResearchAgenda>, connection: Connection) {
+        val isPhone = connection.isLocal
+        heard += connection
+        // A service that names a project like one of this phone would be asked for the wrong one.
+        val own = projects.filter { isOnPhone(it.id) == isPhone }
+        // The person takes part in the others no more, or they were closed.
+        open.values.filter { file -> isOnPhone(file.id) == isPhone && own.none { it.id == file.id } }.forEach { it.close(isGone = true) }
+        _state.update { old ->
+            old.copy(projects = (old.projects.orEmpty().filter { isOnPhone(it.id) != isPhone } + own).sortedByDescending { it.updated },
+                     agenda = old.agenda.filter { isOnPhone(it.id) != isPhone } + agenda.filter { isOnPhone(it.id) == isPhone })
+        }
+    }
+
+    fun file(id: String): ResearchFile = open.getOrPut(id) { ResearchFile(this, id) }
 
     class Made(val id: String? = null, val problem: String? = null)
 
     // A new project whose answer was lost, so that trying again makes no second one.
     private var lost: Pair<String, String>? = null
 
-    suspend fun create(name: String, kind: String): Made {
+    /** Starts a project, on this phone unless the service was chosen. */
+    suspend fun create(name: String, kind: String, onService: Boolean = false): Made {
         val title = name.trim()
         if (!Square.isLine(title, 120, false)) return Made(problem = "请填写名称，最多120字。")
-        if (connection.ended) return Made(problem = GONE)
-        val what = "$kind $title"
+        val connection = (if (onService) service else phone ?: service) ?: return Made(problem = GONE)
+        val what = "${connection.isLocal} $kind $title"
         val request = lost?.takeIf { it.first == what }?.second ?: UUID.randomUUID().toString()
         lost = what to request
         return try {
             val made = connection.whole { connection.writer.createResearch(request, kind, title, zone()) }
             lost = null
-            load()
+            if (connection.isLocal) loadPhone() else load()
             Made(made)
         } catch (problem: ReadingProblem) {
             if (!isUncertain(problem)) lost = null
@@ -293,26 +349,90 @@ class Research internal constructor(private val connection: Connection) {
         }
     }
 
-    /** The own copy that the service has of the article on the screen, which alone can go into a project. */
-    fun source(page: ReaderPage): ShelfItem.Key? = connection.copy(page)
+    /** What a project takes from an article on the screen. */
+    class Source internal constructor(internal val key: ShelfItem.Key, /** The text on the screen, when it is not one of the library of this phone. */ internal val own: ReaderDocument? = null)
 
-    internal fun clear() {
-        round += 1
-        // The pages still hold them, so they stay and are empty.
-        open.values.forEach { it.close() }
-        _state.value = State()
+    /** Null when the article cannot go into this project. One of the phone takes an article of the phone, or an own one of the service. One of the service takes only what the service has. */
+    fun source(page: ReaderPage, project: String): Source? {
+        if (!isOnPhone(project)) return service?.copy(page)?.let { Source(it) }
+        // Not the words of somebody else that the lists of the phone show from a service.
+        if (page.host.isLocal) return if (page.item.away == ShelfItem.Away.SHARED) null else Source(page.key)
+        return page.state.value.document?.takeIf { !page.host.ended && it.owner == page.host.info.member }?.let { Source(page.key.there, it) }
     }
 
-    internal companion object {
-        const val GONE = "与服务的连接已结束。"
+    /** Takes away all that came from a service. The pages still hold the files, so these stay and are empty. */
+    internal fun dropService() {
+        round += 1
+        open.values.filter { !isOnPhone(it.id) }.forEach { it.close() }
+        heard.removeAll { !it.isLocal }
+        lost = null
+        _state.update { old -> State(old.projects?.filter { isOnPhone(it.id) }?.takeIf { heard.isNotEmpty() }, old.agenda.filter { isOnPhone(it.id) }) }
+    }
+
+    // Onto a service
+
+    /** The service that projects of this phone can be put on. An older one takes no texts. */
+    private val target: Connection? get() = service?.takeIf { it.info.investment.upload }
+    /** 「Team」 or 「Cloud」, when a project of this phone can be put there. */
+    val targetName: String? get() = target?.let { if (it.service == ServiceMode.TEAM) "Team" else "Cloud" }
+
+    /** When this project was put on the connected service, in Unix seconds. */
+    suspend fun uploaded(id: String): Long? = target?.let { session.library?.studies?.uploaded(id, it.store.identity.file) }
+
+    private val uploads = Mutex()
+
+    /** Puts a project of this phone on the service. It stays on the phone as well, and the two go their own ways. Returns what went wrong. */
+    suspend fun upload(id: String): String? = uploads.withLock {
+        val store = session.library?.studies ?: return GONE
+        val connection = target ?: return GONE
+        // By account, so that another account of the same service starts over.
+        val place = connection.store.identity.file
+        try {
+            var upload = store.upload(id, place)
+            if (upload.finished != null) return null
+            val project = upload.project ?: connection.whole {
+                connection.writer.createResearch(upload.request, upload.kind, upload.name, upload.zone).also { upload = upload.copy(project = it); store.keep(upload, id, place) }
+            }
+            for (write in upload.writes.drop(upload.sent)) {
+                if (connection.ended) return GONE
+                // The person of the phone is known to the service under another name.
+                val changes = write.changes.map { ResearchChange(it.type, it.id, it.base, if (it.data.text("owner") == PhoneResearch.MEMBER) it.data + ("owner" to JsonPrimitive(connection.info.member)) else it.data) }
+                val material = write.material?.let { JsonObject(it + (store.words(id, write.digest.orEmpty()) ?: return "项目引用的一份原文读不出来，没有传完。")) }
+                connection.whole {
+                    connection.writer.writeResearch(project, write.request, changes, material)
+                    upload = upload.copy(sent = upload.sent + 1)
+                    store.keep(upload, id, place)
+                }
+            }
+            store.keep(upload.copy(writes = emptyList(), sent = 0, finished = session.now()), id, place)
+        } catch (problem: ReadingProblem) {
+            session.check(problem, connection)
+            return message(problem)
+        } catch (_: java.io.IOException) {
+            return STORAGE
+        } catch (refused: ResearchRefusal) {
+            return message(ReadingProblem(ReadingProblem.Kind.REFUSED, refused.status, refused.reason))
+        }
+        load()
+        null
+    }
+
+    companion object {
+        internal const val GONE = "与服务的连接已结束。"
+        private const val STORAGE = "没有存进这部手机，请检查剩余空间后重试。"
+
+        fun isOnPhone(id: String) = id.startsWith(PhoneResearch.PREFIX)
 
         /** The service may have stored it. */
-        fun isUncertain(problem: ReadingProblem) = problem.isLost || problem.isRefusal(500, 502, 503, 504)
+        internal fun isUncertain(problem: ReadingProblem) = problem.isLost || problem.isRefusal(500, 502, 503, 504)
 
         /** The service knows zones by the names of the IANA list only. */
-        fun zone(): String = ZoneId.systemDefault().id.takeIf { "/" in it && !it.startsWith("Etc/") } ?: "Asia/Shanghai"
+        internal fun zone(): String = ZoneId.systemDefault().id.takeIf { "/" in it && !it.startsWith("Etc/") } ?: "Asia/Shanghai"
 
-        fun message(problem: ReadingProblem): String = when (problem.reason) {
+        internal fun message(problem: ReadingProblem): String = when (problem.reason) {
+            "storage_failed" -> STORAGE
+            PhoneResearch.UNREADABLE -> "这部手机上的研究项目读不出来，文件没有改动。"
+            "newer_version" -> "这个项目由更新版本的 Spark 写入，请更新后再打开。"
             "revision_conflict" -> "这项内容刚在别处改过。已读取最新内容，请核对后再保存。"
             "not_responsible" -> "只有项目负责人或这一项的责任人可以修改。"
             "read_only" -> "你在这个项目里只能查看。"
@@ -335,7 +455,7 @@ class Research internal constructor(private val connection: Connection) {
 }
 
 /** One project that is open. */
-class ResearchFile internal constructor(private val connection: Connection, private val research: Research, val id: String) {
+class ResearchFile internal constructor(private val research: Research, val id: String) {
     class Proof(val link: ResearchRecord, val evidence: ResearchRecord, /** Null when the person may not see it. */ val material: ResearchMaterial?) {
         val relation get() = link.text("relation")
         internal val position get() = evidence.data?.get("position") as? JsonObject
@@ -391,6 +511,8 @@ class ResearchFile internal constructor(private val connection: Connection, priv
 
         fun name(member: String) = people[member].orEmpty().ifEmpty { "已离开的参与人" }
         val others get() = people.size > 1
+        /** The project lives on this phone and not on a service. */
+        val isOnPhone get() = project?.let { Research.isOnPhone(it.id) } == true
     }
 
     private val _state = MutableStateFlow(State())
@@ -407,13 +529,13 @@ class ResearchFile internal constructor(private val connection: Connection, priv
     }
 
     /** Only the lead and whoever is responsible may review a judgement or close a task that blocks. */
-    fun mayReview(record: ResearchRecord) = state.value.project?.let { it.isOpen && (it.lead == research.me || record.text("owner") == research.me) } == true
+    fun mayReview(record: ResearchRecord) = state.value.project?.let { it.isOpen && (it.lead == research.me(id) || record.text("owner") == research.me(id)) } == true
 
     /** Reads what came since the last time. One after the other, so whoever waited has the latest. */
     suspend fun load() = turns.withLock { read() }
 
     private suspend fun read() {
-        if (connection.ended) return
+        val connection = research.live(id) ?: return
         val mine = round
         _state.update { it.copy(loading = true, problem = null) }
         try {
@@ -453,13 +575,13 @@ class ResearchFile internal constructor(private val connection: Connection, priv
             throw stopped
         } catch (problem: ReadingProblem) {
             if (mine != round || connection.ended) return
-            failed(problem)
+            failed(problem, connection)
         }
     }
 
-    private val session get() = connection.session
+    private val session get() = research.session
 
-    private suspend fun failed(problem: ReadingProblem) {
+    private suspend fun failed(problem: ReadingProblem, connection: Connection) {
         if (problem.hidesContent) close()
         _state.update { it.copy(loading = false, problem = Research.message(problem), isGone = problem.isRefusal(404)) }
         session.check(problem, connection)
@@ -479,7 +601,7 @@ class ResearchFile internal constructor(private val connection: Connection, priv
 
     private suspend fun fetch(material: String): Result {
         texts[material]?.let { return Result(it) }
-        if (connection.ended) return Result(problem = Research.GONE)
+        val connection = research.live(id) ?: return Result(problem = Research.GONE)
         val mine = round
         return try {
             val text = connection.client.researchText(id, material)
@@ -511,7 +633,7 @@ class ResearchFile internal constructor(private val connection: Connection, priv
     private suspend fun write(what: String, material: JsonObject? = null, changes: () -> List<ResearchChange>): String? = writes.withLock { send(what, material, changes) }
 
     private suspend fun send(what: String, material: JsonObject?, changes: () -> List<ResearchChange>): String? {
-        if (connection.ended) return Research.GONE
+        val connection = research.live(id) ?: return Research.GONE
         val sending = lost?.takeIf { it.what == what } ?: Sending(what, UUID.randomUUID().toString(), changes(), material)
         lost = sending
         try {
@@ -526,7 +648,7 @@ class ResearchFile internal constructor(private val connection: Connection, priv
         }
         load()
         // The lists name what is due.
-        research.load()
+        if (Research.isOnPhone(id)) research.loadPhone() else research.load()
         return null
     }
 
@@ -549,13 +671,13 @@ class ResearchFile internal constructor(private val connection: Connection, priv
     suspend fun addJudgement(statement: String, next: LocalDate?): String? {
         val text = words(statement) ?: return "请写下判断。"
         if (isTooLong(statement, 2000)) return "判断最多2000字。"
-        return write("thesis\u0000$next\u0000${statement.trim()}") { listOf(new("thesis", "statement" to text, "status" to JsonPrimitive("pending"), "owner" to JsonPrimitive(research.me), "nextReview" to next?.let { JsonPrimitive(it.toString()) })) }
+        return write("thesis\u0000$next\u0000${statement.trim()}") { listOf(new("thesis", "statement" to text, "status" to JsonPrimitive("pending"), "owner" to JsonPrimitive(research.me(id)), "nextReview" to next?.let { JsonPrimitive(it.toString()) })) }
     }
 
     suspend fun addTask(question: String, due: LocalDate?): String? {
         val text = words(question) ?: return "请写下待办。"
         if (isTooLong(question, 2000)) return "待办最多2000字。"
-        return write("task\u0000$due\u0000${question.trim()}") { listOf(new("task", "question" to text, "owner" to JsonPrimitive(research.me), "blocking" to JsonPrimitive(false), "state" to JsonPrimitive("open"), "due" to due?.let { JsonPrimitive(it.toString()) })) }
+        return write("task\u0000$due\u0000${question.trim()}") { listOf(new("task", "question" to text, "owner" to JsonPrimitive(research.me(id)), "blocking" to JsonPrimitive(false), "state" to JsonPrimitive("open"), "due" to due?.let { JsonPrimitive(it.toString()) })) }
     }
 
     suspend fun closeTask(task: ResearchRecord, result: String): String? {
@@ -601,27 +723,31 @@ class ResearchFile internal constructor(private val connection: Connection, priv
 
     /**
      * Quotes a passage of an own article for or against a judgement. The service copies the article into the project itself,
-     * so all who take part can read it from then on.
+     * so all who take part can read it from then on. A project of this phone keeps the text itself.
      */
-    suspend fun addEvidence(source: ShelfItem.Key, section: ReadingSection, passages: List<String>, words: String, thesis: ResearchRecord, relation: String): String? {
-        val what = listOf("evidence", source, section, passages, words, thesis.id, relation).joinToString("\u0000")
+    suspend fun addEvidence(source: Research.Source, section: ReadingSection, passages: List<String>, words: String, thesis: ResearchRecord, relation: String): String? {
+        val what = listOf("evidence", source.key, section, passages, words, thesis.id, relation).joinToString("\u0000")
         if (lost?.what == what) return write(what) { emptyList() }
         // Without the latest state the same article would be put in again.
         load()
         val now = state.value
         if (now.problem != null) return now.problem
-        val document = try { connection.client.reader(source) } catch (problem: ReadingProblem) {
+        val connection = research.live(id) ?: return Research.GONE
+        val document = source.own ?: try { connection.client.reader(source.key) } catch (problem: ReadingProblem) {
             session.check(problem, connection)
             return MobileSession.message(problem)
         }
         if (connection.ended) return Research.GONE
-        val place = ResearchPlaces.find(document, section, passages, words) ?: return "服务上的这一篇和手机上的不一样，找不到这一段。请等同步完成后再试。"
+        val place = ResearchPlaces.find(document, section, passages, words) ?: return if (Research.isOnPhone(id)) "文章里找不到这一段，或这一段出现了不止一次。请重新选择。" else "服务上的这一篇和手机上的不一样，找不到这一段。请等同步完成后再试。"
         val digest = withContext(session.background) { ResearchPlaces.digest(document.body, document.summary) }
         val known = now.materials.firstOrNull { it.readable && it.digest == digest }
         val material = known?.id ?: UUID.randomUUID().toString()
         val twin = if (known == null) null else now.proofs("thesis", thesis.id).firstOrNull { it.evidence.text("material") == known.id && it.position == place }
         if (twin != null) return if (twin.relation == relation) "这一处已经加入过。" else "这一处已作为「${ResearchWords.relations[twin.relation]}」加入过。"
-        return write(what, if (known != null) null else JsonObject(mapOf("id" to JsonPrimitive(material), "source" to JsonObject(mapOf("kind" to JsonPrimitive(source.kind.key), "id" to JsonPrimitive(source.id), "rev" to JsonPrimitive(document.rev)))))) {
+        // A service copies the article itself. The phone is handed the text.
+        val content = if (Research.isOnPhone(id)) mapOf("title" to JsonPrimitive(document.title), "text" to JsonPrimitive(document.body), "summary" to JsonPrimitive(document.summary), "resource" to JsonPrimitive("${source.key.kind.key}:${source.key.id}"), "rev" to JsonPrimitive(document.rev))
+                      else mapOf("source" to JsonObject(mapOf("kind" to JsonPrimitive(source.key.kind.key), "id" to JsonPrimitive(source.key.id), "rev" to JsonPrimitive(document.rev))))
+        return write(what, if (known != null) null else JsonObject(content + ("id" to JsonPrimitive(material)))) {
             // The kind of source is not asked for on the phone. An article is somebody else's account.
             val evidence = new("evidence", "material" to JsonPrimitive(material), "position" to place, "nature" to JsonPrimitive("third"))
             listOf(evidence, new("link", "evidence" to JsonPrimitive(evidence.id), "target" to JsonObject(mapOf("type" to JsonPrimitive("thesis"), "id" to JsonPrimitive(thesis.id))), "relation" to JsonPrimitive(relation)))
