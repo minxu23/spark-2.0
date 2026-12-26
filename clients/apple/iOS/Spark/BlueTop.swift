@@ -110,15 +110,20 @@ extension Color {
     static var blueField: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.1) : .white }) }
 }
 
-/// Rings around a point beyond the upper right corner, for 「今天」. None in the dark.
+/// Five wide rings around a point near the upper right buttons, for 「今天」. None in the dark.
 struct TopRings: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.isPhone) private var isPhone
+    @Environment(\.topRoom) private var room
 
     var body: some View {
         Canvas { context, size in
-            let centre = CGPoint(x: size.width - 34, y: 46)
-            for radius in stride(from: CGFloat(26), through: 250, by: 28) {
-                context.stroke(Path(ellipseIn: CGRect(x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2)), with: .foreground, lineWidth: 1)
+            let centre = CGPoint(x: size.width - 95, y: (isPhone ? room : 6) + 86)
+            // Fainter outwards. The whole layer is shown at three tenths, so these are 0.12 to 0.042 in the end.
+            for (radius, strength) in [(15.75, 0.40), (45, 0.33), (74.25, 0.27), (103.5, 0.20), (127, 0.14)] as [(CGFloat, Double)] {
+                var ring = context
+                ring.opacity = strength
+                ring.stroke(Path(ellipseIn: CGRect(x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2)), with: .foreground, lineWidth: 12.4)
             }
         }
         .opacity(scheme == .dark ? 0 : 1)
@@ -127,12 +132,16 @@ struct TopRings: View {
 
 /// A row of book spines along the top that comes out from left to right, for 「书架」.
 struct TopSpines: View {
+    @Environment(\.isPhone) private var isPhone
+
     var body: some View {
         Canvas { context, size in
             let widths: [CGFloat] = [16, 11, 22, 13, 18, 9, 15], heights: [CGFloat] = [104, 86, 118, 94, 110, 78, 98]
+            // A card is low and has no search field there, so shorter spines stay above its buttons.
+            let scale: CGFloat = isPhone ? 1 : 0.5
             var x: CGFloat = 8, number = 0
             while x < size.width {
-                let width = widths[number % widths.count], height = heights[number % heights.count]
+                let width = widths[number % widths.count], height = heights[number % heights.count] * scale
                 context.stroke(Path(roundedRect: CGRect(x: x, y: -6, width: width, height: height + 6), cornerRadius: 2), with: .foreground, lineWidth: 1)
                 x += width + 5
                 number += 1
