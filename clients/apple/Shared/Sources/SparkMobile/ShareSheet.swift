@@ -45,6 +45,7 @@ public struct ShareSheet<Later: View>: View {
     @State private var staysHere = false
     @State private var isLater = false
     @State private var problem: String?
+    @State private var saving = false
     @State private var saved = false
     @State private var height: CGFloat = 0
 
@@ -143,13 +144,13 @@ public struct ShareSheet<Later: View>: View {
                 HStack(spacing: 10) {
                     Spacer()
                     Button("取消") { cancel() }.keyboardShortcut(.cancelAction).buttonStyle(ShareSmallStyle(colours: colours, filled: false))
-                    Button("存下", action: store).keyboardShortcut(.defaultAction).buttonStyle(ShareSmallStyle(colours: colours, filled: true))
-                        .disabled(shared?.isEmpty != false)
+                    Button(saving ? "正在保存…" : "保存", action: store).keyboardShortcut(.defaultAction).buttonStyle(ShareSmallStyle(colours: colours, filled: true))
+                        .disabled(shared?.isEmpty != false || saving)
                 }
             } else {
-                Button(action: store) { Text("存下").font(font(17, .semibold)) }
+                Button(action: store) { Text(saving ? "正在保存…" : "保存").font(font(17, .semibold)) }
                     .buttonStyle(ShareSaveStyle(colours: colours))
-                    .disabled(shared?.isEmpty != false)
+                    .disabled(shared?.isEmpty != false || saving)
                 if shared?.isEmpty == false {
                     Text(goesToLibrary ? "只存在这台设备上，不上传。下次打开 Spark 时放进本机资料库。" : "现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
                         .font(font(12.5)).foregroundStyle(colours.muted).multilineTextAlignment(.center)
@@ -287,7 +288,7 @@ public struct ShareSheet<Later: View>: View {
             if layout == .phone { grab }
             Image(systemName: "checkmark").font(.system(size: 28, weight: .semibold)).foregroundStyle(colours.onAccent)
                 .frame(width: 64, height: 64).background(colours.accent, in: Circle()).padding(.top, 12).accessibilityHidden(true)
-            Text(layout == .mac ? "已存下" : "已存进这台设备").font(font(16, .semibold))
+            Text(layout == .mac ? "已保存" : "已保存到这台设备").font(font(16, .semibold))
             Text(layout == .mac ? "Spark 会把它放进资料库。" : goesToLibrary ? "下次打开 Spark 时放进本机资料库。" : staysHere ? "只留在这台设备上。" : "下次打开 Spark 时，核对内容和目标后再提交。")
                 .font(font(12.5)).foregroundStyle(colours.muted).multilineTextAlignment(.center)
         }
@@ -300,18 +301,28 @@ public struct ShareSheet<Later: View>: View {
     }
 
     private func store() {
-        guard let shared, !shared.isEmpty, !saved else { return }
+        guard let shared, !shared.isEmpty, !saving, !saved else { return }
+        // Stays set while the sheet closes, so a second tap cannot store it twice.
+        saving = true
+        Task {
+            // The words on the button are drawn before the files are written.
+            await Task.yield()
+            write(shared)
+        }
+    }
+
+    private func write(_ shared: ShareIntake) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             try save(shared, ShareChoice(title: title.isEmpty ? shared.title : title, remark: remark.trimmingCharacters(in: .whitespacesAndNewlines),
                                          staysHere: staysHere, later: isLater))
         } catch {
             problem = message(error)
+            saving = false
             return
         }
-        // Stays set while the sheet closes, so a second tap cannot store it twice.
         withAnimation(still ? nil : .easeOut(duration: 0.2)) { saved = true }
-        AccessibilityNotification.Announcement("已存下").post()
+        AccessibilityNotification.Announcement("已保存").post()
         Task {
             try? await Task.sleep(for: .seconds(1))
             done(true)

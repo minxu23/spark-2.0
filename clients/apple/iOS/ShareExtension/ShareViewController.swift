@@ -24,7 +24,7 @@ final class ShareViewController: UIViewController {
             layout: traitCollection.userInterfaceIdiom == .pad ? .pad : .phone,
             colours: colours,
             goesToLibrary: inbox?.goesToLibrary == true,
-            message: { $0 is Unshared ? "这个安装包不能与 Spark 共用存储，没有存下。" : Inbox.message($0) },
+            message: { $0 is Unshared ? "这个安装包不能与 Spark 共用存储，没有保存。" : Inbox.message($0) },
             save: { shared, choice in
                 guard let inbox else { throw Unshared() }
                 _ = try inbox.add(title: choice.title, address: shared.address, text: shared.text, remark: choice.remark,
