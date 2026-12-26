@@ -3,7 +3,7 @@ import SparkCore
 
 /// 「今日简报」: what came in since the last one, in a few sentences of the model that the person chose for it.
 /// Written on this phone at most once a day, when Spark is opened. Without anything new no model is asked.
-enum DailyBrief {
+enum PhoneBrief {
     /// Tells it from an issue that the Mac put together out of excerpts, also after it went over a service.
     static let source = "今日简报"
     /// So many articles are shown to the model, and so many of its sources stand at the end.
@@ -48,7 +48,7 @@ enum DailyBrief {
         func words() throws -> String? {
             guard let text else { return summary }
             guard let (made, whole) = try text.parts() else { return nil }
-            return ReviewPrompt.cut([text.tldr, made.isEmpty ? whole : made].filter { !$0.isEmpty }.joined(separator: "\n"), DailyBrief.excerpt)
+            return ReviewPrompt.cut([text.tldr, made.isEmpty ? whole : made].filter { !$0.isEmpty }.joined(separator: "\n"), PhoneBrief.excerpt)
         }
     }
 
@@ -128,7 +128,7 @@ enum DailyBrief {
             rest = rest[found.range.upperBound...]
         }
         result += rest
-        let end = result.firstRange(of: /\n\s*\n|\n#|\n[-*] /)?.lowerBound ?? result.endIndex
+        let end = result.firstRange(of: /\n\s*\n|\n#|\n[-*][ ]/)?.lowerBound ?? result.endIndex
         let lead = result[..<end].replacing("\n", with: "").trimmingCharacters(in: .whitespaces)
         guard lead.contains(/\[\d+\]/) else { return nil }
         return (lead, result[end...].trimmingCharacters(in: .whitespacesAndNewlines), used)
@@ -144,7 +144,7 @@ enum DailyBrief {
 
 extension LocalLibrary {
     /// Everything that came in after `since`, on this phone and among the person's own articles on the service. What others share is left out.
-    func news(since: Date, _ own: [String: State], _ there: Guests.Snapshot?) throws -> [DailyBrief.News] {
+    func news(since: Date, _ own: [String: State], _ there: Guests.Snapshot?) throws -> [PhoneBrief.News] {
         try load()
         let since = Int(since.timeIntervalSince1970), (lists, states) = lists(own, there)
         return lists.present(by: .newest).compactMap { entry in
@@ -165,7 +165,7 @@ extension LocalLibrary {
     /// Whether another device wrote one already.
     func hasBrief(since: Date, _ own: [String: State], _ there: Guests.Snapshot?) throws -> Bool {
         try load()
-        return lists(own, there).0.present(by: .newest).contains { $0.category == "简报" && $0.source == DailyBrief.source && $0.updated >= Int(since.timeIntervalSince1970) }
+        return lists(own, there).0.present(by: .newest).contains { $0.category == "简报" && $0.source == PhoneBrief.source && $0.updated >= Int(since.timeIntervalSince1970) }
     }
 
     /// The last note that the person wrote down.
@@ -196,19 +196,19 @@ extension Connection {
         return Edition(kind: .note, item: item, words: note.words)
     }
 
-    func interests(now: Date) async -> DailyBrief.Interests {
-        var result = DailyBrief.Interests()
+    func interests(now: Date) async -> PhoneBrief.Interests {
+        var result = PhoneBrief.Interests()
         guard let library = session?.library else { return result }
         if let service = session?.connection, !service.unconfirmed, let research = service.research {
             if research.projects == nil { await research.load() }
-            result.projects = (research.projects ?? []).filter { $0.state == "active" && !$0.name.isEmpty }.prefix(DailyBrief.mostProjects).map { String($0.name.prefix(60)) }
+            result.projects = (research.projects ?? []).filter { $0.state == "active" && !$0.name.isEmpty }.prefix(PhoneBrief.mostProjects).map { String($0.name.prefix(60)) }
             if !result.projects.isEmpty { result.accounts.insert(service.identity.file) }
         }
-        let since = now.addingTimeInterval(-DailyBrief.marked)
+        let since = now.addingTimeInterval(-PhoneBrief.marked)
         let marks = recorded.flatMap { key, record in record.highlights.filter { $0.created >= since && $0.created <= now && $0.quote?.isEmpty == false }.map { (key: key, tags: record.tags, mark: $0) } }
             // The words of somebody else are not sent.
-            .filter { guests?.row($0.key)?.away != .shared }.sorted { $0.mark.created > $1.mark.created }.prefix(DailyBrief.mostQuotes)
-        result.quotes = marks.map { String(ArticleText.plain($0.mark.quote ?? "").replacing("\n", with: " ").prefix(DailyBrief.quoted)) + ($0.mark.note.isEmpty ? "" : "（我的批注：\($0.mark.note.replacing("\n", with: " ").prefix(DailyBrief.quoted))）") }
+            .filter { guests?.row($0.key)?.away != .shared }.sorted { $0.mark.created > $1.mark.created }.prefix(PhoneBrief.mostQuotes)
+        result.quotes = marks.map { String(ArticleText.plain($0.mark.quote ?? "").replacing("\n", with: " ").prefix(PhoneBrief.quoted)) + ($0.mark.note.isEmpty ? "" : "（我的批注：\($0.mark.note.replacing("\n", with: " ").prefix(PhoneBrief.quoted))）") }
         result.tags = Set(marks.flatMap(\.tags))
         if marks.contains(where: \.key.isAway), let service = guests?.service { result.accounts.insert(service.identity.file) }
         result.accounts.formUnion((try? await library.accounts(of: marks.map(\.key).filter { !$0.isAway }.map(\.id), store.states)) ?? [])
@@ -258,7 +258,7 @@ extension Episodes {
         assistant.reload()
         guard assistant.writesBriefs, assistant.briefChoice != nil, loadList() else { return false }
         // A clock that was wrong must not keep it away for ever.
-        return briefed.map { $0 < DailyBrief.day(now) || $0 > now.addingTimeInterval(86_400) } ?? true
+        return briefed.map { $0 < PhoneBrief.day(now) || $0 > now.addingTimeInterval(86_400) } ?? true
     }
 
     func startBrief(now: Date = .now) async {
@@ -266,14 +266,14 @@ extension Episodes {
         // One that never got done leaves its days to the next.
         var last = briefed
         if let old = brief, case .brief(let since) = old.work { last = since }
-        let since = DailyBrief.since(last, now: now), there = local.guests?.snapshot, states = local.store.states
-        guard let isThere = try? await library.hasBrief(since: DailyBrief.day(now), states, there), !isThere,
+        let since = PhoneBrief.since(last, now: now), there = local.guests?.snapshot, states = local.store.states
+        guard let isThere = try? await library.hasBrief(since: PhoneBrief.day(now), states, there), !isThere,
               let news = try? await library.news(since: since, states, there), !news.isEmpty,
               // Another call may have been quicker.
               isBriefDue(now: now) else { return }
         for old in jobs where old.isBrief && old.state != .done { remove(old.id) }
         briefed = now
-        add(DailyBrief.newID, title: DailyBrief.title(now), work: .brief(since: since))
+        add(PhoneBrief.newID, title: PhoneBrief.title(now), work: .brief(since: since))
         // It is no wish of the person, so it does not start again what was stopped.
         beginQuietly()
     }
@@ -293,15 +293,15 @@ extension Episodes {
             let interests = await local.interests(now: .now), states = local.store.states, there = local.guests?.snapshot
             let news = try await library.news(since: since, states, there)
             let items = try await Task.detached {
-                try DailyBrief.choose(news, interests).compactMap { one in try one.words().map { (news: one, words: $0) } }
+                try PhoneBrief.choose(news, interests).compactMap { one in try one.words().map { (news: one, words: $0) } }
             }.value
             guard !items.isEmpty else { throw Review.Nothing("没有新的内容，今天不写简报。") }
             // Now, because an article or the service may be gone when the answer comes.
             var accounts = interests.accounts.union(try await library.accounts(of: items.map(\.news.key).filter { !$0.isAway }.map(\.id), states))
             if items.contains(where: \.news.key.isAway), let service = local.guests?.service { accounts.insert(service.identity.file) }
             step(id, "正在用 \(items.count) 篇写简报")
-            let prompt = DailyBrief.prompt(items, interests), answer = try await ask(desk, client)(prompt, 3000, 600)
-            guard let (lead, rest, used) = DailyBrief.read(answer, count: items.count) else {
+            let prompt = PhoneBrief.prompt(items, interests), answer = try await ask(desk, client)(prompt, 3000, 600)
+            guard let (lead, rest, used) = PhoneBrief.read(answer, count: items.count) else {
                 // Another try has to ask again.
                 await library.forget(Episodes.question(prompt, client), for: desk)
                 throw ModelClient.Failure("模型写的简报没有标明出处，没有存下。请重试，或换一个模型。")
@@ -309,11 +309,11 @@ extension Episodes {
             try Task.checkCancellation()
             guard self.job(id)?.wish == job.wish else { throw Gone() }
             let sources = used.map { items[$0 - 1].news }
-            let list = "## 出处\n\n" + sources.enumerated().map { "\($0 + 1). " + DailyBrief.line($1) }.joined(separator: "\n")
+            let list = "## 出处\n\n" + sources.enumerated().map { "\($0 + 1). " + PhoneBrief.line($1) }.joined(separator: "\n")
             let facts = "- 生成时间：\(Review.stamp(client.choice.model))\n- 看了 \(items.count) 篇新内容" + (news.count > items.count ? "，一共有 \(news.count) 篇" : "")
             written = try await library.report(id, title: job.title, body: [lead, rest, list, facts].filter { !$0.isEmpty }.map(EpisodePrompt.contained).joined(separator: "\n\n"),
                                                summary: lead, writer: client.choice.title, sources: sources.map(\.key).filter { !$0.isAway }.map(\.id), accounts: accounts,
-                                               category: "简报", source: DailyBrief.source)
+                                               category: "简报", source: PhoneBrief.source)
         }
         guard let written else { throw Gone() }
         await library.forgetAnswers(for: desk)

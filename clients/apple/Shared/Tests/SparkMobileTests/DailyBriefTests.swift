@@ -47,7 +47,7 @@ import Testing
         #expect(world.asked[0].contains("《甲》") && world.asked[0].contains("《乙》") && !world.asked[0].contains("旧的") && !world.asked[0].contains("《报告》"))
         let brief = try #require(try await briefs(session).first)
         // Not the model for everything else.
-        #expect(brief.writer?.hasSuffix("anthropic/claude-opus-5.6") == true && brief.source == DailyBrief.source && brief.origin == "one" && brief.sources == ["b", "a"])
+        #expect(brief.writer?.hasSuffix("anthropic/claude-opus-5.6") == true && brief.source == PhoneBrief.source && brief.origin == "one" && brief.sources == ["b", "a"])
         let edition = try #require(await session.local?.edition())
         #expect(edition.kind == .brief && edition.words == "电网排队变长 [1]。储能在补位[2][1]。", "\(edition.words)")
         try await add(session, "c", "丙", hoursAgo: 0)
@@ -120,27 +120,27 @@ import Testing
     }
 
     @Test func sourcesTakeTurnsAndWhatIsCaredAboutComesFirst() {
-        func news(_ id: Int, _ title: String, _ source: String, category: String = "会议") -> DailyBrief.News {
+        func news(_ id: Int, _ title: String, _ source: String, category: String = "会议") -> PhoneBrief.News {
             .init(key: .init(kind: .doc, id: "\(id)"), title: title, category: category, source: source, summary: "", moment: 1000 - id)
         }
         let all = (0..<100).map { news($0, "议题 \($0)", "大会") } + [news(200, "别的", "周刊", category: "信息"), news(300, "说到储能的一期", "节目", category: "播客")]
-        let chosen = DailyBrief.choose(all, .init(projects: ["储能"]))
-        #expect(chosen.count == DailyBrief.most && chosen[0].key.id == "300" && chosen.prefix(4).contains { $0.key.id == "200" })
+        let chosen = PhoneBrief.choose(all, .init(projects: ["储能"]))
+        #expect(chosen.count == PhoneBrief.most && chosen[0].key.id == "300" && chosen.prefix(4).contains { $0.key.id == "200" })
     }
 
     @Test func theDayBeginsInTheMorning() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "Asia/Shanghai"))
         func moment(_ day: Int, _ hour: Int) -> Date { calendar.date(from: .init(year: 2026, month: 12, day: day, hour: hour))! }
-        #expect(DailyBrief.day(moment(26, 8), calendar) == moment(26, 5) && DailyBrief.day(moment(26, 1), calendar) == moment(25, 5))
-        #expect(DailyBrief.since(moment(20, 8), now: moment(26, 8)) == moment(23, 8) && DailyBrief.since(nil, now: moment(26, 8)) == moment(25, 8))
+        #expect(PhoneBrief.day(moment(26, 8), calendar) == moment(26, 5) && PhoneBrief.day(moment(26, 1), calendar) == moment(25, 5))
+        #expect(PhoneBrief.since(moment(20, 8), now: moment(26, 8)) == moment(23, 8) && PhoneBrief.since(nil, now: moment(26, 8)) == moment(25, 8))
     }
 
     @Test func aSourceCannotBreakItsLine() {
-        var one = DailyBrief.News(key: .init(kind: .doc, id: "a"), title: "[坏](x)", category: "信息", source: "", summary: "", moment: 0)
+        var one = PhoneBrief.News(key: .init(kind: .doc, id: "a"), title: "[坏](x)", category: "信息", source: "", summary: "", moment: 0)
         one.link = "javascript:alert(1)"
-        #expect(DailyBrief.line(one) == "《【坏】(x)》，信息")
+        #expect(PhoneBrief.line(one) == "《【坏】(x)》，信息")
         one.link = "https://a.example/b"
-        #expect(DailyBrief.line(one) == "[【坏】(x)](https://a.example/b)，信息")
+        #expect(PhoneBrief.line(one) == "[【坏】(x)](https://a.example/b)，信息")
     }
 }
