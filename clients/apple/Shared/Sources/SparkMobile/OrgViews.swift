@@ -45,6 +45,8 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
         var orgs = [Org]()
         /// The accounts of services whose articles were read.
         var accounts = Set<String>()
+        /// Removed ones, so that adding one again is no new paid check, and takes back what was found.
+        var removed: [Org]?
     }
 
     public static let most = 6
@@ -55,6 +57,8 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
     @ObservationIgnored private var file: URL?
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var round = 0
+    /// Those that the round that goes on has looked at.
+    @ObservationIgnored private var looked = Set<String>()
 
     public init() {}
 
@@ -90,6 +94,8 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
     private func update(_ id: String, _ change: (inout Org) -> Void) -> Bool {
         self.change { saved in
             if let index = saved.orgs.firstIndex(where: { $0.id == id }) { change(&saved.orgs[index]) }
+            // One that was removed while it was looked at keeps what was paid for.
+            if let index = saved.removed?.firstIndex(where: { $0.id == id }) { change(&saved.removed![index]) }
         }
     }
 
@@ -108,17 +114,26 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
         guard let name = FocusWriting.word(name, most: 40) else { return "请填一个机构名称。" }
         if saved.orgs.contains(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) { return "已经在跟踪了。" }
         if saved.orgs.count >= Self.most { return "最多跟踪\(Self.most)家。" }
-        return change { $0.orgs.append(Org(id: UUID().uuidString, name: name)) } ? nil : "没有存下，请解锁后再试。"
+        return change { saved in
+            let index = saved.removed?.firstIndex { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }
+            saved.orgs.append(index.map { saved.removed!.remove(at: $0) } ?? Org(id: UUID().uuidString, name: name))
+        } ? nil : "没有存下，请解锁后再试。"
     }
 
     public func remove(_ id: String) {
-        stop()
-        change { $0.orgs.removeAll { $0.id == id } }
+        change { saved in
+            saved.removed = (saved.removed ?? []).filter { $0.tried.map { Date.now.timeIntervalSince($0) < Self.week } ?? false } + saved.orgs.filter { $0.id == id }
+            saved.orgs.removeAll { $0.id == id }
+        }
     }
 
     /// Takes a removal back.
     public func restore(_ org: Org) {
-        change { if !$0.orgs.contains(where: { $0.id == org.id || $0.name == org.name }) { $0.orgs.append(org) } }
+        change { saved in
+            guard !saved.orgs.contains(where: { $0.id == org.id || $0.name == org.name }) else { return }
+            saved.orgs.append(saved.removed?.first { $0.id == org.id } ?? org)
+            saved.removed?.removeAll { $0.id == org.id }
+        }
     }
 
     /// Another account is connected than the one whose articles were read. What was found goes; the names that the person typed stay.
@@ -128,6 +143,7 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
         change {
             $0.accounts = []
             for index in $0.orgs.indices { ($0.orgs[index].changes, $0.orgs[index].checked) = ([], nil) }
+            for index in ($0.removed ?? []).indices { ($0.removed![index].changes, $0.removed![index].checked) = ([], nil) }
         }
     }
 
@@ -136,7 +152,11 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
     func due(now: Date = .now) -> [Org] {
         guard work == nil else { return [] }
         // A clock that was wrong must not keep it away for ever.
-        return saved.orgs.filter { org in org.tried.map { now.timeIntervalSince($0) >= Self.week || $0 > now.addingTimeInterval(86_400) } ?? true }
+        return saved.orgs.filter { Self.isOld($0.tried, now) }
+    }
+
+    private static func isOld(_ tried: Date?, _ now: Date) -> Bool {
+        tried.map { now.timeIntervalSince($0) >= week || $0 > now.addingTimeInterval(86_400) } ?? true
     }
 
     struct Material: Sendable {
@@ -146,14 +166,15 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
 
     func start(client asked: ModelClient, web: Bool, now: Date = .now, material: @escaping @MainActor (String) async throws -> Material,
                stillAllowed: @escaping @MainActor () -> Bool) {
-        let waiting = due(now: now)
-        guard !waiting.isEmpty else { return }
+        guard !due(now: now).isEmpty else { return }
         round += 1
         let mine = round
         step = "正在看机构观点"
+        looked = []
         work = Task { [weak self] in
-            for org in waiting {
-                guard let self, self.round == mine else { return }
+            // One that is added while this goes on is looked at too.
+            while let self, self.round == mine, let org = self.saved.orgs.first(where: { !self.looked.contains($0.id) && Self.isOld($0.tried, now) }) {
+                self.looked.insert(org.id)
                 let answered = OSAllocatedUnfairLock(initialState: false)
                 let client = ModelClient(choice: asked.choice, key: asked.key) { request in
                     let answer = try await asked.load(request)
@@ -161,7 +182,7 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
                     return answer
                 }
                 let search = web ? FocusSearch(client) : nil
-                func go(_ words: String) throws {
+                @MainActor func go(_ words: String) throws {
                     guard self.round == mine, stillAllowed() else { throw CancellationError() }
                     self.step = words
                 }
@@ -180,11 +201,8 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
                         changes = read
                     }
                     guard self.round == mine else { return }
-                    self.change { saved in
-                        saved.accounts.formUnion(material.accounts)
-                        guard let index = saved.orgs.firstIndex(where: { $0.id == org.id }) else { return }
-                        (saved.orgs[index].changes, saved.orgs[index].checked, saved.orgs[index].problem) = (changes, now, nil)
-                    }
+                    self.change { $0.accounts.formUnion(material.accounts) }
+                    _ = self.update(org.id) { ($0.changes, $0.checked, $0.problem) = (changes, now, nil) }
                 } catch is CancellationError {
                     break
                 } catch {
@@ -205,7 +223,10 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
 
     func settled() async { await work?.value }
 
-    public func retry(_ id: String) { _ = update(id) { ($0.tried, $0.problem) = (nil, nil) } }
+    public func retry(_ id: String) {
+        looked.remove(id)
+        _ = update(id) { ($0.tried, $0.problem) = (nil, nil) }
+    }
 
     // MARK: Words
 
@@ -267,14 +288,16 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
 
 extension LocalLibrary {
     /// The person's own articles that name an institution in their source or title, of the last year, newest first.
-    func naming(_ name: String, since: Date, _ own: [String: State], _ there: Guests.Snapshot?) throws -> [FocusWriting.Seen] {
+    func naming(_ name: String, since: Date, _ own: [String: State], _ there: Guests.Snapshot?, here: Set<String> = []) throws -> [FocusWriting.Seen] {
         try load()
-        let (lists, _) = lists(own, there)
+        let (lists, states) = lists(own, there)
         let begin = Int(since.timeIntervalSince1970)
         var result = [FocusWriting.Seen]()
         for entry in lists.present(by: .newest) where !["报告", "简报", "随手记"].contains(entry.category) {
             let row = lists.isAway(entry.id) ? lists.rows[entry.id] : nil
             guard row?.away != .shared else { continue }
+            // Nothing is sent of an account that is not connected.
+            if row == nil, !Self.services(try accounts(of: [entry.id], states)).isSubset(of: here) { continue }
             let stored = row == nil ? entries[entry.id] : nil
             let moment = stored?.published ?? min(entry.created, entry.updated)
             guard moment >= begin, entry.source.localizedCaseInsensitiveContains(name) || entry.title.localizedCaseInsensitiveContains(name) else { continue }
@@ -291,9 +314,8 @@ extension LocalLibrary {
 
 extension MobileSession {
     public var followedOrgs: [Org] {
-        let here = Set([local?.guests?.service.identity.file, connection?.identity.file].compactMap { $0 })
-        // What was read in the articles of another account is not shown.
-        return orgViews.saved.accounts.isSubset(of: here) ? orgViews.orgs : orgViews.orgs.map { var org = $0; org.changes = []; return org }
+        // What was read in the articles of another account is not shown, nor that it was looked at.
+        return orgViews.saved.accounts.isSubset(of: focusAccounts) ? orgViews.orgs : orgViews.orgs.map { var org = $0; (org.changes, org.checked, org.problem) = ([], nil, nil); return org }
     }
 
     public func openOrgViews() {
@@ -317,15 +339,16 @@ extension MobileSession {
         guard let client = assistant.briefClient, !orgViews.due(now: now).isEmpty else { return }
         for _ in 0..<150 where restoring { try? await pause(.milliseconds(200)) }
         await local.refreshGuests(always: false)
-        orgViews.leave(unless: Set([local.guests?.service.identity.file, connection?.identity.file].compactMap { $0 }))
+        let here = focusAccounts
+        orgViews.leave(unless: here)
         let web = recentFocus.usesWeb
         orgViews.start(client: client, web: web, now: now) { [weak self] name in
             guard let self, let library = self.library, let local = self.local else { throw LocalLibrary.Problem.closed }
             let states = local.store.states
-            let articles = try await library.naming(name, since: now.addingTimeInterval(-365 * 86_400), states, local.guests?.snapshot)
+            let articles = try await library.naming(name, since: now.addingTimeInterval(-365 * 86_400), states, local.guests?.snapshot, here: here)
             var accounts = try await library.accounts(of: articles.filter { !$0.key.isAway }.map(\.key.id), states)
             if articles.contains(where: \.key.isAway), let service = local.guests?.service { accounts.insert(service.identity.file) }
-            return .init(articles: articles, accounts: accounts)
+            return .init(articles: articles, accounts: LocalLibrary.services(accounts))
         } stillAllowed: { [weak assistant, weak self] in
             // A round that searches stops when the web is turned off.
             assistant?.allows(client.choice) == true && (!web || self?.recentFocus.usesWeb == true)

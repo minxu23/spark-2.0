@@ -54,6 +54,22 @@ import Testing
         #expect(again.saved == orgs.saved)
     }
 
+    @Test func removingAndAddingAgainIsNoNewCheck() async throws {
+        let orgs = OrgViews(), wire = Wire()
+        orgs.open(root)
+        #expect(orgs.add("某机构") == nil)
+        await run(orgs, wire, web: true, articles: 1)
+        let org = try #require(orgs.orgs.first)
+        orgs.remove(org.id)
+        #expect(orgs.orgs.isEmpty && orgs.add("某机构") == nil)
+        #expect(orgs.orgs == [org] && orgs.due().isEmpty)
+    }
+
+    /// A copy from the person's own Mac belongs to no service, and what another account wrote is not read.
+    @Test func onlyAccountsOfServicesCount() {
+        #expect(LocalLibrary.services([PhoneCopy.origin, LibrarySync.episodes, "甲", "several"]) == ["甲", "several"])
+    }
+
     @Test func withoutTheWebAndWithoutArticlesNothingIsAsked() async {
         let orgs = OrgViews(), wire = Wire()
         orgs.open(root)

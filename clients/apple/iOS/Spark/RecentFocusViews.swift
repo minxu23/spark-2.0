@@ -50,7 +50,10 @@ struct RecentFocusRow: View {
             }
             let count = orgs.reduce(0) { $0 + $1.changes.count }
             // A check that did not work must not look like a quiet week.
-            if lines.isEmpty { lines = [orgs.compactMap(\.problem).first ?? "还没有发现说法变化，每周检查一次。"] }
+            if lines.isEmpty {
+                lines = [orgs.compactMap(\.problem).first ?? session.orgViews.step
+                    ?? (orgs.contains { $0.checked != nil } ? "还没有发现说法变化，每周检查一次。" : "还没有检查，每周检查一次。")]
+            }
             all.append(BlueCard(id: OrgPage.name, label: "定期跟踪", aside: count > 0 ? "\(count)处变化" : "", title: OrgPage.name, lines: lines))
         }
         return all
