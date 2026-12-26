@@ -16,6 +16,7 @@ struct ShelfView: View {
     @Environment(MobileSession.self) private var session
     @Environment(Vault.self) private var vault
     @Environment(\.isPhone) private var isPhone
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         @Bindable var place = place
@@ -130,26 +131,26 @@ struct ShelfView: View {
         .sheet(isPresented: $trashing) { TrashView(connection: connection, other: connection.guests?.service) }
         .adds($adding, to: connection)
         .bluePage("书架") { AddMenu(adding: $adding) } tools: {
-            ToolbarItem(placement: .topBarTrailing) { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: false) } }
             ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding) }
         }
     }
 
     /// The blue part: on a phone the box to search in, and the fixed buttons.
     private var top: some View {
-        BlueTop("书架") { AddMenu(adding: $adding) } lines: { TopSpines() } content: {
-            VStack(spacing: 12) {
-                if isPhone {
-                    Button { place.search(ShelfFilter(), isPhone: true) } label: {
+        BlueTop("书架") { AddMenu(adding: $adding) } lines: { TopDrapes() } content: {
+            VStack(spacing: 18) {
+                Button { place.search(ShelfFilter(), isPhone: isPhone) } label: {
                         HStack(spacing: 10) { Image(.search).accessibilityHidden(true); Text("搜索"); Spacer(minLength: 0) }
                             .foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).frame(minHeight: 50)
-                            .background(Color.blueField, in: .rect(cornerRadius: 25)).contentShape(.rect)
+                            .background(Color.blueField, in: .rect(cornerRadius: 23, style: .continuous)).contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                }
                 // Before anything is counted as well, so that nothing moves.
                 if connection.hasLists || connection.isLocal { tiles(connection.facets.value) }
             }
+            // The design puts the box 31 below the title of a phone, and 35 below the edge of a card.
+            .padding(.top, isPhone ? 31 : scheme == .dark ? 35 : 15)
+            .padding(.horizontal, isPhone || scheme == .dark ? 0 : -4)
         }
     }
 
@@ -187,7 +188,7 @@ struct ShelfView: View {
         }
         // Where only a service is shown, 「复盘」 has no notes, so they stay here.
         if !connection.isLocal, connection.hasLists { all.append(part(.notes, Image(.notes), lists?.notes.words)) }
-        return rows(all) { tile in
+        return rows(all, spacing: 14) { tile in
             Button(action: tile.open) { BlueTileLabel(tile.title, image: tile.icon, words: tile.count.isEmpty ? nil : tile.count, keepsIcon: tile.state != nil) }
                 .buttonStyle(FixedTileStyle())
                 .overlay { if tile.isOpen { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.onBlue, lineWidth: 2) } }
@@ -207,9 +208,9 @@ struct ShelfView: View {
     }
 
     /// Two in a row, one with very large letters.
-    private func rows(_ all: [Tile], @ViewBuilder button: @escaping (Tile) -> some View) -> some View {
+    private func rows(_ all: [Tile], spacing: CGFloat = 10, @ViewBuilder button: @escaping (Tile) -> some View) -> some View {
         let columns = tileColumns
-        return VStack(spacing: 10) {
+        return VStack(spacing: spacing) {
             ForEach(Array(stride(from: 0, to: all.count, by: columns)), id: \.self) { start in
                 let row = Array(all[start..<min(start + columns, all.count)])
                 HStack(spacing: 10) {

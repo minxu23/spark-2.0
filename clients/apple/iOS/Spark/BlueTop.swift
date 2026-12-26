@@ -155,6 +155,8 @@ extension Color {
     static var onBlueFill: Color { Color.white.opacity(0.17) }
     /// A field to write or search in: white in the light.
     static var blueField: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.bar, of: appearance.palette) : .white }) }
+    /// The icon of a button there: in the dark the accent.
+    static var blueIcon: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.accent, of: appearance.palette) : .white }) }
     /// The disc of a source in the brief.
     static var sourceMark: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.accent, of: appearance.palette) : UIColor(white: 1, alpha: 0.92) }) }
     /// The box to ask in on 「今天」.
@@ -181,24 +183,21 @@ struct TopRings: View {
     }
 }
 
-/// A row of book spines that stand on one line and come out from left to right, for 「书架」.
-struct TopSpines: View {
-    @Environment(\.isPhone) private var isPhone
-    @Environment(\.topRoom) private var room
+/// Three bands that hang from the upper edge at the right, for 「书架」. None in the dark.
+struct TopDrapes: View {
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Canvas { context, size in
-            // They stand just above what follows the title: 117 from the top of a screen with 62 above its title, 55 from the top of a card.
-            let foot = (isPhone ? room : 0) + 55
-            var x: CGFloat = 0, number = 0
-            while x < size.width {
-                let width = CGFloat(7 + number * 37 % 17), height = CGFloat(70 + number * 53 % 95)
-                context.stroke(Path(roundedRect: CGRect(x: x, y: foot - height, width: width, height: height), cornerRadius: 1.5), with: .foreground, lineWidth: 1)
-                x += width + 3
-                number += 1
+            // White from 0.13 just above the edge down to nothing. The whole layer is shown at three tenths.
+            let paint = GraphicsContext.Shading.linearGradient(Gradient(colors: [.white.opacity(0.13 / 0.3), .white.opacity(0)]),
+                                                               startPoint: CGPoint(x: 0, y: -12), endPoint: CGPoint(x: 0, y: 220))
+            // How far left of the right edge, how wide, and where each ends.
+            for (right, width, foot) in [(168, 30, 128), (122, 50, 228), (58, 34, 168)] as [(CGFloat, CGFloat, CGFloat)] {
+                context.fill(Path(roundedRect: CGRect(x: size.width - right, y: -20, width: width, height: foot + 20), cornerRadius: 10), with: paint)
             }
         }
-        .mask(LinearGradient(stops: [.init(color: .clear, location: 0.24), .init(color: .black, location: 0.62)], startPoint: .leading, endPoint: .trailing))
+        .opacity(scheme == .dark ? 0 : 1)
     }
 }
 
@@ -245,7 +244,7 @@ struct BlueTileLabel: View {
 struct FixedTileStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .environment(\.tileIcon, .onBlue)
+            .environment(\.tileIcon, .blueIcon)
             .foregroundStyle(Color.onBlue)
             .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 50)
             .background(Color.onBlueFill, in: .rect(cornerRadius: 16, style: .continuous))
