@@ -3,7 +3,7 @@ import SwiftUI
 
 enum ProfilePanel: Hashable, Identifiable {
     case appearance, sources, connection, search, tasks, models, privacy, publicSubscriptions
-    case teamConnection, devices(String), closing(String), captionRelay(String?)
+    case teamConnection, devices(String), closing(String), captionRelay(String?), personal
 
     var id: Self { self }
 

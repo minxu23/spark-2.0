@@ -172,6 +172,14 @@ struct ReadingJournal {
         if let defaults { defaults.set(bytes,forKey:name) } else { memoryMarks[name] = existing }
         setFlag("marked",anchor,value:true)
     }
+    /// The name that the reading state of an article has. Nil for a file that the open library has not read yet,
+    /// whose state may still lie under its earlier path.
+    func identity(of article: Article) -> String? {
+        guard !bindings.isEmpty, !article.documents.isEmpty else { return article.id }
+        let ids = article.documents.map { bindings[$0.path]?.id }
+        guard !ids.contains(nil) else { return nil }
+        return ids.compactMap { $0 }.first { partsByArticle[$0] != nil } ?? ids[0]
+    }
     func flag(_ name: String, _ id: String) -> Bool? { flags[name + Self.digest(id)] }
     mutating func setFlag(_ name: String, _ id: String, value: Bool) {
         refreshSnapshot()

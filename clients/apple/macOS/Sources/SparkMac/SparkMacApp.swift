@@ -127,6 +127,7 @@ struct MacLibraryWindow: View {
             #endif
             CaptionRelayAgent.renew()
             BackgroundRefresh.renew()
+            if defaults === UserDefaults.standard, !ReaderPreferences.preview { PersonalShare.shared.restore() }
             session.restore()
         }
         .onDisappear {
