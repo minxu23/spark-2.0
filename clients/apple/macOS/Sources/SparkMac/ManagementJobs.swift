@@ -110,8 +110,8 @@ struct ManagementJobs: View {
     @ViewBuilder private var completed: some View {
         ManagementHeading("已完成").padding(.top, 28)
         let localArticles = workspace.local?.articles ?? []
-        let brief = latestEdition(in: localArticles, kind: "简报", prefix: "今日简报 ")
-        let review = latestEdition(in: localArticles, kind: "报告", prefix: "本周复盘 ")
+        let brief = latestEdition(in: localArticles, kind: "简报", weekly: false)
+        let review = latestEdition(in: localArticles, kind: "报告", weekly: true)
         if let brief { editionRow(brief, title: "简报已生成", symbol: "sun.horizon") }
         if let review { editionRow(review, title: "阅读复盘", symbol: "clock.arrow.circlepath") }
 
@@ -133,9 +133,12 @@ struct ManagementJobs: View {
         }
     }
 
-    private func latestEdition(in articles: [Article], kind: String, prefix: String) -> Article? {
-        articles.filter { $0.kind == kind && $0.source == "本机摘录" && $0.title.hasPrefix(prefix) }
-            .max { $0.title < $1.title }
+    private func latestEdition(in articles: [Article], kind: String, weekly: Bool) -> Article? {
+        articles.compactMap { article -> (Article, String)? in
+            guard article.kind == kind, article.source == "本机摘录",
+                  let day = PeriodicReview.editionStamp(article.title, weekly: weekly) else { return nil }
+            return (article, day)
+        }.max { $0.1 < $1.1 }?.0
     }
 
     private func editionRow(_ article: Article, title: String, symbol: String) -> some View {

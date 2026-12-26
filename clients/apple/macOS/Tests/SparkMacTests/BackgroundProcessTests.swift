@@ -258,7 +258,7 @@ private enum IsolatedWorker {
         let reopened = WorkerPreferences(fixture.root)
         await BackgroundRefresh.run(reopened, scheduledAt: nextWake, read: { _, _ in [] })
         let content = try await fixture.content()
-        let report = try #require(content.values.first { $0.contains("本周复盘") })
+        let report = try #require(content.values.first { $0.contains("周复盘：") })
         let cutoff = interrupted ? firstWake : week.end.addingTimeInterval(-1)
         #expect(report.contains("spark_period_through: \(cutoff.timeIntervalSince1970)"))
         #expect(report.contains("昨日资料"))

@@ -24,7 +24,7 @@ import Testing
         let entries = try FileManager.default.contentsOfDirectory(atPath:folder.path)
         let prefix = ".spark2-sync-"
         let marker = try #require(entries.first { $0.hasPrefix(prefix) })
-        let note = folder.appendingPathComponent("标题 - " + marker.dropFirst(prefix.count) + ".md")
+        let note = folder.appendingPathComponent("标题（服务副本）.md")
         #expect(!FileManager.default.fileExists(atPath:note.path))
         return (ServiceSync(link:link,library:library,book:SyncReceipts(nil)),note,folder.appendingPathComponent(marker))
     }
@@ -62,5 +62,13 @@ import Testing
         #expect(try reopened.accept(document()).path == saved.path)
         #expect(try Data(contentsOf:note) == bytes)
         #expect(try String(contentsOf:marker,encoding:.utf8) == note.lastPathComponent)
+    }
+
+    @Test func anUnfinishedDownloadKeepsItsName() async throws {
+        let (sync,note,_) = try await interrupted()
+        let other = ServiceConnection.Document(id:"other",owner:"owner",title:"标题",rev:1,body:"另一篇",archived:false)
+        let second = try sync.accept(other)
+        #expect((second.path as NSString).lastPathComponent == "标题（服务副本）_2.md")
+        #expect(try sync.accept(document()).path.hasSuffix(note.lastPathComponent))
     }
 }

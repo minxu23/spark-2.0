@@ -313,7 +313,7 @@ globalThis.createInvestmentReviews = page => {
     const person = member => project().members.find(item => item.member === member)?.name || page.person(member).replace(/^我$/, `成员 ${member.slice(0, 8)}`);
     const memo = record("memo", id), head = `# ${memo.data.title}\n\n${project().info.data.name}　·　${person(memo.author)}　·　${page.day(memo.at)}`;
     const text = [head, ...memoSections(memo, person, { hidden }).map(([name, lines]) => `## ${name}\n\n${lines.map(line => "- " + line.replaceAll("\n", "\n  ")).join("\n")}`)].join("\n\n") + "\n";
-    page.download(new TextEncoder().encode(text), memo.data.title.replaceAll(/[\\/:]/g, "_") + ".md", "text/markdown;charset=utf-8");
+    page.download(new TextEncoder().encode(text), page.fileStem(memo.data.title, new Date(memo.at * 1000)) + ".md", "text/markdown;charset=utf-8");
   }
 
   // Who sees a material. The lead and the person who put it in always do.

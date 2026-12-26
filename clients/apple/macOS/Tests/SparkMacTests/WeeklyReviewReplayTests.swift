@@ -44,8 +44,8 @@ private final class WeeklyReplayPreferences: UserDefaults, @unchecked Sendable {
             end = week.end
             let dayParts = calendar.dateComponents([.year, .month, .day], from: start)
             stamp = String(format: "%04d-%02d-%02d", dayParts.year!, dayParts.month!, dayParts.day!)
-            path = "Spark/报告/复盘/本周复盘_" + stamp.replacingOccurrences(of: "-", with: "") + ".md"
-            title = "本周复盘 " + stamp
+            path = "Spark/报告/复盘/" + stamp.replacingOccurrences(of: "-", with: "") + "_周复盘.md"
+            title = PeriodicReview.editionTitle(weekly: true, stamp: stamp)
         }
 
         func numbered(_ number: Int) -> String { String(path.dropLast(3)) + "_\(number).md" }
@@ -83,6 +83,20 @@ private final class WeeklyReplayPreferences: UserDefaults, @unchecked Sendable {
         }
     }
 
+    // A week that was written under the old name is not written again, listed or not.
+    @Test func editionUnderTheOldNameCounts() async throws {
+        let f = try Fixture()
+        let empty = try await f.library()
+        let old = "Spark/报告/复盘/本周复盘_" + f.stamp.replacingOccurrences(of: "-", with: "") + ".md"
+        try f.write(old, "---\nspark_period_through: \(f.tick.timeIntervalSince1970)\nspark_period_items: x\n"
+            + LibraryWriter.document("本周复盘 " + f.stamp, kind: "报告", source: "本机摘录", body: "旧周报").dropFirst(4))
+        try f.addSource("本周来源")
+        #expect(try !PeriodicReview.generate(empty, weekly: true, now: f.wake, through: f.tick, calendar: f.calendar))
+        let listed = try await f.library()
+        #expect(try !PeriodicReview.generate(listed, weekly: true, now: f.wake, through: f.tick, calendar: f.calendar))
+        #expect(!(try await f.library()).records.keys.contains(f.path))
+    }
+
     @Test func occupiedByDirectoryAndHardLink() async throws {
         let f = try Fixture()
         try f.addSource("本周来源")
@@ -102,8 +116,8 @@ private final class WeeklyReplayPreferences: UserDefaults, @unchecked Sendable {
         let f = try Fixture()
         let now = f.start.addingTimeInterval(7200)
         try f.addSource("当天信息")
-        let path = "Spark/报告/简报/" + f.stamp.replacingOccurrences(of: "-", with: "") + " 信息简报.md"
-        let handwritten = LibraryWriter.document("今日简报 " + f.stamp, kind: "简报", source: "本机摘录", body: "手稿")
+        let path = "Spark/报告/简报/" + f.stamp.replacingOccurrences(of: "-", with: "") + "_今日简报.md"
+        let handwritten = LibraryWriter.document(PeriodicReview.editionTitle(weekly: false, stamp: f.stamp), kind: "简报", source: "本机摘录", body: "手稿")
         try f.write(path, handwritten)
         let library = try await f.library()
         #expect(try PeriodicReview.generate(library, weekly: false, now: now))
@@ -178,9 +192,11 @@ private final class WeeklyReplayPreferences: UserDefaults, @unchecked Sendable {
     @Test(arguments: [false, true]) func existingEditionClearsPending(legacy: Bool) async throws {
         let f = try Fixture()
         let library = try await f.library()
-        let path = legacy ? LibraryWriter.priorPeriodPath(library, weekly: true, title: f.title) : f.numbered(3)
+        // An edition of that age carries the title of that age.
+        let old = "本周复盘 " + f.stamp
+        let path = legacy ? LibraryWriter.priorPeriodPath(library, weekly: true, title: old) : f.numbered(3)
         let text = legacy
-            ? LibraryWriter.document(f.title, kind: "报告", source: "本机摘录",
+            ? LibraryWriter.document(old, kind: "报告", source: "本机摘录",
                                      body: "本期共 1 篇，每类列出最近 30 篇。\n\n## 信息\n\n### 合成旧稿")
             : f.generated(f.tick, items: LibraryWriter.hash("covered"))
         if !legacy {

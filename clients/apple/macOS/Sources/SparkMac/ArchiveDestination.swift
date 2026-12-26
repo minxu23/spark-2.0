@@ -59,7 +59,10 @@ extension LibraryWriter {
     }
 
     static func occupied(_ location: LibraryLocation, _ path: String) -> Bool {
-        guard let (dir, name) = try? LibraryWriter.directory(location, path, create: false) else {
+        // `directory` only takes a Markdown name, and a folder or an archive can hold the name too.
+        var parts = path.components(separatedBy: "/")
+        guard let name = parts.popLast(), !name.isEmpty,
+              let (dir, _) = try? LibraryWriter.directory(location, (parts + ["x.md"]).joined(separator: "/"), create: false) else {
             return false
         }
         defer { try? dir.close() }
@@ -76,10 +79,7 @@ extension LibraryWriter {
     /// library, even when an older sibling output directory is still readable.
     static func archiveDestination(_ library: LocalLibrary, kind: String, title: String,
                                    source: String = "", reportType: String = "", date: Date = Date()) -> ArchiveDestination {
-        let calendar = Calendar(identifier: .gregorian)
-        let day = calendar.dateComponents([.year, .month, .day], from: date)
-        let year = String(format: "%04d", day.year!)
-        let stamp = year + String(format: "%02d%02d", day.month!, day.day!)
+        let stamp = dayStamp(date), year = String(stamp.prefix(4))
         let folder: String
         switch kind {
         case "剪藏", "随手记", "论文": folder = kind + "/" + year
@@ -94,6 +94,19 @@ extension LibraryWriter {
         }
         let stem = library.prefix + folder + "/" + datedArchiveStem(title, day: stamp, category: kind)
         return ArchiveDestination(library: library, stem: stem)
+    }
+
+    /// The day in a file name: 20261226.
+    static func dayStamp(_ date: Date) -> String {
+        let day = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d%02d%02d", day.year!, day.month!, day.day!)
+    }
+
+    /// Collected content is named by the day it was published. A page that says nothing usable gives the day it was collected.
+    static func contentDay(_ published: String, now: Date = Date()) -> Date {
+        guard let date = Article.contentDate(["published": published], ""), date <= now.addingTimeInterval(172_800),
+              date > Date(timeIntervalSince1970: 0) else { return now }
+        return date
     }
 
     static func conferenceDirectory(_ source: String) -> String? {
@@ -128,6 +141,12 @@ extension LibraryWriter {
     }
 
     static func periodPath(_ library: LocalLibrary, weekly: Bool, stamp: String) -> String {
+        let day = stamp.replacingOccurrences(of: "-", with: "")
+        return library.prefix + (weekly ? "报告/复盘/\(day)_周复盘.md" : "报告/简报/\(day)_今日简报.md")
+    }
+
+    /// Where an edition was written before the names changed. Only used to find it.
+    static func earlierPeriodPath(_ library: LocalLibrary, weekly: Bool, stamp: String) -> String {
         let day = stamp.replacingOccurrences(of: "-", with: "")
         return library.prefix + (weekly ? "报告/复盘/本周复盘_\(day).md" : "报告/简报/\(day) 信息简报.md")
     }

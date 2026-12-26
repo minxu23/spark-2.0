@@ -429,7 +429,7 @@ struct LibraryExportPanel: View {
     destination = LibraryExport.DestinationSelection()
     result = nil
     error = ""
-    filename = "Spark 资料-" + String(UUID().uuidString.prefix(8)) + ".zip"
+    filename = Self.archiveName(nil)
     operation = Task {
       defer { operation = nil }
       do {
@@ -452,10 +452,22 @@ struct LibraryExportPanel: View {
     panel.canCreateDirectories = false
     do {
       try destination.select(panel.runModal() == .OK ? panel.url : nil)
+      filename = Self.archiveName(destination.location)
       error = ""
     } catch {
       self.error = error.localizedDescription
     }
+  }
+
+  /// 「Spark资料_20261226.zip」, with _2 and so on beside one of the same day.
+  private static func archiveName(_ folder: LibraryLocation?) -> String {
+    let stem = "Spark资料_" + LibraryWriter.dayStamp(.now)
+    var name = stem + ".zip", number = 1
+    while let folder, LibraryWriter.occupied(folder, name) {
+      number += 1
+      name = stem + "_\(number).zip"
+    }
+    return name
   }
 
   private func export() {

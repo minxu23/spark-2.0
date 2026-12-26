@@ -141,8 +141,8 @@ extension LibraryJobs {
         let isPaper = LinkIntake.isPaper(url)
         let kind = isPaper ? "论文" : filing.kind
         let given = filing.source.trimmingCharacters(in: .whitespacesAndNewlines), source = given.isEmpty ? url.host ?? "" : given
-        func place(_ title: String) -> LibraryWriter.ArchiveDestination {
-            LibraryWriter.archiveDestination(library, kind: kind, title: title, source: source)
+        func place(_ title: String, published: String = "") -> LibraryWriter.ArchiveDestination {
+            LibraryWriter.archiveDestination(library, kind: kind, title: title, source: source, date: LibraryWriter.contentDay(published))
         }
         if isPaper {
             var file: OfflineCapture.Asset?, address = url
@@ -163,8 +163,9 @@ extension LibraryJobs {
         }
         let page = try await read(url)
         let title = page.title.isEmpty ? DefaultTitle.link(url.absoluteString) ?? "网页" : page.title
-        let destination = place(title)
-        var text = LibraryWriter.document(title, kind: kind, source: source, body: page.markdown, link: page.url.absoluteString)
+        let destination = place(title, published: page.published)
+        var text = LibraryWriter.document(title, kind: kind, source: source, body: page.markdown, link: page.url.absoluteString,
+                                          published: page.published)
         if filing.keepsPictures { text = try await OfflineCapture.images(in: text, origin: page.url, path: destination.path, library: library) }
         try Task.checkCancellation()
         guard service.permits(library.location) else { throw LibraryIssue.changed }

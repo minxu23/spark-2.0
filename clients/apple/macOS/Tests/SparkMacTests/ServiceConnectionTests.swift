@@ -42,13 +42,13 @@ struct ServiceConnectionTests {
         let saved = try sync.accept(first)
         let original = location.folder.appendingPathComponent(saved.path)
         let originalName = original.lastPathComponent
-        #expect(saved.path.hasPrefix(library.prefix + "笔记/服务同步/临床 笔记 "))
+        #expect(saved.path.hasPrefix(library.prefix + "笔记/服务同步/临床 笔记"))
         #expect(originalName.utf8.count <= 255)
         #expect(originalName.hasSuffix(".md"))
         let sameTitle = try sync.accept(doc("second",title:title,rev:1))
         #expect(sameTitle.path != saved.path)
         let unnamed = try sync.accept(doc("third",title:"../:*?<>",rev:1))
-        #expect((unnamed.path as NSString).lastPathComponent.hasPrefix("未命名 - "))
+        #expect((unnamed.path as NSString).lastPathComponent.hasPrefix("未命名（服务副本）"))
 
         let originalText = try LibraryWriter.latest(location,path:saved.path)
         let edited = originalText + "\n本地编辑"
@@ -84,9 +84,9 @@ struct ServiceConnectionTests {
         }
         let account = digest([root.storageID,address,info.workspace,info.member])
         let prefix = library.prefix + "笔记/服务同步/"
-        let occupied = prefix + "同名 - " + digest([account,"download","occupied"]) + ".md"
+        let occupied = prefix + "同名（服务副本）.md"
         try LibraryWriter.write(root,path:occupied,text:"已有本机笔记")
-        #expect(throws:LibraryWriter.Conflict.self) { try sync.accept(doc("occupied")) }
+        #expect(try sync.accept(doc("occupied")).path == prefix + "同名（服务副本）_2.md")
         #expect(try LibraryWriter.latest(root,path:occupied) == "已有本机笔记")
 
         let oldAccount = digest([root.storageID,info.workspace,info.member])

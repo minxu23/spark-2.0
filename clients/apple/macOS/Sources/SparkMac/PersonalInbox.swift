@@ -135,7 +135,10 @@ extension PersonalCatalog {
         if let there = library.articles.first(where: { $0.sparkID == number }), let path = there.documents.first?.path { return note(path) }
         let plain = change.title.split(whereSeparator: \.isNewline).joined(separator: " "), title = isCopy ? plain + "（手机上的改动）" : plain
         let kind = Article.categories.dropFirst().contains(change.category) ? change.category : "随手记", date = Date(timeIntervalSince1970: Double(change.created ?? Int(now().timeIntervalSince1970)))
-        let destination = LibraryWriter.archiveDestination(library, kind: kind, title: title, source: change.source, reportType: "", date: date)
+        // What was clipped is named by the day it was published, what was written by the day it was made.
+        let named = ["剪藏", "论文"].contains(kind)
+            ? (change.published ?? ArticleFacts(in: change.body).published).map { Date(timeIntervalSince1970: Double($0)) } ?? date : date
+        let destination = LibraryWriter.archiveDestination(library, kind: kind, title: title, source: change.source, reportType: "", date: named)
         // The Mac says these lines by itself, from the head of the file.
         let facts = ArticleFacts(in: change.body)
         var body = change.link == nil && change.body.contains("原网页：") ? change.body : ArticleFacts.bare(change.body)

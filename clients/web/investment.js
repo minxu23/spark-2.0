@@ -1633,7 +1633,7 @@ globalThis.createInvestment = host => {
 
   const reviews = globalThis.createInvestmentReviews({
     $, esc, button, select, field, input, heading, nothing, chip, add, word, words, types, fieldNames, reasons, forms, newID, record, current, versions, person, label, key,
-    editable, periodName, positionText, moment, readable, quoteLink, perform, send, post, done, refresh, dialog, modal, notify, edit, differences, showMaterial, download: host.download, me, day: time => day(time, zone()),
+    editable, periodName, positionText, moment, readable, quoteLink, perform, send, post, done, refresh, dialog, modal, notify, edit, differences, showMaterial, download: host.download, fileStem: host.fileStem, me, day: time => day(time, zone()),
     capabilities: host.capabilities, figures: item => analysis.figures(item), outlookLines: (...given) => analysis.outlookLines(...given), trancheLine: (...given) => analysis.trancheLine(...given), project: () => project, past: () => past
   });
   const analysis = globalThis.createInvestmentAnalysis({

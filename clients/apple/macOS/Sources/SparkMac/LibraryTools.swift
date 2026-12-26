@@ -25,8 +25,13 @@ struct LibraryTools:View {
             var reportType = "阅读复盘"
             var video:OfflineCapture.Asset?
             var pdf:OfflineCapture.Asset?
+            /// What the page at `publishedAddress` says about its date.
+            var published:String?
+            var publishedAddress:String?
 
-            private enum CodingKeys: String, CodingKey { case title, address, sourceNames, body, kind, reportState, reportType }
+            var publishedDate: String { publishedAddress == address ? published ?? "" : "" }
+
+            private enum CodingKeys: String, CodingKey { case title, address, sourceNames, body, kind, reportState, reportType, published, publishedAddress }
 
             var isEmpty: Bool {
                 title.isEmpty && address.isEmpty && body.isEmpty && !hasAttachment && sourceNames.values.allSatisfy(\.isEmpty)
@@ -51,6 +56,7 @@ struct LibraryTools:View {
             mutating func applyPage(_ page: WebCapture.Page) {
                 body = page.markdown
                 address = page.url.absoluteString
+                (published, publishedAddress) = (page.published, address)
                 if title.isEmpty { title = page.title.isEmpty ? (DefaultTitle.link(address) ?? "") : page.title }
             }
         }
@@ -560,7 +566,8 @@ struct LibraryTools:View {
     private var captureDestination: LibraryWriter.ArchiveDestination {
         let capture = note.wrappedValue
         return LibraryWriter.archiveDestination(library, kind: capture.kind, title: capture.name,
-                                                source: capture.source(for: capture.kind), reportType: capture.reportType)
+                                                source: capture.source(for: capture.kind), reportType: capture.reportType,
+                                                date: ["剪藏", "论文"].contains(capture.kind) ? LibraryWriter.contentDay(capture.publishedDate) : Date())
     }
 
     private func save() {
@@ -576,7 +583,8 @@ struct LibraryTools:View {
         guard !edit || expected != nil else { error = "请重新选择稿件。"; return }
         let captureSource = capture.source(for: kind)
         var text = edit ? draft : LibraryWriter.document(capture.name,kind:kind,
-            source:captureSource.isEmpty ? "本机" : captureSource,body:capture.body,link:capture.address)
+            source:captureSource.isEmpty ? "本机" : captureSource,body:capture.body,link:capture.address,
+            published:capture.publishedDate)
         if !edit && kind=="报告" {
             text="---\nstatus: \(capture.reportState)\nreport_type: \(capture.reportType)\n"+text.dropFirst(4)
         }
