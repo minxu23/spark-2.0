@@ -14,10 +14,12 @@ import Testing
     private final class Wire: Sendable {
         let sent = OSAllocatedUnfairLock(initialState: [(host: String, body: String)]())
         let failure = OSAllocatedUnfairLock<URLError.Code?>(initialState: nil)
+        /// How many requests are still answered before `failure` sets in.
+        let spared = OSAllocatedUnfairLock(initialState: 0)
 
         var load: Assistant.Load {
             { [self] request in
-                if let code = failure.withLock({ $0 }) { throw URLError(code) }
+                if let code = failure.withLock({ $0 }), sent.withLock({ $0.count }) >= spared.withLock({ $0 }) { throw URLError(code) }
                 let host = request.url?.host() ?? "", body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
                 sent.withLock { $0.append((host, host == "api.github.com" ? request.url!.absoluteString : body)) }
                 return (try JSONSerialization.data(withJSONObject: Self.answer(host, body)), 200)
@@ -77,7 +79,7 @@ import Testing
         let topic = try #require(focus.saved.topics.first)
         #expect(focus.saved.topics.count == 1 && topic.name == "形式化证明" && topic.read == 3 && topic.clipped == 1)
         // The line with a source that does not exist is gone.
-        #expect(topic.lines.map(\.text) == ["证明通过了 Lean 检查。", "我读到人工审阅才开始。"])
+        #expect(topic.lines.map(\.text) == ["证明通过了Lean检查。", "我读到人工审阅才开始。"])
         #expect(topic.lines[0].link?.absoluteString == "https://www.example.org/news" && topic.lines[0].source == "example.org")
         #expect(topic.lines[1].article?.key == .init(kind: .doc, id: "a1") && topic.lines[1].link == nil)
         #expect(topic.projects.map(\.name) == ["someone/atlas"])
@@ -144,11 +146,46 @@ import Testing
         #expect(focus.isDue(canSearch: true))
     }
 
+    @Test func aNetworkLostAfterAnAnswerIsNotPaidTwice() async {
+        let focus = RecentFocus(), wire = Wire()
+        ready(focus, web: true)
+        wire.spared.withLock { $0 = 1 }
+        wire.failure.withLock { $0 = .notConnectedToInternet }
+        await run(focus, wire, [seen(1), seen(2), seen(3)])
+        #expect(focus.saved.problem != nil && !focus.isDue(canSearch: true))
+    }
+
+    @Test func nothingIsPaidWhenTheTryCannotBeNoted() async throws {
+        let focus = RecentFocus(), wire = Wire()
+        ready(focus, web: true)
+        // A folder where the file belongs can be neither read nor written.
+        let file = root.appending(path: "recent-focus.json")
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        await run(focus, wire, [seen(1), seen(2), seen(3)])
+        #expect(wire.sent.withLock { $0.isEmpty })
+    }
+
+    @Test func whatCouldNotBeReadIsNotWrittenOver() throws {
+        let file = root.appending(path: "recent-focus.json")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data("locked".utf8).write(to: file)
+        let focus = RecentFocus()
+        focus.open(root)
+        focus.turn(on: true)
+        let kept = try Data(contentsOf: file)
+        #expect(!focus.isOn && kept == Data("locked".utf8))
+        // Readable again, it is read.
+        try Data(#"{"version":1,"isOn":true,"usesWeb":false,"dropped":["甲"],"topics":[],"fromWeb":false,"accounts":[]}"#.utf8).write(to: file)
+        focus.open(root)
+        #expect(focus.isOn && focus.dropped == ["甲"])
+    }
+
     @Test func keyWordsCarryNoPassages() {
         #expect(FocusWriting.word("Lean 4", most: 30) == "Lean 4")
         #expect(FocusWriting.word(String(repeating: "长", count: 40), most: 30) == nil)
         #expect(FocusWriting.word("a@b.com", most: 30) == nil && FocusWriting.word("https://x", most: 30) == nil)
-        #expect(FocusSearch.request("lean\" repo:secret/x", now: .now)?.url?.query()?.contains("repo%3A") != true)
+        #expect(FocusSearch.request("lean\" repo:secret/x", now: .now)?.url?.query(percentEncoded: false)?.contains("repo:") == false)
         #expect(FocusSearch(client(Wire(), .compatible)) == nil)
     }
 

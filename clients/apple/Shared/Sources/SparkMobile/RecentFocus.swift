@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 import SparkCore
 
 /// One of the topics that the person follows most these days.
@@ -100,19 +101,30 @@ public struct FocusTopic: Codable, Sendable, Equatable, Identifiable {
     func open(_ folder: URL) {
         let new = folder.appending(path: "recent-focus.json")
         guard file != new else { return }
+        (file, saved) = (nil, Saved())
+        // One that cannot be read now, such as on a locked phone, is read again the next time.
+        if FileManager.default.fileExists(atPath: new.path) {
+            guard let old = Self.read(new) else { return }
+            saved = old
+        }
         file = new
-        saved = (try? Data(contentsOf: new)).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } ?? Saved()
     }
 
-    private func change(_ change: (inout Saved) -> Void) {
-        guard let file else { return }
-        // What cannot be read, such as on a locked phone or what a newer build wrote, is not written over.
-        if FileManager.default.fileExists(atPath: file.path) {
-            guard let data = try? Data(contentsOf: file), let old = try? JSONDecoder().decode(Saved.self, from: data), old.version == 1 else { return }
-        }
+    /// Nil when it cannot be read, or a newer build wrote it.
+    private static func read(_ file: URL) -> Saved? {
+        guard let data = try? Data(contentsOf: file), let kept = try? JSONDecoder().decode(Saved.self, from: data), kept.version == 1 else { return nil }
+        return kept
+    }
+
+    /// Whether what was changed is on the disk now.
+    @discardableResult private func change(_ change: (inout Saved) -> Void) -> Bool {
+        guard let file else { return false }
+        // What cannot be read is not written over.
+        if FileManager.default.fileExists(atPath: file.path), Self.read(file) == nil { return false }
         change(&saved)
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(saved).write(to: file, options: LocalLibrary.options)
+        do { try JSONEncoder().encode(saved).write(to: file, options: LocalLibrary.options) } catch { return false }
+        return true
     }
 
     private func stop() {
@@ -164,8 +176,15 @@ public struct FocusTopic: Codable, Sendable, Equatable, Identifiable {
     }
 
     /// Runs one round. `stillAllowed` is asked before every paid request.
-    func start(client: ModelClient, now: Date = .now, input: @escaping @MainActor () async throws -> Input,
+    func start(client asked: ModelClient, now: Date = .now, input: @escaping @MainActor () async throws -> Input,
                stillAllowed: @escaping @MainActor () -> Bool) {
+        // Whether the service answered once, which it may have been paid for.
+        let answered = OSAllocatedUnfairLock(initialState: false)
+        let client = ModelClient(choice: asked.choice, key: asked.key) { request in
+            let answer = try await asked.load(request)
+            if answer.status == 200 { answered.withLock { $0 = true } }
+            return answer
+        }
         let search = saved.usesWeb ? FocusSearch(client) : nil
         round += 1
         let mine = round
@@ -180,10 +199,12 @@ public struct FocusTopic: Codable, Sendable, Equatable, Identifiable {
                     self.finish(mine)
                     return
                 }
-                self.change {
+                let isNoted = self.change {
                     $0.tried = now
                     if search != nil { $0.triedWithWeb = now }
                 }
+                // Without this note on the disk, the same day could be paid for again and again.
+                guard isNoted else { self.finish(mine); return }
                 let writing = FocusWriting(client: client, search: search, now: now) { words in
                     guard self.round == mine, stillAllowed() else { throw CancellationError() }
                     self.step = words
@@ -200,8 +221,8 @@ public struct FocusTopic: Codable, Sendable, Equatable, Identifiable {
                 let broken = error as? ModelClient.Interrupted
                 self.change {
                     $0.problem = broken?.reason ?? error.localizedDescription
-                    // Without a network nothing was paid, and it goes on by itself.
-                    if let broken, !broken.isBroken { ($0.tried, $0.triedWithWeb) = (nil, nil) }
+                    // Without a network before the first answer nothing was paid, and it goes on by itself.
+                    if let broken, !broken.isBroken, !answered.withLock({ $0 }) { ($0.tried, $0.triedWithWeb) = (nil, nil) }
                 }
             }
             self?.finish(mine)
@@ -240,7 +261,7 @@ extension LocalLibrary {
             var words = entry.summary
             if row == nil, let stored = entries[entry.id], stored.page == nil, stored.writer == nil || words.isEmpty,
                let parts = try? LibraryText(stored, in: folder(entry.id)).parts() {
-                words = parts.made.isEmpty ? parts.whole : parts.made
+                words = parts.summary.isEmpty ? parts.text : parts.summary
             }
             return FocusWriting.Seen(key: row?.key ?? ShelfItem.Key(kind: .doc, id: entry.id), title: entry.title, source: entry.source, words: words,
                                      moment: moment, isClipped: clipped != nil, isMarked: !(state?.marks.isEmpty ?? true))
