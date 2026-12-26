@@ -33,7 +33,7 @@ import Testing
 }
 
 @MainActor struct LongReportFlowTests {
-    @Test func aCutAnswerIsNotTakenForAWholeOne() async throws {
+    @Test nonisolated func aCutAnswerIsNotTakenForAWholeOne() async throws {
         let target = ModelConnection(provider: .router, model: "fixture")
         func reply(_ text: String, _ reason: String) throws -> (Data, Int) {
             (try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": text], "finish_reason": reason]]]), 200)
