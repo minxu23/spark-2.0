@@ -79,6 +79,7 @@ import Testing
         #expect(throws: AgentPlan.Wrong.self) { try AgentPlan.read(#"{"plans":[]} {"reply":"好"}"#) }
         let handed = try? AgentPlan.read(#"{"tools":[{"name":"review","args":{"kind":"reading","days":30}}]}"#)
         #expect(handed?.tools.isEmpty == true && handed?.plans == [.object(["action": .text("review"), "kind": .text("reading"), "days": .number(30)])])
+        #expect(Organizer.plain("把编号1那篇「旧厂房」的日期改掉，《估时》（编号 2）不动") == "把「旧厂房」的日期改掉，《估时》不动")
         #expect((try? AgentPlan.read(#"{"reply":"我打算写小结。","plans":[]}"#))?.isPromise == true)
         #expect((try? AgentPlan.read(#"{"reply":"我先问一句：哪一篇？","plans":[]}"#))?.isPromise == false)
     }

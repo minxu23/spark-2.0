@@ -214,7 +214,8 @@ import Testing
         for (id, title, category, source, tags, days, link, body) in Self.articles {
             var entry = LocalLibrary.Entry(id: id, title: title, rev: 1, created: now - days * day, updated: now - days * day, category: category, source: source)
             (entry.published, entry.link) = (now - days * day, link.isEmpty ? nil : link)
-            try await library.make(entry, body)
+            // An episode without a text cannot be worked on.
+            try await library.make(entry, body.isEmpty ? String(repeating: "主持人和嘉宾聊了\(title)，各自讲了看法和例子。", count: 40) : body)
             if !tags.isEmpty { session.local?.retag([.init(kind: .doc, id: id)]) { _ in tags } }
         }
         session.local?.set(.starred, true, of: ShelfItem(kind: .doc, id: "c4", title: "", rev: 1, updated: 0))

@@ -347,7 +347,7 @@ import SparkCore
             let reason = reply.words.dropFirst(Self.cannot.count).drop { "。， \n".contains($0) }
             note(reason.isEmpty ? reply.words : String(reason), asked: asked)
         }
-        return Message(isMine: false, text: reply.words, cards: cards, model: client.choice.model, questions: questions)
+        return Message(isMine: false, text: Self.plain(reply.words), cards: cards, model: client.choice.model, questions: questions)
     }
 
     /// The conversation about the library answers what the articles say, with its sources. The answer stays there too.
@@ -412,6 +412,11 @@ import SparkCore
             return lines.isEmpty ? "没有读后感和划线。" : lines.short(3000)
         default: throw AgentPlan.Wrong("没有这个工具。")
         }
+    }
+
+    /// The short numbers are only between Spark and the model.
+    nonisolated static func plain(_ words: String) -> String {
+        words.replacing(/[（(]编号\s*#?\d+[）)]/, with: "").replacing(/编号\s*#?\d+(?:的)?(?:那篇|这篇|的文章)?/, with: "")
     }
 
     nonisolated static func part(of text: String, _ heading: String) throws -> String {
