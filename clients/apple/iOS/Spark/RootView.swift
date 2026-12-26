@@ -1,4 +1,5 @@
 import SparkMobile
+import SparkCore
 import SwiftUI
 
 struct RootView: View {
@@ -65,6 +66,7 @@ struct RootView: View {
                 WelcomeView()
             }
         }
+        .modifier(CaptureOnly(account: session.current.map { "\($0.id)" }))
         .undoes()
         .fullScreenCover(item: $place.finding) { finding in
             if let connection = session.current { SearchView(connection: connection, scope: finding.part).environment(\.isPhone, isPhone).environment(\.tabRoom, 0) }
@@ -205,5 +207,28 @@ struct WelcomeView: View {
             Text(text)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+// CAPTURE-ONLY, never committed.
+private struct CaptureOnly: ViewModifier {
+    let account: String?
+    @Environment(Place.self) private var place
+    func body(content: Content) -> some View {
+        content.task(id: account) {
+            guard let show = ProcessInfo.processInfo.environment["SPARK_SHOW"] else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            switch show {
+            case "today": place.tab = .today
+            case "shelf": place.tab = .shelf
+            case "review": place.tab = .review
+            case "mine": place.tab = .mine
+            case "topics": place.tab = .shelf; place.topics = true
+            case "cloud": place.tab = .shelf; place.base = ShelfFilter(list: .cloud)
+            case "notes": place.tab = .review; place.review = .notes
+            case "reports": place.tab = .review; place.review = .reports
+            default: break
+            }
+        }
     }
 }
