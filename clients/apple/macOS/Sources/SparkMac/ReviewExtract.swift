@@ -10,7 +10,7 @@ struct ReviewExtract: Sendable, Codable {
     var occurrence = 0
     var count = 1
 
-    private static let marks = try! NSRegularExpression(pattern: #"(?<!=)==([^=\n](?:=?[^=\n])*)==(?!=)((?:\[\^note-\d+\])*)"#)
+    private static let marks = try! NSRegularExpression(pattern: #"(?<!=)==([^= \t\n](?:(?:=?[^=\n])*=?[^= \t\n])?)==(?!=)((?:\[\^note-\d+\])*)"#)
     private static let definition = try! NSRegularExpression(pattern: #"(?m)^\[\^note-(\d+)\]:[ \t]?(.*)$"#)
     private static let reference = try! NSRegularExpression(pattern: #"\[\^note-(\d+)\]"#)
     private static func has(_ mark: StaticString, in source: String) -> Bool {
