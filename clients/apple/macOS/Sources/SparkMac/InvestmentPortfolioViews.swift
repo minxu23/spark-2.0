@@ -16,13 +16,12 @@ struct InvestmentPortfolioPage: View {
     @State private var passed: [InvestmentStore.Passed] = []
     @State private var missing: [String] = []
     @State private var error = ""
-    @State private var position: String?
     @Environment(ReaderPreferences.self) private var prefs
     private var store: InvestmentStore { workspace.research }
 
     var body: some View {
         let portfolio = store.portfolio, exposure = portfolio.exposure()
-        PageFrame(column: false, position: $position) { _ in
+        PageFrame(column: false) { _ in
             VStack(alignment: .leading, spacing: 0) {
                 PageTitle("组合与复盘")
                 PageStatus(text: "\(store.active.count) 个研究项目") {

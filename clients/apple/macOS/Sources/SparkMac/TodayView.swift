@@ -39,7 +39,7 @@ struct TodayView: View {
 
     private func content(_ now: Date) -> some View {
         let edition = TodayEdition(workspace, now: now)
-        return PageFrame(position: $workspace.todayPosition) { shape in
+        return PageFrame(spot: workspace.todaySpot) { shape in
             PageTitle("今天")
             PageStatus(text: status(edition, now)) {
                 if let brief = edition.brief {

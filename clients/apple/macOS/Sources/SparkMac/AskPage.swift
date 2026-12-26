@@ -62,14 +62,14 @@ struct AskPage: View {
     let workspace: Workspace
     @Bindable var jobs: LibraryJobs
     let relationIndex: ContentRelationIndex
-    @Binding var position: String?
+    let spot: ScrollSpot
     @State private var settings = false
 
     private var review: ReviewRun { jobs.review }
     private var turn: ReviewTurn? { jobs.answer.isEmpty ? nil : jobs.turns.first { $0.id == jobs.activeTurn } }
 
     var body: some View {
-        PageFrame(position: $position) { shape in
+        PageFrame(spot: spot) { shape in
             if jobs.answer.isEmpty { question } else { answer }
             if !shape.hasColumn { VStack(alignment: .leading, spacing: 0) { side }.padding(.top, 44) }
         } side: { side }
@@ -331,14 +331,14 @@ struct SampleAskBox: View {
 
 struct SampleAskPage: View {
     let workspace: Workspace
-    @Binding var position: String?
+    let spot: ScrollSpot
     @State private var excluded = Set<String>()
 
     private var materials: [Article] { workspace.previewMaterials }
     private var answer: SampleReviewAnswer? { workspace.sampleReview[workspace.continuing] }
 
     var body: some View {
-        PageFrame(position: $position) { shape in
+        PageFrame(spot: spot) { shape in
             if let answer {
                 Text(answer.question).font(.system(size: 28, weight: .bold)).lineSpacing(6).fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 6).accessibilityAddTraits(.isHeader)

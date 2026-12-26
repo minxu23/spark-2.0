@@ -7,12 +7,12 @@ struct ReportPage: View {
     @Bindable var jobs: LibraryJobs
     @Bindable var draft: ReportDraft
     let facts: ReviewFacts
-    @Binding var position: String?
+    let spot: ScrollSpot
     @State private var settings = false
     @State private var confirmsDrop = false
 
     var body: some View {
-        PageFrame(position: $position) { shape in
+        PageFrame(spot: spot) { shape in
             switch draft.stage {
             case .choosing: choosing
             case .running: running
