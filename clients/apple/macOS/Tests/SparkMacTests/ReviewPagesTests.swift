@@ -103,7 +103,7 @@ import Testing
             workspace.saveReport(draft)
             for _ in 0..<300 where !workspace.articles.contains(where: { $0.kind == "报告" }) { try await Task.sleep(for: .milliseconds(20)) }
             let report = try #require(workspace.articles.first { $0.kind == "报告" })
-            #expect(report.title == "电网的来龙去脉" && jobs.review.reports.isEmpty)
+            #expect(report.title == "主题来龙去脉：电网" && jobs.review.reports.isEmpty)
         }
     }
 
