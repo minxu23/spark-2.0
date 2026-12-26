@@ -410,7 +410,7 @@ import SparkCore
     nonisolated static func part(of text: String, _ heading: String) throws -> String {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
         func name(_ line: Substring) -> String { line.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces) }
-        let heads = lines.indices.filter { lines[$0].prefixMatch(of: /[#]{1,6} /) != nil }, wanted = name(heading.trimmingCharacters(in: .whitespacesAndNewlines)[...])
+        let heads = lines.indices.filter { lines[$0].prefixMatch(of: /[#]{1,6}\s/) != nil }, wanted = name(heading.trimmingCharacters(in: .whitespacesAndNewlines)[...])
         guard !wanted.isEmpty else {
             let names = heads.prefix(40).map { name(lines[$0]).short(80) }.joined(separator: "；")
             return text.short(20_000).replacing(/!\[[^\[\]\n]{0,2000}\]\([^()\n]{0,4000}\)/, with: "").trimmingCharacters(in: .whitespacesAndNewlines).short(1500) + "\n\n小标题：" + (names.isEmpty ? "没有" : names)

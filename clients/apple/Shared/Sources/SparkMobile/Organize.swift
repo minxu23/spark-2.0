@@ -358,7 +358,7 @@ enum AgentPlan: Sendable, Equatable {
         if let scheme = bare.prefixMatch(of: /https?:\/\//.ignoresCase()) { bare = String(bare[scheme.range.upperBound...]) }
         while bare.hasSuffix("/") { bare.removeLast() }
         guard bare.contains("."), !bare.contains(where: \.isWhitespace),
-              let found = try? NSRegularExpression(pattern: "(?<![A-Za-z0-9._@/:-])(?:https?://)?" + NSRegularExpression.escapedPattern(for: bare) + "/?(?![A-Za-z0-9_%=&?#/-]|\\.[A-Za-z0-9])", options: .caseInsensitive) else { return nil }
+              let found = try? NSRegularExpression(pattern: "(?<![A-Za-z0-9._@/:=&?#%-])(?:https?://)?" + NSRegularExpression.escapedPattern(for: bare) + "/?(?![A-Za-z0-9_%=&?#/-]|\\.[A-Za-z0-9])", options: .caseInsensitive) else { return nil }
         for text in words.reversed() {
             guard let match = found.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)), let range = Range(match.range, in: text) else { continue }
             let address = String(text[range])
