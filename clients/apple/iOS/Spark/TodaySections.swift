@@ -92,6 +92,7 @@ struct SectionTitle: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     /// The first title under a blue top stands a little further from it than the others from their rows.
+    @Environment(\.isAside) private var isAside
     var isFirst = false
 
     init(_ title: String, detail: String = "", isFirst: Bool = false, action: (title: String, run: () -> Void)? = nil) { (self.title, self.detail, self.isFirst, self.action) = (title, detail, isFirst, action) }
@@ -110,10 +111,10 @@ struct SectionTitle: View {
     }
 
     private var insets: EdgeInsets { EdgeInsets(top: isFirst ? 30 : 24, leading: 21, bottom: 0, trailing: 21) }
-    private func title(_ text: Text) -> some View { text.lettered(.section).foregroundStyle(Color.tone(.ink)) }
+    private func title(_ text: Text) -> some View { text.lettered(.section).foregroundStyle(Color.tone(isAside ? .muted : .ink)) }
 
     @ViewBuilder private var plain: some View {
-        let name = Text(title).lettered(.section).foregroundStyle(Color.tone(.ink))
+        let name = Text(title).lettered(.section).foregroundStyle(Color.tone(isAside ? .muted : .ink))
         let more = Text(detail).lettered(.meta).foregroundStyle(Color.tone(.muted))
         Group {
             if textSize.isAccessibilitySize, !detail.isEmpty {

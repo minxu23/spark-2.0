@@ -256,10 +256,10 @@ struct BlueTileLabel: View {
     var body: some View {
         // In a narrow column the icon goes first, and then the letters shrink.
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                image.foregroundStyle(icon).accessibilityHidden(true)
+            HStack(spacing: 0) {
+                image.foregroundStyle(icon).accessibilityHidden(true).padding(.trailing, 10)
                 name.fixedSize()
-                Spacer(minLength: 4)
+                Spacer(minLength: 6)
                 count
             }
             HStack(spacing: 4) {

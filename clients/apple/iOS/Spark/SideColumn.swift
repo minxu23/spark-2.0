@@ -38,7 +38,7 @@ private struct BesideColumn<Column: View>: ViewModifier {
             if shows {
                 Color.tone(.rule).frame(width: 1).ignoresSafeArea()
                 if let fold { Color.clear.frame(width: fold.end - fold.start - 1) }
-                column.safeAreaInset(edge: .top, spacing: 0) { if isPad, topped { Color.clear.frame(height: BlueTopMeasure.titleRow + BlueTopMeasure.cardGap) } }
+                column.environment(\.isAside, true).safeAreaInset(edge: .top, spacing: 0) { if isPad, topped { Color.clear.frame(height: BlueTopMeasure.titleRow + BlueTopMeasure.cardGap) } }
                     .frame(maxWidth: fold == nil ? SideColumn.width(in: width) : .infinity)
             }
         }
@@ -112,9 +112,10 @@ struct ShelfCategories: View {
                             Spacer(minLength: 0)
                             if unread > 0 { Text(unread.words).lettered(.status).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
                         }
-                        .frame(minHeight: 44).contentShape(.rect)
+                        .frame(minHeight: 40).contentShape(.rect)
                     }
-                    .buttonStyle(.plain).linedRow(top: 2, bottom: 2, isLast: filter == shelves.last)
+                    // No lines between them.
+                    .buttonStyle(.plain).linedRow(top: 0, bottom: 0, isLast: true)
                 }
             } header: { SectionTitle("分类") }
         }
@@ -173,7 +174,7 @@ struct ShelfColumn: View {
 
     private func row(_ key: ShelfItem.Key, _ title: String, isLast: Bool) -> some View {
         Button { if place.base == nil { place.visit = key } else { place.shelf = key } } label: {
-            Text(simplified: title).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(2).multilineTextAlignment(.leading)
+            Text(simplified: title).lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(2).multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
         }
         .buttonStyle(.plain).linedRow(top: 4, bottom: 4, isLast: isLast)

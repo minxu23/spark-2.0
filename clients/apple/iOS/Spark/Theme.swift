@@ -79,6 +79,11 @@ extension View {
 }
 
 /// The sizes, the heights of the lines and the weights of `手机版新界面.md`, at the default text size.
+extension EnvironmentValues {
+    /// In a column beside a page, where the letters are smaller.
+    @Entry var isAside = false
+}
+
 enum Lettering {
     case page, status, section, title, readTitle, summary, meta, shelf
     /// The brief on the blue of 「今天」, on a phone and on a wider window, and a field to write in there.
@@ -134,11 +139,14 @@ enum Lettering {
 }
 
 private struct Lettered: ViewModifier {
+    private let lettering: Lettering
+    @Environment(\.isAside) private var isAside
     private let weight: Font.Weight
     @ScaledMetric private var size: CGFloat
     @ScaledMetric private var line: CGFloat
 
     init(_ lettering: Lettering) {
+        self.lettering = lettering
         let measures = lettering.measures
         weight = measures.weight
         _size = ScaledMetric(wrappedValue: measures.size, relativeTo: measures.style)
@@ -146,12 +154,22 @@ private struct Lettered: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let words = content.font(.system(size: size, weight: weight))
+        // A column beside a page: its headings and titles are 15, and the facts under a title 12.5.
+        let aside: (size: CGFloat, line: CGFloat, weight: Font.Weight)? = !isAside ? nil : switch lettering {
+        case .section, .title, .readTitle: (15, 22, .semibold)
+        case .summary, .shelf: (15, 22.5, .regular)
+        case .meta, .status: (12.5, 17, .regular)
+        default: nil
+        }
+        // With the letters of an ordinary size these are the sizes above; larger ones grow as the others do.
+        let scale = aside.map { _ in size / lettering.measures.size } ?? 1
+        let shown = aside.map { $0.size * scale } ?? size, height = aside.map { $0.line * scale } ?? line
+        let words = content.font(.system(size: shown, weight: aside?.weight ?? weight))
         if #available(iOS 26, *) {
-            words.lineHeight(.exact(points: line))
+            words.lineHeight(.exact(points: height))
         } else {
             // Chinese letters bring about 1.4 times their size along.
-            words.lineSpacing(max(0, line - size * 1.4))
+            words.lineSpacing(max(0, height - shown * 1.4))
         }
     }
 }

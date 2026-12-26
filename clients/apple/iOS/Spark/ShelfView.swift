@@ -20,6 +20,16 @@ struct ShelfView: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        // The bar at the side of a closed Duo takes its buttons from the one stack that is shown, so there the topics
+        // pages take the place of the shelf instead of lying over it.
+        if place.topics, hasRail, let episodes {
+            NavigationStack { TopicsPage(connection: connection, episodes: episodes) { place.topics = false } }
+        } else {
+            shelfColumns
+        }
+    }
+
+    @ViewBuilder private var shelfColumns: some View {
         @Bindable var place = place
         let base = place.base ?? ShelfFilter(), list = connection.list(base)
         NavigationSplitView(columnVisibility: $columns) {

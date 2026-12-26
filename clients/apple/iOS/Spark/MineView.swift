@@ -75,8 +75,8 @@ struct MineView: View {
             if let service, service.hasTasks { tasks(service) }
         } header: {
             VStack(alignment: .leading, spacing: 20) {
-                Text(simplified: state).font(.meta).foregroundStyle(Color.tone(.muted))
-                FormWords("内容").lettered(.formHead)
+                Text(simplified: state).font(.meta).foregroundStyle(Color.tone(.muted)).padding(.leading, -8)
+                FormWords("内容").lettered(.formHead).padding(.leading, -8)
             }
         }
         .listRowBackground(Color.tone(.soft))
@@ -103,7 +103,7 @@ struct MineView: View {
                 Button("连接 Team 或 Cloud") { adding = true }
             }
         } header: {
-            FormWords("服务").lettered(.formHead)
+            FormWords("服务").lettered(.formHead).padding(.leading, -8)
         }
         .listRowBackground(Color.tone(.soft))
         if !isSplit { kept(withNotes: false) }
@@ -122,7 +122,7 @@ struct MineView: View {
                 }
             }
         } header: {
-            FormWords("设置").lettered(.formHead)
+            FormWords("设置").lettered(.formHead).padding(.leading, -8)
         }
         .listRowBackground(Color.tone(.soft))
         about
@@ -176,7 +176,7 @@ struct MineView: View {
                     ForEach(owner.drafts.drafts) { draft in Button(draft.title) { editor = owner.editor(draft.id) } }
                 }
             } header: {
-                FormWords("没保存的修改").lettered(.formHead)
+                FormWords("没保存的修改").lettered(.formHead).padding(.leading, -8)
             }
             .listRowBackground(Color.tone(.soft))
         }
@@ -190,7 +190,7 @@ struct MineView: View {
             LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
             NavigationLink("开源许可") { LicensesView().subPage() }
         } header: {
-            FormWords("关于").lettered(.formHead)
+            FormWords("关于").lettered(.formHead).padding(.leading, -8)
         } footer: {
             FormWords((Installation.expiry == nil ? "" : "到期前接上 Mac 重新安装，直接覆盖，不要先删除 App。")
                       + (connection.isLocal ? session.librarySync?.isOn == true ? "资料库存在这台设备上，也会随设备备份。没有同步到服务的资料，删除 App 会一起删掉。"
@@ -241,7 +241,7 @@ private struct NotesSection: View {
                          : "读不出来的笔记也会删掉，不能恢复。服务上的资料不受影响。")
                 }
         } header: {
-            FormWords("笔记与进度").lettered(.formHead)
+            FormWords("笔记与进度").lettered(.formHead).padding(.leading, -8)
         } footer: {
             FormWords(connection.isLocal ? session.librarySync?.isOn == true && session.connection?.sync.isOn == true
                 ? "已同步的资料，划线、笔记、读后感、星标、稍后再读、已读和读到的位置也会同步，只有你自己能看到。" : "划线、笔记、星标、已读和读到的位置存在这台设备上，现在不同步。以前同步过的仍在服务上。" : connection.sync.isOn
@@ -265,7 +265,7 @@ private struct ServiceFacts: View {
             LabeledContent("身份", value: connection.info.parsedRole?.title ?? connection.info.role)
             LabeledContent("授权到期", value: connection.expiryDate)
         } header: {
-            FormWords("已连接的服务").lettered(.formHead)
+            FormWords("已连接的服务").lettered(.formHead).padding(.leading, -8)
         }
         .listRowBackground(Color.tone(.soft))
     }
