@@ -215,10 +215,11 @@ extension LocalLibrary {
         }
     }
 
-    /// Whether another device wrote one already.
+    /// Whether another device of the person wrote one already. Those that others share do not count.
     func hasBrief(since: Date, _ own: [String: State], _ there: Guests.Snapshot?) throws -> Bool {
         try load()
-        return lists(own, there).0.present(by: .newest).contains { $0.category == "简报" && $0.source == PhoneBrief.source && $0.updated >= Int(since.timeIntervalSince1970) }
+        let lists = lists(own, there).0
+        return lists.present(by: .newest).contains { $0.category == "简报" && $0.source == PhoneBrief.source && $0.updated >= Int(since.timeIntervalSince1970) && !lists.isOfOthers($0.id) }
     }
 
     /// The last note that the person wrote down.

@@ -346,6 +346,9 @@ extension LocalLibrary {
             return entry
         }
 
+        /// Whether it is somebody else's, and the person has none of it.
+        func isOfOthers(_ name: String) -> Bool { meld.guests[name]?.row.away == .shared }
+
         /// Whether the text lies only on the service.
         func isAway(_ name: String) -> Bool { meld.guests[name] != nil }
 
