@@ -261,9 +261,21 @@ enum SpeechScript {
     static let goneShare = 0.2
     private static let passage = 300, reach = 700, step = 150
 
+    private static let filler = rx(#"[呃嗯啊哦诶唉]|就是说|\b(?:um+|uh+|ok|okay|right|yeah)\b"#)
+    private static let stutter = rx(#"(.{1,4}?)\1+"#)
+
+    /// A whole stretch is gone, not only thinned: one passage with next to nothing left, or two thin ones in a row.
+    private static func isBroken(_ shares: [Double]) -> Bool {
+        shares.contains { $0 < goneShare } || zip(shares, shares.dropFirst()).contains { $0 < thinShare && $1 < thinShare }
+    }
+
     /// For every passage of the source, the largest share of it that stands together somewhere in the answer.
     static func coverage(of source: String, in answer: String) -> [Double] {
-        func plain(_ text: String) -> [Character] { text.lowercased().filter { $0.isLetter || $0.isNumber }.map { $0 } }
+        // Tidying drops the fillers and the words said twice, so neither side is compared with them.
+        func plain(_ text: String) -> [Character] {
+            let spoken = replace(filler, in: text.lowercased(), with: "").filter { $0.isLetter || $0.isNumber }
+            return Array(replace(stutter, in: spoken, with: "$1"))
+        }
         func groups(_ text: ArraySlice<Character>) -> Set<String> {
             text.count < 3 ? [] : Set((text.startIndex..<text.endIndex - 2).map { String(text[$0..<$0 + 3]) })
         }
@@ -284,7 +296,7 @@ enum SpeechScript {
         return a != b ? a < b : (one.min() ?? 1) > (other.min() ?? 1)
     }
 
-    /// Asks again where a passage is missing, then for each half by itself. What is still gone stands as it was recorded.
+    /// Asks again where a passage is thin, then for each half by itself where a stretch is missing. What is still gone stands as it was recorded.
     private static func completed(_ chunk: String, _ answer: String, prompt: String, title: String, note: String, template: String, langName: String,
                                   instruction: String, maxTokens: Int, timeout: TimeInterval, ask: @escaping Ask) async throws -> String {
         var best = answer, shares = coverage(of: chunk, in: answer)
@@ -292,7 +304,8 @@ enum SpeechScript {
         let again = trim(try await ask(prompt + "\n（上一次整理漏掉了中间的成段内容。请从头到尾逐段整理，每一段都要保留，不要跳过，也不要加任何说明。）", maxTokens, timeout))
         let second = coverage(of: chunk, in: again)
         if !looksLikeRefusal(again), isBetter(second, than: shares) { (best, shares) = (again, second) }
-        guard shares.contains(where: { $0 < thinShare }) else { return best }
+        // Speech with many fillers can stay a little under after tidying, which is no reason to cut the piece in two.
+        guard isBroken(shares) else { return best }
         let lines = chunk.components(separatedBy: "\n")
         guard lines.count > 1 else { return shares.contains { $0 < goneShare } ? rawChunkText(chunk) : best }
         var halves = [String](), speaker: String?
@@ -311,7 +324,7 @@ enum SpeechScript {
     }
 
     /// What a model says about its own work, as was found in real answers.
-    static let remarkPattern = #"本部分在此结束|后续内容将在|下一部分继续|按(?:原意|要求)整理(?:到此|如下)|下面按要求整理|发言人标签需要注意|我会依据语境修正|^\W*(?:好的[，,]\s*)?(?:以下|下面)是(?:整理|翻译)(?:好|后)?的"#
+    static let remarkPattern = #"本部分在此结束|后续内容将在|下一部分继续|按(?:原意|要求)整理(?:到此|如下)|下面按要求整理|发言人标签(?:需要注意|说明)|两个发言(?:人)?标签|我会依据语境修正|以下整理遵循|第\d+[/／]\d+部分|原文在此处?截断|^\W*(?:好的[，,]\s*)?(?:以下|下面)是(?:经过)?(?:整理|翻译)(?:好|后)?的"#
     private static let remark = rx(remarkPattern)
 
     /// Without the short paragraphs that speak about the work. What was said in the episode stays, also with such words.
