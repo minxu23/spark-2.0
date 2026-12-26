@@ -106,6 +106,7 @@ import dev.sparkcloud.spark2.core.Digest
 import dev.sparkcloud.spark2.core.Highlight
 import dev.sparkcloud.spark2.core.Kin
 import dev.sparkcloud.spark2.core.LocalLibrary
+import dev.sparkcloud.spark2.core.QuoteMarkup
 import dev.sparkcloud.spark2.core.ReaderPage
 import dev.sparkcloud.spark2.core.ReadingFlag
 import dev.sparkcloud.spark2.core.ReadingRecord
@@ -267,7 +268,7 @@ internal fun Contents(state: ReaderPage.State, language: Bilingual.Language, has
             if (joined.isEmpty()) item { Meta("还没有划线。长按正文里的文字，选「划线」或「写笔记」。", Modifier.padding(vertical = 16.dp)) }
             items(joined) { one ->
                 val spot = state.spots[one.parts[0].id]
-                line((one.quote ?: "找不到这处原文") + if (one.note.isEmpty()) "" else "\n" + one.note) { if (spot != null) show(one.last.section, spot.path[0], spot.start) else notes?.invoke() }
+                line((one.quote?.let(QuoteMarkup::plain) ?: "找不到这处原文") + if (one.note.isEmpty()) "" else "\n" + one.note) { if (spot != null) show(one.last.section, spot.path[0], spot.start) else notes?.invoke() }
             }
             if (notes != null) item { PlainButton("全部笔记", run = notes) }
         }
@@ -303,8 +304,7 @@ internal fun ReadingEnd(page: ReaderPage, state: ReaderPage.State, notes: () -> 
             }
             all.take(SHOWN).forEach { one ->
                 Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { val spot = state.spots[one.parts[0].id]; if (spot != null) page.go(one.last.section, spot.path[0], spot.start) else notes() }.padding(vertical = 10.dp), Arrangement.spacedBy(4.dp)) {
-                    Text(one.quote ?: "找不到这处原文", style = Spark.note, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                    if (one.note.isNotEmpty()) Text(one.note, color = Spark.colors.muted, style = Spark.note, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    QuoteRecord(one.quote, one.note)
                 }
             }
             if (all.size > SHOWN) PlainButton("全部${all.size}处", run = notes)

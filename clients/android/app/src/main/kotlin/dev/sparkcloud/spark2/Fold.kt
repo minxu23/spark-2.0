@@ -261,8 +261,7 @@ internal fun NotesBeside(page: ReaderPage, state: ReaderPage.State, write: () ->
             open = last.id
             if (first != null) page.go(last.section, first.path.first(), first.start)
         }.padding(vertical = 9.dp), Arrangement.spacedBy(4.dp)) {
-            if (last.note.isNotEmpty()) Text(last.note, style = Spark.row)
-            Text(joined.quote ?: "找不到这处原文", color = Spark.colors.muted, style = Spark.note, maxLines = 6, overflow = TextOverflow.Ellipsis)
+            QuoteRecord(joined.quote, last.note)
             if (asks) Text("请核对这一处。", color = Spark.colors.warm, style = Spark.meta)
             if (open == last.id || asks) PlainLink(if (last.note.isEmpty()) "写批注" else "改批注") { edit(last.id) }
         }

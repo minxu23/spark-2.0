@@ -1484,7 +1484,7 @@ let x = 1
         screen.onAllNodes(hasSetTextAction()).onLast().performTextInput("以后再看")
         shot("101-remark")
         screen.onNodeWithText("完成").performClick()
-        waitFor("批注：以后再看")
+        waitFor("以后再看"); waitFor("批注")
         shot("101b-article-notes")
         screen.onNodeWithContentDescription("返回").performClick()
         waitFor("我批注过的一句")
