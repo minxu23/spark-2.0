@@ -311,7 +311,7 @@ struct InvestmentRemoteTests {
     @Test func aLongReportIsSeenOnlyByThoseWhoSeeItsSources() async throws {
         let a = try await Person("A"), b = try await Person("B")
         let id = try await both(a, b, access: "edit")
-        for (key, title) in [("m1", "机密报价单"), ("m2", "公开纪要")] {
+        for (key, title) in [("m1", "机密报价单"), ("m2", "公开纪要"), ("m3", "公开公告")] {
             try await a.store.write(id, [], material: .init(resource: "", title: title, text: .init(body: "\(title)：电网接入排队。")), materialID: key)
             try await a.store.allow(id, key, model: .external, export: false, viewers: key == "m1" ? [a.link.info.member] : [])
         }
@@ -333,6 +333,17 @@ struct InvestmentRemoteTests {
         let seen = try #require(b.store.entry(id)?.project)
         #expect(seen.materials["m2"] != nil && seen.materials["m1"] == nil && seen.materials[record.text("material")] == nil)
         #expect(!seen.materials.values.contains { $0.title == report.title })
+
+        // Made only of what everyone may see, a report is for everyone.
+        let open = InvestmentLongReport()
+        a.store.writeLongReport(id, ["m2", "m3"], open, jobs: jobs, ask: model.ask)
+        await jobs.review.work?.value
+        await a.store.saveLongReport(id, open)
+        #expect(open.error.isEmpty && open.stage == .saved)
+        await b.store.load(open: id)
+        let shared = try #require(b.store.entry(id)?.project)
+        let kept = try #require(shared.current("report").first { $0.data?.strings("materials") == ["m2", "m3"] })
+        #expect(shared.materials[kept.text("material")] != nil)
     }
 
     /// Subjects, outlooks and informants go to the service and come back. It refuses to drop a subject in use.
