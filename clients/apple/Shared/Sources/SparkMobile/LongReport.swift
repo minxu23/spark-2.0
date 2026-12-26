@@ -489,24 +489,29 @@ public enum LongReport {
         }
         step(.writing(done: total - 1, of: total))
         sections.append(try await paid(tailPrompt(shortOutline, everything, focus: focus), tailOutput))
-        let checked = try await check(sections, materials, room: largeRoom, ask: { try await paid($0, $1, $2) }, step: step)
+        // The map comes from the outline and is read first, so it is checked with the rest.
+        let checked = try await check([map(chapters)] + sections, materials, room: largeRoom, ask: { try await paid($0, $1, $2) }, step: step)
         try Task.checkCancellation()
         // Written once more, the report is written anew.
         cache.written = [:]
 
         let failedTitles = failed.sorted().map { materials[$0 - 1].title }
-        return Result(title: title, body: assemble(subtitle: subtitle, chapters: chapters, sections: checked.sections, doubts: checked.doubts,
-                                                   materials: materials, used: ready.count, failed: failedTitles, depth: depth), failed: failedTitles)
+        return Result(title: title, body: assemble(subtitle: subtitle, chapters: chapters, map: checked.sections[0], sections: Array(checked.sections.dropFirst()),
+                                                   materials: materials, used: ready.count, failed: failedTitles, depth: depth, doubts: checked.doubts), failed: failedTitles)
     }
 
-    static func assemble(subtitle: String, chapters: [Chapter], sections: [String], materials: [Material],
+    static func map(_ chapters: [Chapter]) -> String {
+        func cell(_ text: String) -> String { text.isEmpty ? "无" : text.replacing("|", with: "｜") }
+        return "| 章 | 主题 | 核心张力 |\n|---|---|---|\n"
+            + chapters.enumerated().map { "| 第\($0.offset + 1)章 | \(cell($0.element.topic)) | \(cell($0.element.tension)) |" }.joined(separator: "\n")
+    }
+
+    static func assemble(subtitle: String, map: String, sections: [String], materials: [Material],
                          used: Int, failed: [String], depth: Depth, doubts: [String] = []) -> String {
         let days = materials.map(\.day).filter { !$0.isEmpty }.sorted()
-        func cell(_ text: String) -> String { text.isEmpty ? "无" : text.replacing("|", with: "｜") }
         var head = subtitle.isEmpty ? "" : "**\(subtitle)**\n\n"
         head += "基于\(used)篇资料" + (days.isEmpty ? "" : "，覆盖\(days[0])至\(days[days.count - 1])") + "。正文中的编号对应文末的出处。\n\n"
-        head += "## 阅读地图\n\n| 章 | 主题 | 核心张力 |\n|---|---|---|\n"
-        head += chapters.enumerated().map { "| 第\($0.offset + 1)章 | \(cell($0.element.topic)) | \(cell($0.element.tension)) |" }.joined(separator: "\n")
+        head += "## 阅读地图\n\n" + map
         var tail = "## 方法与局限\n\n逐篇做摘要卡，归纳主题和判断，再分章成文。深度：\(depth.rawValue)。\n\n"
         tail += "- 结论只反映所选资料的覆盖面，不代表领域全貌。\n- 播客与视频来自语音转写和AI整理，数字与人名可能有误，引用前请回到原文。\n- 摘要卡是有损压缩，编号用于回溯，不等于逐句引用。"
         if materials.contains(where: { $0.text.count > mostText }) { tail += "\n- 超过\(mostText / 10_000)万字的资料只读了前一部分。" }

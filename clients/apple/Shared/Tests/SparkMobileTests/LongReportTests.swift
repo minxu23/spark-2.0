@@ -101,7 +101,7 @@ import Testing
         #expect(result.body.contains("有1篇没有读成"))
         // Head, two chapters and tail after the outline, then the check of the one article that is named.
         #expect(asked.filter { $0 == "large" }.count == 6)
-        #expect(steps.last == .writing(done: 3, of: 4))
+        #expect(steps.suffix(2) == [.writing(done: 3, of: 4), .checking(done: 0, of: 1)])
         asked = []
         _ = try await LongReport.write(materials, focus: "推理", depth: .brief, smallRoom: 60_000, largeRoom: 60_000, maker: "甲", cards: cards, small: small, large: large) { _ in }
         #expect(!asked.contains("card"))
@@ -150,6 +150,9 @@ import Testing
         #expect(asked == [1, 2])
         #expect(sections == ["## 第1章\n融资70亿美元 [1]。\n今年6月获批，规模没有想象中那么大 [1]。\n排队 474 GW，另有 999 GW [2]。"])
         #expect(doubts == ["「原文没有的话」可能与原文不符（[1]）", "999：所引资料 [2] 里没有找到"])
+        var lines = ["甲说法 [1]", "- 多余的备注 [1]"]
+        #expect(LongReport.apply("0|||多余的备注 [1]|||", to: &lines, number: 1, asked: [0, 1]).isEmpty)
+        #expect(lines == ["甲说法 [1]", "\u{0}"])
         #expect(LongReport.unfound(in: "2025年发布 [1]", sources: materials) == ["2025"])
     }
 
