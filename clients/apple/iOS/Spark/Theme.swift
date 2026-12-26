@@ -103,6 +103,16 @@ enum Lettering {
     /// The words above a part of 「我的」.
     case formHead
 
+    /// Its size, line and weight in a column beside a page, where that differs.
+    fileprivate var aside: (size: CGFloat, line: CGFloat, weight: Font.Weight)? {
+        switch self {
+        case .section, .title, .readTitle: (15, 22, .semibold)
+        case .summary, .shelf: (15, 22.5, .regular)
+        case .meta, .status: (12.5, 17, .regular)
+        default: nil
+        }
+    }
+
     fileprivate var measures: (size: CGFloat, line: CGFloat, weight: Font.Weight, style: Font.TextStyle) {
         switch self {
         case .page: (34, 44, .bold, .largeTitle)
@@ -155,12 +165,7 @@ private struct Lettered: ViewModifier {
 
     func body(content: Content) -> some View {
         // A column beside a page: its headings and titles are 15, and the facts under a title 12.5.
-        let aside: (size: CGFloat, line: CGFloat, weight: Font.Weight)? = !isAside ? nil : switch lettering {
-        case .section, .title, .readTitle: (15, 22, .semibold)
-        case .summary, .shelf: (15, 22.5, .regular)
-        case .meta, .status: (12.5, 17, .regular)
-        default: nil
-        }
+        let aside = isAside ? lettering.aside : nil
         // With the letters of an ordinary size these are the sizes above; larger ones grow as the others do.
         let scale = aside.map { _ in size / lettering.measures.size } ?? 1
         let shown = aside.map { $0.size * scale } ?? size, height = aside.map { $0.line * scale } ?? line
