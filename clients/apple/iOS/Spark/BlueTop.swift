@@ -189,6 +189,24 @@ struct TopRings: View {
     }
 }
 
+/// Light that falls from above on the middle of a blue card. None in the dark.
+struct TopLight: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Canvas { context, size in
+            // An ellipse that reaches 1.3 widths to the sides and 1.1 heights down.
+            let radius = size.width * 1.3
+            guard radius > 0 else { return }
+            context.translateBy(x: size.width / 2, y: 0)
+            context.scaleBy(x: 1, y: size.height * 1.1 / radius)
+            let light = Gradient(stops: [.init(color: .white.opacity(0.24), location: 0), .init(color: .white.opacity(0.08), location: 0.55), .init(color: .white.opacity(0), location: 1)])
+            context.fill(Path(CGRect(x: -radius, y: 0, width: radius * 2, height: radius * 2)), with: .radialGradient(light, center: .zero, startRadius: 0, endRadius: radius))
+        }
+        .opacity(scheme == .dark ? 0 : 1).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 /// Three bands that hang from the upper edge at the right, for 「书架」. None in the dark.
 struct TopDrapes: View {
     @Environment(\.colorScheme) private var scheme

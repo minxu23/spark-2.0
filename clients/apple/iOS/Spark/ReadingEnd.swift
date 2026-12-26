@@ -122,7 +122,7 @@ struct RelatedRows: View {
 }
 
 /// Every change is kept at once, so closing the sheet loses nothing.
-private struct ReflectionEditor: View {
+struct ReflectionEditor: View {
     let page: ReaderPage
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""

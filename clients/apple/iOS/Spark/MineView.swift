@@ -45,7 +45,7 @@ struct MineView: View {
                     // A form leaves room above its first title; the columns of the other pages start at the upper edge.
                     .contentMargins(.top, UIDevice.current.userInterfaceIdiom == .pad ? 0 : -10, for: .scrollContent)
                     // Not the margins of the content, which would reach under the bar at the side of a Duo.
-                    .padding(.horizontal, isPhone ? 0 : 6).background(Color.tone(.paper, of: appearance.palette).ignoresSafeArea())
+                    .padding(.horizontal, isPhone ? 0 : BlueTopMeasure.margin).background(Color.tone(.paper, of: appearance.palette).ignoresSafeArea())
             }
             .columnButton()
             .mainPage("我的", hasColumn: !isPhone) { ToolbarItemGroup { } }

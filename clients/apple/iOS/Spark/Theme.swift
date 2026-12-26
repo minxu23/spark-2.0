@@ -87,6 +87,12 @@ enum Lettering {
     case tile
     /// A sentence that stands large on the blue of 「复盘」, a line in one of its two cards, and the name of a report there.
     case headline, cardLine, reportName
+    /// 「读书笔记」: the sentence on the blue card, the note under it and the article it is from.
+    case noteQuote, noteSaid, noteFrom
+    /// Its heading, a card of an article, the line of the article it shows and the line of facts under it.
+    case listName, cardTitle, excerpt, fine
+    /// The page of one article: its title, the facts about it and the words that are pressed.
+    case articleName, byline, action, reflectionName
 
     fileprivate var measures: (size: CGFloat, line: CGFloat, weight: Font.Weight, style: Font.TextStyle) {
         switch self {
@@ -106,6 +112,17 @@ enum Lettering {
         case .headline: (27, 38, .bold, .title)
         case .cardLine: (15, 22, .regular, .subheadline)
         case .reportName: (16.5, 24, .semibold, .callout)
+        case .noteQuote: (18, 28, .bold, .body)
+        case .noteSaid: (14.5, 23, .regular, .subheadline)
+        case .noteFrom: (12.5, 18, .regular, .footnote)
+        case .listName: (19, 28, .bold, .title3)
+        case .cardTitle: (16, 23, .bold, .callout)
+        case .excerpt: (13.5, 21, .regular, .subheadline)
+        case .fine: (12, 18, .regular, .caption)
+        case .articleName: (22, 31, .bold, .title2)
+        case .byline: (13, 20, .regular, .footnote)
+        case .action: (14.5, 22, .semibold, .subheadline)
+        case .reflectionName: (15, 22, .bold, .subheadline)
         }
     }
 }
