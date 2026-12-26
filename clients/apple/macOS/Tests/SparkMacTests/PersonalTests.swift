@@ -86,6 +86,18 @@ struct PersonalLedgerTests {
     }
 }
 
+struct PersonalTrashTests {
+    @Test func manyAtOnceAreAskedAbout() {
+        var ledger = PersonalLedger()
+        for count in 0..<PersonalLedger.most { #expect(ledger.mayTrash(of: 100 - count, now: 1000)) }
+        #expect(!ledger.mayTrash(of: 80, now: 1001) && ledger.asked == 1)
+        #expect(ledger.mayTrash(of: 80, now: 1000 + 3601))
+        // A large library may lose twenty without a question.
+        var large = PersonalLedger()
+        for _ in 0..<30 { #expect(large.mayTrash(of: 3000, now: 1000)) }
+    }
+}
+
 struct PersonalServerTests {
     private func parse(_ text: String) -> String {
         switch PersonalServer.parse(Data(text.utf8)) {
@@ -232,6 +244,88 @@ struct PersonalServerTests {
         await settle(sync)
         #expect(!sync.isPaired)
         #expect(try await library.all().count == 3)
+    }
+
+    @Test func whatIsDoneOnThePhoneComesBack() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = "---\ntitle: \"甲\"\ntags: [\"旧\"]\n---\n\n# 甲\n\n- 来源：示例\n\n第一段有==重要==的话。\n\n第二段说到电网。\n"
+        try put("剪藏/甲.md", first)
+        try put("剪藏/乙.md", "# 乙\n\n乙的正文。\n")
+        try put("剪藏/丙.md", "# 丙\n\n丙的正文。\n")
+        let defaults = try #require(UserDefaults(suiteName: testSuite("personal-back"))), location = try LibraryLocation(folder), clock = clock, root = root
+        // Never into the trash of whoever runs the tests.
+        let bin = root.appendingPathComponent("Bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let share = PersonalShare(store: store, caches: root.appendingPathComponent("Caches"), defaults: defaults, port: 0, load: Self.offline, now: { clock.now }, discard: {
+            try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent))
+        })
+        defer { share.turnOff() }
+        share.turnOn(location)
+        let session = MobileSession(store: Keeper(), library: SparkMobile.LocalLibrary(phone), mac: Keeper(), send: SparkTransport.send, pause: { _ in try await Task.sleep(for: .milliseconds(50)) })
+        session.openLibrary()
+        try await pair(share, session)
+        let sync = try #require(session.mac), library = try #require(session.library), store = try #require(session.local).store
+        await settle(sync)
+        func file(_ name: String) throws -> String { try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8) }
+        func entry(_ title: String) async throws -> SparkMobile.LocalLibrary.Entry { try #require(try await library.all().first { $0.title == title }) }
+        func next() async { clock.pass(60); await settle(sync) }
+        // Meeting changes no file.
+        #expect(try file("剪藏/甲.md") == first && file("剪藏/乙.md") == "# 乙\n\n乙的正文。\n")
+
+        // A text: only its line changes, and the mark stays.
+        let id = try await entry("甲").id, key = ShelfItem.Key(kind: .doc, id: id)
+        _ = try await library.rewrite(id, "第二段说到电网。", to: "第二段说到新的电网。")
+        await next()
+        #expect(try file("剪藏/甲.md") == first.replacing("说到电网", with: "说到新的电网"))
+
+        // Tags, thoughts, a star, the note of an old mark and a new mark.
+        let body = try #require(try await library.whole(id)?.body), text = MarkedText(body, title: "甲")
+        let new = try #require(text.highlight(.init(key: "", quote: "电网", nth: 0, count: 1, note: "想一想"), at: Date()))
+        store.change(key) {
+            $0.highlights[0].note = "旧划线的批注"
+            $0.highlights.append(new)
+            $0.reflection = "读完了。"
+            $0.setTags(["新"])
+            $0.starred = LocalFlag(value: true, was: false)
+        }
+        await next()
+        let written = try file("剪藏/甲.md")
+        #expect(written.contains("tags: [\"新\"]") && written.contains("==重要==[^note-1]") && written.contains("[^note-1]: 旧划线的批注") && written.contains("## 读后感\n\n读完了。"))
+        let journal = ReadingJournal(location, defaults: defaults)
+        #expect(journal.flag("star", "local:剪藏/甲.md") == true)
+        let mark = try #require(journal.marks("剪藏/甲.md").first)
+        #expect(mark.quote == "电网" && mark.comment == "想一想" && mark.block == ReadingJournal.anywhere && mark.before.hasSuffix("新的"))
+        // It comes back as the same thing, and nothing goes round in circles.
+        await next()
+        await next()
+        #expect(try file("剪藏/甲.md") == written && store.record(key).highlights.count == 2 && store.record(key).reflection == "读完了。" && store.record(key).tags == ["新"])
+        #expect(sync.unsent.isEmpty && sync.problem == nil)
+
+        // Something new on the phone, with a file.
+        let made = SparkMobile.LocalLibrary.Entry(id: UUID().uuidString.lowercased(), title: "手机上写的", rev: 1, created: 1_790_000_000, updated: 1_790_000_000, category: "随手记",
+                                                  files: [.init(name: "图.png", digest: SparkTransport.fingerprint(Data("图".utf8)), size: 3)])
+        try await library.create(made, body: "一条合成的笔记。\n\n![](attachments/图.png)", files: [Data("图".utf8)])
+        await next()
+        await next()
+        let notes = try FileManager.default.subpathsOfDirectory(atPath: folder.path).filter { $0.contains("随手记") && $0.hasSuffix(".md") }
+        #expect(notes.count == 1)
+        #expect(try file(#require(notes.first)).contains("一条合成的笔记。"))
+        #expect(try await library.all().count == 4 && library.entry(made.id)?.origin == "mac" && library.data(of: library.entry(made.id)?.files.first?.name ?? "", in: made.id) == Data("图".utf8))
+
+        // Changed on both sides: both texts stay.
+        let other = try await entry("乙").id
+        _ = try await library.rewrite(other, "乙的正文", to: "手机上的乙")
+        try put("剪藏/乙.md", "# 乙\n\nMac 上的乙。\n")
+        await next()
+        await next()
+        #expect(try await library.whole(other)?.body == "Mac 上的乙。" && file("剪藏/乙.md").contains("Mac 上的乙。"))
+        #expect(try await library.whole(entry("乙（手机上的改动）").id)?.body == "手机上的乙。")
+
+        // Into the trash, and nothing else with it.
+        try await library.setArchived(entry("丙").id, true)
+        await next()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: bin.path) == ["丙.md"])
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("剪藏/丙.md").path))
     }
 
     @Test func twoCopiesOfSparkDoNotShareAPort() async throws {

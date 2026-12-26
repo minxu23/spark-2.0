@@ -78,13 +78,10 @@ extension PersonalCatalog {
                 try add(change, to: library, isCopy: true)
                 outcome = .copied
             }
-        } else if change.base.isEmpty, ledger?.rows.contains(where: { $0.id == change.id }) == false {
+        } else {
+            // New, or deleted here and changed or taken out of the trash there since.
             try add(change, to: library, isCopy: false)
             outcome = .written
-        } else {
-            // Deleted here, and changed there since. Its words are not lost.
-            try add(change, to: library, isCopy: true)
-            outcome = .copied
         }
         if outcome != .asked { try save(.init(request: change.request, outcome: outcome)) } else { try store.write(ledger, name) }
         for file in change.files { try? FileManager.default.removeItem(at: arriving.appendingPathComponent(file.digest)) }
@@ -134,14 +131,16 @@ extension PersonalCatalog {
         let path = try destination.create(text)
         guard !isCopy else { return }
         // The article keeps the name that it has on the device.
-        ledger?.rows.append(.init(id: change.id, key: "phone:" + change.id, sparkID: MarkdownIdentity(text).id, documents: [.init(path: path, digest: "", inode: 0)]))
+        let old = ledger?.rows.firstIndex { $0.id == change.id }
+        let row = PersonalLedger.Row(id: change.id, key: old.flatMap { ledger?.rows[$0].key } ?? "phone:" + change.id, sparkID: MarkdownIdentity(text).id, documents: [.init(path: path, digest: "", inode: 0)])
+        if let old { ledger?.rows[old] = row } else { ledger?.rows.append(row) }
     }
 
     private func trash(_ change: MacShare.Change) throws -> MacShare.Outcome {
         guard let place = places[change.id], let row = ledger?.rows[living[place].row], row.text == change.base else { return .passed }
         guard ledger?.mayTrash(of: living.count, now: Int(now().timeIntervalSince1970)) == true else { return .asked }
         // Into the trash of the Mac, where every file can be put back.
-        for document in row.documents { try FileManager.default.trashItem(at: location.folder.appendingPathComponent(document.path), resultingItemURL: nil) }
+        for document in row.documents { try discard(location.folder.appendingPathComponent(document.path)) }
         ledger?.rows[living[place].row].isGone = true
         return .written
     }

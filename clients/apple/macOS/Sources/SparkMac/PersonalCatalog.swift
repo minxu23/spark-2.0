@@ -7,6 +7,10 @@ import SparkMobile
 actor PersonalCatalog {
     typealias Notes = @MainActor @Sendable ([Article]) -> [String: PersonalNotes]
 
+    /// Puts a file into the trash of the Mac.
+    typealias Discard = @Sendable (URL) throws -> Void
+    static let trash: Discard = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+
     enum Problem: Error { case unknown }
 
     struct Tally: Equatable, Sendable {
@@ -19,6 +23,7 @@ actor PersonalCatalog {
     let caches: URL
     let load: Subscriptions.Load
     private let notes: Notes
+    let discard: Discard
     let now: @Sendable () -> Date
     var ledger: PersonalLedger?
     var library: LocalLibrary?
@@ -33,8 +38,9 @@ actor PersonalCatalog {
     static let room: Int64 = 2 * 1024 * 1024 * 1024
 
     init(_ location: LibraryLocation, store: PersonalStore, caches: URL, load: @escaping Subscriptions.Load = Subscriptions.network,
-         now: @escaping @Sendable () -> Date = { Date() }, notes: @escaping Notes) {
+         now: @escaping @Sendable () -> Date = { Date() }, discard: @escaping Discard = trash, notes: @escaping Notes) {
         (self.location, self.store, self.caches, self.now, self.notes) = (location, store, caches, now, notes)
+        self.discard = discard
         self.load = Self.keeping(PhoneExport.photos(load), in: caches.appendingPathComponent("Web"))
     }
 

@@ -35,6 +35,7 @@ import SystemConfiguration
     @ObservationIgnored private let port: UInt16
     @ObservationIgnored private let load: Subscriptions.Load
     @ObservationIgnored private let now: @Sendable () -> Date
+    @ObservationIgnored private let discard: PersonalCatalog.Discard
     @ObservationIgnored private var server: PersonalServer?
     @ObservationIgnored private(set) var catalog: PersonalCatalog?
     @ObservationIgnored private var identity: PersonalIdentity?
@@ -51,7 +52,8 @@ import SystemConfiguration
     @ObservationIgnored private(set) var openPort: UInt16 = 0
 
     init(store: PersonalStore = .own, caches: URL? = nil, defaults: UserDefaults? = .standard, port: UInt16 = MacShare.port,
-         load: @escaping Subscriptions.Load = Subscriptions.network, now: @escaping @Sendable () -> Date = { Date() }) {
+         load: @escaping Subscriptions.Load = Subscriptions.network, now: @escaping @Sendable () -> Date = { Date() }, discard: @escaping PersonalCatalog.Discard = PersonalCatalog.trash) {
+        self.discard = discard
         (self.store, self.defaults, self.port, self.load, self.now) = (store, defaults, port, load, now)
         self.caches = caches ?? URL.cachesDirectory.appendingPathComponent("SparkMac/Personal", isDirectory: true)
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName, isDirectory: true)
@@ -105,7 +107,7 @@ import SystemConfiguration
             knowsDevices = true
         } catch { return phase = .failed("读不出已配对的设备，没有开启。请检查磁盘后重试。") }
         let defaults = defaults, store = store
-        catalog = PersonalCatalog(location, store: store, caches: caches, load: load, now: now) { articles in
+        catalog = PersonalCatalog(location, store: store, caches: caches, load: load, now: now, discard: discard) { articles in
             PersonalNotes.all(articles, in: ReadingJournal(location, defaults: defaults))
         }
         Task {
