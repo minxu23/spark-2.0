@@ -119,10 +119,11 @@ extension LocalLibrary {
     static func origin(_ accounts: Set<String>) -> String? { accounts.count > 1 ? "several" : accounts.first }
 
     /// Stores a finished report. The same one again changes nothing.
-    func report(_ id: String, title: String, body: String, summary: String, writer: String, sources: [String], accounts: Set<String>) throws -> (title: String, rev: Int) {
+    func report(_ id: String, title: String, body: String, summary: String, writer: String, sources: [String], accounts: Set<String>,
+                category: String = "报告", source: String = "复盘") throws -> (title: String, rev: Int) {
         if let known = try entry(id) { return (known.title, known.rev) }
         let now = Int(Date().timeIntervalSince1970)
-        var new = Entry(id: id, title: String(title.prefix(300)), rev: 1, created: now, updated: now, category: "报告", source: "复盘", summary: String(summary.prefix(160)))
+        var new = Entry(id: id, title: String(title.prefix(300)), rev: 1, created: now, updated: now, category: category, source: source, summary: String(summary.prefix(160)))
         (new.writer, new.sources, new.origin) = (writer, sources, Self.origin(accounts))
         try create(new, body: body, files: [])
         return (new.title, 1)

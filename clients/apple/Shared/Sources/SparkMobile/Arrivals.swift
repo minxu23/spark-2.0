@@ -14,8 +14,10 @@ public enum Arrival: Sendable, Equatable, Identifiable {
     }
 }
 
-/// Today's 「简报」, where one was made or came.
+/// Today's 「简报」, where one was made or came, or else the last words that the person marked or wrote down.
 public struct Edition: Sendable, Equatable {
+    public enum Kind: Sendable { case brief, highlight, note }
+    public var kind = Kind.brief
     public let item: ShelfItem
     /// Its first paragraphs, with the numbers that point to its sources.
     public let words: String
@@ -44,13 +46,18 @@ extension LocalLibrary {
         return result
     }
 
-    func edition(since: Int, _ own: [String: State], _ there: Guests.Snapshot?) throws -> Edition? {
+    /// One that a model wrote counts from `written` on and stands before one that the Mac put together.
+    func edition(since: Int, written: Int? = nil, _ own: [String: State], _ there: Guests.Snapshot?) throws -> Edition? {
         try load()
         let (lists, states) = lists(own, there)
-        guard let entry = lists.present(by: .newest).first(where: { $0.category == "简报" && $0.updated >= since }), let item = item(entry, lists, states) else { return nil }
+        let all = lists.present(by: .newest).filter { $0.category == "简报" && $0.updated >= min(since, written ?? since) }
+        guard let entry = all.first(where: { $0.source == PhoneBrief.source && $0.updated >= written ?? since }) ?? all.first(where: { $0.source != PhoneBrief.source && $0.updated >= since }), let item = item(entry, lists, states) else { return nil }
         // A number that is a link stays a number in brackets.
-        let body = (lists.isAway(entry.id) ? "" : (try? text(entry)) ?? "").replacing(/\[\[?(\d+)\]?\]\([^)]*\)/) { "[\($0.1)]" }
-        return Edition(item: item, words: Gatherings.opening(body, limit: 300))
+        let whole = lists.isAway(entry.id) ? entry.source == PhoneBrief.source ? entry.summary : "" : (try? text(entry)) ?? ""
+        let body = whole.replacing(/\[\[?(\d+)\]?\]\([^)]*\)/) { "[\($0.1)]" }
+        // The first paragraph says it all. The Mac begins with when it was made.
+        if entry.source == PhoneBrief.source { return Edition(item: item, words: Gatherings.opening(body, limit: 1)) }
+        return Edition(item: item, words: PhoneBrief.cut(Gatherings.opening(body.replacing(/(?m)^生成时间[：:].*$/, with: ""), limit: 300)))
     }
 }
 
@@ -67,7 +74,9 @@ extension Connection {
 
     public func edition(now: Date = Date(), calendar: Calendar = .current) async -> Edition? {
         guard isLocal, let library = session?.library else { return nil }
-        let found = try? await library.edition(since: Int(calendar.startOfDay(for: now).timeIntervalSince1970), store.states, guests?.snapshot)
+        let midnight = Int(calendar.startOfDay(for: now).timeIntervalSince1970), written = Int(PhoneBrief.day(now, calendar).timeIntervalSince1970)
+        var found = try? await library.edition(since: midnight, written: written, store.states, guests?.snapshot)
+        if found == nil { found = await lastWords() }
         if let found { know([found.item]) }
         return found
     }

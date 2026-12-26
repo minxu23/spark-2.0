@@ -39,6 +39,7 @@ import SwiftUI
                         await session.local?.clipper?.run()
                         await session.librarySync?.resume()
                         await session.local?.refreshGuests(always: false)
+                        await session.writeBrief()
                     }
                 }
                 .onChange(of: session.episodes?.isWorking) { if let episodes = session.episodes { LongWork.follow(episodes) } }
@@ -64,6 +65,7 @@ import SwiftUI
                             await session.local?.clipper?.run()
                             await session.subscriptions?.checkIfDue()
                             session.episodes?.resume()
+                            await session.writeBrief()
                         }
                         session.episodes?.comeBack()
                     case .background:
