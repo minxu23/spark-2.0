@@ -96,7 +96,9 @@ extension Workspace {
             let sum = NSDecimalNumber(decimal: one + other).doubleValue
             money = sum == 0 ? "本机模型，不花钱" : "大约" + (sum < 0.01 ? "不到0.01" : String(format: "%.2f", sum)) + "美元"
         }
-        return "预计调用约\(estimate.calls)次，\(money)。摘要卡用\(small.description)，成文用\(large.description)"
+        let weak = small.provider == .local || ["haiku", "mini", "flash", "nano", "lite"].contains { small.model.lowercased().split { !$0.isLetter }.map(String.init).contains($0) }
+        return "预计调用约\(estimate.calls)次，\(money)。摘要卡用\(small.description)，成文和核对出处用\(large.description)"
+            + (weak ? "。摘要卡用的是小模型，容易把意思说反或写错年份，重要的报告建议在模型设置里换大一些的" : "")
     }
 
     // MARK: Writing
@@ -168,6 +170,7 @@ extension Workspace {
                     case let .cards(done, total): (draft.step, draft.detail) = (1, "\(done)/\(total)")
                     case .outline: (draft.step, draft.detail) = (2, "")
                     case let .writing(done, total): (draft.step, draft.detail) = (3, "\(done + 1)/\(total)")
+                    case let .checking(done, total): (draft.step, draft.detail) = (3, "核对出处 \(done + 1)/\(total)")
                     }
                 }
                 guard self?.local?.location == library.location else { throw LibraryIssue.changed }
