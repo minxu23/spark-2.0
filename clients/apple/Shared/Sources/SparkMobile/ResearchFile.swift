@@ -374,7 +374,7 @@ public struct ResearchContents: Sendable {
     }
 
     private func write(_ version: InvestmentRecord, base: Int) async -> String? {
-        let note = InvestmentValue.text("两台设备各改了一次，对照后保留这一版。")
+        let note = InvestmentValue.text("手机和Mac都改过，对照后保留这一版。")
         var data = version.data
         if version.type == "thesis" { data = data?.setting("reason", note) }
         if version.type == "observation" { data = data?.setting("correction", note) }

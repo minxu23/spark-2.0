@@ -64,7 +64,8 @@ public actor PhoneResearch {
     private func kept(_ id: String) throws -> [String: Kept] {
         let file = folder(id).appending(path: Self.overtakenFile)
         guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
-        return try JSONDecoder().decode([String: Kept].self, from: Data(contentsOf: file))
+        // A broken note must not stop the project from opening or syncing. The log still has every version.
+        return (try? JSONDecoder().decode([String: Kept].self, from: Data(contentsOf: file))) ?? [:]
     }
 
     private func keep(_ all: [String: Kept], _ id: String) throws {
