@@ -51,51 +51,55 @@ import SparkCore
     public func load() async { await Task { await read() }.value }
 
     private func read() async {
-        // The phone first: it answers at once, whatever the service does.
+        // The phone first: it answers at once, and its projects show whatever the service does.
         let sources = [phone, service].compactMap(\.self)
         guard !sources.isEmpty else { return }
         round += 1
         var mine = round
         (loading, problem) = (true, nil)
-        var found = [ResearchProject](), due = [ResearchAgenda](), isRead = false
         for connection in sources {
-            let isPhone = connection.isLocal
             do {
-                async let all = connection.client.researchProjects()
-                async let agenda = connection.client.researchAgenda()
-                let (some, waiting) = try await (all, agenda)
+                let (some, waiting) = try await ask(connection)
                 guard mine == round, !connection.ended else { return }
-                // The person takes part in the others no more, or they were closed.
-                let names = Set(some.map(\.id))
-                for file in files.values where Self.isOnPhone(file.id) == isPhone && !names.contains(file.id) { file.close(isGone: true) }
-                found += some
-                due += waiting.filter { names.contains($0.id) }
-                isRead = true
+                publish(some, waiting, isPhone: connection.isLocal)
             } catch {
                 guard mine == round, !connection.ended else { return }
-                if (error as? ReadingProblem)?.hidesContent == true {
+                if !connection.isLocal, (error as? ReadingProblem)?.hidesContent == true {
                     // Nothing of the service may stay. What the phone itself has was read before.
-                    dropService(Self.message(error))
-                    (mine, problem) = (round, Self.message(error))
-                } else {
-                    problem = Self.message(error)
-                    // What was read from there before stays.
-                    let old = (projects ?? []).filter { Self.isOnPhone($0.id) == isPhone }
-                    found += old
-                    due += reviews.filter { Self.isOnPhone($0.id) == isPhone }.map { ResearchAgenda(id: $0.id, name: $0.name, due: $0.all) }
-                    isRead = isRead || !old.isEmpty
+                    dropService()
+                    mine = round
                 }
+                // What was read from there before stays otherwise.
+                problem = Self.message(error)
                 await connection.session?.check(error, from: connection)
             }
         }
         // Another reading started meanwhile, or the service is gone.
         guard mine == round else { return }
-        if isRead {
-            projects = found.sorted { ($0.updated, $0.id) > ($1.updated, $1.id) }
-            reviews = due.compactMap { one in one.reviews.first.map { Review(id: one.id, name: one.name, first: $0, count: one.reviews.count, all: one.reviews) } }
-                .sorted { ($0.first.date, $0.id) < ($1.first.date, $1.id) }
-        }
         loading = false
+    }
+
+    private func ask(_ connection: Connection) async throws -> ([ResearchProject], [ResearchAgenda]) {
+        async let all = connection.client.researchProjects()
+        async let agenda = connection.client.researchAgenda()
+        return try await (all, agenda)
+    }
+
+    /// Reads the projects of the phone alone, so that what was just written there does not wait for a service.
+    func readPhone() async {
+        guard let connection = phone, let (some, waiting) = try? await ask(connection) else { return }
+        publish(some, waiting, isPhone: true)
+    }
+
+    /// Puts what one of the two places has in the stead of what it had.
+    private func publish(_ some: [ResearchProject], _ waiting: [ResearchAgenda], isPhone: Bool) {
+        // The person takes part in the others no more, or they were closed.
+        let names = Set(some.map(\.id))
+        for file in files.values where Self.isOnPhone(file.id) == isPhone && !names.contains(file.id) { file.close(isGone: true) }
+        projects = ((projects ?? []).filter { Self.isOnPhone($0.id) != isPhone } + some).sorted { ($0.updated, $0.id) > ($1.updated, $1.id) }
+        reviews = (reviews.filter { Self.isOnPhone($0.id) != isPhone }
+            + waiting.filter { names.contains($0.id) }.compactMap { one in one.reviews.first.map { Review(id: one.id, name: one.name, first: $0, count: one.reviews.count, all: one.reviews) } })
+            .sorted { ($0.first.date, $0.id) < ($1.first.date, $1.id) }
     }
 
     public func file(_ id: String) -> ResearchFile {
@@ -116,7 +120,7 @@ import SparkCore
             do {
                 let id = try await connection.writer.createResearch(request: request, kind: kind, name: name, zone: Self.zone())
                 lost[what] = nil
-                await load()
+                if connection.isLocal { await readPhone() } else { await load() }
                 return (id, nil)
             } catch {
                 if !Self.isUncertain(error) { lost[what] = nil }
@@ -137,7 +141,8 @@ import SparkCore
     /// The article on the screen as a project of this phone takes it: an article of this phone, or an own one of the service.
     public func phoneSource(of page: ReaderPage) -> ShelfItem.Key? {
         guard let host = page.connection, !page.isGlance else { return nil }
-        if host.isLocal { return page.item.key }
+        // Not the words of somebody else that the lists of the phone show from a service.
+        if host.isLocal { return [nil, .own, .report, .version].contains(page.item.away) ? page.item.key : nil }
         return page.document?.owner == host.info.member ? page.item.key : nil
     }
 

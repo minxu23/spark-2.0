@@ -85,6 +85,30 @@ import Testing
         #expect(await file.quote(proofs[0]) == "产能在去年翻了一倍。")
     }
 
+    @Test func theProjectsOfThePhoneStayWhenTheServiceCannotBeAsked() async throws {
+        let (session, research) = try await alone()
+        let file = try await made(research)
+        await service.set {
+            $0.state = "allowed"
+            $0.abilities = ["investment": ["available": false, "phone": true]]
+            $0.answering = { operation, _ in operation.hasPrefix("investment_") ? .refusal(500, "broken") : nil }
+        }
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: false)
+        #expect(await until { session.connection != nil })
+        await research.load()
+        #expect(research.places == (true, true) && research.projects?.map(\.id) == [file.id] && research.problem != nil)
+        // It is written on the phone all the same.
+        #expect(await file.addJudgement("判断", next: nil) == nil)
+    }
+
+    @Test func whatStaysOfAFailedStartIsNoProject() async throws {
+        let (_, research) = try await alone()
+        try FileManager.default.createDirectory(at: root.appending(path: "Local/研究项目/phone-000000000000"), withIntermediateDirectories: true)
+        await research.load()
+        #expect(research.projects == [] && research.problem == nil)
+    }
+
     @Test func aBrokenLineIsLeftOutAndTheRestStays() async throws {
         let (_, research) = try await alone()
         let file = try await made(research)

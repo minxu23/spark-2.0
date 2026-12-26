@@ -299,7 +299,7 @@ public struct ResearchContents: Sendable {
         }
         await load()
         // The lists name what is due.
-        await research?.load()
+        if Research.isOnPhone(id) { await research?.readPhone() } else { await research?.load() }
         return nil
     }
 

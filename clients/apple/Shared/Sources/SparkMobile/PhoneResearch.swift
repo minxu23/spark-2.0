@@ -193,6 +193,10 @@ public actor PhoneResearch {
         guard project.materials[id] == nil else { throw Refused(status: 409, reason: "revision_conflict") }
         let texts = folder(project.id).appending(path: Self.texts, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: texts, withIntermediateDirectories: true)
+        // The limit of the Mac, so that a project that was filled here can go there.
+        let held = try FileManager.default.contentsOfDirectory(at: texts, includingPropertiesForKeys: [.fileSizeKey])
+            .reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+        guard held + text.frozen.utf8.count <= InvestmentLimits.totalTextBytes else { throw Refused(status: 413, reason: "project_limit") }
         try Data(text.frozen.utf8).write(to: texts.appending(path: text.digest + ".txt"), options: Self.writing)
         let title = input["title"] as? String ?? ""
         return (id, InvestmentMaterial(id: id, owner: Self.member, kind: "document", resource: resource, sourceRev: input["rev"] as? Int ?? 0,
@@ -220,7 +224,10 @@ public actor PhoneResearch {
     /// Those that cannot be read are left out, and stay as they are on the disk.
     private func all() throws -> [InvestmentProject] {
         guard FileManager.default.fileExists(atPath: root.path) else { return [] }
-        let names = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix(Self.prefix) }.sorted()
+        let names = try FileManager.default.contentsOfDirectory(atPath: root.path).filter {
+            // A folder without a log is what stays of a start that failed. It is no project.
+            $0.hasPrefix(Self.prefix) && FileManager.default.fileExists(atPath: folder($0).appending(path: Self.log).path)
+        }.sorted()
         var found = [InvestmentProject](), problem: Error?
         for name in names {
             do { found.append(try load(name)) } catch { problem = error }
