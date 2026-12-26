@@ -6691,7 +6691,7 @@ test("回答存为报告：回复丢失后重试不重复，书架里能回到�
   state.reply = reply;
   await tick();
   await app.click("answer-report");
-  assert.equal(app.$("report-form").querySelector("[name=title]").value, "成本怎么变？");
+  assert.equal(app.$("report-form").querySelector("[name=title]").value, "讨论：成本怎么变？");
   state.lose = true;
   await app.fire(app.$("report-form"), "submit");
   await settle();

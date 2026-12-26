@@ -58,13 +58,20 @@ import SparkMobile
         }
     }
 
+    /// The title when the model gives none, as Spark 1.0 writes it.
     fileprivate var plainTitle: String {
         switch kind {
-        case .reading, .clips: "\(kind.rawValue)，近 \(days) 天"
-        case .topic: topic + "的来龙去脉"
-        case .claims: "观点检验，\(months == 12 ? "1 年" : "\(months) 个月")前的判断"
-        case .picked: turn?.dialogue.question.map { String($0.prefix(60)) } ?? "阅读复盘 " + Date().formatted(date: .numeric, time: .shortened)
+        case .reading, .clips: "\(kind.rawValue)：\(ReviewWriting.period(days, .now))"
+        case .topic: "主题来龙去脉：\(topic)"
+        case .claims: "观点检验：\(months) 个月前的判断"
+        case .picked: ReviewWriting.pickedTitle(used.first?.title ?? "", count: used.count)
         }
+    }
+
+    /// The title with the one of the model, which the claims do not ask for.
+    fileprivate func title(_ named: String) -> String {
+        if named.isEmpty || kind == .claims { return plainTitle }
+        return (kind == .picked ? "综合小结" : kind.rawValue) + "：" + named
     }
 }
 
@@ -196,7 +203,8 @@ extension Workspace {
             let kept = turn.map { turn in turn.sources.compactMap { known[$0] } } ?? chosen
             draft.used = kept.map { ($0.id, $0.title) }
             draft.text = ReviewReport.draft(kept, workspace: self, turn: turn, path: path)
-            (draft.title, draft.writer, draft.stage) = (draft.plainTitle, "", .draft)
+            // An answer that is kept as it is bears its question, as a saved discussion does.
+            (draft.title, draft.writer, draft.stage) = (turn?.dialogue.question.map(ReviewWriting.discussionTitle) ?? draft.plainTitle, "", .draft)
             return
         }
         let route = ReviewScope.Targets(planner: nil, response: target)
@@ -273,7 +281,7 @@ extension Workspace {
                 let text = ReviewWriting.cited(body, count: order.count, claims: claims, old: old.count).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { throw LibraryWriter.Failure("模型没有写出内容，请重试。") }
                 draft.text = text
-                draft.title = title.isEmpty || draft.kind == .claims ? draft.plainTitle : draft.kind == .picked ? title : draft.kind.rawValue + "，" + title
+                draft.title = draft.title(title)
                 draft.writer = target.model
                 draft.stage = .draft
             } catch {

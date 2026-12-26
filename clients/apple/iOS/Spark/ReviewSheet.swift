@@ -41,7 +41,8 @@ extension Review.Kind {
         switch self {
         case .reading: report.title.hasPrefix("阅读复盘")
         case .clips: report.title.hasPrefix("剪藏复盘")
-        case .topic: report.title.hasPrefix("来龙去脉") || report.title.hasPrefix("主题来龙去脉")
+        // Spark 2.0 on the Mac wrote 「X的来龙去脉」 for a while.
+        case .topic: report.title.hasPrefix("来龙去脉") || report.title.hasPrefix("主题来龙去脉") || report.title.hasSuffix("的来龙去脉")
         // The model names these, and every one begins with the same words.
         case .claims: report.title.hasPrefix("观点检验") || report.summary?.hasPrefix("本检验取") == true
         case .picked, .tag: false

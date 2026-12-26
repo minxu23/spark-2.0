@@ -300,6 +300,16 @@ globalThis.createAnswers = host => {
 
   // ---- Reports
 
+  // Named as Spark 1.0 names them: a kind of report by its kind and subject, any other answer as a discussion.
+  function reportTitle(question) {
+    const made = /^([\s\S]*?)。请按「(阅读复盘|剪藏复盘|来龙去脉|观点检验)」写一份报告/.exec(question);
+    const short = text => {
+      const all = [...text.replace(/\s+/g, " ").trim()];
+      return all.slice(0, 30).join("") + (all.length > 30 ? "…" : "");
+    };
+    return made ? `${made[2] === "来龙去脉" ? "主题来龙去脉" : made[2]}：${short(made[1])}` : `讨论：${short(question)}`;
+  }
+
   const place = pick => `${pick.section === "summary" ? "摘要" : "正文"}第 ${pick.index + 1} 段`;
   const quoted = text => text.split(/\r\n?|\n/)
     // A line such as [1]: … would redefine the numbers of the report.
@@ -480,7 +490,7 @@ globalThis.createAnswers = host => {
       case "answer-report": {
         const { messages } = host.review(), message = messages[Number(value)];
         const before = messages[Number(value) - 1];
-        if (message) draft(message.text, [...(before?.role === "user" ? before.text : host.review().title)].slice(0, 60).join("").replace(/\s+/g, " ").trim());
+        if (message) draft(message.text, reportTitle(before?.role === "user" ? before.text : host.review().title));
         return true;
       }
       case "excerpt-report": draft("", host.review().title); return true;
