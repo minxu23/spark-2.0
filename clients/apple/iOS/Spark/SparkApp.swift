@@ -7,7 +7,8 @@ import SwiftUI
     @State private var session = MobileSession(store: KeychainStore(service: "com.minxu.spark2.beta.device"),
                                               notes: .applicationSupportDirectory.appending(path: "Reading"),
                                               library: LocalLibrary(.applicationSupportDirectory.appending(path: "Local")),
-                                              mac: KeychainStore(service: "com.minxu.spark2.beta.mac"))
+                                              mac: KeychainStore(service: "com.minxu.spark2.beta.mac"),
+                                              cable: CableLink())
     @State private var inbox = Inbox(folder: (Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String).flatMap(InboxFolder.shared(group:)))
     @State private var vault = Vault(.applicationSupportDirectory.appending(path: "Vault"))
     @Environment(\.scenePhase) private var phase

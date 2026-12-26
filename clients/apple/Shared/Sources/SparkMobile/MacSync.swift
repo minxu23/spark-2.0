@@ -3,7 +3,7 @@ import Foundation
 import Observation
 import SparkCore
 
-/// Brings the library of the person's own Mac to this phone or tablet, over the local network.
+/// Brings the library of the person's own Mac to this phone or tablet, over a cable or the local network.
 ///
 /// First comes what the Mac has, then `MacUpload` sends what was done here.
 /// The articles have the names that a cable gave them, so whoever was filled by cable goes on without a second copy.
@@ -74,6 +74,8 @@ import SparkCore
     public private(set) var problem: String?
     /// The Mac did not answer. That is common, because it sleeps or is somewhere else.
     public private(set) var isAway = false
+    /// The Mac answered over the cable.
+    public private(set) var isByCable = false
     /// Changed on both sides.
     public private(set) var held = [Kept]()
     /// With files that are too large for this device.
@@ -86,6 +88,9 @@ import SparkCore
     @ObservationIgnored let library: LocalLibrary
     @ObservationIgnored private let device: any DeviceStore
     @ObservationIgnored private let send: SparkTransport.Send
+    @ObservationIgnored private let cable: CableLink?
+    /// The cable went away in the middle of a round.
+    @ObservationIgnored private var isCut = false
     @ObservationIgnored private let pause: @Sendable (Duration) async throws -> Void
     @ObservationIgnored weak var session: MobileSession?
     @ObservationIgnored var contents = Contents()
@@ -94,8 +99,8 @@ import SparkCore
     @ObservationIgnored private var round: Task<Void, Never>?
     @ObservationIgnored private var following: Task<Void, Never>?
 
-    init(library: LocalLibrary, device: any DeviceStore, send: @escaping SparkTransport.Send, pause: @escaping @Sendable (Duration) async throws -> Void) {
-        (self.library, self.device, self.send, self.pause) = (library, device, send, pause)
+    init(library: LocalLibrary, device: any DeviceStore, cable: CableLink? = nil, send: @escaping SparkTransport.Send, pause: @escaping @Sendable (Duration) async throws -> Void) {
+        (self.library, self.device, self.cable, self.send, self.pause) = (library, device, cable, send, pause)
         isPaired = !device.isEmpty
         load()
     }
@@ -173,7 +178,9 @@ import SparkCore
 
     /// While the app is open, the Mac is asked again every minute. That is one short question as long as nothing changed.
     public func resume() {
-        guard isPaired, following == nil else { return }
+        guard isPaired else { return }
+        cable?.start { [weak self] in Task { @MainActor in await self?.cableArrived() } }
+        guard following == nil else { return }
         following = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.run()
@@ -187,9 +194,24 @@ import SparkCore
         following?.cancel()
         following = nil
         round?.cancel()
+        cable?.stop()
+    }
+
+    private func cableArrived() async {
+        guard following != nil else { return }
+        await run()
+        // What was going on when the Mac dialed in did not know of the cable yet.
+        if !isByCable, following != nil { await run() }
     }
 
     public func run() async {
+        await once()
+        guard isCut else { return }
+        isCut = false
+        await once()
+    }
+
+    private func once() async {
         while let round {
             await round.value
             // One that was cut short when the app was left does not count.
@@ -212,8 +234,12 @@ import SparkCore
             client = MacClient(route: saved.route, token: saved.token, send: send)
         }
         guard let client else { return }
+        await client.take(cable: cable?.address)
+        isByCable = false
         do {
-            guard try await client.status().state == .allowed else { throw ReadingProblem.refused(status: 403, reason: "access_denied") }
+            let status = try await client.status()
+            isByCable = await client.isByCable
+            guard status.state == .allowed else { throw ReadingProblem.refused(status: 403, reason: "access_denied") }
             (isAway, problem) = (false, nil)
             defer { try? save() }
             try await take(client)
@@ -223,7 +249,9 @@ import SparkCore
             switch failure {
             case .expired: forget("这台设备和 Mac 已经超过30天没有联系。请重新扫码配对，已经同步的资料都还在。")
             case _ where failure.endsSession: forget("Mac 上已经移除了这台设备。需要同步时请重新扫码，已经同步的资料都还在。")
-            case .unreachable, .lost: isAway = true
+            // A cable that was pulled is no reason to say that the Mac is away. The network is tried at once.
+            case .unreachable, .lost:
+                if isByCable { (isByCable, isCut) = (false, true) } else { isAway = true }
             case .certificate: problem = "连到的电脑不是配对时的那一台，没有同步。"
             case .refused(507, _): problem = "Mac 的磁盘空间不够，这次没有同步完。"
             case .refused(503, _): problem = "Mac 上的资料库现在打不开。请在 Mac 上打开 Spark 看一下。"

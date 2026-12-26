@@ -654,7 +654,7 @@ public extension ShelfItem {
     /// The saved device that a pairing in progress would replace.
     private var replaced: SavedDevice?
 
-    public init(store: any DeviceStore, notes: URL? = nil, library: LocalLibrary? = nil, mac: (any DeviceStore)? = nil, readPage: @escaping Clipper.Read = Clipper.page,
+    public init(store: any DeviceStore, notes: URL? = nil, library: LocalLibrary? = nil, mac: (any DeviceStore)? = nil, cable: CableLink? = nil, readPage: @escaping Clipper.Read = Clipper.page,
                 loadFeed: @escaping Subscriptions.Load = Subscriptions.network,
                 keys: any KeyStore = KeychainKeys(service: "com.minxu.spark2.models"), askModel: @escaping Assistant.Load = Assistant.network,
                 hear: @escaping Listener.Hear = Listener.hear, send: @escaping SparkTransport.Send = SparkTransport.send,
@@ -666,7 +666,7 @@ public extension ShelfItem {
         self.pause = pause
         subscriptions = library.map { Subscriptions(library: $0, load: loadFeed) }
         episodes = library.map { Episodes(library: $0, assistant: Assistant(folder: $0.root, keys: keys, load: askModel), load: loadFeed, hear: hear) }
-        self.mac = library.flatMap { library in mac.map { MacSync(library: library, device: $0, send: send, pause: pause) } }
+        self.mac = library.flatMap { library in mac.map { MacSync(library: library, device: $0, cable: cable, send: send, pause: pause) } }
         subscriptions?.session = self
         self.mac?.session = self
         episodes?.session = self

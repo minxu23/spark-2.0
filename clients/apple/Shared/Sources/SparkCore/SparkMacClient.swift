@@ -8,16 +8,28 @@ public actor MacClient {
     private let own: ReadingClient
     /// The address that answered last. Only `status` looks for another one, because it alone is quick to give up.
     private var preferred = 0
+    /// Where the Mac is reached over a cable. It comes before the addresses of the network.
+    private var cable: URL?
+    private var addresses: [URL] { (cable.map { [$0] } ?? []) + route.addresses }
 
     public init(route: ServiceRoute, token: String, send: @escaping SparkTransport.Send = SparkTransport.send) {
         (self.route, self.token, self.send) = (route, token, send)
         own = ReadingClient(route: route, token: token, send: send)
     }
 
+    public var isByCable: Bool { cable != nil && preferred == 0 }
+
+    /// Before `status`. A cable is tried first whenever there is one.
+    public func take(cable new: URL?) {
+        if cable != nil || new != nil { preferred = 0 }
+        cable = new
+    }
+
     /// Whether this device may read, and at which address the Mac is now.
     public func status() async throws -> PairingStatus {
         var problem = ReadingProblem.unreachable
-        for index in (0..<route.addresses.count).map({ (preferred + $0) % route.addresses.count }) {
+        let count = addresses.count
+        for index in (0..<count).map({ (preferred + $0) % count }) {
             do {
                 let (data, response) = try await ask("pair_status", [:], at: index, idle: 8, total: 20)
                 let status: PairingStatus = try ReadingClient.decode(data, response)
@@ -56,7 +68,7 @@ public actor MacClient {
     }
 
     private func ask(_ operation: String, _ payload: [String: any Sendable], at index: Int, idle: TimeInterval, total: TimeInterval) async throws -> (Data, HTTPURLResponse) {
-        let request = try ReadingClient.request(operation, at: route.addresses[index], bearer: token, payload: payload)
+        let request = try ReadingClient.request(operation, at: addresses[index], bearer: token, payload: payload)
         let answer = try await send(request, route.certificate, .init(idle: idle, total: total))
         try Task.checkCancellation()
         return answer

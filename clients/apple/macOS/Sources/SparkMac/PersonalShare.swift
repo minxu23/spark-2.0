@@ -8,7 +8,7 @@ import SystemConfiguration
 /// Spark Personal: this Mac hands its library to the phones and tablets of the same person. Off until the person turns it on.
 /// It belongs to the app and not to a window, so it goes on when the window is closed.
 @MainActor @Observable final class PersonalShare {
-    static let shared = PersonalShare()
+    static let shared = PersonalShare(mux: UsbMux())
 
     private struct Settings: Codable {
         /// The library that is handed out. Another one that is opened later does not take its place by itself.
@@ -37,6 +37,9 @@ import SystemConfiguration
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let discard: PersonalCatalog.Discard
     @ObservationIgnored private var server: PersonalServer?
+    @ObservationIgnored private let mux: (any CableMux)?
+    /// Dials the devices that are plugged in, while the server answers.
+    @ObservationIgnored private var cable: PersonalCable?
     @ObservationIgnored private(set) var catalog: PersonalCatalog?
     @ObservationIgnored private var identity: PersonalIdentity?
     /// How the last look through the library ended.
@@ -52,7 +55,8 @@ import SystemConfiguration
     @ObservationIgnored private(set) var openPort: UInt16 = 0
 
     init(store: PersonalStore = .own, caches: URL? = nil, defaults: UserDefaults? = .standard, port: UInt16 = MacShare.port,
-         load: @escaping Subscriptions.Load = Subscriptions.network, now: @escaping @Sendable () -> Date = { Date() }, discard: @escaping PersonalCatalog.Discard = PersonalCatalog.trash) {
+         load: @escaping Subscriptions.Load = Subscriptions.network, now: @escaping @Sendable () -> Date = { Date() }, discard: @escaping PersonalCatalog.Discard = PersonalCatalog.trash, mux: (any CableMux)? = nil) {
+        self.mux = mux
         self.discard = discard
         (self.store, self.defaults, self.port, self.load, self.now) = (store, defaults, port, load, now)
         self.caches = caches ?? URL.cachesDirectory.appendingPathComponent("SparkMac/Personal", isDirectory: true)
@@ -96,6 +100,8 @@ import SystemConfiguration
         retrying?.cancel()
         retrying = nil
         server?.stop()
+        cable?.stop()
+        cable = nil
         (server, catalog, looking, resting, link, phase, isLooking, tally) = (nil, nil, nil, nil, nil, .off, false, .init())
     }
 
@@ -145,6 +151,8 @@ import SystemConfiguration
         switch state {
         case .ready(let port):
             (phase, openPort) = (.on, port)
+            cable?.stop()
+            cable = mux.map { PersonalCable($0, serverPort: port) }
             if isNew, let catalog {
                 // While the person takes out the phone, the first look goes on already.
                 isNew = false
@@ -152,6 +160,8 @@ import SystemConfiguration
                 rest(after: 600)
             }
         case .failed(let isTaken):
+            cable?.stop()
+            cable = nil
             server?.stop()
             server = nil
             phase = .failed(isTaken ? "端口 \(port) 正被另一个程序使用，可能是另一份 Spark。关掉它后会自动开启。" : "没有在局域网里开启。请检查网络，稍后会自动再试。")
