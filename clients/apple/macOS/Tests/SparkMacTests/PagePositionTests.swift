@@ -23,7 +23,7 @@ import Testing
             var last = -2.0 as CGFloat, still = 0
             for _ in 0..<100 where still < 12 {
                 try await Task.sleep(for: .milliseconds(50))
-                still = offset == last ? still + 1 : 0
+                still = offset == last && offset >= 0 ? still + 1 : 0
                 last = offset
             }
         }
