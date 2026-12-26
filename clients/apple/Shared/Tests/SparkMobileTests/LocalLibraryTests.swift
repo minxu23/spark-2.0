@@ -95,6 +95,7 @@ import Testing
         // The one with a highlight stands first, the one without any note not at all.
         #expect(all.map(\.title) == ["乙", "甲"] && all.map(\.remarks) == [1, 0] && all[1].reflection == "读完的话" && all[1].quotes.isEmpty)
         #expect(all.saying()?.mark == mark)
+        #expect(all.lastSaid?.mark == mark)
         // One go over two paragraphs is one passage, with the note from its end.
         let parts = first.highlight([.init(path: [first.current[0].id], range: 0..<5), .init(path: [first.current[1].id], range: 0..<5)], in: first.section)
         #expect(parts.count == 2)

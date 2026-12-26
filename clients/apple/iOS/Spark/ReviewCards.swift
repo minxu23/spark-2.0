@@ -23,8 +23,7 @@ struct ReviewCards: View {
             await connection.facets.load()
             if !connection.reports.loaded { await connection.reports.reload() }
             guard let all = await connection.articleNotes(), !Task.isCancelled else { return }
-            let said = all.flatMap(\.quotes).filter { !$0.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.max { $0.created < $1.created }
-            latest = said?.note ?? all.first?.title
+            latest = all.lastSaid?.note ?? all.first?.title
         }
     }
 
