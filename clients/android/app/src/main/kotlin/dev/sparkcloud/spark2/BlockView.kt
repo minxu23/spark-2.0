@@ -163,11 +163,11 @@ fun RunView(pieces: List<ReadingRow.Piece>, page: ReaderPage, state: ReaderPage.
 
 /** A part of a paragraph that is too long to be shown in one piece. */
 @Composable
-fun PartView(part: ReaderPage.Part, path: List<Int>, page: ReaderPage, state: ReaderPage.State, touch: BlockTouch) {
+fun PartView(part: ReaderPage.Part, path: List<Int>, page: ReaderPage, state: ReaderPage.State, touch: BlockTouch, tops: (Tops?) -> Unit = {}) {
     val look = LocalReadingLook.current
     val shown = remember(state.record.highlights, state.spots, state.section, path, part, look) { listOf(TextPiece(path, part.text, state.marks(path, part), look.body, from = part.start)) }
     // The room that a line has above the next one.
-    SelectableText(shown, page.canNote && !state.isGlance, touch.words, Modifier.padding(bottom = (if (part.isLast) look.gap else look.size * 0.68f).room()))
+    SelectableText(shown, page.canNote && !state.isGlance, touch.words, Modifier.padding(bottom = (if (part.isLast) look.gap else look.size * 0.68f).room()), tops)
 }
 
 /** A formula on lines of its own. One that is wider than the page moves sideways. */

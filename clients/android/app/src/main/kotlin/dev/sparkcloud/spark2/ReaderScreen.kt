@@ -13,13 +13,21 @@ import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -29,11 +37,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -49,13 +61,16 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -65,11 +80,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -82,10 +99,12 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
@@ -109,10 +128,10 @@ import dev.sparkcloud.spark2.core.ReadingSection
 import dev.sparkcloud.spark2.core.ReadingStyle
 import dev.sparkcloud.spark2.core.ResourceKind
 import dev.sparkcloud.spark2.core.ShelfItem
+import dev.sparkcloud.spark2.core.SparkText
 import dev.sparkcloud.spark2.core.WebAddress
 import dev.sparkcloud.spark2.core.canTag
 import dev.sparkcloud.spark2.core.confirmPlace
-import dev.sparkcloud.spark2.core.SparkText
 import dev.sparkcloud.spark2.core.firstPoints
 import dev.sparkcloud.spark2.core.fitting
 import dev.sparkcloud.spark2.core.leave
@@ -138,7 +157,12 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
     var words by rememberSaveable { mutableStateOf<Int?>(null) }
     val appearance = (LocalContext.current.applicationContext as SparkApp).appearance
     BackHandler(!covered) { if (panel != null) panel = null else back() }
-    val notes = { panel = null; if (place.isRoomy) place.beside = !place.beside else place.over = Place.Over.Notes(page) }
+    val shape = place.shape
+    val turner = remember { Turner() }
+    // The chapter at the top, for the contents beside the article.
+    var now by remember { mutableStateOf<String?>(null) }
+    val write = { panel = null; place.over = Place.Over.Notes(page) }
+    val notes = { panel = null; if (shape == Shape.TABLE) write() else if (place.isRoomy || shape.isInner) place.beside = !place.beside else place.over = Place.Over.Notes(page) }
     // Also when the app comes back, because the article may have been changed or withdrawn.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { open() }
     val session = (LocalContext.current.applicationContext as SparkApp).session
@@ -156,7 +180,7 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
     }
     // The editor may have stored a new text while it covered this page.
     LaunchedEffect(covered) { if (!covered) page.open() }
-    LaunchedEffect(state.asksNotes, covered) { if (state.asksNotes && !covered) { page.openedNotes(); if (place.isRoomy) place.beside = true else place.over = Place.Over.Notes(page) } }
+    LaunchedEffect(state.asksNotes, covered) { if (state.asksNotes && !covered) { page.openedNotes(); if (place.isRoomy || shape.isInner) place.beside = true else place.over = Place.Over.Notes(page) } }
     LaunchedEffect(state.asksWords, covered) { state.asksWords?.let { if (!covered) { page.openedWords(); words = it } } }
     // It leads into the text.
     LaunchedEffect(state.jump) { if (state.jump?.isAsked == true) words = null }
@@ -173,29 +197,104 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
     val said = words?.takeIf { hasWords || it > 0 }
     Themed(colors) {
         CompositionLocalProvider(LocalReadingLook provides ReadingLook(style)) {
-            Column(Modifier.fillMaxSize().background(Spark.colors.paper).statusBarsPadding()) {
-                val changes by connection.changes.collectAsStateWithLifecycle()
-                val versions = remember(page, changes) { connection.versions(page.key) }
-                Row(Modifier.fillMaxWidth().padding(start = 21.dp, end = 21.dp, top = 6.dp, bottom = 4.dp).heightIn(min = 48.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                    Buttons { BackButton(back) }
-                    Box(Modifier.weight(1f), Alignment.Center) {
-                        VersionCapsule(if (hasWords) said != null else null, { words = if (it) 0 else null }, versions, page.key, place::turn, state.paper?.let { file ->
-                            listOfNotNull(if (state.digest != null) "导读" to { goal = Goal(Goal.Kind.SUMMARY) } else null, "原文" to { goal = Goal(Goal.Kind.TEXT) }, "PDF" to { place.over = Place.Over.File(page, file) })
-                        }.orEmpty())
-                    }
-                    if (state.document != null) Buttons { Actions(connection, page, state, place, notes, back) } else Box(Modifier.size(48.dp))
-                }
+            val changes by connection.changes.collectAsStateWithLifecycle()
+            val versions = remember(page, changes) { connection.versions(page.key) }
+            val version: @Composable () -> Unit = {
+                VersionCapsule(if (hasWords) said != null else null, { words = if (it) 0 else null }, versions, page.key, place::turn, state.paper?.let { file ->
+                    listOfNotNull(if (state.digest != null) "导读" to { goal = Goal(Goal.Kind.SUMMARY) } else null, "原文" to { goal = Goal(Goal.Kind.TEXT) }, "PDF" to { place.over = Place.Over.File(page, file) })
+                }.orEmpty(), isApart = shape.isInner)
+            }
+            val body: @Composable (Modifier, Paging?) -> Unit = { modifier, paging ->
                 val problem = state.problem
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    val tools: @Composable (String?) -> Unit = { ToolBar(connection, page, it, { panel = Panel.STYLE }, { panel = Panel.CONTENTS }, Modifier.align(Alignment.BottomCenter)) }
+                Box(modifier) {
+                    val tools: @Composable (String?) -> Unit = {
+                        if (shape.isInner) SideEffect { now = it } else ToolBar(connection, page, it, { panel = Panel.STYLE }, { panel = Panel.CONTENTS }, Modifier.align(Alignment.BottomCenter))
+                    }
                     when {
-                        state.document != null && said != null && episodes != null -> CompositionLocalProvider(LocalRoom provides 110.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()) {
+                        state.document != null && said != null && episodes != null -> CompositionLocalProvider(LocalRoom provides (if (shape.isInner) 24.dp else 110.dp) + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()) {
                             WordsList(page, episodes, said.takeIf { it > 0 })
                             tools(null)
                         }
-                        state.document != null -> Article(connection, page, state, place, language, choose, { showsBoth = true }, { id, made -> place.over = Place.Over.Mark(page, id, made) }, notes, open, goal, { goal = null }, kin, covered, tools)
+                        state.document != null -> Article(connection, page, state, place, language, choose, { showsBoth = true }, { id, made -> place.over = Place.Over.Mark(page, id, made) }, if (shape.isInner) write else notes, open, goal, { goal = null }, kin, covered, turner, paging, tools)
                         problem != null -> Page { Note(problem, "重试", open) }
                         else -> Box(Modifier.fillMaxSize(), Alignment.Center) { Working("正在读取…") }
+                    }
+                }
+            }
+            val contents: @Composable () -> Unit = {
+                if (state.document != null) ContentsBeside(state, language, now, page.canNote, kin.isNotEmpty(), { words = null; goal = it }) { section, block, start -> words = null; page.go(section, block, start) }
+            }
+            val written: @Composable () -> Unit = { NotesBeside(page, state, write) { place.over = Place.Over.Mark(page, it, emptyList()) } }
+            val showsNotes = place.beside && page.canNote
+            val buttons: @Composable () -> Unit = {
+                if (state.document != null) Buttons {
+                    if (shape == Shape.TABLE) {
+                        PictureButton(R.drawable.up, "上一屏") { turner.turn(-1) }
+                        PictureButton(R.drawable.down, "下一屏") { turner.turn(1) }
+                    }
+                    StyleButton { panel = if (panel == Panel.STYLE) null else Panel.STYLE }
+                    if (shape == Shape.OPEN) PictureButton(R.drawable.contents, "目录") { if (place.aside && !showsNotes) place.aside = false else { place.aside = true; place.beside = false } }
+                    if (shape == Shape.BOOK) PictureButton(R.drawable.contents, "目录") { panel = if (panel == Panel.CONTENTS) null else Panel.CONTENTS }
+                    StarButton(connection, page)
+                    if (page.canNote && shape != Shape.TABLE) PictureButton(R.drawable.notes, if (showsNotes) "收起笔记" else "笔记", notes)
+                    Actions(connection, page, state, place, notes, back)
+                }
+            }
+            val top = Modifier.fillMaxWidth().padding(start = 21.dp, end = 21.dp, top = 6.dp, bottom = 4.dp).heightIn(min = 48.dp)
+            BoxWithConstraints(Modifier.fillMaxSize().background(Spark.colors.paper).statusBarsPadding()) {
+                val whole = maxWidth
+                val high = maxHeight
+                when (shape) {
+                    Shape.PHONE, Shape.WIDE -> Column(Modifier.fillMaxSize()) {
+                        Row(top, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                            Buttons { BackButton(back) }
+                            Box(Modifier.weight(1f), Alignment.Center) { version() }
+                            if (state.document != null) Buttons { Actions(connection, page, state, place, notes, back) } else Box(Modifier.size(48.dp))
+                        }
+                        body(Modifier.weight(1f).fillMaxWidth(), null)
+                    }
+                    Shape.OPEN -> Column(Modifier.fillMaxSize()) {
+                        Row(top, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                            Buttons { BackButton(back) }
+                            Box(Modifier.weight(1f), Alignment.Center) { version() }
+                            buttons()
+                        }
+                        Row(Modifier.weight(1f)) {
+                            body(Modifier.weight(1f).fillMaxHeight(), null)
+                            if (place.aside || showsNotes) {
+                                VerticalDivider(color = Spark.colors.rule)
+                                SideColumn(Modifier.width(asideWidth(whole)).fillMaxHeight().padding(horizontal = 12.dp)) { if (showsNotes) written() else contents() }
+                            }
+                        }
+                    }
+                    Shape.BOOK -> Column(Modifier.fillMaxSize()) {
+                        Row(top, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                            Buttons { BackButton(back) }
+                            version()
+                            Spacer(Modifier.weight(1f))
+                            buttons()
+                        }
+                        val left = whole * place.crease - GAP / 2
+                        if (showsNotes) Row(Modifier.weight(1f)) {
+                            body(Modifier.width(left).fillMaxHeight(), null)
+                            CreaseLine(isUpright = true)
+                            SideColumn(Modifier.weight(1f).fillMaxHeight().padding(start = 8.dp, end = 26.dp), written)
+                        } else body(Modifier.weight(1f).fillMaxWidth(), Paging(left))
+                    }
+                    Shape.TABLE -> Column(Modifier.fillMaxSize()) {
+                        // The crease is a part of the whole window, and the bar of the system lies above this column.
+                        val above = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                        body(Modifier.height((high + above) * place.crease - above - GAP / 2).fillMaxWidth(), null)
+                        CreaseLine(isUpright = false)
+                        Row(top, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                            Buttons { BackButton(back) }
+                            Box(Modifier.weight(1f), Alignment.Center) { version() }
+                            buttons()
+                        }
+                        Row(Modifier.weight(1f).padding(horizontal = 21.dp), Arrangement.spacedBy(32.dp)) {
+                            SideColumn(Modifier.weight(1f).fillMaxHeight(), contents)
+                            if (page.canNote) SideColumn(Modifier.weight(1f).fillMaxHeight(), written)
+                        }
                     }
                 }
             }
@@ -296,7 +395,7 @@ private data class Layout(val look: ReadingLook, val language: Bilingual.Languag
 
 @Composable
 private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State, place: Place, wanted: Bilingual.Language, choose: (Bilingual.Language) -> Unit, showBoth: () -> Unit,
-                    mark: (String, List<String>) -> Unit, notes: () -> Unit, open: () -> Unit, goal: Goal?, reached: () -> Unit, kin: List<Kin>, covered: Boolean, tools: @Composable (String?) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+                    mark: (String, List<String>) -> Unit, notes: () -> Unit, open: () -> Unit, goal: Goal?, reached: () -> Unit, kin: List<Kin>, covered: Boolean, turner: Turner, /** Two pages beside each other that are turned, not scrolled. */ paging: Paging?, tools: @Composable (String?) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val connection = page.host
     val text = remember(state) { state.text }
     val digest = state.digest
@@ -357,9 +456,9 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     fun rowOf(spot: Spot?) = if (spot == null || spot.line < 0) 0 else entries.indexOfLast { it is Entry.Words && it.inDigest == spot.inDigest && it.row.lines.first() <= spot.line }.coerceAtLeast(if (spot.inDigest) 1 else 0)
     val rows = rememberLazyListState(rowOf(start))
     // The line that folds the summary stays at the top for as long as the summary goes on, and nothing may hide below it.
-    val holds by remember(entries, isShort) { derivedStateOf { unfolded && !isShort && digest != null && rows.firstVisibleItemIndex.let { it in 1 until entries.indexOf(Entry.Line) && (it > 1 || rows.firstVisibleItemScrollOffset > 0) } } }
+    val holds by remember(entries, isShort, paging == null) { derivedStateOf { paging == null && unfolded && !isShort && digest != null && rows.firstVisibleItemIndex.let { it in 1 until entries.indexOf(Entry.Line) && (it > 1 || rows.firstVisibleItemScrollOffset > 0) } } }
     val bar = with(density) { BAR.roundToPx() }
-    suspend fun show(spot: Spot?) = rowOf(spot).let { rows.scrollToItem(it, if (spot?.inDigest == true && it > 1 && !isShort) -bar else 0) }
+    suspend fun show(spot: Spot?) = rowOf(spot).let { rows.scrollToItem(it, if (spot?.inDigest == true && it > 1 && !isShort && paging == null) -bar else 0) }
     LaunchedEffect(Unit) { if (start?.inDigest == true) show(start) }
     var settled by remember { mutableStateOf(layout) }
     val focus = LocalFocusManager.current
@@ -453,6 +552,8 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     val touchDigest = remember(page, front?.section, gathers) { touch(front?.section ?: text.section) }
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val foot = maxOf(bottom, 12.dp)
+    // On the inner screen of a phone that folds the buttons stand at the top.
+    val barHeight = if (place.shape.isInner) 0.dp else 48.dp
     val chapters = remember(text, language) { text.outline(language).map { it.block } }
     // Which chapter stands at the top. It changes rarely, while the list moves all the time.
     val end = remember(entries) { entries.indexOf(Entry.End) }
@@ -470,7 +571,8 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
             }
         }
     }
-    LazyColumn(Modifier.fillMaxSize(), rows, PaddingValues(start = margin, end = margin, bottom = foot + 48.dp + 36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val scope = rememberCoroutineScope()
+    val article: @Composable (LazyListState, MutableMap<Int, Tops>, PaddingValues) -> Unit = { list, tops, room -> LazyColumn(Modifier.fillMaxSize(), list, room, horizontalAlignment = Alignment.CenterHorizontally, userScrollEnabled = paging == null) {
         itemsIndexed(entries) { index, entry ->
             Box(column) {
                 when (entry) {
@@ -507,15 +609,18 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
                 }
             }
         }
-    }
-    val scope = rememberCoroutineScope()
+    } }
+    if (paging == null) {
+        article(rows, tops, PaddingValues(start = margin, end = margin, bottom = foot + barHeight + 36.dp))
+        SideEffect { turner.turn = { way -> scope.launch { rows.animateScrollBy(way * (rows.layoutInfo.viewportSize.height - line * 2f).coerceAtLeast(line.toFloat())) } } }
+    } else BookPages(paging, rows, tops, layout to entries, goal, foot, { page.reachedEnd() }, article)
     if (holds) Box(Modifier.fillMaxWidth().background(Spark.colors.paper).padding(horizontal = margin), Alignment.TopCenter) {
         Box(column) { DigestBar(true) { scope.launch { rows.scrollToItem(1) }; unfolded = false } }
     }
     val paper = Spark.colors.paper
-    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(foot + 48.dp + 24.dp).background(Brush.verticalGradient(0f to paper.copy(alpha = 0f), 0.4f to paper)))
+    if (!place.shape.isInner) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(foot + 48.dp + 24.dp).background(Brush.verticalGradient(0f to paper.copy(alpha = 0f), 0.4f to paper)))
     tools(middle)
-    val above = Modifier.align(Alignment.BottomCenter).padding(horizontal = 21.dp).padding(bottom = foot + 48.dp + 12.dp)
+    val above = Modifier.align(Alignment.BottomCenter).padding(horizontal = 21.dp).padding(bottom = foot + barHeight + 12.dp)
     undo?.let { now -> UndoCapsule(now, above) { if (undo === now) undo = null } }
     tapped?.let { id ->
         val joined = state.joined(id)
@@ -534,6 +639,78 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     }
 }
 
+private val PAGE_TOP = 12.dp
+
+/** How wide the left one of two pages is. */
+internal class Paging(val left: Dp)
+
+/** The article as an open book. The right page goes on where the left one ends, and the crease stays free. */
+@Composable
+private fun BoxWithConstraintsScope.BookPages(paging: Paging, left: LazyListState, tops: MutableMap<Int, Tops>, /** Another one begins anew. */ laid: Any, goal: Goal?, foot: Dp, ends: () -> Unit, article: @Composable (LazyListState, MutableMap<Int, Tops>, PaddingValues) -> Unit) {
+    val right = rememberLazyListState()
+    val others = remember { mutableMapOf<Int, Tops>() }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val low = foot + 44.dp
+    val high = maxHeight
+    val height = with(density) { (maxHeight - low - PAGE_TOP).roundToPx() }
+    var first by remember { mutableStateOf<Cut?>(null) }
+    var second by remember { mutableStateOf<Cut?>(null) }
+    // The beginnings of the pages that were turned over.
+    val before = remember(laid, goal, height) { ArrayDeque<Pair<Int, Int>>() }
+    LaunchedEffect(left, right, laid, height) {
+        snapshotFlow { cut(left.layoutInfo, height) { tops[it]?.lines() } }.collect {
+            first = it
+            if (it != null && !it.isEnd) right.scrollToItem(it.index, it.offset)
+        }
+    }
+    LaunchedEffect(right, laid, height) { snapshotFlow { cut(right.layoutInfo, height) { others[it]?.lines() } }.collect { second = it } }
+    val isLast = first?.isEnd != false || second?.isEnd != false
+    val isFirst = !left.canScrollBackward
+    var turning by remember { mutableStateOf(false) }
+    fun turn(way: Int) {
+        if (turning || if (way > 0) isLast else isFirst) return
+        turning = true
+        scope.launch {
+            try {
+                if (way > 0) second?.let {
+                    before.addLast(left.firstVisibleItemIndex to left.firstVisibleItemScrollOffset)
+                    left.scrollToItem(it.index, it.offset)
+                } else before.removeLastOrNull()?.let { left.scrollToItem(it.first, it.second) } ?: run {
+                    left.scrollBy(-2f * height)
+                    // Not in the middle of a line.
+                    val (index, offset) = left.firstVisibleItemIndex to left.firstVisibleItemScrollOffset
+                    if (left.canScrollBackward && offset > 0) {
+                        withFrameNanos {}
+                        tops[index]?.lines()?.firstOrNull { it.top >= offset }?.let { left.scrollToItem(index, it.top) }
+                    }
+                }
+            } finally { turning = false }
+        }
+    }
+    LaunchedEffect(isLast, left.firstVisibleItemIndex) { if (isLast && first != null && left.canScrollBackward) ends() }
+    var pulled by remember { mutableFloatStateOf(0f) }
+    val far = with(density) { 48.dp.toPx() }
+    val paper = Spark.colors.paper
+    Row(Modifier.fillMaxSize().padding(top = PAGE_TOP).draggable(rememberDraggableState { pulled += it }, Orientation.Horizontal, onDragStarted = { pulled = 0f }, onDragStopped = { if (pulled < -far) turn(1) else if (pulled > far) turn(-1) })) {
+        @Composable
+        fun side(list: LazyListState, tops: MutableMap<Int, Tops>, end: Cut?, isBlank: Boolean, modifier: Modifier, start: Dp, stop: Dp) = Box(modifier.fillMaxHeight().clipToBounds()) {
+            // So much room below that also the last lines can stand at the top.
+            article(list, tops, PaddingValues(start = start, end = stop, bottom = high))
+            val from = if (isBlank) 0 else end?.y ?: height
+            Box(Modifier.offset { IntOffset(0, from) }.fillMaxSize().background(paper).pointerInput(Unit) { detectTapGestures {} })
+        }
+        side(left, tops, first, false, Modifier.width(paging.left), 26.dp, 10.dp)
+        CreaseLine(isUpright = true)
+        // What does not stand there must not be read out either.
+        if (first?.isEnd == true) Spacer(Modifier.weight(1f)) else side(right, others, second, first == null, Modifier.weight(1f), 10.dp, 26.dp)
+    }
+    Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = (foot - 6.dp).coerceAtLeast(0.dp)), Arrangement.SpaceBetween) {
+        IconButton({ turn(-1) }, Modifier.size(48.dp), !isFirst) { Icon(painterResource(R.drawable.back), "上一页", Modifier.size(20.dp), if (isFirst) Spark.colors.rule else Spark.colors.ink) }
+        IconButton({ turn(1) }, Modifier.size(48.dp), !isLast) { Icon(painterResource(R.drawable.chevron), "下一页", Modifier.size(20.dp), if (isLast) Spark.colors.rule else Spark.colors.ink) }
+    }
+}
+
 /** One row of the text, or of the summary. */
 @Composable
 internal fun RowView(row: ReadingRow, state: ReaderPage.State, page: ReaderPage, language: Bilingual.Language, touch: BlockTouch, tops: (Tops?) -> Unit) {
@@ -544,7 +721,7 @@ internal fun RowView(row: ReadingRow, state: ReaderPage.State, page: ReaderPage,
     when {
         pieces != null -> RunView(pieces, page, state, touch, tops)
         one == null -> Unit
-        part != null -> PartView(part, path, page, state, touch)
+        part != null -> PartView(part, path, page, state, touch, tops)
         else -> {
             val body = if (language == Bilingual.Language.CHINESE) state.bilingual?.body(one.block) else null
             // The translation alone is the text and no quote. Its highlights know it by the same path.
