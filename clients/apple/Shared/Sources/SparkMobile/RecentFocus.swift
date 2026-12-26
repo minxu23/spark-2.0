@@ -204,7 +204,8 @@ public struct FocusTopic: Codable, Sendable, Equatable, Identifiable {
                 before = (self.saved.tried, self.saved.triedWithWeb)
                 let isNoted = self.change {
                     $0.tried = now
-                    if search != nil { $0.triedWithWeb = now }
+                    // Also when this service cannot search: changing the service later is no new round.
+                    if $0.usesWeb { $0.triedWithWeb = now }
                 }
                 // Without this note on the disk, the same day could be paid for again and again.
                 guard isNoted else { self.finish(mine); return }

@@ -59,8 +59,9 @@ import Testing
         focus.turn(web: web)
     }
 
-    private func run(_ focus: RecentFocus, _ wire: Wire, _ articles: [FocusWriting.Seen], accounts: Set<String> = [], now: Date = .now) async {
-        focus.start(client: client(wire), now: now) { .init(articles: articles, quotes: [], accounts: accounts) } stillAllowed: { true }
+    private func run(_ focus: RecentFocus, _ wire: Wire, _ articles: [FocusWriting.Seen], accounts: Set<String> = [], now: Date = .now,
+                     provider: ModelChoice.Provider = .anthropic) async {
+        focus.start(client: client(wire, provider), now: now) { .init(articles: articles, quotes: [], accounts: accounts) } stillAllowed: { true }
         await focus.settled()
     }
 
@@ -153,6 +154,13 @@ import Testing
         wire.failure.withLock { $0 = .notConnectedToInternet }
         await run(focus, wire, [seen(1), seen(2), seen(3)])
         #expect(focus.saved.problem != nil && !focus.isDue(canSearch: true))
+    }
+
+    @Test func anotherServiceTheSameDayIsNoNewRound() async {
+        let focus = RecentFocus(), wire = Wire()
+        ready(focus, web: true)
+        await run(focus, wire, [seen(1), seen(2), seen(3)], provider: .compatible)
+        #expect(!wire.sent.withLock { $0.isEmpty } && !focus.isDue(canSearch: true))
     }
 
     @Test func offlineAfterAPaidRoundKeepsItsNote() async {
