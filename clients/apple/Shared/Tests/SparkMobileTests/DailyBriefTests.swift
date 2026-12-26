@@ -47,9 +47,9 @@ import Testing
         #expect(world.asked[0].contains("《甲》") && world.asked[0].contains("《乙》") && !world.asked[0].contains("旧的") && !world.asked[0].contains("《报告》"))
         let brief = try #require(try await briefs(session).first)
         // Not the model for everything else.
-        #expect(brief.writer?.hasSuffix("anthropic/claude-opus-5.6") == true && brief.source == PhoneBrief.source && brief.origin == "one" && brief.sources == ["b", "a"])
+        #expect(brief.writer?.hasSuffix("anthropic/claude-sonnet-5.6") == true && brief.source == PhoneBrief.source && brief.origin == "one" && brief.sources == ["b", "a"])
         let edition = try #require(await session.local?.edition())
-        #expect(edition.kind == .brief && edition.words == "电网排队变长 [1]。储能在补位[2][1]。", "\(edition.words)")
+        #expect(edition.kind == .brief && edition.words == "电网排队变长[1]。储能在补位[2][1]。", "\(edition.words)")
         try await add(session, "c", "丙", hoursAgo: 0)
         await session.writeBrief()
         await episodes.finished()
@@ -126,6 +126,30 @@ import Testing
         let all = (0..<100).map { news($0, "议题 \($0)", "大会") } + [news(200, "别的", "周刊", category: "信息"), news(300, "说到储能的一期", "节目", category: "播客")]
         let chosen = PhoneBrief.choose(all, .init(projects: ["储能"]))
         #expect(chosen.count == PhoneBrief.most && chosen[0].key.id == "300" && chosen.prefix(4).contains { $0.key.id == "200" })
+    }
+
+    /// The card has three lines, whatever the model writes.
+    @Test func theCardHoldsWholeSentences() {
+        let sentence = "电网接入成了新建机房的主要限制 [1]。"
+        let (card, others) = PhoneBrief.fit(String(repeating: sentence, count: 4))
+        #expect(card == String(repeating: "电网接入成了新建机房的主要限制[1]。", count: 2) && others == card && PhoneBrief.width(card) <= PhoneBrief.room)
+        // The number may stand behind the full stop.
+        #expect(PhoneBrief.fit("甲变了。[1]乙没变。[2]").card == "甲变了。[1]乙没变。[2]")
+        let long = String(repeating: "很长", count: 60)
+        #expect(PhoneBrief.fit(long + "[1]。").card.isEmpty)
+        #expect(PhoneBrief.cut(long).hasSuffix("…") && PhoneBrief.width(PhoneBrief.cut(long)) <= PhoneBrief.room && PhoneBrief.cut("短的") == "短的")
+        #expect(PhoneBrief.width("GPT") < 2)
+    }
+
+    @Test func aLongFirstSentenceIsMadeShorterOnce() async throws {
+        world.answers { $0.contains("改短") ? "短的一句 [1]。" : String(repeating: "很长", count: 60) + "[1]。" }
+        let session = try session(), episodes = try #require(session.episodes)
+        try await add(session, "a", "甲")
+        await session.writeBrief()
+        await episodes.finished()
+        #expect(world.asked.count == 2)
+        #expect(await session.local?.edition()?.words == "短的一句[1]。")
+        #expect(try await session.library!.text(try #require(try await briefs(session).first)).contains("很长很长"))
     }
 
     @Test func theDayBeginsInTheMorning() throws {

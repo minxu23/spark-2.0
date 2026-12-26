@@ -57,7 +57,7 @@ extension LocalLibrary {
         let body = whole.replacing(/\[\[?(\d+)\]?\]\([^)]*\)/) { "[\($0.1)]" }
         // The first paragraph says it all. The Mac begins with when it was made.
         if entry.source == PhoneBrief.source { return Edition(item: item, words: Gatherings.opening(body, limit: 1)) }
-        return Edition(item: item, words: Gatherings.opening(body.replacing(/(?m)^生成时间[：:].*$/, with: ""), limit: 300))
+        return Edition(item: item, words: PhoneBrief.cut(Gatherings.opening(body.replacing(/(?m)^生成时间[：:].*$/, with: ""), limit: 300)))
     }
 }
 

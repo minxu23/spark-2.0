@@ -15,6 +15,10 @@ enum PhoneBrief {
     static let mostQuotes = 12, mostProjects = 10
     static let marked = 14 * 86_400.0
 
+    /// The card on 「今天」 has three lines. On the narrowest iPhone a line holds 18 Chinese characters, so 54 fit without any loss.
+    /// Some are lost where a word or a mark goes to the next line.
+    static let room = 50.0
+
     static var newID: String { "brief-" + UUID().uuidString.lowercased() }
 
     static func day(_ now: Date, _ calendar: Calendar = .current) -> Date {
@@ -89,7 +93,7 @@ enum PhoneBrief {
         先挑：跟研究项目或划线有关的优先，其次是影响大的新变化，再其次是我自己剪藏和随手记的。同一件事几篇都讲到的合在一起说。不用每篇都提，不重要的直接略过。
 
         这样写：
-        第一段：两到三句话，一共 60 到 90 个字，说清这批内容里最值得我知道的变化，直接说事，不说「今天收到」「有几篇讲到」。每句末尾标出处编号。
+        第一段：这一段显示在首页卡片上，只有三行，放不下会被去掉。写 2 到 3 句，每句不超过 16 个字，合计不超过 42 个字，最重要的放第一句。每句只说一件事，写清谁或什么发生了什么变化，单独看也能懂，比如「电网接入成了新建机房的主要限制 [3]。」。不说「今天收到」「有几篇讲到」，英文名称用最短的通行写法。每句末尾只标一个最主要的出处编号。
         空一行，然后写这一节：
         ## 值得看
         3 到 6 条列表，每条一两句：说了什么，跟我的研究或划线有什么关系（有才写）。每条末尾标出处编号。材料少就少写，不要凑数，也不要重复第一段。
@@ -132,6 +136,47 @@ enum PhoneBrief {
         let lead = result[..<end].replacing("\n", with: "").trimmingCharacters(in: .whitespaces)
         guard lead.contains(/\[\d+\]/) else { return nil }
         return (lead, result[end...].trimmingCharacters(in: .whitespacesAndNewlines), used)
+    }
+
+    /// How much room a text takes on the card, in Chinese characters. A number in brackets stands there as a disc.
+    static func width(_ text: String) -> Double {
+        let bare = text.replacing(/\[\d{1,3}\]/, with: "")
+        let discs = text.matches(of: /\[\d{1,3}\]/).count
+        return bare.unicodeScalars.reduce(Double(discs) * 1.3) { $0 + ($1.value < 0x2E80 && !(0x2010...0x2026).contains($1.value) ? 0.6 : 1) }
+    }
+
+    /// As many whole sentences as the card has room for, and the others. Of a first sentence that is too long nothing fits.
+    static func fit(_ lead: String) -> (card: String, others: String) {
+        let sentences = lead.replacing(/\s+\[/, with: "[").matches(of: /[^。！？]+[。！？]*(?:\[\d{1,3}\])*/).map { String($0.output) }
+        var card = "", count = 0
+        for sentence in sentences {
+            guard width(card + sentence) <= room else { break }
+            card += sentence
+            count += 1
+        }
+        return (card, sentences.dropFirst(count).joined())
+    }
+
+    /// The beginning of words that nobody wrote for the card.
+    static func cut(_ text: String) -> String {
+        let text = text.replacing(/\s*\n\s*/, with: " ")
+        guard width(text) > room else { return text }
+        var result = ""
+        for character in text {
+            guard width(result + String(character)) <= room - 1 else { break }
+            result.append(character)
+        }
+        // Not in the middle of a number in brackets.
+        return result.replacing(/\[\d*$/, with: "").trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    static func shorter(_ sentence: String) -> String {
+        """
+        把下面这句话改短，放进手机首页的卡片。不超过 30 个字，只写一句，意思不变，不加新的事实，保留句末方括号里的一个编号，例如 [1]。只输出改好的这句话。
+
+        \(sentence)
+
+        """
     }
 
     /// One of its sources, as a line of the list at the end.
@@ -191,9 +236,9 @@ extension Connection {
         let rows = (try? await library.listed(marks.map(\.key), store.states, guests?.snapshot)) ?? [:], note = try? await library.lastNote()
         // The article may be in the trash.
         let mark = marks.lazy.compactMap { mark in rows[mark.key].map { (item: $0, moment: Int(mark.moment.timeIntervalSince1970), words: mark.words) } }.first
-        if let mark, mark.moment >= note?.moment ?? 0 { return Edition(kind: .highlight, item: mark.item, words: String(ArticleText.plain(mark.words).prefix(300))) }
+        if let mark, mark.moment >= note?.moment ?? 0 { return Edition(kind: .highlight, item: mark.item, words: PhoneBrief.cut(ArticleText.plain(mark.words))) }
         guard let note, let item = try? await library.listed([note.key], store.states, guests?.snapshot)[note.key] else { return nil }
-        return Edition(kind: .note, item: item, words: note.words)
+        return Edition(kind: .note, item: item, words: PhoneBrief.cut(note.words))
     }
 
     func interests(now: Date) async -> PhoneBrief.Interests {
@@ -306,13 +351,21 @@ extension Episodes {
                 await library.forget(Episodes.question(prompt, client), for: desk)
                 throw ModelClient.Failure("模型写的简报没有标明出处，没有存下。请重试，或换一个模型。")
             }
+            var (card, others) = PhoneBrief.fit(lead)
+            if !card.contains(/\[\d+\]/) {
+                step(id, "正在把第一句改短")
+                let short = try await ask(desk, client)(PhoneBrief.shorter(lead), 500, 300)
+                let again = PhoneBrief.fit(ReviewWriting.cited(short.replacing("\n", with: ""), count: used.count)).card
+                // Whatever the model does, the card is not left without its words or its source.
+                (card, others) = (again.contains(/\[\d+\]/) ? again : PhoneBrief.cut(lead.replacing(/\s*\[\d+\]/, with: "")) + "[1]", lead)
+            }
             try Task.checkCancellation()
             guard self.job(id)?.wish == job.wish else { throw Gone() }
             let sources = used.map { items[$0 - 1].news }
             let list = "## 出处\n\n" + sources.enumerated().map { "\($0 + 1). " + PhoneBrief.line($1) }.joined(separator: "\n")
             let facts = "- 生成时间：\(Review.stamp(client.choice.model))\n- 看了 \(items.count) 篇新内容" + (news.count > items.count ? "，一共有 \(news.count) 篇" : "")
-            written = try await library.report(id, title: job.title, body: [lead, rest, list, facts].filter { !$0.isEmpty }.map(EpisodePrompt.contained).joined(separator: "\n\n"),
-                                               summary: lead, writer: client.choice.title, sources: sources.map(\.key).filter { !$0.isAway }.map(\.id), accounts: accounts,
+            written = try await library.report(id, title: job.title, body: [card, others, rest, list, facts].filter { !$0.isEmpty }.map(EpisodePrompt.contained).joined(separator: "\n\n"),
+                                               summary: card, writer: client.choice.title, sources: sources.map(\.key).filter { !$0.isAway }.map(\.id), accounts: accounts,
                                                category: "简报", source: PhoneBrief.source)
         }
         guard let written else { throw Gone() }
