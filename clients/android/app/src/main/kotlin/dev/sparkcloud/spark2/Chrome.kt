@@ -193,7 +193,8 @@ fun Swiped(place: Place, key: Any, start: List<Swipe>, end: List<Swipe>, content
                 }
             }
         }
-        Box(Modifier.offset { IntOffset(shift.value.roundToInt(), 0) }.background(Spark.colors.paper)) {
+        // Paper only while it moves, so that the wash of a page shows through a row at rest.
+        Box(Modifier.offset { IntOffset(shift.value.roundToInt(), 0) }.then(if (shift.value == 0f) Modifier else Modifier.background(Spark.colors.paper))) {
             content()
             // The first touch only brings the row back.
             if (shift.value != 0f && !shift.isRunning && place.swiped == key) Box(Modifier.matchParentSize().clickable(remember { MutableInteractionSource() }, null, onClick = ::close))

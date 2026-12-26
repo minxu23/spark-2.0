@@ -956,6 +956,8 @@ let x = 1
         waitFor("服务上的文章")
         screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("服务上的文章"))
         screen.onAllNodesWithText("服务上的文章")[0].performSemanticsAction(SemanticsActions.OnClick)
+        // A wait alone may never draw what the click asked for.
+        screen.waitForIdle()
         wait { texts().any { "说说同步" in it.text } }
         screen.onNodeWithContentDescription("更多操作").performClick()
         waitFor("推荐到广场…")
@@ -993,6 +995,7 @@ let x = 1
         wait { screen.onAllNodesWithContentDescription("有到期的复核").fetchSemanticsNodes().isNotEmpty() }
         click("复盘")
         waitFor("今天复核")
+        wait { listOf("暂无证据", "支持", "反驳").any { screen.onAllNodesWithText(it, substring = true).fetchSemanticsNodes().isNotEmpty() } }
         shot("b0-review")
         click("主要客户会在一年内引入第三家供应商")
         waitFor("主要客户把两家供应商增加到三家，新供应商的份额约一成。")

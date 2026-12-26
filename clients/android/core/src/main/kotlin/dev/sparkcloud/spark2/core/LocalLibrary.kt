@@ -73,7 +73,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             CHANGED("这篇刚刚改过。请看过最新内容再试。"),
             GONE("这篇已经不在资料库里。"),
             TOO_LARGE("文件合计超过 10 MB，没有存下。"),
-            TOO_MANY("一次最多收录 32 个文件。"),
+            TOO_MANY("一次最多收录32个文件。"),
             EMPTY("没有可以收录的内容。"),
         }
 

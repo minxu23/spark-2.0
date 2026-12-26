@@ -64,7 +64,7 @@ internal object Paper {
     const val LOCKED = "这个 PDF 打不开，可能已损坏或设了密码。"
     const val TOO_LARGE = "PDF 超过 50 MB，没有读取。"
     const val TOO_SLOW = "这份 PDF 太复杂，两分钟内没有读完。"
-    const val TOO_LONG = "PDF 超过 1000 页，没有读取。"
+    const val TOO_LONG = "PDF 超过1000页，没有读取。"
 
     // Addresses
 

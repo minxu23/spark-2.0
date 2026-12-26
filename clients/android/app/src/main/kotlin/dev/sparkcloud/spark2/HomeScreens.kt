@@ -1,5 +1,8 @@
 package dev.sparkcloud.spark2
 
+import dev.sparkcloud.spark2.core.Research
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -54,7 +56,6 @@ import dev.sparkcloud.spark2.core.ShelfFilter
 import dev.sparkcloud.spark2.core.ShelfItem
 import dev.sparkcloud.spark2.core.arrivals
 import dev.sparkcloud.spark2.core.edition
-import dev.sparkcloud.spark2.core.lookBack
 import dev.sparkcloud.spark2.core.topicCount
 import kotlinx.coroutines.launch
 
@@ -338,6 +339,8 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
         study?.problem != null -> Lead("研究项目", "重试", study.problem.orEmpty()) { scope.launch { research.load() } }
         else -> Lead("研究项目", "", "正在读取…")
     }
+    // How much speaks for and against the judgement that waits.
+    val counts = study?.reviews?.firstOrNull()?.let { (project, due) -> research?.let { evidenceLine(it, project.id, due.id) } }.orEmpty()
     BluePage(rows, covered) {
         LazyColumn(Modifier.fillMaxSize(), rows, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
             item("top") {
@@ -345,11 +348,13 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                         bar = if (session.episodes != null) ({ BlueField(total?.let { "向${it}篇资料提问" } ?: "提问", R.drawable.review_discuss, send = true) { place.talk() } }) else null) {
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                         Text(lead.name, Modifier.weight(1f), onBlue, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (lead.isDue) Box(Modifier.size(7.dp).background(onBlue, RoundedCornerShape(4.dp)))
+                        if (lead.isDue) Box(Modifier.size(7.dp).background(dueDot, CircleShape))
                         Text(lead.note, color = onBlue, style = Spark.status, maxLines = 1)
+                        if (lead.isDue) Icon(painterResource(R.drawable.chevron), null, Modifier.size(12.dp), onBlue)
                     }
                     Text(lead.words, Modifier.padding(top = 6.dp), onBlue, fontSize = if (lead.words.length > 26) 21.sp else 25.sp, lineHeight = if (lead.words.length > 26) 28.sp else 34.sp,
                          fontWeight = FontWeight.Bold, maxLines = if (lead.words.length > 26) 3 else 2, overflow = TextOverflow.Ellipsis)
+                    if (lead.isDue && counts.isNotEmpty()) Text(counts, Modifier.padding(top = 14.dp), onBlueFaint, style = Spark.meta)
                 }
             }
             item("doors") {
@@ -376,6 +381,19 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
             }
         }
     }
+}
+
+private val dueDot = Color(0xFFF2A097)
+
+/** 「支持2，反驳1」 of one judgement, empty until its project was read. */
+@Composable
+private fun evidenceLine(research: Research, project: String, thesis: String): String {
+    val file = remember(research, project) { research.file(project) }
+    val state by file.state.collectAsStateWithLifecycle()
+    LaunchedEffect(file) { file.load() }
+    if (!state.loaded) return ""
+    val relations = state.proofs("thesis", thesis).groupingBy { it.relation }.eachCount()
+    return listOfNotNull(relations["supports"]?.let { "支持$it" }, relations["opposes"]?.let { "反驳$it" }).joinToString("，").ifEmpty { "暂无证据" }
 }
 
 @Composable

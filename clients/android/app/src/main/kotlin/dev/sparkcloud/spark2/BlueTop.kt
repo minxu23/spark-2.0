@@ -36,7 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -50,7 +49,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -62,7 +60,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import dev.sparkcloud.spark2.core.Palette
 import kotlin.math.abs
@@ -236,7 +233,7 @@ fun BlueTile(title: String, icon: Int, words: String, modifier: Modifier, run: (
     Row(modifier.clip(RoundedCornerShape(16.dp)).background(ground).clickable(role = Role.Button, onClick = run).heightIn(min = 50.dp).padding(horizontal = 14.dp),
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Icon(painterResource(icon), null, Modifier.size(21.dp), if (colors.isDark) colors.accent else Color.White)
-        Text(title, Modifier.weight(1f), onBlue, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, Modifier.weight(1f), onBlue, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (words.isNotEmpty()) Text(words, color = onBlueFaint, style = Spark.status, maxLines = 1)
     }
 }
@@ -249,7 +246,7 @@ fun BlueField(words: String, icon: Int? = null, send: Boolean = false, run: () -
     if (icon != null) Icon(painterResource(icon), null, Modifier.size(21.dp), Spark.colors.muted)
     Text(words, Modifier.weight(1f), Spark.colors.muted, style = Spark.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
     if (send) Box(Modifier.size(38.dp).background(Spark.colors.accent, CircleShape), Alignment.Center) {
-        Icon(painterResource(R.drawable.back), null, Modifier.size(21.dp).rotate(90f), if (Spark.colors.isDark) Spark.colors.paper else Spark.colors.soft)
+        Icon(painterResource(R.drawable.send), null, Modifier.size(21.dp), if (Spark.colors.isDark) Spark.colors.paper else Spark.colors.soft)
     }
 }
 
