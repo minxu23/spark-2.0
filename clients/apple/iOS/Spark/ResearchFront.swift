@@ -93,11 +93,9 @@ struct ResearchTop: View {
     }
 
     private func judgement(_ lead: ResearchLead) -> some View {
-        let isLong = lead.statement.count > 26
-        return VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             heading(lead.project.name, state: ResearchWords.state(of: lead, due: research.dueCount), isStrong: lead.isDue || lead.fresh > 0, isDue: lead.isDue)
-            Text(simplified: lead.statement).lettered(isLong ? .longVerdict : .verdict).lineLimit(isLong ? 3 : 2).minimumScaleFactor(0.7)
-                .multilineTextAlignment(.leading).padding(.top, 6).layoutPriority(1)
+            Verdict(statement: lead.statement).padding(.top, 6).layoutPriority(1)
             Spacer(minLength: 0)
             // Nothing before the project was read, so no wrong number shows for a moment.
             if let counts = ResearchWords.counts(of: lead) { Text(counts).lettered(.tally).monospacedDigit().opacity(0.86).lineLimit(1).minimumScaleFactor(0.7) }
@@ -108,6 +106,30 @@ struct ResearchTop: View {
     /// The name at the left, what is to be said of it at the right.
     private func heading(_ name: String, state: String, isStrong: Bool, isDue: Bool) -> some View {
         TopHeading(name: name, state: state, isStrong: isStrong, isDue: isDue)
+    }
+}
+
+/// The judgement on the blue: two lines of 25, and where it takes more, three of 21 with the rest cut off.
+private struct Verdict: View {
+    let statement: String
+    @ScaledMetric(relativeTo: .title) private var large: CGFloat = 25
+    @ScaledMetric(relativeTo: .title3) private var small: CGFloat = 21
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        let (isLong, lines) = set
+        // A point to spare: the label measures a little differently.
+        Text(simplified: lines.isEmpty ? statement : lines.joined(separator: "\n")).lettered(isLong ? .longVerdict : .verdict)
+            .lineLimit(max(lines.count, 1)).minimumScaleFactor(0.9).multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .accessibilityLabel(Text(simplified: statement))
+    }
+
+    private var set: (isLong: Bool, lines: [String]) {
+        func lines(_ size: CGFloat) -> [String] { VerdictLines.balanced(statement, font: UIFont.systemFont(ofSize: size, weight: .bold), width: width - 1) }
+        let two = lines(large)
+        return two.count <= 2 ? (false, two) : (true, VerdictLines.cut(lines(small), to: 3))
     }
 }
 
