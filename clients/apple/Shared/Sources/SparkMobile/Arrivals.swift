@@ -1,7 +1,7 @@
 import Foundation
 import SparkCore
 
-/// What came lately, as 「新到」 of 「今天」 lists it: one article, or all that one meeting or one programme brought at once.
+/// What came lately, as 「新到」 of 「今天」 lists it: one article, or what one meeting or one programme brought.
 public enum Arrival: Sendable, Equatable, Identifiable {
     case article(ShelfItem)
     case batch(category: String, name: String, count: Int, updated: Int)
@@ -24,10 +24,11 @@ public struct Edition: Sendable, Equatable {
 }
 
 extension LocalLibrary {
-    /// The newest first, and of a folded source only the newest. Two or more of one meeting or programme since `since` stand as one, where the newest of them would.
+    /// The newest first, and of a folded source only the newest. What one meeting or programme brought since `since` stands as one line,
+    /// where the newest of it would, also when it is one alone. Summaries and other pages about them are no news.
     func arrivals(since: Int, limit: Int, folding: Set<String> = [], _ own: [String: State], _ there: Guests.Snapshot?) throws -> [Arrival] {
         try load()
-        let (lists, states) = lists(own, there), present = lists.present(by: .newest).filter { $0.category != "简报" }
+        let (lists, states) = lists(own, there), present = lists.present(by: .newest).filter { $0.category != "简报" && !isAbout($0, away: lists.isAway($0.id)) }
         func batch(_ entry: Entry) -> String? {
             ["会议", "播客"].contains(entry.category) && !entry.source.isEmpty && entry.updated >= since ? entry.category + "\n" + entry.source : nil
         }
@@ -36,7 +37,7 @@ extension LocalLibrary {
         var result = [Arrival](), listed = Set<String>(), folded = Set<String>()
         for entry in present {
             if result.count >= limit { break }
-            if let name = batch(entry), counts[name, default: 0] > 1 {
+            if let name = batch(entry) {
                 if listed.insert(name).inserted { result.append(.batch(category: entry.category, name: entry.source, count: counts[name]!, updated: entry.updated)) }
             } else if let item = item(entry, lists, states) {
                 if let source = item.source, folding.contains(source), !folded.insert(source).inserted { continue }

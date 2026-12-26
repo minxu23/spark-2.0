@@ -11,6 +11,8 @@ public struct CloudBatch: Sendable, Identifiable, Equatable {
     public let name: String
     /// The newest first.
     public let items: [ShelfItem]
+    /// How many of them are talks or episodes, and no summary or other page about the meeting or the programme.
+    public let issues: Int
     /// The first tracks of a meeting, or the title of the newest episode or talk.
     public let about: String
     /// Whether it came or changed since the last visit.
@@ -34,7 +36,7 @@ public struct CloudShelf: Sendable, Equatable {
 
     /// How many articles there are, of those that are new where any is.
     public func count(_ sort: CloudBatch.Sort?) -> Int {
-        (new.isEmpty ? earlier : new).reduce(0) { $0 + (sort == nil || $1.sort == sort ? $1.items.count : 0) }
+        (new.isEmpty ? earlier : new).reduce(0) { $0 + (sort == nil || $1.sort == sort ? $1.issues : 0) }
     }
 
     struct Piece: Sendable {
@@ -42,6 +44,7 @@ public struct CloudShelf: Sendable, Equatable {
         let updated: Int
         let isNew: Bool
         var track: String?
+        var isAbout = false
     }
 
     init(_ pieces: [Piece]) {
@@ -51,7 +54,7 @@ public struct CloudShelf: Sendable, Equatable {
             let sort: CloudBatch.Sort = switch piece.item.category { case "会议": .meeting; case "播客": .show; default: .article }
             let name = sort == .article ? "" : piece.item.source ?? ""
             guard !name.isEmpty else {
-                singles.append(CloudBatch(sort: sort, name: "", items: [piece.item], about: "", isNew: piece.isNew, updated: piece.updated))
+                singles.append(CloudBatch(sort: sort, name: "", items: [piece.item], issues: 1, about: "", isNew: piece.isNew, updated: piece.updated))
                 continue
             }
             let group = Group(sort: sort, name: name, isNew: piece.isNew)
@@ -62,7 +65,9 @@ public struct CloudShelf: Sendable, Equatable {
             let all = groups[group]!
             var seen = Set<String>()
             let tracks = all.compactMap(\.track).filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(3)
-            return CloudBatch(sort: group.sort, name: group.name, items: all.map(\.item), about: tracks.isEmpty ? all[0].item.title : tracks.joined(separator: "、"),
+            let issues = all.filter { !$0.isAbout }
+            return CloudBatch(sort: group.sort, name: group.name, items: all.map(\.item), issues: issues.count,
+                              about: tracks.isEmpty ? issues.first?.item.title ?? "" : tracks.joined(separator: "、"),
                               isNew: group.isNew, updated: all[0].updated)
         }
         let all = (batches + singles).sorted { ($0.updated, $1.id) > ($1.updated, $0.id) }
@@ -101,7 +106,7 @@ extension LocalLibrary {
         let (lists, states) = lists(own, there)
         return CloudShelf(lists.present(by: .newest).compactMap { entry in
             guard let row = lists.own(entry.id), let item = item(entry, lists, states) else { return nil }
-            return .init(item: item, updated: row.updated, isNew: isNew(entry.id, row, since: since), track: entry.track)
+            return .init(item: item, updated: row.updated, isNew: isNew(entry.id, row, since: since), track: entry.track, isAbout: isAbout(entry, away: lists.isAway(entry.id)))
         })
     }
 }

@@ -38,9 +38,12 @@ public struct Gathering: Sendable, Identifiable {
     public let talks: [Talk]
     /// Short videos, which a programme keeps apart.
     public let shorts: [Talk]
+    /// The summary of a meeting or a programme, which is none of its talks.
     public let overview: Talk?
-    /// The first paragraphs of the overview.
+    /// The first sentence of what a meeting was about, from its summary.
     public let about: String
+    /// What was written about it by hand.
+    public var introduction = Introduction()
     /// Other pages about it.
     public let pages: [Talk]
     public var id: String { name }
@@ -80,6 +83,8 @@ public enum Gatherings {
         var seconds = 0, published: Int?, updated = 0
         var track: String?, number: Int?, role: String?
         var about = ""
+        /// The summary of a meeting or a programme, although nothing else says so.
+        var isSummary = false
     }
 
     static func make(_ pieces: [Piece], category: String) -> [Gathering] {
@@ -87,7 +92,9 @@ public enum Gatherings {
         return Dictionary(grouping: pieces) { $0.item.source ?? "" }.map { name, pieces -> Gathering in
             var talks = [Talk](), shorts = [Talk](), pages = [Talk](), overviews = [(talk: Talk, about: String)]()
             for piece in pieces {
-                let role = meetings ? piece.role.flatMap(MeetingRole.init(rawValue:)) ?? (piece.item.title.hasPrefix("大会总结") ? .overview : nil) : nil
+                // A programme has no lists and theme pages, only its summary.
+                let role = meetings ? piece.role.flatMap(MeetingRole.init(rawValue:)) ?? (piece.isSummary || piece.item.title.hasPrefix("大会总结") ? .overview : nil)
+                    : piece.isSummary ? .overview : nil
                 let (title, by) = meetings && role == nil ? said(piece.item.title) : (piece.item.title, "")
                 let talk = Talk(item: piece.item, title: title, by: by, track: piece.track.flatMap { $0.isEmpty ? nil : $0 }, number: piece.number, role: role,
                                 seconds: max(0, piece.seconds), moment: piece.published ?? piece.updated, updated: piece.updated,
@@ -128,6 +135,19 @@ public enum Gatherings {
         var by = ""
         if let found = result.firstMatch(of: /(?i)^(.*?)\s+(presented by .+)$/) { (result, by) = (String(found.1), String(found.2)) }
         return (result, by)
+    }
+
+    /// The first sentence under 「大会概览」 or 「主题综述」. Nothing where neither heading is there.
+    static func focus(_ body: String) -> String {
+        let lines = body.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let start = lines.firstIndex(where: { heading($0) == "大会概览" }) ?? lines.firstIndex(where: { heading($0) == "主题综述" }),
+              let line = lines[(start + 1)...].first(where: { !$0.isEmpty && !$0.hasPrefix("#") && !$0.hasPrefix("<!--") }) else { return "" }
+        let words = opening(line, limit: 1)
+        return words.firstIndex(of: "。").map { String(words[...$0]) } ?? ""
+    }
+
+    static func heading(_ line: some StringProtocol) -> String? {
+        line.hasPrefix("#") ? line.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces) : nil
     }
 
     /// The first paragraphs of a text, without headings, pictures and marks of the writing.
@@ -210,6 +230,21 @@ public enum Gatherings {
 }
 
 extension LocalLibrary {
+    /// A page about a meeting or a programme, which is no issue of it: its summary, and of a meeting also its list and theme pages.
+    /// Spark 1.0 wrote the summary of a programme as `节目名/节目名.md`, with the heading 「节目总结」 in it.
+    func isAbout(_ entry: Entry, away: Bool) -> Bool {
+        guard !entry.source.isEmpty, ["会议", "播客"].contains(entry.category) else { return false }
+        let named = entry.title == entry.source
+        func says(_ words: String) -> Bool {
+            // What lies only on a service cannot be read here, so its name decides.
+            if away { return named }
+            return (try? text(entry))?.split(whereSeparator: \.isNewline).contains { Gatherings.heading($0) == words } == true
+        }
+        if entry.category == "会议" { return entry.role != nil || entry.title.hasPrefix("大会总结") || named && says("大会总结") }
+        // Episodes have a part 「节目总结」 too, so the name must speak of the programme first.
+        return (named || entry.title.contains("节目总结") || entry.role != nil && entry.title.hasPrefix(entry.source)) && says("节目总结")
+    }
+
     /// The meetings or the programmes of one category, with those of a service.
     func gathered(_ category: String, _ own: [String: State], _ there: Guests.Snapshot?) throws -> [Gathering] {
         try load()
@@ -218,12 +253,23 @@ extension LocalLibrary {
             guard entry.category == category, let item = item(entry, lists, states) else { return nil }
             var piece = Gatherings.Piece(item: item, link: entry.link ?? entry.video, seconds: entry.seconds ?? 0, published: entry.published, updated: entry.updated,
                                          track: entry.track, number: entry.number, role: entry.role)
-            if piece.role == MeetingRole.overview.rawValue || piece.role == nil && entry.title.hasPrefix("大会总结"), !lists.isAway(entry.id), let body = try? text(entry) {
-                piece.about = Gatherings.opening(body)
+            piece.isSummary = isAbout(entry, away: lists.isAway(entry.id)) && (piece.role == nil || category == "播客")
+            if category == "会议", piece.role == MeetingRole.overview.rawValue || piece.role == nil && (piece.isSummary || entry.title.hasPrefix("大会总结")),
+               !lists.isAway(entry.id), let body = try? text(entry) {
+                piece.about = Gatherings.focus(body)
             }
             return piece
         }
-        return Gatherings.make(pieces, category: category)
+        let written = Introductions.read(root), meetings = category == "会议"
+        var result = Gatherings.make(pieces, category: category)
+        for index in result.indices {
+            result[index].introduction = (meetings ? written.meetings : written.shows)[result[index].name] ?? Introduction()
+        }
+        // Meetings go by when they were held, not by when their videos came.
+        if meetings {
+            result.sort { ($0.name.isEmpty ? 1 : 0, -$0.heldOrder, $0.name) < ($1.name.isEmpty ? 1 : 0, -$1.heldOrder, $1.name) }
+        }
+        return result
     }
 }
 
