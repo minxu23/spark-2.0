@@ -50,9 +50,15 @@ struct MacView: View {
                 if let last = mac.last { LabeledContent("上次同步", value: last.formatted(date: .abbreviated, time: .shortened)) }
                 if !mac.isWorking { Button("立即同步") { Task { await mac.run() } } }
             } footer: {
-                FormWords("Spark 开着时，每分钟看一次 Mac 上有没有变化。现在只从 Mac 到这台设备，这里的改动不会写回 Mac。")
+                FormWords("Spark 开着时，每分钟看一次 Mac 上有没有变化。这里收录、修改和划线的也会回到 Mac。订阅带来而没有动过的文章只留在这里。")
             }
             .listRowBackground(Color.tone(.soft))
+            if mac.isAsked {
+                Section { Text("这台设备上一下子删了很多文章，Mac 先停了下来。请在 Mac 的「同步到手机和平板」里确认。") }.listRowBackground(Color.tone(.soft))
+            }
+            if !mac.unsent.isEmpty {
+                kept("没能写回 Mac", mac.unsent, "这几篇里有的改动在 Mac 的文件里找不到确切的位置，或附件格式 Mac 不支持。改动仍留在这台设备上。")
+            }
             if !mac.held.isEmpty {
                 kept("两边都改过", mac.held, "这几篇的正文在这台设备上改过，Mac 上后来也改了。这里保留你在这台设备上改的。")
             }

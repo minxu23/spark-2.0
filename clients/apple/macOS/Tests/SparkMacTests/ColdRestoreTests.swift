@@ -203,7 +203,7 @@ struct ColdRestoreTests {
         let reopenedMarks = journal.marks(final)
         #expect(reopenedMarks.map(\.id) == marks.map(\.id))
         for (actual, expected) in zip(reopenedMarks, marks) {
-            #expect(actual.block == -1)
+            #expect(actual.block == ReadingJournal.anywhere)
             #expect(actual.start == expected.start && actual.total == expected.total)
             #expect(actual.quote == expected.quote && actual.comment == expected.comment)
             #expect(actual.before == expected.before && actual.after == expected.after)

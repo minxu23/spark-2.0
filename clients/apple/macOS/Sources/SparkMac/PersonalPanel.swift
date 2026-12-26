@@ -19,7 +19,7 @@ struct PersonalPanel: View {
 
     var body: some View {
         ProfilePanelFrame(title: "同步到手机和平板", id: "profile.personal.title") {
-            Text("打开后，你的手机和平板连着同一个局域网时，会从这台 Mac 取走资料库里的文章、划线和笔记。资料不经过任何服务器。现在只从 Mac 到手机，手机上的改动不会写回来。")
+            Text("打开后，你的手机和平板连着同一个局域网时，会从这台 Mac 取走资料库里的文章、划线和笔记。资料不经过任何服务器。手机上收录、修改和划线的，也会回到这台 Mac。")
                 .foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             Toggle("同步到手机和平板", isOn: Binding(get: { share.isOn }, set: { on in
                 if on { if let location = current ?? share.folder { share.turnOn(location) } } else { share.turnOff() }
@@ -31,6 +31,7 @@ struct PersonalPanel: View {
             if share.isOn {
                 library
                 if share.tally.held > 0 { deletions }
+                if share.tally.asked > 0 { trashing }
                 if let request = share.request { card(request) }
                 if share.phase == .on { pairing }
                 if !share.active.isEmpty { devices }
@@ -74,6 +75,14 @@ struct PersonalPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("有 \(share.tally.held) 篇的文件一下子都不见了。手机和平板上还没有动，先请你确认。").fixedSize(horizontal: false, vertical: true)
             Button("手机和平板上也删除…") { deleting = true }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(12).background(Theme.soft, in: .rect(cornerRadius: 8))
+    }
+
+    private var trashing: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("手机或平板一下子删了很多文章。Mac 上已经先停下，没有再动。").fixedSize(horizontal: false, vertical: true)
+            Button("继续移到 Mac 的废纸篓", action: share.allowTrash)
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(12).background(Theme.soft, in: .rect(cornerRadius: 8))
     }

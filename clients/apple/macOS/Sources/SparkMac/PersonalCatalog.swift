@@ -7,42 +7,48 @@ import SparkMobile
 actor PersonalCatalog {
     typealias Notes = @MainActor @Sendable ([Article]) -> [String: PersonalNotes]
 
+    /// Puts a file into the trash of the Mac.
+    typealias Discard = @Sendable (URL) throws -> Void
+    static let trash: Discard = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+
     enum Problem: Error { case unknown }
 
     struct Tally: Equatable, Sendable {
-        var articles = 0, held = 0
+        var articles = 0, held = 0, asked = 0
     }
 
     let location: LibraryLocation
-    private let store: PersonalStore
+    let store: PersonalStore
     /// Copies of what is on its way to a device, and pictures from the web. All of it can be made again.
-    private let caches: URL
-    private let load: Subscriptions.Load
+    let caches: URL
+    let load: Subscriptions.Load
     private let notes: Notes
-    private let now: @Sendable () -> Date
-    private var ledger: PersonalLedger?
-    private var library: LocalLibrary?
+    let discard: Discard
+    let now: @Sendable () -> Date
+    var ledger: PersonalLedger?
+    var library: LocalLibrary?
     private var files = ""
     /// The articles that can be handed out, by the names that a phone gives them, the newest first.
-    private var living = [(id: String, row: Int, article: Int)]()
-    private var places = [String: Int]()
-    private var checked: Date?
+    var living = [(id: String, row: Int, article: Int)]()
+    var places = [String: Int]()
+    var checked: Date?
     private var checking: Task<Void, Error>?
 
     static let freshness: TimeInterval = 45
     static let room: Int64 = 2 * 1024 * 1024 * 1024
 
     init(_ location: LibraryLocation, store: PersonalStore, caches: URL, load: @escaping Subscriptions.Load = Subscriptions.network,
-         now: @escaping @Sendable () -> Date = { Date() }, notes: @escaping Notes) {
+         now: @escaping @Sendable () -> Date = { Date() }, discard: @escaping Discard = trash, notes: @escaping Notes) {
         (self.location, self.store, self.caches, self.now, self.notes) = (location, store, caches, now, notes)
+        self.discard = discard
         self.load = Self.keeping(PhoneExport.photos(load), in: caches.appendingPathComponent("Web"))
     }
 
-    private var name: String { "library-" + SparkTransport.fingerprint(Data(location.readingStorageID.utf8)).prefix(32) + ".json" }
+    var name: String { "library-" + SparkTransport.fingerprint(Data(location.readingStorageID.utf8)).prefix(32) + ".json" }
     /// An export for a phone that was made before there was this service. Whoever installs Spark lays it there.
     static let brought = "phone-ledger.json"
 
-    var tally: Tally { Tally(articles: living.count, held: ledger?.held?.count ?? 0) }
+    var tally: Tally { Tally(articles: living.count, held: ledger?.held?.count ?? 0, asked: ledger?.asked ?? 0) }
     var isReady: Bool { library != nil }
 
     /// Looks for changes, unless that was just done. Several devices that ask at once wait for the same look.

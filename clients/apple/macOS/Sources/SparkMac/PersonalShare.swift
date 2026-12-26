@@ -35,6 +35,7 @@ import SystemConfiguration
     @ObservationIgnored private let port: UInt16
     @ObservationIgnored private let load: Subscriptions.Load
     @ObservationIgnored private let now: @Sendable () -> Date
+    @ObservationIgnored private let discard: PersonalCatalog.Discard
     @ObservationIgnored private var server: PersonalServer?
     @ObservationIgnored private(set) var catalog: PersonalCatalog?
     @ObservationIgnored private var identity: PersonalIdentity?
@@ -51,7 +52,8 @@ import SystemConfiguration
     @ObservationIgnored private(set) var openPort: UInt16 = 0
 
     init(store: PersonalStore = .own, caches: URL? = nil, defaults: UserDefaults? = .standard, port: UInt16 = MacShare.port,
-         load: @escaping Subscriptions.Load = Subscriptions.network, now: @escaping @Sendable () -> Date = { Date() }) {
+         load: @escaping Subscriptions.Load = Subscriptions.network, now: @escaping @Sendable () -> Date = { Date() }, discard: @escaping PersonalCatalog.Discard = PersonalCatalog.trash) {
+        self.discard = discard
         (self.store, self.defaults, self.port, self.load, self.now) = (store, defaults, port, load, now)
         self.caches = caches ?? URL.cachesDirectory.appendingPathComponent("SparkMac/Personal", isDirectory: true)
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName, isDirectory: true)
@@ -105,7 +107,7 @@ import SystemConfiguration
             knowsDevices = true
         } catch { return phase = .failed("读不出已配对的设备，没有开启。请检查磁盘后重试。") }
         let defaults = defaults, store = store
-        catalog = PersonalCatalog(location, store: store, caches: caches, load: load, now: now) { articles in
+        catalog = PersonalCatalog(location, store: store, caches: caches, load: load, now: now, discard: discard) { articles in
             PersonalNotes.all(articles, in: ReadingJournal(location, defaults: defaults))
         }
         Task {
@@ -201,6 +203,13 @@ import SystemConfiguration
         }
     }
 
+    func allowTrash() {
+        Task {
+            do { try await catalog?.allowTrash() } catch { problem = "没有存下，请检查磁盘空间。" }
+            if let catalog { tally = await catalog.tally }
+        }
+    }
+
     /// Drops a code that nobody used in time.
     func tidy() { if link != nil, linkExpires <= seconds { closeCode() } }
 
@@ -239,7 +248,7 @@ import SystemConfiguration
     func answer(_ request: PersonalServer.Request) async -> PersonalServer.Reply {
         do { return try await reply(to: request) } catch let refusal as PersonalDevices.Refusal {
             return .refusal(refusal.status, refusal.reason, expired: refusal.isExpired)
-        } catch PersonalCatalog.Problem.unknown { return .refusal(404, "not_found") } catch is LibraryIssue {
+        } catch is LibraryWriter.Conflict { return .refusal(409, "changed") } catch PersonalCatalog.Problem.unknown { return .refusal(404, "not_found") } catch is LibraryIssue {
             problem = "资料库文件夹现在打不开，手机没有同步。请检查磁盘，或重新选择资料库。"
             return .refusal(503, "library_unavailable")
         } catch let error as CocoaError where error.code == .fileWriteOutOfSpace {
@@ -291,6 +300,22 @@ import SystemConfiguration
         case .file:
             guard let digest = input["digest"] as? String, let offset = input["offset"] as? Int else { return .refusal(400, "invalid_request") }
             return .init(body: try await catalog.part(of: digest, from: offset), isFile: true)
+        case .put:
+            guard let digest = input["digest"] as? String, let size = input["size"] as? Int, let offset = input["offset"] as? Int,
+                  let data = (input["data"] as? String).flatMap({ Data(base64Encoded: $0) }) else { return .refusal(400, "invalid_request") }
+            return try .value(["size": try await catalog.put(digest, size: size, offset: offset, data)])
+        case .change, .note:
+            // The first look goes on for longer than a device waits.
+            guard try await isCurrent(catalog) else { return .refusal(503, "preparing") }
+            if operation == .change {
+                guard let change = try? JSONDecoder().decode(MacShare.Change.self, from: request.body) else { return .refusal(400, "invalid_request") }
+                let done = try await catalog.take(change)
+                tally = await catalog.tally
+                return try .value(done)
+            }
+            guard let note = try? JSONDecoder().decode(MacShare.Note.self, from: request.body), let location = folder else { return .refusal(400, "invalid_request") }
+            let defaults = defaults
+            return try .value(try await catalog.take(note) { ReadingJournal(location, defaults: defaults) })
         }
     }
 

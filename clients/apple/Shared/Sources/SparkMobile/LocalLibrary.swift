@@ -919,6 +919,14 @@ public actor LocalLibrary {
         return (Self.digest(entry.title, try text(entry)), Self.digest(of: entry.files.map { ($0.name, $0.digest) }))
     }
 
+    /// The Mac has it now, so it goes to no service. False when it belongs to one already.
+    func claim(_ id: String) throws -> Bool {
+        guard var entry = try entry(id), entry.origin == nil || entry.origin == PhoneCopy.origin else { return false }
+        entry.origin = PhoneCopy.origin
+        try save(entry)
+        return true
+    }
+
     /// Takes in an article of the person's own Mac. Its new files lie at `arrived` and are moved from there.
     /// Nil when the article here is no longer the one it was compared with.
     func receive(_ new: MacShare.Article, files arrived: [String: URL], over rev: Int?) throws -> Int? {
@@ -936,7 +944,7 @@ public actor LocalLibrary {
         func describe(_ entry: inout Entry) {
             (entry.files, entry.category, entry.source, entry.summary, entry.updated) = (files, new.category, new.source, new.summary, new.updated)
             (entry.link, entry.author, entry.published, entry.seconds) = (new.link, new.author, new.published, new.seconds)
-            (entry.track, entry.number, entry.role, entry.writer) = (new.track, new.number, new.role, new.writer)
+            (entry.track, entry.number, entry.role, entry.writer) = (new.track, new.number, new.role, new.writer ?? entry.writer)
             (entry.origin, entry.page) = (PhoneCopy.origin, nil)
         }
         guard let old = entries[new.id] else {
