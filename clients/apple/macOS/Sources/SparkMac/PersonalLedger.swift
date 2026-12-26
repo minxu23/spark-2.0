@@ -52,6 +52,34 @@ struct PersonalLedger: Codable, Equatable, Sendable {
     var rows = [Row]()
     /// So many articles are gone at once that the person is asked first.
     var held: [String]?
+    /// Answers to devices, so that a request that arrives twice is carried out once. The newest last.
+    var answers: [Answer]?
+    /// When devices threw articles away lately, and until when the person allowed more of it.
+    var trashed: [Int]?
+    var asked: Int?
+    var allowed: Int?
+
+    struct Answer: Codable, Equatable, Sendable {
+        let request: String
+        var outcome: MacShare.Outcome?
+        var missed: [String]?
+    }
+
+    func answer(to request: String) -> Answer? { answers?.last { $0.request == request } }
+
+    mutating func keep(_ answer: Answer) { answers = Array(((answers ?? []) + [answer]).suffix(1000)) }
+
+    /// Whether a device may throw away one more. Many within an hour are asked about first.
+    mutating func mayTrash(of all: Int, now: Int) -> Bool {
+        let lately = (trashed ?? []).filter { $0 > now - 3600 }
+        trashed = lately
+        if lately.count >= Self.most, lately.count * 10 >= all, (allowed ?? 0) < now {
+            asked = (asked ?? 0) + 1
+            return false
+        }
+        trashed?.append(now)
+        return true
+    }
 
     /// An article as it lies in the folder now.
     struct Source {

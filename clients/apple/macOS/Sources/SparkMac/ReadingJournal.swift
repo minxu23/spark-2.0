@@ -134,12 +134,22 @@ struct ReadingJournal {
         let stored = storedMarks(key + ".annotations." + Self.digest(markKey(path)))
         guard let binding = bindings[path] else { return stored }
         return stored.map { mark in
-            guard (mark.documentDigest ?? binding.initialDigest ?? binding.digest) != binding.digest else { return mark }
+            // One from a phone is looked for by its words every time.
+            guard mark.block != Self.anywhere, (mark.documentDigest ?? binding.initialDigest ?? binding.digest) != binding.digest else { return mark }
             // The reader retains the note with its quote when the block cannot safely be identified.
             var unresolved = mark
             unresolved.block = -1
             return unresolved
         }
+    }
+    /// Instead of the number of a block, for a mark that was made on a phone.
+    static let anywhere = -2
+    mutating func remove(_ id: String, path: String) throws {
+        guard !displacedAnchors.contains(path) else { throw LibraryIssue.changed }
+        let name = key + ".annotations." + Self.digest(markKey(path)), existing = storedMarks(name)
+        guard existing.contains(where: { $0.id == id }) else { return }
+        let kept = existing.filter { $0.id != id }
+        if let defaults { defaults.set(try JSONEncoder().encode(kept), forKey: name) } else { memoryMarks[name] = kept }
     }
     func annotated(_ path: String) -> Bool {
         !displacedAnchors.contains(path) && flag("marked", markKey(path)) == true

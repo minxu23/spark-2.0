@@ -14,19 +14,19 @@ actor PersonalCatalog {
     }
 
     let location: LibraryLocation
-    private let store: PersonalStore
+    let store: PersonalStore
     /// Copies of what is on its way to a device, and pictures from the web. All of it can be made again.
-    private let caches: URL
-    private let load: Subscriptions.Load
+    let caches: URL
+    let load: Subscriptions.Load
     private let notes: Notes
-    private let now: @Sendable () -> Date
-    private var ledger: PersonalLedger?
-    private var library: LocalLibrary?
+    let now: @Sendable () -> Date
+    var ledger: PersonalLedger?
+    var library: LocalLibrary?
     private var files = ""
     /// The articles that can be handed out, by the names that a phone gives them, the newest first.
-    private var living = [(id: String, row: Int, article: Int)]()
-    private var places = [String: Int]()
-    private var checked: Date?
+    var living = [(id: String, row: Int, article: Int)]()
+    var places = [String: Int]()
+    var checked: Date?
     private var checking: Task<Void, Error>?
 
     static let freshness: TimeInterval = 45
@@ -38,7 +38,7 @@ actor PersonalCatalog {
         self.load = Self.keeping(PhoneExport.photos(load), in: caches.appendingPathComponent("Web"))
     }
 
-    private var name: String { "library-" + SparkTransport.fingerprint(Data(location.readingStorageID.utf8)).prefix(32) + ".json" }
+    var name: String { "library-" + SparkTransport.fingerprint(Data(location.readingStorageID.utf8)).prefix(32) + ".json" }
     /// An export for a phone that was made before there was this service. Whoever installs Spark lays it there.
     static let brought = "phone-ledger.json"
 

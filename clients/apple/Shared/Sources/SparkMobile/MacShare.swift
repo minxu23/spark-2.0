@@ -17,7 +17,7 @@ public enum MacShare {
     /// As a phone keeps it.
     public static func title(_ title: String) -> String { title.short(300) }
 
-    public enum Operation: String, Sendable { case library, states, article, file }
+    public enum Operation: String, Sendable { case library, states, article, file, put, change, note }
 
     /// One article in the list. Each token says only whether something is the same as before. None is higher than another.
     public struct Row: Codable, Sendable, Equatable {
@@ -215,5 +215,73 @@ public struct MarkedText: Sendable {
         let place = places[places.count == 1 ? 0 : mark.nth], passage = passages[place.passage]
         return Highlight(id: UUID(), section: .body, paragraph: passage.paragraph, leaf: passage.leaf, start: place.start,
                          seal: PassageSeal(Array(mark.quote.unicodeScalars)), quote: mark.quote, note: mark.note, created: date, updated: date)
+    }
+}
+
+// MARK: From the device to the Mac
+
+extension MacShare {
+    /// As much of a file as goes to the Mac at once.
+    public static let sent = 512 * 1024
+
+    /// A text that is new or was changed on the device, or an article that was thrown away there.
+    /// The same `request` is carried out only once, however often it arrives.
+    public struct Change: Codable, Sendable, Equatable {
+        public var id, request: String
+        /// The token of the text that was changed. Empty for an article that the Mac does not have.
+        public var base: String
+        public var isTrash = false
+        public var title = "", body = "", category = "", source = ""
+        public var link, author: String?
+        public var published, created: Int?
+        public var files = [Article.File]()
+        public init(id: String, request: String, base: String) { (self.id, self.request, self.base) = (id, request, base) }
+    }
+
+    public enum Outcome: String, Codable, Sendable {
+        /// It stands in the library of the Mac now.
+        case written
+        /// The Mac kept its own text, and that of the device beside it.
+        case copied
+        /// So much was thrown away at once that the person is asked on the Mac first.
+        case asked
+        /// The Mac has it no more, or changed it since. Nothing was done.
+        case passed
+    }
+
+    public struct Done: Codable, Sendable, Equatable {
+        public var outcome: Outcome
+        public init(_ outcome: Outcome) { self.outcome = outcome }
+    }
+
+    /// What was done with an article on the device since both sides last agreed.
+    public struct Note: Codable, Sendable, Equatable {
+        public struct Mark: Codable, Sendable, Equatable {
+            public var id: UUID
+            public var quote, before, after, note: String
+            public init(id: UUID, quote: String, before: String, after: String, note: String) { (self.id, self.quote, self.before, self.after, self.note) = (id, quote, before, after, note) }
+            /// What the Mac calls it from then on.
+            public var key: String { State.own + "phone-" + id.uuidString }
+        }
+        public struct Words: Codable, Sendable, Equatable {
+            public var old, new: String
+            public init(old: String, new: String) { (self.old, self.new) = (old, new) }
+        }
+        public var id, request: String
+        public var added = [Mark]()
+        /// By the keys of the marks.
+        public var notes = [String: Words]()
+        public var removed = [String]()
+        public var reflection: Words?
+        public var tagged = [String](), untagged = [String]()
+        public var starred, later: Bool?
+        public init(id: String, request: String) { (self.id, self.request) = (id, request) }
+        public var isEmpty: Bool { added.isEmpty && notes.isEmpty && removed.isEmpty && reflection == nil && tagged.isEmpty && untagged.isEmpty && starred == nil && later == nil }
+    }
+
+    public struct Noted: Codable, Sendable, Equatable {
+        /// What found no place on the Mac: the keys of marks, or `reflection` and `tags`.
+        public var missed: [String]
+        public init(missed: [String]) { self.missed = missed }
     }
 }
