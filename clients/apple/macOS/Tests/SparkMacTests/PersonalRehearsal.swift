@@ -100,7 +100,7 @@ import Testing
         let phoneBefore = try await phone(library, local.store), macBefore = try await mac(folder, defaults), begun = Date()
 
         let share = PersonalShare(store: store, caches: root.appendingPathComponent("Caches"), defaults: defaults, port: 0, discard: {
-            try manager.moveItem(at: $0, to: bin.appendingPathComponent(UUID().uuidString + "-" + $0.lastPathComponent))
+            try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent(UUID().uuidString + "-" + $0.lastPathComponent))
         })
         defer { share.turnOff() }
         share.turnOn(location)
