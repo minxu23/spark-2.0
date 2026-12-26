@@ -33,8 +33,9 @@ import Testing
             return
         }
         #expect(first.id == "news" && category == "会议" && name == "示例大会" && count == 3 && updated == 450)
-        // One alone, those that name no meeting, and what came before the days counted stand by themselves.
-        #expect(all.dropFirst(2).map { if case .article(let item) = $0 { item.id } else { "" } } == ["one", "also", "loose", "early"])
+        // A programme stands by its name also with one episode. Those that name no meeting, and what came before the days counted, stand by themselves.
+        #expect(all[2] == .batch(category: "播客", name: "只来了一期的节目", count: 1, updated: 420))
+        #expect(all.dropFirst(3).map { if case .article(let item) = $0 { item.id } else { "" } } == ["also", "loose", "early"])
         #expect(try await library.arrivals(since: 100, limit: 2, [:], nil).count == 2)
         // A folded source stands once, and does not take the room of the others.
         try await put(library, "news2", "信息", "某来源", at: 499)

@@ -60,7 +60,7 @@ struct GatheredListing: View {
                 Button { place.steps.meeting = group.name } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(simplified: group.title).lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(2)
-                        Text("\(Gatherings.span(group.first, group.last))，\(group.talks.count)个议题").lettered(.meta).foregroundStyle(Color.tone(.muted))
+                        Text([group.held(), "\(group.talks.count)个议题"].filter { !$0.isEmpty }.joined(separator: "，")).lettered(.meta).foregroundStyle(Color.tone(.muted))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                 }
@@ -348,7 +348,6 @@ struct MeetingPage: View {
     @State private var work = RowWork()
     @State private var words = ""
     @State private var byDate = false
-    @State private var isOpen = false
     @State private var shown = Gathered.page
     @State private var choice = DownloadChoice()
     @Environment(MobileSession.self) private var session
@@ -358,8 +357,7 @@ struct MeetingPage: View {
     var body: some View {
         List {
             if let group = model.group(name) {
-                MeetingCard(gathering: group).cardRow()
-                summary(group)
+                HomeCard(gathering: group, words: group.meetingWords(), summary: "阅读大会总结", open: group.overview.map { overview in { open(overview) } }).cardRow()
                 ForEach(group.general) { page in pageRow(page) }
                 field
                 if !words.trimmingCharacters(in: .whitespaces).isEmpty { results(group) } else { talks(group) }
@@ -374,24 +372,6 @@ struct MeetingPage: View {
         .modifier(Downloading(connection: connection, choice: choice, items: model.group(name)?.talks.map(\.item) ?? [], hint: model.group(name)?.tracks.isEmpty == false ? "可以选一个或几个分会" : "可以选一个或几个议题"))
         .opensTalks(at: .page, connection: connection, model: model)
         .gatheredPage(model.group(name)?.title ?? "会议")
-    }
-
-    @ViewBuilder private func summary(_ group: Gathering) -> some View {
-        if let overview = group.overview {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("大会总结").font(.subheadline.weight(.bold)).foregroundStyle(Color.tone(.ink)).accessibilityAddTraits(.isHeader)
-                if !group.about.isEmpty {
-                    Text(simplified: group.about).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(isOpen ? nil : 2)
-                }
-                HStack(spacing: 20) {
-                    if !group.about.isEmpty { Button(isOpen ? "收起" : "展开") { isOpen.toggle() } }
-                    Button("阅读全文") { open(overview) }
-                }
-                .buttonStyle(RoomyButton()).font(.subheadline.weight(.semibold))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .linedRow(top: 12, bottom: 4)
-        }
     }
 
     private func pageRow(_ page: Talk) -> some View {
@@ -551,7 +531,12 @@ struct ShowPage: View {
     var body: some View {
         List {
             if let group = model.group(name) {
-                ProgrammeCard(show: group).cardRow()
+                HomeCard(gathering: group, words: group.showWords(), summary: "阅读节目总结", open: group.overview.map { overview in { open(overview) } }).cardRow()
+                // A second summary, as of an earlier run, stays within reach.
+                ForEach(group.pages) { page in
+                    Button { open(page) } label: { HStack { Text(simplified: page.title).lettered(.summary).foregroundStyle(Color.tone(.ink)); Spacer(); Chevron() }.contentShape(.rect) }
+                        .buttonStyle(.plain).linedRow(top: 8, bottom: 8)
+                }
                 if !group.shorts.isEmpty, !group.talks.isEmpty {
                     Chips(choices: [("全部", false), ("简讯", true)], chosen: [isShort]) { isShort = $0; shown = Gathered.page }.plainRow()
                 }

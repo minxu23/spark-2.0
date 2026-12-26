@@ -4,6 +4,10 @@ import SwiftUI
 /// The one card of a page: the colour of the accent, white words, and a faint pattern that belongs to what it is about.
 private struct Card<Content: View>: View {
     let gathering: Gathering
+    var height = 212.0
+    var pattern = 148.0
+    /// How far the pattern reaches beyond the right edge.
+    var shift = 12.0
     @ViewBuilder let content: Content
     @Environment(\.colorScheme) private var scheme
 
@@ -11,14 +15,14 @@ private struct Card<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) { content }
             .foregroundStyle(.white)
             .padding(.horizontal, 20).padding(.vertical, 18)
-            .frame(maxWidth: .infinity, minHeight: 212, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
             .background {
                 ZStack(alignment: .topTrailing) {
                     Color.tone(.accent)
                     // The accent of the dark is light, which white words would not stand on.
                     if scheme == .dark { Color(red: 0x10 / 255, green: 0x12 / 255, blue: 0x16 / 255).opacity(0.45) }
                     CardPattern(number: Gatherings.pattern(gathering.name, titles: (gathering.talks + gathering.shorts).map(\.item.title), of: CardPattern.count))
-                        .frame(width: 148, height: 148).offset(x: 12, y: -10).opacity(0.16)
+                        .frame(width: pattern, height: pattern).offset(x: shift, y: -10).opacity(0.16)
                 }
             }
             .clipShape(.rect(cornerRadius: 26, style: .continuous))
@@ -33,7 +37,7 @@ struct MeetingCard: View {
 
     var body: some View {
         Card(gathering: gathering) {
-            Text(Gatherings.span(gathering.first, gathering.last)).font(.footnote).foregroundStyle(soft)
+            if case let held = gathering.held(), !held.isEmpty { Text(held).font(.footnote).foregroundStyle(soft) }
             Spacer(minLength: 16)
             Text(simplified: gathering.title).font(.system(.title, weight: .bold)).lineLimit(2)
             HStack {
@@ -83,22 +87,39 @@ struct ShowCard: View {
     }
 }
 
-struct ProgrammeCard: View {
-    let show: Gathering
+/// The card of the page of one meeting or one programme: its name, one paragraph, and the way to its summary.
+struct HomeCard: View {
+    let gathering: Gathering
+    let words: String
+    /// 「阅读节目总结」. Without a summary there is neither the line nor anything to tap.
+    let summary: String
+    let open: (() -> Void)?
+    /// All grow by the same share when the person asks for larger type.
+    @ScaledMetric(relativeTo: .body) private var unit = 1.0
 
     var body: some View {
-        let all = show.talks + show.shorts, years = all.map { Gatherings.year($0.moment) }
-        Card(gathering: show) {
-            Spacer(minLength: 16)
-            Text(simplified: show.title).font(.system(.title, weight: .bold)).lineLimit(2)
-            HStack {
-                Text("\(all.count)期")
-                Spacer()
-                if let first = years.min(), first != years.max() { Text(verbatim: "\(first)年起") }
-            }
-            .font(.footnote).foregroundStyle(soft).padding(.top, 12)
+        if let open {
+            Button(action: open) { card }.buttonStyle(.plain)
+        } else {
+            card.accessibilityElement(children: .combine)
         }
-        .accessibilityElement(children: .combine)
+    }
+
+    private var card: some View {
+        let isLong = gathering.title.count > 20
+        return Card(gathering: gathering, height: 212 * unit, pattern: 88, shift: 8) {
+            Spacer(minLength: 0)
+            Text(simplified: gathering.title).font(.system(size: (isLong ? 21 : 25) * unit, weight: .bold)).lineLimit(2).multilineTextAlignment(.leading)
+            if !words.isEmpty {
+                // A month and its day stay on one line.
+                Text(simplified: words.replacing(/\d+月\d+日/) { $0.0.map(String.init).joined(separator: "\u{2060}") })
+                    .font(.system(size: 15 * unit)).lineSpacing(5 * unit).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+            }
+            if open != nil {
+                HStack(spacing: 4) { Text(summary); Image(systemName: "chevron.right").imageScale(.small).accessibilityHidden(true) }
+                    .font(.system(size: 14 * unit, weight: .semibold)).padding(.top, 10)
+            }
+        }
     }
 }
 
