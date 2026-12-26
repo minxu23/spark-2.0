@@ -1,6 +1,9 @@
 import Foundation
 import SparkMobile
 
+/// One question of a long report to a model, with the most the model may answer. Tests put their own in its place.
+typealias LongReportAsk = @MainActor (_ target: ModelConnection, _ prompt: String, _ most: Int) async throws -> String
+
 /// The long report of 复盘: its articles are found by topic or chosen by hand, and it is written section by section.
 extension Workspace {
     /// What may go to a model, of the things that are not reports themselves.
@@ -19,14 +22,10 @@ extension Workspace {
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
-    /// One question, with what the model may take for its answer.
-    private func longReportRequest(_ target: ModelConnection, _ prompt: String, most: Int) async throws -> String {
-        try await target.research(prompt, "", most: most, report: true)
-    }
-
     // MARK: Search
 
-    func searchLongReport(_ draft: ReportDraft) {
+    func searchLongReport(_ draft: ReportDraft,
+                          ask: @escaping LongReportAsk = { try await $0.research($1, "", most: $2, report: true) }) {
         guard let jobs, let library = local, !jobs.review.pending, draft.picked.isEmpty, draft.stage == .choosing else { return }
         let topic = draft.topic.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !topic.isEmpty else { return }
@@ -46,7 +45,7 @@ extension Workspace {
             defer { draft.searching = false }
             do {
                 let result = try await TopicFinder.find(topic, in: articles) { [weak self] prompt, most in
-                    try await Self.asked(self, target, prompt, most: most, library: library.location, sent: sent)
+                    try await Self.asked(self, target, prompt, most: most, library: library.location, sent: sent, ask: ask)
                 }
                 try Task.checkCancellation()
                 draft.found = result.hits
@@ -62,11 +61,11 @@ extension Workspace {
 
     /// Asks only while the library, the model and the permission of the articles are as they were.
     @MainActor private static func asked(_ workspace: Workspace?, _ target: ModelConnection, _ prompt: String, most: Int,
-                                         library: LibraryLocation, sent: Set<String>) async throws -> String {
+                                         library: LibraryLocation, sent: Set<String>, ask: LongReportAsk) async throws -> String {
         try Task.checkCancellation()
         guard let workspace, workspace.local?.location == library, workspace.jobs?.target(.summary) == target,
               sent.isSubset(of: Set(workspace.longReportArticles.map(\.id))) else { throw LibraryIssue.changed }
-        return try await workspace.longReportRequest(target, prompt, most: most)
+        return try await ask(target, prompt, most)
     }
 
     private static func longReportProblem(_ error: any Error) -> String {
@@ -101,7 +100,8 @@ extension Workspace {
 
     // MARK: Writing
 
-    func writeLongReport(_ draft: ReportDraft) {
+    func writeLongReport(_ draft: ReportDraft,
+                         ask model: @escaping LongReportAsk = { try await $0.research($1, "", most: $2, report: true) }) {
         guard let jobs, let library = local, !jobs.review.pending, !draft.saving else { return }
         let again = draft.stage == .draft
         let materials = reportMaterials(draft)
@@ -149,8 +149,8 @@ extension Workspace {
         jobs.review.start("生成洞察长报告") { [weak self] in
             @MainActor func ask(_ target: ModelConnection, _ prompt: String, _ most: Int) async throws -> String {
                 let request: @MainActor () async throws -> String = {
-                    guard let self else { throw LibraryIssue.changed }
-                    return try await self.longReportRequest(target, prompt, most: most)
+                    guard self != nil else { throw LibraryIssue.changed }
+                    return try await model(target, prompt, most)
                 }
                 if route.usesCloud { return try await ReviewScope.send(approved, current: approval, request: request) }
                 try Task.checkCancellation()

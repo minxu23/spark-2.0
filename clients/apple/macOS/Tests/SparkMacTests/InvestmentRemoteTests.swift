@@ -307,6 +307,34 @@ struct InvestmentRemoteTests {
         return id
     }
 
+    /// A long report is made of materials, so whoever may not see one of them does not see the report.
+    @Test func aLongReportIsSeenOnlyByThoseWhoSeeItsSources() async throws {
+        let a = try await Person("A"), b = try await Person("B")
+        let id = try await both(a, b, access: "edit")
+        for (key, title) in [("m1", "机密报价单"), ("m2", "公开纪要")] {
+            try await a.store.write(id, [], material: .init(resource: "", title: title, text: .init(body: "\(title)：电网接入排队。")), materialID: key)
+            try await a.store.allow(id, key, model: .external, export: false, viewers: key == "m1" ? [a.link.info.member] : [])
+        }
+        let root = try InvestmentFilesTests.library()
+        defer { try? FileManager.default.removeItem(at: root.folder) }
+        let jobs = LibraryJobs(root, defaults: try #require(UserDefaults(suiteName: testSuite("LongReport.\(UUID())"))))
+        jobs.provider = .claude
+        jobs.model = "fixture-writer"
+        let model = LongReportModel(), report = InvestmentLongReport()
+        a.store.writeLongReport(id, ["m1", "m2"], report, jobs: jobs, ask: model.ask)
+        await jobs.review.work?.value
+        #expect(report.error.isEmpty && report.stage == .draft)
+        await a.store.saveLongReport(id, report)
+        #expect(report.error.isEmpty && report.stage == .saved)
+        let project = try #require(a.store.entry(id)?.project), record = try #require(project.current("report").first)
+        #expect(record.data?.strings("materials") == ["m1", "m2"])
+        #expect(project.materials[record.text("material")]?.viewers == [a.link.info.member])
+        await b.store.load(open: id)
+        let seen = try #require(b.store.entry(id)?.project)
+        #expect(seen.materials["m2"] != nil && seen.materials["m1"] == nil && seen.materials[record.text("material")] == nil)
+        #expect(!seen.materials.values.contains { $0.title == report.title })
+    }
+
     /// Subjects, outlooks and informants go to the service and come back. It refuses to drop a subject in use.
     @Test func subjectsAndOutlooksAreKeptByTheService() async throws {
         let a = try await Person("A")

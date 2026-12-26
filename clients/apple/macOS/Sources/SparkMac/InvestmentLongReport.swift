@@ -53,7 +53,8 @@ extension InvestmentStore {
         return result
     }
 
-    func writeLongReport(_ id: String, _ chosen: [String], _ report: InvestmentLongReport, jobs: LibraryJobs) {
+    func writeLongReport(_ id: String, _ chosen: [String], _ report: InvestmentLongReport, jobs: LibraryJobs,
+                         ask model: @escaping LongReportAsk = { try await $0.research($1, "", most: $2, report: true) }) {
         guard !jobs.review.pending, !chosen.isEmpty else { return }
         let small = jobs.target(.summary), large = jobs.target(.report)
         guard ReviewScope.Targets(planner: small, response: large).isConfigured else {
@@ -78,7 +79,7 @@ extension InvestmentStore {
                           self.refused(project, chosen, by: target).isEmpty else { throw LibraryIssue.changed }
                     try await self.clear(id, excerpts, for: target)
                     try Task.checkCancellation()
-                    return try await target.research(prompt, "", most: most, report: true)
+                    return try await model(target, prompt, most)
                 }
                 let materials = texts.map { item, text in
                     LongReport.Material(id: item.id, title: item.title, day: item.published,
