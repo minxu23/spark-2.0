@@ -496,7 +496,7 @@ public enum LongReport {
         cache.written = [:]
 
         let failedTitles = failed.sorted().map { materials[$0 - 1].title }
-        return Result(title: title, body: assemble(subtitle: subtitle, chapters: chapters, map: checked.sections[0], sections: Array(checked.sections.dropFirst()),
+        return Result(title: title, body: assemble(subtitle: subtitle, map: checked.sections[0], sections: Array(checked.sections.dropFirst()),
                                                    materials: materials, used: ready.count, failed: failedTitles, depth: depth, doubts: checked.doubts), failed: failedTitles)
     }
 
