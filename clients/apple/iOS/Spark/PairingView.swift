@@ -78,7 +78,7 @@ struct PairingView: View {
     @ViewBuilder private var aboutMac: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Mac 资料库里的文章、划线和笔记会存进这台设备。第一次可能有几千篇，请连着无线网络，让 Spark 开着。")
-            Text("这台设备上改过的正文、删掉的文章和你自己的笔记都不会被覆盖。Mac 上删除的文章会移到这里的废纸篓。")
+            Text("之后两边互相同步。在一边移到废纸篓的，另一边也会移到废纸篓。两边都改过同一篇正文时，两份都留。")
             Text("已经连接的 Team 或 Cloud 不受影响。").foregroundStyle(Color.tone(.muted))
         }
         .fixedSize(horizontal: false, vertical: true)

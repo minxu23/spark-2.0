@@ -21,7 +21,21 @@ function textRanges(el,start,length) {
   }
   return result
 }
+// 手机上划的只知道文字和前后文。只有一处完全相符时才放上去。
+function located(mark,part) {
+  const {quote,before,after}=mark, found=[]
+  ;(parts[part]?.blocks ?? []).forEach((block,index)=>{
+    const text=block.textContent
+    for(let i=text.indexOf(quote);quote && i>=0;i=text.indexOf(quote,i+1)) {
+      if(!text.slice(0,i).endsWith(before) || !text.slice(i+quote.length).startsWith(after)) continue
+      found.push({...mark,block:index,start:i,total:occurrenceCount(text,quote),
+        before:text.slice(Math.max(0,i-24),i),after:text.slice(i+quote.length,i+quote.length+24)})
+    }
+  })
+  return found.length===1 ? found[0] : mark
+}
 function applyMark(mark,part) {
+  if(mark.block===-2) mark=located(mark,part)
   const block=parts[part]?.blocks[mark.block], text=block?.textContent
   const {quote,start,before,after,total,id}=mark
   const found=block && text.slice(start,start+quote.length)===quote &&

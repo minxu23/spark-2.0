@@ -16,6 +16,9 @@ actor FakeMac {
     var parts = Int.max
     var damage = false
     private(set) var asked = [String]()
+    /// What came from the phone, once this Mac takes it.
+    var takes = false
+    private(set) var changes = [MacShare.Change](), notes = [MacShare.Note]()
 
     func set(_ change: @Sendable (isolated FakeMac) -> Void) { change(self) }
     func clear() { asked = [] }
@@ -59,6 +62,12 @@ actor FakeMac {
             let offset = input["offset"] as! Int
             // Smaller parts than the real ones.
             return reply(200, damage ? Data(repeating: 0, count: min(4, file.data.count - offset)) : file.data[offset..<min(offset + 4, file.data.count)])
+        case "change" where takes:
+            changes.append(try JSONDecoder().decode(MacShare.Change.self, from: request.httpBody!))
+            return reply(200, try JSONEncoder().encode(MacShare.Done(.written)))
+        case "note" where takes:
+            notes.append(try JSONDecoder().decode(MacShare.Note.self, from: request.httpBody!))
+            return reply(200, try JSONEncoder().encode(MacShare.Noted(missed: [])))
         default: return refuse(404, "unknown_operation")
         }
     }
@@ -142,6 +151,48 @@ actor FakeMac {
         await session.mac?.run()
         #expect(store.record(key).highlights.first { $0.quote == "第二处" }?.note == "新批注")
         #expect(store.record(key).highlights.count == 2)
+    }
+
+    @Test func whatWasMissingAtTheFirstMeetingIsNotTakenFromTheMac() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        var copy = Self.copy("甲", "有\u{F5A0}第一处\u{F5A1}和\u{F5A0}第二处\u{F5A1}。")
+        (copy.notes, copy.reflection, copy.tags) = (["", ""], "想法", ["一", "二"])
+        var phone = PhoneCopy(root: root)
+        let written = try #require(try await phone.add(copy))
+        try phone.finish()
+        await put([copy])
+        var state = Self.state(copy.body, notes: copy.notes) { ($0.reflection, $0.tags) = ("想法", ["一", "二"]) }
+        state.first = .init(state)
+        let now = state
+        await mac.set { ($0.states[written.id], $0.known[written.id], $0.takes) = (now, .init(content: written.content, files: written.files, isCurrent: true), true) }
+        let session = session(), key = ShelfItem.Key(kind: .doc, id: written.id), store = try #require(session.local).store
+        // Before the first meeting. Nobody can tell whether a person did this.
+        store.change(key) { $0.highlights.removeFirst(); $0.reflection = ""; $0.setTags(["一"]) }
+        await session.mac?.run()
+        await session.mac?.run()
+        let (noted, changed) = (await mac.notes, await mac.changes)
+        #expect(noted.isEmpty && changed.isEmpty)
+        #expect(store.record(key).highlights.map(\.quote) == ["第二处"] && store.record(key).tags == ["一"] && store.record(key).reflection.isEmpty)
+        // After it, everybody can.
+        store.change(key) { $0.highlights = []; $0.setTags([]) }
+        await session.mac?.run()
+        let sent = await mac.notes
+        #expect(sent.count == 1 && sent.first?.removed.count == 1 && sent.first?.untagged == ["一"] && sent.first?.reflection == nil)
+    }
+
+    @Test func aNewTextOfTheMacIsTakenWhenOnlyThePlaceOnTheShelfChanged() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        await put([Self.copy("甲", "原来的。")])
+        await mac.set { $0.takes = true }
+        let session = session(), sync = try #require(session.mac), library = try #require(session.library), id = PhoneCopy.name("甲")
+        await sync.run()
+        // Into the trash and out of it again, while the Mac was away.
+        try await library.setArchived(id, true)
+        try await library.setArchived(id, false)
+        await put([Self.copy("甲", "Mac 上改过的。")])
+        await sync.run()
+        #expect(try await library.whole(id)?.body == "Mac 上改过的。" && sync.held.isEmpty)
+        #expect(await mac.changes.isEmpty)
     }
 
     @Test func aTextThatWasChangedOnThePhoneStays() async throws {

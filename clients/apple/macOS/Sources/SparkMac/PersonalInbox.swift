@@ -1,0 +1,235 @@
+import CryptoKit
+import Foundation
+import SparkCore
+import SparkMobile
+
+extension Notification.Name {
+    /// A device changed something in the library with this folder. An open window reads it again.
+    static let personalWrote = Notification.Name("spark.personal.wrote")
+}
+
+/// Takes what was done on a phone or tablet into the library.
+///
+/// A file of the library is only changed when the result, read as the phone reads it, is exactly what the phone has.
+/// Otherwise the file stays as it was, and the text of the phone is kept beside it.
+extension PersonalCatalog {
+    typealias Journal = @MainActor @Sendable () -> ReadingJournal
+
+    private var arriving: URL { caches.appendingPathComponent("Arriving") }
+
+    /// The present state of the files, because the last change may have been a moment ago.
+    private func current() async throws -> LocalLibrary {
+        try await refresh(always: checked == nil)
+        guard let library else { throw Problem.unknown }
+        return library
+    }
+
+    private func save(_ answer: PersonalLedger.Answer) throws {
+        ledger?.keep(answer)
+        try store.write(ledger, name)
+    }
+
+    private func wrote() {
+        checked = nil
+        let folder = location.folder
+        Task { @MainActor in NotificationCenter.default.post(name: .personalWrote, object: folder) }
+    }
+
+    // MARK: Files
+
+    /// The next part of a file. Gives how much of it is here, so that the device goes on from there.
+    func put(_ digest: String, size: Int, offset: Int, _ data: Data) throws -> Int {
+        guard digest.wholeMatch(of: /[0-9a-f]{64}/) != nil, (1...Int(MacShare.largestThere)).contains(size), offset >= 0, data.count <= MacShare.sent else { throw Problem.unknown }
+        let manager = FileManager.default, place = arriving.appendingPathComponent(digest)
+        try manager.createDirectory(at: arriving, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if !manager.fileExists(atPath: place.path) { guard manager.createFile(atPath: place.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw CocoaError(.fileWriteUnknown) } }
+        let handle = try FileHandle(forUpdating: place)
+        defer { try? handle.close() }
+        let have = Int(try handle.seekToEnd())
+        guard have == offset, have + data.count <= size, !data.isEmpty else { return have }
+        try handle.write(contentsOf: data)
+        if have + data.count == size {
+            try handle.synchronize()
+            guard try SparkTransport.fingerprint(Data(contentsOf: place, options: .mappedIfSafe)) == digest else {
+                try handle.truncate(atOffset: 0)
+                return 0
+            }
+        }
+        return have + data.count
+    }
+
+    private func arrived(_ file: MacShare.Article.File) throws -> Data {
+        guard file.digest.wholeMatch(of: /[0-9a-f]{64}/) != nil else { throw Problem.unknown }
+        let data = try Data(contentsOf: arriving.appendingPathComponent(file.digest))
+        guard data.count == file.size, SparkTransport.fingerprint(data) == file.digest else { throw Problem.unknown }
+        return data
+    }
+
+    // MARK: Texts
+
+    /// Trouble with one article is not trouble with the folder, which `current` has just read. The others go on.
+    private struct Unwritten: Error {}
+
+    func take(_ change: MacShare.Change) async throws -> MacShare.Done {
+        let library = try await current()
+        do { return try await take(change, in: library) } catch is LibraryIssue { throw Unwritten() }
+    }
+
+    private func take(_ change: MacShare.Change, in library: LocalLibrary) async throws -> MacShare.Done {
+        // The names stand in files and lists of this Mac.
+        guard change.id.wholeMatch(of: /[A-Za-z0-9-]{8,80}/) != nil, UUID(uuidString: change.request) != nil else { throw Problem.unknown }
+        // They may have been sent again after an answer that was lost.
+        func clear() { for file in change.files where file.digest.wholeMatch(of: /[0-9a-f]{64}/) != nil { try? FileManager.default.removeItem(at: arriving.appendingPathComponent(file.digest)) } }
+        if let answer = ledger?.answer(to: change.request), let outcome = answer.outcome { clear(); return .init(outcome) }
+        let outcome: MacShare.Outcome
+        // A kind of file that the library does not take. Nothing is written, so that nothing seems to be here that is not.
+        let isFit = change.files.allSatisfy { LibraryAsset.types[($0.name as NSString).pathExtension.lowercased()] != nil }
+        if !isFit { outcome = .passed } else if change.isTrash { outcome = try trash(change) } else if let place = places[change.id], let row = ledger?.rows[living[place].row] {
+            let article = library.articles[living[place].article]
+            if row.text == change.base, try await isWritten(change, over: article, in: library) { outcome = .written } else {
+                try add(change, to: library, isCopy: true)
+                outcome = .copied
+            }
+        } else {
+            // New, or deleted here and changed or taken out of the trash there since.
+            try add(change, to: library, isCopy: false)
+            outcome = .written
+        }
+        if outcome != .asked { try save(.init(request: change.request, outcome: outcome)) } else { try store.write(ledger, name) }
+        clear()
+        if outcome == .written || outcome == .copied { wrote() }
+        return .init(outcome)
+    }
+
+    /// False when the change cannot be carried into the file without doubt.
+    private func isWritten(_ change: MacShare.Change, over article: Article, in library: LocalLibrary) async throws -> Bool {
+        guard article.documents.count == 1, let document = article.documents.first, let original = article.originals[document.path],
+              change.title == MacShare.title(article.title), original.ranges(of: document.markdown).count == 1 else { return false }
+        func phone(_ article: Article) async -> PhoneCopy.Article {
+            var report = PhoneExport.Report(), left = [PhoneExport.Row.Left]()
+            return await PhoneExport.article(article, in: library, limit: .max, &report, &left).illustrated(load: load).article
+        }
+        let before = await phone(article), old = PhoneCopy.clean(before.body), names = Set(before.files.map(\.name))
+        // Another file has no place in the article here.
+        guard change.files.allSatisfy({ names.contains($0.name) }) else { return false }
+        guard let markdown = PersonalPatch.apply(from: old, to: change.body, in: document.markdown) else { return false }
+        var changed = article
+        changed.documents[0].markdown = markdown
+        guard await PhoneCopy.clean(phone(changed).body) == change.body else { return false }
+        do { try LibraryWriter.write(location, path: document.path, text: original.replacingOccurrences(of: document.markdown, with: markdown), expected: original) } catch is LibraryWriter.Conflict { return false }
+        return true
+    }
+
+    /// A file of its own.
+    private func add(_ change: MacShare.Change, to library: LocalLibrary, isCopy: Bool) throws {
+        // The number of the request is that of the file, so a sudden end between the file and the record makes no second one.
+        let number = change.request.lowercased()
+        func note(_ path: String) {
+            guard !isCopy else { return }
+            // The article keeps the name that it has on the device.
+            let old = ledger?.rows.firstIndex { $0.id == change.id }
+            let row = PersonalLedger.Row(id: change.id, key: old.flatMap { ledger?.rows[$0].key } ?? "phone:" + change.id, sparkID: number, documents: [.init(path: path, digest: "", inode: 0)])
+            if let old { ledger?.rows[old] = row } else { ledger?.rows.append(row) }
+            ledger?.rows.removeAll { $0.sparkID == number && $0.id != change.id }
+        }
+        if let there = library.articles.first(where: { $0.sparkID == number }), let path = there.documents.first?.path { return note(path) }
+        let plain = change.title.split(whereSeparator: \.isNewline).joined(separator: " "), title = isCopy ? plain + "（手机上的改动）" : plain
+        let kind = Article.categories.dropFirst().contains(change.category) ? change.category : "随手记", date = Date(timeIntervalSince1970: Double(change.created ?? Int(now().timeIntervalSince1970)))
+        let destination = LibraryWriter.archiveDestination(library, kind: kind, title: title, source: change.source, reportType: "", date: date)
+        var body = change.body
+        // The Mac says it by itself, from the head of the file.
+        if let link = change.link, body.hasPrefix("原网页：" + link + "\n") { body = String(body.dropFirst(("原网页：" + link).count)).trimmingCharacters(in: .newlines) }
+        let folder = (destination.path as NSString).deletingLastPathComponent
+        var pdf: String?
+        for file in change.files {
+            let asset = OfflineCapture.Asset(data: try arrived(file), ext: (file.name as NSString).pathExtension.lowercased())
+            // The path names a note beside the file, which is what decides the folder. The file is named by what it holds.
+            try OfflineCapture.store(asset, at: folder + "/attachments/attachment.md", library: library)
+            for name in [file.name, file.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file.name] {
+                body = body.replacing("](attachments/\(name))", with: "](attachments/\(asset.name))").replacing("](<attachments/\(name)>)", with: "](attachments/\(asset.name))")
+                    .replacing("](<\(name)>)", with: "](attachments/\(asset.name))").replacing("](\(name))", with: "](attachments/\(asset.name))")
+            }
+            if asset.ext == "pdf", pdf == nil { pdf = "attachments/" + asset.name }
+        }
+        let published = change.published.map { Date(timeIntervalSince1970: Double($0)).formatted(.iso8601.year().month().day()) } ?? ""
+        var text = LibraryWriter.document(title, kind: kind, source: change.source.isEmpty ? "手机" : change.source, body: body, link: change.link ?? "", published: published)
+        if let pdf { text = "---\npdf: \(pdf)\n" + text.dropFirst(4) }
+        try note(destination.create(MarkdownIdentity(text).setting(number)))
+    }
+
+    private func trash(_ change: MacShare.Change) throws -> MacShare.Outcome {
+        guard let place = places[change.id], let row = ledger?.rows[living[place].row], row.text == change.base else { return .passed }
+        guard ledger?.mayTrash(of: living.count, now: Int(now().timeIntervalSince1970)) == true else { return .asked }
+        // Into the trash of the Mac, where every file can be put back.
+        for document in row.documents { try discard(location.folder.appendingPathComponent(document.path)) }
+        ledger?.rows[living[place].row].isGone = true
+        return .written
+    }
+
+    /// The person said on the Mac that so many may go.
+    func allowTrash() throws {
+        ledger?.asked = nil
+        ledger?.allowed = Int(now().timeIntervalSince1970) + 3600
+        try store.write(ledger, name)
+    }
+
+    // MARK: Marks, notes and choices
+
+    func take(_ note: MacShare.Note, journal: Journal) async throws -> MacShare.Noted {
+        let library = try await current()
+        do { return try await take(note, in: library, journal: journal) } catch is LibraryIssue { throw Unwritten() }
+    }
+
+    private func take(_ note: MacShare.Note, in library: LocalLibrary, journal: Journal) async throws -> MacShare.Noted {
+        let begun = ledger?.answer(to: note.request)
+        if let missed = begun?.missed { return .init(missed: missed) }
+        guard let place = places[note.id] else { throw Problem.unknown }
+        let article = library.articles[living[place].article]
+        var missed = [String]()
+
+        // First what stands in the file itself.
+        if let document = article.documents.first, let original = article.originals[document.path], begun?.wrote != LibraryWriter.hash(original) {
+            var text = original
+            func edit(_ name: String, _ make: (String) -> String?) { if let new = make(text) { text = new } else { missed.append(name) } }
+            let isOne = article.documents.count == 1
+            if !note.tagged.isEmpty || !note.untagged.isEmpty { edit("tags") { PersonalEdit.tags($0, adding: note.tagged, removing: note.untagged) } }
+            if let words = note.reflection { edit("reflection") { PersonalEdit.reflection($0, from: words.old, to: words.new) } }
+            for (key, words) in note.notes.sorted(by: { $0.key < $1.key }) where key.hasPrefix(MacShare.State.inline) { edit(key) { isOne ? PersonalEdit.mark($0, key: key, note: words.new) : nil } }
+            // From the last one on, because the marks behind one that goes get other keys.
+            for key in note.removed.sorted(by: { $0.compare($1, options: .numeric) == .orderedDescending }) where key.hasPrefix(MacShare.State.inline) { edit(key) { isOne ? PersonalEdit.mark($0, key: key, note: nil) : nil } }
+            if text != original {
+                try save(.init(request: note.request, wrote: LibraryWriter.hash(LibraryWriter.stored(text, replacing: original))))
+                try LibraryWriter.write(location, path: document.path, text: text, expected: original)
+            }
+        }
+
+        let texts = article.documents.map { document in
+            (path: document.path, text: MarkedText(PhoneCopy.clean(PhoneText(document.markdown, title: article.title, link: nil) { _ in nil }.body), title: article.title))
+        }
+        // The open window owns the reading state, so it is written where that lives.
+        missed += try await MainActor.run {
+            var journal = journal(), missed = [String]()
+            guard let id = journal.identity(of: article) else { throw Problem.unknown }
+            if let starred = note.starred { journal.setFlag("star", id, value: starred) }
+            if let later = note.later { journal.setFlag("later", id, value: later) }
+            for mark in note.added {
+                guard let path = (texts.first { $0.text.find(mark.quote, before: mark.before, after: mark.after) != nil } ?? (texts.count == 1 ? texts.first : nil))?.path else { missed.append(mark.key); continue }
+                try journal.save(.init(id: String(mark.key.dropFirst(MacShare.State.own.count)), block: ReadingJournal.anywhere, start: 0, quote: mark.quote, comment: mark.note, total: 1, before: mark.before, after: mark.after), path: path)
+            }
+            for (key, words) in note.notes where key.hasPrefix(MacShare.State.own) {
+                let id = String(key.dropFirst(MacShare.State.own.count))
+                guard let (path, old) = article.documents.lazy.compactMap({ document in journal.marks(document.path).first { $0.id == id }.map { (document.path, $0) } }).first else { missed.append(key); continue }
+                var new = old
+                new.comment = words.new
+                try journal.save(new, path: path)
+            }
+            for key in note.removed where key.hasPrefix(MacShare.State.own) {
+                for document in article.documents { try journal.remove(String(key.dropFirst(MacShare.State.own.count)), path: document.path) }
+            }
+            return missed
+        }
+        try save(.init(request: note.request, missed: missed))
+        wrote()
+        return .init(missed: missed)
+    }
+}
