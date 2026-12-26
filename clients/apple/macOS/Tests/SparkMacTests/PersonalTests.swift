@@ -89,12 +89,20 @@ struct PersonalLedgerTests {
 struct PersonalTrashTests {
     @Test func manyAtOnceAreAskedAbout() {
         var ledger = PersonalLedger()
-        for count in 0..<PersonalLedger.most { #expect(ledger.mayTrash(of: 100 - count, now: 1000)) }
-        #expect(!ledger.mayTrash(of: 80, now: 1001) && ledger.asked == 1)
-        #expect(ledger.mayTrash(of: 80, now: 1000 + 3601))
+        for count in 0..<PersonalLedger.most {
+            let may = ledger.mayTrash(of: 100 - count, now: 1000)
+            #expect(may)
+        }
+        let over = ledger.mayTrash(of: 80, now: 1001)
+        #expect(!over && ledger.asked == 1)
+        let later = ledger.mayTrash(of: 80, now: 1000 + 3601)
+        #expect(later)
         // A large library may lose twenty without a question.
         var large = PersonalLedger()
-        for _ in 0..<30 { #expect(large.mayTrash(of: 3000, now: 1000)) }
+        for _ in 0..<30 {
+            let may = large.mayTrash(of: 3000, now: 1000)
+            #expect(may)
+        }
     }
 }
 
@@ -310,7 +318,10 @@ struct PersonalServerTests {
         let notes = try FileManager.default.subpathsOfDirectory(atPath: folder.path).filter { $0.contains("随手记") && $0.hasSuffix(".md") }
         #expect(notes.count == 1)
         #expect(try file(#require(notes.first)).contains("一条合成的笔记。"))
-        #expect(try await library.all().count == 4 && library.entry(made.id)?.origin == "mac" && library.data(of: library.entry(made.id)?.files.first?.name ?? "", in: made.id) == Data("图".utf8))
+        let count = try await library.all().count, back = try await library.entry(made.id)
+        #expect(count == 4 && back?.origin == "mac")
+        let picture = try await library.data(of: back?.files.first?.name ?? "", in: made.id)
+        #expect(picture == Data("图".utf8))
 
         // Changed on both sides: both texts stay.
         let other = try await entry("乙").id
@@ -368,6 +379,29 @@ struct PersonalServerTests {
         #expect(await catalog.tally.articles == 3400)
     }
 
+    @Test func aRequestThatCameTwiceMakesOneFile() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try put("剪藏/甲.md", "# 甲\n\n甲的正文。\n")
+        let catalog = PersonalCatalog(try LibraryLocation(folder), store: store, caches: root.appendingPathComponent("Caches"), load: Self.offline) { PersonalNotes.all($0, in: ReadingJournal(try! LibraryLocation(self.folder), defaults: nil)) }
+        try await catalog.refresh(always: true)
+        let id = UUID().uuidString.lowercased(), old = await catalog.ledger
+        var change = MacShare.Change(id: id, request: UUID().uuidString, base: "")
+        (change.title, change.body, change.category) = ("手机上写的", "一条合成的笔记。", "随手记")
+        #expect(try await catalog.take(change).outcome == .written)
+        // The Mac ended after the file was there and before anything was written down.
+        await catalog.forget(old)
+        #expect(try await catalog.take(change).outcome == .written)
+        #expect(try await catalog.take(change).outcome == .written)
+        let files = try FileManager.default.subpathsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".md") }
+        #expect(files.count == 2)
+        try await catalog.refresh(always: true)
+        let rows = await catalog.ledger?.rows ?? []
+        #expect(rows.count == 2 && rows.contains { $0.id == id && $0.sparkID == change.request.lowercased() })
+        // A name that would lead out of the folder is not taken.
+        change = MacShare.Change(id: "../" + id, request: UUID().uuidString, base: "")
+        await #expect(throws: PersonalCatalog.Problem.self) { try await catalog.take(change) }
+    }
+
     @Test func theCertificateStaysTheSameAndTheFolderIsClosed() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let first = try PersonalIdentity.load(store).fingerprint
@@ -376,4 +410,8 @@ struct PersonalServerTests {
         let folder = try FileManager.default.attributesOfItem(atPath: store.folder.path)
         #expect(file[.posixPermissions] as? Int == 0o600 && folder[.posixPermissions] as? Int == 0o700)
     }
+}
+
+private extension PersonalCatalog {
+    func forget(_ old: PersonalLedger?) { (ledger, checked) = (old, nil) }
 }

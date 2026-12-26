@@ -59,6 +59,7 @@ extension PersonalCatalog {
     }
 
     private func arrived(_ file: MacShare.Article.File) throws -> Data {
+        guard file.digest.wholeMatch(of: /[0-9a-f]{64}/) != nil else { throw Problem.unknown }
         let data = try Data(contentsOf: arriving.appendingPathComponent(file.digest))
         guard data.count == file.size, SparkTransport.fingerprint(data) == file.digest else { throw Problem.unknown }
         return data
@@ -70,7 +71,9 @@ extension PersonalCatalog {
         // The names stand in files and lists of this Mac.
         guard change.id.wholeMatch(of: /[A-Za-z0-9-]{8,80}/) != nil, UUID(uuidString: change.request) != nil else { throw Problem.unknown }
         let library = try await current()
-        if let answer = ledger?.answer(to: change.request), let outcome = answer.outcome { return .init(outcome) }
+        // They may have been sent again after an answer that was lost.
+        func clear() { for file in change.files where file.digest.wholeMatch(of: /[0-9a-f]{64}/) != nil { try? FileManager.default.removeItem(at: arriving.appendingPathComponent(file.digest)) } }
+        if let answer = ledger?.answer(to: change.request), let outcome = answer.outcome { clear(); return .init(outcome) }
         let outcome: MacShare.Outcome
         // A kind of file that the library does not take. Nothing is written, so that nothing seems to be here that is not.
         let isFit = change.files.allSatisfy { LibraryAsset.types[($0.name as NSString).pathExtension.lowercased()] != nil }
@@ -86,7 +89,7 @@ extension PersonalCatalog {
             outcome = .written
         }
         if outcome != .asked { try save(.init(request: change.request, outcome: outcome)) } else { try store.write(ledger, name) }
-        for file in change.files { try? FileManager.default.removeItem(at: arriving.appendingPathComponent(file.digest)) }
+        clear()
         if outcome == .written || outcome == .copied { wrote() }
         return .init(outcome)
     }
@@ -124,7 +127,7 @@ extension PersonalCatalog {
         }
         if let there = library.articles.first(where: { $0.sparkID == number }), let path = there.documents.first?.path { return note(path) }
         let plain = change.title.split(whereSeparator: \.isNewline).joined(separator: " "), title = isCopy ? plain + "（手机上的改动）" : plain
-        let kind = LocalLibrary.categories.contains(change.category) ? change.category : "随手记", date = Date(timeIntervalSince1970: Double(change.created ?? Int(now().timeIntervalSince1970)))
+        let kind = Article.categories.dropFirst().contains(change.category) ? change.category : "随手记", date = Date(timeIntervalSince1970: Double(change.created ?? Int(now().timeIntervalSince1970)))
         let destination = LibraryWriter.archiveDestination(library, kind: kind, title: title, source: change.source, reportType: "", date: date)
         var body = change.body
         // The Mac says it by itself, from the head of the file.
@@ -133,7 +136,8 @@ extension PersonalCatalog {
         var pdf: String?
         for file in change.files {
             let asset = OfflineCapture.Asset(data: try arrived(file), ext: (file.name as NSString).pathExtension.lowercased())
-            try OfflineCapture.store(asset, at: folder + "/attachments/" + asset.name, library: library)
+            // The path names a note beside the file, which is what decides the folder. The file is named by what it holds.
+            try OfflineCapture.store(asset, at: folder + "/attachments/attachment.md", library: library)
             for name in [file.name, file.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file.name] {
                 body = body.replacing("](attachments/\(name))", with: "](attachments/\(asset.name))").replacing("](<attachments/\(name)>)", with: "](attachments/\(asset.name))")
                     .replacing("](<\(name)>)", with: "](attachments/\(asset.name))").replacing("](\(name))", with: "](attachments/\(asset.name))")
@@ -157,7 +161,8 @@ extension PersonalCatalog {
 
     /// The person said on the Mac that so many may go.
     func allowTrash() throws {
-        (ledger?.asked, ledger?.allowed) = (nil, Int(now().timeIntervalSince1970) + 3600)
+        ledger?.asked = nil
+        ledger?.allowed = Int(now().timeIntervalSince1970) + 3600
         try store.write(ledger, name)
     }
 
@@ -180,7 +185,7 @@ extension PersonalCatalog {
             if let words = note.reflection { edit("reflection") { PersonalEdit.reflection($0, from: words.old, to: words.new) } }
             for (key, words) in note.notes.sorted(by: { $0.key < $1.key }) where key.hasPrefix(MacShare.State.inline) { edit(key) { isOne ? PersonalEdit.mark($0, key: key, note: words.new) : nil } }
             // From the last one on, because the marks behind one that goes get other keys.
-            for key in note.removed.sorted(by: >) where key.hasPrefix(MacShare.State.inline) { edit(key) { isOne ? PersonalEdit.mark($0, key: key, note: nil) : nil } }
+            for key in note.removed.sorted(by: { $0.compare($1, options: .numeric) == .orderedDescending }) where key.hasPrefix(MacShare.State.inline) { edit(key) { isOne ? PersonalEdit.mark($0, key: key, note: nil) : nil } }
             if text != original {
                 try save(.init(request: note.request, wrote: LibraryWriter.hash(LibraryWriter.stored(text, replacing: original))))
                 try LibraryWriter.write(location, path: document.path, text: text, expected: original)

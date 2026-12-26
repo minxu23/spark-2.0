@@ -35,7 +35,7 @@ import SparkCore
         /// What the Mac could not take, by the digest of what was tried.
         var refused: String?
         var missed: [String]?
-        /// Marks that were not found here when both sides met. Whether a person took them away is not known, so they stay on the Mac.
+        /// Marks, tags and thoughts that were not found here when both sides met. Whether a person took them away is not known, so they stay on the Mac.
         var absent: [String]?
     }
 
@@ -507,6 +507,10 @@ import SparkCore
             for (key, id) in linked where !now.contains(key) {
                 if let index = record.highlights.firstIndex(where: { $0.id == id }), record.highlights[index].note == before[key]?.note ?? "" { record.highlights.remove(at: index) }
                 linked[key] = nil
+            }
+            if pair.base == nil {
+                absent += state.tags.filter { old.tags.contains($0) && !record.tags.contains($0) }.map { "tag:" + $0 }
+                if record.reflection.isEmpty, !state.reflection.isEmpty, state.reflection == old.reflection { absent.append("reflection") }
             }
             let tags = ArticleTags.joined(record.tags, state.tags, base: Set(old.tags))
             if Set(tags) != Set(record.tags) { record.setTags(tags) }

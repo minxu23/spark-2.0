@@ -27,7 +27,9 @@ extension MacSync {
                 }
                 if pair.isTrashed == true {
                     // Taken out of the trash again here. The Mac gets it anew.
-                    (contents.pairs[entry.id]?.isTrashed, contents.pairs[entry.id]?.text, contents.pairs[entry.id]?.content) = (nil, "", nil)
+                    contents.pairs[entry.id]?.isTrashed = nil
+                    contents.pairs[entry.id]?.text = ""
+                    contents.pairs[entry.id]?.content = nil
                     // Nothing else tells that it is to be sent.
                     contents.pairs[entry.id]?.rev = 0
                 }
@@ -75,10 +77,11 @@ extension MacSync {
 
     private func change(_ entry: LocalLibrary.Entry, _ client: MacClient) async throws -> Bool {
         guard var pair = contents.pairs[entry.id], entry.rev != pair.rev || pair.isHeld == true, let whole = try await library.whole(entry.id) else { return false }
-        if pair.content == whole.digest + whole.fileDigest, pair.isHeld != true {
-            // Only its place on the shelf changed.
+        if pair.content == whole.digest + whole.fileDigest {
+            // Only its place on the shelf changed. If the Mac has a newer text, nothing stands in its way.
             contents.pairs[entry.id]?.rev = entry.rev
-            return false
+            contents.pairs[entry.id]?.isHeld = nil
+            return pair.isHeld == true
         }
         // Its text came to be before both sides met, and nobody knows from which one.
         guard !pair.text.isEmpty || pair.content == nil else { return false }
@@ -105,7 +108,8 @@ extension MacSync {
         change.isTrash = true
         let done: MacShare.Done = try await client.call(MacShare.Operation.change.rawValue, Self.payload(change))
         guard done.outcome != .asked else { isAsked = true; return false }
-        (contents.pairs[entry.id]?.isTrashed, contents.pairs[entry.id]?.request) = (true, nil)
+        contents.pairs[entry.id]?.isTrashed = true
+        contents.pairs[entry.id]?.request = nil
         try save()
         return done.outcome == .written
     }
@@ -167,8 +171,10 @@ extension MacSync {
             let body = try await library.text(entry)
             note.added = await Self.surroundings(new, in: body, title: entry.title)
         }
-        if record.reflection != base.reflection { note.reflection = .init(old: base.reflection, new: record.reflection) }
-        (note.tagged, note.untagged) = (record.tags.filter { !base.tags.contains($0) }, base.tags.filter { !record.tags.contains($0) })
+        // What was missing from the first moment on stays on the Mac.
+        func isAbsent(_ name: String) -> Bool { pair.absent?.contains(name) == true }
+        if record.reflection != base.reflection, !(record.reflection.isEmpty && isAbsent("reflection")) { note.reflection = .init(old: base.reflection, new: record.reflection) }
+        (note.tagged, note.untagged) = (record.tags.filter { !base.tags.contains($0) }, base.tags.filter { !record.tags.contains($0) && !isAbsent("tag:" + $0) })
         let (starred, later) = (record.starred?.value ?? false, record.later?.value ?? false)
         if starred != base.starred { note.starred = starred }
         if later != base.later { note.later = later }
@@ -198,7 +204,7 @@ extension MacSync {
             now.marks[key] = nil
         }
         if let words = note.reflection, !missed.contains("reflection") { agreed.reflection = words.new }
-        if !missed.contains("tags") { agreed.tags = record.tags }
+        if !missed.contains("tags") { agreed.tags = record.tags + base.tags.filter { !record.tags.contains($0) && isAbsent("tag:" + $0) } }
         if let starred = note.starred { agreed.starred = starred }
         if let later = note.later { agreed.later = later }
         (now.base, now.request, now.missed) = (agreed, nil, nil)

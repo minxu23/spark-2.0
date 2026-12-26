@@ -137,7 +137,9 @@ final class PersonalServer: @unchecked Sendable {
         let head = "HTTP/1.1 \(reply.status) \(reply.status == 200 ? "OK" : "Refused")\r\nContent-Type: \(reply.isFile ? "application/octet-stream" : "application/json")\r\n"
             + "Content-Length: \(reply.body.count)\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
         connection.send(content: Data(head.utf8) + reply.body, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
-            // The other side closes first. This is only for one that does not.
+            // The other side closes first. Seeing that frees its place at once, for a device asks many times in a row.
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, _, _ in connection.cancel() }
+            // This is only for one that does not.
             self.queue.asyncAfter(deadline: .now() + 5) { connection.cancel() }
         })
     }
