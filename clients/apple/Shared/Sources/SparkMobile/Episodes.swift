@@ -98,10 +98,13 @@ import SparkCore
         var spent: [Date]?
         /// When the last brief was put on the list.
         var briefed: Date?
+        /// From where the one that is not written yet looks back.
+        var owed: Date?
     }
     @ObservationIgnored private var lacking = Set<String>()
     @ObservationIgnored private var spent = [Date]()
     @ObservationIgnored var briefed: Date?
+    @ObservationIgnored var owed: Date?
     /// The longest episode needs fewer questions. A text can be made so that every answer leaves something open.
     nonisolated static let mostQuestions = 400
     /// A source may bring any number of episodes, and each of them costs money.
@@ -154,7 +157,7 @@ import SparkCore
         guard !loaded else { return true }
         do {
             let data = try Data(contentsOf: file)
-            if let saved = try? JSONDecoder().decode(Saved.self, from: data) { (jobs, halt, lacking, spent, briefed) = (saved.jobs, saved.halt, saved.lacking ?? [], saved.spent ?? [], saved.briefed) }
+            if let saved = try? JSONDecoder().decode(Saved.self, from: data) { (jobs, halt, lacking, spent, briefed, owed) = (saved.jobs, saved.halt, saved.lacking ?? [], saved.spent ?? [], saved.briefed, saved.owed) }
         } catch CocoaError.fileReadNoSuchFile {} catch { return false }
         for index in jobs.indices where jobs[index].state == .running {
             // Otherwise a file that ends the app would end it again at every start.
@@ -188,7 +191,7 @@ import SparkCore
         guard loaded else { return }
         // Its loss would only empty the list of work.
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(Saved(jobs: jobs, halt: halt, lacking: lacking.isEmpty ? nil : lacking, spent: spent.isEmpty ? nil : spent, briefed: briefed)).write(to: file, options: LocalLibrary.workOptions)
+        try? JSONEncoder().encode(Saved(jobs: jobs, halt: halt, lacking: lacking.isEmpty ? nil : lacking, spent: spent.isEmpty ? nil : spent, briefed: briefed, owed: owed)).write(to: file, options: LocalLibrary.workOptions)
     }
 
     private func change(_ id: String, keeps: Bool = true, _ change: (inout Job) -> Void) {

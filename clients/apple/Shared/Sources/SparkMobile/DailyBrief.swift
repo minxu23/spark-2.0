@@ -158,7 +158,7 @@ enum PhoneBrief {
     }
 
     /// The beginning of words that nobody wrote for the card.
-    static func cut(_ text: String) -> String {
+    static func cut(_ text: String, to room: Double = room) -> String {
         let text = text.replacing(/\s*\n\s*/, with: " ")
         guard width(text) > room else { return text }
         var result = ""
@@ -308,16 +308,14 @@ extension Episodes {
 
     func startBrief(now: Date = .now) async {
         guard isBriefDue(now: now), let local = session?.local else { return }
-        // One that never got done leaves its days to the next.
-        var last = briefed
-        if let old = brief, case .brief(let since) = old.work { last = since }
-        let since = PhoneBrief.since(last, now: now), there = local.guests?.snapshot, states = local.store.states
+        // One that never got done leaves its days to the next, also when it was taken off the list.
+        let since = PhoneBrief.since(owed ?? briefed, now: now), there = local.guests?.snapshot, states = local.store.states
         guard let isThere = try? await library.hasBrief(since: PhoneBrief.day(now), states, there), !isThere,
               let news = try? await library.news(since: since, states, there), !news.isEmpty,
               // Another call may have been quicker.
               isBriefDue(now: now) else { return }
         for old in jobs where old.isBrief && old.state != .done { remove(old.id) }
-        briefed = now
+        (briefed, owed) = (now, since)
         add(PhoneBrief.newID, title: PhoneBrief.title(now), work: .brief(since: since))
         // It is no wish of the person, so it does not start again what was stopped.
         beginQuietly()
@@ -336,7 +334,8 @@ extension Episodes {
             step(id, "正在挑选最近的内容")
             guard let local = session?.local else { throw LocalLibrary.Problem.closed }
             let interests = await local.interests(now: .now), states = local.store.states, there = local.guests?.snapshot
-            let news = try await library.news(since: since, states, there)
+            // What came after it was begun belongs to the next one.
+            let end = Int((briefed ?? .now).timeIntervalSince1970), news = try await library.news(since: since, states, there).filter { $0.moment <= end }
             let items = try await Task.detached {
                 try PhoneBrief.choose(news, interests).compactMap { one in try one.words().map { (news: one, words: $0) } }
             }.value
@@ -354,10 +353,11 @@ extension Episodes {
             var (card, others) = PhoneBrief.fit(lead)
             if !card.contains(/\[\d+\]/) {
                 step(id, "正在把第一句改短")
-                let short = try await ask(desk, client)(PhoneBrief.shorter(lead), 500, 300)
+                // The brief itself is there and paid for, so nothing that goes wrong here may keep it away.
+                let short = (try? await ask(desk, client)(PhoneBrief.shorter(lead), 500, 300)) ?? ""
                 let again = PhoneBrief.fit(ReviewWriting.cited(short.replacing("\n", with: ""), count: used.count)).card
                 // Whatever the model does, the card is not left without its words or its source.
-                (card, others) = (again.contains(/\[\d+\]/) ? again : PhoneBrief.cut(lead.replacing(/\s*\[\d+\]/, with: "")) + "[1]", lead)
+                (card, others) = (again.contains(/\[\d+\]/) ? again : PhoneBrief.cut(lead.replacing(/\s*\[\d+\]/, with: ""), to: PhoneBrief.room - 1.3) + "[1]", lead)
             }
             try Task.checkCancellation()
             guard self.job(id)?.wish == job.wish else { throw Gone() }
@@ -369,6 +369,7 @@ extension Episodes {
                                                category: "简报", source: PhoneBrief.source)
         }
         guard let written else { throw Gone() }
+        owed = nil
         await library.forgetAnswers(for: desk)
         await session?.local?.changed(.init(kind: .doc, id: id), title: written.0, rev: written.1)
         return "已写好"

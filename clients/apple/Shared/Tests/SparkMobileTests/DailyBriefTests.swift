@@ -152,6 +152,34 @@ import Testing
         #expect(try await session.library!.text(try #require(try await briefs(session).first)).contains("很长很长"))
     }
 
+    /// The second question brings nothing, and the brief is there all the same.
+    @Test func aBriefDoesNotWaitForAShorterSentence() async throws {
+        world.answers { prompt in
+            if prompt.contains("改短") { throw URLError(.notConnectedToInternet) }
+            return String(repeating: "很长", count: 60) + "[1]。"
+        }
+        let session = try session(), episodes = try #require(session.episodes)
+        try await add(session, "a", "甲")
+        await session.writeBrief()
+        await episodes.finished()
+        #expect(episodes.jobs.first?.state == .done)
+        let words = try #require(await session.local?.edition()?.words)
+        #expect(words.hasSuffix("…[1]") && PhoneBrief.width(words) <= PhoneBrief.room, "\(words)")
+    }
+
+    @Test func oneTakenOffTheListAlsoLeavesItsDays() async throws {
+        world.answers { _ in "没有出处。" }
+        let session = try session(), episodes = try #require(session.episodes)
+        try await add(session, "a", "甲", hoursAgo: 20)
+        await session.writeBrief()
+        await episodes.finished()
+        episodes.clearDone()
+        world.answers { _ in "电网 [1]。" }
+        await episodes.startBrief(now: .now.addingTimeInterval(86_400))
+        await episodes.finished()
+        #expect(episodes.jobs.last?.state == .done && world.asked.last?.contains("《甲》") == true)
+    }
+
     @Test func theDayBeginsInTheMorning() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "Asia/Shanghai"))
