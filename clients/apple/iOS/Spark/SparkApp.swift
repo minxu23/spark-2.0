@@ -7,7 +7,8 @@ import SwiftUI
     @State private var session = MobileSession(store: KeychainStore(service: "com.minxu.spark2.beta.device"),
                                               notes: .applicationSupportDirectory.appending(path: "Reading"),
                                               library: LocalLibrary(.applicationSupportDirectory.appending(path: "Local")),
-                                              mac: KeychainStore(service: "com.minxu.spark2.beta.mac"))
+                                              mac: KeychainStore(service: "com.minxu.spark2.beta.mac"),
+                                              cable: CableLink())
     @State private var inbox = Inbox(folder: (Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String).flatMap(InboxFolder.shared(group:)))
     @State private var vault = Vault(.applicationSupportDirectory.appending(path: "Vault"))
     @Environment(\.scenePhase) private var phase
@@ -38,11 +39,12 @@ import SwiftUI
                     // Pages that waited while Spark stayed open.
                     for await path in NWPathMonitor() {
                         session.isOffline = path.status != .satisfied
+                        // A cable needs no network.
+                        session.mac?.resume()
                         guard !session.isOffline else { continue }
                         session.reconnect()
                         session.episodes?.resume()
                         await session.local?.clipper?.run()
-                        session.mac?.resume()
                         await session.librarySync?.resume()
                         await session.local?.refreshGuests(always: false)
                         await session.writeBrief()

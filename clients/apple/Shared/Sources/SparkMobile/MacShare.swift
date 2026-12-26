@@ -6,6 +6,8 @@ import SparkCore
 public enum MacShare {
     /// 8840 from the release on, like the other ports of Spark that have four digits then.
     public static let port: UInt16 = 18764
+    /// The port on the iPhone or iPad that the Mac dials over the cable.
+    public static let cablePort: UInt16 = 18765
     public static let largest: Int64 = 60 * 1024 * 1024
     /// For an iPad or a Duo.
     public static let largestThere: Int64 = 150 * 1024 * 1024
