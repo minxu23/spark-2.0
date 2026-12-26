@@ -42,7 +42,7 @@ data class ArticleText(val text: String, val spans: List<Span>) {
         private val WIKI_LINK = Regex("""\[\[([^\[\]\n]{1,400})\]\]""")
         private val BREAK = Regex("""<br\s*/?>""")
         private val STRONG = Regex("""\*\*(\S|\S.{0,1500}?\S)\*\*""")
-        private val MARKED = Regex("""==(\S|\S.{0,1500}?\S)==""")
+        private val MARKED = Regex("""(?<!=)==([^= \t\n](?:(?:=?[^=\n])*=?[^= \t\n])?)==(?!=)""")
         // A web address may hold `==`, as WeChat's do. The same rule as on the Web.
         private val ADDRESS = Regex("""(?<=\]\()<?(?:[^\s()<>]|\([^\s()]*\))+|https?://(?:[^\s<>\[\]()"'`\x{80}-\x{10FFFF}]|\([^\s()]*\))+""")
         private const val SIGN = '\uE010'

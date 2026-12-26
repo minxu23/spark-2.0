@@ -50,7 +50,7 @@ enum PersonalPatch {
         return end + 1
     }
 
-    private nonisolated(unsafe) static let mark = /==(?<words>[^=\n]+?)==(?<note>\[\^[^\]\n]+\])?/
+    private nonisolated(unsafe) static let mark = /==(?<words>[^= \t\n](?:(?:=?[^=\n])*=?[^= \t\n])?)==(?<note>\[\^[^\]\n]+\])?/
 
     /// A line without the signs of its marks.
     static func key(_ line: String) -> String {

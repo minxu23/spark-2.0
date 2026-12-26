@@ -12,7 +12,7 @@ struct ReadingParagraph: NSViewRepresentable {
     var markdown = false
     @Environment(\.colorScheme) private var scheme
 
-    private static let marks = try! NSRegularExpression(pattern: #"(?<!=)==([^=\n].*?)==(?!=)"#)
+    private static let marks = try! NSRegularExpression(pattern: #"(?<!=)==([^= \t\n](?:(?:=?[^=\n])*=?[^= \t\n])?)==(?!=)"#)
 
     func makeNSView(context: Context) -> ParagraphLabel {
         let field = ParagraphLabel(wrappingLabelWithString: "")

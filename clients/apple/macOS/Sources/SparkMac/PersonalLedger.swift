@@ -41,7 +41,7 @@ struct PersonalLedger: Codable, Equatable, Sendable {
     }
 
     /// Another number when articles are made in another way, so that everything is looked at again.
-    static let rules = 2
+    static let rules = 3
     /// A file that is being replaced or moved is missing for a moment. So long it has to be gone.
     static let patience = 600
     /// So many at once are rather a disk or a folder that is not there.

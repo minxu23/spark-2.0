@@ -115,7 +115,7 @@ function renderPart(doc,part) {
   const prefix = 'SPK'+crypto.getRandomValues(new Uint32Array(1))[0]+'T'
   const token = (type,value) => prefix+(tokens.push({type,value:showSigns(value)})-1)+'Z'
   // 代码优先。公式和划线定界符先占位，避免被 GFM 当成删除线、链接或转义。
-  const source = showSigns(hideSigns(doc.markdown).replace(/^(?: {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?^(?: {0,3})\1[ \t]*$|(`+)[^\n]*?\2|<!--[\s\S]*?-->|(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([^\n]+?\\\)|(?<![\\$\d])\$(?!\s|\$)[^$\n]+?(?<!\s)\$(?![\d$]))|(!?\[\[[^\]\n]+\]\])|(?<!=)==([^=\n](?:=?[^=\n])*)==(?!=)/gm,
+  const source = showSigns(hideSigns(doc.markdown).replace(/^(?: {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?^(?: {0,3})\1[ \t]*$|(`+)[^\n]*?\2|<!--[\s\S]*?-->|(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([^\n]+?\\\)|(?<![\\$\d])\$(?!\s|\$)[^$\n]+?(?<!\s)\$(?![\d$]))|(!?\[\[[^\]\n]+\]\])|(?<!=)==([^= \t\n](?:(?:=?[^=\n])*=?[^= \t\n])?)==(?!=)/gm,
     (whole,fence,code,math,wiki,mark) => {
       if (fence || code) return whole
       if (math) return token('math',math)
