@@ -18,7 +18,7 @@ extension PhoneResearch {
         var material: InvestmentValue?
     }
 
-    /// One project on one service.
+    /// One project for one account of a service.
     struct Upload: Codable, Sendable {
         var request = UUID().uuidString.lowercased()
         let kind, name, zone: String
@@ -146,21 +146,18 @@ extension PhoneResearch {
 
 extension Research {
     /// The service that projects of this phone can be put on. Nil when there is none, or it is too old for that.
-    public var uploadPlace: String? {
-        guard let connection = service, connection.info.investment?.upload == true else { return nil }
-        return connection.identity.service
-    }
+    var uploadPlace: Connection? { service.flatMap { $0.info.investment?.upload == true ? $0 : nil } }
 
     public func uploaded(_ id: String) async -> Int? {
-        guard let place = uploadPlace else { return nil }
+        guard let place = uploadPlace?.identity.file else { return nil }
         return await session?.library?.studies.uploaded(id, to: place)
     }
 
     /// Puts a project of this phone on the service. It stays on the phone as well, and the two go their own ways.
     public func upload(_ id: String) async -> String? {
-        guard Self.isOnPhone(id), let store = session?.library?.studies, let connection = service,
-              connection.info.investment?.upload == true else { return Self.gone }
-        let place = connection.identity.service, member = InvestmentValue.text(connection.info.member)
+        guard Self.isOnPhone(id), let store = session?.library?.studies, let connection = uploadPlace else { return Self.gone }
+        // By account, so that another account of the same service starts over.
+        let place = connection.identity.file, member = InvestmentValue.text(connection.info.member)
         do {
             var upload = try await store.upload(id, to: place)
             guard upload.finished == nil else { return nil }
@@ -195,7 +192,7 @@ extension ResearchFile {
     /// "Team" or "Cloud", when this project of the phone can be put there.
     public var uploadName: String? {
         guard Research.isOnPhone(id), let place = research?.uploadPlace else { return nil }
-        return place == ServiceMode.team.rawValue ? "Team" : "Cloud"
+        return place.service == .team ? "Team" : "Cloud"
     }
 
     public func uploaded() async -> Int? { await research?.uploaded(id) }
