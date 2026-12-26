@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -1387,20 +1388,30 @@ let x = 1
         screen.onNodeWithText("读书笔记").performScrollTo().performClick()
         waitFor("划线最多的主题，共4处")
         shot("100-look-back")
-        screen.onNodeWithText("写批注").performSemanticsAction(SemanticsActions.OnClick)
+        // As on the iPhone, the page begins with what has words of the person, which nothing has yet.
+        screen.onNodeWithText("有批注").performClick()
+        screen.onNodeWithText("全部").performClick()
+        waitFor("有划线的文章")
+        screen.onNodeWithText("具身智能的一年").performClick()
+        waitFor("划线和批注")
+        screen.onNodeWithText("第二段也值", substring = true).performSemanticsAction(SemanticsActions.OnLongClick)
         screen.onAllNodes(hasSetTextAction()).onLast().performTextInput("以后再看")
         shot("101-remark")
         screen.onNodeWithText("完成").performClick()
         waitFor("批注：以后再看")
-        screen.onNodeWithText("查看划线").performClick()
+        shot("101b-article-notes")
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("我批注过的一句")
+        waitFor("1处划线，1条批注")
+        shot("103-notes")
+        screen.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(hasText("查看划线"))
+        screen.onNodeWithText("查看划线").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("近7天，4处划线")
         shot("102-marks")
         screen.onNodeWithContentDescription("返回").performClick()
-        waitFor("2篇，4处划线")
-        waitFor("2处划线，1条批注")
-        shot("103-notes")
-        screen.onNodeWithText("有批注").performClick()
-        waitFor("2处划线，1条批注")
+        waitFor("有划线的文章")
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.onNodeWithText("书架").performClick()
         screen.onNodeWithText("主题").performClick()
         waitFor("4个")
         shot("104-topics")
@@ -1439,10 +1450,12 @@ let x = 1
         screen.onNodeWithContentDescription("返回").performClick()
         waitFor("5个")
         screen.onNodeWithContentDescription("返回").performClick()
+        screen.onNodeWithText("复盘").performClick()
         screen.onNodeWithText("读书笔记").performScrollTo().performClick()
-        waitFor("不准确")
+        waitFor("我批注过的一句")
+        screen.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(hasText("不准确"))
         shot("107b-again")
-        screen.onNodeWithText("不准确").performScrollTo().performClick()
+        screen.onNodeWithText("不准确").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("划线最多的主题", gone = true)
         screen.onNodeWithText("我的").performClick()
         shot("108-mine")
@@ -1452,6 +1465,82 @@ let x = 1
         screen.onNodeWithText("commonmark-java").performScrollTo().performClick()
         waitFor("Redistribution")
         shot("109-license")
+    }
+
+    /** An article as it lies in the library, of a category and a source that only a subscription or a service gives. */
+    private fun lay(id: String, title: String, category: String, source: String, updated: Long, body: String = "这是正文。", track: String? = null, number: Int? = null, seconds: Int = 1500, link: String? = null) {
+        val folder = File(app.filesDir, "Library/Documents/$id")
+        File(folder, "files").mkdirs()
+        File(folder, "body-1.md").writeText(body)
+        val entry = org.json.JSONObject(mapOf("version" to 1, "id" to id, "title" to title, "rev" to 1, "created" to updated, "updated" to updated,
+                                              "category" to category, "source" to source, "summary" to "", "seconds" to seconds))
+        track?.let { entry.put("track", it) }
+        number?.let { entry.put("number", it) }
+        link?.let { entry.put("link", it) }
+        File(folder, "entry.json").writeText(entry.toString())
+    }
+
+    @Test fun meetingsAndProgrammesStandAsSuch() {
+        val now = System.currentTimeMillis() / 1000
+        val meeting = "2026 OCP APAC Summit"
+        lay("m1", "Opening Remarks | $meeting", "会议", meeting, now - 500, track = "主会场", number = 1, seconds = 480)
+        lay("m2", "Liquid cooling for dense racks presented by Ann Lee | $meeting", "会议", meeting, now - 400, track = "散热", number = 2)
+        lay("m3", "Power delivery at rack scale | $meeting", "会议", meeting, now - 300, track = "散热", number = 3)
+        lay("ms", "大会总结 $meeting", "会议", meeting, now - 100, body = "# 大会总结\n\n## 大会概览\n\n重点是散热和新材料。")
+        lay("m4", "A talk of another meeting", "会议", "2026 Ascent", now - 90_000, number = 1)
+        val show = "All-In"
+        lay("p1", "芯片还缺多久，以及谁在花钱", "播客", show, now - 3_000, seconds = 4200)
+        lay("p2", "机器人进工厂的第一年", "播客", show, now - 3_000_000, seconds = 3600)
+        lay("p3", "一分钟看懂液冷", "播客", show, now - 2_000, seconds = 60, link = "https://www.youtube.com/shorts/bbbbbbbbbbb")
+        lay("p4", "AI的电费谁来付", "播客", show, now - 1_000, body = "<!-- summit2md -->\n\n### 主题综述\n\n几期节目都谈到电费。", seconds = 0)
+        lay("p0", "All-In 节目总结", "播客", show, now - 800, body = "# 节目总结\n\n介绍。")
+        lay("q1", "数据库的下一个十年", "播客", "硅谷早知道", now - 9_000)
+        start()
+        screen.onNodeWithText("书架").performClick()
+        screen.onNodeWithText("会议").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("2场，4个议题")
+        shot("120-meetings")
+        screen.onNodeWithText(meeting).performClick()
+        waitFor("阅读大会总结")
+        shot("121-meeting")
+        screen.onNodeWithText("散热").performClick()
+        waitFor("presented by Ann Lee")
+        shot("122-track")
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.onNodeWithText("按日期").performClick()
+        waitFor("Power delivery at rack scale")
+        screen.onNode(hasSetTextAction()).performTextInput("liquid")
+        waitFor("1个结果")
+        shot("123-meeting-search")
+        screen.onNodeWithText("Liquid cooling for dense racks").performClick()
+        wait { texts().any { "这是正文" in it.text } }
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("1个结果")
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("2场，4个议题")
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.onNodeWithText("播客").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("2个节目，4期")
+        shot("124-podcasts")
+        screen.onNodeWithText("按节目").performClick()
+        screen.onNodeWithText("按时间").performClick()
+        waitFor("数据库的下一个十年")
+        shot("125-by-time")
+        screen.onNodeWithText("All-In").performClick()
+        waitFor("阅读节目总结")
+        waitFor("简讯")
+        shot("126-show")
+        screen.onNodeWithText("综述").performClick()
+        waitFor("AI的电费谁来付")
+        waitFor("机器人进工厂的第一年", gone = true)
+        shot("127-roundups")
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.onNodeWithContentDescription("返回").performClick()
+        // The page of the reports lists what Spark 1.0 wrote about one theme.
+        screen.onNodeWithText("复盘").performClick()
+        screen.onNodeWithText("复盘报告").performScrollTo().performClick()
+        waitFor("主题综述")
+        shot("128-reports")
     }
 
     /** A PDF with these pages of lines. */

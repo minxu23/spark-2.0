@@ -75,6 +75,7 @@ data class ShelfItem(
     /** The version of what this person keeps about it. */ val personal: Int? = null,
     /** The revision that brought the present text. Sharing raises only [rev]. */ val textRev: Int? = null,
     /** Set in the lists of this phone, for what only the connected service has. */ val away: Away? = null,
+    /** Of a talk at a meeting: its track, and its place in the agenda. Older services leave them out. */ val track: String? = null, val number: Int? = null,
 ) {
     enum class Away {
         /** The person's own article, whose text is not on this phone yet. */

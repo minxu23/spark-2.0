@@ -15,6 +15,18 @@ class LookBackTest {
         LookBack.Companion.Read(ShelfItem.Key(ResourceKind.DOC, id), id, opened, marks, tags.toList(), marks.isNotEmpty())
     private fun look(all: List<LookBack.Companion.Read>, wrong: Map<String, Long> = emptyMap(), now: Long = NOW) = LookBack.of(all, wrong, 0, 0, now)
 
+    @Test fun theNotesOfOneArticleReadInTheOrderOfItsText() {
+        val later = mark(1, "后一段", "这一句").copy(paragraph = 2)
+        val part = mark(2, "前一段的上半").copy(paragraph = 0)
+        // Marked in one go with the part before it, and a copy of it under another name has the note.
+        val rest = part.copy(id = "rest", paragraph = 1, quote = "下半")
+        val kept = passages(ShelfItem.Key(ResourceKind.DOC, "a"), "题", listOf(later, rest, part, rest.copy(note = "整段的批注"), later.copy(note = "另一份批注")))
+        assertEquals(listOf("前一段的上半\n下半", "后一段"), kept.map { it.words })
+        assertEquals(listOf("整段的批注", "这一句\n\n另一份批注"), kept.map { it.note })
+        // Words that this phone does not keep still count, with what was written below them.
+        assertEquals(listOf(""), passages(ShelfItem.Key(ResourceKind.DOC, "a"), "题", listOf(mark(1, null, "批注"))).map { it.words })
+    }
+
     @Test fun theTopicOfTheWeekNeedsMoreThanThreeHighlights() {
         assertNull(look(listOf(read("a", List(3) { mark(1) }, "甲"))).top)
         // Those of an earlier week do not help.

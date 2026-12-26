@@ -197,7 +197,7 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
                             is Arrival.Article -> if (folds && folded?.holds(one.item) == true) folded.rule(one.item).let { rule ->
                                 FoldedRow(connection, one.item, rule, place) { place.open(if (rule != null) ShelfFilter(fold = rule) else ShelfFilter(source = one.item.source.orEmpty())) }
                             } else ItemRow(connection, one.item, Listed(), work, place) { place.today = one.item.key }
-                            is Arrival.Batch -> BatchRow(one) { place.open(ShelfFilter(category = one.category, source = one.name)) }
+                            is Arrival.Batch -> BatchRow(one) { if (connection.isLocal) place.gather(one.category, one.name) else place.open(ShelfFilter(category = one.category, source = one.name)) }
                         }
                     }
                 }

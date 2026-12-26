@@ -545,7 +545,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         val row = rows[remote]
         check()
         val known = pairs.entries.firstOrNull { it.value.remote == remote }?.toPair()
-        val new = Brought(content.title, content.body!!, row?.category.orEmpty(), row?.source.orEmpty(), row?.updated, there.files, account)
+        val new = Brought(content.title, content.body!!, row?.category.orEmpty(), row?.source.orEmpty(), row?.updated, there.files, account, row?.track?.ifEmpty { null }, row?.number)
         fun agree(id: String, own: Int) {
             pairs[id] = Pair(remote, content.rev, own, there.digest, there.fileDigest, content.title, shared = content.shared == true, state = pairs[id]?.state, listed = pairs[id]?.listed)
             // Both sides know each other again, so a later text there that happens to be the same did not come from here.

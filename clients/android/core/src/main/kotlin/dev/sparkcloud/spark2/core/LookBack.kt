@@ -87,5 +87,48 @@ suspend fun Connection.dismiss(top: LookBack.Top) {
     store.touch()
 }
 
+/** What was marked and written about one article, as the cards of 「读书笔记」 and the page of one article show it. */
+data class ArticleNotes(val article: ShelfItem.Key, val title: String, /** In the order of the text. The words are empty where a phone does not keep them. */ val quotes: List<LookBack.Quote>, val reflection: String) {
+    val remarks get() = quotes.count { it.note.isNotBlank() }
+    /** Unix seconds of the newest highlight. */
+    val latest get() = quotes.maxOfOrNull { it.created }
+    /** What the line below the title says: what was written after reading, else the first note, else the first words that were marked. */
+    val line get() = reflection.ifEmpty { quotes.firstOrNull { it.note.isNotBlank() }?.note ?: quotes.firstOrNull { it.words.isNotEmpty() }?.words.orEmpty() }
+}
+
+/** By article, what the person marked and wrote. Null when the library cannot be read now. */
+suspend fun Connection.articleNotes(): Map<ShelfItem.Key, ArticleNotes>? {
+    val library = library ?: return null
+    val own = try { library.all().filter { !it.archived } } catch (_: LocalLibrary.Problem) { return null }
+    val away = guests?.meld?.guests?.values?.map { it.row }.orEmpty()
+    return (own.map { ShelfItem.Key(ResourceKind.DOC, it.id) to it.title } + away.map { it.key to it.title }).mapNotNull { (key, title) ->
+        val records = records(key)
+        if (records.none { it.hasNotes }) return@mapNotNull null
+        key to ArticleNotes(key, title, passages(key, title, records.flatMap { it.highlights }), records.map { it.reflection.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n\n"))
+    }.toMap()
+}
+
+/**
+ * The highlights in the order of the text. What two names of an article say about one of them is all kept, and what was marked in one go
+ * over several paragraphs reads as one, with the note that stands at its end. As `ArticleNotes.passages` in LookBack.swift.
+ */
+internal fun passages(article: ShelfItem.Key, title: String, all: List<Highlight>): List<LookBack.Quote> {
+    val found = all.groupBy { it.key }.values.map { same ->
+        same.first() to LookBack.Quote(article, title, same.first().id, same.firstNotNullOfOrNull { it.quote?.takeIf(String::isNotBlank) }.orEmpty(),
+                                       same.map { it.note }.filter { it.isNotBlank() }.distinct().joinToString("\n\n"), same.first().created)
+    }.sortedWith(compareBy<Pair<Highlight, LookBack.Quote>>({ if (it.first.section == ReadingSection.SUMMARY) 0 else 1 }, { it.first.paragraph }, { it.first.leaf }, { it.first.start }))
+    val joined = mutableListOf<Pair<Highlight, LookBack.Quote>>()
+    for (one in found) {
+        val last = joined.lastOrNull()
+        // The parts of one go were made at the same moment.
+        if (last != null && last.second.note.isEmpty() && last.first.section == one.first.section && last.second.created == one.second.created) {
+            joined[joined.lastIndex] = last.first to last.second.copy(words = listOf(last.second.words, one.second.words).filter { it.isNotEmpty() }.joinToString("\n"),
+                                                                      // A note written now goes to the last part, so that the parts stay together.
+                                                                      id = one.second.id, note = one.second.note)
+        } else joined += one
+    }
+    return joined.map { it.second }
+}
+
 /** The page of an article whose notes are shown without opening it. */
 fun Connection.noted(article: ShelfItem.Key): ReaderPage? = page(article)?.also { it.refresh() }

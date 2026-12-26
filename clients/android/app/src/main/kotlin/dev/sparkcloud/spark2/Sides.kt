@@ -1,6 +1,31 @@
 package dev.sparkcloud.spark2
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.draw.rotate
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import kotlinx.coroutines.launch
+import dev.sparkcloud.spark2.core.gathered
+import dev.sparkcloud.spark2.core.articleNotes
+import dev.sparkcloud.spark2.core.Talk
+import dev.sparkcloud.spark2.core.ShelfItem
+import dev.sparkcloud.spark2.core.ResourceKind
+import dev.sparkcloud.spark2.core.ArticleNotes
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -78,6 +103,8 @@ sealed interface Side {
     data class Topic(val name: String) : Side
     /** The latest highlights about the topic of the week. */
     data object Marks : Side
+    /** What was marked and written about one article. */
+    data class Noted(val article: ShelfItem.Key) : Side
     /** What a Cloud offers to all its members, on the shelf. */
     enum class Public(val title: String) : Side { LATEST("最新"), SOURCES("来源"), POSTS("广场"), OWN("我发布的") }
 
@@ -95,6 +122,8 @@ sealed interface Side {
             Topics -> "topics"
             Alike -> "alike"
             Marks -> "marks"
+            // What came from a service is not there after a new start.
+            is Noted -> if (article.isAway) "" else "noted ${article.kind.name} ${article.id}"
             is Kind -> (if (isSingle) "single " else "kind ") + kind.name
             is Topic -> "topic $name"
             // It needs the connection, which is not there at once after a new start.
@@ -110,6 +139,7 @@ sealed interface Side {
                 "topics" -> Topics
                 "alike" -> Alike
                 "marks" -> Marks
+                "noted" -> name.split(' ', limit = 2).takeIf { it.size == 2 }?.let { (kind, id) -> ResourceKind.entries.firstOrNull { it.name == kind }?.let { Noted(ShelfItem.Key(it, id)) } }
                 "topic" -> Topic(name)
                 "kind", "single" -> dev.sparkcloud.spark2.core.Topics.Kind.entries.firstOrNull { it.name == name }?.let { Kind(it, saved.startsWith("single")) }
                 else -> null
@@ -158,16 +188,17 @@ private fun MobileSession.show(connection: Connection, quote: LookBack.Quote, pl
 fun SidePage(connection: Connection, place: Place, look: Side, covered: Boolean) = key(look) {
     val back = { place.endLook() }
     BackHandler(!covered) { back() }
-    val beside = listOf("读书笔记" to Side.Notes, "复盘报告" to Side.Reports, "主题" to Side.Topics).map { (title, one) -> Sibling(title, one == look) { if (one != look) place.turn(one) } }
+    val beside = listOf("读书笔记" to Side.Notes, "复盘报告" to Side.Reports).map { (title, one) -> Sibling(title, one == look) { if (one != look) place.turn(one) } }
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         when (look) {
-            Side.Notes -> Noted(connection, place, covered) { SubTop("读书笔记", back, beside) { PictureButton(R.drawable.search, "搜索") { place.search(ShelfFilter(list = ShelfFilter.Collected.NOTES)) } } }
+            Side.Notes -> Noted(connection, place) { SubTop("读书笔记", back, beside) { PictureButton(R.drawable.search, "搜索") { place.search(ShelfFilter(list = ShelfFilter.Collected.NOTES)) } } }
             Side.Reports -> Reports(connection, place, covered) { SubTop("复盘报告", back, beside) { PictureButton(R.drawable.search, "搜索") { place.search(ShelfFilter(category = "报告")) } } }
-            Side.Topics -> AllTopics(connection, place) { SubTop("主题", back, beside) { PictureButton(R.drawable.search, "搜索") { place.searchTopics() } } }
+            Side.Topics -> AllTopics(connection, place) { SubTop("主题", back) { PictureButton(R.drawable.search, "搜索") { place.searchTopics() } } }
             is Side.Kind -> OneKind(connection, place, look) { SubTop(look.kind.title + if (look.isSingle) "，仅1篇" else "", back) }
             Side.Alike -> Alike(connection, place) { SubTop("相近主题", back) }
             is Side.Topic -> OneTopic(connection, place, look.name, covered, back)
             Side.Marks -> Marks(connection, place) { SubTop(it, back) }
+            is Side.Noted -> ArticleNotesPage(connection, place, look.article, back)
             is Side.Public -> PublicPage(connection, place, look, back)
             Side.Projects -> ProjectsPage(place, back)
             is Side.Project -> ProjectPage(place, look, back)
@@ -176,29 +207,56 @@ fun SidePage(connection: Connection, place: Place, look: Side, covered: Boolean)
     }
 }
 
+/** The articles with highlights, notes or thoughts, under a sentence that was written about. */
 @Composable
-private fun ColumnScope.Noted(connection: Connection, place: Place, covered: Boolean, top: @Composable () -> Unit) {
-    var isRemarked by rememberSaveable { mutableStateOf(false) }
+private fun ColumnScope.Noted(connection: Connection, place: Place, top: @Composable () -> Unit) {
+    // Only the phone knows which articles have words of the person; a service has all that are marked.
+    val isRemarked = !place.showsAllNotes && connection.isLocal
+    var menu by remember { mutableStateOf(false) }
     val filter = ShelfFilter(list = if (isRemarked) ShelfFilter.Collected.REMARKED else ShelfFilter.Collected.NOTES)
     val list = connection.list(filter)
+    val state by list.state.collectAsStateWithLifecycle()
     val back = rememberLookBack(connection)
-    val work = remember(list) { RowWork() }
+    val stamp by connection.store.stamp.collectAsStateWithLifecycle()
+    val changes by connection.changes.collectAsStateWithLifecycle()
+    var notes by remember(connection) { mutableStateOf<Map<ShelfItem.Key, ArticleNotes>>(emptyMap()) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(list) { if (!list.state.value.loaded || list.isStale) list.reload() }
-    top()
-    Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).heightIn(min = 48.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Text(back?.let { if (isRemarked) "${it.remarked}篇" else "${it.noted}篇，${it.marks}处划线" }.orEmpty(), Modifier.weight(1f), color = Spark.colors.muted, style = Spark.status)
-        Choice("全部", !isRemarked) { isRemarked = false }
-        Choice("有批注", isRemarked) { isRemarked = true }
+    LaunchedEffect(connection, stamp, changes) {
+        connection.articleNotes()?.let { notes = it }
+        if (list.state.value.loaded && list.isStale) list.reload()
     }
-    Rows(connection, list, place, place.rows(filter), Modifier.weight(1f), today = false, work = work, covered = covered, note = { connection.jottings(it).toString() }, reload = { list.reload(); connection.refreshGuests() },
-         empty = { Note(if (isRemarked) "暂无批注。" else "暂无笔记。阅读时选中文字，可以划线和写批注。") }, show = { place.open = it.key }) {
-        if (back != null) earlier(connection, place, back)
+    top()
+    val said = back?.quotes.orEmpty().filter { it.note.isNotBlank() }
+    val count = back?.let { if (isRemarked) it.remarked else it.noted }
+    LazyColumn(Modifier.weight(1f).fillMaxWidth(), place.rows(filter), PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (said.isNotEmpty()) item("card") { AnnotatedCard(connection, place, said) }
+        item("head") {
+            Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 10.dp).heightIn(min = 48.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                Text(if (isRemarked) "有批注的文章" else "有划线的文章", Modifier.semantics { heading() }, fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
+                Text(count?.let { "${it}篇" }.orEmpty(), Modifier.weight(1f), Spark.colors.muted, style = Spark.meta)
+                if (connection.isLocal) Box {
+                    Row(Modifier.heightIn(min = 48.dp).clickable(onClickLabel = "换一种显示", role = Role.DropdownList) { menu = true }, Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+                        Text(if (isRemarked) "有批注" else "全部", color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.SemiBold)
+                        Icon(painterResource(R.drawable.chevron), null, Modifier.size(12.dp).rotate(90f), Spark.colors.accent)
+                    }
+                    DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.bar) {
+                        for ((name, value) in listOf("全部" to false, "有批注" to true)) DropdownMenuItem({ Text(name, fontWeight = if (value == isRemarked) FontWeight.SemiBold else FontWeight.Normal) }, { menu = false; place.showsAllNotes = !value })
+                    }
+                }
+            }
+        }
+        state.problem?.let { problem -> item("problem") { Inset { Note(problem, "重试") { scope.launch { list.reload() } } } } }
+        items(state.items, { "noted ${it.key}" }) { item -> NoteCard(connection, place, item, notes[item.key]) }
+        if (state.hasMore && state.problem == null) item("more ${state.items.size}") { LaunchedEffect(state.loading) { if (!state.loading) scope.launch { list.loadMore() } } }
+        if (state.loaded && state.items.isEmpty() && !state.hasMore) item("empty") { Inset { Note(if (isRemarked) "暂无批注。" else "暂无笔记。阅读时选中文字，可以划线和写批注。") } }
+        if (back != null) lately(connection, place, back)
     }
 }
 
-/** What was read and marked lately, the topic of these days, and a highlight of an earlier day. */
-private fun LazyListScope.earlier(connection: Connection, place: Place, back: LookBack) {
-    item("days") { Wide { Text("近7天，阅读${back.read}篇，划线${back.marked}处", color = Spark.colors.muted, style = Spark.status) } }
+/** What was read and marked lately, and the topic of these days. */
+private fun LazyListScope.lately(connection: Connection, place: Place, back: LookBack) {
+    item("days") { Wide { Text("近7天，阅读${back.read}篇，划线${back.marked}处", Modifier.padding(top = 18.dp), Spark.colors.muted, style = Spark.status) } }
     back.top?.let { top ->
         item("top topic") {
             SectionTitle(top.name)
@@ -212,31 +270,169 @@ private fun LazyListScope.earlier(connection: Connection, place: Place, back: Lo
             }
         }
     }
-    back.quotes.takeIf { it.isNotEmpty() }?.let { all ->
-        item("quote") {
-            val at = all.indexOfFirst { it.article.id to it.id == place.quote }.coerceAtLeast(0)
-            val quote = all[at]
-            val session = session
-            val dark = Spark.colors.isDark
-            Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp, vertical = 8.dp).clip(RoundedCornerShape(26.dp))
-                       .background(Spark.colors.accent).drawBehind { if (!dark) topLight() }.heightIn(min = 212.dp).padding(20.dp), Arrangement.spacedBy(10.dp)) {
-                val words = if (dark) Spark.colors.paper else Color.White
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Text("往期划线", color = words.copy(alpha = 0.78f), style = Spark.meta)
-                    if (all.size > 1) Text("换一条", Modifier.clickable(role = Role.Button) { place.quote = all[(at + 1) % all.size].let { it.article.id to it.id } }.padding(vertical = 6.dp), words, style = Spark.meta, fontWeight = FontWeight.SemiBold)
-                }
-                Text(quote.words, Modifier.clickable(onClickLabel = "打开这一处", role = Role.Button) { session.show(connection, quote, place) }, words, fontSize = 18.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, maxLines = 6, overflow = TextOverflow.Ellipsis)
-                if (quote.note.isNotEmpty()) Text("批注：${quote.note}", color = words, style = Spark.note, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Text("${quote.title}，${shortDay(quote.created)}", color = words.copy(alpha = 0.78f), style = Spark.meta, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(if (quote.note.isEmpty()) "写批注" else "改批注", Modifier.clickable(role = Role.Button) { connection.noted(quote.article)?.let { place.over = Place.Over.Mark(it, quote.id) } }.padding(vertical = 6.dp),
-                     words, style = Spark.status, fontWeight = FontWeight.SemiBold)
+}
+
+/** One of the sentences something was written about, to come across again. */
+@Composable
+private fun AnnotatedCard(connection: Connection, place: Place, all: List<LookBack.Quote>) {
+    val at = all.indexOfFirst { it.article.id to it.id == place.quote }.coerceAtLeast(0)
+    val quote = all[at]
+    val session = session
+    val dark = Spark.colors.isDark
+    val words = Color.White
+    val faint = Color.White.copy(alpha = 0.8f)
+    Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 6.dp, bottom = 4.dp)) {
+        // The accent of the dark is light, so it is taken down towards the page.
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Spark.colors.accent)
+                   .drawBehind { if (dark) drawRect(Color(0xFF101216).copy(alpha = 0.45f)) else topLight() }.heightIn(min = 212.dp).padding(horizontal = 20.dp, vertical = 18.dp)) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text("我批注过的一句", color = faint, style = Spark.meta)
+                if (all.size > 1) Text("换一条", Modifier.clickable(role = Role.Button) { place.quote = all[(at + 1) % all.size].let { it.article.id to it.id } }.padding(vertical = 6.dp), words, style = Spark.meta, fontWeight = FontWeight.SemiBold)
+            }
+            Column(Modifier.fillMaxWidth().padding(top = 28.dp).clickable(onClickLabel = "打开这一处", role = Role.Button) { session.show(connection, quote, place) }) {
+                Text(quote.words.replace('\n', ' '), color = words, fontSize = 18.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(quote.note.replace('\n', ' '), Modifier.padding(top = 6.dp), faint, style = Spark.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(quote.title, Modifier.padding(top = 12.dp), faint, style = Spark.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
+/** A card with a thin edge, for an article in the list and for what was written after it. */
+@Composable
+private fun Modifier.noteBox(): Modifier {
+    val shape = RoundedCornerShape(16.dp)
+    return clip(shape).background(Color.White.copy(alpha = if (Spark.colors.isDark) 0.05f else 0.62f)).border(1.dp, Spark.colors.rule, shape)
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun NoteCard(connection: Connection, place: Place, item: ShelfItem, known: ArticleNotes?) {
+    var menu by remember { mutableStateOf(false) }
+    var finger by remember { mutableStateOf(DpOffset.Zero) }
+    Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp, vertical = 5.dp).finger { finger = it }) {
+        Column(Modifier.fillMaxWidth().noteBox().combinedClickable(role = Role.Button, onLongClickLabel = "更多操作", onLongClick = { menu = true }) {
+            // Without what the person wrote, only a service has it, and the article itself shows it.
+            if (known == null) { connection.page(item); place.open = item.key } else place.look(Side.Noted(item.key))
+        }.padding(horizontal = 15.dp, vertical = 14.dp)) {
+            Text(item.title, fontSize = 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val line = known?.line.orEmpty()
+            if (line.isNotEmpty()) Text(line.replace('\n', ' '), Modifier.padding(top = 6.dp), style = Spark.note, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth().padding(top = 9.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                if (known?.reflection?.isNotEmpty() == true) Text("读后感", Modifier.clip(CircleShape).background(Spark.colors.side).padding(horizontal = 7.dp, vertical = 2.dp), Spark.colors.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                val counts = if (known == null) connection.jottings(item).toString() else listOfNotNull("${known.quotes.size}处划线", "${known.remarks}条批注".takeIf { known.remarks > 0 }).joinToString("，")
+                Text(counts, Modifier.weight(1f), Spark.colors.muted, fontSize = 12.sp)
+                known?.latest?.let { Text(if (isToday(it)) "今天" else shortDay(it), color = Spark.colors.muted, fontSize = 12.sp) }
+            }
+        }
+        FingerMenu(menu, finger, { menu = false }) { ItemActions(connection, item, place, isRow = true) { menu = false } }
+    }
+}
+
+/** What was marked and written about one article. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ColumnScope.ArticleNotesPage(connection: Connection, place: Place, article: ShelfItem.Key, back: () -> Unit) {
+    val stamp by connection.store.stamp.collectAsStateWithLifecycle()
+    val changes by connection.changes.collectAsStateWithLifecycle()
+    var notes by remember(connection, article) { mutableStateOf<ArticleNotes?>(null) }
+    var item by remember(connection, article) { mutableStateOf<ShelfItem?>(null) }
+    var isRead by remember(connection, article) { mutableStateOf(false) }
+    // Kept in the place, so that the page is as it was after a look at the article.
+    val page = "notes ${article.kind} ${article.id}"
+    val onlyRemarked = place.picks[page] != null
+    val session = session
+    val context = LocalContext.current
+    LaunchedEffect(connection, article, stamp, changes) {
+        item = connection.row(article)?.let(connection::merged)
+        notes = connection.articleNotes()?.get(article)
+        isRead = true
+    }
+    val now = notes
+    val row = item
+    val all = now?.quotes.orEmpty()
+    val quotes = all.filter { !onlyRemarked || it.note.isNotBlank() }
+    val reflection = now?.reflection.orEmpty()
+    val title = row?.title ?: now?.title.orEmpty()
+    fun noted() = connection.noted(article)
+    SubTop("读书笔记", back)
+    LazyColumn(Modifier.weight(1f).fillMaxWidth(), place.gatheredRows(page), PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (isRead && row == null && now == null) item("gone") { Inset { Note("这一篇已经不在资料库里。") } }
+        else item("head") {
+            Wide {
+                Text(title, Modifier.padding(top = 6.dp).semantics { heading() }, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold)
+                val from = listOfNotNull(row?.source, row?.category).firstOrNull { it.isNotEmpty() }
+                Meta(listOfNotNull(from, row?.updated?.let { if (isToday(it)) "今天" else shortDay(it) }, "${all.size}处划线".takeIf { now != null }, now?.remarks?.takeIf { it > 0 }?.let { "${it}条批注" }).joinToString("，"),
+                     Modifier.padding(top = 6.dp))
+                Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(24.dp)) {
+                    // As 「导出笔记」 writes them.
+                    PlainLink("复制或分享") {
+                        val parts = listOf("# $title", reflection) + all.flatMap { listOf(if (it.words.isEmpty()) "" else "> " + it.words.replace("\n", "\n> "), it.note) }
+                        context.share(title, parts.filter { it.isNotEmpty() }.joinToString("\n\n") + "\n")
+                    }
+                    PlainLink("打开原文") { row?.let { connection.page(it); place.open = article } }
+                }
+                if (reflection.isEmpty()) Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(16.dp)).dashed(Spark.colors.accent)
+                                                  .clickable(role = Role.Button) { noted()?.let { place.over = Place.Over.Notes(it) } }.padding(horizontal = 15.dp, vertical = 14.dp)) {
+                    Column {
+                        Text("写读后感", style = Spark.body, fontWeight = FontWeight.SemiBold)
+                        Meta("这篇读完，最想记住的是什么")
+                    }
+                } else Column(Modifier.fillMaxWidth().padding(top = 8.dp).noteBox().padding(horizontal = 15.dp, vertical = 8.dp)) {
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        Meta("读后感")
+                        PlainLink("改") { noted()?.let { place.over = Place.Over.Notes(it) } }
+                    }
+                    Text(reflection, Modifier.padding(bottom = 8.dp), fontSize = 16.sp, lineHeight = 26.sp)
+                }
+                if (all.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    Text("划线和批注", Modifier.weight(1f).semantics { heading() }, Spark.colors.muted, style = Spark.meta)
+                    if (all.any { it.note.isNotBlank() }) {
+                        Choice("全部", !onlyRemarked) { place.picks.remove(page) }
+                        Choice("有批注", onlyRemarked) { place.picks[page] = "" }
+                    }
+                }
+            }
+        }
+        items(quotes, { "quote ${it.id}" }) { quote ->
+            val write = { noted()?.let { place.over = Place.Over.Mark(it, quote.id) }; Unit }
+            Wide {
+                Text(quote.words.ifEmpty { "找不到这处原文" }, color = if (quote.words.isEmpty()) Spark.colors.muted else Spark.colors.ink, modifier = Modifier.fillMaxWidth().combinedClickable(role = Role.Button, onClickLabel = "打开这一处", onLongClickLabel = if (quote.note.isEmpty()) "写批注" else "改批注", onLongClick = write) { session.show(connection, quote, place) }
+                                      .padding(top = 13.dp, bottom = if (quote.note.isEmpty()) 13.dp else 8.dp), fontSize = 15.5.sp, lineHeight = 25.sp)
+                if (quote.note.isNotEmpty()) Text("批注：" + quote.note, Modifier.fillMaxWidth().padding(bottom = 13.dp).clip(RoundedCornerShape(10.dp)).background(Spark.colors.side)
+                                                      .clickable(onClickLabel = "改批注", role = Role.Button, onClick = write).padding(horizontal = 12.dp, vertical = 9.dp), style = Spark.note)
+                HorizontalDivider(color = Spark.colors.rule)
+            }
+        }
+    }
+}
+
+/** An edge of short lines, round a box that waits to be written in. */
+private fun Modifier.dashed(color: Color) = drawBehind {
+    drawRoundRect(color, style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))), cornerRadius = CornerRadius(16.dp.toPx()))
+}
+
 private val WAYS = listOf(Triple(Review.Kind.READING, "一段时间的阅读与收获", R.drawable.review_reading), Triple(Review.Kind.CLIPS, "剪藏文章的内容归纳", R.drawable.review_clips),
                           Triple(Review.Kind.TOPIC, "主题的演变过程", R.drawable.review_topic), Triple(Review.Kind.CLAIMS, "对过往判断的检验", R.drawable.review_claims))
+
+/** The four kinds of report, two in a row, or one where the letters are large. */
+@Composable
+private fun Ways(choose: (Review.Kind) -> Unit) {
+    val across = if (LocalDensity.current.fontScale > 1.5f) 1 else 2
+    Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 14.dp), Arrangement.spacedBy(10.dp)) {
+        WAYS.chunked(across).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { (kind, about, icon) ->
+                    Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(Spark.colors.soft).clickable(role = Role.Button, onClickLabel = about) { choose(kind) }.heightIn(min = 52.dp).padding(horizontal = 14.dp),
+                        Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                        Icon(painterResource(icon), null, Modifier.size(20.dp), Spark.colors.accent)
+                        Text(kind.title, style = Spark.body, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
 
 /** The ways to a report, the reports that are being written, and those that are there. */
 @Composable
@@ -249,6 +445,13 @@ private fun ColumnScope.Reports(connection: Connection, place: Place, covered: B
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
     val writing = state?.jobs.orEmpty().filter { it.review != null && it.step != Episodes.Job.Step.DONE }
     val work = remember(connection) { RowWork() }
+    val changes by connection.changes.collectAsStateWithLifecycle()
+    // What Spark 1.0 wrote about one theme of several episodes. It stays with its programme, and is listed here as well.
+    val roundups = place.roundups
+    val allRoundups = place.allRoundups
+    LaunchedEffect(connection, changes) {
+        connection.gathered("播客")?.let { groups -> place.roundups = groups.flatMap { group -> group.roundups.map { it to group.title } }.sortedByDescending { it.first.moment } }
+    }
     LaunchedEffect(list) { if (!list.state.value.loaded || list.isStale) list.reload() }
     LaunchedEffect(connection, stamp) { if (connection.hasFacets) connection.facets.load() }
     // What was interrupted goes on, as on the page of all tasks.
@@ -257,11 +460,18 @@ private fun ColumnScope.Reports(connection: Connection, place: Place, covered: B
     Rows(connection, list, place, remember(connection) { place.rows(list.base) }, Modifier.weight(1f), today = false, work = work, covered = covered, reload = { list.reload(); connection.refreshGuests() },
          empty = { Note("写好的复盘会列在这里。") }, show = { place.open = it.key }) {
         if (episodes != null) {
-            items(WAYS, { it.first }) { (kind, about, icon) -> Entry(kind.title, icon, about = about) { place.over = Place.Over.Write(ReviewWish(kind)) } }
+            item("ways") { Ways { place.over = Place.Over.Write(ReviewWish(it)) } }
             val halt = state?.halt
             if (halt != null && writing.isNotEmpty()) item("halt") { Inset { Note(halt, "继续", episodes::goOn) } }
             if (writing.isNotEmpty()) item("writing") { SectionTitle(if (writing.any { it.isOpen }) "正在写" else "没有写成") }
             items(writing, { "job ${it.id}" }) { JobRow(it, episodes, place, state?.running == null) }
+        }
+        if (roundups.isNotEmpty()) {
+            item("roundups") { SectionTitle("主题综述") { Meta("${roundups.size}篇") } }
+            items(if (allRoundups) roundups else roundups.take(3), { "roundup ${it.first.key}" }) { (talk, show) ->
+                Entry(talk.title, about = show + "，" + shortDay(talk.moment)) { connection.page(connection.merged(talk.item)); place.open = talk.key }
+            }
+            if (!allRoundups && roundups.size > 3) item("all roundups") { Wide { PlainLink("显示全部${roundups.size}篇") { place.allRoundups = true } } }
         }
         item("history") { SectionTitle("历史报告") { facets.value?.categories?.firstOrNull { it.name == "报告" }?.let { Meta("${it.count}篇") } } }
     }

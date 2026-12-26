@@ -92,6 +92,15 @@ class ListLook(private val kept: SharedPreferences) {
     private var shelf by mutableStateOf(ShelfOrder.entries.firstOrNull { it.name == kept.getString("shelf", null) } ?: ShelfOrder.NEWEST)
     private var feeds by mutableStateOf(Subscriptions.Order.entries.firstOrNull { it.name == kept.getString("feeds", null) } ?: Subscriptions.Order.NEWEST)
 
+    private var updates by mutableStateOf(kept.getBoolean("meetings by update", false))
+    private var times by mutableStateOf(kept.getBoolean("podcasts by time", false))
+    var meetingsByUpdate: Boolean
+        get() = updates
+        set(new) { updates = new; kept.edit().putBoolean("meetings by update", new).apply() }
+    var podcastsByTime: Boolean
+        get() = times
+        set(new) { times = new; kept.edit().putBoolean("podcasts by time", new).apply() }
+
     var shelfOrder: ShelfOrder
         get() = shelf
         set(new) { shelf = new; kept.edit().putString("shelf", new.name).apply() }
@@ -302,7 +311,7 @@ fun FoldingTitle(title: String, detail: String, isOpen: Boolean, modifier: Modif
     }
 
 /** Tells where the finger went down. */
-private fun Modifier.finger(tell: (DpOffset) -> Unit) = pointerInput(Unit) {
+internal fun Modifier.finger(tell: (DpOffset) -> Unit) = pointerInput(Unit) {
     awaitEachGesture {
         val place = awaitFirstDown(requireUnconsumed = false).position
         tell(DpOffset(place.x.toDp(), place.y.toDp()))
@@ -311,7 +320,7 @@ private fun Modifier.finger(tell: (DpOffset) -> Unit) = pointerInput(Unit) {
 
 /** A menu that opens beside the finger, below it or above it. */
 @Composable
-private fun FingerMenu(open: Boolean, finger: DpOffset, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
+internal fun FingerMenu(open: Boolean, finger: DpOffset, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
     // The menu stands at the edges of its parent, so that is a point.
     Box(Modifier.offset(finger.x, finger.y).size(0.dp)) { DropdownMenu(open, close, containerColor = Spark.colors.bar, content = content) }
 

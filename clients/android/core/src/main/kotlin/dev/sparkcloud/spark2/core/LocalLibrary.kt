@@ -137,6 +137,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val sources: List<String>? = null,
         /** Its text is that of a paper, whatever category it lies in. */
         val holdsPaper: Boolean = false,
+        /** Of a talk at a meeting: the track it belongs to, and its number in the list of its meeting. */
+        val track: String? = null,
+        val number: Int? = null,
     ) {
         val isPaper get() = holdsPaper || category == Paper.CATEGORY
 
@@ -593,7 +596,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     // The other side of a synchronization
 
     /** One article as the service has it. */
-    internal class Brought(val title: String, val body: String, val category: String, val source: String, val updated: Long?, val files: List<NamedFile>, val origin: String) {
+    internal class Brought(val title: String, val body: String, val category: String, val source: String, val updated: Long?, val files: List<NamedFile>, val origin: String,
+                           val track: String? = null, val number: Int? = null) {
         val link = LocalLibrary.link(body)
     }
 
@@ -635,12 +639,12 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val category = new.category.takeIf { it in CATEGORIES }.orEmpty()
         val time = new.updated ?: clock()
         if (old == null) return@work create(Entry(id = id, title = new.title, rev = 1, created = clock(), updated = time, category = category, source = new.source, summary = excerpt(new.body),
-                                                  files = new.files.map(::attached), link = new.link, origin = new.origin), new.body, new.files.map { it.data }).rev
+                                                  files = new.files.map(::attached), link = new.link, origin = new.origin, track = new.track, number = new.number), new.body, new.files.map { it.data }).rev
         val files = add(new.files, id)
         val entry = replace(old, new.title, new.body) {
             // From now on it is a text of that account.
             it.copy(files = files, archived = false, page = null, hasGiven = false, updated = time, category = if (new.category.isEmpty()) it.category else category, source = new.source.ifEmpty { it.source },
-                    link = it.link ?: new.link, origin = new.origin)
+                    link = it.link ?: new.link, origin = new.origin, track = new.track ?: it.track, number = if (new.track != null) new.number else it.number)
         }
         val left = files.map { it.digest }.toSet()
         old.files.filter { it.digest !in left }.forEach { File(File(folder(id), "files"), it.digest).delete() }
@@ -851,7 +855,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
      */
     internal suspend fun arrivals(since: Long, limit: Int, own: Map<String, State>, guests: Guests.Snapshot?, group: (ShelfItem) -> String? = { null }): List<Arrival> = work {
         val (lists, states) = lists(own, guests)
-        val present = lists.present().filter { it.category != "简报" && !isAbout(it, Guests.key(it.id).isAway) }
+        val present = lists.present().filter { it.category != "简报" && !isAbout(it, Guests.key(it.id).isAway) && !isRoundup(it) }
         fun batch(entry: Entry) = if (entry.category in GATHERED && entry.source.isNotEmpty() && entry.updated >= since) entry.category + "\n" + entry.source else null
         val counts = present.mapNotNull(::batch).groupingBy { it }.eachCount()
         val result = mutableListOf<Arrival>()
@@ -886,6 +890,31 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         }
         if (entry.category == "会议") return entry.title.startsWith("大会总结") || named && says("大会总结")
         return summarizes && says("节目总结")
+    }
+
+    /** What Spark 1.0 wrote about one theme of several episodes. It stays with its programme and is no episode of it. */
+    private fun isRoundup(entry: Entry): Boolean {
+        // An episode has something to be heard or seen, so its text need not be read.
+        if (entry.category != "播客" || entry.page != null || entry.feed != null || entry.audio != null || video(entry) != null || Guests.key(entry.id).isAway) return false
+        return try {
+            text(entry).let { body -> "summit2md" in body && body.lineSequence().any { Gatherings.heading(it.trim()) == "主题综述" } }
+        } catch (_: Problem) { false }
+    }
+
+    /** The meetings or the programmes of one category, with those of a service. */
+    internal suspend fun gathered(category: String, own: Map<String, State>, guests: Guests.Snapshot?): List<Gathering> = work {
+        val (lists, states) = lists(own, guests)
+        val pieces = lists.present().filter { it.category == category }.map { entry ->
+            val away = Guests.key(entry.id).isAway
+            val isSummary = isAbout(entry, away)
+            val about = if (category == "会议" && !away && entry.page == null && (isSummary || entry.title.startsWith("大会总结"))) try { Gatherings.focus(text(entry)) } catch (_: Problem) { "" } else ""
+            // What was synced before the track and the number were kept has them only in the row of the service.
+            val twins = guests?.meld?.twins?.get(entry.id)?.rows.orEmpty()
+            Gatherings.Piece(lists.row(entry, states[entry.id]), entry.link ?: entry.video, entry.seconds ?: 0, entry.published, entry.updated,
+                             entry.track ?: twins.firstNotNullOfOrNull { it.track?.ifEmpty { null } }, entry.number ?: twins.firstNotNullOfOrNull { it.number },
+                             isSummary, !isSummary && isRoundup(entry), about)
+        }
+        Gatherings.make(pieces, category)
     }
 
     /** The latest 随手记, with the first words of it. */
@@ -987,7 +1016,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val rows: Map<String, ShelfItem> = meld.guests.mapValues { it.value.row } + meld.twins.mapNotNull { (id, twin) -> twin.later?.let { id to it.copy(away = ShelfItem.Away.VERSION) } }
         val all: Map<String, Entry> = entries.values.filter { !it.archived }.associate { own -> own.id to (rows[own.id]?.let { own.copy(title = it.title, updated = it.updated) } ?: own) } +
             meld.guests.mapValues { (name, one) -> one.row.run { Entry(id = name, title = title, rev = rev, created = updated, updated = updated, category = category.orEmpty(), source = source.orEmpty(),
-                                                                         summary = summary.orEmpty(), link = link, author = author, published = published) } }
+                                                                         summary = summary.orEmpty(), link = link, author = author, published = published, track = track, number = number) } }
         /** From a name on the service to the one in [all]. */
         val names: Map<String, String> = (meld.twins.flatMap { (id, twin) -> twin.rows.map { Guests.name(it.key) to id } } + meld.guests.flatMap { (name, one) -> (one.others + one.row).map { Guests.name(it.key) to name } }).toMap()
         /** Articles that others shared, also when this phone has its own copy. */
@@ -1137,7 +1166,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         // Seen in the list, or an empty article would only be found days later.
         summary = entry.page?.let { page -> page.reason?.let { "没有取到正文：$it" } ?: "正文还没有取到" } ?: entry.summary,
         read = state?.read == true, starred = state?.starred == true, later = state?.later == true, notes = state?.notes ?: 0,
-        author = entry.author, published = entry.published, link = entry.link)
+        author = entry.author, published = entry.published, link = entry.link, track = entry.track, number = entry.number)
 
     private fun present(order: ShelfOrder = ShelfOrder.NEWEST): List<Entry> = ordered.getOrPut(order) { entries.values.filter { !it.archived }.sortedWith(sorting(order)) }
 
