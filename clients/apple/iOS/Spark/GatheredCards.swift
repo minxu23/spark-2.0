@@ -90,12 +90,31 @@ struct ShowCard: View {
 /// The card of the page of one meeting or one programme: its name, one paragraph, and the way to its summary.
 struct HomeCard: View {
     let gathering: Gathering
-    let words: String
+    /// The paragraph with all its sentences, then with fewer.
+    let words: [String]
     /// 「阅读节目总结」. Without a summary there is neither the line nor anything to tap.
     let summary: String
     let open: (() -> Void)?
     /// All grow by the same share when the person asks for larger type.
     @ScaledMetric(relativeTo: .body) private var unit = 1.0
+    /// The folded Duo, the narrowest of all, has this paragraph a little smaller.
+    @Environment(\.hasRail) private var isNarrowest
+
+    /// The first of the paragraphs that stands in two lines, or else the shortest.
+    private var paragraph: some View {
+        let size = (isNarrowest ? 14.0 : 15) * unit, between = (isNarrowest ? 21.0 : 23) * unit - size * 1.2
+        // Room for two lines and not for three.
+        return AtMost(height: (isNarrowest ? 44.0 : 48) * unit) {
+            ViewThatFits(in: .vertical) {
+                ForEach(words, id: \.self) { one in
+                    // A month and its day stay on one line.
+                    Text(simplified: one.replacing(/\d+月\d+日/) { $0.0.map(String.init).joined(separator: "\u{2060}") })
+                        .font(.system(size: size)).lineSpacing(between).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
 
     var body: some View {
         if let open {
@@ -110,11 +129,7 @@ struct HomeCard: View {
         return Card(gathering: gathering, height: 212 * unit, pattern: 88, shift: 8) {
             Spacer(minLength: 0)
             Text(simplified: gathering.title).font(.system(size: (isLong ? 21 : 25) * unit, weight: .bold)).lineLimit(2).multilineTextAlignment(.leading)
-            if !words.isEmpty {
-                // A month and its day stay on one line.
-                Text(simplified: words.replacing(/\d+月\d+日/) { $0.0.map(String.init).joined(separator: "\u{2060}") })
-                    .font(.system(size: 15 * unit)).lineSpacing(5 * unit).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
-            }
+            if !words.isEmpty { paragraph.padding(.top, 6) }
             if open != nil {
                 HStack(spacing: 4) { Text(summary); Image(systemName: "chevron.right").imageScale(.small).accessibilityHidden(true) }
                     .font(.system(size: 14 * unit, weight: .semibold)).padding(.top, 10)
@@ -231,5 +246,18 @@ private struct CardPattern: View {
                 line(wave, 11, opacity)
             }
         }
+    }
+}
+
+/// Offers what it holds this much height and no more, and is as tall as what that takes.
+private struct AtMost: Layout {
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: height)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: height))
     }
 }

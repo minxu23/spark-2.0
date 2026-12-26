@@ -312,6 +312,8 @@ extension LocalLibrary {
         /// Articles that others shared, also when this phone has its own copy.
         let shared: Set<String>
         private var ordered = [ShelfOrder: [Entry]]()
+        /// The meetings that are shown under another name, and the second copies of their talks, which no list shows.
+        private var merged = [String: String](), hidden = Set<String>()
 
         init(_ entries: [String: Entry], _ meld: Guests.Meld) {
             self.meld = meld
@@ -335,7 +337,14 @@ extension LocalLibrary {
             (self.rows, self.all, self.names, self.shared) = (rows, all, names, shared)
         }
 
-        subscript(_ name: String) -> Entry? { all[name] }
+        subscript(_ name: String) -> Entry? { all[name].map(shown) }
+
+        private func shown(_ entry: Entry) -> Entry {
+            guard entry.category == "会议", let name = merged[entry.source] else { return entry }
+            var entry = entry
+            entry.source = name
+            return entry
+        }
 
         /// Whether the text lies only on the service.
         func isAway(_ name: String) -> Bool { meld.guests[name] != nil }
@@ -343,10 +352,40 @@ extension LocalLibrary {
         func present(by order: ShelfOrder) -> [Entry] {
             // The unread ones are told apart later, because what was read changes far more often than the articles.
             let order = order == .unread ? .newest : order
-            if let known = ordered[order] { return known }
+            let known = ordered[order] ?? sorted(by: order)
+            return merged.isEmpty ? known : known.filter { !hidden.contains($0.id) }.map(shown)
+        }
+
+        private func sorted(by order: ShelfOrder) -> [Entry] {
             let sorted = all.values.map { (rank: Rank($0, by: order), entry: $0) }.sorted { $0.rank.goesBefore($1.rank, by: order) }.map(\.entry)
             ordered[order] = sorted
             return sorted
+        }
+
+        /// Shows the meetings of `merged` as one, and each of its talks once. Nothing of the library changes. A copy that
+        /// has marks or notes of its own stays in the lists, so that they can be found; what was read, starred or put
+        /// off on a hidden copy counts for the one that is shown.
+        func merge(_ merged: [String: String], _ states: inout [String: State]) {
+            (self.merged, hidden) = (merged, [])
+            guard !merged.isEmpty else { return }
+            let names = Set(merged.values)
+            let talks = all.values.filter { $0.category == "会议" && (merged[$0.source] != nil || names.contains($0.source)) }
+            for copies in Dictionary(grouping: talks, by: { (merged[$0.source] ?? $0.source) + "\n" + Gatherings.said($0.title).title }).values {
+                // A title that one of the two has twice over is two talks.
+                guard Set(copies.map(\.source)).count > 1 else { continue }
+                func notes(_ entry: Entry) -> Int { states[entry.id]?.notes ?? 0 }
+                let ordered = copies.sorted { (-notes($0), merged[$0.source] == nil ? 0 : 1, $0.id) < (-notes($1), merged[$1.source] == nil ? 0 : 1, $1.id) }
+                let kept = ordered[0].id
+                for copy in ordered.dropFirst() {
+                    guard let other = states[copy.id] else { if notes(copy) == 0 { hidden.insert(copy.id) }; continue }
+                    var state = states[kept] ?? State()
+                    (state.read, state.starred, state.later) = (state.read || other.read, state.starred || other.starred, state.later || other.later)
+                    state.opened = [state.opened, other.opened].compactMap { $0 }.max()
+                    state.tags += other.tags.filter { !state.tags.contains($0) }
+                    states[kept] = state
+                    if other.notes == 0 { hidden.insert(copy.id) }
+                }
+            }
         }
 
         /// What was read, marked or noted on either side counts for both.
@@ -373,7 +412,12 @@ extension LocalLibrary {
             return both
         }
 
-        func row(_ entry: Entry, _ state: State?) -> [String: Any] { LocalLibrary.row(entry, state, as: rows[entry.id]) }
+        func row(_ entry: Entry, _ state: State?) -> [String: Any] {
+            var row = LocalLibrary.row(entry, state, as: rows[entry.id])
+            // The row of a service names the meeting as the service knows it.
+            if row["category"] as? String == "会议", let source = row["source"] as? String, let name = merged[source] { row["source"] = name }
+            return row
+        }
     }
 
     /// Without any service.
@@ -385,10 +429,17 @@ extension LocalLibrary {
     }
 
     func lists(_ own: [String: State], _ there: Guests.Snapshot?) -> (Joined, [String: State]) {
-        guard let there else { return (alone, own) }
-        let lists = joined?.meld.id == there.meld.id ? joined! : Joined(entries, there.meld)
-        joined = lists
-        return (lists, lists.states(own, there.choices))
+        let lists: Joined
+        var states = own
+        if let there {
+            lists = joined?.meld.id == there.meld.id ? joined! : Joined(entries, there.meld)
+            joined = lists
+            states = lists.states(own, there.choices)
+        } else {
+            lists = alone
+        }
+        lists.merge(Introductions.read(root).merged, &states)
+        return (lists, states)
     }
 
     /// The rows of these articles as the lists show them, whichever of their names is asked for. One that is gone is left out.
