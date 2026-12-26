@@ -1,3 +1,4 @@
+import SparkCore
 import SparkMobile
 import SwiftUI
 import ServiceManagement
@@ -246,7 +247,7 @@ struct LibraryTools:View {
                 if !jobs.report.isEmpty && tab == "随手记" {
                     if !drafts.capture.isEmpty { displaced = drafts.capture }
                     drafts.capture = .init()
-                    drafts.capture.title = jobs.reportTitle.isEmpty ? "阅读复盘 " + Date().formatted(date:.numeric,time:.shortened) : jobs.reportTitle
+                    drafts.capture.title = jobs.reportTitle.isEmpty ? "阅读复盘 " + (Date().formatted(.iso8601.year().month().day()) + " " + Date().clock) : jobs.reportTitle
                     jobs.reportTitle = ""
                     drafts.capture.kind = "报告"
                     drafts.capture.body = jobs.report
