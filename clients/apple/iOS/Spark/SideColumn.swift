@@ -39,7 +39,8 @@ private struct BesideColumn<Column: View>: ViewModifier {
         let isPad = !isPhone && UIDevice.current.userInterfaceIdiom == .pad
         // The same view at every width, so that nothing is made anew when the window changes.
         HStack(spacing: 0) {
-            content.environment(\.hasOuterColumn, isShown).frame(maxWidth: isPadTop ? BlueTopMeasure.widest : .infinity).frame(maxWidth: fold.map { $0.start } ?? .infinity)
+            content.environment(\.hasOuterColumn, isShown).frame(maxWidth: isPadTop ? BlueTopMeasure.widest : .infinity)// Both sides would share the room alike, which ends the first one short of the fold.
+                .frame(minWidth: fold?.start, maxWidth: fold?.start ?? .infinity)
             if shows {
                 Color.tone(.rule).frame(width: 1).ignoresSafeArea()
                 if let fold { Color.clear.frame(width: fold.end - fold.start - 1) }
