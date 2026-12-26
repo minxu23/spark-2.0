@@ -95,6 +95,8 @@ enum Lettering {
     case articleName, byline, action, reflectionName
     /// One of all tags.
     case tag
+    /// The words above a part of 「我的」.
+    case formHead
 
     fileprivate var measures: (size: CGFloat, line: CGFloat, weight: Font.Weight, style: Font.TextStyle) {
         switch self {
@@ -126,6 +128,7 @@ enum Lettering {
         case .action: (14.5, 22, .semibold, .subheadline)
         case .reflectionName: (15, 22, .bold, .subheadline)
         case .tag: (16, 24, .medium, .callout)
+        case .formHead: (14, 21, .semibold, .subheadline)
         }
     }
 }
@@ -201,7 +204,7 @@ struct RoomyButton: ButtonStyle {
 /// The system's own grey is too weak on the colours of Spark.
 struct QuietContent: LabeledContentStyle {
     func makeBody(configuration: Configuration) -> some View {
-        LabeledContent { configuration.content.foregroundStyle(Color.tone(.muted)) } label: { configuration.label }
+        LabeledContent { configuration.content.lettered(.status).foregroundStyle(Color.tone(.muted)) } label: { configuration.label }
             .labeledContentStyle(.automatic)
     }
 }
