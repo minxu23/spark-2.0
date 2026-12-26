@@ -21,8 +21,8 @@ private struct BesidePages: ViewModifier {
 
     func body(content: Content) -> some View {
         let all = besides(session)
-        // The reports left and the notes right, like the two cards of 「复盘」 that lead here.
-        let two = [ReviewChoice.reports, .notes]
+        // The notes left and the reports right, like the two cards of 「复盘」 that lead here, and like the Mac.
+        let two = [ReviewChoice.notes, .reports]
         // Each row leads only to pages that show the same row, so nothing disappears under a tap.
         let pages = two.contains(current) ? two.compactMap { value in all.first { $0.value == value } } : all.filter { !two.contains($0.value) }
         content
