@@ -139,7 +139,7 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
         }
         .frame(maxWidth: widest).frame(maxWidth: .infinity)
         .overlay(alignment: .top) {
-            if isPad { PadTop(title: title, isScrolled: moved > 1, hasColumn: hasColumn, hasOuterColumn: hasOuterColumn) { buttons } }
+            if isPad { PadTop(title: title, isScrolled: moved > 1, isWash: isWash, hasColumn: hasColumn, hasOuterColumn: hasOuterColumn) { buttons } }
         }
         .background {
             ZStack {
@@ -150,9 +150,10 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
                     Color.clear
                         .overlay(alignment: .top) {
                             ZStack(alignment: .top) {
-                                // It moves with the list, and its first colour fills what a pull uncovers.
-                                BlueWash.stops(appearance.palette)[0].frame(height: max(0, -moved))
-                                BlueWash().offset(y: -moved)
+                                // It moves with the list, and its first colour fills what a pull uncovers. On an iPad it
+                                // stands: the row at the top stays there, and what passes under it needs a ground of its own.
+                                BlueWash.stops(appearance.palette)[0].frame(height: isPad ? 0 : max(0, -moved))
+                                BlueWash().offset(y: isPad ? 0 : -moved)
                             }
                         }
                         // On a Duo the bar at the side stays the colour of the page.
@@ -161,7 +162,7 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
             }
         }
         // On an iPad the column of the split view ends at the status bar, and only what is behind the column reaches above it.
-        .modifier(AboveColumn(colour: isPad && isWash && moved <= 1 && !isCovered ? BlueWash.stops(appearance.palette)[0] : nil))
+        .modifier(AboveColumn(colour: isPad && isWash && !isCovered ? BlueWash.stops(appearance.palette)[0] : nil))
         .onAppear { isCovered = false }
         .onDisappear { isCovered = true }
         .navigationTitle(title)
@@ -231,6 +232,8 @@ private struct PageGround: View {
 private struct PadTop<Buttons: View>: View {
     let title: String
     let isScrolled: Bool
+    /// Whether the colour of the dark stands behind the page.
+    var isWash = false
     var hasColumn = false
     var hasOuterColumn = false
     @ViewBuilder let buttons: Buttons
@@ -262,9 +265,14 @@ private struct PadTop<Buttons: View>: View {
         }
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
-        // Clear over the colour, and the page once the list moves under the row.
+        // Clear over the colour. Once the list moves under the row, what stands behind the page at this height.
         .background {
-            if isScrolled {
+            if isScrolled, isWash {
+                GeometryReader { row in
+                    let top = row.frame(in: .global).minY
+                    LinearGradient(colors: [BlueWash.colour(at: top), BlueWash.colour(at: top + row.size.height)], startPoint: .top, endPoint: .bottom)
+                }
+            } else if isScrolled {
                 Color.tone(.paper)
                     .overlay(alignment: .bottom) { PaperFade(edge: .top).frame(height: 12).offset(y: 12) }
                     .ignoresSafeArea(edges: .top)
