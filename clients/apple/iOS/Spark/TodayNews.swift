@@ -54,9 +54,10 @@ struct TodayTopContent<Status: View>: View {
     private func brief(_ edition: Edition, shrunk: Bool) -> some View {
         // Four lines have to stand between the line of the day and the box.
         let lettering: Lettering = isRoomy ? .roomyBrief : hasRail ? .closedBrief : isPhone ? .brief : .wideBrief
+        // Without a limit before it shrinks: four lines that end in 「…」 would count as fitting.
         return BriefWords(words: edition.words.isEmpty ? edition.item.title : edition.words, mark: (isRoomy ? 18 : 17) * (shrunk ? Self.shrink : 1))
             .lettered(lettering, scaled: shrunk ? Self.shrink : 1).multilineTextAlignment(.leading)
-            .lineLimit(4).truncationMode(.tail)
+            .lineLimit(shrunk ? 4 : nil).truncationMode(.tail)
     }
 
     private static var shrink: CGFloat { 16 / 18 }
