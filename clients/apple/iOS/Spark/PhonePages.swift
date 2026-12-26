@@ -16,6 +16,8 @@ extension EnvironmentValues {
     /// On a blue page in the dark, where the colour is painted behind the list and there is no card.
     @Entry var blueWash = false
     @Entry var hasSolidTop = false
+    /// Whether the second column stands right of this page, which then ends short of the edge of the window.
+    @Entry var hasColumnBeside = false
     /// An iPad with its own one row at the top of a main page, in the place of the two bars of the system. `PadTop`.
     @Entry var isPadTop = false
     /// The tabs of the account that is shown.
@@ -429,10 +431,14 @@ private struct SolidTop: ViewModifier {
     @Environment(Place.self) private var place
     /// Whether a page around this one has the button already. Some pages are given this top twice over.
     @Environment(\.hasSolidTop) private var isInside
+    @Environment(\.hasColumnBeside) private var isBeside
 
     func body(content: Content) -> some View {
         let isPad = !isPhone && UIDevice.current.userInterfaceIdiom == .pad
-        content.environment(\.hasSolidTop, true).toolbarBackground(Color.tone(.paper), for: .navigationBar).toolbarBackground(isPhone || isPad ? .visible : .automatic, for: .navigationBar)
+        content.environment(\.hasSolidTop, true)
+            // Beside the second column the page is nowhere near the rail, whose inset a pushed page would still take.
+            .ignoresSafeArea(.container, edges: isBeside ? .trailing : [])
+            .toolbarBackground(Color.tone(.paper), for: .navigationBar).toolbarBackground(isPhone || isPad ? .visible : .automatic, for: .navigationBar)
             // Beside the button back, as on the first pages.
             .toolbar { if isPad, !isInside { ToolbarItem(placement: .topBarLeading) { Button("侧栏", systemImage: "sidebar.left") { place.sidebar = true } } } }
     }
