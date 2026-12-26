@@ -117,7 +117,7 @@ struct InvestmentPage: View {
                 PageTabs(names: InvestmentTab.allCases.filter { $0 != .review || live.reviews }.map(\.rawValue),
                          choice: Binding(get: { tab.rawValue }, set: {
                              store.tabs[id] = InvestmentTab(rawValue: $0) ?? .overview
-                             store.spots(id).offset = 0
+                             store.spots(id).reset()
                          }))
             }
         } side: { InvestmentColumn(context: context) }

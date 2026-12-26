@@ -26,6 +26,13 @@ struct PageShape: Equatable {
     /// guessed heights, so far down the same offset can show another row.
     var row: String?
     var below: CGFloat = 0
+
+    /// Back to the top, as for a list that was never seen.
+    func reset() {
+        offset = 0
+        row = nil
+        below = 0
+    }
 }
 
 /// What a page knows while it is on screen. It is kept out of what SwiftUI watches.
@@ -36,10 +43,12 @@ struct PageShape: Equatable {
     var rows: [String: CGFloat] = [:]
     /// The place the page was taken to. Before it got there, the page does not count as moved.
     weak var recording: ScrollSpot?
+    /// The place of what is on the page now. Rows of a new list are laid out before the page has been taken to its place.
+    weak var current: ScrollSpot?
     var touched = false
 
     func record() {
-        guard let spot = recording else { return }
+        guard let spot = recording, spot === current else { return }
         spot.offset = offset
         let first = offset < 1 ? nil : rows.filter { $0.value >= 0 && $0.value < height }.min { $0.value < $1.value }
         spot.row = first?.key
@@ -96,7 +105,8 @@ struct PageFrame<Content: View, Column: View>: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
+        seen.current = spot
+        return GeometryReader { geometry in
             let shape = PageShape(width: geometry.size.width, open: column && prefs.layout.column != false)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) { content(shape) }
@@ -108,10 +118,10 @@ struct PageFrame<Content: View, Column: View>: View {
             }
             .scrollPosition($scroll)
             .environment(\.pageSeen, seen)
-            .onScrollGeometryChange(for: CGPoint.self) { CGPoint(x: $0.containerSize.height, y: $0.contentOffset.y + $0.contentInsets.top) } action: { _, now in
-                seen.height = now.x
-                seen.offset = now.y
-                if seen.recording === spot { seen.record() }
+            .onScrollGeometryChange(for: Window.self) { Window(height: $0.containerSize.height, offset: $0.contentOffset.y + $0.contentInsets.top) } action: { _, now in
+                seen.height = now.height
+                seen.offset = now.offset
+                seen.record()
             }
             .onScrollPhaseChange { _, phase in if phase == .interacting { seen.touched = true } }
             // The same view can go on to show another list, which has its own place.
@@ -134,6 +144,12 @@ struct PageFrame<Content: View, Column: View>: View {
             }
         }
     }
+}
+
+/// How tall the window on a page is, and how far down it stands.
+private struct Window: Equatable {
+    let height: CGFloat
+    let offset: CGFloat
 }
 
 extension PageFrame {

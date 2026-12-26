@@ -251,7 +251,7 @@ struct SearchPage: View {
                     PageStatus(text: "「\(query)」，\(matches.count) 篇") {
                         if workspace.isLocal, !workspace.services.isEmpty { PageLink("搜索所有空间…", action: services) }
                     }
-                    ForEach(matches) { ArticleLine(workspace: workspace, article: $0).placed($0.id) }
+                    ForEach(matches) { ArticleLine(workspace: workspace, article: $0).id($0.id) }
                     if matches.isEmpty { Text("没有找到").foregroundStyle(Theme.muted).padding(.vertical, 18) }
                 } else { SearchWait(phase: phase) }
             } side: { EmptyView() }

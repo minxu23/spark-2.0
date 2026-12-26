@@ -216,7 +216,7 @@ final class InvestmentStore {
         longReports[id] = nil
         unanswered[id] = nil
         tabs[id] = nil
-        spots(id).offset = 0
+        spots(id).reset()
         reviews = reviews.filter { !$0.key.hasPrefix(id + "|") }
         if reviewing == id { reviewing = nil }
         if lastUsed == id { lastUsed = nil }
