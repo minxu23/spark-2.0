@@ -82,12 +82,8 @@ struct MineView: View {
         .listRowBackground(Color.tone(.soft))
         drafts
         if let sync = session.librarySync, sync.isPossible, let title = service?.service.title { LibrarySyncSection(sync: sync, service: title) }
-<<<<<<< HEAD
         if let mac = session.mac { MacSection(mac: mac) { adding = true } }
-        NotesSection(connection: connection)
-=======
         if !isSplit { NotesSection(connection: connection) }
->>>>>>> origin/main
         Section {
             if let service {
                 NavigationLink { ServicePage().subPage() } label: {
