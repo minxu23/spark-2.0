@@ -43,6 +43,8 @@ struct ReviewView: View {
             // As in 「书架」.
             .ignoresSafeArea(.container, edges: place.showsColumn && !place.isFull ? .trailing : [])
             .columnButton(!place.showsColumn)
+            // Beside the notes and the reports the button back does it, and the two would stand side by side.
+            .toolbar(removing: isPad && (place.review == .notes || place.review == .reports) ? .sidebarToggle : nil)
             .paperBehindTabs()
             .listWidth(upTo: place.fold)
             .onAppear { overviewShown = true }
@@ -51,7 +53,7 @@ struct ReviewView: View {
             detail
         }
         .navigationSplitViewStyle(.balanced)
-        .besideColumn(!place.isFull) {
+        .besideColumn(!place.isFull, washed: place.review == nil) {
             ReviewColumn(connection: connection).edgeButtons {
                 Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) }
             }
@@ -67,6 +69,8 @@ struct ReviewView: View {
         // What was interrupted goes on, as on the page of all tasks.
         .task { episodes?.resume() }
     }
+
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     private var episodes: Episodes? { connection.isLocal ? session.episodes : nil }
 
@@ -87,7 +91,7 @@ struct ReviewView: View {
             }
         case .notes, .reports, .topics, .marks:
             if let episodes, let choice = place.review {
-                NavigationStack { side(choice, episodes) }
+                NavigationStack { side(choice, episodes).columnButton(isPad) }
                     .besideFold()
                     .id(choice)
             }

@@ -153,7 +153,7 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
                             }
                         }
                         // On a Duo the bar at the side stays the colour of the page.
-                        .ignoresSafeArea(edges: isDuo ? [.top, .leading, .bottom] : .all)
+                        .ignoresSafeArea(edges: isDuo && hasRail ? [.top, .leading, .bottom] : .all)
                 }
             }
         }

@@ -43,6 +43,8 @@ struct ShelfView: View {
                 // Where the column stands, it has the buttons.
                 .columnButton(!place.showsColumn)
                 .paperBehindTabs()
+                // Beside the topics the button back does it, and the two would stand side by side.
+                .toolbar(removing: isPad && place.topics ? .sidebarToggle : nil)
                 .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
         } content: {
             Group {
@@ -61,7 +63,7 @@ struct ShelfView: View {
                 .listWidth(upTo: place.fold)
         } detail: {
             if place.topics, width != .compact, let episodes {
-                NavigationStack { TopicsPage(connection: connection, episodes: episodes) }.besideFold()
+                NavigationStack { TopicsPage(connection: connection, episodes: episodes).columnButton(isPad) }.besideFold()
             } else {
                 ReadingColumn(connection: connection, selection: place.shelf)
             }
@@ -77,7 +79,7 @@ struct ShelfView: View {
         }
         .animation(.default, value: place.topics && width == .compact)
         // Beside the bar as well, whose search field would run across it. An article has a column of its own.
-        .besideColumn(!place.isFull) { ShelfColumn(connection: connection).edgeButtons { AddMenu(adding: $adding) } }
+        .besideColumn(!place.isFull, washed: place.base == nil && !place.topics && !place.vault) { ShelfColumn(connection: connection).edgeButtons { AddMenu(adding: $adding) } }
         // A phone keeps the list ready behind the overview. It reads only what was opened.
         .reads(place.base == nil && width == .compact || base.list == .recent ? nil : list, of: connection)
         .task(id: base) { if base.list == .recent { await connection.loadOpened() } }
@@ -107,6 +109,8 @@ struct ShelfView: View {
             if !place.wide, width != .compact { withAnimation(still ? nil : .default) { columns = .doubleColumn } }
         }
     }
+
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     private var episodes: Episodes? { connection.isLocal ? session.episodes : nil }
 

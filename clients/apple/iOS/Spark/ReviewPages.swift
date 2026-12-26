@@ -276,7 +276,7 @@ struct ReportsPage: View {
                 }
                 if reports.loaded, reports.items.isEmpty, talks.isEmpty, reports.problem == nil { Note(text: "写好的复盘会列在这里。").plainRow() }
             } header: {
-                SectionTitle("历史报告", detail: connection.count(of: ShelfFilter(category: "报告")).map { "\($0.words) 篇" } ?? "")
+                SectionTitle("历史报告", detail: (connection.count(of: ShelfFilter(category: "报告")) ?? (reports.loaded && !reports.hasMore ? reports.items.count : nil)).map { "\($0.words) 篇" } ?? "")
             }
         }
         .pageList().centred().solidTop()
