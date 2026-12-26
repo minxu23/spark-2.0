@@ -55,8 +55,7 @@ struct BlueTop<Buttons: View, Lines: View, Content: View>: View {
             .padding(.top, isPhone ? room : isCard ? 20 : 0)
             // Without a card, in the dark, the content of a wider window reaches to the edge of the top.
             .padding(.bottom, !isPhone && isWash ? 0 : 20)
-            // The brief of a closed Duo stands in four lines, for which its card is a little taller.
-            .frame(height: height + (hasRail && !isWash && title == "今天" ? 21 : 0), alignment: .top)
+            .frame(height: height, alignment: .top)
             .background {
                 ZStack {
                     // In the dark the colour is painted behind the whole list, by `bluePage`.

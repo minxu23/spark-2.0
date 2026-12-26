@@ -16,6 +16,7 @@ struct TodayTopContent<Status: View>: View {
 
     @Environment(\.isPhone) private var isPhone
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.hasRail) private var hasRail
     /// Wide enough for the larger letters of the brief, which then make three lines as on a phone.
     @State private var isRoomy = false
 
@@ -32,7 +33,8 @@ struct TodayTopContent<Status: View>: View {
                     Button { read(edition.item.key) } label: {
                         // As many lines as there is room for.
                         BriefWords(words: edition.words.isEmpty ? edition.item.title : edition.words, mark: isRoomy ? 20 : 18)
-                            .lettered(isRoomy ? .roomyBrief : isPhone ? .brief : .wideBrief).multilineTextAlignment(.leading)
+                            // A closed Duo has four lines, closer together.
+                            .lettered(isRoomy ? .roomyBrief : hasRail ? .closedBrief : isPhone ? .brief : .wideBrief).multilineTextAlignment(.leading)
                             .frame(maxWidth: isRoomy ? 510 : .infinity, alignment: .topLeading)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).contentShape(.rect)
                     }

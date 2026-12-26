@@ -96,7 +96,21 @@ private struct EdgeButtons<Buttons: View>: ViewModifier {
                         }
                     }
                     .navigationBarTitleDisplayMode(.inline)
+                    .modifier(ClearStack())
             }
+        } else {
+            content
+        }
+    }
+}
+
+/// Lets the colour behind the column through the stack that brings its buttons.
+private struct ClearStack: ViewModifier {
+    @Environment(\.blueWash) private var isWash
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *), isWash {
+            content.containerBackground(.clear, for: .navigation)
         } else {
             content
         }
