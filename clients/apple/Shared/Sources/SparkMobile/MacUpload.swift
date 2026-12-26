@@ -36,6 +36,9 @@ extension MacSync {
                 if try await change(entry, client) { sent = true }
                 if try await note(entry, store, client) { sent = true }
                 if contents.pairs[entry.id]?.refused != nil || contents.pairs[entry.id]?.missed != nil { away.append(.init(id: entry.id, title: entry.title, files: [])) }
+            } catch ReadingProblem.refused(503, "preparing") {
+                // The Mac looks through its library again. The rest goes with the next round.
+                break
             } catch ReadingProblem.refused(409, _) {
                 // The Mac changed it at this moment. The next round knows more.
             } catch ReadingProblem.refused(404, _) {} catch let ReadingProblem.refused(status, _) where [400, 413, 500].contains(status) {

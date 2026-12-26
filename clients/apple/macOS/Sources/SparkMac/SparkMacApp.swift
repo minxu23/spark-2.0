@@ -116,6 +116,7 @@ struct MacLibraryWindow: View {
         .tint(prefs.control)
         .environment(\.sparkLibrarySession, session)
         .asksBeforeClosing(workspace)
+        .modifier(ShareWatch(session: session))
         .environment(\.sparkReconnectOriginal, reconnectAction)
         .focusedSceneValue(\.librarySession, blocking || browsingExample || workspace.showTools ? nil : session)
         .onAppear {

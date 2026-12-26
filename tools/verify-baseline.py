@@ -64,7 +64,7 @@ def runtime(binary):
 
 def inputs():
     paths = [base / name for base in (MAC, INGEST, MAC.parent / "Shared") for name in ("Sources", "Package.swift")]
-    paths += [MAC.parent / "Shared/Tests", MAC / "Tests", MAC / "LaunchAgents", MAC / "DockTile", ROOT / "design/system"]
+    paths += [MAC.parent / "Shared/Tests", MAC / "Tests", MAC / "LaunchAgents", MAC / "DockTile", MAC / "Share", ROOT / "design/system"]
     paths += [ROOT / "tools" / name for name in ("build-mac-demo.sh", "package-baseline.sh",
               "verify-baseline.py", "mac-icon.swift", "launcher-icons.swift", "design.py", "check-mac-layout.py")]
     paths.append(ROOT / "tools/start-baseline.command")
