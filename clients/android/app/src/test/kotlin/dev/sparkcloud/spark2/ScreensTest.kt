@@ -225,6 +225,30 @@ let x = 1
         shot("17-mine")
     }
 
+    @Test fun theBriefStandsOnToday() {
+        // Written before the library is first read, as if a model had written it this morning.
+        fun put(id: String, title: String, category: String, source: String, body: String) {
+            val folder = File(app.filesDir, "Library/Documents/$id").apply { mkdirs() }
+            val now = System.currentTimeMillis() / 1000
+            File(folder, "body-1.md").writeText(body)
+            File(folder, "entry.json").writeText(JSONObject().put("id", id).put("title", title).put("rev", 1).put("created", now).put("updated", now).put("category", category).put("source", source).toString())
+        }
+        put("brief-trial", "今日简报：2026年12月26日", "简报", "今日简报", "数据中心越建越大，电网接入成了新建机房的主要限制[1]。几家公司改用自备燃气发电，想把等待时间从五年缩短到两年[2]。\n\n## 值得看\n\n- 电网排队变长[1]。\n\n## 出处\n\n1. 《甲》\n2. 《乙》")
+        start()
+        waitFor("数据中心越建越大")
+        shot("130-brief")
+        screen.onNodeWithText("数据中心越建越大", substring = true).performClick()
+        wait { texts().any { "电网排队变长" in it.text } }
+        shot("131-brief-read")
+        screen.onNodeWithContentDescription("返回").performClick()
+        val assistant = app.session.episodes!!.assistant
+        screen.runOnUiThread { assertNull(assistant.save(ModelChoice(ModelChoice.Provider.ANTHROPIC, "claude-opus-5-6"), "synthetic")) }
+        screen.onNodeWithText("我的").performClick()
+        screen.onNodeWithText("助手与模型").performScrollTo().performClick()
+        screen.onNodeWithText("重写今天的简报").performScrollTo()
+        shot("132-brief-model")
+    }
+
     private fun select(words: TextView, from: Int, to: Int, choice: Int) = screen.runOnUiThread {
         words.requestFocus()
         android.text.Selection.setSelection(words.text as android.text.Spannable, from, to)
@@ -864,6 +888,9 @@ let x = 1
             File(folder, "body-1.md").writeText((0..40).joinToString("\n\n") { "第${it}段，有几句话。" })
         }
         start()
+        // Without a model the line of the day says so, as on the iPhone, until the brief is turned off.
+        waitFor("选一个模型，才能写今日简报")
+        screen.runOnUiThread { app.session.episodes!!.assistant.setWritesBriefs(false) }
         waitFor("8篇未读")
         waitFor("换一批")
         val connection = app.session.openLibrary()!!

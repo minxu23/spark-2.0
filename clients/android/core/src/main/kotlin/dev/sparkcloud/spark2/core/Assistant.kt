@@ -27,6 +27,10 @@ class Assistant internal constructor(folder: File, private val keys: ModelKeys, 
         val models: Map<ModelChoice.Provider, String> = emptyMap(),
         val base: String = "",
         val isAutomatic: Boolean = false,
+        /** The model for the brief of each service, where the person entered one. */
+        val briefs: Map<ModelChoice.Provider, String> = emptyMap(),
+        /** Null until the person said, and then it is on. */
+        val writesBriefs: Boolean? = null,
     )
 
     data class State(
@@ -37,6 +41,10 @@ class Assistant internal constructor(folder: File, private val keys: ModelKeys, 
         /** The services that have a key. */
         val keyed: Set<ModelChoice.Provider> = emptySet(),
         val problem: String? = null,
+        /** Whether the brief of the day is written when Spark is opened. It is on until the person turns it off. */
+        val writesBriefs: Boolean = true,
+        /** The model that writes it, with the service and the key of [choice]. Null without a key or without a name. */
+        val briefChoice: ModelChoice? = null,
     )
 
     private val file = File(folder, "model.json")
@@ -45,6 +53,7 @@ class Assistant internal constructor(folder: File, private val keys: ModelKeys, 
     val state: StateFlow<State> = _state.asStateFlow()
     /** What waits only because of that choice is not wanted any more. */
     internal var automaticEnded: () -> Unit = {}
+    internal var briefsEnded: () -> Unit = {}
 
     init { refresh() }
 
@@ -65,7 +74,32 @@ class Assistant internal constructor(folder: File, private val keys: ModelKeys, 
     private fun refresh() {
         val keyed = ModelChoice.Provider.entries.filter { key(it) != null }.toSet()
         val choice = saved.provider?.takeIf { it in keyed }?.let(::entered)?.takeIf { it.model.isNotEmpty() }
-        _state.update { State(choice, saved.isAutomatic, keyed, it.problem) }
+        val brief = choice?.let { ModelChoice(it.provider, briefModel(it.provider), it.base) }?.takeIf { it.model.isNotEmpty() }
+        _state.update { State(choice, saved.isAutomatic, keyed, it.problem, saved.writesBriefs ?: true, brief) }
+    }
+
+    /** The model for the brief: the one entered, else the strong one that is suggested for this service. Empty where nobody can know one. */
+    fun briefModel(provider: ModelChoice.Provider) = saved.briefs[provider] ?: provider.briefSuggestions.firstOrNull().orEmpty()
+
+    /** False when it was not stored. An empty name goes back to the suggestion. */
+    fun setBriefModel(model: String, provider: ModelChoice.Provider): Boolean {
+        val name = model.trim()
+        if (name == briefModel(provider)) return true
+        val old = saved
+        saved = saved.copy(briefs = if (name.isEmpty()) saved.briefs - provider else saved.briefs + (provider to name))
+        val isKept = write()
+        if (!isKept) saved = old
+        refresh()
+        return isKept
+    }
+
+    fun setWritesBriefs(on: Boolean) {
+        val old = saved
+        saved = saved.copy(writesBriefs = on)
+        // Never spend money on a choice that will be forgotten, but do stop at once.
+        if (!write() && on) saved = old
+        refresh()
+        if (!on) briefsEnded()
     }
 
     private fun write(): Boolean {
@@ -148,4 +182,7 @@ class Assistant internal constructor(folder: File, private val keys: ModelKeys, 
 
     /** The model to ask, or null when the person has not chosen one. */
     internal val client: ModelClient? get() = state.value.choice?.let { choice -> key(choice.provider)?.let { key -> turn.let { now -> ModelClient(choice, key, { turn == now }, load) } } }
+    internal val briefClient: ModelClient? get() = state.value.briefChoice?.let { asked ->
+        key(asked.provider)?.let { key -> turn.let { now -> ModelClient(asked, key, { turn == now && state.value.briefChoice == asked && state.value.writesBriefs }, load) } }
+    }
 }

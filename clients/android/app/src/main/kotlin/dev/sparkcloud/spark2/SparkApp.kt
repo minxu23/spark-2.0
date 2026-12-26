@@ -19,6 +19,7 @@ import dev.sparkcloud.spark2.core.NoteDraft
 import dev.sparkcloud.spark2.core.Standalone
 import dev.sparkcloud.spark2.core.Transport
 import dev.sparkcloud.spark2.core.Vault
+import dev.sparkcloud.spark2.core.writeBrief
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,7 +75,7 @@ open class SparkApp : Application() {
         override fun onLost(network: Network) { isOnline.value = false }
 
         // The system also tells of the network that was there all along, just after Spark has begun its work.
-        override fun onAvailable(network: Network) { isOnline.value = true; if (SystemClock.elapsedRealtime() - began > 5_000) { session.work { session.episodes?.resume() }; session.reconnect() } }
+        override fun onAvailable(network: Network) { isOnline.value = true; if (SystemClock.elapsedRealtime() - began > 5_000) { session.work { session.episodes?.resume(); session.writeBrief() }; session.reconnect() } }
     }
     val look by lazy { ListLook(getSharedPreferences("look", MODE_PRIVATE)) }
     val appearance by lazy { Appearance(getSharedPreferences("appearance", MODE_PRIVATE), FontShelf(File(filesDir, "Fonts"), assets)) }
@@ -122,6 +123,8 @@ class SparkActivity : ComponentActivity() {
         app.shown(true)
         app.vault.back()
         session.resume()
+        // Today's brief, when it is time for one. Without a network it waits for one.
+        if (app.isOnline.value) session.work { session.writeBrief() }
         WorkService.start(app)
     }
 

@@ -294,6 +294,9 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         ask(due)
     }
 
+    /** Waits for the round that is going on. */
+    internal suspend fun settled() { round?.job?.join() }
+
     /** The app leaves the screen. When it ends from now on, no source is to blame. */
     internal fun leave() { File(folder, "begun").delete() }
 

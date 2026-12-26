@@ -59,6 +59,8 @@ class Episodes internal constructor(
         internal val paid: Int = 0,
         /** A report about several articles, whose own name is [id]. */
         val review: Review? = null,
+        /** Today's brief, of what came after this moment. Its own name is [id]. */
+        val briefSince: Long? = null,
         /** Its text gets a translation, and nothing else. */
         val isTranslation: Boolean = false,
         /** It has its place among the automatic work of a day. */
@@ -76,9 +78,12 @@ class Episodes internal constructor(
         /** Its audio is what counts, and the person may want another language. */
         val isHeard get() = listens != null
         val isOpen get() = step == Step.WAITING || step == Step.RUNNING
+        val isBrief get() = briefSince != null
+        /** It writes an article of its own, which is not there before. */
+        internal val makes get() = review != null || isBrief
         /** A report has none before it is written. */
-        val hasPage get() = review == null || step == Step.DONE
-        internal val desk get() = if (review == null) LocalLibrary.Desk.Article(id) else LocalLibrary.Desk.Report(id)
+        val hasPage get() = !makes || step == Step.DONE
+        internal val desk get() = if (makes) LocalLibrary.Desk.Report(id) else LocalLibrary.Desk.Article(id)
     }
 
     data class State(
@@ -139,7 +144,10 @@ class Episodes internal constructor(
 
     @Serializable
     private class Saved(val jobs: List<Job> = emptyList(), val halt: String? = null, /** Articles that left the list while a part of their translation was missing. */ val lacking: Set<String> = emptySet(),
-                        /** When the automatic work of the last day began. */ val spent: List<Long> = emptyList())
+                        /** When the automatic work of the last day began. */ val spent: List<Long> = emptyList(),
+                        /** When the last brief was begun. */ val briefed: Long? = null,
+                        /** Where the days begin that no brief was written of yet. */ val owed: Long? = null,
+                        /** Where the days of the last brief began, also after it left the list. */ val covered: Long? = null)
 
     /** What came of the work, and whether everything that was paid for is in the article now. */
     private class Outcome(val words: String, val isWhole: Boolean)
@@ -153,6 +161,9 @@ class Episodes internal constructor(
     private var loaded = false
     private var lacking = emptySet<String>()
     private var spent = emptyList<Long>()
+    private var briefed: Long? = null
+    private var owed: Long? = null
+    private var covered: Long? = null
     private var work: Work? = null
     private var current: Work? = null
     /** The work ends as soon as it can. */
@@ -162,7 +173,10 @@ class Episodes internal constructor(
     /** The person wants something done although the automatic work has stopped. */
     private var wished = false
 
-    init { assistant.automaticEnded = { session.work { if (open()) dropAutomatic { true } } } }
+    init {
+        assistant.automaticEnded = { session.work { if (open()) dropAutomatic { true } } }
+        assistant.briefsEnded = { session.work { dropBrief() } }
+    }
 
     private val now get() = state.value
     private fun job(id: String) = now.job(id)
@@ -179,6 +193,9 @@ class Episodes internal constructor(
         val saved = data?.let { decodeOrNull<Saved>(String(it)) } ?: Saved()
         lacking = saved.lacking
         spent = saved.spent
+        briefed = saved.briefed
+        owed = saved.owed
+        covered = saved.covered
         _state.update { it.copy(problem = null, halt = saved.halt, jobs = saved.jobs.map { job ->
             if (job.step != Job.Step.RUNNING) job
             // Otherwise a file that ends the app would end it again at every start.
@@ -189,7 +206,7 @@ class Episodes internal constructor(
         if (now.jobs.none { it.isHeard }) listener?.forget()
         if (!assistant.state.value.isAutomatic) dropAutomatic { true }
         // The app may have ended before a report that was stopped was thrown away.
-        library.forgetReports(now.jobs.filter { it.review != null }.map { it.id }.toSet())
+        library.forgetReports(now.jobs.filter { it.makes }.map { it.id }.toSet())
         true
     }
 
@@ -198,7 +215,7 @@ class Episodes internal constructor(
 
     private suspend fun store(): Boolean {
         if (!loaded) return false
-        val text = json.encodeToString(Saved(now.jobs, now.halt, lacking, spent))
+        val text = json.encodeToString(Saved(now.jobs, now.halt, lacking, spent, briefed, owed, covered))
         val isKept = withContext(NonCancellable + Dispatchers.IO) {
             try {
                 library.root.makeFolder()
@@ -371,14 +388,14 @@ class Episodes internal constructor(
         going?.cancel()
         if (old.lacksTranslation) lacking += id
         // Nobody can start a report again that has left the list. Its work may still be writing.
-        if (old.review != null) session.work { going?.join(); library.forgetAnswers(old.desk) }
+        if (old.makes) session.work { going?.join(); library.forgetAnswers(old.desk) }
         set(now.jobs.filter { it.id != id })
         if (old.isHeard && now.jobs.none { it.isHeard }) session.work { listener?.forget() }
     }
 
     fun clearDone() {
         lacking += now.jobs.filter { !it.isOpen && it.lacksTranslation }.map { it.id }
-        val reports = now.jobs.filter { !it.isOpen && it.review != null }.map { it.desk }
+        val reports = now.jobs.filter { !it.isOpen && it.makes }.map { it.desk }
         if (reports.isNotEmpty()) session.work { reports.forEach { library.forgetAnswers(it) } }
         set(now.jobs.filter { it.isOpen })
         if (now.jobs.none { it.isHeard }) session.work { listener?.forget() }
@@ -544,6 +561,7 @@ class Episodes internal constructor(
 
     private suspend fun work(job: Job): Outcome {
         if (job.review != null) return write(job, job.review)
+        if (job.briefSince != null) return write(job, job.briefSince)
         val material = library.material(job.id) ?: throw Gone()
         if (job.isTranslation) return translate(job.id, material)
         val isInText = withContext(session.background) { !material.isEpisode || material.isSpoken && material.video == null && material.transcript == null && !material.hasWords }
@@ -684,6 +702,155 @@ class Episodes internal constructor(
         val missing = places.size - translations.size
         if (problem != null) throw ModelClient.Failure("已配上${translations.size}段译文，还缺${missing}段：" + message(problem) + "重试只补缺的部分。")
         return Outcome("已配上中文译文" + if (missing == 0) "" else "，有${missing}段模型没有译出", true)
+    }
+
+    // The brief of the day
+
+    /** What is to be said about the brief of today while there is none. */
+    sealed interface BriefStatus {
+        data object Writing : BriefStatus
+        /** Why it goes on later. */
+        data class Waiting(val why: String) : BriefStatus
+        /** Why it was not written. */
+        data class Failed(val why: String) : BriefStatus
+        data object NeedsModel : BriefStatus
+    }
+
+    /** Null when it is there, when nothing is new, or when the person wants none. */
+    fun briefStatus(work: State, choice: Assistant.State): BriefStatus? {
+        if (!choice.writesBriefs) return null
+        // Why yesterday's was not written says nothing about today.
+        val brief = work.jobs.lastOrNull { it.isBrief && it.step != Job.Step.DONE && !(it.step == Job.Step.FAILED && it.changed < PhoneBrief.day(session.now())) }
+        if (brief != null) return when (brief.step) {
+            Job.Step.RUNNING -> BriefStatus.Writing
+            Job.Step.WAITING -> if (brief.words == QUEUED && work.halt == null) BriefStatus.Writing else BriefStatus.Waiting(work.halt ?: brief.words)
+            else -> BriefStatus.Failed(brief.words)
+        }
+        return if (choice.briefChoice == null) BriefStatus.NeedsModel else null
+    }
+
+    internal suspend fun isBriefDue(): Boolean {
+        assistant.reload()
+        val choice = assistant.state.value
+        if (!choice.writesBriefs || choice.briefChoice == null || !open()) return false
+        val now = session.now()
+        // A clock that was wrong must not keep it away for ever.
+        return briefed?.let { it < PhoneBrief.day(now) || it > now + 86_400 } ?: true
+    }
+
+    /** Whether the person can have the brief of today written once more. */
+    fun canRewriteBrief(work: State, choice: Assistant.State) = choice.writesBriefs && choice.briefChoice != null && work.jobs.none { it.isBrief && it.isOpen }
+
+    /**
+     * [again]: the person asked for it, so one that is there already does not count. It covers the same days, and the earlier one stays in the library.
+     * False when nothing was begun.
+     */
+    internal suspend fun startBrief(again: Boolean = false): Boolean {
+        suspend fun isWanted() = if (again) open() && canRewriteBrief(now, assistant.state.value) else isBriefDue()
+        val local = session.openLibrary() ?: return false
+        if (!isWanted()) return false
+        // One that never got done leaves its days to the next, also when it was taken off the list.
+        var last = owed ?: briefed
+        if (again && owed == null && !isBriefDue()) last = covered
+        val since = PhoneBrief.since(last, session.now())
+        val there = local.guests?.snapshot()
+        val states = local.store.freshStates()
+        try {
+            if (!again && library.hasBrief(PhoneBrief.day(session.now()), states, there)) return false
+            if (library.news(since, states, there).isEmpty()) return false
+        } catch (_: LocalLibrary.Problem) { return false }
+        // Another call may have been quicker.
+        if (!isWanted()) return false
+        now.jobs.filter { it.isBrief && it.step != Job.Step.DONE }.forEach { remove(it.id) }
+        val begun = session.now()
+        briefed = begun
+        owed = since
+        covered = since
+        add(Job(PhoneBrief.newId(), PhoneBrief.title(begun), briefSince = since))
+        // By itself it does not start again what was stopped. At the person's word it does, as every wish.
+        if (again) wish()
+        resume()
+        return true
+    }
+
+    private suspend fun dropBrief() {
+        if (!open()) return
+        now.jobs.filter { it.isBrief && it.isOpen }.forEach { remove(it.id) }
+    }
+
+    /** What a brief is asked of, gathered once for all of its attempts. */
+    @Serializable
+    private class BriefDraft(val prompt: String, val sources: List<BriefSource>, val accounts: Set<String>, /** So much was new. */ val total: Int)
+
+    @Serializable
+    private class BriefSource(val line: String, /** Null for what lies only on a service. */ val id: String? = null)
+
+    private suspend fun briefDraft(since: Long): BriefDraft {
+        val local = session.openLibrary() ?: throw LocalLibrary.Problem(LocalLibrary.Problem.Kind.CLOSED)
+        val interests = local.interests(session.now())
+        val states = local.store.freshStates()
+        val there = local.guests?.snapshot()
+        // What came after it was begun belongs to the next one.
+        val end = briefed ?: session.now()
+        val news = library.news(since, states, there).filter { it.moment <= end }
+        val items = withContext(session.background) { PhoneBrief.choose(news, interests).mapNotNull { one -> one.words()?.let { one to it } } }
+        if (items.isEmpty()) throw ReviewDesk.Nothing("没有新的内容，今天不写简报。")
+        // Now, because an article or the service may be gone when the answer comes.
+        var accounts = interests.accounts + library.accounts(items.filter { !it.first.key.isAway }.map { it.first.key.id }, states)
+        val service = local.guests?.service
+        if (service != null && items.any { it.first.key.isAway }) accounts = accounts + service.store.identity.file
+        return BriefDraft(PhoneBrief.prompt(items, interests), items.map { (one) -> BriefSource(PhoneBrief.line(one), one.key.id.takeIf { !one.key.isAway }) }, accounts, news.size)
+    }
+
+    private suspend fun write(job: Job, briefSince: Long): Outcome {
+        val id = job.id
+        val desk = job.desk
+        var written = library.entry(id)
+        if (written == null) {
+            val client = assistant.briefClient ?: throw ModelClient.Failure("还没有给今日简报选模型。请到「我的」里的「助手与模型」设置。")
+            step(id, "正在挑选最近的内容")
+            val draft = ReviewDesk.Keeper(library, desk).get<BriefDraft>("draft") { briefDraft(briefSince) }
+            val count = draft.sources.size
+            step(id, "正在用${count}篇写简报")
+            val prompt = draft.prompt
+            val answer = ask(desk, client).ask(prompt, 6000, 600)
+            val read = PhoneBrief.read(answer, count)
+            if (read == null) {
+                // Another try has to ask again.
+                library.forgetAnswer(question(prompt, client), desk)
+                throw ModelClient.Failure("模型写的简报没有标明出处，没有存下。请重试，或换一个模型。")
+            }
+            var (card, others) = PhoneBrief.fit(read.lead)
+            if (!SOURCED.containsMatchIn(card) || others.isNotEmpty() && PhoneBrief.width(card) < PhoneBrief.SPARSE) {
+                step(id, "正在把开头改短")
+                // The brief itself is there and paid for, so nothing that goes wrong here may keep it away.
+                val short = try { ask(desk, client).ask(PhoneBrief.shorter(read.lead), 500, 300) } catch (problem: Exception) {
+                    if (problem is CancellationException) throw problem
+                    ""
+                }
+                val (again, rest) = PhoneBrief.fit(PhoneBrief.cited(PhoneBrief.tight(short).replace("\n", ""), read.used.size))
+                if (rest.isEmpty() && SOURCED.containsMatchIn(again)) {
+                    card = again
+                    others = ""
+                } else if (!SOURCED.containsMatchIn(card)) {
+                    // Whatever the model does, the card is not left without its words or its source.
+                    card = PhoneBrief.cut(read.lead.replace(SOURCES, ""), PhoneBrief.ROOM - 1.3) + "[1]"
+                    others = read.lead
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            if (job(id)?.wish != job.wish) throw Gone()
+            val sources = read.used.map { draft.sources[it - 1] }
+            val list = "## 出处\n\n" + sources.withIndex().joinToString("\n") { (place, one) -> "${place + 1}. " + one.line }
+            val facts = "- 生成时间：${Review.stamp(session.now(), client.choice.model)}\n- 看了 $count 篇新内容" + if (draft.total > count) "，一共有 ${draft.total} 篇" else ""
+            val body = listOf(card, others, read.rest, list, facts).filter { it.isNotEmpty() }.joinToString("\n\n", transform = EpisodePrompt::contained)
+            written = library.report(id, job.title, body, card, client.choice.title, sources.mapNotNull { it.id }, draft.accounts, PhoneBrief.CATEGORY, PhoneBrief.SOURCE)
+        }
+        owed = null
+        write()
+        change(id, keeps = false) { it.copy(title = written.title) }
+        session.openLibrary()?.changed(id)
+        return Outcome("已写好", true)
     }
 
     private suspend fun write(job: Job, review: Review): Outcome {
@@ -896,6 +1063,8 @@ class Episodes internal constructor(
         private const val QUEUED = "排队中"
         private const val MOST_QUESTIONS = 400
         private const val MOST_AUTOMATIC = 30
+        private val SOURCED = Regex("\\[\\d+\\]")
+        private val SOURCES = Regex("\\s*\\[\\d+\\]")
         private val TAGS = Regex("(?:\\s+#[^\\s#\\d][^\\s#]*)+\\s*$")
 
         private fun withoutTags(title: String) = title.replace(TAGS, "").trim().ifEmpty { title }

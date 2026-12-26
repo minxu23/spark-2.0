@@ -45,6 +45,13 @@ class ModelChoice(val provider: Provider, model: String, base: String = "") {
             "google/gemini-3.8-flash", "moonshotai/kimi-k2.6")),
         @SerialName("anthropic") ANTHROPIC("Anthropic（Claude）", listOf("claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5", "claude-fable-5-2")),
         @SerialName("compatible") COMPATIBLE("OpenAI 兼容接口", emptyList());
+
+        /** Strong ones for the brief of the day. The first is taken until the person enters another. */
+        val briefSuggestions: List<String> get() = when (this) {
+            ANTHROPIC -> listOf("claude-sonnet-5-6", "claude-opus-5-6", "claude-fable-5-2")
+            OPEN_ROUTER -> listOf("anthropic/claude-sonnet-5.6", "anthropic/claude-opus-5.6", "openai/gpt-6.2-sol")
+            COMPATIBLE -> emptyList()
+        }
     }
 
     val model = model.trim()

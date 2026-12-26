@@ -1048,6 +1048,50 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         return lists to if (guests == null) own else lists.states(own, guests.states)
     }
 
+    /** Everything that came in after [since], on this phone and among the person's own articles on the service. What others share is left out. */
+    internal suspend fun news(since: Long, own: Map<String, State>, guests: Guests.Snapshot?): List<PhoneBrief.News> = work {
+        val (lists, states) = lists(own, guests)
+        lists.present().mapNotNull { entry ->
+            if (entry.category in SUMMARIES) return@mapNotNull null
+            val state = states[entry.id]
+            if (Guests.key(entry.id).isAway) {
+                val row = lists.rows[entry.id]?.takeIf { it.away == ShelfItem.Away.OWN && it.updated > since } ?: return@mapNotNull null
+                PhoneBrief.News(row.key, row.title, entry.category, entry.source, entry.summary, row.updated, entry.link, state?.read == true, state?.tags.orEmpty())
+            } else {
+                // The list may show the title and the time of another text. This is the one of the phone. What was moved here from elsewhere is not new.
+                val mine = entries[entry.id]?.takeIf { it.page == null } ?: return@mapNotNull null
+                val moment = minOf(mine.created, mine.updated)
+                if (moment <= since) return@mapNotNull null
+                PhoneBrief.News(ShelfItem.Key(ResourceKind.DOC, mine.id), mine.title, mine.category, mine.source, mine.summary, moment, mine.link, state?.read == true,
+                                state?.tags.orEmpty(), LibraryText(mine, folder(mine.id)))
+            }
+        }
+    }
+
+    /** A brief that somebody else shared is theirs, and does not stand for the person's own. */
+    private fun Joined.isOwn(entry: Entry) = !Guests.key(entry.id).isAway || rows[entry.id]?.away == ShelfItem.Away.OWN
+
+    /** Whether another device wrote one already. */
+    internal suspend fun hasBrief(since: Long, own: Map<String, State>, guests: Guests.Snapshot?): Boolean = work {
+        val (lists) = lists(own, guests)
+        lists.present().any { it.category == PhoneBrief.CATEGORY && it.source == PhoneBrief.SOURCE && it.updated >= since && lists.isOwn(it) }
+    }
+
+    /**
+     * The brief of today and what its card says. One that a model wrote counts from [written] on and stands before one that the Mac put together,
+     * which counts from [since].
+     */
+    internal suspend fun todaysBrief(since: Long, written: Long, own: Map<String, State>, guests: Guests.Snapshot?): Pair<ShelfItem, String>? = work {
+        val (lists, states) = lists(own, guests)
+        val all = lists.present().filter { it.category == PhoneBrief.CATEGORY && it.updated >= minOf(since, written) && lists.isOwn(it) }
+        val entry = all.firstOrNull { it.source == PhoneBrief.SOURCE && it.updated >= written } ?: all.firstOrNull { it.source != PhoneBrief.SOURCE && it.updated >= since }
+            ?: return@work null
+        val isWritten = entry.source == PhoneBrief.SOURCE
+        // Of one that lies only on the service the row has the first words.
+        val body = if (Guests.key(entry.id).isAway) if (isWritten) entry.summary else "" else try { text(entry) } catch (_: Problem) { "" }
+        lists.row(entry, states[entry.id]) to PhoneBrief.card(body, isWritten)
+    }
+
     /** What reports and questions may use. Reports themselves are left out, or they would quote each other. */
     internal suspend fun texts(): List<LibraryText> = work { present().filter { it.page == null && it.category !in SUMMARIES }.map { LibraryText(it, folder(it.id)) } }
 
@@ -1065,8 +1109,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     }
 
     /** Stores a finished report. The same one again changes nothing. */
-    internal suspend fun report(id: String, title: String, body: String, summary: String, writer: String, sources: List<String>, accounts: Set<String>): Entry = work {
-        entries[id] ?: create(Entry(id = id, title = title.firstPoints(TITLE_LIMIT), rev = 1, created = clock(), updated = clock(), category = "报告", source = "复盘", summary = summary.firstPoints(160),
+    internal suspend fun report(id: String, title: String, body: String, summary: String, writer: String, sources: List<String>, accounts: Set<String>,
+                                category: String = "报告", source: String = "复盘"): Entry = work {
+        entries[id] ?: create(Entry(id = id, title = title.firstPoints(TITLE_LIMIT), rev = 1, created = clock(), updated = clock(), category = category, source = source, summary = summary.firstPoints(160),
                                     writer = writer.ifEmpty { null }, origin = origin(accounts), sources = sources), body, emptyList())
     }
 

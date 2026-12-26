@@ -14,9 +14,9 @@ sealed interface Arrival {
     }
 }
 
-/** What stands on the blue of 「今天」: the last words that the person marked or wrote down, and the article they belong to. */
+/** What stands on the blue of 「今天」: today's brief, or else the last words that the person marked or wrote down, and the article they belong to. */
 data class Edition(val kind: Kind, val item: ShelfItem, val words: String) {
-    enum class Kind { HIGHLIGHT, NOTE }
+    enum class Kind { BRIEF, HIGHLIGHT, NOTE }
 
     companion object {
         /** At most four lines of a phone, counted as the design does: a Chinese character 1, other letters 0.6. */
@@ -45,12 +45,14 @@ suspend fun Connection.arrivals(limit: Int = 40): List<Arrival>? {
     return found
 }
 
-/** The last highlight, or the last 随手记 when that is newer. */
+/** Today's brief where one was made or came, else the last highlight, or the last 随手记 when that is newer. */
 suspend fun Connection.edition(): Edition? {
     val library = library ?: return null
     return try {
         val states = store.freshStates()
         val snapshot = guests?.snapshot()
+        val midnight = day(session.now()).atStartOfDay(java.time.ZoneId.systemDefault()).toEpochSecond()
+        library.todaysBrief(midnight, PhoneBrief.day(session.now()), states, snapshot)?.let { (item, words) -> return Edition(Edition.Kind.BRIEF, item, words) }
         val marks = (store.all.entries.map { it.key to it.value } + guests?.service?.store?.all?.entries?.map { it.key.copy(isAway = true) to it.value }.orEmpty())
             .flatMap { (key, record) -> record.highlights.mapNotNull { mark -> mark.quote?.takeIf { it.isNotBlank() }?.let { Triple(key, mark.created, it) } } }
             .sortedByDescending { it.second }.take(20)

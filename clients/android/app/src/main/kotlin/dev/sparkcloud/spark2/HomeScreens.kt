@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -46,9 +48,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Arrival
@@ -153,15 +159,20 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
                         PictureButton(R.drawable.search, "搜索") { place.search() }
                         PictureButton(R.drawable.add, "收录") { place.over = Place.Over.Add }
                     }, { isCard, top -> rings(isCard, top) }, bar = if (asks) ({ BlueField("向资料库提问", send = true) { place.talk() } }) else null) {
-                        Status(connection, place, if (isEmpty) "暂无资料" else unread?.let { if (it > 0) "${it}篇未读" else "全部已读" })
+                        Status(connection, place, if (isEmpty) "暂无资料" else unread?.let { if (it > 0) "${it}篇未读" else "全部已读" }, hasBrief = edition?.kind == Edition.Kind.BRIEF)
                         Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp, bottom = 8.dp).clipToBounds()) {
                             if (isEmpty) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("还没有资料", color = onBlue, style = Spark.heading)
                                 Text("点＋添加订阅、链接或随手记，也可以在别的应用里点「分享」收录。", color = onBlueFaint, style = Spark.status)
                             } else edition?.let { found ->
-                                Text(found.words, Modifier.fillMaxWidth().clickable(onClickLabel = "打开这一篇", role = Role.Button) { place.today = found.item.key }
-                                    .semantics { stateDescription = if (found.kind == Edition.Kind.HIGHLIGHT) "最近的划线" else "最近的随手记" },
-                                     onBlue, fontSize = 17.sp, lineHeight = 25.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                                val kind = when (found.kind) {
+                                    Edition.Kind.BRIEF -> "今日简报"
+                                    Edition.Kind.HIGHLIGHT -> "最近的划线"
+                                    Edition.Kind.NOTE -> "最近的随手记"
+                                }
+                                CardWords(found.words.ifEmpty { found.item.title }, found.kind == Edition.Kind.BRIEF, Modifier.fillMaxWidth()
+                                    .clickable(onClickLabel = if (found.kind == Edition.Kind.BRIEF) "打开今日简报" else "打开这一篇", role = Role.Button) { place.today = found.item.key }
+                                    .semantics { stateDescription = kind })
                             }
                         }
                     }
@@ -208,6 +219,35 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
             Box(Modifier.align(Alignment.BottomCenter)) { PickedBar(connection, rows.distinctBy { it.key }.map(connection::merged), work, place) }
         }
     }
+}
+
+private val DISC = Regex("\\[(\\d{1,3})\\]")
+
+/** Four lines on the blue. The numbers of the sources of a brief, [hasSources], stand as small discs, and where the lines do not fit, the letters shrink a little first. */
+@Composable
+private fun CardWords(words: String, hasSources: Boolean, modifier: Modifier) {
+    var small by remember(words) { mutableStateOf(false) }
+    // Brackets with a number in the person's own words stay as they are.
+    val marks = if (hasSources) DISC.findAll(words).toList() else emptyList()
+    val text = buildAnnotatedString {
+        var at = 0
+        for (found in marks) {
+            append(words.substring(at, found.range.first))
+            appendInlineContent(found.groupValues[1], found.groupValues[1])
+            at = found.range.last + 1
+        }
+        append(words.substring(at))
+    }
+    val size = if (small) 15.sp else 17.sp
+    val discs = marks.map { it.groupValues[1] }.distinct().associateWith { number ->
+        InlineTextContent(Placeholder(1.25.em, 1.em, PlaceholderVerticalAlign.TextCenter)) {
+            Box(Modifier.padding(horizontal = 1.dp).fillMaxSize().background(onBlue.copy(alpha = 0.22f), CircleShape), Alignment.Center) {
+                Text(number, color = onBlue, fontSize = 10.sp, lineHeight = 10.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+    Text(text, modifier, onBlue, fontSize = size, lineHeight = if (small) 22.sp else 25.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, inlineContent = discs,
+         onTextLayout = { if (it.hasVisualOverflow) small = true })
 }
 
 private val LATER = ShelfFilter(list = ShelfFilter.Collected.LATER)
