@@ -86,7 +86,7 @@ struct ResearchTop: View {
     private var start: some View {
         VStack(alignment: .leading, spacing: 6) {
             heading(research.projects?.isEmpty == false ? "还没有判断" : "还没有研究项目", state: "新建", isStrong: true, isDue: false)
-            Text("写下一个判断，\n用读过的文章检验它").lettered(.verdict).lineLimit(3).minimumScaleFactor(0.6)
+            TopInvitation()
         }
         .padding(.top, isPhone ? 12 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -107,16 +107,77 @@ struct ResearchTop: View {
 
     /// The name at the left, what is to be said of it at the right.
     private func heading(_ name: String, state: String, isStrong: Bool, isDue: Bool) -> some View {
+        TopHeading(name: name, state: state, isStrong: isStrong, isDue: isDue)
+    }
+}
+
+/// The first line on the blue of 「复盘」.
+private struct TopHeading: View {
+    let name, state: String
+    var isStrong = false, isDue = false, leads = true
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
             Text(simplified: name).lettered(.reflectionName).fontWeight(.semibold).lineLimit(1)
             Spacer(minLength: 0)
             HStack(spacing: 7) {
                 if isDue { Circle().fill(Color(red: 1, green: 0x9D / 255, blue: 0x8F / 255)).frame(width: 7, height: 7) }
                 Text(state).lettered(.verdictState).fontWeight(isStrong ? .semibold : nil).monospacedDigit().lineLimit(1)
-                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).opacity(0.8)
+                if leads { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).opacity(0.8) }
             }
             .opacity(isStrong ? 1 : 0.82).fixedSize(horizontal: !size.isAccessibilitySize, vertical: false)
         }
+    }
+}
+
+/// What stands where there is nothing to judge yet.
+private struct TopInvitation: View {
+    var body: some View { Text("写下一个判断，\n用读过的文章检验它").lettered(.verdict).lineLimit(3).minimumScaleFactor(0.6) }
+}
+
+/// Why there is no research to show, and what is then said. The one place that knows it, for when research comes to live on the phone.
+enum NoResearchData {
+    case notConnected
+    /// A service is connected, and it has no research for a phone.
+    case notSupported
+
+    /// Nil where there is research.
+    @MainActor static func now(_ session: MobileSession) -> NoResearchData? {
+        session.connection.map { $0.research == nil ? .notSupported : nil } ?? .notConnected
+    }
+
+    /// At the right of the blue top.
+    var state: String { self == .notConnected ? "去连接" : "暂不可用" }
+    /// Whether the blue top leads to where a service is connected.
+    var leadsToConnect: Bool { self == .notConnected }
+    /// Where research would stand.
+    var words: String { self == .notConnected ? "连接 Spark 服务后可以使用" : "当前服务还不支持研究项目" }
+}
+
+/// The blue of 「复盘」 where there is no research. The same top as with research.
+struct NoResearchRow<Buttons: View>: View {
+    let lack: NoResearchData
+    let asks: Bool
+    let connect: () -> Void
+    let buttons: Buttons
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isPhone) private var isPhone
+
+    var body: some View {
+        BlueTop("复盘", buttons: { buttons }, lines: { EmptyView() }) {
+            VStack(alignment: .leading, spacing: 6) {
+                TopHeading(name: "研究项目", state: lack.state, isStrong: lack.leadsToConnect, leads: lack.leadsToConnect)
+                TopInvitation()
+            }
+            .padding(.top, isPhone ? 12 : 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .foregroundStyle(Color.onBlue).dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        } bar: {
+            if asks { ResearchAsk(articles: nil) } else { Color.clear.frame(height: BlueTopMeasure.barHeight).accessibilityHidden(true) }
+        }
+        .opening(BlueTopWhole(name: "研究项目，\(lack.state)，写下一个判断，用读过的文章检验它", hint: "", isOn: lack.leadsToConnect,
+                              art: AnyView(Group { if scheme != .dark { Silk() } }), action: connect))
     }
 }
 

@@ -61,61 +61,47 @@ extension Connection {
     }
 }
 
-/// The research and, at the bottom, the reports and the notes. Without a connected service the note written last stands on the blue,
-/// with the reports of the last days below the two cards.
+/// The research and, at the bottom, the reports and the notes. Without a service that can do research the blue leads to where
+/// one is connected, and the card of the research says what it takes.
 struct ReviewOverview: View {
     let connection: Connection
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.isPhone) private var isPhone
-    /// The note written last. Nil too before the notes were read, which `counted` tells.
-    @State private var said: LookBack.Quote?
-    @State private var counted = false
+    @State private var connects = false
 
     var body: some View {
-        Group {
-            if let research = session.connection?.research {
-                List {
-                    ResearchTop.row(research, asks: session.episodes != nil, articles: connection.count(of: ShelfFilter())) { find }
-                    ReviewDoors(connection: connection) { place.review = $0 }.listRowInsets(EdgeInsets(top: isPhone ? 16 : 8, leading: 21, bottom: 0, trailing: 21))
-                        .listRowSeparator(.hidden).listRowBackground(PageRowGround())
-                    ResearchFront(research: research)
-                    reportsCard
-                }
-                .pageList()
-                .refreshable { await research.load(); await research.loadFront() }
-                .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find.tint(Color.tone(.ink)) } } }
-            } else {
-                List {
-                    BlueTop("复盘", buttons: { find }, lines: { EmptyView() }) {
-                        NoteTop(said: said, counted: counted) { place.review = .notes }
-                    } bar: {
-                        // A service without research still answers to questions about the library.
-                        if session.connection != nil, session.episodes != nil { ResearchAsk(articles: nil).padding(.top, 8) }
-                    }
-                    cards
-                    lately
-                }
-                .pageList()
-                .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find.tint(Color.tone(.ink)) } } }
+        let research = session.connection?.research, lack = NoResearchData.now(session)
+        List {
+            if let research {
+                ResearchTop.row(research, asks: session.episodes != nil, articles: connection.count(of: ShelfFilter())) { find }
+            } else if let lack {
+                // A service without research still answers to questions about the library.
+                NoResearchRow(lack: lack, asks: lack == .notSupported && session.episodes != nil, connect: { connects = true }, buttons: find)
             }
+            ReviewDoors(connection: connection) { place.review = $0 }.listRowInsets(EdgeInsets(top: isPhone ? 16 : 8, leading: 21, bottom: 0, trailing: 21))
+                .listRowSeparator(.hidden).listRowBackground(PageRowGround())
+            if let research {
+                ResearchFront(research: research)
+            } else if let lack {
+                RecentCard(title: "最近的研究") { RecentNone(words: lack.words) }
+            }
+            reportsCard
         }
+        .pageList()
+        .refreshable { await research?.load(); await research?.loadFront() }
+        .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find.tint(Color.tone(.ink)) } } }
+        .sheet(isPresented: $connects) { AddServiceView().environment(session) }
         // Counted again whenever something was marked, read or tagged.
         .task(id: connection.stamp) {
-            // Not with every letter of a note.
-            if counted, (try? await Task.sleep(for: .milliseconds(500))) == nil { return }
             await connection.facets.load()
             // Its own page reads on where it stands, so it is not begun again beside it.
             if place.review != .reports { await connection.reports.reload() }
-            guard let all = await connection.articleNotes(), !Task.isCancelled else { return }
-            (said, counted) = (all.lastSaid, true)
         }
     }
 
     private var find: some View { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) } }
-
-    private var cards: some View { ReviewCards(connection: connection) { place.review = $0 }.listRowInsets(EdgeInsets(top: 14, leading: 21, bottom: 0, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround()) }
 
     /// The two newest reports and the way to all, below the research.
     private var reportsCard: some View {
@@ -134,72 +120,6 @@ struct ReviewOverview: View {
                 AllRow(title: "全部复盘报告", count: connection.count(of: ShelfFilter(category: "报告"))) { place.review = .reports }
             }
         }
-    }
-
-    /// The three newest reports in one card, with the way to another.
-    @ViewBuilder private var lately: some View {
-        let reports = Array(connection.reports.items.prefix(3)), writes = session.episodes != nil && session.current?.isLocal == true
-        if !reports.isEmpty || writes {
-            TitledSection {
-                ForEach(reports, id: \.key) { item in
-                    Button { place.review = .report(item.key) } label: {
-                        HStack(spacing: 12) {
-                            Text(simplified: item.title).lettered(.reportName).foregroundStyle(Color.tone(.ink)).lineLimit(1)
-                            Spacer(minLength: 0)
-                            Text(Date(timeIntervalSince1970: Double(item.updated)).listWords).lettered(.status).foregroundStyle(Color.tone(.muted)).monospacedDigit()
-                        }
-                        .frame(minHeight: 48).padding(.top, item.key == reports.first?.key ? 4 : 0).contentShape(.rect)
-                    }
-                    .buttonStyle(.plain).selectionDisabled()
-                    .cardRow(isFirst: item.key == reports.first?.key, isLast: !writes && item.key == reports.last?.key, radius: 20, inner: 18)
-                }
-                if writes {
-                    Button { place.review = .reports } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "plus").accessibilityHidden(true)
-                            Text("生成报告")
-                            Spacer(minLength: 0)
-                        }
-                        .lettered(.reportName).foregroundStyle(Color.tone(.accent)).frame(minHeight: 52).contentShape(.rect)
-                    }
-                    .buttonStyle(.plain).selectionDisabled()
-                    .cardRow(isFirst: reports.isEmpty, isLast: true, radius: 20, inner: 18)
-                }
-            } header: {
-                SectionTitle("最近的报告").padding(.bottom, 12)
-            }
-        }
-    }
-}
-
-/// What the blue top of 「复盘」 says without a service: the note written last, the words it is about, and the article.
-private struct NoteTop: View {
-    let said: LookBack.Quote?
-    let counted: Bool
-    let open: () -> Void
-    @Environment(\.isPhone) private var isPhone
-    @ScaledMetric(relativeTo: .body) private var quote: CGFloat = 17
-
-    var body: some View {
-        Button(action: open) {
-            VStack(alignment: .leading, spacing: 0) {
-                if let said {
-                    Text("最近的批注").lettered(.title).layoutPriority(2)
-                    Text(simplified: said.note.replacing("\n", with: " ")).lettered(.headline).lineLimit(3).fixedSize(horizontal: false, vertical: true).layoutPriority(2).padding(.top, 8)
-                    Text(simplified: said.words.replacing("\n", with: " ")).font(.passage(quote)).lineSpacing(5).foregroundStyle(Color.onBlueFaint).lineLimit(3).layoutPriority(1).padding(.top, 10)
-                    Spacer(minLength: 8)
-                    Text(simplified: said.title).lettered(.meta).foregroundStyle(Color.onBlueFaint).lineLimit(1).layoutPriority(2)
-                } else if counted {
-                    Text("写下批注，在这里回顾").lettered(.headline).lineLimit(3).minimumScaleFactor(0.7)
-                }
-            }
-            .multilineTextAlignment(.leading).padding(.top, isPhone ? 12 : 0)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).contentShape(.rect)
-        }
-        .buttonStyle(.plain).foregroundStyle(Color.onBlue)
-        // The height of the top follows the letters only so far.
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        .accessibilityElement(children: .combine).accessibilityHint("打开读书笔记")
     }
 }
 
