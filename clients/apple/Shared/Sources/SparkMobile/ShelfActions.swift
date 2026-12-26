@@ -136,25 +136,101 @@ extension ReadingRecord {
     }
 }
 
+/// Which articles stand together as one row: those of a source, and those that a rule names.
+public struct Folding: Sendable, Equatable {
+    public var names = Set<String>(), rules = [FoldRule]()
+    public init(names: Set<String> = [], rules: [FoldRule] = []) { (self.names, self.rules) = (names, rules) }
+
+    public var isEmpty: Bool { names.isEmpty && rules.isEmpty }
+    /// No source has a name with a line in it.
+    static func name(of rule: FoldRule) -> String { "rule\n" + rule.id }
+
+    func groups() -> (ShelfItem) -> String? {
+        let names = names, rules = rules.map { (Self.name(of: $0), $0.place.matcher()) }
+        return { item in
+            if !rules.isEmpty, case let subject = Where.Subject(item), let rule = rules.first(where: { $0.1(subject) }) { return rule.0 }
+            return item.source.flatMap { names.contains($0) ? $0 : nil }
+        }
+    }
+}
+
+extension Where.Subject {
+    init(_ item: ShelfItem) { self.init(id: item.id, title: item.title, category: item.category ?? "", source: item.source ?? "", link: item.link) }
+    /// For the rules of groups, which look at neither tags nor days.
+    init(_ entry: LocalLibrary.Entry) { self.init(id: entry.id, title: entry.title, category: entry.category, source: entry.source, link: entry.link) }
+    init(_ entry: LocalLibrary.Entry, _ state: LocalLibrary.State?) {
+        self.init(id: entry.id, title: entry.title, category: entry.category, source: entry.source, link: entry.link, tags: state?.tags ?? [],
+                  day: LibraryText.day(Date(timeIntervalSince1970: Double(entry.published ?? entry.updated))))
+    }
+}
+
 /// Sources that a list shows as one row each, as the groups of Spark 1.0. The person chooses them on this phone.
 @MainActor @Observable public final class FoldedSources {
     public private(set) var names = Set<String>()
+    /// What the person asked for in words. Only the library of this phone has any.
+    public private(set) var rules = [FoldRule]() { didSet { (matchers, known) = (rules.map { ($0, $0.place.matcher()) }, [:]) } }
+    public internal(set) var tallies = [String: LocalLibrary.Tally]()
+    public nonisolated static let mostRules = 100
+    @ObservationIgnored private var matchers = [(rule: FoldRule, fits: @Sendable (Where.Subject) -> Bool)]()
+    /// A long list asks for every row whenever it is drawn.
+    @ObservationIgnored private var known = [ShelfItem.Key: (facts: [String?], rule: FoldRule?)]()
     @ObservationIgnored private let file: URL?
+    @ObservationIgnored private let rulesFile: URL?
     /// False while a locked phone keeps the file closed, so that it is never written over.
     @ObservationIgnored private var isLoaded = false
 
     init(folder: URL?, name: String) {
         file = folder?.appending(path: "Folded").appending(path: name)
+        rulesFile = folder?.appending(path: "Folded").appending(path: "rules-" + name)
         load()
     }
 
     func load() {
-        guard !isLoaded, let file else { return }
+        guard !isLoaded, let file, let rulesFile else { return }
         do {
             let data = try Data(contentsOf: file)
             names = (try? JSONDecoder().decode(Set<String>.self, from: data)) ?? []
         } catch CocoaError.fileReadNoSuchFile {} catch { return }
+        do {
+            let data = try Data(contentsOf: rulesFile)
+            rules = (try? JSONDecoder().decode([FoldRule].self, from: data)) ?? []
+        } catch CocoaError.fileReadNoSuchFile {} catch { return }
         isLoaded = true
+    }
+
+    /// The first rule that this one fits.
+    func rule(of item: ShelfItem) -> FoldRule? {
+        guard !rules.isEmpty else { return nil }
+        let facts = [item.title, item.category, item.source, item.link]
+        if let known = known[item.key], known.facts == facts { return known.rule }
+        let subject = Where.Subject(item), rule = matchers.first { $0.fits(subject) }?.rule
+        known[item.key] = (facts, rule)
+        return rule
+    }
+
+    /// False when it could not be written down, and then nothing has changed.
+    func add(_ rule: FoldRule, at place: Int? = nil) -> Bool {
+        load()
+        var new = rules.filter { $0.id != rule.id }
+        new.insert(rule, at: min(max(0, place ?? new.count), new.count))
+        return put(new)
+    }
+
+    @discardableResult public func remove(rule id: String) -> Bool {
+        load()
+        return put(rules.filter { $0.id != id })
+    }
+
+    private func put(_ new: [FoldRule]) -> Bool {
+        if let rulesFile {
+            guard isLoaded else { return false }
+            do {
+                try FileManager.default.createDirectory(at: rulesFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try JSONEncoder().encode(new).write(to: rulesFile, options: LocalLibrary.options)
+            } catch { return false }
+        }
+        rules = new
+        return true
     }
 
     /// The names of a service that was given up.

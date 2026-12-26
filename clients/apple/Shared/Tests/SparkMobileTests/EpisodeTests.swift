@@ -805,6 +805,8 @@ import Testing
         #expect(Captions.choose([track("ar", true), track("en-US", true)])?.language == "en-US")
         #expect(Captions.choose([track("ja", false), track("fr", true)])?.language == "fr")
         #expect(Captions.choose([]) == nil)
+        // A Chinese talk of several hours: no mark, nothing recognized, two written tracks.
+        #expect(Captions.choose([track("en-GB", false), track("zh-CN", false)])?.language == "zh-CN")
         // What was said comes before a translation that the publisher wrote, and before dubbed voices.
         #expect(Captions.choose([track("zh-Hans", false), track("en", true)])?.language == "en")
         #expect(Captions.choose([track("zh-Hans", false), track("en", true), track("es", true)], spoken: "en")?.language == "en")

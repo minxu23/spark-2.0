@@ -164,7 +164,7 @@ extension ReaderPage {
     }
 
     /// As much as the service takes for one remark.
-    public static let reflectionLimit = 4000
+    public nonisolated static let reflectionLimit = 4000
 
     func trying(_ patch: WritingClient.Patch) {
         store?.change(item.key, shows: false) {

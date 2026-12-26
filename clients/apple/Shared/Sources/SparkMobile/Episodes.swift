@@ -121,6 +121,8 @@ import SparkCore
     public let assistant: Assistant
 
     @ObservationIgnored var discussions = [Discussion.Subject: Discussion]()
+    /// Gets things done at a word of the person.
+    @ObservationIgnored public private(set) lazy var organizer = Organizer(self)
     @ObservationIgnored weak var session: MobileSession?
     @ObservationIgnored let library: LocalLibrary
     @ObservationIgnored private let load: Subscriptions.Load
@@ -676,7 +678,10 @@ import SparkCore
             }
             if answer.isEmpty { await asked.giveBack(plain) } else {
                 // An answer to a question goes on the screen, also when there is no room for it.
-                if case .questions = desk { try? await library.store(answer, as: question, for: desk) } else { try await library.store(answer, as: question, for: desk) }
+                switch desk {
+                case .questions, .organizer: try? await library.store(answer, as: question, for: desk)
+                case .article, .report: try await library.store(answer, as: question, for: desk)
+                }
             }
             if case .article(let id) = desk { await self?.answered(id) } else if case .report(let id) = desk { await self?.answered(id) }
             return answer

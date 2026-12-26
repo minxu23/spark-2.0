@@ -39,7 +39,7 @@ import Testing
         #expect(try await library.arrivals(since: 100, limit: 2, [:], nil).count == 2)
         // A folded source stands once, and does not take the room of the others.
         try await put(library, "news2", "信息", "某来源", at: 499)
-        let folded = try await library.arrivals(since: 100, limit: 2, folding: ["某来源"], [:], nil)
+        let folded = try await library.arrivals(since: 100, limit: 2, folding: Folding(names: ["某来源"]), [:], nil)
         #expect(folded.map(\.id) == ["doc/news", "会议\n示例大会"])
     }
 

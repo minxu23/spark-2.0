@@ -286,15 +286,40 @@ extension Connection {
     /// The names of what only the service has must not stay on this phone, so those lie with its other things.
     public var foldedNames: Set<String> { folded.names.union(guests?.service.folded.names ?? []) }
 
-    public func isFolded(_ item: ShelfItem) -> Bool { item.source.map(foldedNames.contains) == true }
+    /// Everything that decides which rows stand as one.
+    public var folding: Folding { Folding(names: foldedNames, rules: isLocal ? folded.rules : []) }
+
+    /// The rule that puts this one into a group. A rule goes before the name of the source.
+    public func foldRule(of item: ShelfItem) -> FoldRule? { isLocal ? folded.rule(of: item) : nil }
+
+    public func isFolded(_ item: ShelfItem) -> Bool { foldRule(of: item) != nil || item.source.map(foldedNames.contains) == true }
+
+    /// The group that the row stands for. Nil for one that stands alone.
+    public func foldGroup(of item: ShelfItem) -> String? { foldGroup(foldedNames)(item) }
+
+    private func foldGroup(_ names: Set<String>) -> (ShelfItem) -> String? {
+        { [self] item in foldRule(of: item).map { Folding.name(of: $0) } ?? item.source.flatMap { names.contains($0) ? $0 : nil } }
+    }
+
+    /// How much every group of a rule holds, for its row.
+    public func countFolded() async {
+        guard isLocal, let library = session?.library, let new = try? await library.tallies(folded.rules, store.states, there: guests?.snapshot), new != folded.tallies else { return }
+        folded.tallies = new
+    }
 
     /// Only the first row of every folded source, which stands for all of them.
-    public func fold(_ items: [ShelfItem]) -> [ShelfItem] { Self.fold(items, foldedNames) }
+    public func fold(_ items: [ShelfItem]) -> [ShelfItem] {
+        let names = foldedNames
+        return names.isEmpty && (!isLocal || folded.rules.isEmpty) ? items : Self.fold(items, by: foldGroup(names))
+    }
 
     nonisolated static func fold(_ items: [ShelfItem], _ names: Set<String>) -> [ShelfItem] {
-        guard !names.isEmpty else { return items }
+        fold(items) { $0.source.flatMap { names.contains($0) ? $0 : nil } }
+    }
+
+    nonisolated static func fold(_ items: [ShelfItem], by group: (ShelfItem) -> String?) -> [ShelfItem] {
         var seen = Set<String>()
-        return items.filter { item in item.source.map { !names.contains($0) || seen.insert($0).inserted } ?? true }
+        return items.filter { group($0).map { seen.insert($0).inserted } ?? true }
     }
 
     public func setFolded(_ source: String, _ on: Bool) async {

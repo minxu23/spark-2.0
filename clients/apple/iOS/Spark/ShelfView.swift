@@ -289,7 +289,7 @@ extension ShelfFilter {
         case .recent: "最近打开"
         case .shared: "与我分享"
         case .cloud: "云端"
-        case .all: !source.isEmpty ? source : category.isEmpty ? "全部资料" : category == Self.uncategorized ? "未分类" : category
+        case .all: !fold.isEmpty ? FoldRule(filter: fold)?.name ?? "一组文章" : !source.isEmpty ? source : category.isEmpty ? "全部资料" : category == Self.uncategorized ? "未分类" : category
         }
     }
 }

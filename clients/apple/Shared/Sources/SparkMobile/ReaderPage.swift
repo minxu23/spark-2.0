@@ -26,6 +26,8 @@ import SparkCore
     public private(set) var summary: ArticleSummary? { didSet { showing = [:] } }
     /// Blocks of the text that the page leaves out, because it says the same elsewhere.
     private var said = Set<Int>() { didSet { showing = [:] } }
+    /// Blocks about the article that the page shows behind the text, in their order.
+    private var behind = [Int]() { didSet { showing = [:] } }
     /// What `shown` found. The page asks for it several times in every update.
     @ObservationIgnored private var showing = [Showing: [ArticleBlock]]()
     private struct Showing: Hashable { let asSummary: Bool, language: Bilingual.Language }
@@ -135,8 +137,10 @@ import SparkCore
         let found = all.enumerated().filter { place, block in
             (asSummary ? places?.contains(place) == true : places?.contains(place) != true && !(section == .body && said.contains(place))) && both?.shows(block.id, in: language) != false
         }.map(\.element)
-        showing[key] = found
-        return origin.isEmpty ? found : found.filter { !origin.contains($0.id) }
+        let ordered = section == .body && !asSummary && !behind.isEmpty
+            ? found.filter { !behind.contains($0.id) } + behind.compactMap { id in found.first { $0.id == id } } : found
+        showing[key] = ordered
+        return origin.isEmpty ? ordered : ordered.filter { !origin.contains($0.id) }
     }
 
     /// The list at the start of the text that the line below the title says instead. An episode keeps its text.
@@ -460,12 +464,17 @@ import SparkCore
             guard following || new != saved ?? document else { return followWanted() }
             let texts = [ReadingSection.summary: new.summary, .body: new.body]
             let highlights = connection.store.record(item.key).highlights
-            let (parsed, outlines, split, spots, digest, facts, summary, said) = await Task.detached { [item] in
+            let (parsed, outlines, split, spots, digest, facts, summary, said, behind) = await Task.detached { [item] in
                 let parsed = texts.mapValues { ArticleBlock.parse($0, title: new.title) }
                 let summary = ArticleSummary(in: parsed)
+                let written = Self.written(new), original = Self.original(of: new), body = parsed[.body] ?? []
+                let said = ArticleSummary.said(body, summary, written, original)
+                let opening = written.opening(body, isEpisode: ["播客", "会议"].contains(item.category ?? ""), source: item.source, original: original)
+                // An article of facts alone would be an empty page.
+                let hidden = said.union(opening.said).count < body.count ? said.union(opening.said) : said
                 return (parsed, parsed.mapValues(Self.headings), texts.mapValues(SparkText.paragraphs), Self.locate(highlights, in: parsed),
                         SparkTransport.fingerprint(Data((new.summary + "\u{0}" + new.body).utf8)), Self.facts(of: new, item),
-                        summary, ArticleSummary.said(parsed[.body] ?? [], summary, Self.written(new), Self.original(of: new)))
+                        summary, hidden, opening.after)
             }.value
             guard !connection.ended, round == hidings else { return }
             let first = document == nil
@@ -487,7 +496,7 @@ import SparkCore
             self.spots = changed || first ? spots : spots.merging(known) { $1 }
             if changed { (moved, stuck, confirming, earlier) = ([], [], [], nil) }
             original = Self.original(of: new)
-            (self.facts, self.summary, self.said, paper) = (facts, summary, said, Self.paper(parsed[.body] ?? [], hasSummary: summary != nil) ?? new.paper)
+            (self.facts, self.summary, self.said, self.behind, paper) = (facts, summary, said, behind, Self.paper(parsed[.body] ?? [], hasSummary: summary != nil) ?? new.paper)
             // One that was made while the text was being read again.
             if record.highlights != highlights { self.spots.merge(Self.locate(record.highlights, in: parsed)) { old, _ in old } }
             if changed { files = [:]; pictures = .none }
@@ -543,7 +552,7 @@ import SparkCore
         (document, blocks, outlines, files, pictures, places) = (nil, [:], [:], [:], .none, [:])
         (paragraphs, spots, original, facts, saved, offlineSince) = ([:], [:], nil, [], nil, nil)
         (moved, stuck, confirming, earlier, origin, writing, known) = ([], [], [], nil, nil, [:], nil)
-        (summary, said, paper, goal) = (nil, [], nil, nil)
+        (summary, said, behind, paper, goal) = (nil, [], [], nil, nil)
     }
 
     func failed(_ error: Error, _ connection: Connection) async {

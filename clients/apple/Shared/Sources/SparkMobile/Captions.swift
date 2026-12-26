@@ -105,9 +105,13 @@ struct Captions: Sendable {
     /// then the automatic ones in it, and only then translations. Where that language is not certain,
     /// English or Chinese of the publisher, then the automatic ones, then whatever there is.
     /// A dubbed video has automatic captions for every voice, and the first may be any language.
+    /// With no mark and no recognition at all, what a publisher wrote is mostly beside a voice that is Chinese:
+    /// YouTube recognizes English nearly always, and often not a Chinese talk of several hours.
     static func choose(_ tracks: [Track], spoken: String? = nil) -> Track? {
+        let chinese = ["zh-Hans", "zh-CN", "zh", "zh-Hant", "zh-TW"]
+        let order = spoken == nil && tracks.allSatisfy { !$0.isAutomatic } ? chinese + ["en"] : ["en"] + chinese
         func preferred(_ tracks: [Track]) -> Track? {
-            ["en", "zh-Hans", "zh-CN", "zh", "zh-Hant", "zh-TW"].lazy.compactMap { name in tracks.first { $0.language == name || $0.language.hasPrefix(name + "-") } }.first
+            order.lazy.compactMap { name in tracks.first { $0.language == name || $0.language.hasPrefix(name + "-") } }.first
         }
         let own = tracks.filter { !$0.isAutomatic }, automatic = tracks.filter(\.isAutomatic)
         // Without a mark, automatic captions that are all of one language tell of it.

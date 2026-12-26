@@ -245,12 +245,16 @@ extension Episodes {
     }
 
     /// Puts a report on the list. It has its name from the beginning, so it is written once however often the work is interrupted.
-    public func start(_ review: Review) {
-        guard loadList() else { return }
+    /// False when it is on the list already, or the list cannot be read now.
+    @discardableResult public func start(_ review: Review) -> Bool { start(review, as: Review.newID) }
+
+    func start(_ review: Review, as id: String) -> Bool {
+        guard loadList() else { return false }
         // Two taps are one wish.
-        guard !open.contains(where: { $0.work == .review(review) }) else { return }
-        add(Review.newID, title: review.title, work: .review(review))
+        guard !open.contains(where: { $0.work == .review(review) }) else { return false }
+        add(id, title: review.title, work: .review(review))
         begin()
+        return true
     }
 
     func write(_ review: Review, as job: Job) async throws -> String {

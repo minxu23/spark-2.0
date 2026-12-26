@@ -46,9 +46,11 @@ public struct Gathering: Sendable, Identifiable {
     public var introduction = Introduction()
     /// Other pages about it.
     public let pages: [Talk]
+    /// What several episodes of a programme say about one theme, which is no episode of it.
+    public var roundups = [Talk]()
     public var id: String { name }
     public var title: String { name.isEmpty ? "未归类" : name }
-    private var all: [Talk] { talks + shorts + pages + (overview.map { [$0] } ?? []) }
+    public var all: [Talk] { talks + shorts + roundups + pages + (overview.map { [$0] } ?? []) }
     public var first: Int { (talks.isEmpty ? all : talks).map(\.moment).min() ?? 0 }
     public var last: Int { (talks.isEmpty ? all : talks).map(\.moment).max() ?? 0 }
     public var updated: Int { all.map(\.updated).max() ?? 0 }
@@ -90,16 +92,17 @@ public enum Gatherings {
     static func make(_ pieces: [Piece], category: String) -> [Gathering] {
         let meetings = category == "会议"
         return Dictionary(grouping: pieces) { $0.item.source ?? "" }.map { name, pieces -> Gathering in
-            var talks = [Talk](), shorts = [Talk](), pages = [Talk](), overviews = [(talk: Talk, about: String)]()
+            var talks = [Talk](), shorts = [Talk](), pages = [Talk](), roundups = [Talk](), overviews = [(talk: Talk, about: String)]()
             for piece in pieces {
-                // A programme has no lists and theme pages, only its summary.
+                // A programme has no lists, only its summary and what Spark 1.0 wrote about one theme of several episodes.
                 let role = meetings ? piece.role.flatMap(MeetingRole.init(rawValue:)) ?? (piece.isSummary || piece.item.title.hasPrefix("大会总结") ? .overview : nil)
-                    : piece.isSummary ? .overview : nil
+                    : piece.isSummary ? .overview : piece.role == MeetingRole.theme.rawValue ? .theme : nil
                 let (title, by) = meetings && role == nil ? said(piece.item.title) : (piece.item.title, "")
                 let talk = Talk(item: piece.item, title: title, by: by, track: piece.track.flatMap { $0.isEmpty ? nil : $0 }, number: piece.number, role: role,
                                 seconds: max(0, piece.seconds), moment: piece.published ?? piece.updated, updated: piece.updated,
                                 isShort: !meetings && !name.isEmpty && isShort(piece.link, seconds: piece.seconds))
                 if role == .overview, talk.track == nil { overviews.append((talk, piece.about)) }
+                else if role == .theme, !meetings { roundups.append(talk) }
                 else if role != nil { pages.append(talk) }
                 else if talk.isShort { shorts.append(talk) }
                 else { talks.append(talk) }
@@ -114,7 +117,7 @@ public enum Gatherings {
             // A second overview is one more page about the meeting.
             pages += overviews.dropFirst().map(\.talk)
             return Gathering(name: name, talks: talks, shorts: shorts.sorted(by: newest), overview: overviews.first?.talk,
-                             about: overviews.first?.about ?? "", pages: pages.sorted(by: listed))
+                             about: overviews.first?.about ?? "", pages: pages.sorted(by: listed), roundups: roundups.sorted(by: newest))
         }
         // What names none stands at the end.
         .sorted { ($0.name.isEmpty ? 1 : 0, -$0.last, $0.name) < ($1.name.isEmpty ? 1 : 0, -$1.last, $1.name) }
