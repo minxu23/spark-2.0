@@ -67,10 +67,17 @@ extension PersonalCatalog {
 
     // MARK: Texts
 
+    /// Trouble with one article is not trouble with the folder, which `current` has just read. The others go on.
+    private struct Unwritten: Error {}
+
     func take(_ change: MacShare.Change) async throws -> MacShare.Done {
+        let library = try await current()
+        do { return try await take(change, in: library) } catch is LibraryIssue { throw Unwritten() }
+    }
+
+    private func take(_ change: MacShare.Change, in library: LocalLibrary) async throws -> MacShare.Done {
         // The names stand in files and lists of this Mac.
         guard change.id.wholeMatch(of: /[A-Za-z0-9-]{8,80}/) != nil, UUID(uuidString: change.request) != nil else { throw Problem.unknown }
-        let library = try await current()
         // They may have been sent again after an answer that was lost.
         func clear() { for file in change.files where file.digest.wholeMatch(of: /[0-9a-f]{64}/) != nil { try? FileManager.default.removeItem(at: arriving.appendingPathComponent(file.digest)) } }
         if let answer = ledger?.answer(to: change.request), let outcome = answer.outcome { clear(); return .init(outcome) }
@@ -170,6 +177,10 @@ extension PersonalCatalog {
 
     func take(_ note: MacShare.Note, journal: Journal) async throws -> MacShare.Noted {
         let library = try await current()
+        do { return try await take(note, in: library, journal: journal) } catch is LibraryIssue { throw Unwritten() }
+    }
+
+    private func take(_ note: MacShare.Note, in library: LocalLibrary, journal: Journal) async throws -> MacShare.Noted {
         let begun = ledger?.answer(to: note.request)
         if let missed = begun?.missed { return .init(missed: missed) }
         guard let place = places[note.id] else { throw Problem.unknown }
