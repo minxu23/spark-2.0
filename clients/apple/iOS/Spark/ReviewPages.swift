@@ -253,7 +253,7 @@ struct ReportsPage: View {
     var body: some View {
         let reports = connection.reports, sessions = service?.sessions, talks = sessions?.value ?? []
         List {
-            ways.plainRow()
+            ways.listRowInsets(EdgeInsets(top: 18, leading: 21, bottom: 4, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
             if let halt = episodes.halt, !writing.isEmpty { Note(text: halt, action: ("继续", episodes.goOn)).plainRow() }
             if !writing.isEmpty {
                 TitledSection { ForEach(writing) { ReviewJobRow(job: $0, episodes: episodes).plainRow() } } header: { SectionTitle(writing.contains(where: \.isOpen) ? "正在写" : "没有写成") }
@@ -304,13 +304,13 @@ struct ReportsPage: View {
         return LazyVGrid(columns: columns, spacing: 10) {
             ForEach([Review.Kind.reading, .clips, .topic, .claims], id: \.self) { one in
                 Button { kind = one } label: {
-                    HStack(spacing: 9) {
-                        Image(systemName: one.icon).font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).frame(width: 24).accessibilityHidden(true)
-                        Text(one.name).lettered(.shelf).foregroundStyle(Color.tone(.ink))
+                    HStack(spacing: 10) {
+                        Image(systemName: one.icon).font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).frame(width: 20).accessibilityHidden(true)
+                        Text(one.name).lettered(.reportName).foregroundStyle(Color.tone(.ink))
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 13).frame(minHeight: 52)
-                    .background(Color.tone(.soft), in: .rect(cornerRadius: 14)).contentShape(.rect)
+                    .padding(.horizontal, 14).frame(minHeight: 52)
+                    .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 16, style: .continuous)).contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityHint(one.about)
             }
