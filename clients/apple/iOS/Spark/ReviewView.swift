@@ -43,8 +43,6 @@ struct ReviewView: View {
             // As in 「书架」.
             .ignoresSafeArea(.container, edges: place.showsColumn && !place.isFull ? .trailing : [])
             .columnButton(!place.showsColumn)
-            // Beside the notes and the reports the button back does it, and the two would stand side by side.
-            .toolbar(removing: isPad && (place.review == .notes || place.review == .reports) ? .sidebarToggle : nil)
             .paperBehindTabs()
             .listWidth(upTo: place.fold)
             .onAppear { overviewShown = true }

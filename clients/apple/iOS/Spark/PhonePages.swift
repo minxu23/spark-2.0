@@ -15,6 +15,7 @@ extension EnvironmentValues {
     @Entry var bluePull: CGFloat?
     /// On a blue page in the dark, where the colour is painted behind the list and there is no card.
     @Entry var blueWash = false
+    @Entry var hasSolidTop = false
     /// An iPad with its own one row at the top of a main page, in the place of the two bars of the system. `PadTop`.
     @Entry var isPadTop = false
     /// The tabs of the account that is shown.
@@ -420,12 +421,14 @@ private struct AboveTabs: ViewModifier {
 private struct SolidTop: ViewModifier {
     @Environment(\.isPhone) private var isPhone
     @Environment(Place.self) private var place
+    /// Whether a page around this one has the button already. Some pages are given this top twice over.
+    @Environment(\.hasSolidTop) private var isInside
 
     func body(content: Content) -> some View {
         let isPad = !isPhone && UIDevice.current.userInterfaceIdiom == .pad
-        content.toolbarBackground(Color.tone(.paper), for: .navigationBar).toolbarBackground(isPhone || isPad ? .visible : .automatic, for: .navigationBar)
+        content.environment(\.hasSolidTop, true).toolbarBackground(Color.tone(.paper), for: .navigationBar).toolbarBackground(isPhone || isPad ? .visible : .automatic, for: .navigationBar)
             // Beside the button back, as on the first pages.
-            .toolbar { if isPad { ToolbarItem(placement: .topBarLeading) { Button("侧栏", systemImage: "sidebar.left") { place.sidebar = true } } } }
+            .toolbar { if isPad, !isInside { ToolbarItem(placement: .topBarLeading) { Button("侧栏", systemImage: "sidebar.left") { place.sidebar = true } } } }
     }
 }
 

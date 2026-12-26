@@ -43,8 +43,6 @@ struct ShelfView: View {
                 // Where the column stands, it has the buttons.
                 .columnButton(!place.showsColumn)
                 .paperBehindTabs()
-                // Beside the topics the button back does it, and the two would stand side by side.
-                .toolbar(removing: isPad && place.topics ? .sidebarToggle : nil)
                 .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
         } content: {
             Group {
