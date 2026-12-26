@@ -111,7 +111,8 @@ import SparkCore
     static let mostAutomatic = 30
     private static let fullDay = "一天内已经自动整理了\(mostAutomatic)篇，先停下了，免得多花钱。"
     /// The automatic work of a day is done. The person's own wishes go on as ever.
-    public var isFull: Bool { halt == Self.fullDay }
+    // The words are saved with the jobs. Versions before 2026-12-26 wrote them with a space around the number.
+    public var isFull: Bool { halt?.replacing(" ", with: "") == Self.fullDay }
 
     /// Articles that a screen asked about.
     public private(set) var offers = [String: Offer]()

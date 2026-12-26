@@ -139,7 +139,8 @@ struct ReviewSheet: View {
                     if counted != key { Text("正在清点…").foregroundStyle(Color.tone(.muted)) } else if let model = episodes.assistant.choice?.model {
                         LabeledContent("模型") { Text(verbatim: model) }
                     } else { Button("先选一个模型") { choosing = true } }
-                } footer: { if let words = cost { FormWords(words) } }
+                } // A sheet has no 「生成报告」 below, so the reason stands here.
+                footer: { if let words = cost ?? (history == nil ? waits : nil) { FormWords(words) } }
                 .listRowBackground(Color.tone(.soft))
             if let history {
                 Section {
@@ -167,7 +168,8 @@ struct ReviewSheet: View {
             if !Task.isCancelled { (outlook, counted) = (new, key) }
         }
         .task {
-            guard wish.kind == .topic else { return }
+            // Only the first time: a topic that was cleared stays cleared when the page is come back to.
+            guard wish.kind == .topic, tags.isEmpty else { return }
             tags = await episodes.topics()?.all.prefix(8).map(\.name) ?? []
             if topic.isEmpty, let first = tags.first { topic = first }
             // With nothing to pick from, the topic has to be typed.
