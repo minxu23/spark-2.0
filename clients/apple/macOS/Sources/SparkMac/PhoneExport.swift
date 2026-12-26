@@ -416,7 +416,7 @@ struct PhoneText {
     private(set) var body = "", notes = [String](), reflections = [String]()
 
     // The signs in front are taken along, so that a longer run of them, such as a rule, is no mark.
-    private static var marks: Regex<(Substring, Substring, Substring, Substring)> { /(=*)==([^=\n](?:=?[^=\n])*)==(?:(?!=)|(?===(?!=)))((?:\[\^note-\d+\])*)/ }
+    private static var marks: Regex<(Substring, Substring, Substring, Substring)> { /(=*)==([^=\s](?:(?:=?[^=\n])*=?[^=\s])?)==(?:(?!=)|(?===(?!=)))((?:\[\^note-\d+\])*)/ }
 
     init(_ source: String, title: String, link: String?, told: Set<String> = [], file: (String) -> String?) {
         let source = source.replacing("\r\n", with: "\n").filter { $0 != PhoneCopy.opens && $0 != PhoneCopy.closes }

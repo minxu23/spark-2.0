@@ -365,7 +365,7 @@ public enum ArticleText {
                 .replacing(/<br\s*\/?>/) { _ in "\n" }
                 // CommonMark refuses emphasis next to Chinese quotation marks, so bold is applied here.
                 .replacing(/\*\*(\S|\S.{0,1500}?\S)\*\*/) { "\u{E000}\($0.1)\u{E001}" }
-                .replacing(/==(\S|\S.{0,1500}?\S)==/) { "\u{E002}\($0.1)\u{E003}" }
+                .replacing(/==([^=\s](?:(?:=?[^=\n])*=?[^=\s])?)==(?!=)/) { "\u{E002}\($0.1)\u{E003}" }
                 .replacing(/\[\^([^\]\s]{1,100})\]/) { "\u{E006}\($0.1)\u{E007}" }
                 // The addresses are whole again, for the links.
                 .replacing("\u{E010}", with: "=")

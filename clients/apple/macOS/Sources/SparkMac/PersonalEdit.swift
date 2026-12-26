@@ -75,7 +75,7 @@ enum PersonalEdit {
 
     // MARK: Marks in the file
 
-    private nonisolated(unsafe) static let mark = /==([^=\n](?:=?[^=\n])*)==((?:\[\^note-\d+\])*)/
+    private nonisolated(unsafe) static let mark = /==([^=\s](?:(?:=?[^=\n])*=?[^=\s])?)==((?:\[\^note-\d+\])*)/
 
     /// Another note for a mark, or nil to take the mark away. `key` is the one of `MacShare.State.Mark`.
     static func mark(_ file: String, key: String, note: String?) -> String? {

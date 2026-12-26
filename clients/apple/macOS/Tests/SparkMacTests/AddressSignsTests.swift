@@ -18,3 +18,12 @@ final class AddressSignsTests: XCTestCase {
         XCTAssertEqual(ReviewExtract.parse("==高亮 https://a.com== 尾").map(\.text), ["高亮 https://a.com"])
     }
 }
+
+/// Highlights neither begin nor end with a blank, so two comparisons in a line of code are none.
+final class MarkEdgesTests: XCTestCase {
+    func testComparisonsAreNoHighlight() {
+        let line = "if (a == NULL) return; if (b == NULL) break; ==划线==和==a=b=="
+        XCTAssertEqual(ReviewExtract.parse(line).map(\.text), ["划线", "a=b"])
+        XCTAssertEqual(ReviewExtract.parse("==字==").map(\.text), ["字"])
+    }
+}

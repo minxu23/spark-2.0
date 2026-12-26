@@ -44,6 +44,11 @@ def png(text=True, exif=b"secret"):
 
 
 class AddressSigns(unittest.TestCase):
+    def test_a_comparison_in_code_is_no_highlight(self):
+        body = "if (a == NULL) return; if (b == NULL) break; ==划线==和==a=b=="
+        made = public_text.prepare("t", body)
+        self.assertEqual((made["text"], made["notes"]), ("if (a == NULL) return; if (b == NULL) break; 划线和a=b", 2))
+
     def test_the_signs_of_a_wechat_address_are_no_highlight(self):
         body = "[一](https://mp.weixin.qq.com/s?__biz=MzA==&mid=1)不过[二](https://mp.weixin.qq.com/s?__biz=MzA==&mid=2)"
         made = public_text.prepare("t", body)
