@@ -262,6 +262,7 @@ import SparkCore
             (isAway, problem) = (false, nil)
             defer { try? save() }
             try await take(client)
+            try await studies(client)
         } catch is CancellationError {
         } catch let failure as ReadingProblem {
             guard client === self.client else { return }

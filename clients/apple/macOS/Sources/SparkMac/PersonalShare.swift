@@ -314,6 +314,10 @@ import SystemConfiguration
             guard let digest = input["digest"] as? String, let size = input["size"] as? Int, let offset = input["offset"] as? Int,
                   let data = (input["data"] as? String).flatMap({ Data(base64Encoded: $0) }) else { return .refusal(400, "invalid_request") }
             return try .value(["size": try await catalog.put(digest, size: size, offset: offset, data)])
+        case .research, .researchGet, .researchPut:
+            // Where the projects are is known after the first look.
+            guard try await isCurrent(catalog), let files = await catalog.research else { return .refusal(503, "preparing") }
+            return try await research(operation, input, files)
         case .change, .note:
             // The first look goes on for longer than a device waits.
             guard try await isCurrent(catalog) else { return .refusal(503, "preparing") }
@@ -327,6 +331,36 @@ import SystemConfiguration
             let defaults = defaults
             return try .value(try await catalog.take(note) { ReadingJournal(location, defaults: defaults) })
         }
+    }
+
+    /// Reading the logs takes a moment, so it happens beside the main thread.
+    private func research(_ operation: MacShare.Operation, _ input: [String: Any], _ files: InvestmentFiles) async throws -> PersonalServer.Reply {
+        let id = input["id"] as? String ?? "", digest = input["text"] as? String
+        if operation == .research {
+            return try .value(MacShare.Studies(projects: try await Task.detached { try files.studies() }.value))
+        }
+        if operation == .researchGet {
+            if let digest {
+                let text = try await Task.detached { files.text(id, digest) }.value
+                return try .value(MacShare.StudyPart(text: text.map { Data($0.utf8) }))
+            }
+            let wanted = Set(input["lines"] as? [String] ?? [])
+            return try .value(MacShare.StudyPart(lines: try await Task.detached { try files.studyLines(id, wanted) }.value))
+        }
+        do {
+            if let digest {
+                guard let text = Data(base64Encoded: digest) else { return .refusal(400, "invalid_request") }
+                try await Task.detached { try files.receiveStudy(id, text: text) }.value
+            } else {
+                let lines = input["lines"] as? [String] ?? []
+                try await Task.detached { try files.receiveStudy(id, lines: lines) }.value
+            }
+        } catch let problem as InvestmentProblem {
+            return .refusal(problem.code, problem.reason)
+        }
+        // An open window reads the projects again.
+        if let folder { NotificationCenter.default.post(name: .personalResearch, object: folder.folder) }
+        return try .value(MacShare.StudyPart())
     }
 
     private func admit(_ token: String, _ time: Int) throws -> PersonalDevices.Device {

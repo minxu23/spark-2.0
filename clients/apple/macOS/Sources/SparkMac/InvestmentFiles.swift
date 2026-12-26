@@ -114,6 +114,26 @@ struct InvestmentFiles: Sendable {
         return try load(id, in: directory).folder
     }
 
+    // For what a phone hands over, which lives in `PersonalStudies`.
+
+    func openStudy(_ id: String, create: Bool = false) throws -> FileHandle { try open(id, create: create) }
+
+    /// The names of the logs of a project.
+    func logNames(_ id: String) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: location.folder.appendingPathComponent(prefix + Self.folder + "/" + id, isDirectory: true).path)
+            .filter(Self.isLog).sorted()
+    }
+
+    func keep(_ text: String, of project: InvestmentProject) throws {
+        let directory = try open(project.id)
+        defer { try? directory.close() }
+        let texts = try textFolder(directory, create: true)
+        defer { try? texts.close() }
+        try requireRoom(for: [text], project: project, in: texts)
+        _ = try freeze(text, in: texts)
+        _ = fsync(texts.fileDescriptor)
+    }
+
     private func path(_ id: String, _ rest: String = "x.md") -> String { prefix + Self.folder + "/" + id + "/" + rest }
 
     private func open(_ id: String, create: Bool = false) throws -> FileHandle {
@@ -295,7 +315,7 @@ struct InvestmentFiles: Sendable {
         try append(line, to: file, torn: current.torn)
     }
 
-    private func openLog(_ directory: FileHandle, flags: Int32, name: String = InvestmentFiles.log) throws -> FileHandle {
+    func openLog(_ directory: FileHandle, flags: Int32, name: String = InvestmentFiles.log) throws -> FileHandle {
         let fd = openat(directory.fileDescriptor, name, O_RDWR | O_APPEND | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC | flags, 0o600)
         guard fd >= 0 else {
             throw LibraryWriter.Failure("项目文件无法写入。请检查磁盘空间和文件夹权限。")
@@ -303,7 +323,7 @@ struct InvestmentFiles: Sendable {
         return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
 
-    private func lock(_ file: FileHandle) throws {
+    func lock(_ file: FileHandle) throws {
         for _ in 0..<60 {
             if flock(file.fileDescriptor, LOCK_EX | LOCK_NB) == 0 { return }
             if errno == EINTR { continue }
@@ -318,8 +338,13 @@ struct InvestmentFiles: Sendable {
     private func append(_ commit: some Encodable, to file: FileHandle, torn: Bool) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        try append(line: try encoder.encode(commit), to: file, torn: torn)
+    }
+
+    /// A line as it is, so that a line of a phone loses nothing that this Spark does not know yet.
+    func append(line: Data, to file: FileHandle, torn: Bool) throws {
         // An unfinished last line is closed off first, so it can never swallow the new one.
-        let bytes = Data(torn ? "\n".utf8 : "".utf8) + (try encoder.encode(commit)) + Data("\n".utf8)
+        let bytes = Data(torn ? "\n".utf8 : "".utf8) + line + Data("\n".utf8)
         let fd = file.fileDescriptor
         // A second name in the sync folder of 1.0 gets the new line as well, which is what its next sync would copy.
         var before = stat()

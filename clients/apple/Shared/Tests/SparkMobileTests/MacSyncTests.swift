@@ -16,6 +16,11 @@ actor FakeMac {
     var parts = Int.max
     var damage = false
     private(set) var asked = [String]()
+    /// The logs of the research projects, by project. Nil for a Spark that does not know them yet.
+    var studies: [String: [String]]?
+    var studyTexts = [String: [String: Data]]()
+    /// So many parts of projects are taken before the connection breaks.
+    var puts = Int.max
     /// What came from the phone, once this Mac takes it.
     var takes = false, isLooking = false
     private(set) var changes = [MacShare.Change](), notes = [MacShare.Note]()
@@ -69,6 +74,30 @@ actor FakeMac {
         case "note" where takes:
             notes.append(try JSONDecoder().decode(MacShare.Note.self, from: request.httpBody!))
             return reply(200, try JSONEncoder().encode(MacShare.Noted(missed: [])))
+        case "research" where studies != nil:
+            let projects = studies!.map { id, lines in
+                MacShare.Studies.Project(id: id, lines: Dictionary(uniqueKeysWithValues: ResearchLog.lines(Data(lines.joined(separator: "\n").utf8)).map { ($0.id, ResearchLog.mark($0.line)) }),
+                                         texts: (studyTexts[id] ?? [:]).keys.sorted())
+            }
+            return reply(200, try JSONEncoder().encode(MacShare.Studies(projects: projects)))
+        case "research_get" where studies != nil:
+            let id = input["id"] as! String
+            if let digest = input["text"] as? String { return reply(200, try JSONEncoder().encode(MacShare.StudyPart(lines: [], text: studyTexts[id]?[digest]))) }
+            let wanted = Set(input["lines"] as! [String])
+            return reply(200, try JSONEncoder().encode(MacShare.StudyPart(lines: (studies![id] ?? []).filter { wanted.contains(ResearchLog.id(of: Data($0.utf8)) ?? "") }, text: nil)))
+        case "research_put" where studies != nil:
+            guard puts > 0 else { throw ReadingProblem.lost }
+            puts -= 1
+            let id = input["id"] as! String
+            if let text = (input["text"] as? String).flatMap({ Data(base64Encoded: $0) }) {
+                studyTexts[id, default: [:]][InvestmentText.digest(String(decoding: text, as: UTF8.self))] = text
+            } else {
+                var lines = studies![id] ?? []
+                let known = Set(lines.map { ResearchLog.id(of: Data($0.utf8)) })
+                lines += (input["lines"] as! [String]).filter { !known.contains(ResearchLog.id(of: Data($0.utf8))) }
+                studies![id] = lines
+            }
+            return reply(200, try JSONEncoder().encode(MacShare.StudyPart(lines: [], text: nil)))
         default: return refuse(404, "unknown_operation")
         }
     }
@@ -123,7 +152,7 @@ actor FakeMac {
         // Nothing changed, so one question is enough.
         await mac.clear()
         await sync.run()
-        #expect(await mac.asked == ["pair_status", "library"])
+        #expect(await mac.asked == ["pair_status", "library", "research"])
     }
 
     @Test func whatACableBroughtIsRecognisedWithoutLoadingItAgain() async throws {
