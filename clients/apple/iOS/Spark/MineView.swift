@@ -73,7 +73,7 @@ struct MineView: View {
             if let service, service.hasTasks { tasks(service) }
         } header: {
             VStack(alignment: .leading, spacing: 22) {
-                Text(simplified: state).font(.meta).foregroundStyle(Color.tone(.muted))
+                Text(simplified: state).font(.meta).foregroundStyle(Color.tone(.muted)).modifier(HeadLine())
                 CardHead("内容")
             }
         }
@@ -237,7 +237,9 @@ private struct CardForm<Content: View>: View {
             .labeledContentStyle(CardContent())
             .environment(\.isInCards, true)
         } else {
-            Form { content }
+            // The rows of the list keep the room they had before the cards.
+            Form { Group { content }.listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14)) }
+                .environment(\.defaultMinListRowHeight, 50)
         }
     }
 }
@@ -296,12 +298,17 @@ extension CardLink where Label == Text {
 /// The words above a card.
 struct CardHead: View {
     let text: String
-    @Environment(\.isInCards) private var isInCards
 
     init(_ text: String) { self.text = text }
 
-    // The list of the system sets its titles further in than its cards.
-    var body: some View { FormWords(text).lettered(.formHead).fontWeight(.semibold).padding(.leading, isInCards ? 0 : -14) }
+    var body: some View { FormWords(text).lettered(.formHead).fontWeight(.semibold).modifier(HeadLine()) }
+}
+
+/// The list of the system sets its titles further in than its cards.
+private struct HeadLine: ViewModifier {
+    @Environment(\.isInCards) private var isInCards
+
+    func body(content: Content) -> some View { content.padding(.leading, isInCards ? 0 : -14) }
 }
 
 extension EnvironmentValues {
