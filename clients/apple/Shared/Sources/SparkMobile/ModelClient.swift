@@ -89,6 +89,8 @@ struct ModelClient: Sendable {
     private struct Answer { let text: String; let isCut: Bool; var limit = 0 }
     private struct Refused: Error { let status: Int; let reason: String; let detail: String }
 
+    static func hiding(_ key: String, in words: String) -> String { key.isEmpty ? words : words.replacingOccurrences(of: key, with: "…") }
+
     static func address(_ base: String) -> URL? {
         var base = base.trimmingCharacters(in: .whitespacesAndNewlines)
         while base.hasSuffix("/") { base.removeLast() }
@@ -132,7 +134,8 @@ struct ModelClient: Sendable {
         guard status == 200 else {
             let value = (try? ForeignJSON.object(data)) as? [String: Any]
             let said = (value?["error"] as? [String: Any])?["message"] as? String ?? value?["error"] as? String ?? value?["message"] as? String ?? ""
-            throw Refused(status: status, reason: String(said.prefix(200)), detail: String(decoding: data.prefix(2000), as: UTF8.self))
+            // What is said is kept on the phone, and some services repeat the key.
+            throw Refused(status: status, reason: String(Self.hiding(key, in: said).prefix(200)), detail: String(decoding: data.prefix(2000), as: UTF8.self))
         }
         return data
     }

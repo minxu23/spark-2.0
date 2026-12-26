@@ -52,7 +52,7 @@ import SparkCore
             for index in found.indices {
                 let topic = found[index].topic
                 try step("正在联网查「\(topic.name)」")
-                do { found[index].web = try await search.web(topic.name, words: topic.words + topic.english, now: now) } catch let error where !(error is CancellationError || error is ModelClient.Interrupted) { failure = error }
+                do { found[index].web = try await search.web(topic.name, words: topic.words + topic.english, now: now) } catch let error where !(error is CancellationError || error is ModelClient.Interrupted || error is Spending.Stopped) { failure = error }
                 // What GitHub does not say is left out.
                 found[index].repositories = (try? await search.repositories(topic.english, now: now)) ?? []
             }

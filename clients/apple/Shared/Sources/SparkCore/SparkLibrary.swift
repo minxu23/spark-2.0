@@ -38,14 +38,16 @@ public struct ShelfFilter: Hashable, Sendable {
     public var source: String
     public var owned: Owned
     public var list: Collected
+    /// The rule of articles that stand as one row, in the words of the phone that made it. No service knows it, so only the lists of that phone use it.
+    public var fold: String
 
-    public init(category: String = "", source: String = "", owned: Owned = .all, list: Collected = .all) {
-        (self.category, self.source, self.owned, self.list) = (category, source, owned, list)
+    public init(category: String = "", source: String = "", owned: Owned = .all, list: Collected = .all, fold: String = "") {
+        (self.category, self.source, self.owned, self.list, self.fold) = (category, source, owned, list, fold)
     }
 
     /// Only what is chosen, because an older service would ignore a filter and send everything.
     var payload: [String: Any] {
-        ["category": category, "source": source, "owned": owned.rawValue, "list": [.recent, .shared, .cloud].contains(list) ? "" : list.rawValue].filter { !$0.value.isEmpty }
+        ["category": category, "source": source, "owned": owned.rawValue, "list": [.recent, .shared, .cloud].contains(list) ? "" : list.rawValue, "fold": fold].filter { !$0.value.isEmpty }
     }
 }
 

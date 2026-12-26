@@ -296,7 +296,7 @@ struct ShelfListing: View {
     private var isNotes: Bool { !list.onlyToday && list.query.isEmpty && list.filter.category == "随手记" }
 
     /// Where everything stands together, a folded source is one row.
-    private var folds: Bool { list.query.isEmpty && work.picked == nil && (list.onlyToday || list.base == ShelfFilter()) && list.filter.source.isEmpty }
+    private var folds: Bool { list.query.isEmpty && work.picked == nil && (list.onlyToday || list.base == ShelfFilter()) && list.filter.source.isEmpty && list.filter.fold.isEmpty }
 
     /// Nothing is asked where this phone has no model.
     private var hasBox: Bool { isNews && session.episodes != nil }
@@ -383,20 +383,21 @@ struct ShelfListing: View {
             }
         }
         .modifier(RowQuestions(connection: connection, work: work, items: onScreen(picks, isNews ? [newest(picks).compactMap { if case .article(let item) = $0 { item } else { nil } }, local] : [open, noted, local])))
-        .task(id: News(stamp: connection.stamp, rows: list.items.count, total: connection.facets.value?.total, day: midnights, folded: connection.foldedNames)) {
+        .task(id: News(stamp: connection.stamp, rows: list.items.count, total: connection.facets.value?.total, day: midnights, folded: connection.folding)) {
             guard isNews else { return }
             // Every letter of a note counts as a change.
             if news != nil, (try? await Task.sleep(for: .milliseconds(500))) == nil { return }
-            if let new = await connection.arrivals(folding: connection.foldedNames), let brief = await Optional(connection.edition()), !Task.isCancelled { (news, edition) = (new, brief) }
+            if let new = await connection.arrivals(folding: connection.folding), let brief = await Optional(connection.edition()), !Task.isCancelled { (news, edition) = (new, brief) }
         }
         .fullScreenCover(isPresented: $asking) {
             if let episodes = session.episodes { AskCover(episodes: episodes).environment(\.tabRoom, 0) }
         }
-        .task(id: Counted(stamp: connection.stamp, rows: list.items.count, folded: connection.foldedNames)) {
-            guard connection.isLocal, !connection.foldedNames.isEmpty, let subscriptions = session.subscriptions else { return }
+        .task(id: Counted(stamp: connection.stamp, rows: list.items.count, folded: connection.folding)) {
+            guard connection.isLocal, !connection.folding.isEmpty, let subscriptions = session.subscriptions else { return }
             // Every letter of a note counts as a change.
             if !subscriptions.tallies.isEmpty, (try? await Task.sleep(for: .milliseconds(500))) == nil { return }
             await subscriptions.count()
+            await connection.countFolded()
         }
         .sheet(item: $status) { StatusSheet(page: $0) }
         .adds($adding, to: connection)
@@ -432,19 +433,18 @@ struct ShelfListing: View {
         let stamp, rows: Int
         let total: Int?
         let day: Int
-        let folded: Set<String>
+        let folded: Folding
     }
 
     /// Ten lines of what came lately. A folded source stands once, and what the column beside already offers not again.
     private func newest(_ picks: [Pick]) -> [Arrival] {
         let offered = hasColumn && recommends ? Set(picks.map(\.item.key)) : []
-        let folded = connection.foldedNames
-        var sources = Set<String>()
+        var groups = Set<String>()
         return Array((news ?? []).compactMap { one -> Arrival? in
             guard case .article(let found) = one else { return one }
             let item = connection.merged(found)
             if offered.contains(item.key) { return nil }
-            if work.picked == nil, let source = item.source, folded.contains(source), !sources.insert(source).inserted { return nil }
+            if work.picked == nil, let group = connection.foldGroup(of: item), !groups.insert(group).inserted { return nil }
             return .article(item)
         }.prefix(10))
     }
@@ -498,7 +498,7 @@ struct ShelfListing: View {
 
     private struct Counted: Equatable {
         let stamp, rows: Int
-        let folded: Set<String>
+        let folded: Folding
     }
 
     @ViewBuilder private var savedThere: some View {

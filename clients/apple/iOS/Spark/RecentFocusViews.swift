@@ -16,6 +16,7 @@ struct RecentFocusRow: View {
     @Environment(MobileSession.self) private var session
     @Environment(\.scenePhase) private var phase
     @State private var isSetting = false
+    @State private var isSpending = false
     @State private var shown: String?
     @State private var width: CGFloat = 0
 
@@ -24,12 +25,14 @@ struct RecentFocusRow: View {
         VStack(spacing: 10) {
             if !all.isEmpty { cards(all) }
             footer()
+            cost
         }
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .task { await update() }
         .onChange(of: phase) { if phase == .active { Task { await update() } } }
         .sheet(isPresented: $isSetting) { FocusSettings() }
+        .sheet(isPresented: $isSpending) { SpendingSheet() }
         // It reaches to the edges, so that the next card peeks in.
         .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
     }
@@ -120,6 +123,8 @@ struct RecentFocusRow: View {
             Note(text: "打开「最近关注」后，从你近两周读过和剪藏的文章里认出最多三个主题。", action: ("打开…", { isSetting = true })).padding(.horizontal, 21)
         case .needsModel:
             Note(text: "「最近关注」要用模型。请到「我的」里的「助手与模型」选好。", action: ("「最近关注」设置", { isSetting = true })).padding(.horizontal, 21)
+        case .needsSpending:
+            Note(text: "要先打开「联网与花费」并确认每日上限。", action: ("「联网与花费」", { isSpending = true })).padding(.horizontal, 21)
         case .working(let step):
             HStack(spacing: 8) {
                 ProgressView()
@@ -132,6 +137,15 @@ struct RecentFocusRow: View {
             Note(text: "近两周读过和剪藏的文章里，还认不出常看的主题。", action: ("「最近关注」设置", { isSetting = true })).padding(.horizontal, 21)
         case .ready:
             settingsButton
+        }
+    }
+
+    /// What today cost, where something may cost.
+    @ViewBuilder private var cost: some View {
+        if session.spending.isOn, session.recentFocus.isOn || !session.followedOrgs.isEmpty {
+            Button(session.spending.words()) { isSpending = true }
+                .buttonStyle(.plain).font(.footnote).foregroundStyle(Color.tone(.muted)).multilineTextAlignment(.center)
+                .frame(minHeight: 44).contentShape(.rect).padding(.horizontal, 21)
         }
     }
 
@@ -151,17 +165,12 @@ private struct FocusSettings: View {
                 Section {
                     Toggle("最近关注", isOn: Binding(get: { session.recentFocus.isOn }, set: { session.setFocus(on: $0) })).toggleStyle(.palette)
                 } footer: {
-                    Text(simplified: "每天最多认一次。近两周读过和剪藏的文章的标题、开头和你的划线，会发给你在「助手与模型」里为今日简报选的模型，费用记在你的密钥上。关掉后，认出的主题会清除。")
+                    Text(simplified: "每天最多认一次。近两周读过和剪藏的文章的标题、开头和你的划线，会发给你在「助手与模型」里为今日简报选的模型。联网搜索只给主题名和关键词。费用记在你的密钥上。关掉后，认出的主题会清除。")
                 }
-                if session.recentFocus.isOn || !session.followedOrgs.isEmpty {
-                    Section {
-                        Toggle("联网查近况", isOn: Binding(get: { session.recentFocus.usesWeb }, set: { session.setFocus(web: $0) }))
-                            .toggleStyle(.palette).disabled(!session.focusCanSearch && !session.recentFocus.usesWeb)
-                    } footer: {
-                        Text(simplified: session.focusCanSearch
-                             ? "用所选模型服务自带的联网搜索和GitHub搜索。搜索时只给主题名、关键词和机构名称，不给文章内容。搜索另外收费：按标价估算，Sonnet认主题一天约0.2到0.5美元，机构每家每周另算。"
-                             : "现在的模型服务没有联网搜索。换成Anthropic或OpenRouter后可以打开。")
-                    }
+                Section {
+                    NavigationLink("联网与花费") { SpendingPage() }
+                } footer: {
+                    Text(simplified: (session.spending.isOn ? session.spending.words() : "打开后才会运行。") + (session.focusModel == nil || session.focusCanSearch ? "" : "现在的模型服务没有联网搜索，换成Anthropic或OpenRouter后才能查网上的近况。"))
                 }
                 if session.recentFocus.isOn {
                     if !session.recentFocus.dropped.isEmpty {
@@ -411,7 +420,7 @@ struct OrgSheet: View {
                     TextField("机构名称或网址", text: $typed).submitLabel(.done).onSubmit(add)
                     Button("添加", action: add).disabled(typed.trimmingCharacters(in: .whitespaces).isEmpty)
                 } footer: {
-                    Text(simplified: problem ?? "每周检查一次。资料库里提到这家机构的文章会发给你为今日简报选的模型比较前后说法，费用记在你的密钥上。联网开着时还会搜索它的名称。")
+                    Text(simplified: problem ?? "每周检查一次。资料库里提到这家机构的文章会发给你为今日简报选的模型比较前后说法，费用记在你的密钥上。还会联网搜索它的名称。要先打开「联网与花费」，花费算在每日上限里。")
                 }
             }
             .smallTitle("跟踪的机构")
