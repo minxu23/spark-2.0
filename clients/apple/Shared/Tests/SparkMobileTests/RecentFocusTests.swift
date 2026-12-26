@@ -65,6 +65,45 @@ import Testing
         await focus.settled()
     }
 
+    @Test func aLimitReachedAtTheSearchEndsTheRound() async {
+        let focus = RecentFocus(), wire = Wire(), load = wire.load
+        ready(focus, web: true)
+        let client = ModelClient(choice: ModelChoice(provider: .anthropic, model: "m", base: ""), key: "k") { request in
+            if String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains("web_search") { throw Spending.Stopped(errorDescription: "到上限了") }
+            return try await load(request)
+        }
+        let articles = [seen(1), seen(2), seen(3)]
+        focus.start(client: client) { .init(articles: articles, quotes: [], accounts: []) } stillAllowed: { true }
+        await focus.settled()
+        // Only the topics were recognised: nothing was written without the search.
+        #expect(wire.sent.withLock { $0.count } == 1 && focus.saved.topics.isEmpty && focus.saved.problem == "到上限了")
+    }
+
+    @Test func aSearchAnswerThatWasCutOffIsNoQuietWeek() async throws {
+        for (provider, answer) in [(ModelChoice.Provider.anthropic, #"{"stop_reason":"max_tokens","content":[]}"#),
+                                   (.openRouter, #"{"choices":[{"finish_reason":"length","message":{"content":""}}]}"#)] {
+            let client = ModelClient(choice: ModelChoice(provider: provider, model: "m", base: ""), key: "k") { _ in (Data(answer.utf8), 200) }
+            let search = try #require(FocusSearch(client))
+            await #expect(throws: ModelClient.Failure.self) { _ = try await search.statements("某机构", now: .now) }
+        }
+    }
+
+    @Test func aKeyThatTheServiceRepeatsIsNotKept() async throws {
+        let key = "sk-test-repeated-key"
+        let client = ModelClient(choice: ModelChoice(provider: .anthropic, model: "m", base: ""), key: key) { _ in
+            (Data(#"{"error":{"message":"invalid x-api-key sk-test-repeated-key"}}"#.utf8), 401)
+        }
+        let search = try #require(FocusSearch(client))
+        for ask in [{ _ = try await client.complete("问") }, { _ = try await search.statements("某机构", now: .now) }] as [@Sendable () async throws -> Void] {
+            do {
+                try await ask()
+                Issue.record("A refused request went through.")
+            } catch {
+                #expect(!error.localizedDescription.contains(key) && error.localizedDescription.contains("invalid x-api-key"))
+            }
+        }
+    }
+
     @Test func nothingIsAskedUntilItIsTurnedOn() {
         let focus = RecentFocus()
         focus.open(root)
