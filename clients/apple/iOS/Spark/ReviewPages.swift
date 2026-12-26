@@ -85,7 +85,7 @@ struct ReviewOverview: View {
                     ResearchFront(research: research, asks: session.episodes != nil, articles: connection.count(of: ShelfFilter()))
                     cards
                 }
-                .pageList().centred()
+                .pageList()
                 .refreshable { await research.load(); await research.loadFront() }
                 .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
             } else {
@@ -96,7 +96,7 @@ struct ReviewOverview: View {
                     cards
                     lately
                 }
-                .pageList().centred()
+                .pageList()
                 .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
             }
         }

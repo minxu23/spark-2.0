@@ -8,6 +8,8 @@ extension EnvironmentValues {
     @Entry var topRoom: CGFloat = 0
     /// How much blue stands above the list of a blue page. Nil on other pages.
     @Entry var bluePull: CGFloat?
+    /// On a blue page in the dark, where the colour is painted behind the list and there is no card.
+    @Entry var blueWash = false
     /// How far the floating bar reaches above the safe edge, with some room over it. Zero without the bar.
     @Entry var tabRoom = 0.0
 }
@@ -47,14 +49,21 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
     /// The same as on the blue, for the bar that stays on a phone once the blue has left.
     @ViewBuilder let buttons: Buttons
     @ToolbarContentBuilder let tools: Tools
+    /// A column of its own stands beside the list of this page when the window has room for one.
+    let hasColumn: Bool
     @Environment(\.isPhone) private var isPhone
     @Environment(\.dynamicTypeSize) private var size
     @Environment(Place.self) private var place
     /// How far the list was moved up. Below nought while it is pulled down.
     @State private var moved: CGFloat = 0
+    @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
+        // In the dark there is no card on any window: the colour runs from the upper edge of the screen into the page.
+        let isWash = scheme == .dark
         let height = BlueTopMeasure.height(isPhone: isPhone, size: size)
+        // The three pages keep to the middle of a wide window alike, unless a column takes the rest.
+        let widest: CGFloat = isPhone || (hasColumn && place.showsColumn) ? .infinity : BlueTopMeasure.widest
         GeometryReader { space in
             let room = isPhone ? space.safeAreaInsets.top : 0
             // Under the status bar: nothing while the top stands, the blue while it passes, the page after it.
@@ -62,6 +71,7 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
             content
                 .environment(\.topRoom, room)
                 .environment(\.bluePull, isPhone ? max(0, -moved) + room : nil)
+                .environment(\.blueWash, isWash)
                 .modifier(Moved { moved = $0 })
                 .ignoresSafeArea(.container, edges: isPhone ? .top : [])
                 .overlay(alignment: .top) {
@@ -76,9 +86,21 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
                             .overlay(alignment: .bottom) { PaperFade(edge: .top).frame(height: 12).offset(y: 12) }
                     } else if isPassing {
                         // Only the status bar is covered, with the colour that stands there.
-                        BlueTopEdge().frame(height: 0).background(alignment: .bottom) { BlueTopEdge().frame(height: room) }
+                        BlueTopEdge(moved: moved).frame(height: 0).background(alignment: .bottom) { BlueTopEdge(moved: moved).frame(height: room) }
                     }
                 }
+        }
+        .frame(maxWidth: widest).frame(maxWidth: .infinity)
+        .background {
+            ZStack(alignment: .top) {
+                Color.tone(.paper)
+                if isWash {
+                    // It moves with the list, and its first colour fills what a pull uncovers.
+                    BlueWash.stops(appearance.palette)[0].frame(height: max(0, -moved))
+                    BlueWash().offset(y: -moved)
+                }
+            }
+            .ignoresSafeArea()
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -101,10 +123,16 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
 
 /// The colour at the upper edge of the blue top.
 private struct BlueTopEdge: View {
+    let moved: CGFloat
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        if scheme == .dark { Color.tone(.accent).opacity(0.4).background(Color.tone(.paper)) } else { Color.tone(.accent) }
+        if scheme == .dark {
+            // The part of the wash that stands at the upper edge of the screen.
+            Color.tone(.paper).overlay(alignment: .top) { BlueWash().offset(y: -moved) }.clipped()
+        } else {
+            Color.tone(.accent)
+        }
     }
 }
 
@@ -126,9 +154,11 @@ private struct PageGround: View {
     @Environment(\.bluePull) private var pull
     /// A sheet over such a page inherits the value and has no blue of its own.
     @Environment(\.isPresented) private var isPresented
+    @Environment(\.blueWash) private var isWash
 
     var body: some View {
-        Color.tone(.paper).overlay(alignment: .top) { if let pull, !isPresented { BlueTopEdge().frame(height: pull + 2) } }.ignoresSafeArea()
+        // Clear where the page behind draws its own colour.
+        (isWash && !isPresented ? Color.clear : Color.tone(.paper)).overlay(alignment: .top) { if let pull, !isPresented, !isWash { Color.tone(.accent).frame(height: pull + 2) } }.ignoresSafeArea()
     }
 }
 
@@ -161,7 +191,7 @@ struct TitledSection<Rows: View, Title: View>: View {
 
     var body: some View {
         Section {
-            header.selectionDisabled().listRowBackground(Color.tone(.paper)).listRowSeparator(.hidden)
+            header.selectionDisabled().listRowBackground(PageRowGround()).listRowSeparator(.hidden)
             rows
         }
     }
@@ -248,8 +278,8 @@ extension View {
     }
 
     /// A list that begins with a `BlueTop`, on a main page. `tools` are for the bar of the wider windows.
-    func bluePage(_ title: String, @ViewBuilder buttons: () -> some View = { EmptyView() }, @ToolbarContentBuilder tools: () -> some ToolbarContent) -> some View {
-        modifier(BluePage(title: title, buttons: buttons, tools: tools))
+    func bluePage(_ title: String, hasColumn: Bool = false, @ViewBuilder buttons: () -> some View = { EmptyView() }, @ToolbarContentBuilder tools: () -> some ToolbarContent) -> some View {
+        modifier(BluePage(title: title, buttons: buttons, tools: tools, hasColumn: hasColumn))
     }
 
     /// A page with no column beside it keeps to the middle of a wide window.

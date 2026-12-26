@@ -18,6 +18,8 @@ struct TodayStatus: View {
         var symbol: String?
         var hint = ""
         var run: (() -> Void)?
+        /// What stands behind a short rule on the blue, after a comma elsewhere.
+        var more: String?
     }
 
     var body: some View {
@@ -33,7 +35,11 @@ struct TodayStatus: View {
     private func words(_ line: Line) -> some View {
         HStack(spacing: 6) {
             if let symbol = line.symbol ?? (onBlue && line.tone == .warm ? "exclamationmark.triangle" : nil) { Image(systemName: symbol).accessibilityHidden(true) }
-            Text(simplified: line.text).lineLimit(textSize.isAccessibilitySize ? 2 : 1).monospacedDigit()
+            Text(simplified: onBlue ? line.text : [line.text, line.more].compactMap { $0 }.joined(separator: "，")).lineLimit(textSize.isAccessibilitySize ? 2 : 1).monospacedDigit()
+            if onBlue, let more = line.more {
+                Rectangle().frame(width: 1, height: 12).opacity(0.4).padding(.horizontal, 4).accessibilityHidden(true)
+                Text(simplified: more).lineLimit(1).monospacedDigit()
+            }
         }
         .lettered(.status).foregroundStyle(!onBlue ? Color.tone(line.tone) : line.tone == .muted ? .onBlueFaint : .onBlue)
     }
@@ -55,9 +61,9 @@ struct TodayStatus: View {
         if let problem = feeds?.problem { return Line(text: problem, tone: .warm, hint: "打开订阅") { open(.feeds) } }
         if let progress = feeds?.progress { return Line(text: "正在检查订阅，\(progress.done)/\(progress.total)", hint: "打开订阅") { open(.feeds) } }
         if let waiting = episodes?.open.count, waiting > 0 { return Line(text: "\(waiting) 篇等待整理", hint: "打开整理任务") { open(.jobs) } }
-        let day = Date().dayWords + " " + Date().formatted(.dateTime.weekday(.wide).locale(Locale(identifier: "zh-Hans"))), facets = connection.facets.value
+        let day = Date().dayWords + "，" + Date().formatted(.dateTime.weekday(.wide).locale(Locale(identifier: "zh-Hans"))), facets = connection.facets.value
         guard let facets, let unread = facets.lists?.unread else { return Line(text: day) }
-        return Line(text: day + "，" + (facets.total == 0 ? "暂无资料" : unread == 0 ? "全部已读" : "\(unread.words) 篇未读"))
+        return Line(text: day, more: facets.total == 0 ? "暂无资料" : unread == 0 ? "全部已读" : "\(unread.words) 篇未读")
     }
 
     private static func time(_ date: Date) -> String {
@@ -73,7 +79,7 @@ struct ResumedRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
-            Text(simplified: title).lettered(.title).fontWeight(isBold ? .bold : nil).foregroundStyle(Color.tone(.ink))
+            Text(simplified: title).lettered(.title).fontWeight(isBold ? .bold : .semibold).foregroundStyle(Color.tone(.ink))
             Capsule().fill(Color.tone(.rule)).frame(height: 3)
                 .overlay { GeometryReader { Capsule().fill(Color.tone(.signal)).frame(width: $0.size.width * min(1, max(0, part))) } }
         }

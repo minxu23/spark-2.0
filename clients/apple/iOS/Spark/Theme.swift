@@ -81,6 +81,10 @@ extension View {
 /// The sizes, the heights of the lines and the weights of `手机版新界面.md`, at the default text size.
 enum Lettering {
     case page, status, section, title, readTitle, summary, meta, shelf
+    /// The brief on the blue of 「今天」, on a phone and on a wider window, and a field to write in there.
+    case brief, wideBrief, field
+    /// The name in a button of 「书架」.
+    case tile
 
     fileprivate var measures: (size: CGFloat, line: CGFloat, weight: Font.Weight, style: Font.TextStyle) {
         switch self {
@@ -92,6 +96,10 @@ enum Lettering {
         case .summary: (14.5, 22, .regular, .subheadline)
         case .meta: (13, 18, .regular, .footnote)
         case .shelf: (17, 24, .medium, .body)
+        case .brief: (18, 31, .regular, .body)
+        case .wideBrief: (17, 30, .regular, .body)
+        case .field: (16, 24, .regular, .callout)
+        case .tile: (16, 22, .semibold, .callout)
         }
     }
 }

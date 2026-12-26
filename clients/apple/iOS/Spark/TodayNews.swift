@@ -14,9 +14,12 @@ struct TodayTopContent<Status: View>: View {
     /// While several rows are chosen nothing here opens.
     var isPicking = false
 
+    @Environment(\.isPhone) private var isPhone
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            status
+        VStack(alignment: .leading, spacing: 0) {
+            status.frame(minHeight: 20).padding(.top, !isPhone ? 3 : scheme == .dark ? 6 : 15)
             Group {
                 if isBlank {
                     VStack(alignment: .leading, spacing: 6) {
@@ -25,42 +28,63 @@ struct TodayTopContent<Status: View>: View {
                     }
                 } else if let edition {
                     Button { read(edition.item.key) } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("今日简报").lettered(.meta).foregroundStyle(Color.onBlueFaint)
-                            // As many lines as there is room for.
-                            Text(simplified: edition.words.isEmpty ? edition.item.title : edition.words).lettered(.readTitle).multilineTextAlignment(.leading)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).contentShape(.rect)
+                        // As many lines as there is room for.
+                        BriefWords(words: edition.words.isEmpty ? edition.item.title : edition.words)
+                            .lettered(isPhone ? .brief : .wideBrief).multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).contentShape(.rect)
                     }
-                    .buttonStyle(.plain).accessibilityHint("打开今日简报")
+                    .buttonStyle(.plain).accessibilityLabel("今日简报，" + edition.words).accessibilityHint("打开今日简报")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.top, 14)
             .disabled(isPicking)
             if let ask {
                 Button(action: ask) {
-                    Text("提问，或交代一件事").lettered(.status).foregroundStyle(Color.tone(.muted)).lineLimit(1)
-                        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading).padding(.horizontal, 16)
-                        .background(Color.blueField, in: .rect(cornerRadius: 23)).contentShape(.rect)
+                    HStack(spacing: 11) {
+                        Text("提问，或交代一件事").lettered(.field).foregroundStyle(Color.tone(.muted)).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.tone(scheme == .dark ? .paper : .soft))
+                            .frame(width: 38, height: 38).background(Color.tone(.accent), in: Circle()).accessibilityHidden(true)
+                    }
+                    .padding(.leading, 20).padding(.trailing, 7).frame(maxWidth: .infinity, minHeight: 52)
+                    .background(Color.askField, in: Capsule()).contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityHint("向整个资料库提问")
-                .layoutPriority(1).disabled(isPicking)
+                .layoutPriority(1).padding(.top, 14).disabled(isPicking)
             }
         }
     }
 }
 
-/// One article left in the middle: its name, and how far it was read.
+/// The brief, where a number that points to a source stands in a small disc.
+private struct BriefWords: View {
+    let words: String
+
+    var body: some View {
+        var result = Text(verbatim: "")
+        var rest = words[...]
+        while let found = rest.firstMatch(of: /\[(\d{1,2})\]/) {
+            let number = Int(found.1) ?? 0
+            let mark = (1...50).contains(number) ? Text("\(Image(systemName: "\(number).circle.fill"))").font(.system(size: 18)).foregroundStyle(Color.sourceMark) : Text(verbatim: String(found.0))
+            result = Text("\(result)\(Text(simplified: String(rest[..<found.range.lowerBound])))\(mark)")
+            rest = rest[found.range.upperBound...]
+        }
+        return Text("\(result)\(Text(simplified: String(rest)))")
+    }
+}
+
+/// One article left in the middle: its name, and below it where it is from and how far it was read.
 struct BegunRow: View {
-    let title: String
+    let item: ShelfItem
     let part: Double?
     let isBold: Bool
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(simplified: title).lettered(.title).fontWeight(isBold ? .bold : nil).foregroundStyle(Color.tone(.ink)).lineLimit(2)
-            Spacer(minLength: 0)
-            if let part { Text("读到 \(Int((part * 100).rounded()))%").lettered(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit().layoutPriority(1) }
+        VStack(alignment: .leading, spacing: 6) {
+            Text(simplified: item.title).lettered(.title).fontWeight(isBold ? .bold : .semibold).foregroundStyle(Color.tone(.ink)).lineLimit(2)
+            RowFacts([item.categoryTitle, item.source].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "，"),
+                     part.map { "读到 \(Int(($0 * 100).rounded()))%" } ?? "", isAway: item.away == .own)
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
@@ -73,15 +97,12 @@ struct BatchRow: View {
     let count, updated: Int
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(simplified: "\(name)，新增 \(count.words) \(category == "会议" ? "个议题" : "期")").lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(2).multilineTextAlignment(.leading)
-                Text("\(category)，\(Gatherings.day(updated))").lettered(.meta).foregroundStyle(Color.tone(.muted))
-            }
-            Spacer(minLength: 0)
-            Chevron()
+        VStack(alignment: .leading, spacing: 6) {
+            Text(simplified: "\(name)，新增 \(count.words) \(category == "会议" ? "个议题" : "期")").lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(2).multilineTextAlignment(.leading)
+            RowFacts(category, Date(timeIntervalSince1970: Double(updated)).listWords)
         }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+        .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+        .accessibilityElement(children: .combine)
     }
 }
 

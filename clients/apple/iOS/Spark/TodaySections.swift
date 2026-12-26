@@ -91,7 +91,10 @@ struct SectionTitle: View {
     let action: (title: String, run: () -> Void)?
     @Environment(\.dynamicTypeSize) private var textSize
 
-    init(_ title: String, detail: String = "", action: (title: String, run: () -> Void)? = nil) { (self.title, self.detail, self.action) = (title, detail, action) }
+    /// The first title under a blue top stands a little further from it than the others from their rows.
+    var isFirst = false
+
+    init(_ title: String, detail: String = "", isFirst: Bool = false, action: (title: String, run: () -> Void)? = nil) { (self.title, self.detail, self.isFirst, self.action) = (title, detail, isFirst, action) }
 
     var body: some View {
         if let action {
@@ -102,11 +105,11 @@ struct SectionTitle: View {
                 Button(action.title, action: action.run).font(.subheadline.weight(.semibold)).foregroundStyle(Color.tone(.accent)).buttonStyle(.plain)
                     .frame(minWidth: 44, alignment: .trailing).padding(.vertical, 13).contentShape(.rect).padding(.vertical, -13)
             }
-            .textCase(nil).listRowInsets(Self.insets)
+            .textCase(nil).listRowInsets(insets)
         } else { plain }
     }
 
-    private static let insets = EdgeInsets(top: 24, leading: 21, bottom: 4, trailing: 21)
+    private var insets: EdgeInsets { EdgeInsets(top: isFirst ? 30 : 24, leading: 21, bottom: 0, trailing: 21) }
     private func title(_ text: Text) -> some View { text.lettered(.section).foregroundStyle(Color.tone(.ink)) }
 
     @ViewBuilder private var plain: some View {
@@ -121,7 +124,7 @@ struct SectionTitle: View {
         }
         .textCase(nil)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-        .listRowInsets(Self.insets)
+        .listRowInsets(insets)
     }
 }
 

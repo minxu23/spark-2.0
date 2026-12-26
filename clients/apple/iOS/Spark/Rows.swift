@@ -21,7 +21,7 @@ struct ItemRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(marked(item.title)).lettered(item.read == true ? .readTitle : .title).fontWeight(selected ? .bold : nil)
+            Text(marked(item.title)).lettered(item.read == true ? .readTitle : .title).fontWeight(selected ? .bold : item.read == true ? .regular : .semibold)
                 .foregroundStyle(Color.tone(item.read == true ? .muted : .ink))
             if let hit {
                 Text(marked(hit.place.label, inside: false) + marked(hit.excerpt)).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(3).padding(.top, 3)
@@ -66,10 +66,8 @@ struct ItemRow: View {
         let calendar = Calendar.current
         // A time that a source wrote may be of another zone, or none at all.
         if order != .published, isUnderDay, date >= calendar.startOfDay(for: calendar.date(byAdding: .day, value: -6, to: .now) ?? .now) { return date.formatted(.dateTime.hour().minute()) }
-        if calendar.isDateInToday(date) { return order == .published ? "今天" : date.formatted(.dateTime.hour().minute()) }
-        if calendar.isDateInYesterday(date) { return "昨天" }
-        let sameYear = calendar.isDate(date, equalTo: .now, toGranularity: .year)
-        return sameYear ? date.dayWords : date.yearWords + date.dayWords
+        if order == .published, calendar.isDateInToday(date) { return "今天" }
+        return date.listWords
     }
 }
 
@@ -109,7 +107,7 @@ struct PlainRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(simplified: title).lettered(.title).fontWeight(isBold ? .bold : nil).foregroundStyle(Color.tone(.ink))
+            Text(simplified: title).lettered(.title).fontWeight(isBold ? .bold : .semibold).foregroundStyle(Color.tone(.ink))
             // A reason may be long, so it is never cut.
             if !detail.isEmpty { Text(simplified: detail).lettered(.meta).foregroundStyle(Color.tone(tone)).padding(.top, 6) }
         }
@@ -169,6 +167,13 @@ extension ShelfItem {
 extension Date {
     /// 「12 月 25 日」, whatever region the phone is set to.
     var dayWords: String { let parts = Calendar.current.dateComponents([.month, .day], from: self); return "\(parts.month!) 月 \(parts.day!) 日" }
+    /// The time of today, else 「昨天」 or the day.
+    var listWords: String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(self) { return formatted(.dateTime.hour().minute()) }
+        if calendar.isDateInYesterday(self) { return "昨天" }
+        return calendar.isDate(self, equalTo: .now, toGranularity: .year) ? dayWords : yearWords + dayWords
+    }
     fileprivate var yearWords: String { "\(Calendar.current.component(.year, from: self)) 年 " }
 }
 

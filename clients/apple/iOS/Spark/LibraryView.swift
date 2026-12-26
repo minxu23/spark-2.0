@@ -209,7 +209,7 @@ struct ShelfListing: View {
             rows
                 .besideColumn { todayColumn }
                 .columnButton()
-                .bluePage("今天") {
+                .bluePage("今天", hasColumn: true) {
                     Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: true) }
                     AddMenu(adding: $adding)
                 } tools: {
@@ -463,7 +463,7 @@ struct ShelfListing: View {
                 }
             }
         } header: {
-            if !isBlank { SectionTitle("新到", action: ("全部", { place.open(ShelfFilter()) })) }
+            if !isBlank { SectionTitle("新到", isFirst: connection.begun.isEmpty, action: ("全部", { place.open(ShelfFilter()) })) }
         }
     }
 
@@ -616,11 +616,11 @@ struct ShelfListing: View {
             TitledSection {
                 ForEach(begun, id: \.item.key) { one in
                     let item = connection.merged(one.item)
-                    BegunRow(title: item.title, part: connection.progress(of: one.item), isBold: chosen(item))
+                    BegunRow(item: item, part: connection.progress(of: one.item), isBold: chosen(item))
                         .itemRow(item.key, selected: chosen(item), isLast: one.item.key == begun.last?.item.key)
                         .modifier(ItemActions(connection: connection, item: item, work: work))
                 }
-            } header: { SectionTitle("继续阅读") }
+            } header: { SectionTitle("继续阅读", isFirst: true) }
         } else if !isNews, let resumed = connection.resumed {
             TitledSection {
                 ResumedRow(title: resumed.item.title, part: connection.progress(of: resumed.item) ?? 0, isBold: chosen(resumed.item))
@@ -825,7 +825,7 @@ extension View {
     }
 
     func plainRow() -> some View {
-        listRowBackground(Color.tone(.paper)).listRowSeparator(.hidden)
+        listRowBackground(PageRowGround()).listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 8, leading: 21, bottom: 8, trailing: 21))
     }
 
@@ -849,7 +849,7 @@ struct RowBackground: View {
     var isLast = false
 
     var body: some View {
-        Color.tone(.paper)
+        PageRowGround()
             .overlay {
                 if selected {
                     RoundedRectangle(cornerRadius: 4).fill(Color.chosen)

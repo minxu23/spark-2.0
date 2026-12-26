@@ -27,37 +27,56 @@ struct BlueTop<Buttons: View, Lines: View, Content: View>: View {
     @Environment(\.isPhone) private var isPhone
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.topRoom) private var room
+    @Environment(\.blueWash) private var isWash
 
     var body: some View {
+        // In the light a wider window has a card with its title above it. In the dark no window has one.
+        let isCard = !isPhone && !isWash
         let height = BlueTopMeasure.height(isPhone: isPhone, size: size)
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                Text(title).lettered(.page).lineLimit(1).accessibilityAddTraits(.isHeader)
-                    .dynamicTypeSize(...DynamicTypeSize.accessibility1).accessibilityShowsLargeContentViewer()
-                Spacer(minLength: 0)
-                // A row of a list with plain buttons would press all of them at once.
-                if isPhone { HStack(spacing: 0) { buttons }.buttonStyle(RoundButton()).floating().fixedSize() }
+        VStack(spacing: 0) {
+            if !isPhone {
+                titleRow.foregroundStyle(Color.tone(.ink)).padding(.horizontal, BlueTopMeasure.margin).padding(.bottom, BlueTopMeasure.cardGap)
             }
-            .frame(minHeight: 51)
-            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .foregroundStyle(Color.onBlue)
-        .padding(.horizontal, 21).padding(.bottom, 18)
-        .padding(.top, isPhone ? room : 6)
-        .frame(height: height, alignment: .top)
-        .background {
-            ZStack {
-                BlueGround()
-                lines.foregroundStyle(.white).opacity(0.3).allowsHitTesting(false).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                if isPhone { titleRow.foregroundStyle(Color.onBlue) }
+                content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).foregroundStyle(Color.onBlue)
             }
+            .padding(.horizontal, isCard ? 22 : isPhone ? BlueTopMeasure.margin : 0)
+            .padding(.top, isPhone ? room : isCard ? 20 : 0)
+            .padding(.bottom, 20)
+            .frame(height: height, alignment: .top)
+            .background {
+                ZStack {
+                    // In the dark the colour is painted behind the whole list, by `bluePage`.
+                    if !isWash { Color.tone(.accent) }
+                    lines.foregroundStyle(.white).opacity(0.3).allowsHitTesting(false).accessibilityHidden(true)
+                        // Without a card the lines must not end in an edge.
+                        .mask(LinearGradient(stops: [.init(color: isWash && !isPhone ? .clear : .black, location: 0), .init(color: .black, location: 0.12),
+                                                     .init(color: .black, location: 0.88), .init(color: isWash && !isPhone ? .clear : .black, location: 1)],
+                                             startPoint: .leading, endPoint: .trailing))
+                }
+            }
+            .clipShape(.rect(cornerRadius: isCard ? BlueTopMeasure.radius : 0, style: .continuous))
+            .padding(.horizontal, isPhone ? 0 : BlueTopMeasure.margin)
         }
-        .clipShape(.rect(cornerRadius: isPhone ? 0 : 24))
-        .padding(.horizontal, isPhone ? 0 : 16).padding(.vertical, isPhone ? 0 : 8)
+        .padding(.bottom, isPhone ? 0 : 8)
         .background {
             GeometryReader { Color.clear.preference(key: BlueTopEdgeKey.self, value: $0.frame(in: .global).minY) }
         }
         .selectionDisabled()
-        .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.tone(.paper))
+        .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(PageRowGround())
+    }
+
+    private var titleRow: some View {
+        HStack(spacing: 12) {
+            Text(title).lettered(.page).lineLimit(1).accessibilityAddTraits(.isHeader)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1).accessibilityShowsLargeContentViewer()
+                .padding(.top, 7)
+            Spacer(minLength: 0)
+            // A row of a list with plain buttons would press all of them at once.
+            if isPhone { HStack(spacing: 0) { buttons }.buttonStyle(RoundButton()).floating().fixedSize() }
+        }
+        .frame(minHeight: BlueTopMeasure.titleRow, alignment: .top)
     }
 }
 
@@ -67,9 +86,20 @@ struct BlueTopEdgeKey: PreferenceKey {
     static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = value ?? nextValue() }
 }
 
+/// The measures of the design that the three pages share. `手机版设计原则与开发规范`, 2026-12-26.
 enum BlueTopMeasure {
-    /// The heights with letters of an ordinary size. The design may still move them.
+    /// The heights with letters of an ordinary size: of the screen's top on a phone, of the card on a wider window.
     static let phone: CGFloat = 340, card: CGFloat = 244
+    /// The corners of the card, continuous.
+    static let radius: CGFloat = 26
+    /// At both sides of a page, and of the card.
+    static let margin: CGFloat = 21
+    /// The row of the large title, and what lies between it and a card.
+    static let titleRow: CGFloat = 51, cardGap: CGFloat = 12
+    /// The widest a page without a column gets: 660 between its margins.
+    static let widest: CGFloat = 660 + 2 * margin
+    /// How far down the colour of the dark reaches, from the upper edge of the screen.
+    static let wash: CGFloat = 640
 
     /// Of the screen's top on a phone, of the card on a wider window. It grows with very large letters only, and by their size alone,
     /// so that the three pages stay alike.
@@ -86,28 +116,49 @@ enum BlueTopMeasure {
     }
 }
 
-/// The accent in the light, one wash of it that ends in the page in the dark.
-struct BlueGround: View {
-    @Environment(\.colorScheme) private var scheme
-
+/// The colour of the dark appearance: it starts at the upper edge of the screen and ends in the page.
+struct BlueWash: View {
     var body: some View {
-        if scheme == .dark {
-            LinearGradient(colors: [Color.tone(.accent).opacity(0.4), .clear], startPoint: .top, endPoint: .bottom).background(Color.tone(.paper))
-        } else {
-            Color.tone(.accent)
-        }
+        LinearGradient(stops: zip(Self.stops(appearance.palette), [0, 0.45, 0.75, 1]).map { .init(color: $0, location: $1) },
+                       startPoint: .top, endPoint: .bottom)
+            .frame(height: BlueTopMeasure.wash)
+            .allowsHitTesting(false).accessibilityHidden(true)
     }
+
+    /// The last is the colour of the page.
+    static func stops(_ palette: Palette) -> [Color] {
+        let hex: [UInt32] = switch palette {
+        case .cloud: [0x2C4274, 0x283557, 0x232A3C]
+        case .pine: [0x1F5240, 0x20423A, 0x212F30]
+        case .ocean: [0x23457F, 0x1C335F, 0x162342]
+        case .forest: [0x1D5B4D, 0x1A453C, 0x162D2A]
+        }
+        return hex.map { Color(red: Double($0 >> 16) / 255, green: Double($0 >> 8 & 255) / 255, blue: Double($0 & 255) / 255) } + [Color.tone(.paper)]
+    }
+}
+
+/// The page colour behind a row, or nothing where the colour of the dark is painted behind the list.
+struct PageRowGround: View {
+    @Environment(\.blueWash) private var isWash
+    /// A page that was pushed over such a page has no colour of its own.
+    @Environment(\.isPresented) private var isPresented
+
+    var body: some View { isWash && !isPresented ? Color.clear : Color.tone(.paper) }
 }
 
 extension Color {
     /// Words on the blue top. In the dark those of the page.
     static var onBlue: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.ink, of: appearance.palette) : .white }) }
     /// Words of less weight there.
-    static var onBlueFaint: Color { onBlue.opacity(0.78) }
+    static var onBlueFaint: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.muted, of: appearance.palette) : UIColor(white: 1, alpha: 0.78) }) }
     /// The ground of a button or a card that lies on the blue.
-    static var onBlueFill: Color { Color.white.opacity(0.18) }
+    static var onBlueFill: Color { Color.white.opacity(0.17) }
     /// A field to write or search in: white in the light.
-    static var blueField: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.1) : .white }) }
+    static var blueField: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.bar, of: appearance.palette) : .white }) }
+    /// The disc of a source in the brief.
+    static var sourceMark: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.accent, of: appearance.palette) : UIColor(white: 1, alpha: 0.92) }) }
+    /// The box to ask in on 「今天」.
+    static var askField: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.soft, of: appearance.palette) : .white }) }
 }
 
 /// Five wide rings around a point near the upper right buttons, for 「今天」. None in the dark.
@@ -118,7 +169,7 @@ struct TopRings: View {
 
     var body: some View {
         Canvas { context, size in
-            let centre = CGPoint(x: size.width - 95, y: (isPhone ? room : 6) + 86)
+            let centre = CGPoint(x: size.width - 95, y: isPhone ? room + 89 : 143)
             // Fainter outwards. The whole layer is shown at three tenths, so these are 0.12 to 0.042 in the end.
             for (radius, strength) in [(15.75, 0.40), (45, 0.33), (74.25, 0.27), (103.5, 0.20), (127, 0.14)] as [(CGFloat, Double)] {
                 var ring = context
@@ -169,7 +220,7 @@ struct BlueTileLabel: View {
     var body: some View {
         // In a narrow column the icon goes first, and then the letters shrink.
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 9) {
+            HStack(spacing: 10) {
                 image.foregroundStyle(icon).accessibilityHidden(true)
                 name.fixedSize()
                 Spacer(minLength: 4)
@@ -184,9 +235,9 @@ struct BlueTileLabel: View {
         }
     }
 
-    private var name: some View { Text(title).lettered(.shelf).lineLimit(1) }
+    private var name: some View { Text(title).lettered(.tile).lineLimit(1) }
     @ViewBuilder private var count: some View {
-        if let words { Text(words).lettered(.meta).lineLimit(1).monospacedDigit().opacity(0.72) }
+        if let words { Text(words).lettered(.status).lineLimit(1).monospacedDigit().opacity(0.78) }
     }
 }
 
@@ -196,8 +247,8 @@ struct FixedTileStyle: ButtonStyle {
         configuration.label
             .environment(\.tileIcon, .onBlue)
             .foregroundStyle(Color.onBlue)
-            .padding(.horizontal, 11).frame(maxWidth: .infinity, minHeight: 50)
-            .background(Color.onBlueFill, in: .rect(cornerRadius: 14))
+            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 50)
+            .background(Color.onBlueFill, in: .rect(cornerRadius: 16, style: .continuous))
             .contentShape(.rect).opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
@@ -211,8 +262,8 @@ struct JoinedTileStyle: ButtonStyle {
         configuration.label
             .environment(\.tileIcon, Color.tone(isOffline ? .muted : .accent))
             .foregroundStyle(Color.tone(.ink))
-            .padding(.horizontal, 11).frame(maxWidth: .infinity, minHeight: 50)
-            .background(Color.tone(isOpen ? .side : .soft), in: .rect(cornerRadius: 16))
+            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 50)
+            .background(Color.tone(isOpen ? .side : .soft), in: .rect(cornerRadius: 16, style: .continuous))
             .contentShape(.rect).opacity(configuration.isPressed ? 0.6 : 1)
     }
 }

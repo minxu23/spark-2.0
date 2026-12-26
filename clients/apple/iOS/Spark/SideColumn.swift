@@ -17,6 +17,7 @@ private struct BesideColumn<Column: View>: ViewModifier {
     let column: Column
     @Environment(Place.self) private var place
     @State private var width = 0.0
+    @Environment(\.blueWash) private var isWash
 
     func body(content: Content) -> some View {
         let shows = isShown && place.showsColumn
@@ -31,7 +32,8 @@ private struct BesideColumn<Column: View>: ViewModifier {
             }
         }
         .onGeometryChange(for: Double.self) { $0.widthToEdge } action: { width = $0 }
-        .background(Color.tone(.paper))
+        // Clear where the page behind draws its own colour.
+        .background(isWash ? Color.clear : Color.tone(.paper))
     }
 }
 

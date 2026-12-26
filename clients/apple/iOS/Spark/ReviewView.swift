@@ -119,7 +119,7 @@ private struct ServiceReview: View {
                     ResearchFront(research: research, asks: false, articles: nil)
                     rows
                 }
-                .pageList().centred()
+                .pageList()
                 .refreshable { await research.load(); await research.loadFront(); await load() }
                 .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
             } else {
@@ -127,7 +127,7 @@ private struct ServiceReview: View {
                     BlueTop("复盘", buttons: { find }, lines: { EmptyView() }) { newest }
                     rows
                 }
-                .pageList().centred()
+                .pageList()
                 .overlay(alignment: .bottom) { if loading, connection.sessions.value == nil, connection.reports.items.isEmpty { ProgressView("正在读取…").padding(.bottom, 90) } }
                 .refreshable { await load() }
                 .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
