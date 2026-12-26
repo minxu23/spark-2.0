@@ -1,3 +1,4 @@
+import SparkCore
 import SparkMobile
 import SwiftUI
 
@@ -167,7 +168,7 @@ struct FocusPage: View {
                         }
                         .buttonStyle(.plain).linedRow(isLast: line.id == topic.lines.last?.id)
                     }
-                } header: { heading("近期变化", session.recentFocus.made.map(updated) ?? "") }
+                } header: { heading("近期变化", session.recentFocus.made.map { $0.syncWords + "更新" } ?? "") }
                 if !topic.judgement.isEmpty {
                     Section {
                         Text(simplified: topic.judgement).font(.callout).foregroundStyle(Color.tone(.ink)).linedRow(isLast: true)
@@ -205,11 +206,6 @@ struct FocusPage: View {
                 isGone = opened == nil
             }
         }
-    }
-
-    private func updated(_ date: Date) -> String {
-        let time = date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Locale(identifier: "en_GB")))
-        return Calendar.current.isDateInToday(date) ? "今天\(time)更新" : "\(date.dayWords)更新"
     }
 
     private func heading(_ title: String, _ aside: String) -> some View {
