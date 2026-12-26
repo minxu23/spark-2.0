@@ -65,6 +65,22 @@ struct RootView: View {
                 WelcomeView()
             }
         }
+        // CAPTURE-ONLY, never committed.
+        .task(id: session.current?.id) {
+            guard let show = ProcessInfo.processInfo.environment["SPARK_SHOW"], session.current != nil else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            switch show {
+            case "today": place.tab = .today
+            case "shelf": place.tab = .shelf
+            case "review": place.tab = .review
+            case "mine": place.tab = .mine
+            case "topics": place.tab = .shelf; place.topics = true
+            case "cloud": place.tab = .shelf; place.base = ShelfFilter(list: .cloud)
+            case "notes": place.tab = .review; place.review = .notes
+            case "reports": place.tab = .review; place.review = .reports
+            default: break
+            }
+        }
         .undoes()
         .fullScreenCover(item: $place.finding) { finding in
             if let connection = session.current { SearchView(connection: connection, scope: finding.part).environment(\.isPhone, isPhone).environment(\.tabRoom, 0) }
