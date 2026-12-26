@@ -74,4 +74,58 @@ import Testing
         #expect(abs(spending.spent() - 0.35) < 0.000_1)
         #expect(Spending.price("anthropic/claude-sonnet-5.6").input == 2)
     }
+
+    @Test func allThatMayBeAnsweredIsHeld() throws {
+        for tool in ["web_search_20250305", "openrouter:web_search"] {
+            var search = URLRequest(url: URL(string: "https://example.com/v1")!)
+            search.httpBody = try JSONSerialization.data(withJSONObject: ["model": "claude-sonnet-5-6", "max_tokens": 32_000, "tools": [["type": tool]]])
+            let asked = Spending.asked(search)
+            #expect(asked.searches == 0.02 && asked.held >= 0.32 + 0.06 + 0.02)
+        }
+    }
+
+    @Test func requestsAtTheSameTimeDoNotPassTheLimitTogether() async throws {
+        // Each of these may cost about $0.01.
+        let spending = ready(limit: 0.1), sent = OSAllocatedUnfairLock(initialState: 0)
+        let data = try JSONSerialization.data(withJSONObject: ["usage": ["input_tokens": 1]])
+        let ask = spending.metered { _ in
+            sent.withLock { $0 += 1 }
+            try await Task.sleep(for: .milliseconds(100))
+            return (data, 200)
+        }
+        let request = request("claude-sonnet-5-6")
+        let refused = await withTaskGroup(of: Bool.self) { group in
+            for _ in 0..<20 { group.addTask { do { _ = try await ask(request); return false } catch { return error is Spending.Stopped } } }
+            var count = 0
+            for await one in group where one { count += 1 }
+            return count
+        }
+        #expect(sent.withLock { $0 } == 9 && refused == 11)
+        // What was held came back, so the day is not over.
+        #expect(spending.spent() < 0.001 && !spending.isStopped())
+    }
+
+    @Test func whatMayHaveLeftIsCountedInFull() async throws {
+        let spending = ready(), request = request("claude-sonnet-5-6"), held = Spending.asked(request).held
+        for code in [URLError.Code.notConnectedToInternet, .cannotFindHost] {
+            _ = try? await spending.metered { _ in throw URLError(code) }(request)
+        }
+        #expect(spending.spent() == 0)
+        for code in [URLError.Code.timedOut, .networkConnectionLost, .cancelled, .badServerResponse] {
+            _ = try? await spending.metered { _ in throw URLError(code) }(request)
+        }
+        #expect(abs(spending.spent() - 4 * held) < 0.000_1 && spending.isEstimate())
+    }
+
+    @Test func whatWasHeldYesterdayIsNotTakenFromToday() async throws {
+        let spending = ready(), request = request("claude-sonnet-5-6")
+        let clock = OSAllocatedUnfairLock(initialState: Date.now)
+        let tomorrow = Date.now.addingTimeInterval(86_400)
+        let usage = try JSONSerialization.data(withJSONObject: ["usage": ["input_tokens": 1_000]])
+        _ = try await spending.metered({ _ in
+            clock.withLock { $0 = tomorrow }
+            return (usage, 200)
+        }, now: { clock.withLock { $0 } })(request)
+        #expect(abs(spending.spent(now: tomorrow) - 0.002) < 0.000_001)
+    }
 }

@@ -12,7 +12,15 @@ struct SpendingPage: View {
         let spending = session.spending
         Form {
             Section {
-                Toggle("允许联网和后台花费", isOn: Binding(get: { spending.isOn }, set: { session.setSpending(on: $0) })).toggleStyle(.palette)
+                Toggle("允许联网和后台花费", isOn: Binding(get: { spending.isOn }, set: { on in
+                    // A limit that is still being typed counts before anything is begun.
+                    if on {
+                        keep()
+                        typing = false
+                        if isWrong { return }
+                    }
+                    session.setSpending(on: on)
+                })).toggleStyle(.palette)
                 HStack {
                     Text("每日上限（美元）")
                     Spacer()

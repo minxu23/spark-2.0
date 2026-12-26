@@ -84,7 +84,8 @@ struct FocusSearch: Sendable {
         let value = (try? ForeignJSON.object(data)) as? [String: Any]
         guard status == 200, let value else {
             let said = (value?["error"] as? [String: Any])?["message"] as? String ?? ""
-            throw ModelClient.Failure("联网搜索没有成功（\(status)）。" + (said.isEmpty ? "" : "原话：" + said.prefix(200)))
+            // What is said is kept on the phone, and some services repeat the key.
+            throw ModelClient.Failure("联网搜索没有成功（\(status)）。" + (said.isEmpty ? "" : "原话：" + ModelClient.hiding(client.key, in: said).prefix(200)))
         }
         return value
     }
@@ -106,7 +107,7 @@ struct FocusSearch: Sendable {
         for _ in 0..<3 {
             try Task.checkCancellation()
             let value = try await post("https://api.anthropic.com/v1/messages", ["x-api-key": client.key, "anthropic-version": "2023-06-01"],
-                                       ["model": client.choice.model, "max_tokens": 16_000, "messages": messages,
+                                       ["model": client.choice.model, "max_tokens": 8_000, "messages": messages,
                                         "tools": [["type": "web_search_20250305", "name": "web_search", "max_uses": Self.uses] as [String: Any]]])
             let parts = value["content"] as? [[String: Any]] ?? []
             for part in parts {
@@ -124,7 +125,7 @@ struct FocusSearch: Sendable {
 
     private func router(_ question: String) async throws -> (String, Set<String>) {
         let value = try await post("https://openrouter.ai/api/v1/chat/completions", ["Authorization": "Bearer " + client.key],
-                                   ["model": client.choice.model, "max_tokens": 16_000, "messages": [["role": "user", "content": question]],
+                                   ["model": client.choice.model, "max_tokens": 8_000, "messages": [["role": "user", "content": question]],
                                     "tools": [["type": "openrouter:web_search", "parameters": ["max_results": 5, "max_total_results": 5 * Self.uses]] as [String: Any]]])
         let message = (value["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any]
         let pages = (message?["annotations"] as? [[String: Any]] ?? []).compactMap { ($0["url_citation"] as? [String: Any])?["url"] as? String }

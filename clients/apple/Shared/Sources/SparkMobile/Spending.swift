@@ -29,6 +29,8 @@ import Observation
 
     private(set) var saved = Saved()
     @ObservationIgnored private var file: URL?
+    /// Held for requests that are on their way. Most of it comes back.
+    @ObservationIgnored private var holding = 0.0
 
     public init() {}
 
@@ -72,10 +74,12 @@ import Observation
     /// False when it is no amount that can be a limit.
     @discardableResult public func set(limit: Double) -> Bool {
         guard limit.isFinite, limit >= 0.1, limit <= 100 else { return false }
+        // The page keeps what stands in the field whenever it is left.
+        guard limit != saved.limit else { return true }
         return change { ($0.limit, $0.isStopped) = (limit, false) }
     }
 
-    private static func today(_ now: Date) -> Date { Calendar.current.startOfDay(for: now) }
+    private nonisolated static func today(_ now: Date) -> Date { Calendar.current.startOfDay(for: now) }
     private func current(_ now: Date) -> Bool { saved.day == Self.today(now) }
 
     public func spent(now: Date = .now) -> Double { current(now) ? saved.spent : 0 }
@@ -125,10 +129,14 @@ import Observation
         let spent = spent(now: now), limit = limit
         guard isOn else { throw Stopped(errorDescription: "「联网与花费」已关闭。") }
         guard spent + amount <= limit else {
-            change { if $0.day == Self.today(now) { $0.isStopped = true } else { ($0.day, $0.spent, $0.isStopped, $0.isEstimate, $0.isAssumed) = (Self.today(now), 0, true, false, false) } }
-            throw Stopped(errorDescription: "今天的花费上限是\(Self.dollars(limit))，已花\(Self.dollars(spent))，今天先停，明天恢复。")
+            // The day is over only when it would not fit even after what is on its way has come back.
+            if spent - holding + amount > limit {
+                change { if $0.day == Self.today(now) { $0.isStopped = true } else { ($0.day, $0.spent, $0.isStopped, $0.isEstimate, $0.isAssumed) = (Self.today(now), 0, true, false, false) } }
+            }
+            throw Stopped(errorDescription: "今天的花费上限是\(Self.dollars(limit))，已花\(Self.dollars(spent))，这一次可能超过上限，先停下，明天恢复。")
         }
         guard add(amount, estimate: false, assumed: false, now: now) else { throw Stopped(errorDescription: "花费记不下来，先不发请求。请解锁后再试。") }
+        holding += amount
     }
 
     @discardableResult private func add(_ amount: Double, estimate: Bool, assumed: Bool, now: Date) -> Bool {
@@ -140,6 +148,16 @@ import Observation
         }
     }
 
+    /// Puts what a request did cost in the place of what was held for it on `day`.
+    private func settle(_ cost: Double, for held: Double, of day: Date, estimate: Bool, assumed: Bool, now: Date) {
+        holding = max(0, holding - held)
+        // What was held on another day is not taken from this one.
+        add(day == Self.today(now) ? cost - held : cost, estimate: estimate, assumed: assumed, now: now)
+    }
+
+    /// Failures with which nothing has left the phone.
+    private nonisolated static let unsent: Set<URLError.Code> = [.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost]
+
     /// Wraps the way out to a model: asks before each request and writes down after it.
     ///
     /// `now` is for tests.
@@ -148,25 +166,26 @@ import Observation
             // GitHub's search costs nothing.
             guard request.url?.host() != "api.github.com" else { return try await load(request) }
             guard let self else { throw CancellationError() }
-            let asked = Spending.asked(request)
-            try await self.reserve(asked.held, now: now())
+            let asked = Spending.asked(request), sent = now(), day = Spending.today(sent)
+            try await self.reserve(asked.held, now: sent)
             let answer: (data: Data, status: Int)
             do { answer = try await load(request) } catch {
-                // What broke off after it was sent may be paid for.
-                let code = (error as? URLError)?.code
-                let sent = error is CancellationError || code == .cancelled || code == .networkConnectionLost || code == .timedOut
-                await self.add((sent ? asked.read : 0) - asked.held, estimate: sent, assumed: sent && !asked.price.isKnown, now: now())
+                // What may have left the phone may be paid for in full.
+                let isUnsent = (error as? URLError).map { Spending.unsent.contains($0.code) } ?? false
+                await self.settle(isUnsent ? 0 : asked.held, for: asked.held, of: day, estimate: !isUnsent, assumed: !isUnsent && !asked.price.isKnown, now: now())
                 throw error
             }
             let paid = answer.status == 200 ? Spending.paid(answer.data, asked) : (cost: 0, estimate: false)
-            await self.add(paid.cost - asked.held, estimate: paid.estimate, assumed: paid.estimate && !asked.price.isKnown, now: now())
+            await self.settle(paid.cost, for: asked.held, of: day, estimate: paid.estimate, assumed: paid.estimate && !asked.price.isKnown, now: now())
             return answer
         }
     }
 
     struct Asked: Equatable, Sendable {
-        let held, read: Double
+        let held: Double
         let price: Price
+        /// What the searches of this request may cost on their own.
+        var searches = 0.0
     }
 
     nonisolated static func asked(_ request: URLRequest) -> Asked {
@@ -174,15 +193,16 @@ import Observation
         let value = (try? ForeignJSON.object(body)) as? [String: Any] ?? [:]
         let price = price(value["model"] as? String ?? "")
         // A Chinese character is three bytes and about one token; other words are cheaper than that.
-        var read = Double(body.count) / 3
+        let read = Double(body.count) / 3
+        // All that the answer is allowed to be.
         let limit = (value["max_tokens"] ?? value["max_completion_tokens"]) as? Int ?? 4000
-        var held = price.cost(read, Double(min(limit, 8000)))
+        var asked = Asked(held: price.cost(read, Double(limit)), price: price)
         if let tools = value["tools"] as? [[String: Any]], tools.contains(where: { ($0["type"] as? String)?.contains("web_search") == true }) {
+            asked.searches = Double(FocusSearch.uses) * search
             // The pages that are found are read too.
-            read += 30_000
-            held += price.cost(30_000, 0) + Double(FocusSearch.uses) * search
+            asked = Asked(held: asked.held + price.cost(30_000, 0) + asked.searches, price: price, searches: asked.searches)
         }
-        return Asked(held: held, read: price.cost(read, 0), price: price)
+        return asked
     }
 
     nonisolated static func paid(_ data: Data, _ asked: Asked) -> (cost: Double, estimate: Bool) {
@@ -195,7 +215,7 @@ import Observation
             let all = read + 1.25 * (number("cache_creation_input_tokens", usage) ?? 0) + 0.1 * (number("cache_read_input_tokens", usage) ?? 0)
             return (asked.price.cost(all, number("output_tokens", usage) ?? 0) + searches * search, true)
         }
-        if let read = number("prompt_tokens", usage) { return (asked.price.cost(read, number("completion_tokens", usage) ?? 0), true) }
+        if let read = number("prompt_tokens", usage) { return (asked.price.cost(read, number("completion_tokens", usage) ?? 0) + asked.searches, true) }
         return (asked.held, true)
     }
 }

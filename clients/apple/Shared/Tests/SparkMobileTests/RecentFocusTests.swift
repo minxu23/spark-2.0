@@ -65,6 +65,20 @@ import Testing
         await focus.settled()
     }
 
+    @Test func aLimitReachedAtTheSearchEndsTheRound() async {
+        let focus = RecentFocus(), wire = Wire(), load = wire.load
+        ready(focus, web: true)
+        let client = ModelClient(choice: ModelChoice(provider: .anthropic, model: "m", base: ""), key: "k") { request in
+            if String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains("web_search") { throw Spending.Stopped(errorDescription: "到上限了") }
+            return try await load(request)
+        }
+        let articles = [seen(1), seen(2), seen(3)]
+        focus.start(client: client) { .init(articles: articles, quotes: [], accounts: []) } stillAllowed: { true }
+        await focus.settled()
+        // Only the topics were recognised: nothing was written without the search.
+        #expect(wire.sent.withLock { $0.count } == 1 && focus.saved.topics.isEmpty && focus.saved.problem == "到上限了")
+    }
+
     @Test func nothingIsAskedUntilItIsTurnedOn() {
         let focus = RecentFocus()
         focus.open(root)
