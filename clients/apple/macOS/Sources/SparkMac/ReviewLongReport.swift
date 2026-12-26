@@ -91,7 +91,8 @@ extension Workspace {
             return (book?.rates[ModelUsage.key(target)] ?? ModelUsage.reference(target))?.charge(input, output)
         }
         var money = "费用未知，这个模型没有单价"
-        if let one = cost(small, estimate.cardInput, estimate.cardOutput), let other = cost(large, estimate.writeInput, estimate.writeOutput) {
+        if let one = cost(small, estimate.cardInput, estimate.cardOutput), // Many of the large models think before they write, and that is paid for too. A real run wrote 1.7 times the estimate.
+           let other = cost(large, estimate.writeInput, estimate.writeOutput * 17 / 10) {
             let sum = NSDecimalNumber(decimal: one + other).doubleValue
             money = sum == 0 ? "本机模型，不花钱" : "大约" + (sum < 0.01 ? "不到0.01" : String(format: "%.2f", sum)) + "美元"
         }
@@ -136,7 +137,7 @@ extension Workspace {
         }
         let texts = chosen.map { article in
             LongReport.Material(id: article.id, title: article.title,
-                                day: (article.modified ?? article.meta.collected).map { $0.formatted(.iso8601.year().month().day()) } ?? "",
+                                day: (article.modified ?? article.meta.collected).map { $0.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day()) } ?? "",
                                 text: longReportText(article))
         }
         let focus = [subject, draft.focus.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }.joined(separator: "。")
@@ -192,7 +193,9 @@ extension ModelConnection {
                send: ((URLRequest) async throws -> (Data, Int))? = nil,
                credentials: ((ModelService) throws -> String)? = nil) async throws -> String {
         if provider == .local { return try await LocalTasks.ask(prompt, context: "", model: model, long: true) }
+        let name = provider.rawValue + "/" + model
         var limit = most, quiet = provider != .compatible, grown = false, repeated = false
+        if quiet, await AlwaysThinking.shared.contains(name) { quiet = false; limit = max(limit, 20_000) }
         while true {
             try Task.checkCancellation()
             var request = try provider.request(model: model, prompt: prompt, token: credentials?(provider) ?? checkedSecret(),
@@ -210,7 +213,13 @@ extension ModelConnection {
                 continue
             }
             // Some models always think, and then there has to be room for it.
-            if quiet, status == 400 || status == 422 { quiet = false; limit = max(limit, 20_000); continue }
+            if quiet, status == 400 || status == 422 {
+                // Kept for the rest of this run of the app, so that the refusal is met once and not for every part.
+                if String(decoding: data.prefix(2000), as: UTF8.self).lowercased().contains("reasoning") { await AlwaysThinking.shared.insert(name) }
+                quiet = false
+                limit = max(limit, 20_000)
+                continue
+            }
             guard status == 200 else { throw Self.failure(status) }
             let value = try ForeignJSON.object(data) as? [String: Any]
             let reason = (value?["choices"] as? [[String: Any]])?.first?["finish_reason"] as? String ?? value?["stop_reason"] as? String
@@ -222,4 +231,12 @@ extension ModelConnection {
             return try provider.parse(data)
         }
     }
+}
+
+/// The models that have refused to be told not to think.
+private actor AlwaysThinking {
+    static let shared = AlwaysThinking()
+    private var names: Set<String> = []
+    func contains(_ name: String) -> Bool { names.contains(name) }
+    func insert(_ name: String) { names.insert(name) }
 }
