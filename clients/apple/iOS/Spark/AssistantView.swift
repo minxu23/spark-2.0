@@ -9,6 +9,7 @@ struct AssistantView: View {
     @State private var provider = ModelChoice.Provider.openRouter
     @State private var model = ""
     @State private var base = ""
+    @State private var briefModel = ""
     @State private var key = ""
     @State private var hasKey = false
     @State private var note: (works: Bool, words: String)?
@@ -39,7 +40,7 @@ struct AssistantView: View {
             } header: {
                 FormWords("默认模型")
             } footer: {
-                FormWords("小结、整理稿、译文、回答和复盘都用这个模型。用到时，会把相关文章的正文或节目的文字稿发给这个模型服务；复盘和讨论还会发你的划线和笔记。Spark 不会自动换成别的。")
+                FormWords("小结、整理稿、译文、回答和复盘都用这个模型，今日简报在下面另选。用到时，会把相关文章的正文或节目的文字稿发给这个模型服务；复盘和讨论还会发你的划线和笔记。Spark 不会自动换成别的。")
             }
             .listRowBackground(Color.tone(.soft))
             Section {
@@ -56,6 +57,20 @@ struct AssistantView: View {
                     .disabled(assistant.choice == nil)
             } footer: {
                 FormWords("关闭时，点「整理」才会调用模型。打开后，订阅收到有字幕或文字稿的新节目就会整理，每一期都会产生费用。不会下载音频。")
+            }
+            .listRowBackground(Color.tone(.soft))
+            Section {
+                Toggle("每天写今日简报", isOn: Binding(get: { assistant.writesBriefs }, set: { assistant.writesBriefs = $0 })).toggleStyle(.palette)
+                if assistant.writesBriefs {
+                    TextField("写简报的模型名", text: $briefModel, axis: .vertical).entersCode()
+                    if !provider.briefSuggestions.isEmpty {
+                        Chips(choices: provider.briefSuggestions.map { (Self.short($0), $0) }, chosen: [briefModel]) { briefModel = $0 }
+                    }
+                }
+            } header: {
+                FormWords("今日简报")
+            } footer: {
+                FormWords("每天早上 5 点以后第一次打开 Spark 时写一份，一天最多一份，没有新内容就不写。用上面的服务和密钥，模型另选，改了模型要点「保存」。会把最近新增内容的标题和摘要、随手记、最近的划线和批注，以及研究项目的名称发给这个模型，别人分享的不发。")
             }
             .listRowBackground(Color.tone(.soft))
         }
@@ -81,11 +96,12 @@ struct AssistantView: View {
     /// The names of OpenRouter carry their maker.
     private static func short(_ name: String) -> String { name.split(separator: "/").last.map(String.init) ?? name }
 
-    private var isSame: Bool { key.isEmpty && assistant.choice == entry }
+    private var isSame: Bool { key.isEmpty && assistant.choice == entry && assistant.briefModel(provider) == briefModel.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func fill() {
         let known = assistant.entered(provider)
         (model, base, key, note, hasKey) = (known.model, known.base, "", nil, assistant.hasKey(provider))
+        briefModel = assistant.briefModel(provider)
         test?.cancel()
         test = nil
     }
@@ -101,6 +117,7 @@ struct AssistantView: View {
 
     private func save() {
         if let problem = assistant.save(entry, key: key) { return note = (false, problem) }
+        guard assistant.setBriefModel(briefModel, for: provider) else { return note = (false, assistant.problem ?? "设置没有存下。") }
         fill()
         note = (true, "已保存。")
         saved()

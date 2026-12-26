@@ -637,7 +637,7 @@ public extension ShelfItem {
     let readPage: Clipper.Read
     let loadFeed: Subscriptions.Load
     private let send: SparkTransport.Send
-    private let pause: @Sendable (Duration) async throws -> Void
+    let pause: @Sendable (Duration) async throws -> Void
     private var work: Task<Void, Never>?
     private var waiting: (client: ReadingClient, token: String, service: ServiceMode)?
     private var credential = ""

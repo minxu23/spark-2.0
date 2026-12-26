@@ -261,6 +261,9 @@ import SparkCore
 
     public func stop() { round?.cancel() }
 
+    /// Waits for a round that is going on.
+    func settled() async { await round?.value }
+
     private func run(_ ids: Set<UUID>?) async {
         defer { (round, progress) = (nil, nil) }
         guard open() else { return }

@@ -45,6 +45,9 @@ public struct KeychainKeys: KeyStore {
         var models = [String: String]()
         var base = ""
         var isAutomatic = false
+        /// The model for the brief of each service, where the person entered one.
+        var briefs: [String: String]?
+        var writesBriefs: Bool?
     }
 
     /// Nil until the person saved one.
@@ -60,6 +63,18 @@ public struct KeychainKeys: KeyStore {
     }
     /// What waits only because of that choice is not wanted any more.
     @ObservationIgnored var automaticEnded: (() -> Void)?
+    /// Whether the brief of the day is written when Spark is opened. It is on until the person turns it off.
+    public var writesBriefs: Bool {
+        get { saved.writesBriefs ?? true }
+        set {
+            saved.writesBriefs = newValue
+            write()
+            if !newValue { briefsEnded?() }
+        }
+    }
+    @ObservationIgnored var briefsEnded: (() -> Void)?
+    /// The model that writes the brief, with the service and the key of `choice`. Nil without a key or without a name.
+    public private(set) var briefChoice: ModelChoice?
     public private(set) var problem: String?
 
     private var saved = Saved()
@@ -93,6 +108,10 @@ public struct KeychainKeys: KeyStore {
     private func refresh() {
         let named = saved.provider.map { ModelChoice(provider: $0, model: saved.models[$0.rawValue] ?? "", base: saved.base) }
         choice = named.flatMap { $0.model.isEmpty || keys.key($0.provider.rawValue) == nil ? nil : $0 }
+        briefChoice = choice.flatMap { choice in
+            let model = briefModel(choice.provider)
+            return model.isEmpty ? nil : ModelChoice(provider: choice.provider, model: model, base: choice.base)
+        }
     }
 
     /// Asks again for a key that a locked phone did not show.
@@ -115,6 +134,24 @@ public struct KeychainKeys: KeyStore {
     public func entered(_ provider: ModelChoice.Provider) -> ModelChoice {
         ModelChoice(provider: provider, model: saved.models[provider.rawValue] ?? "", base: saved.base)
     }
+
+    /// The model for the brief: the one entered, else the strong one that is suggested for this service. Empty where nobody can know one.
+    public func briefModel(_ provider: ModelChoice.Provider) -> String { saved.briefs?[provider.rawValue] ?? provider.briefSuggestions.first ?? "" }
+
+    /// False when it was not stored. An empty name goes back to the suggestion.
+    @discardableResult public func setBriefModel(_ model: String, for provider: ModelChoice.Provider) -> Bool {
+        let model = model.trimmingCharacters(in: .whitespacesAndNewlines), old = saved.briefs
+        guard model != briefModel(provider) else { return true }
+        saved.briefs = (saved.briefs ?? [:]).merging([provider.rawValue: model]) { $1 }
+        if model.isEmpty { saved.briefs?[provider.rawValue] = nil }
+        let isKept = write()
+        if !isKept { saved.briefs = old }
+        refresh()
+        return isKept
+    }
+
+    /// Whether the person still wants this model asked.
+    func allows(_ asked: ModelChoice) -> Bool { asked == choice || asked == briefChoice }
 
     public func hasKey(_ provider: ModelChoice.Provider) -> Bool { keys.key(provider.rawValue)?.isEmpty == false }
 
@@ -177,7 +214,10 @@ public struct KeychainKeys: KeyStore {
     }
 
     /// The model to ask, or nil when the person has not chosen one.
-    var client: ModelClient? {
+    var client: ModelClient? { client(for: choice) }
+    var briefClient: ModelClient? { client(for: briefChoice) }
+
+    private func client(for choice: ModelChoice?) -> ModelClient? {
         guard let choice, let key = keys.key(choice.provider.rawValue), !key.isEmpty else { return nil }
         return ModelClient(choice: choice, key: key, load: load)
     }
