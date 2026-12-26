@@ -167,7 +167,8 @@ enum PhoneExport {
         if !isTalk {
             // A meeting has one summary. Others beside it speak of a part of it, or are from an earlier run.
             let role: MeetingRole = folders.contains("topics") ? .theme : place.track != nil || isOld ? .index : name != parts[1] ? .theme : isOverview ? .overview : .index
-            place.role = role.rawValue
+            // Spark 2.0 keeps a new episode right in the folder of its programme. Only what lies in 「topics」 speaks of several.
+            if parts[0] == "会议" || folders.contains("topics") || name == parts[1] { place.role = role.rawValue }
         }
         return place
     }
