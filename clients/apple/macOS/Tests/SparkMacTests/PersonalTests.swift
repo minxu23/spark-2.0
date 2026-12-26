@@ -221,6 +221,9 @@ struct PersonalServerTests {
         let sync = try #require(session.mac), library = try #require(session.library), local = try #require(session.local)
         await settle(sync)
         #expect(sync.problem == nil && sync.last != nil && share.tally.articles == 3)
+        // The Mac knows that the phone has everything when the phone asks again with the stamp of the whole list.
+        // The first round may have been the one above, so this takes one more.
+        await settle(sync)
         #expect(share.active.first?.label == "合成手机" && share.active.first?.synced != nil)
         // Only the new one was loaded.
         #expect(await asked.take().filter { $0 == "article" }.count == 1)
