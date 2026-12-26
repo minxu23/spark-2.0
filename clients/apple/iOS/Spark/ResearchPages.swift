@@ -625,12 +625,12 @@ private struct ClashSection: View {
                 ForEach(clashes) { clash in
                     ForEach(Array(clash.versions.enumerated()), id: \.offset) { index, version in
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("第\(index + 1)版，\(shortDay(version.at))改的").lettered(.meta).foregroundStyle(Color.tone(.muted))
+                            Text(label(clash, index, version)).lettered(.meta).foregroundStyle(Color.tone(.muted))
                             Text(simplified: contents.words(of: version).joined(separator: "\n")).foregroundStyle(Color.tone(.ink))
                             Button("保留这一版") {
                                 isSaving = true
                                 Task {
-                                    problem = await file.settle(version)
+                                    problem = await file.settle(version, of: clash)
                                     isSaving = false
                                 }
                             }
@@ -640,8 +640,14 @@ private struct ClashSection: View {
                         .linedRow(isLast: index == clash.versions.count - 1)
                     }
                 }
-            } header: { SectionTitle("手机和Mac各改了一次") }
+            } header: { SectionTitle("手机和Mac都改过") }
         }
+    }
+
+    private func label(_ clash: ResearchContents.Clash, _ index: Int, _ version: InvestmentRecord) -> String {
+        guard let over = clash.overtaken else { return "第\(index + 1)版，\(shortDay(version.at))改的" }
+        let onMac = index == 0 ? over.lostOnMac : !over.lostOnMac
+        return "\(onMac ? "Mac" : "手机")上改的，\(shortDay(version.at))" + (index == 1 ? "，现在显示的" : "")
     }
 }
 

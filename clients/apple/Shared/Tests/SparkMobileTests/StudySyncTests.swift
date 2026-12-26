@@ -108,11 +108,36 @@ import Testing
         #expect(clash.versions.count == 2)
         #expect(try await onMac(file.id).conflicts.count == 1)
         let chosen = try #require(clash.versions.first { $0.text("statement") == "Mac 上的说法" })
-        #expect(await file.settle(chosen) == nil)
+        #expect(await file.settle(chosen, of: clash) == nil)
         #expect(file.contents?.clashes.isEmpty == true)
         try await sync(session)
         let settled = try await onMac(file.id)
         #expect(settled.conflicts.isEmpty && settled.record("thesis", thesis.id)?.text("statement") == "Mac 上的说法")
+    }
+
+    @Test func aChangeThatTheOtherSideOvertookIsStillOffered() async throws {
+        await mac.set { $0.studies = [:] }
+        let session = try session(), file = try await project(session)
+        try await sync(session)
+        await file.load()
+        let id = try thesisID(file)
+        try await rewriteOnMac(file.id, id, "Mac 第一次改")
+        try await rewriteOnMac(file.id, id, "Mac 第二次改")
+        let thesis = try #require(file.contents?.judgements.first)
+        #expect(await file.review(thesis, status: "pending", next: "2999-01-01", reason: "在手机上改") == nil)
+        try await sync(session)
+        await file.load()
+        let clash = try #require(file.contents?.clashes.first)
+        let over = try #require(clash.overtaken)
+        #expect(over.current.text("statement") == "Mac 第二次改" && over.lost.text("reason") == "在手机上改" && !over.lostOnMac)
+        // Still there after another round, until the person chooses.
+        try await sync(session)
+        await file.load()
+        #expect(file.contents?.clashes.count == 1)
+        #expect(await file.settle(over.lost, of: clash) == nil)
+        #expect(file.contents?.clashes.isEmpty == true)
+        try await sync(session)
+        #expect(try await statements(file.id) == ["需求会继续增长"])
     }
 
     @Test func aProjectTakenAwayOnTheMacIsNotPutBack() async throws {

@@ -32,6 +32,8 @@ public struct ResearchContents: Sendable {
     /// The two versions of a record that the phone and the Mac each changed.
     public struct Clash: Identifiable, Sendable {
         public let versions: [InvestmentRecord]
+        /// Set when one side changed it more often. Then the first version is the one that no longer shows.
+        public var overtaken: ResearchOvertaken?
         public var id: String { versions[0].key }
     }
 
@@ -62,7 +64,7 @@ public struct ResearchContents: Sendable {
         let today = page.today ?? ""
         clashes = (page.conflicts ?? []).compactMap { versions in
             ["thesis", "evidence", "link", "task", "metric", "observation"].contains(versions.first?.type ?? "") ? Clash(versions: versions) : nil
-        }
+        } + (page.overtaken ?? []).map { Clash(versions: [$0.lost, $0.current], overtaken: $0) }
         (project, self.today, self.records, locked) = (page.project, today, records, Set(page.locked ?? []))
         let all = Dictionary((page.materials ?? []).map { ($0.id, $0) }) { $1 }
         materials = all
@@ -362,14 +364,23 @@ public struct ResearchContents: Sendable {
     }
 
     /// Keeps this one of two versions, as the Mac does. The other stays in the log.
-    public func settle(_ version: InvestmentRecord) async -> String? {
+    public func settle(_ version: InvestmentRecord, of clash: ResearchContents.Clash) async -> String? {
+        guard let over = clash.overtaken else { return await write(version, base: version.rev) }
+        // What shows now stays, and nothing has to be written.
+        if version != over.current, let problem = await write(version, base: over.current.rev) { return problem }
+        do { try await research?.session?.library?.studies.settled(id, record: clash.id) } catch { return Research.message(error) }
+        await load()
+        return nil
+    }
+
+    private func write(_ version: InvestmentRecord, base: Int) async -> String? {
         let note = InvestmentValue.text("两台设备各改了一次，对照后保留这一版。")
         var data = version.data
         if version.type == "thesis" { data = data?.setting("reason", note) }
         if version.type == "observation" { data = data?.setting("correction", note) }
         // Both versions say the same number. Which one was chosen tells them apart.
         let chosen = (try? JSONEncoder().encode(version)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        return await write("settle", version.key, chosen, changes: [ResearchChange(type: version.type, id: version.id, base: version.rev, data: data ?? .null)])
+        return await write("settle", version.key, chosen, changes: [ResearchChange(type: version.type, id: version.id, base: base, data: data ?? .null)])
     }
 
     public func closeTask(_ task: InvestmentRecord, result: String) async -> String? {

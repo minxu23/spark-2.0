@@ -28,7 +28,7 @@ extension MacSync {
                 let wanted = (other?.lines ?? [:]).filter { have[$0.key] != $0.value }.map(\.key).sorted()
                 if !wanted.isEmpty {
                     let part: MacShare.StudyPart = try await client.call(MacShare.Operation.researchGet.rawValue, ["id": macName, "lines": wanted])
-                    try await store.receive(id, lines: part.lines.map { Data($0.utf8) })
+                    try await store.receive(id, lines: part.lines.map { Data($0.utf8) }, onMac: Set((other?.lines ?? [:]).keys))
                     brought = true
                 }
                 var batch = [String](), size = 0

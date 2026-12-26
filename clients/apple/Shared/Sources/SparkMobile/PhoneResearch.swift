@@ -52,14 +52,64 @@ public actor PhoneResearch {
 
     func textData(_ id: String, _ digest: String) -> Data? { frozen(id, digest).map { Data($0.utf8) } }
 
+    /// A version that lost to later ones of the other side, kept until the person chooses.
+    private struct Kept: Codable {
+        let lost: InvestmentRecord
+        let lostOnMac: Bool
+    }
+
+    private static let overtakenFile = "两处改过.json"
+    private static let choosable: Set<String> = ["thesis", "evidence", "link", "task", "metric", "observation"]
+
+    private func kept(_ id: String) throws -> [String: Kept] {
+        let file = folder(id).appending(path: Self.overtakenFile)
+        guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
+        return try JSONDecoder().decode([String: Kept].self, from: Data(contentsOf: file))
+    }
+
+    private func keep(_ all: [String: Kept], _ id: String) throws {
+        try JSONEncoder().encode(all).write(to: folder(id).appending(path: Self.overtakenFile), options: Self.writing)
+    }
+
+    /// The person has chosen.
+    func settled(_ id: String, record key: String) throws {
+        var all = try kept(id)
+        guard all.removeValue(forKey: key) != nil else { return }
+        try keep(all, id)
+    }
+
+    /// Records that each side changed since they last met, one of them more often than the other. The log keeps both
+    /// versions, but the project shows only the later one, so the other is noted for the person.
+    private func note(_ id: String, phone: [InvestmentCommit], mac: [InvestmentCommit]) throws {
+        func last(_ commits: [InvestmentCommit]) -> [String: InvestmentRecord] {
+            commits.flatMap(\.items).compactMap(\.record).filter { Self.choosable.contains($0.type) }
+                .reduce(into: [:]) { if $1.rev >= $0[$1.key]?.rev ?? 0 { $0[$1.key] = $1 } }
+        }
+        let mine = last(phone), theirs = last(mac)
+        var all = try kept(id), changed = false
+        for (key, one) in mine {
+            // With the same version number the project itself shows both.
+            guard let other = theirs[key], one.rev != other.rev, one.data != other.data else { continue }
+            all[key] = Kept(lost: one.rev < other.rev ? one : other, lostOnMac: one.rev > other.rev)
+            changed = true
+        }
+        if changed { try keep(all, id) }
+    }
+
     /// Lines that the Mac has. It is the one that rewrites a line, so its words of a commit count.
-    func receive(_ id: String, lines: [Data]) throws {
+    /// `onMac` names all the commits that the Mac has.
+    func receive(_ id: String, lines: [Data], onMac: Set<String>) throws {
         guard isName(id) else { return }
         let file = folder(id).appending(path: Self.log)
         let old = FileManager.default.fileExists(atPath: file.path) ? try Data(contentsOf: file) : Data()
         guard let new = ResearchLog.merge(old, lines, replacing: true), new.count <= Self.logBytes,
               InvestmentProject(id: id, commits: ResearchLog.lines(new).compactMap { try? JSONDecoder().decode(InvestmentCommit.self, from: $0.line) }) != nil else { return }
         try FileManager.default.createDirectory(at: folder(id), withIntermediateDirectories: true)
+        let had = ResearchLog.lines(old), known = Set(had.map(\.id))
+        func commits(_ lines: [Data]) -> [InvestmentCommit] { lines.compactMap { try? JSONDecoder().decode(InvestmentCommit.self, from: $0) } }
+        // Noted before the lines are written, which make the two sides look alike.
+        try note(id, phone: commits(had.filter { !onMac.contains($0.id) }.map(\.line)),
+                 mac: commits(lines.filter { ResearchLog.id(of: $0).map { !known.contains($0) } == true }))
         try new.write(to: file, options: Self.writing)
         discardUnused(id)
     }
@@ -180,7 +230,17 @@ public actor PhoneResearch {
                 "next": NSNull(), "view": "", "reset": true,
                 "members": [["member": Self.member, "name": "我", "active": true] as [String: Any]], "materials": materials,
                 "today": InvestmentClock.day(now(), in: project.info.zone), "due": [Any](), "locked": [Any](),
-                "conflicts": try project.conflicts.map { try $0.versions.map { try json($0) } }]
+                "conflicts": try project.conflicts.map { try $0.versions.map { try json($0) } },
+                "overtaken": try overtaken(project).map { try json($0) }]
+    }
+
+    private func overtaken(_ project: InvestmentProject) throws -> [ResearchOvertaken] {
+        let clashing = Set(project.conflicts.compactMap(\.versions.first?.key))
+        return try kept(project.id).sorted { $0.key < $1.key }.compactMap { key, one in
+            guard !clashing.contains(key), let current = project.versions(one.lost.type, one.lost.id).last,
+                  current.data != one.lost.data else { return nil }
+            return ResearchOvertaken(lost: one.lost, current: current, lostOnMac: one.lostOnMac)
+        }
     }
 
     private func json(_ value: some Encodable) throws -> Any {
