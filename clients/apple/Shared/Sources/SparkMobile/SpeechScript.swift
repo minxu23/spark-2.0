@@ -243,10 +243,98 @@ enum SpeechScript {
                 let again = trim(try await ask(prompt + "\n（上一次整理只剩原文的一小部分，删得太多了。这是整理不是摘要：原文约 \(source) 字，整理后应该在 \(Int(Double(source) * 0.8)) 字以上，逐段保留每一句有内容的话。）", maxTokens, timeout))
                 if cjkCount(again) > cjkCount(out) { out = again }
             }
+            // A Chinese text that is only tidied keeps its words, so a passage that was left out can be found.
+            if minRatio > 0 { out = try await completed(chunk, out, prompt: prompt, title: title, note: note, template: template, langName: langName,
+                                                        instruction: speakerInstruction, maxTokens: maxTokens, timeout: timeout, ask: ask) }
             // Each answer by itself, or a block that one leaves open would take in the next ones.
-            return EpisodePrompt.contained(trim(replace(edgeNote, in: out, with: "")))
+            return EpisodePrompt.contained(trim(withoutRemarks(replace(edgeNote, in: out, with: ""), of: chunk)))
         }
         return parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    // MARK: 漏段和模型自己的话
+
+    /// Below this share of its groups of three characters, a passage is taken to be left out. On three real episodes of
+    /// 2026-12-26 the passages that were missing lay between 0.11 and 0.33, and tidied ones at 0.29 at the lowest.
+    static let thinShare = 0.33
+    /// So little is left that the words of the recording are better than the tidied text.
+    static let goneShare = 0.2
+    /// A single passage this thin is worth asking for again by halves. The ones missing from the three episodes reached 0.27.
+    static let splitShare = 0.28
+    private static let passage = 300, reach = 700, step = 150
+
+    private static let filler = rx(#"[呃嗯啊哦诶唉]|就是说|\b(?:um+|uh+|ok|okay|right|yeah)\b"#)
+    private static let stutter = rx(#"(.{1,4}?)\1+"#)
+
+    /// A stretch is gone, not only thinned: one passage with little left, or two thin ones in a row.
+    private static func isBroken(_ shares: [Double]) -> Bool {
+        shares.contains { $0 < splitShare } || zip(shares, shares.dropFirst()).contains { $0 < thinShare && $1 < thinShare }
+    }
+
+    /// For every passage of the source, the largest share of it that stands together somewhere in the answer.
+    static func coverage(of source: String, in answer: String) -> [Double] {
+        // Tidying drops the fillers and the words said twice, so neither side is compared with them.
+        func plain(_ text: String) -> [Character] {
+            let spoken = replace(filler, in: text.lowercased(), with: "").filter { $0.isLetter || $0.isNumber }
+            return Array(replace(stutter, in: spoken, with: "$1"))
+        }
+        func groups(_ text: ArraySlice<Character>) -> Set<String> {
+            text.count < 3 ? [] : Set((text.startIndex..<text.endIndex - 2).map { String(text[$0..<$0 + 3]) })
+        }
+        let source = plain(source.components(separatedBy: "\n").filter { first(speakerLine, trim($0)) == nil }.joined(separator: "\n")), answer = plain(answer)
+        let there = stride(from: 0, to: max(1, answer.count - reach + step), by: step).map { groups(answer[$0..<min(answer.count, $0 + reach)]) }
+        return stride(from: 0, to: source.count, by: passage).compactMap { start in
+            let part = source[start..<min(source.count, start + passage)]
+            // What is left at the end is too short to tell.
+            guard part.count >= passage / 2 else { return nil }
+            let wanted = groups(part)
+            return Double(there.map { $0.intersection(wanted).count }.max() ?? 0) / Double(max(1, wanted.count))
+        }
+    }
+
+    /// The fewer passages are thin, the better, and then the more of the thinnest is there.
+    private static func isBetter(_ one: [Double], than other: [Double]) -> Bool {
+        let (a, b) = (one.count { $0 < thinShare }, other.count { $0 < thinShare })
+        return a != b ? a < b : (one.min() ?? 1) > (other.min() ?? 1)
+    }
+
+    /// Asks again where a passage is thin, then for each half by itself where a stretch is missing. What is still gone stands as it was recorded.
+    private static func completed(_ chunk: String, _ answer: String, prompt: String, title: String, note: String, template: String, langName: String,
+                                  instruction: String, maxTokens: Int, timeout: TimeInterval, ask: @escaping Ask) async throws -> String {
+        var best = answer, shares = coverage(of: chunk, in: answer)
+        guard shares.contains(where: { $0 < thinShare }) else { return best }
+        let again = trim(try await ask(prompt + "\n（上一次整理漏掉了中间的成段内容。请从头到尾逐段整理，每一段都要保留，不要跳过，也不要加任何说明。）", maxTokens, timeout))
+        let second = coverage(of: chunk, in: again)
+        if !looksLikeRefusal(again), isBetter(second, than: shares) { (best, shares) = (again, second) }
+        // Speech with many fillers can stay a little under after tidying, which is no reason to cut the piece in two.
+        guard isBroken(shares) else { return best }
+        let lines = chunk.components(separatedBy: "\n")
+        guard lines.count > 1 else { return shares.contains { $0 < goneShare } ? rawChunkText(chunk) : best }
+        var halves = [String](), speaker: String?
+        for half in [lines[..<(lines.count / 2)], lines[(lines.count / 2)...]] {
+            // The second half begins with whoever was speaking there.
+            var part = Array(half)
+            if let speaker, let begin = part.first, first(speakerLine, trim(begin)) == nil { part.insert(speaker, at: 0) }
+            speaker = part.last { first(speakerLine, trim($0)) != nil }
+            let text = part.joined(separator: "\n")
+            let out = try await tidy(text, title: title, note: note, template: template, langName: langName, instruction: instruction,
+                                     maxTokens: maxTokens, timeout: timeout, split: false, ask: ask).text
+            halves.append(coverage(of: text, in: out).contains { $0 < goneShare } ? rawChunkText(text) : out)
+        }
+        let joined = halves.map(EpisodePrompt.contained).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        return shares.contains { $0 < goneShare } || isBetter(coverage(of: chunk, in: joined), than: shares) ? joined : best
+    }
+
+    /// What a model says about its own work, as was found in real answers.
+    static let remarkPattern = #"本部分在此结束|后续内容将在|下一部分继续|按(?:原意|要求)整理(?:到此|如下)|下面按要求整理|发言人标签(?:需要注意|说明)|两个发言(?:人)?标签|我会依据语境修正|以下整理遵循|第\d+[/／]\d+部分|(?:原文|记录)在此处?截断|以下(?:是|为)整理后的|整理成中文演讲稿[。.]\s*以下|^\W*(?:好的[，,]\s*)?(?:以下|下面)是(?:经过)?(?:整理|翻译)(?:好|后)?的"#
+    private static let remark = rx(remarkPattern)
+
+    /// Without the short paragraphs that speak about the work. What was said in the episode stays, also with such words.
+    static func withoutRemarks(_ answer: String, of source: String) -> String {
+        answer.components(separatedBy: "\n\n").filter { paragraph in
+            guard len(paragraph) <= 200, let found = first(remark, paragraph), let range = Range(found.range, in: paragraph) else { return true }
+            return source.contains(paragraph[range])
+        }.joined(separator: "\n\n")
     }
 
     /// 模型拒绝，或者一大块只回几个字：带上说明再来一次，还不行拆成两半，哪一半还不行就留下原文
