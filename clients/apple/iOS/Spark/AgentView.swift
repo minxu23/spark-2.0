@@ -85,7 +85,7 @@ struct AgentView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("可以问资料库里的内容，也可以让 Spark 办事：加星标、放进稍后再读、改标签、折叠、改标题和来源、替换文字、收录网址、加订阅、整理节目、写复盘。")
             Text("加星标、稍后再读、标签和折叠会直接做，一次超过\(Organizer.mostDirect)篇时先问你。其他改动先给你看卡片，点了才做。做过的都在「操作记录」里，可以撤销。Spark 不会删除文章，也不会把内容分享出去。")
-            Text("每句话会问模型1到4次，提问再加2次。标题、来源、标签和用到的片段会发给模型。")
+            Text("每句话会问模型1到4次，提问再加2次。标题、来源、标签和用到的正文片段、划线、笔记会发给模型。")
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Self.examples, id: \.self) { words in
                     Button { (organizer.draft, focused) = (words, true) } label: { Text(simplified: words).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }

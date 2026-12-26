@@ -323,20 +323,24 @@ import SparkCore
             status = "正在想…"
         }
         if reply.isQuestion { return try await answered(asked, client, questions) }
-        var cards = [Card]()
+        var cards = [Card](), direct = 0
         for raw in reply.plans {
             do {
                 try Task.checkCancellation()
                 var card = try await preview(try AgentPlan(raw, article: article), catalog)
                 card.source = raw.line.short(600)
-                card.isDirect = card.canRun && card.plan?.isDirect(card.preview?.count ?? 0) == true
+                // All of them together count, or a model could split many into small ones. A group only changes how the lists look.
+                let count = switch card.plan { case .fold?, .unfold?: 0; default: card.preview?.count ?? 0 }
+                card.isDirect = card.canRun && card.plan?.isDirect(direct + count) == true
+                if card.isDirect { direct += count }
                 cards.append(card)
             } catch let wrong as AgentPlan.Wrong { cards.append(Card(problem: wrong.words)) }
         }
+        try Task.checkCancellation()
         if reply.dropped > 0 { cards.append(Card(problem: "还有\(reply.dropped)条超过了一次\(AgentPlan.most)条，没有采用。")) }
         if cards.isEmpty, reply.words.hasPrefix(Self.cannot) {
-            let reason = reply.words.dropFirst(Self.cannot.count).trimmingCharacters(in: CharacterSet(charactersIn: "。， "))
-            note(reason.isEmpty ? reply.words : reason, asked: asked)
+            let reason = reply.words.dropFirst(Self.cannot.count).drop { "。， \n".contains($0) }
+            note(reason.isEmpty ? reply.words : String(reason), asked: asked)
         }
         return Message(isMine: false, text: reply.words, cards: cards, model: client.choice.model, questions: questions)
     }
@@ -489,7 +493,7 @@ import SparkCore
             new.seen = Dictionary(uniqueKeysWithValues: wanted.map { ($0.0.id, $0.1.rev) })
             return new
         case .replace(let old, let text, let isExact, let place):
-            var rows = [Row](), revs = [String: Int](), count = 0, isEmptied = false
+            var rows = [Row](), revs = [String: Int](), count = 0, marked = 0, isEmptied = false
             // Another summary writes the texts of episodes anew.
             for one in catalog.hits(place) where !["播客", "会议"].contains(one.category) {
                 try Task.checkCancellation()
@@ -497,6 +501,7 @@ import SparkCore
                 let places = await Task.detached { PlainWords.find(rest.text, old, isExact: isExact, most: AgentPlan.mostHits + 1) }.value
                 guard !places.isEmpty else { continue }
                 if text.allSatisfy(\.isWhitespace), PlainWords.replace(rest.text, places, with: text).allSatisfy(\.isWhitespace) { isEmptied = true }
+                if catalog.states[one.id]?.marks.isEmpty == false { marked += 1 }
                 (count, revs[one.id]) = (count + places.count, rest.rev)
                 var row = Self.row(one, places.prefix(3).map { place in
                     let (before, old, after) = PlainWords.around(rest.text, place)
@@ -506,7 +511,7 @@ import SparkCore
                 rows.append(row)
                 if count > AgentPlan.mostHits || rows.count > AgentPlan.mostEdits { break }
             }
-            var new = card("替换文字", "「\(old)」" + (text.isEmpty ? "删去" : "换成「\(text)」") + "，\(rows.count)篇里有\(count)处。链接、图片、代码和小结不改。",
+            var new = card("替换文字", "「\(old)」" + (text.isEmpty ? "删去" : "换成「\(text)」") + "，\(rows.count)篇里有\(count)处。链接、图片、代码和小结不改。" + (marked > 0 ? "其中\(marked)篇有划线，划过的文字改了以后，那处划线可能对不上。" : ""),
                            blocked: rows.isEmpty ? "没有找到这段文字。" : isEmptied ? "这样会有文章没有正文，所以没有采用。" : count > AgentPlan.mostHits ? "超过了一次\(AgentPlan.mostHits)处，请缩小范围。" : Self.tooMany(rows.count))
             new.preview?.count = rows.count
             new.preview?.rows = rows
@@ -531,7 +536,7 @@ import SparkCore
             guard let subscriptions = episodes.session?.subscriptions else { throw AgentPlan.Wrong("本机资料库没有打开。") }
             status = "正在看这个来源…"
             let offer: Subscriptions.Offer
-            do { offer = try await subscriptions.look(address) } catch { throw AgentPlan.Wrong("没有订阅\(address)：" + Subscriptions.message(error)) }
+            do { offer = try await subscriptions.look(address) } catch { try Task.checkCancellation(); throw AgentPlan.Wrong("没有订阅\(address)：" + Subscriptions.message(error)) }
             let name = title.isEmpty ? offer.title : title, kind = kind.isEmpty ? offer.kind : kind
             var new = card("订阅「\(name)」", "\(address)\n归在「\(kind)」" + (group.isEmpty ? "" : "，分组「\(group)」") + "，先收最近\(Self.first)篇，以后按订阅设置检查更新。")
             (new.plan, new.offer) = (.subscribe(address, title: name, kind: kind, group: group), offer)
@@ -596,6 +601,8 @@ import SparkCore
         guard let message = messages.first(where: { $0.cards.contains { $0.id == id } }), let card = message.cards.first(where: { $0.id == id }), card.canRun, let plan = card.plan, let preview = card.preview else { return }
         change(id) { ($0.isRunning, $0.problem) = (true, nil) }
         inTurn { [self] in
+            // A card before this one may have changed the same articles, which this one still means.
+            let card = messages.lazy.flatMap(\.cards).first { $0.id == id } ?? card
             let base = Operation(id: UUID(), at: .now, title: preview.title, about: preview.words.short(300), model: message.model, questions: message.questions)
             do {
                 try await perform(plan, card, base)
@@ -870,7 +877,7 @@ import SparkCore
         if operation.isReport == true, let id = operation.made { return episodes.job(id)?.words }
         guard let jobs = operation.jobs, !jobs.isEmpty else { return nil }
         let mine = jobs.compactMap { id, wish in episodes.job(id).flatMap { $0.wish == wish ? $0 : nil } }, open = mine.count(where: \.isOpen), failed = mine.count { $0.state == .failed }
-        return open > 0 ? "还有\(open)篇在排队或整理" : failed > 0 ? "\(failed)篇没有做成，可以在「我的」的任务里重试" : "都整理完了"
+        return open > 0 ? "还有\(open)篇在排队或整理" : failed > 0 ? "\(failed)篇没有做成，可以在「我的」的「整理任务」里重试" : "都整理完了"
     }
 
     /// The article that an operation made, once there is one to open.

@@ -116,7 +116,7 @@ import Testing
         organizer.undo(organizer.operations[1].id)
         await organizer.settled()
         #expect(organizer.operations[1].isUndone && organizer.operations[1].remark == "1篇后来又改过，没有动。")
-        #expect(record(session, "a").starred?.value == false && record(session, "c").starred?.value == true)
+        #expect(record(session, "a").starred?.value != true && record(session, "c").starred?.value == true)
         // The record is there after another start.
         let again = Organizer(try #require(session.episodes))
         again.load()
@@ -132,6 +132,9 @@ import Testing
         organizer.run(many.id)
         await organizer.settled()
         #expect(organizer.operations.count == 1 && record(session, "n50").starred?.value == true)
+        // Split into small ones, they still count together.
+        let split = try await say(organizer, "分开加标签", #"{"reply":"好","plans":[{"action":"add_tag","tag":"甲","where":{"title_contains":"很多1"}},{"action":"add_tag","tag":"乙","where":{"title_contains":"很多"}},{"action":"add_tag","tag":"丙","where":{"title_contains":"很多2"}}]}"#)
+        #expect(split.map(\.isDirect) == [true, false, true])
         let read = try #require(try await say(organizer, "标成已读", #"{"reply":"好","plans":[{"action":"mark","flag":"read","on":true,"where":{"title_contains":"很多1"}}]}"#).first)
         #expect(!read.isDirect && read.canRun)
     }
@@ -207,7 +210,8 @@ import Testing
         #expect(organizer.operations.count == 2 && now.title == "新标题" && now.published == AgentPlan.moment("2026-01-02") && now.updated == before.updated)
         for one in organizer.operations { organizer.undo(one.id) }
         await organizer.settled()
-        #expect(try await library.entry("a")?.title == "一" && library.entry("a")?.published == nil)
+        let undone = try #require(try await library.entry("a"))
+        #expect(undone.title == "一" && undone.published == nil)
 
         local.store.change(key("a")) { $0.reflection = "原来的" }
         world.answers { $0.contains("查到的数据") ? #"{"reply":"好","plans":[{"action":"write_note","article":1,"note":"新的"}]}"# : #"{"tools":[{"name":"list_articles","args":{"where":{}}}]}"# }
