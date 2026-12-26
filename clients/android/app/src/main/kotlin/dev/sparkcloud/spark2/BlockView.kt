@@ -74,7 +74,8 @@ data class ReadingLook(val style: ReadingStyle = ReadingStyle()) {
     fun title(times: Float) = Look(size * times * style.headings.scale.toFloat(), 1.36f, style.heading, bold = true, tone = if (style.tinted) Look.Tone.ACCENT else Look.Tone.INK, isHeading = true)
 }
 
-val LocalReadingLook = staticCompositionLocalOf { ReadingLook() }
+// Words that are no article keep the type of the system.
+val LocalReadingLook = staticCompositionLocalOf { ReadingLook(ReadingStyle(body = ReadingStyle.SYSTEM)) }
 
 /** Letters grow with the size that the person chose in the system, and the room between them follows. */
 @Composable

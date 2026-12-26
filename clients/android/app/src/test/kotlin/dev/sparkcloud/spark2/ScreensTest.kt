@@ -88,7 +88,7 @@ class TrialApp : SparkApp() {
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = TrialApp::class, qualifiers = "zh-rCN-w390dp-h844dp-xhdpi")
 class ScreensTest {
-    @get:Rule val screen = createAndroidComposeRule<MainActivity>(StandardTestDispatcher())
+    @get:Rule val screen = createAndroidComposeRule<SparkActivity>(StandardTestDispatcher())
     private val app get() = ApplicationProvider.getApplicationContext<SparkApp>()
 
     private fun picture(): Bitmap {
@@ -492,6 +492,26 @@ let x = 1
         shot("g3-next")
         screen.onNodeWithText("第 5 章").performClick(); screen.waitForIdle()
         shot("g4-chapter")
+    }
+
+    @Test fun theIconChangesAfterThePersonHasLeft() {
+        start()
+        val kept = app.getSharedPreferences("appearance", android.content.Context.MODE_PRIVATE)
+        fun shown() = app.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName), 0).map { it.activityInfo.name.substringAfterLast('.') }
+        assertEquals(listOf("MainActivity"), shown())
+        screen.onNodeWithText("我的").performClick()
+        screen.onNodeWithText("阅读与外观").performScrollTo().performClick()
+        screen.onNodeWithText("书中光").performScrollTo().performClick()
+        screen.waitForIdle()
+        shot("90-icons")
+        assertEquals(listOf("MainActivity"), shown())
+        screen.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        assertEquals(listOf("IconBook"), shown())
+        // And back again.
+        AppIcon.choose(kept, AppIcon.STARS)
+        AppIcon.apply(app, kept)
+        assertEquals(listOf("MainActivity"), shown())
+        screen.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
     }
 
     @Test fun takesWhatAnotherAppShares() = runBlocking {

@@ -16,6 +16,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -59,6 +60,7 @@ fun StyleScreen(close: () -> Unit) {
             Text("窗外是海，桌上是昨天没读完的那一页。风翻过几页，又翻回来。", fontFamily = family(style.body), fontSize = style.size.sp, lineHeight = (style.size * style.line).sp)
         }
         StyleChoices(appearance)
+        IconChoice()
     }
 }
 
@@ -132,16 +134,20 @@ private fun Turn(title: String, on: Boolean, change: (Boolean) -> Unit) =
         Switch(on, null, colors = SwitchDefaults.colors(Color.White, Spark.colors.control, uncheckedThumbColor = Color.White, uncheckedTrackColor = Spark.colors.track, uncheckedBorderColor = Color.Transparent))
     }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Amount(title: String, value: Double, range: ClosedFloatingPointRange<Double>, step: Double, text: (Double) -> String, change: (Double) -> Unit) = Column {
     Row(Modifier.fillMaxWidth().clearAndSetSemantics {}, Arrangement.SpaceBetween) {
         Text(title)
         Text(text(value), color = Spark.colors.muted)
     }
+    val colors = SliderDefaults.colors(thumbColor = Spark.colors.control, activeTrackColor = Spark.colors.control, inactiveTrackColor = Spark.colors.track)
     Slider(value.toFloat(), {
         // In whole steps, without the crowd of dots that the slider would draw for them.
         val new = (range.start + ((it - range.start) / step).roundToInt() * step).coerceIn(range)
         if (new != value) change(new)
     }, Modifier.semantics { contentDescription = title; stateDescription = text(value) }, valueRange = range.start.toFloat()..range.endInclusive.toFloat(),
-           colors = SliderDefaults.colors(thumbColor = Spark.colors.control, activeTrackColor = Spark.colors.control, inactiveTrackColor = Spark.colors.track))
+           colors = colors,
+           // Nor the one dot that it draws at the end of its track.
+           track = { SliderDefaults.Track(it, colors = colors, drawStopIndicator = null) })
 }

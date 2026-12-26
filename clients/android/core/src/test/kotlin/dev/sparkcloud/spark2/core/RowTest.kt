@@ -74,7 +74,7 @@ class RowTest {
         assertEquals(style, ReadingStyle.of(style.kept()))
         assertEquals(ReadingStyle(), ReadingStyle.of(null))
         assertEquals(ReadingStyle(), ReadingStyle.of("nonsense"))
-        assertEquals(ReadingStyle(size = 32.0, justified = true), ReadingStyle.of("""{"size": 99, "line": "x", "sheet": "PINK", "justified": true, "gaps": 3, "body": null}"""))
+        assertEquals(ReadingStyle(size = 24.0, justified = true), ReadingStyle.of("""{"size": 99, "line": "x", "sheet": "PINK", "justified": true, "gaps": 3, "body": null}"""))
         assertFalse(Palette.CLOUD.isGreen)
     }
 }

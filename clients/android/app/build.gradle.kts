@@ -64,19 +64,25 @@ android {
     sourceSets["androidTest"].assets.srcDir("../../../contracts/formats")
 }
 
-// Formulas are drawn by the same KaTeX as on the Mac and the iPhone.
-abstract class CopyMath : DefaultTask() {
+// Formulas are drawn by the same KaTeX as on the Mac and the iPhone, and articles can use the same fonts.
+abstract class CopyShared : DefaultTask() {
     @get:InputFiles abstract val files: ConfigurableFileCollection
     @get:OutputDirectory abstract val folder: DirectoryProperty
 
     @TaskAction fun copy() = files.forEach { it.copyTo(folder.file(it.name).get().asFile, overwrite = true) }
 }
 
-val copyMath by tasks.registering(CopyMath::class) {
+val copyMath by tasks.registering(CopyShared::class) {
     files.from(listOf("math.css", "math.js", "LICENSES.txt").map { "../../apple/macOS/Sources/SparkMac/ReaderAssets/$it" })
     folder.set(layout.buildDirectory.dir("math"))
 }
-androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(copyMath, CopyMath::folder) }
+androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(copyMath, CopyShared::folder) }
+
+val copyFonts by tasks.registering(CopyShared::class) {
+    files.from(listOf("LXGWWenKai-Regular.ttf", "SourceHanSansCN-Medium.otf", "OFL.txt").map { "../../apple/macOS/Sources/SparkMac/Fonts/$it" })
+    folder.set(layout.buildDirectory.dir("fonts"))
+}
+androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(copyFonts, CopyShared::folder) }
 
 kotlin { compilerOptions { jvmTarget = JvmTarget.JVM_17 } }
 

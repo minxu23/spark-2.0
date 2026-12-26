@@ -77,7 +77,7 @@ open class SparkApp : Application() {
         override fun onAvailable(network: Network) { isOnline.value = true; if (SystemClock.elapsedRealtime() - began > 5_000) { session.work { session.episodes?.resume() }; session.reconnect() } }
     }
     val look by lazy { ListLook(getSharedPreferences("look", MODE_PRIVATE)) }
-    val appearance by lazy { Appearance(getSharedPreferences("appearance", MODE_PRIVATE), FontShelf(File(filesDir, "Fonts"))) }
+    val appearance by lazy { Appearance(getSharedPreferences("appearance", MODE_PRIVATE), FontShelf(File(filesDir, "Fonts"), assets)) }
     val formulas by lazy { Formulas(this) }
 
     override fun onTrimMemory(level: Int) {
@@ -95,7 +95,9 @@ open class SparkApp : Application() {
 internal fun leftovers(cache: File): List<File> =
     File(cache, "lent").listFiles().orEmpty().toList() + cache.listFiles().orEmpty().filter { it.isFile && (it.name.startsWith("PDFBox") || it.name.startsWith("page") && it.name.endsWith(".pdf")) }
 
-class MainActivity : ComponentActivity() {
+class SparkActivity : ComponentActivity() {
+    /** Another page was opened from Spark, and an answer is expected from it. */
+    private var asked = false
     private val app get() = application as SparkApp
     private val session get() = app.session
 
@@ -116,6 +118,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        asked = false
         app.shown(true)
         app.vault.back()
         session.resume()
@@ -129,6 +132,16 @@ class MainActivity : ComponentActivity() {
         session.flush()
         // What the reader did last goes to the service while the system still lets Spark run.
         session.work { session.leave() }
+        // Not while a chooser or the camera of another app is to answer: the change could end what waits for it.
+        if (!asked && !isChangingConfigurations) AppIcon.apply(this, getSharedPreferences("appearance", MODE_PRIVATE))
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        // A plain start comes through here too, with no number.
+        if (requestCode >= 0) asked = true
+        @Suppress("DEPRECATION")
+        super.startActivityForResult(intent, requestCode, options)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -145,5 +158,5 @@ class MainActivity : ComponentActivity() {
         forgetLink()
     }
 
-    private fun forgetLink() { if (intent.data != null) intent = Intent(this, MainActivity::class.java) }
+    private fun forgetLink() { if (intent.data != null) intent = Intent(this, SparkActivity::class.java) }
 }
