@@ -79,12 +79,14 @@ final class PersonalServer: @unchecked Sendable {
         }
         connection.start(queue: queue)
         // Whoever connects and says nothing does not keep a place.
-        let late = DispatchWorkItem { connection.cancel() }
-        queue.asyncAfter(deadline: .now() + 20, execute: late)
+        let late = Task {
+            guard (try? await Task.sleep(for: .seconds(20))) != nil else { return }
+            connection.cancel()
+        }
         read(connection, Data(), late)
     }
 
-    private func read(_ connection: NWConnection, _ sofar: Data, _ late: DispatchWorkItem) {
+    private func read(_ connection: NWConnection, _ sofar: Data, _ late: Task<Void, Never>) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, isComplete, error in
             guard let self, error == nil else { return connection.cancel() }
             let all = sofar + (data ?? Data())
