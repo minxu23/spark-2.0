@@ -126,12 +126,25 @@ public struct ShareSheet<Later: View>: View {
                 }
                 .padding(inset)
             } else {
-                // As high as what it holds, and it scrolls when the text of the system is large.
-                ScrollView {
-                    form.padding(inset).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                // As high as what it holds. When there is less room, with the keyboard up or large text, what was
+                // shared scrolls and 取消 and 保存 stay where they are.
+                VStack(spacing: 12) {
+                    if layout == .phone { grab }
+                    header
+                    ScrollViewReader { scroll in
+                        ScrollView {
+                            VStack(spacing: 12) { content }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(maxHeight: height == 0 ? nil : height)
+                        // The note must stay in sight while it is written, also when the keyboard takes the room.
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                            if writingNote { scroll.scrollTo("note") }
+                        }
+                    }
+                    saveAndFootnote
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: height == 0 ? nil : height)
+                .padding(inset)
             }
         }
         .frame(maxWidth: .infinity)
@@ -139,18 +152,14 @@ public struct ShareSheet<Later: View>: View {
 
     private func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size * unit, weight: weight) }
 
-    private var form: some View {
-        VStack(spacing: 12) {
-            if layout == .phone { grab }
-            header
-            content
-            Button(action: store) { Text(saving ? "正在保存…" : "保存").font(font(17, .semibold)) }
-                .buttonStyle(ShareSaveStyle(colours: colours))
-                .disabled(shared?.isEmpty != false || saving)
-            if shared?.isEmpty == false {
-                Text(goesToLibrary ? "只存在这台设备上，不上传。下次打开 Spark 时放进本机资料库。" : "现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
-                    .font(font(12.5)).foregroundStyle(colours.muted).multilineTextAlignment(.center)
-            }
+    /// The button of the phone and the iPad, and where what is saved goes.
+    @ViewBuilder private var saveAndFootnote: some View {
+        Button(action: store) { Text(saving ? "正在保存…" : "保存").font(font(17, .semibold)) }
+            .buttonStyle(ShareSaveStyle(colours: colours))
+            .disabled(shared?.isEmpty != false || saving)
+        if shared?.isEmpty == false {
+            Text(goesToLibrary ? "只存在这台设备上，不上传。下次打开 Spark 时放进本机资料库。" : "现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
+                .font(font(12.5)).foregroundStyle(colours.muted).multilineTextAlignment(.center)
         }
     }
 
@@ -158,7 +167,7 @@ public struct ShareSheet<Later: View>: View {
     @ViewBuilder private var content: some View {
         if let shared, !shared.isEmpty || shared.missed + shared.tooLarge + shared.tooMany + shared.refused > 0 {
             card(shared)
-            note
+            note.id("note")
             later($isLater)
                 .font(font(16))
                 .padding(.horizontal, 16).frame(minHeight: 52)
