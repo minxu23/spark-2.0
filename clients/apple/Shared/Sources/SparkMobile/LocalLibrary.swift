@@ -948,7 +948,7 @@ public actor LocalLibrary {
                 // The Mac cuts it off after some words.
                 !new.summary.isEmpty && kept.hasPrefix(new.summary) ? kept : new.summary, new.updated)
             (entry.link, entry.author, entry.published, entry.seconds) = (new.link, new.author, new.published, new.seconds)
-            (entry.track, entry.number, entry.role, entry.writer) = (new.track, new.number, new.role, new.writer ?? entry.writer)
+            (entry.track, entry.number, entry.role, entry.writer) = (new.track, new.number, new.role, entry.writer ?? new.writer)
             (entry.origin, entry.page) = (PhoneCopy.origin, nil)
         }
         guard let old = entries[new.id] else {
