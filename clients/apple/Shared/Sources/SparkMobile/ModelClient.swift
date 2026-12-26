@@ -29,11 +29,11 @@ public struct ModelChoice: Codable, Sendable, Equatable {
             }
         }
 
-        /// Strong ones for the brief of the day, the best first.
+        /// Strong ones for the brief of the day. The first is taken until the person enters another.
         public var briefSuggestions: [String] {
             switch self {
-            case .anthropic: ["claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6"]
-            case .openRouter: ["anthropic/claude-opus-5.6", "openai/gpt-6.2-sol", "anthropic/claude-sonnet-5.5"]
+            case .anthropic: ["claude-sonnet-5-6", "claude-opus-5-6", "claude-fable-5-2"]
+            case .openRouter: ["anthropic/claude-sonnet-5.6", "anthropic/claude-opus-5.6", "openai/gpt-6.2-sol"]
             case .compatible: []
             }
         }
