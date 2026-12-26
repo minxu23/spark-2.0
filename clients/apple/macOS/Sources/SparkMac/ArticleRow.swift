@@ -12,7 +12,7 @@ struct ArticleRow: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
-                    Text(article.kind).font(.caption.weight(.medium)).fixedSize()
+                    Text(article.kindWord).font(.caption.weight(.medium)).fixedSize()
                     if !article.source.isEmpty {
                         Text(article.source).font(.caption).lineLimit(1).truncationMode(.middle)
                     }

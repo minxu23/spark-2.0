@@ -12,7 +12,7 @@ struct ArticleLine: View {
     @FocusState private var focused: Bool
 
     static func facts(_ article: Article, date: Bool = true) -> String {
-        [article.kind, article.source, date ? article.dateLabel : ""].filter { !$0.isEmpty }.joined(separator: "，")
+        [article.kindWord, article.source, date ? article.dateLabel : ""].filter { !$0.isEmpty }.joined(separator: "，")
     }
 
     var body: some View {
