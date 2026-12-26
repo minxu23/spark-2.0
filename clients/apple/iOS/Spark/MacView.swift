@@ -10,13 +10,13 @@ struct MacSection: View {
     var body: some View {
         Section {
             if mac.isPaired {
-                NavigationLink { MacView(mac: mac).subPage() } label: { LabeledContent(mac.name.isEmpty ? "我的 Mac" : mac.name, value: state) }
+                CardLink { MacView(mac: mac).subPage() } label: { LabeledContent(mac.name.isEmpty ? "我的 Mac" : mac.name, value: state) }
             } else {
-                if let problem = mac.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
+                if let problem = mac.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)).padding(.vertical, 4) }
                 Button("和我的 Mac 同步", action: add)
             }
         } header: {
-            FormWords("我的 Mac").lettered(.formHead).fontWeight(.semibold).padding(.leading, -14)
+            CardHead("我的 Mac")
         } footer: {
             if !mac.isPaired { FormWords("在 Mac 的「我的 → 资料与同步」里打开「同步到手机和平板」，再扫描那里的二维码。") }
         }
@@ -41,7 +41,7 @@ struct MacView: View {
     var body: some View {
         Form {
             Section {
-                if let problem = mac.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
+                if let problem = mac.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)).padding(.vertical, 4) }
                 if mac.isWorking {
                     LabeledContent(mac.isWaiting ? "Mac 正在准备资料库" : "正在同步", value: mac.progress.map { "\($0.done) / \($0.all) 篇" } ?? "")
                 } else if mac.isAway {
