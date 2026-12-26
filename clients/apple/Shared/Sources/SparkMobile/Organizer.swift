@@ -168,17 +168,15 @@ import SparkCore
     @discardableResult private func read() -> Bool {
         guard !loaded else { return true }
         func all<Value: Decodable>(_ name: String) throws -> [Value] {
-            do { return (try? JSONDecoder().decode([Value].self, from: Data(contentsOf: folder.appending(path: name)))) ?? (try kept(name)) } catch CocoaError.fileReadNoSuchFile { return [] }
+            do {
+                let data = try Data(contentsOf: folder.appending(path: name))
+                // Nothing for a file that is there and cannot be understood.
+                return (try? JSONDecoder().decode([Value].self, from: data)) ?? []
+            } catch CocoaError.fileReadNoSuchFile { return [] }
         }
         guard let done: [Operation] = try? all("operations.json"), let refused: [Refusal] = try? all("refusals.json") else { return false }
         (operations, refusals, loaded) = (done, refused, true)
         return true
-    }
-
-    /// Nothing for a file that is there and cannot be understood. Throws when it cannot be read now.
-    private func kept<Value>(_ name: String) throws -> [Value] {
-        _ = try Data(contentsOf: folder.appending(path: name))
-        return []
     }
 
     private func put(_ data: Data, _ name: String) throws {
@@ -487,7 +485,8 @@ import SparkCore
                 let old = Self.field(entry, field)
                 return Self.row(one, [Sample(before: "", old: old.isEmpty ? "（空）" : old, new: value, after: "")])
             }
-            (new.preview?.count, new.seen) = (wanted.count, Dictionary(uniqueKeysWithValues: wanted.map { ($0.0.id, $0.1.rev) }))
+            new.preview?.count = wanted.count
+            new.seen = Dictionary(uniqueKeysWithValues: wanted.map { ($0.0.id, $0.1.rev) })
             return new
         case .replace(let old, let text, let isExact, let place):
             var rows = [Row](), revs = [String: Int](), count = 0, isEmptied = false
@@ -509,14 +508,17 @@ import SparkCore
             }
             var new = card("替换文字", "「\(old)」" + (text.isEmpty ? "删去" : "换成「\(text)」") + "，\(rows.count)篇里有\(count)处。链接、图片、代码和小结不改。",
                            blocked: rows.isEmpty ? "没有找到这段文字。" : isEmptied ? "这样会有文章没有正文，所以没有采用。" : count > AgentPlan.mostHits ? "超过了一次\(AgentPlan.mostHits)处，请缩小范围。" : Self.tooMany(rows.count))
-            (new.preview?.count, new.preview?.rows, new.seen) = (rows.count, rows, revs)
+            new.preview?.count = rows.count
+            new.preview?.rows = rows
+            new.seen = revs
             return new
         case .note(let id, let text):
             guard let one = catalog.byID[id] else { throw AgentPlan.Wrong("这一篇已经不在了。") }
             let earlier = catalog.states[id]?.reflection ?? ""
             var new = card(text.isEmpty ? "清除读后感" : "写读后感", earlier.isEmpty || text.isEmpty ? "写在这一篇后面：" : "会换掉原来的读后感。", [one], blocked: earlier == text ? "没有变化。" : nil)
             if text.isEmpty { new.preview = Preview(title: "清除读后感", words: "清除这一篇的读后感。", rows: [Self.row(one)], count: 1, blocked: new.preview?.blocked) }
-            (new.preview?.note, new.preview?.earlier) = (text, earlier)
+            new.preview?.note = text
+            new.preview?.earlier = earlier
             return new
         case .collect(let wanted):
             let address = try address(wanted), known = try await library.title(from: address)
