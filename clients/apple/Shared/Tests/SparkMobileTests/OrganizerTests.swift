@@ -79,10 +79,11 @@ import Testing
         #expect(throws: AgentPlan.Wrong.self) { try AgentPlan.read(#"{"plans":[]} {"reply":"好"}"#) }
         let handed = try? AgentPlan.read(#"{"tools":[{"name":"review","args":{"kind":"reading","days":30}}]}"#)
         #expect(handed?.tools.isEmpty == true && handed?.plans == [.object(["action": .text("review"), "kind": .text("reading"), "days": .number(30)])])
-        #expect(Organizer.refuses("自动定时整理我做不了。可以现在整理一次。") && Organizer.refuses("这个我做不了。") && !Organizer.refuses("好的。删除做不了，先折叠。"))
+        #expect(Organizer.refuses("自动定时整理我做不了。可以现在整理一次。") && Organizer.refuses("这个我做不了。") && !Organizer.refuses("好的。删除做不了，先折叠。") && !Organizer.refuses("我没法确定是哪一篇。"))
+        #expect((try? AgentPlan.read(#"{"reply":"要标成已读吗？我先找一下这篇。","plans":[]}"#))?.isPromise == true)
         #expect(Organizer.plain("把编号1那篇「旧厂房」的日期改掉，《估时》（编号 2）不动") == "把「旧厂房」的日期改掉，《估时》不动")
         #expect((try? AgentPlan.read(#"{"reply":"我打算写小结。","plans":[]}"#))?.isPromise == true)
-        #expect((try? AgentPlan.read(#"{"reply":"我先问一句：哪一篇？","plans":[]}"#))?.isPromise == false)
+        #expect((try? AgentPlan.read(#"{"reply":"要改哪一篇？我会等你说。","plans":[]}"#))?.isPromise == false)
     }
 
     @Test func anAddressComesFromThePerson() {

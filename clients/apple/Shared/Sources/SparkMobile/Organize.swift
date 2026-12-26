@@ -196,7 +196,9 @@ enum AgentPlan: Sendable, Equatable {
         var isQuestion = false
         /// Says that something will be done, and hands in nothing to do.
         var isPromise: Bool {
-            plans.isEmpty && tools.isEmpty && !isQuestion && !Organizer.refuses(words) && !words.contains { "？?".contains($0) } && words.contains(/我会|我来|我先|我打算|我准备|我将|先查|先看|先找/)
+            guard plans.isEmpty, tools.isEmpty, !isQuestion, !Organizer.refuses(words) else { return false }
+            // Whoever wants to look first can do so at once, also when a question follows.
+            return words.contains(/先找|先查|先看|找到.{0,12}再/) || !words.contains(/[？?]/) && words.contains(/我会|我来|我先|我打算|我准备|我将/)
         }
     }
 

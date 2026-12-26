@@ -123,7 +123,7 @@ import SparkCore
     public nonisolated static let mostDirect = AgentPlan.mostDirect
     nonisolated static let cannot = "这个我做不了"
     /// Whether a word of the model begins by saying that it cannot do this. Small models do not keep to the exact words.
-    nonisolated static func refuses(_ words: String) -> Bool { words.split(separator: "。", maxSplits: 1).first?.contains("做不了") == true }
+    nonisolated static func refuses(_ words: String) -> Bool { words.split(separator: "。", maxSplits: 1).first?.contains(/做不了|做不到|没法替你|没有这个功能/) == true }
     nonisolated static let rounds = 3, mostListed = 120, mostReads = 5
     /// So much of the library goes to the model for one word of the person.
     private nonisolated static let mostData = 24_000, mostCalls = 8, mostOperations = 30, mostRefusals = 100
