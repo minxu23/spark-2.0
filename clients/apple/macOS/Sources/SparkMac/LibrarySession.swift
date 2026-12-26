@@ -16,6 +16,10 @@ final class LibrarySession {
     /// Asked before a workspace closes whose drafts exist only in memory.
     @ObservationIgnored var confirmLoss: @MainActor ([String]) -> Bool = ServiceExit.confirmLoss
     private var task: Task<Void, Never>?
+    @ObservationIgnored private(set) var catchingUp: Task<Void, Never>?
+    /// Something changed while the folder was being read, or while it could not be read yet.
+    @ObservationIgnored private var changedAgain = false
+    @ObservationIgnored private var watch: LibraryWatch?
     var busy: Bool { choosing || phase != nil }
     var stopping: Bool { if case .stopping = phase { true } else { false } }
 
@@ -120,6 +124,7 @@ final class LibrarySession {
             workspace = Workspace(local: library, defaults: defaults)
             workspace.jobs?.installModelDefaultsIfNeeded()
         }
+        watchFolder(library.location.folder)
         if welcome { workspace.go(.today) }
         welcome = false
         defaults?.set(saved, forKey: Self.key)
@@ -140,6 +145,43 @@ final class LibrarySession {
         guard workspace.jobs?.busy != true else {return}
         guard let current = workspace.local, !busy else { return }
         inspect(current.location.folder, expected: current.location)
+    }
+
+    /// Spark 1.0 and other programs write into the same folder. Reads what is new without covering the window,
+    /// and leaves the window as it is when nothing changed. While an article is open (a reload would draw it anew),
+    /// a task runs or the task panel shows, it waits.
+    func catchUp() {
+        guard catchingUp == nil else { changedAgain = true; return }
+        guard workspace.local != nil else { return }
+        catchingUp = Task {
+            defer { catchingUp = nil }
+            repeat {
+                changedAgain = false
+                if await !readNewFiles() { changedAgain = true }
+                // Spark 1.0 can write for many minutes. The folder is looked through at most this often.
+                if changedAgain { try? await Task.sleep(for: .seconds(15)) }
+            } while changedAgain && !Task.isCancelled
+        }
+    }
+
+    /// False when it has to be tried again later.
+    private func readNewFiles() async -> Bool {
+        let target = workspace
+        guard let library = target.local else { return true }
+        guard !busy, target.jobs?.busy != true, !target.showTools, target.route.articleID == nil else { return false }
+        // A folder that cannot be read is reported by the window, not from here.
+        guard let preview = try? await LocalLibrary.scan(library.location), preview.stamp != library.stamp,
+              let fresh = try? await LocalLibrary.load(preview, replacing: library) else { return true }
+        // Spark may have saved, switched libraries or started a task in the meantime.
+        guard workspace === target, target.local?.generation == library.generation, !busy,
+              target.jobs?.busy != true, !target.showTools, target.route.articleID == nil else { return false }
+        target.reload(fresh)
+        return true
+    }
+
+    private func watchFolder(_ folder: URL) {
+        // Delivered on the main queue.
+        watch = LibraryWatch(folder) { [weak self] in MainActor.assumeIsolated { self?.catchUp() } }
     }
 
     func cancel() {
@@ -181,6 +223,7 @@ final class LibrarySession {
         welcome = false
         workspace.services = []
         workspace = Workspace()
+        watch = nil
         phase = nil
     }
 

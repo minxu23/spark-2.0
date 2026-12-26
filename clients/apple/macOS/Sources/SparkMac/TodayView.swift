@@ -10,7 +10,8 @@ struct TodayView: View {
         TimelineView(.everyMinute) { tick in
             if let library = workspace.local {
                 Group {
-                    if checkedLibrary != library.generation {
+                    // Only the first check covers the page. A reload keeps it on screen while it is checked again.
+                    if checkedLibrary == nil {
                         ProgressView("正在检查本机资料库…").frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if libraryAvailable {
                         content(.now)
