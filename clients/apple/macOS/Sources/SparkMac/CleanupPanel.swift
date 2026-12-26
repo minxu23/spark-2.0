@@ -1,4 +1,5 @@
 import ImageIO
+import SparkCore
 import SwiftUI
 
 /// Scan, choose, confirm. Nothing runs on a schedule.
@@ -163,7 +164,7 @@ struct CleanupPanel: View {
                         Text(verbatim: $0.path + "：" + $0.reason).font(.caption).foregroundStyle(Theme.muted).textSelection(.enabled)
                     }
                 } label: {
-                    Text(report.date.formatted(date: .abbreviated, time: .shortened) + " · " + summary(report))
+                    Text(report.date.momentWords + " · " + summary(report))
                 }
             }
         }

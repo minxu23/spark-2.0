@@ -482,7 +482,7 @@ private struct ServiceMembershipPage: View {
     }
 
     private func accessDate(_ seconds: Int) -> String {
-        Date(timeIntervalSince1970:Double(seconds)).formatted(date:.abbreviated, time:.standard)
+        Date(timeIntervalSince1970:Double(seconds)).momentWords
     }
 
     private func detailBox(_ text: String) -> some View {
@@ -517,7 +517,7 @@ private struct ServiceMembershipPage: View {
     }
 
     private func date(_ seconds: Int) -> String {
-        Date(timeIntervalSince1970:Double(seconds)).formatted(date:.abbreviated, time:.shortened)
+        Date(timeIntervalSince1970:Double(seconds)).momentWords
     }
 
     private func confirm(_ action: Action, in item: Sheet) {
@@ -559,7 +559,7 @@ enum PairingPicture {
 }
 
 private func pairingTime(_ seconds: Int) -> String {
-    Date(timeIntervalSince1970:Double(seconds)).formatted(date:.omitted, time:.shortened)
+    Date(timeIntervalSince1970:Double(seconds)).clock
 }
 
 /// Asks whether the phone that scanned the code is the user's own.
