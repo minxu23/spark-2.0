@@ -1,4 +1,5 @@
 import AppKit
+import SparkCore
 import SwiftUI
 
 /// AppKit 的段落样式支持中文两端对齐和固定行高。
@@ -41,7 +42,7 @@ struct ReadingParagraph: NSViewRepresentable {
         // 只在显示层连接划线的前两个完整字符，原文与检索内容不变。
         var ranges = [NSRange]()
         if markdown {
-            let matches = Self.marks.matches(in: content.string, range: NSRange(location: 0, length: content.length))
+            let matches = Self.marks.matches(in: AddressSigns.hidden(content.string), range: NSRange(location: 0, length: content.length))
             for match in matches.reversed() {
                 let start = match.range.location
                 content.deleteCharacters(in: NSRange(location: NSMaxRange(match.range) - 2, length: 2))

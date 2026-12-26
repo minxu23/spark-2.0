@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SparkCore
 
 /// Receipts identify the last managed copy without storing its contents or personal reading state.
 @MainActor final class SyncReceipts {
@@ -65,7 +66,7 @@ import Foundation
                 masked.replaceCharacters(in:match.range,with:mask)
             }
             let result = NSMutableString(string:source as String)
-            for match in personal.matches(in:masked as String,range:full).reversed() {
+            for match in personal.matches(in:AddressSigns.hidden(masked as String),range:full).reversed() {
                 let quote = match.range(at:1)
                 if quote.location != NSNotFound {
                     let clean = source.substring(with:quote)

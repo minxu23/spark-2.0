@@ -43,6 +43,13 @@ def png(text=True, exif=b"secret"):
             + part(b"IDAT", zlib.compress(b"\0\0")) + part(b"IEND", b""))
 
 
+class AddressSigns(unittest.TestCase):
+    def test_the_signs_of_a_wechat_address_are_no_highlight(self):
+        body = "[一](https://mp.weixin.qq.com/s?__biz=MzA==&mid=1)不过[二](https://mp.weixin.qq.com/s?__biz=MzA==&mid=2)"
+        made = public_text.prepare("t", body)
+        self.assertEqual((made["text"], made["notes"]), (body, 0))
+
+
 class Stage18(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))

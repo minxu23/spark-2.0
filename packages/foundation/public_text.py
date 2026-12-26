@@ -146,6 +146,16 @@ def drop_references(text, places=None):
     return text, images
 
 
+# A web address may hold `==`, as WeChat's do. Those signs are no highlight.
+SIGNED_ADDRESS = re.compile(r"""(?<=\]\()<?(?:[^\s()<>]|\([^\s()]*\))+|https?://(?:[^\s<>\[\]()"'`\x80-\U0010ffff]|\([^\s()]*\))+""")
+
+
+def hide_signs(match):
+    found, before = match[0], match.string[max(0, match.start() - 2):match.start()]
+    kept = len(found) - 2 if found.startswith("http") and found.endswith("==") and before != "](" else len(found)
+    return found[:kept].replace("=", "\ue010") + found[kept:]
+
+
 def prepare(title, body, names=None):
     """The public copy. With attachment names, a numbered marker stands where each of those pictures was."""
     places = None if names is None else Places(names)
@@ -183,7 +193,9 @@ def prepare(title, body, names=None):
     notes += strip(rf"(?m)^[ \t]*\[\^note-[^\[\]\n]{{0,200}}\]:.*{INDENTED}")
     notes += strip(rf"(?m)^[ \t]*[-*+][ \t]+备注[：:].*{INDENTED}")
     strip(r"\[\^note-[^\[\]\n]{0,200}\]")
+    text = SIGNED_ADDRESS.sub(hide_signs, text)
     notes += strip(r"(?<!=)==([^=\n](?:=?[^=\n])*)==(?!=)", r"\1")
+    text = text.replace("\ue010", "=")
     # Pictures live in the private library. Their paths must not reach the public copy.
     drawn = (lambda match: places.picture(match[0])) if places else ""
     images += strip(r"!\[\[[^\[\]\n]{0,500}\]\]", drawn)
