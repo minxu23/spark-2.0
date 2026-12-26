@@ -14,6 +14,8 @@ import SparkCore
             case translation
             /// The job has the name of the report that it writes.
             case review(Review)
+            /// The brief of the day, about what came in since then.
+            case brief(since: Date)
         }
 
         /// The article.
@@ -24,7 +26,8 @@ import SparkCore
         public internal(set) var title: String
         public internal(set) var state = State.waiting
         /// The step it is at, why it failed, or what came of it.
-        public internal(set) var words = "排队中"
+        public internal(set) var words = Job.queued
+        static let queued = "排队中"
         /// The person allowed to load the audio of this one, and said what language to listen for.
         var listens: String?
         public internal(set) var isAutomatic = false
@@ -45,9 +48,12 @@ import SparkCore
         public internal(set) var changed = Date.now
 
         public var isReview: Bool { if case .review = work { true } else { false } }
+        public var isBrief: Bool { if case .brief = work { true } else { false } }
+        /// It makes an article of its own.
+        var makes: Bool { isReview || isBrief }
         /// Whether there is an article to open. A report is there once it is written.
-        public var hasPage: Bool { !isReview || state == .done }
-        var desk: LocalLibrary.Desk { isReview ? .report(id) : .article(id) }
+        public var hasPage: Bool { !makes || state == .done }
+        var desk: LocalLibrary.Desk { makes ? .report(id) : .article(id) }
         public var isOpen: Bool { state == .waiting || state == .running }
     }
 
@@ -90,9 +96,15 @@ import SparkCore
         var lacking: Set<String>?
         /// When the automatic work of the last day began.
         var spent: [Date]?
+        /// When the last brief was put on the list.
+        var briefed: Date?
+        /// From where the one that is not written yet looks back.
+        var owed: Date?
     }
     @ObservationIgnored private var lacking = Set<String>()
     @ObservationIgnored private var spent = [Date]()
+    @ObservationIgnored var briefed: Date?
+    @ObservationIgnored var owed: Date?
     /// The longest episode needs fewer questions. A text can be made so that every answer leaves something open.
     nonisolated static let mostQuestions = 400
     /// A source may bring any number of episodes, and each of them costs money.
@@ -127,6 +139,7 @@ import SparkCore
         (self.library, self.assistant, self.load, self.hear) = (library, assistant, load, hear)
         file = library.root.appending(path: "jobs.json")
         assistant.automaticEnded = { [weak self] in self?.dropAutomatic() }
+        assistant.briefsEnded = { [weak self] in self?.dropBrief() }
     }
 
     public var running: Job? { jobs.first { $0.state == .running } }
@@ -144,7 +157,7 @@ import SparkCore
         guard !loaded else { return true }
         do {
             let data = try Data(contentsOf: file)
-            if let saved = try? JSONDecoder().decode(Saved.self, from: data) { (jobs, halt, lacking, spent) = (saved.jobs, saved.halt, saved.lacking ?? [], saved.spent ?? []) }
+            if let saved = try? JSONDecoder().decode(Saved.self, from: data) { (jobs, halt, lacking, spent, briefed, owed) = (saved.jobs, saved.halt, saved.lacking ?? [], saved.spent ?? [], saved.briefed, saved.owed) }
         } catch CocoaError.fileReadNoSuchFile {} catch { return false }
         for index in jobs.indices where jobs[index].state == .running {
             // Otherwise a file that ends the app would end it again at every start.
@@ -155,7 +168,7 @@ import SparkCore
         loaded = true
         if !assistant.isAutomatic { dropAutomatic() }
         // The app may have ended before a report that was stopped was thrown away.
-        library.forgetReports(but: Set(jobs.filter(\.isReview).map(\.id)))
+        library.forgetReports(but: Set(jobs.filter(\.makes).map(\.id)))
         return true
     }
 
@@ -164,6 +177,10 @@ import SparkCore
     /// After something was put on the list.
     func begin() {
         wish()
+        beginQuietly()
+    }
+
+    func beginQuietly() {
         write()
         resume()
     }
@@ -174,7 +191,7 @@ import SparkCore
         guard loaded else { return }
         // Its loss would only empty the list of work.
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(Saved(jobs: jobs, halt: halt, lacking: lacking.isEmpty ? nil : lacking, spent: spent.isEmpty ? nil : spent)).write(to: file, options: LocalLibrary.workOptions)
+        try? JSONEncoder().encode(Saved(jobs: jobs, halt: halt, lacking: lacking.isEmpty ? nil : lacking, spent: spent.isEmpty ? nil : spent, briefed: briefed, owed: owed)).write(to: file, options: LocalLibrary.workOptions)
     }
 
     private func change(_ id: String, keeps: Bool = true, _ change: (inout Job) -> Void) {
@@ -311,14 +328,14 @@ import SparkCore
         if job(id)?.state == .running { current?.cancel() }
         if job(id)?.lacksTranslation == true { lacking.insert(id) }
         // Nobody can start a report again that has left the list.
-        if let job = job(id), job.isReview { forget([id], after: job.state == .running ? current : nil) }
+        if let job = job(id), job.makes { forget([id], after: job.state == .running ? current : nil) }
         jobs.removeAll { $0.id == id }
         write()
     }
 
     public func clearDone() {
         lacking.formUnion(jobs.filter { !$0.isOpen && $0.lacksTranslation == true }.map(\.id))
-        forget(jobs.filter { !$0.isOpen && $0.isReview }.map(\.id))
+        forget(jobs.filter { !$0.isOpen && $0.makes }.map(\.id))
         jobs.removeAll { !$0.isOpen }
         write()
     }
@@ -521,6 +538,7 @@ import SparkCore
     private func work(on job: Job) async throws -> String {
         let id = job.id
         if case .review(let review) = job.work { return try await write(review, as: job) }
+        if case .brief(let since) = job.work { return try await write(briefSince: since, as: job) }
         guard let material = try await library.material(id) else { throw Gone() }
         if job.work == .translation { return try await translate(id, material) }
         guard !material.isEpisode || material.isSpoken && material.video == nil && material.transcript == nil && !material.hasWords else {
@@ -644,7 +662,7 @@ import SparkCore
             if let answer = await library.answer(question, for: desk) { return answer }
             // The article may be in the trash by now, and the person may have changed or removed the model.
             if case .article(let id) = desk, await !library.isKept(id) { throw Gone() }
-            guard await self?.assistant.choice == client.choice else { throw ModelClient.Failure("模型或密钥刚刚改过，请重试。", isRefusal: true) }
+            guard await self?.assistant.allows(client.choice) == true else { throw ModelClient.Failure("模型或密钥刚刚改过，请重试。", isRefusal: true) }
             if case .article(let id) = desk { try await self?.pay(id) } else if case .report(let id) = desk { try await self?.pay(id) }
             let answer: String
             do { answer = try await client.complete(prompt, limit: limit, timeout: timeout) } catch {
