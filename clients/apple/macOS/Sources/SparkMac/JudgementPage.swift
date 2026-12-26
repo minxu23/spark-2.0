@@ -106,12 +106,11 @@ struct JudgementPage<Notices: View>: View {
     let context: InvestmentContext
     let thesis: InvestmentRecord
     @ViewBuilder let notices: () -> Notices
-    @State private var position: String?
 
     var body: some View {
         let project = context.project
         let pairs = project.evidence(for: "thesis", thesis.id)
-        PageFrame(column: context.editable, position: $position) { shape in
+        PageFrame(column: context.editable) { shape in
             PageLink(project.info.name) { context.workspace.open(project: context.entry.id) }
             Text(thesis.text("statement")).font(.system(size: 27, weight: .bold)).lineSpacing(7)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled).padding(.top, 4)

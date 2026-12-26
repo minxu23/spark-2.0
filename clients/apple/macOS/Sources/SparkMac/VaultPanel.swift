@@ -12,7 +12,6 @@ struct VaultPanel: View {
     @State private var session: VaultSession
     @State private var password = ""
     @State private var isShown = false
-    @State private var position: String?
     @State private var showsPDF = false
     /// The one a link in the text means. Without it, the first.
     @State private var pdfPath: String?
@@ -126,7 +125,7 @@ struct VaultPanel: View {
     }
 
     private var list: some View {
-        PageFrame(column: false, position: $position) { _ in
+        PageFrame(column: false) { _ in
             PageTitle("保险箱")
             PageStatus(text: "\(session.items.count) 篇，只读，10 分钟无操作后自动锁定") {
                 if session.busy { ProgressView().controlSize(.small).accessibilityLabel("正在读取标题") }

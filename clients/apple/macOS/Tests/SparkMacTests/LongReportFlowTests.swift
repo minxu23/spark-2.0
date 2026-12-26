@@ -33,6 +33,30 @@ import Testing
 }
 
 @MainActor struct LongReportFlowTests {
+    @Test nonisolated func aCutAnswerIsNotTakenForAWholeOne() async throws {
+        let target = ModelConnection(provider: .router, model: "fixture")
+        func reply(_ text: String, _ reason: String) throws -> (Data, Int) {
+            (try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": text], "finish_reason": reason]]]), 200)
+        }
+        var bodies = [[String: Any]]()
+        func ask(_ answers: [(Data, Int)]) async throws -> String {
+            bodies = []
+            return try await target.piece("问", most: 6000, send: { request in
+                let body = try #require(request.httpBody)
+                bodies.append(try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any]))
+                return answers[min(bodies.count, answers.count) - 1]
+            }, credentials: { _ in "fixture" })
+        }
+        #expect(try await ask([reply("半", "length"), reply("整篇", "stop")]) == "整篇")
+        #expect(bodies.map { $0["max_tokens"] as? Int } == [6000, 20_000])
+        #expect(bodies.allSatisfy { ($0["reasoning"] as? [String: String]) == ["effort": "none"] })
+        await #expect(throws: LibraryWriter.Failure.self) { _ = try await ask([reply("半", "length")]) }
+        #expect(bodies.count == 2)
+        // A model that cannot be told not to think is asked again, with room for it.
+        #expect(try await ask([(Data(), 400), reply("整篇", "stop")]) == "整篇")
+        #expect(bodies.last?["reasoning"] == nil && bodies.last?["max_tokens"] as? Int == 20_000)
+    }
+
     private func finish(_ jobs: LibraryJobs) async { await jobs.review.work?.value }
 
     @Test func aReviewLongReportIsFoundByTopicWrittenAndSaved() async throws {
@@ -76,10 +100,11 @@ import Testing
         #expect(draft.title == "洞察报告：接入决定进度" && draft.writer == "fixture-writer")
         #expect(draft.text.contains("## 阅读地图") && draft.text.contains("判断1：接入排队会持续到明年。"))
         #expect(Set(draft.used.map(\.title)) == ["电网排队", "夜间负载"])
-        // Two cards by the small model, then the outline, the opening, one chapter and the end by the other.
+        // Two cards by the small model, then by the other the outline, the opening, one chapter, the end
+        // and a check of each of the two articles.
         let writing = model.sent.dropFirst(searched)
         #expect(writing.count { $0.target == jobs.target(.summary) } == 2)
-        #expect(writing.count { $0.target == jobs.target(.report) } == 4)
+        #expect(writing.count { $0.target == jobs.target(.report) } == 6)
         #expect(!model.sent.contains { $0.prompt.contains("不应再发送") || $0.prompt.contains("番茄炒蛋") })
         #expect(!writing.contains { $0.prompt.contains("桥面翻修") })
 

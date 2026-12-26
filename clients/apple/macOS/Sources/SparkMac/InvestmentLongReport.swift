@@ -60,7 +60,7 @@ extension InvestmentStore {
     }
 
     func writeLongReport(_ id: String, _ chosen: [String], _ report: InvestmentLongReport, jobs: LibraryJobs,
-                         ask model: @escaping LongReportAsk = { try await $0.research($1, "", most: $2, report: true) }) {
+                         ask model: @escaping LongReportAsk = { try await $0.piece($1, most: $2) }) {
         guard !jobs.review.pending, !chosen.isEmpty else { return }
         let small = jobs.target(.summary), large = jobs.target(.report)
         guard ReviewScope.Targets(planner: small, response: large).isConfigured else {
@@ -108,6 +108,7 @@ extension InvestmentStore {
                     case let .cards(done, total): report.step = "逐篇做摘要卡 \(done)/\(total)"
                     case .outline: report.step = "归纳骨架"
                     case let .writing(done, total): report.step = "分章撰写 \(done + 1)/\(total)"
+                    case let .checking(done, total): report.step = "核对出处 \(done + 1)/\(total)"
                     }
                 }
                 report.used = chosen

@@ -256,6 +256,13 @@ public struct FocusTopic: Codable, Sendable, Equatable, Identifiable {
 }
 
 extension LocalLibrary {
+    /// What is read of an article of this phone: its summary or else its text. The line of the list alone says too little.
+    func beginning(of entry: Entry) -> String {
+        guard let stored = entries[entry.id], stored.page == nil, let parts = try? LibraryText(stored, in: folder(entry.id)).parts() else { return entry.summary }
+        let found = parts.summary.isEmpty ? parts.text : parts.summary
+        return found.isEmpty ? entry.summary : found
+    }
+
     /// What the person read or clipped since `since`, newest first. Their own notes, reports and what others share are left out.
     ///
     /// Another kind of material, such as what followed firms wrote lately, would be gathered beside this one.
@@ -274,11 +281,7 @@ extension LocalLibrary {
             // What was moved here from elsewhere keeps the day on which it was collected.
             let clipped = entry.category == "剪藏" && min(entry.created, entry.updated) >= begin ? min(entry.created, entry.updated) : nil
             guard let moment = [opened, clipped].compactMap({ $0 }).max() else { return nil }
-            var words = entry.summary
-            if row == nil, let stored = entries[entry.id], stored.page == nil, stored.writer == nil || words.isEmpty,
-               let parts = try? LibraryText(stored, in: folder(entry.id)).parts() {
-                words = parts.summary.isEmpty ? parts.text : parts.summary
-            }
+            let words = row == nil ? beginning(of: entry) : entry.summary
             return FocusWriting.Seen(key: row?.key ?? ShelfItem.Key(kind: .doc, id: entry.id), title: entry.title, source: entry.source, words: words,
                                      moment: moment, isClipped: clipped != nil, isMarked: !(state?.marks.isEmpty ?? true))
         }

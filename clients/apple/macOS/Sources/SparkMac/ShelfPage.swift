@@ -72,6 +72,8 @@ struct ShelfPage:View {
                 .scrollTargetLayout().padding(.horizontal,10).padding(.bottom,40)
         }.padding(.horizontal,-10).scrollIndicators(.never)
             .scrollPosition(id:Binding(get:{catalog.scrollID},set:{catalog.scrollID=$0}),anchor:.top)
+            .onScrollGeometryChange(for:Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 1 } action: { _,top in catalog.atTop=top }
+            .onAppear { catalog.atTop=true }
     }
     @ViewBuilder func columns<Left:View,Right:View>(@ViewBuilder _ left:()->Left,@ViewBuilder rail:()->Right)->some View {
         if width>=770 {

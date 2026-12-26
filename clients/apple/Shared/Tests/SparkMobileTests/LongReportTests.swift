@@ -73,7 +73,7 @@ import Testing
     @Test func theEstimateCountsTheCalls() {
         let small = LongReport.estimate([1000, 1000], depth: .brief, smallRoom: 60_000, largeRoom: 60_000)
         #expect(small.cardCalls == 2)
-        #expect(small.writeCalls == 6)
+        #expect(small.writeCalls == 8)
         // Three parts and the card that joins them.
         #expect(LongReport.estimate([80_000], depth: .brief, smallRoom: 60_000, largeRoom: 60_000).cardCalls == 4)
     }
@@ -99,9 +99,9 @@ import Testing
         #expect(result.failed == ["资料3"])
         #expect(result.body.contains("| 第1章 | 推理成本 |"))
         #expect(result.body.contains("有1篇没有读成"))
-        // Head, two chapters and tail after the outline.
-        #expect(asked.filter { $0 == "large" }.count == 5)
-        #expect(steps.last == .writing(done: 3, of: 4))
+        // Head, two chapters and tail after the outline, then the check of the one article that is named.
+        #expect(asked.filter { $0 == "large" }.count == 6)
+        #expect(steps.suffix(2) == [.writing(done: 3, of: 4), .checking(done: 0, of: 1)])
         asked = []
         _ = try await LongReport.write(materials, focus: "推理", depth: .brief, smallRoom: 60_000, largeRoom: 60_000, maker: "甲", cards: cards, small: small, large: large) { _ in }
         #expect(!asked.contains("card"))
@@ -133,6 +133,27 @@ import Testing
         let before = written.count
         _ = try await run()
         #expect(written.count == before + 1)
+    }
+
+    @MainActor @Test func whatAReportSaysIsHeldAgainstItsSources() async throws {
+        let materials = [
+            LongReport.Material(id: "a", title: "甲", day: "2026-10-07", text: "The company raised $7 billion. So this June it was approved. 规模并没有想象中那么大。"),
+            LongReport.Material(id: "b", title: "乙", day: "", text: "排队 474 GW。"),
+        ]
+        var asked = [Int]()
+        let (sections, doubts) = try await LongReport.check(
+            ["## 第1章\n融资70亿美元 [1]。\n2025年6月获批，规模被低估 [1]。\n排队 474 GW，另有 999 GW [2]。"], materials, room: 60_000,
+            ask: { prompt, _, article in
+                asked.append(article ?? 0)
+                return article == 1 ? "2|||2025年6月|||今年6月\n2|||被低估|||没有想象中那么大\n2|||原文没有的话|||改\n9|||甲|||乙" : "无"
+            }) { _ in }
+        #expect(asked == [1, 2])
+        #expect(sections == ["## 第1章\n融资70亿美元 [1]。\n今年6月获批，规模没有想象中那么大 [1]。\n排队 474 GW，另有 999 GW [2]。"])
+        #expect(doubts == ["「原文没有的话」可能与原文不符（[1]）", "999：所引资料 [2] 里没有找到"])
+        var lines = ["甲说法 [1]", "- 多余的备注 [1]"]
+        #expect(LongReport.apply("0|||多余的备注 [1]|||", to: &lines, number: 1, asked: [0, 1]).isEmpty)
+        #expect(lines == ["甲说法 [1]", "\u{0}"])
+        #expect(LongReport.unfound(in: "2025年发布 [1]", sources: materials) == ["2025"])
     }
 
     @MainActor @Test func aModelThatAlwaysFailsStopsTheWork() async {
