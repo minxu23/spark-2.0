@@ -353,7 +353,7 @@ public enum LongReport {
         let size = chunkSize(room)
         var made = [Int: String](), failed = [Int](), done = 0, last: (any Error)?
         step(.cards(done: 0, of: materials.count))
-        func card(_ number: Int, _ material: Material) async throws -> String {
+        let card: @MainActor @Sendable (Int, Material) async throws -> String = { number, material in
             let text = String(material.text.prefix(mostText))
             let key = Cards.Key(number: number, id: material.id, focus: focus, length: text.count, hash: text.hashValue)
             if let kept = cache.kept[key] { return kept }
@@ -368,15 +368,17 @@ public enum LongReport {
             cache.kept[key] = answer
             return answer
         }
+        // A child task only calls this. The compiler cannot check a child task that is itself marked for the main actor.
+        let attempt: @MainActor @Sendable (Int, Material) async -> (Int, Swift.Result<String, any Error>) = { number, material in
+            do { return (number, .success(try await card(number, material))) } catch { return (number, .failure(error)) }
+        }
         try await withThrowingTaskGroup(of: (Int, Swift.Result<String, any Error>).self) { group in
             var next = 0
             func add() {
                 guard next < materials.count else { return }
                 let number = next + 1, material = materials[next]
                 next += 1
-                group.addTask { @MainActor in
-                    do { return (number, .success(try await card(number, material))) } catch { return (number, .failure(error)) }
-                }
+                group.addTask { await attempt(number, material) }
             }
             for _ in 0..<atOnce { add() }
             while let (number, answer) = try await group.next() {

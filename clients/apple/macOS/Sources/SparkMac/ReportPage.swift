@@ -1,4 +1,5 @@
 import SwiftUI
+import SparkMobile
 
 /// Chooses the articles of a report, shows how it is written, and holds the draft until it is saved.
 struct ReportPage: View {
