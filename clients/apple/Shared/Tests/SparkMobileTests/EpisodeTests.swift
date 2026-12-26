@@ -794,6 +794,9 @@ import Testing
     @Test func whatAModelSaysAboutItsWorkIsTakenOut() {
         let answer = "下面按要求整理。\n\n正文一段。\n\n（本部分在此结束，后续内容将在下一部分继续。）\n\n他说下一部分继续讲。"
         #expect(SpeechScript.withoutRemarks(answer, of: "他说下一部分继续讲。") == "正文一段。\n\n他说下一部分继续讲。")
+        for remark in ["**主持人**: 以下是整理后的中文演讲稿正文：", "（以下为整理后的中文正文）", "（注：原始文字记录在此处截断，本部分到此为止。）", "我会按原意整理成中文演讲稿。以下为正文："] {
+            #expect(SpeechScript.withoutRemarks(remark + "\n\n正文。", of: "正文。") == "正文。", "\(remark)")
+        }
     }
 
     @Test func aListOfAnEarlierVersionIsStillRead() async throws {

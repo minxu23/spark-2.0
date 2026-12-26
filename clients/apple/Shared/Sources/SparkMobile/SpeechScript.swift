@@ -259,14 +259,16 @@ enum SpeechScript {
     static let thinShare = 0.33
     /// So little is left that the words of the recording are better than the tidied text.
     static let goneShare = 0.2
+    /// A single passage this thin is worth asking for again by halves. The ones missing from the three episodes reached 0.27.
+    static let splitShare = 0.28
     private static let passage = 300, reach = 700, step = 150
 
     private static let filler = rx(#"[呃嗯啊哦诶唉]|就是说|\b(?:um+|uh+|ok|okay|right|yeah)\b"#)
     private static let stutter = rx(#"(.{1,4}?)\1+"#)
 
-    /// A whole stretch is gone, not only thinned: one passage with next to nothing left, or two thin ones in a row.
+    /// A stretch is gone, not only thinned: one passage with little left, or two thin ones in a row.
     private static func isBroken(_ shares: [Double]) -> Bool {
-        shares.contains { $0 < goneShare } || zip(shares, shares.dropFirst()).contains { $0 < thinShare && $1 < thinShare }
+        shares.contains { $0 < splitShare } || zip(shares, shares.dropFirst()).contains { $0 < thinShare && $1 < thinShare }
     }
 
     /// For every passage of the source, the largest share of it that stands together somewhere in the answer.
@@ -324,7 +326,7 @@ enum SpeechScript {
     }
 
     /// What a model says about its own work, as was found in real answers.
-    static let remarkPattern = #"本部分在此结束|后续内容将在|下一部分继续|按(?:原意|要求)整理(?:到此|如下)|下面按要求整理|发言人标签(?:需要注意|说明)|两个发言(?:人)?标签|我会依据语境修正|以下整理遵循|第\d+[/／]\d+部分|原文在此处?截断|^\W*(?:好的[，,]\s*)?(?:以下|下面)是(?:经过)?(?:整理|翻译)(?:好|后)?的"#
+    static let remarkPattern = #"本部分在此结束|后续内容将在|下一部分继续|按(?:原意|要求)整理(?:到此|如下)|下面按要求整理|发言人标签(?:需要注意|说明)|两个发言(?:人)?标签|我会依据语境修正|以下整理遵循|第\d+[/／]\d+部分|(?:原文|记录)在此处?截断|以下(?:是|为)整理后的|整理成中文演讲稿[。.]\s*以下|^\W*(?:好的[，,]\s*)?(?:以下|下面)是(?:经过)?(?:整理|翻译)(?:好|后)?的"#
     private static let remark = rx(remarkPattern)
 
     /// Without the short paragraphs that speak about the work. What was said in the episode stays, also with such words.
