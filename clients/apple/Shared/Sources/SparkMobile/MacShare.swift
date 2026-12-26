@@ -233,7 +233,8 @@ extension MacShare {
         public var isTrash = false
         public var title = "", body = "", category = "", source = ""
         public var link, author: String?
-        public var published, created: Int?
+        public var published, created, seconds: Int?
+        public var summary: String?
         public var files = [Article.File]()
         public init(id: String, request: String, base: String) { (self.id, self.request, self.base) = (id, request, base) }
     }

@@ -136,9 +136,9 @@ extension PersonalCatalog {
         let plain = change.title.split(whereSeparator: \.isNewline).joined(separator: " "), title = isCopy ? plain + "（手机上的改动）" : plain
         let kind = Article.categories.dropFirst().contains(change.category) ? change.category : "随手记", date = Date(timeIntervalSince1970: Double(change.created ?? Int(now().timeIntervalSince1970)))
         let destination = LibraryWriter.archiveDestination(library, kind: kind, title: title, source: change.source, reportType: "", date: date)
-        var body = change.body
-        // The Mac says it by itself, from the head of the file.
-        if let link = change.link, body.hasPrefix("原网页：" + link + "\n") { body = String(body.dropFirst(("原网页：" + link).count)).trimmingCharacters(in: .newlines) }
+        // The Mac says these lines by itself, from the head of the file.
+        let facts = ArticleFacts(in: change.body)
+        var body = change.link == nil && change.body.contains("原网页：") ? change.body : ArticleFacts.bare(change.body)
         let folder = (destination.path as NSString).deletingLastPathComponent
         var pdf: String?
         for file in change.files {
@@ -151,10 +151,24 @@ extension PersonalCatalog {
             }
             if asset.ext == "pdf", pdf == nil { pdf = "attachments/" + asset.name }
         }
-        let published = change.published.map { Date(timeIntervalSince1970: Double($0)).formatted(.iso8601.year().month().day()) } ?? ""
+        let published = (change.published ?? facts.published).map { Date(timeIntervalSince1970: Double($0)).formatted(.iso8601) } ?? ""
         var text = LibraryWriter.document(title, kind: kind, source: change.source.isEmpty ? "手机" : change.source, body: body, link: change.link ?? "", published: published)
-        if let pdf { text = "---\npdf: \(pdf)\n" + text.dropFirst(4) }
+        var head = [String]()
+        if let pdf { head.append("pdf: " + pdf) }
+        if let author = change.author ?? facts.author { head.append("author: " + Self.value(author)) }
+        if let summary = change.summary, !summary.isEmpty { head.append("tldr: " + Self.value(summary)) }
+        if let seconds = change.seconds ?? facts.seconds, seconds > 0 { head.append("duration: \(seconds)") }
+        text = "---\n" + head.map { $0 + "\n" }.joined() + text.dropFirst(4)
+        // The library reads a head without taking signs in front of quotation marks away.
+        if title.contains("\""), let line = text.split(separator: "\n").first(where: { $0.hasPrefix("title: ") }) { text.replaceSubrange(line.startIndex..<line.endIndex, with: "title: " + Self.value(title)) }
         try note(destination.create(MarkdownIdentity(text).setting(number)))
+    }
+
+    /// One line in the head of a file, as this library and others read it.
+    private static func value(_ text: String) -> String {
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ").replacing("\\", with: "＼")
+        if !line.contains("\"") { return "\"" + line + "\"" }
+        return line.contains("'") ? "\"" + line.replacing("\"", with: "”") + "\"" : "'" + line + "'"
     }
 
     private func trash(_ change: MacShare.Change) throws -> MacShare.Outcome {

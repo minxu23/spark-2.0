@@ -196,6 +196,22 @@ actor FakeMac {
         #expect(await mac.changes.isEmpty)
     }
 
+    @Test func theSummaryOfTheMacStaysWhenOnlyTheTextChanged() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        func article(_ body: String) -> PhoneCopy.Article {
+            var copy = Self.copy("甲", body)
+            copy.summary = "一句话的摘要。"
+            return copy
+        }
+        await put([article("一句话的摘要。后面还有很长的正文。")])
+        let session = session(), sync = try #require(session.mac), library = try #require(session.library), id = PhoneCopy.name("甲")
+        await sync.run()
+        // The beginning of the new text goes on where the summary ends.
+        await put([article("一句话的摘要。后面的正文改过了。")])
+        await sync.run()
+        #expect(try await library.entry(id)?.summary == "一句话的摘要。")
+    }
+
     @Test func aMacThatIsStillLookingGetsTheChangeLater() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         await put([Self.copy("甲", "原来的。")])

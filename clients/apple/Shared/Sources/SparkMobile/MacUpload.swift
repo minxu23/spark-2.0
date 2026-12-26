@@ -121,6 +121,7 @@ extension MacSync {
         var change = MacShare.Change(id: entry.id, request: request, base: base)
         (change.title, change.body, change.category, change.source) = (whole.title, whole.body, entry.category, entry.source)
         (change.link, change.author, change.published, change.created) = (entry.link, entry.author, entry.published, entry.created)
+        (change.summary, change.seconds) = (entry.summary, entry.seconds)
         change.files = whole.files.map { .init(name: $0.name, digest: SparkTransport.fingerprint($0.data), size: $0.data.count) }
         // Written down first, so that the same request goes out again after a sudden end.
         try save()

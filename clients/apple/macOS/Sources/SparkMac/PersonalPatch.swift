@@ -18,7 +18,9 @@ enum PersonalPatch {
         var lines = file.components(separatedBy: "\n")
         // The head of the file is not part of the text.
         let start = head(of: lines), keys = lines.map(key)
-        let places = pairs(before.map(key), Array(keys[start...])).mapValues { $0 + start }
+        // The phone's text begins and ends without the blanks that may stand in the file.
+        func bare(_ line: String) -> String { line.trimmingCharacters(in: .whitespaces) }
+        let places = pairs(before.map { bare(key($0)) }, keys[start...].map(bare)).mapValues { $0 + start }
         // From the end, so that the numbers of the lines above stay good.
         for hunk in hunks(before, after).reversed() {
             let changed = hunk.old.filter { !before[$0].allSatisfy(\.isWhitespace) }

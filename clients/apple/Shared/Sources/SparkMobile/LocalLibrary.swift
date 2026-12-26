@@ -941,10 +941,14 @@ public actor LocalLibrary {
                 try FileManager.default.moveItem(at: source, to: target)
             }
         }
+        // Taken now, because writing a new text makes a summary of its own first.
+        let kept = entries[new.id]?.summary ?? ""
         func describe(_ entry: inout Entry) {
-            (entry.files, entry.category, entry.source, entry.summary, entry.updated) = (files, new.category, new.source, new.summary, new.updated)
+            (entry.files, entry.category, entry.source, entry.summary, entry.updated) = (files, new.category, new.source,
+                // The Mac cuts it off after some words.
+                !new.summary.isEmpty && kept.hasPrefix(new.summary) ? kept : new.summary, new.updated)
             (entry.link, entry.author, entry.published, entry.seconds) = (new.link, new.author, new.published, new.seconds)
-            (entry.track, entry.number, entry.role, entry.writer) = (new.track, new.number, new.role, new.writer ?? entry.writer)
+            (entry.track, entry.number, entry.role, entry.writer) = (new.track, new.number, new.role, entry.writer ?? new.writer)
             (entry.origin, entry.page) = (PhoneCopy.origin, nil)
         }
         guard let old = entries[new.id] else {
