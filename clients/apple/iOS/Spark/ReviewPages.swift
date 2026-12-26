@@ -114,19 +114,39 @@ struct ReviewOverview: View {
 
     private var find: some View { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) } }
 
-    private var cards: some View { ReviewCards(connection: connection) { place.review = $0 }.plainRow() }
+    private var cards: some View { ReviewCards(connection: connection) { place.review = $0 }.listRowInsets(EdgeInsets(top: 14, leading: 21, bottom: 0, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround()) }
 
-    /// The three newest reports.
+    /// The three newest reports in one card, with the way to another.
     @ViewBuilder private var lately: some View {
-        let reports = Array(connection.reports.items.prefix(3))
-        if !reports.isEmpty {
+        let reports = Array(connection.reports.items.prefix(3)), writes = session.episodes != nil && session.current?.isLocal == true
+        if !reports.isEmpty || writes {
             TitledSection {
                 ForEach(reports, id: \.key) { item in
-                    Button { place.review = .report(item.key) } label: { ItemRow(item: item, style: .shelf, selected: false) }
-                        .buttonStyle(.plain).linedRow(isLast: item.key == reports.last?.key)
+                    Button { place.review = .report(item.key) } label: {
+                        HStack(spacing: 12) {
+                            Text(simplified: item.title).lettered(.reportName).foregroundStyle(Color.tone(.ink)).lineLimit(1)
+                            Spacer(minLength: 0)
+                            Text(Date(timeIntervalSince1970: Double(item.updated)).listWords).lettered(.status).foregroundStyle(Color.tone(.muted)).monospacedDigit()
+                        }
+                        .frame(minHeight: 48).padding(.top, item.key == reports.first?.key ? 4 : 0).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).selectionDisabled()
+                    .cardRow(isFirst: item.key == reports.first?.key, isLast: !writes && item.key == reports.last?.key, radius: 20, inner: 18)
+                }
+                if writes {
+                    Button { place.review = .reports } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "plus").accessibilityHidden(true)
+                            Text("生成报告")
+                            Spacer(minLength: 0)
+                        }
+                        .lettered(.reportName).foregroundStyle(Color.tone(.accent)).frame(minHeight: 52).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).selectionDisabled()
+                    .cardRow(isFirst: reports.isEmpty, isLast: true, radius: 20, inner: 18)
                 }
             } header: {
-                SectionTitle("最近的报告")
+                SectionTitle("最近的报告").padding(.bottom, 12)
             }
         }
     }
@@ -145,26 +165,28 @@ struct ReviewOverview: View {
     }
 }
 
-/// What the blue top of 「复盘」 says without a service: the note written last, what it was written about, and where.
+/// What the blue top of 「复盘」 says without a service: the note written last, the words it is about, and the article.
 private struct NoteTop: View {
     let said: LookBack.Quote?
     let counted: Bool
     let open: () -> Void
+    @Environment(\.isPhone) private var isPhone
+    @ScaledMetric(relativeTo: .body) private var quote: CGFloat = 17
 
     var body: some View {
         Button(action: open) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 0) {
                 if let said {
-                    Text(simplified: said.note.replacing("\n", with: " ")).font(.title2.weight(.bold)).lineLimit(3).minimumScaleFactor(0.7).layoutPriority(2)
-                    Text(simplified: said.words.replacing("\n", with: " ")).font(.body).foregroundStyle(Color.onBlueFaint).lineLimit(3).layoutPriority(1)
-                    Text(simplified: said.title).font(.footnote.weight(.semibold)).foregroundStyle(Color.onBlueFaint).lineLimit(1).layoutPriority(2)
+                    Text("最近的批注").lettered(.title).layoutPriority(2)
+                    Text(simplified: said.note.replacing("\n", with: " ")).lettered(.headline).lineLimit(3).minimumScaleFactor(0.7).layoutPriority(2).padding(.top, 8)
+                    Text(simplified: said.words.replacing("\n", with: " ")).font(.passage(quote)).lineSpacing(5).foregroundStyle(Color.onBlueFaint).lineLimit(3).layoutPriority(1).padding(.top, 10)
+                    Spacer(minLength: 8)
+                    Text(simplified: said.title).lettered(.meta).foregroundStyle(Color.onBlueFaint).lineLimit(1).layoutPriority(2)
                 } else if counted {
-                    Text("写下批注，在这里回顾").font(.title2.weight(.bold)).lineLimit(3).minimumScaleFactor(0.7)
+                    Text("写下批注，在这里回顾").lettered(.headline).lineLimit(3).minimumScaleFactor(0.7)
                 }
-                // The lines of 「复盘」, in what room is left.
-                EvidencePicture(evidence: [], seed: 4).padding(.horizontal, -21)
             }
-            .multilineTextAlignment(.leading).padding(.top, 8)
+            .multilineTextAlignment(.leading).padding(.top, isPhone ? 12 : 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).contentShape(.rect)
         }
         .buttonStyle(.plain).foregroundStyle(Color.onBlue)

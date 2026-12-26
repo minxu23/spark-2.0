@@ -253,30 +253,6 @@ struct ShelfView: View {
     }
 }
 
-private extension View {
-    /// A row of the card of the categories.
-    func cardRow(isFirst: Bool = false, isLast: Bool = false, selected: Bool = false) -> some View {
-        listRowInsets(EdgeInsets(top: 0, leading: BlueTopMeasure.margin + 14, bottom: 0, trailing: BlueTopMeasure.margin + 14))
-            .listRowSeparator(.hidden)
-            .listRowBackground(CardRowGround(isFirst: isFirst, isLast: isLast, selected: selected))
-    }
-}
-
-private struct CardRowGround: View {
-    let isFirst, isLast, selected: Bool
-
-    var body: some View {
-        let top: CGFloat = isFirst ? 16 : 0, bottom: CGFloat = isLast ? 16 : 0
-        PageRowGround().overlay {
-            UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous)
-                .fill(Color.tone(.soft))
-                .overlay { if selected { Color.chosen.overlay(alignment: .leading) { Color.tone(.signal).frame(width: 3).padding(.vertical, 12) } } }
-                .overlay(alignment: .bottom) { if !isLast { Color.tone(.rule).frame(height: 1).padding(.horizontal, 14) } }
-                .padding(.horizontal, BlueTopMeasure.margin)
-        }
-    }
-}
-
 extension ShelfFilter {
     /// The name of a part of the shelf.
     var title: String {

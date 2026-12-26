@@ -181,3 +181,28 @@ extension Int {
     /// 「1,087」 also where a region would write a point, which looks like a fraction beside Chinese words.
     var words: String { formatted(.number.locale(Locale(identifier: "zh-Hans"))) }
 }
+
+extension View {
+    /// A row of a card that holds several, such as the categories of 「书架」: `inner` from the edges of the card to the words.
+    func cardRow(isFirst: Bool = false, isLast: Bool = false, selected: Bool = false, radius: CGFloat = 16, inner: CGFloat = 14) -> some View {
+        listRowInsets(EdgeInsets(top: 0, leading: BlueTopMeasure.margin + inner, bottom: 0, trailing: BlueTopMeasure.margin + inner))
+            .listRowSeparator(.hidden)
+            .listRowBackground(CardRowGround(isFirst: isFirst, isLast: isLast, selected: selected, radius: radius, inner: inner))
+    }
+}
+
+private struct CardRowGround: View {
+    let isFirst, isLast, selected: Bool
+    let radius, inner: CGFloat
+
+    var body: some View {
+        let top = isFirst ? radius : 0, bottom = isLast ? radius : 0
+        PageRowGround().overlay {
+            UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous)
+                .fill(Color.tone(.soft))
+                .overlay { if selected { Color.chosen.overlay(alignment: .leading) { Color.tone(.signal).frame(width: 3).padding(.vertical, 12) } } }
+                .overlay(alignment: .bottom) { if !isLast { Color.tone(.rule).frame(height: 1).padding(.horizontal, inner) } }
+                .padding(.horizontal, BlueTopMeasure.margin)
+        }
+    }
+}
