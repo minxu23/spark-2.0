@@ -78,14 +78,14 @@ public struct ShareIntake: Sendable {
 
     /// The title, when the other app gave none or too much of one.
     mutating func settle() {
-        let first = text.split(separator: "\n").first.map { String($0.prefix(60)) }
+        let first = Optional(DefaultTitle.note(text)).flatMap { $0.isEmpty ? nil : $0 }
         if title.count > 120 {
             // Some apps put the whole text where the title belongs.
             if text.isEmpty { text = title }
             title = String(title.split(separator: "\n").first?.prefix(60) ?? "")
         }
         let given = !title.isEmpty
-        if title.isEmpty { title = first ?? files.first?.name ?? address.flatMap { URL(string: $0)?.host() } ?? "未命名" }
+        if title.isEmpty { title = first ?? files.first?.name ?? address.flatMap(DefaultTitle.link) ?? "未命名" }
         // A title that came alone is what was shared, but not when files were left out.
         if given, address == nil, files.isEmpty, text.isEmpty, missed + tooLarge + tooMany + refused == 0 { text = title }
     }

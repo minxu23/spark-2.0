@@ -1,3 +1,4 @@
+import SparkMobile
 import SwiftUI
 
 /// The links in a text, one on each line: pages, and videos or playlists whose words are collected.
@@ -161,7 +162,7 @@ extension LibraryJobs {
             return
         }
         let page = try await read(url)
-        let title = page.title.isEmpty ? url.host ?? "网页" : page.title
+        let title = page.title.isEmpty ? DefaultTitle.link(url.absoluteString) ?? "网页" : page.title
         let destination = place(title)
         var text = LibraryWriter.document(title, kind: kind, source: source, body: page.markdown, link: page.url.absoluteString)
         if filing.keepsPictures { text = try await OfflineCapture.images(in: text, origin: page.url, path: destination.path, library: library) }

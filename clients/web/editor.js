@@ -155,9 +155,9 @@ globalThis.createEditor = host => {
     const named = properties.match(/^title:[ \t]*(.+)$/m)?.[1].trim().replace(/^(["'])(.*)\1$/, "$2");
     const line = body.slice(front.length).split("\n").map(text => text.trim()).find(text => text && !/^(?:```|~~~|!\[|-{3,}$)/.test(text)) ?? "";
     const first = heading || named || line.replace(/^#{1,6}[ \t]+/, "").replace(/^(?:>[ \t]*|[-*+][ \t]+(?:\[[ xX]\][ \t]+)?)+/, "");
-    const letters = [...first];
-    const short = letters.length > 40 ? letters.slice(0, 40).join("") + "…" : first;
-    const text = heading && short === heading && rest?.trim() ? rest.replace(/^(?:[ \t]*\r?\n)+/, "") : body;
+    const cut = text => [...text.replace(/\[\^note-\d+\]|==|\*\*/g, "")].slice(0, 30).join("").trim();
+    const short = cut(first);
+    const text = heading && short === cut(heading) && [...heading].length <= 30 && rest?.trim() ? rest.replace(/^(?:[ \t]*\r?\n)+/, "") : body;
     return { title: short || "随手记", text };
   }
 

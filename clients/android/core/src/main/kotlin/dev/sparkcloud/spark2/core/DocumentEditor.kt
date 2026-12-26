@@ -136,7 +136,7 @@ class NoteDraft(root: File) {
     }
 
     companion object {
-        /** The first line that says something. */
-        fun title(text: String): String = text.lineSequence().map { ArticleText.plain(it.take(400)).trim { sign -> sign in "#>-* " } }.firstOrNull { it.isNotEmpty() }.orEmpty().firstPoints(60)
+        /** The first line that says something, 30 characters of it as in Spark 1.0. */
+        fun title(text: String): String = text.lineSequence().map { ArticleText.plain(it.take(400)).trim { sign -> sign in "#>-* " } }.firstOrNull { it.isNotEmpty() }.orEmpty().firstPoints(30)
     }
 }

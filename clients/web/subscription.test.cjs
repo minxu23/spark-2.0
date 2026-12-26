@@ -6384,11 +6384,12 @@ test("随手记的标题不改原文，回复丢失又在别处改过时另存�
     return [last.title, last.body];
   };
   assert.deepEqual(await save("# -5℃ 的早晨\n\n正文"), ["-5℃ 的早晨", "正文"]);
-  assert.deepEqual(await save("**重要**：明天"), ["**重要**：明天", "**重要**：明天"]);
+  assert.deepEqual(await save("**重要**：明天"), ["重要：明天", "**重要**：明天"]);
+  assert.deepEqual(await save("# **标题**\n\n正文"), ["标题", "正文"]);
   assert.deepEqual(await save("\n    code\n文字"), ["code", "    code\n文字"]);
   assert.deepEqual(await save("- 买菜"), ["买菜", "- 买菜"]);
-  const long = "字".repeat(39) + "😀后面";
-  assert.deepEqual(await save(long), ["字".repeat(39) + "😀…", long]);
+  const long = "字".repeat(29) + "😀后面";
+  assert.deepEqual(await save(long), ["字".repeat(29) + "😀", long]);
   state.lose = true;
   await save("第一版");
   const [id] = [...docs].at(-1);
