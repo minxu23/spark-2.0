@@ -21,7 +21,7 @@ struct ItemRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(marked(item.title)).lettered(item.read == true ? .readTitle : .title).fontWeight(selected ? .bold : nil)
+            Text(marked(item.title)).lettered(item.read == true ? .readTitle : .title).fontWeight(selected ? .bold : item.read == true ? .regular : .semibold)
                 .foregroundStyle(Color.tone(item.read == true ? .muted : .ink))
             if let hit {
                 Text(marked(hit.place.label, inside: false) + marked(hit.excerpt)).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(3).padding(.top, 3)
@@ -66,10 +66,8 @@ struct ItemRow: View {
         let calendar = Calendar.current
         // A time that a source wrote may be of another zone, or none at all.
         if order != .published, isUnderDay, date >= calendar.startOfDay(for: calendar.date(byAdding: .day, value: -6, to: .now) ?? .now) { return date.formatted(.dateTime.hour().minute()) }
-        if calendar.isDateInToday(date) { return order == .published ? "今天" : date.formatted(.dateTime.hour().minute()) }
-        if calendar.isDateInYesterday(date) { return "昨天" }
-        let sameYear = calendar.isDate(date, equalTo: .now, toGranularity: .year)
-        return sameYear ? date.dayWords : date.yearWords + date.dayWords
+        if order == .published, calendar.isDateInToday(date) { return "今天" }
+        return date.listWords
     }
 }
 
@@ -109,7 +107,7 @@ struct PlainRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(simplified: title).lettered(.title).fontWeight(isBold ? .bold : nil).foregroundStyle(Color.tone(.ink))
+            Text(simplified: title).lettered(.title).fontWeight(isBold ? .bold : .semibold).foregroundStyle(Color.tone(.ink))
             // A reason may be long, so it is never cut.
             if !detail.isEmpty { Text(simplified: detail).lettered(.meta).foregroundStyle(Color.tone(tone)).padding(.top, 6) }
         }
@@ -169,10 +167,42 @@ extension ShelfItem {
 extension Date {
     /// 「12 月 25 日」, whatever region the phone is set to.
     var dayWords: String { let parts = Calendar.current.dateComponents([.month, .day], from: self); return "\(parts.month!) 月 \(parts.day!) 日" }
+    /// The time of today, else 「昨天」 or the day.
+    var listWords: String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(self) { return formatted(.dateTime.hour().minute()) }
+        if calendar.isDateInYesterday(self) { return "昨天" }
+        return calendar.isDate(self, equalTo: .now, toGranularity: .year) ? dayWords : yearWords + dayWords
+    }
     fileprivate var yearWords: String { "\(Calendar.current.component(.year, from: self)) 年 " }
 }
 
 extension Int {
     /// 「1,087」 also where a region would write a point, which looks like a fraction beside Chinese words.
     var words: String { formatted(.number.locale(Locale(identifier: "zh-Hans"))) }
+}
+
+extension View {
+    /// A row of a card that holds several, such as the categories of 「书架」: `inner` from the edges of the card to the words.
+    func cardRow(isFirst: Bool = false, isLast: Bool = false, selected: Bool = false, radius: CGFloat = 16, inner: CGFloat = 14) -> some View {
+        listRowInsets(EdgeInsets(top: 0, leading: BlueTopMeasure.margin + inner, bottom: 0, trailing: BlueTopMeasure.margin + inner))
+            .listRowSeparator(.hidden)
+            .listRowBackground(CardRowGround(isFirst: isFirst, isLast: isLast, selected: selected, radius: radius, inner: inner))
+    }
+}
+
+private struct CardRowGround: View {
+    let isFirst, isLast, selected: Bool
+    let radius, inner: CGFloat
+
+    var body: some View {
+        let top = isFirst ? radius : 0, bottom = isLast ? radius : 0
+        PageRowGround().overlay {
+            UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous)
+                .fill(Color.tone(.soft))
+                .overlay { if selected { Color.chosen.overlay(alignment: .leading) { Color.tone(.signal).frame(width: 3).padding(.vertical, 12) } } }
+                .overlay(alignment: .bottom) { if !isLast { Color.tone(.rule).frame(height: 1).padding(.horizontal, inner) } }
+                .padding(.horizontal, BlueTopMeasure.margin)
+        }
+    }
 }

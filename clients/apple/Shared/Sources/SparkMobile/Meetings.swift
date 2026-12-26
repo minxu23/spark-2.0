@@ -177,10 +177,36 @@ public enum Gatherings {
         seconds <= 0 ? "" : seconds < 60 ? "\(seconds) 秒" : "\(Int((Double(seconds) / 60).rounded())) 分钟"
     }
 
-    /// Which of so many patterns a meeting or a programme has. The same name always the same one.
-    public static func pattern(_ name: String, of count: Int) -> Int {
-        Int(name.unicodeScalars.reduce(UInt32(0)) { $0 &* 31 &+ $1.value } % UInt32(count))
+    /// Which of the twelve patterns a meeting or a programme has, by what it is about: first by its name, then by the titles
+    /// under it, where the same kind is in three at least and in 12 of 100. Else one that the name alone decides.
+    /// The order of the kinds and their words are those of the prototype.
+    public static func pattern(_ name: String, titles: [String], of count: Int) -> Int {
+        func named(_ words: String, _ text: String) -> Bool { text.range(of: words, options: [.regularExpression, .caseInsensitive]) != nil }
+        if let found = kinds.first(where: { named($0.words, name) }) { return found.pattern }
+        var best = (matches: 2, pattern: -1)
+        for kind in kinds {
+            let matches = titles.count { named(kind.words, $0) }
+            if matches > best.matches, matches * 100 >= titles.count * 12 { best = (matches, kind.pattern) }
+        }
+        if best.pattern >= 0 { return best.pattern }
+        return Int(name.unicodeScalars.reduce(UInt32(0)) { $0 &* 31 &+ $1.value } % UInt32(count))
     }
+
+    private static let kinds: [(pattern: Int, words: String)] = [
+        (9, "芯片|算力|硬件|半导体|晶圆|服务器|机柜|加速器|chip|silicon|hardware|semiconductor|gpu|accelerator|server|rack|OCP|open compute"),
+        (11, "液冷|散热|冷却|cooling|thermal|liquid"),
+        (2, "电网|能源|电力|供电|储能|核能|power|energy|grid|electric|nuclear"),
+        // A Chinese letter beside 「AI」 does not make it a part of another word.
+        (10, "人工智能|大模型|模型|智能体|网络|互联|neur|machine learning|(?<![A-Za-z0-9_])AI(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])LLM|agent|model|network|interconnect|optic"),
+        (6, "数据|存储|内存|记忆体|data|storage|memory|database"),
+        (1, "投资|商业|经济|市场|创业|金融|财经|invest|business|market|econom|startup|capital|finance|venture|all-in"),
+        (7, "设计|产品|体验|design|product"),
+        (4, "城市|建筑|历史|人文|艺术|city|urban|history|culture"),
+        (5, "开源|社区|生态|open source|community|developer"),
+        (0, "访谈|对话|聊|interview|conversation|talk show|podcast"),
+        (8, "周记|周报|新闻|阅读|写作|读书|news|weekly|daily|digest|book"),
+        (3, "电台|广播|之声|radio|FM(?![A-Za-z0-9_])"),
+    ]
 }
 
 extension LocalLibrary {

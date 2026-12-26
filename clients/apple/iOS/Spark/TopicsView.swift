@@ -65,6 +65,8 @@ private enum TopicStep: Hashable {
 struct TopicsPage: View {
     let connection: Connection
     let episodes: Episodes
+    /// Where it stands first in a stack of its own, the way back to the shelf.
+    var back: (() -> Void)?
     @State private var topics: Topics?
     @State private var step: TopicStep?
     /// Nil for every kind.
@@ -94,7 +96,10 @@ struct TopicsPage: View {
         }
         .pageList().centred().solidTop()
         .smallTitle("主题")
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("搜索主题", image: .search) { step = .search }.tint(Color.tone(.ink)) } }
+        .toolbar {
+            if let back { ToolbarItem(placement: .topBarLeading) { Button("书架", systemImage: "chevron.backward", action: back).tint(Color.tone(.ink)) } }
+            ToolbarItem(placement: .topBarTrailing) { Button("搜索主题", image: .search) { step = .search }.tint(Color.tone(.ink)) }
+        }
         .subPage()
         .navigationDestination(item: $step) { destination($0) }
         .counts(connection, episodes, into: $topics)
@@ -109,32 +114,38 @@ struct TopicsPage: View {
         let several = folds ? ofKind.filter { $0.count > 1 } : ofKind, singles = folds ? ofKind.filter { $0.count == 1 } : []
         let sorted = byFresh ? several.sorted { $0.fresh != $1.fresh ? $0.fresh > $1.fresh : $0.count > $1.count } : several
         let rows = showsSingles ? sorted + singles : sorted
-        SectionTitle("全部标签", detail: "\(ofKind.count.words) 个").plainRow()
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("全部标签").lettered(.section).foregroundStyle(Color.tone(.ink)).accessibilityAddTraits(.isHeader)
+            Text("\(ofKind.count)").font(.subheadline).foregroundStyle(Color.tone(.muted)).monospacedDigit()
+            Spacer(minLength: 0)
+            if !topics.all.isEmpty {
+                Menu {
+                    Picker("排列", selection: $byFresh) {
+                        Text("按篇数").tag(false)
+                        Text("近 30 天新增").tag(true)
+                    }
+                } label: {
+                    HStack(spacing: 4) { Text(byFresh ? "近 30 天新增" : "按篇数"); Image(systemName: "chevron.down").imageScale(.small).accessibilityHidden(true) }
+                        .lettered(.action).foregroundStyle(Color.tone(.accent)).frame(minHeight: 36).contentShape(.rect)
+                }
+            }
+        }
+        .listRowInsets(EdgeInsets(top: 18, leading: 21, bottom: 3, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
         if topics.all.isEmpty {
             Note(text: "暂无主题。写小结时会顺带给文章加标签，也可以在文章末尾自己加。").plainRow()
         } else {
             Chips(choices: [(title: "全部", value: Topics.Kind?.none)] + Topics.Kind.allCases.map { (title: $0.title, value: Optional($0)) }, chosen: [kind]) { kind = $0 }.plainRow()
-            Menu {
-                Picker("排列", selection: $byFresh) {
-                    Text("按篇数").tag(false)
-                    Text("近 30 天新增").tag(true)
-                }
-            } label: {
-                HStack(spacing: 4) { Text(byFresh ? "近 30 天新增" : "按篇数"); Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true) }
-                    .lettered(.status).foregroundStyle(Color.tone(.accent)).frame(minHeight: 44).contentShape(.rect)
-            }
-            .plainRow()
             if ofKind.isEmpty { Note(text: "暂无主题。打开一个主题，可以在「更多」里改分类。").plainRow() }
         }
         // Two beside each other, one with very large letters. A row for each pair, so that a long list is made as it is scrolled.
         let across = size.isAccessibilitySize ? 1 : 2, visible = Array(rows.prefix(shown))
         ForEach(Array(stride(from: 0, to: visible.count, by: across)), id: \.self) { first in
-            HStack(alignment: .top, spacing: 16) {
+            HStack(alignment: .top, spacing: 22) {
                 ForEach(0..<across, id: \.self) { place in
                     if first + place < visible.count { tag(visible[first + place]) } else { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
                 }
             }
-            .plainRow()
+            .listRowInsets(EdgeInsets(top: 0, leading: 21, bottom: 0, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
         }
         if rows.count > shown { Button("继续显示，还有 \((rows.count - shown).words) 个") { shown += 40 }.buttonStyle(RoomyButton()).plainRow() }
         if !singles.isEmpty, !showsSingles { Entry(name: "仅 1 篇的主题", detail: "\(singles.count.words) 个", isLast: true) { showsSingles = true } }
@@ -143,11 +154,11 @@ struct TopicsPage: View {
     private func tag(_ one: Topics.Topic) -> some View {
         Button { step = .topic(one.name) } label: {
             HStack(spacing: 8) {
-                Text(verbatim: one.name).lettered(.shelf).foregroundStyle(Color.tone(.ink)).lineLimit(2).multilineTextAlignment(.leading)
+                Text(verbatim: one.name).lettered(.tag).foregroundStyle(Color.tone(.ink)).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
-                Text(byFresh && one.fresh > 0 ? "新增 \(one.fresh.words)" : "\(one.count.words)").lettered(.status).foregroundStyle(Color.tone(.muted)).monospacedDigit().layoutPriority(1)
+                Text(byFresh && one.fresh > 0 ? "新增 \(one.fresh.words)" : "\(one.count.words)").lettered(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit().layoutPriority(1)
             }
-            .frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
+            .frame(maxWidth: .infinity, minHeight: 46).contentShape(.rect)
             .overlay(alignment: .bottom) { Color.tone(.rule).frame(height: 1) }
         }
         // A row with several buttons would otherwise answer to every tap at once.
@@ -257,7 +268,7 @@ private struct TopicFindPage: View {
                 }
             }
             .foregroundStyle(Color.tone(.muted))
-            .padding(.horizontal, 16).frame(minHeight: 46).background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23))
+            .padding(.horizontal, 16).frame(minHeight: 46).background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23, style: .continuous))
             .padding(.horizontal, 21).padding(.vertical, 6).background(Color.tone(.paper))
         }
         .navigationDestination(item: $topic) { TopicView(name: $0, connection: connection, episodes: episodes) }
@@ -282,6 +293,7 @@ struct TopicView: View {
         let reports = episodes.jobs.filter { if case .review(let review) = $0.work { review.kind == .tag && review.topic == name } else { false } }
         List {
             if let count = articles?.count, count > 0 {
+                Text("\(count.words) 篇").lettered(.meta).foregroundStyle(Color.tone(.muted)).plainRow()
                 HStack(spacing: 24) {
                     if count >= SparkTags.least { Button("写综述") { wish = ReviewWish(kind: .tag, topic: name) } }
                     Button("讨论") { discussing = true }
@@ -303,7 +315,7 @@ struct TopicView: View {
         }
         .pageList().solidTop()
         .overlay { if articles?.isEmpty == true { Text("这个标签下已经没有文章").font(.callout).foregroundStyle(Color.tone(.muted)) } }
-        .smallTitle(articles.map { "\(name) · \($0.count.words) 篇" } ?? name)
+        .smallTitle(name)
         .subPage()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

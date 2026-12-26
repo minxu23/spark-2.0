@@ -50,7 +50,7 @@ struct Sidebar: View {
         Button { open(); place.sidebar = false } label: {
             HStack(spacing: 12) {
                 if let image { Image(systemName: image).foregroundStyle(Color.tone(.accent)).frame(width: 24).accessibilityHidden(true) }
-                Text(title).lettered(.shelf).fontWeight(isChosen ? .bold : nil).foregroundStyle(Color.tone(.ink))
+                Text(title).lettered(.shelf).fontWeight(isChosen ? .bold : .medium).foregroundStyle(Color.tone(.ink))
                 Spacer(minLength: 0)
                 Text(detail).lettered(.status).foregroundStyle(Color.tone(.muted)).monospacedDigit()
             }

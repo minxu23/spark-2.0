@@ -64,12 +64,12 @@ struct PairingView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         VStack(alignment: .leading, spacing: 6) {
             Text("设备名").font(.meta).foregroundStyle(Color.tone(.muted))
             TextField("设备名", text: $label)
                 .padding(.horizontal, 12).frame(minHeight: 44)
-                .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14))
+                .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             Text("电脑上会显示这个名字。").font(.meta).foregroundStyle(Color.tone(.muted))
         }
         Toggle(isOn: $remember) {
@@ -101,7 +101,7 @@ struct PairingView: View {
         Text(verbatim: status.digits ?? "")
             .font(.system(size: 56, weight: .bold, design: .monospaced))
             .frame(maxWidth: .infinity).padding(.vertical, 12)
-            .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14))
+            .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .accessibilityLabel((status.digits ?? "").map(String.init).joined(separator: " "))
         Text("到电脑上确认显示的数字和这里一致，再点「允许」。数字不同就点「拒绝」。")
         HStack(spacing: 10) {

@@ -11,7 +11,7 @@ import SwiftUI
 ///     }
 ///     .pageList()
 ///     .bluePage("复盘") { ToolbarItem { … } }
-struct BlueTop<Buttons: View, Lines: View, Content: View>: View {
+struct BlueTop<Buttons: View, Lines: View, Content: View, Bar: View>: View {
     let title: String
     /// Top right, on a phone. A wider window has them in the bar of the system, which `bluePage` takes.
     @ViewBuilder let buttons: Buttons
@@ -20,44 +20,86 @@ struct BlueTop<Buttons: View, Lines: View, Content: View>: View {
     /// Under the title. It has the height that is left: what does not fit is cut off, and a `Spacer` holds something at the lower edge.
     @ViewBuilder let content: Content
 
-    init(_ title: String, @ViewBuilder buttons: () -> Buttons, @ViewBuilder lines: () -> Lines, @ViewBuilder content: () -> Content) {
-        (self.title, self.buttons, self.lines, self.content) = (title, buttons(), lines(), content())
+    /// The long white box of the page. It stands at the lower edge, whatever is above it, so that it never moves between the pages.
+    @ViewBuilder let bar: Bar
+
+    init(_ title: String, @ViewBuilder buttons: () -> Buttons, @ViewBuilder lines: () -> Lines, @ViewBuilder content: () -> Content, @ViewBuilder bar: () -> Bar) {
+        (self.title, self.buttons, self.lines, self.content, self.bar) = (title, buttons(), lines(), content(), bar())
     }
 
-    @Environment(\.isPhone) private var isPhone
+    @Environment(\.isPhone) private var isOnePage
+    @Environment(\.hasRail) private var hasRail
+    /// Whether the top is that of a phone.
+    private var isPhone: Bool { isOnePage && !hasRail }
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.topRoom) private var room
+    @Environment(\.blueWash) private var isWash
+    @Environment(\.isPadTop) private var isPadTop
 
     var body: some View {
+        // In the light a wider window has a card with its title above it. In the dark no window has one.
+        let isCard = !isPhone && !isWash
         let height = BlueTopMeasure.height(isPhone: isPhone, size: size)
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                Text(title).lettered(.page).lineLimit(1).accessibilityAddTraits(.isHeader)
-                    .dynamicTypeSize(...DynamicTypeSize.accessibility1).accessibilityShowsLargeContentViewer()
-                Spacer(minLength: 0)
-                // A row of a list with plain buttons would press all of them at once.
-                if isPhone { HStack(spacing: 0) { buttons }.buttonStyle(RoundButton()).floating().fixedSize() }
+        VStack(spacing: 0) {
+            if isPadTop {
+                // The title stands in the row of `PadTop`, which stays.
+                Color.clear.frame(height: BlueTopMeasure.titleRow + BlueTopMeasure.cardGap + BlueTopMeasure.padGap).accessibilityHidden(true)
+            } else if !isPhone {
+                titleRow.foregroundStyle(Color.tone(.ink)).padding(.horizontal, BlueTopMeasure.margin)
+                    .padding(.top, BlueTopMeasure.openTop).padding(.bottom, BlueTopMeasure.cardGap + 2)
             }
-            .frame(minHeight: 51)
-            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .foregroundStyle(Color.onBlue)
-        .padding(.horizontal, 21).padding(.bottom, 18)
-        .padding(.top, isPhone ? room : 6)
-        .frame(height: height, alignment: .top)
-        .background {
-            ZStack {
-                BlueGround()
-                lines.foregroundStyle(.white).opacity(0.3).allowsHitTesting(false).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                if isPhone { titleRow.foregroundStyle(Color.onBlue) }
+                // Given no more than what is left, so that it can not push the box down.
+                content.frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading).foregroundStyle(Color.onBlue)
+                    // What stands on a card is laid out for one, on a closed Duo too.
+                    .environment(\.isPhone, isPhone)
+                bar.environment(\.isPhone, isPhone)
             }
+            // The same without a card, in the dark.
+            .padding(.horizontal, isPhone ? BlueTopMeasure.margin : 22)
+            // The design starts the title 54 below the edge, also where the status bar ends sooner.
+            .padding(.top, isPhone ? max(room, BlueTopMeasure.titleTop) : 20)
+            .padding(.bottom, BlueTopMeasure.foot)
+            .frame(height: height, alignment: .top)
+            .background {
+                ZStack {
+                    // In the dark the colour is painted behind the whole list, by `bluePage`.
+                    if !isWash { Color.tone(.accent) }
+                    lines.foregroundStyle(.white).opacity(0.3).allowsHitTesting(false).accessibilityHidden(true)
+                        // Without a card the lines must not end in an edge.
+                        .mask(LinearGradient(stops: [.init(color: isWash && !isPhone ? .clear : .black, location: 0), .init(color: .black, location: 0.12),
+                                                     .init(color: .black, location: 0.88), .init(color: isWash && !isPhone ? .clear : .black, location: 1)],
+                                             startPoint: .leading, endPoint: .trailing))
+                }
+            }
+            .clipShape(.rect(cornerRadius: isCard ? BlueTopMeasure.radius : 0, style: .continuous))
+            .padding(.horizontal, isPhone ? 0 : BlueTopMeasure.margin)
         }
-        .clipShape(.rect(cornerRadius: isPhone ? 0 : 24))
-        .padding(.horizontal, isPhone ? 0 : 16).padding(.vertical, isPhone ? 0 : 8)
+        .padding(.bottom, isPhone ? 0 : 8)
         .background {
             GeometryReader { Color.clear.preference(key: BlueTopEdgeKey.self, value: $0.frame(in: .global).minY) }
         }
         .selectionDisabled()
-        .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.tone(.paper))
+        .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(PageRowGround())
+    }
+
+    private var titleRow: some View {
+        HStack(spacing: 12) {
+            Text(title).lettered(.page).lineLimit(1).accessibilityAddTraits(.isHeader)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1).accessibilityShowsLargeContentViewer()
+                .padding(.top, 7)
+            Spacer(minLength: 0)
+            // A row of a list with plain buttons would press all of them at once.
+            if isPhone { HStack(spacing: 0) { buttons }.buttonStyle(RoundButton()).floating().fixedSize() }
+        }
+        .frame(minHeight: BlueTopMeasure.titleRow, alignment: .top)
+    }
+}
+
+extension BlueTop where Bar == EmptyView {
+    init(_ title: String, @ViewBuilder buttons: () -> Buttons, @ViewBuilder lines: () -> Lines, @ViewBuilder content: () -> Content) {
+        self.init(title, buttons: buttons, lines: lines, content: content) { EmptyView() }
     }
 }
 
@@ -67,9 +109,29 @@ struct BlueTopEdgeKey: PreferenceKey {
     static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = value ?? nextValue() }
 }
 
+/// The measures of the design that the three pages share. `手机版设计原则与开发规范`, 2026-12-26.
 enum BlueTopMeasure {
-    /// The heights with letters of an ordinary size. The design may still move them.
+    /// The heights with letters of an ordinary size: of the screen's top on a phone, of the card on a wider window.
     static let phone: CGFloat = 340, card: CGFloat = 244
+    /// The corners of the card, continuous.
+    static let radius: CGFloat = 26
+    /// The long white box of the three pages, and what lies under it. So it stands 268 below the upper edge of a phone
+    /// and 172 below that of a card, whatever is above it. 「三页白色长条的位置」.
+    static let barHeight: CGFloat = 52, foot: CGFloat = 20
+    /// At both sides of a page, and of the card.
+    static let margin: CGFloat = 21
+    /// Above the title on an open Duo.
+    static let openTop: CGFloat = 12
+    /// What the pages of a Duo add to the margins: they are 24 from the sides.
+    static let duoSide: CGFloat = 3
+    /// The row of the large title, and what lies between it and a card.
+    static let titleRow: CGFloat = 51, cardGap: CGFloat = 10
+    /// Where the row of the title begins on a phone, and how much more lies over a card on an iPad.
+    static let titleTop: CGFloat = 54, padGap: CGFloat = 4
+    /// The widest a page without a column gets: 660 between its margins.
+    static let widest: CGFloat = 660 + 2 * margin
+    /// How far down the colour of the dark reaches, from the upper edge of the screen.
+    static let wash: CGFloat = 640
 
     /// Of the screen's top on a phone, of the card on a wider window. It grows with very large letters only, and by their size alone,
     /// so that the three pages stay alike.
@@ -86,59 +148,109 @@ enum BlueTopMeasure {
     }
 }
 
-/// The accent in the light, one wash of it that ends in the page in the dark.
-struct BlueGround: View {
-    @Environment(\.colorScheme) private var scheme
-
+/// The colour of the dark appearance: it starts at the upper edge of the screen and ends in the page.
+struct BlueWash: View {
     var body: some View {
-        if scheme == .dark {
-            LinearGradient(colors: [Color.tone(.accent).opacity(0.4), .clear], startPoint: .top, endPoint: .bottom).background(Color.tone(.paper))
-        } else {
-            Color.tone(.accent)
-        }
+        LinearGradient(stops: zip(Self.stops(appearance.palette), [0, 0.45, 0.75, 1]).map { .init(color: $0, location: $1) },
+                       startPoint: .top, endPoint: .bottom)
+            .frame(height: BlueTopMeasure.wash)
+            .allowsHitTesting(false).accessibilityHidden(true)
     }
+
+    /// The last is the colour of the page.
+    static func stops(_ palette: Palette) -> [Color] {
+        let hex: [UInt32] = switch palette {
+        case .cloud: [0x2C4274, 0x283557, 0x232A3C]
+        case .pine: [0x1F5240, 0x20423A, 0x212F30]
+        case .ocean: [0x23457F, 0x1C335F, 0x162342]
+        case .forest: [0x1D5B4D, 0x1A453C, 0x162D2A]
+        }
+        return hex.map { Color(red: Double($0 >> 16) / 255, green: Double($0 >> 8 & 255) / 255, blue: Double($0 & 255) / 255) } + [Color.tone(.paper)]
+    }
+}
+
+/// The page colour behind a row, or nothing where the colour of the dark is painted behind the list.
+struct PageRowGround: View {
+    @Environment(\.blueWash) private var isWash
+    /// A page that was pushed over such a page has no colour of its own.
+    @Environment(\.isPresented) private var isPresented
+
+    var body: some View { isWash && !isPresented ? Color.clear : Color.tone(.paper) }
 }
 
 extension Color {
     /// Words on the blue top. In the dark those of the page.
     static var onBlue: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.ink, of: appearance.palette) : .white }) }
     /// Words of less weight there.
-    static var onBlueFaint: Color { onBlue.opacity(0.78) }
+    static var onBlueFaint: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.muted, of: appearance.palette) : UIColor(white: 1, alpha: 0.78) }) }
     /// The ground of a button or a card that lies on the blue.
-    static var onBlueFill: Color { Color.white.opacity(0.18) }
+    static var onBlueFill: Color { Color.white.opacity(0.17) }
     /// A field to write or search in: white in the light.
-    static var blueField: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.1) : .white }) }
+    static var blueField: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.bar, of: appearance.palette) : .white }) }
+    /// The icon of a button there: in the dark the accent.
+    static var blueIcon: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.accent, of: appearance.palette) : .white }) }
+    /// The disc of a source in the brief.
+    static var sourceMark: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.accent, of: appearance.palette) : UIColor(white: 1, alpha: 0.92) }) }
+    /// The box to ask in on 「今天」.
+    static var askField: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.soft, of: appearance.palette) : .white }) }
 }
 
-/// Rings around a point beyond the upper right corner, for 「今天」. None in the dark.
+/// Five wide rings around a point near the upper right buttons, for 「今天」. None in the dark.
 struct TopRings: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.isPhone) private var isOnePage
+    @Environment(\.hasRail) private var hasRail
+    /// Whether the top is that of a phone.
+    private var isPhone: Bool { isOnePage && !hasRail }
+    @Environment(\.topRoom) private var room
 
     var body: some View {
         Canvas { context, size in
-            let centre = CGPoint(x: size.width - 34, y: 46)
-            for radius in stride(from: CGFloat(26), through: 250, by: 28) {
-                context.stroke(Path(ellipseIn: CGRect(x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2)), with: .foreground, lineWidth: 1)
+            let centre = CGPoint(x: size.width - 95, y: isPhone ? room + 89 : 143)
+            // Fainter outwards. The whole layer is shown at three tenths, so these are 0.12 to 0.042 in the end.
+            for (radius, strength) in [(15.75, 0.40), (45, 0.33), (74.25, 0.27), (103.5, 0.20), (127, 0.14)] as [(CGFloat, Double)] {
+                var ring = context
+                ring.opacity = strength
+                ring.stroke(Path(ellipseIn: CGRect(x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2)), with: .foreground, lineWidth: 12.4)
             }
         }
         .opacity(scheme == .dark ? 0 : 1)
     }
 }
 
-/// A row of book spines along the top that comes out from left to right, for 「书架」.
-struct TopSpines: View {
+/// Light that falls from above on the middle of a blue card. None in the dark.
+struct TopLight: View {
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         Canvas { context, size in
-            let widths: [CGFloat] = [16, 11, 22, 13, 18, 9, 15], heights: [CGFloat] = [104, 86, 118, 94, 110, 78, 98]
-            var x: CGFloat = 8, number = 0
-            while x < size.width {
-                let width = widths[number % widths.count], height = heights[number % heights.count]
-                context.stroke(Path(roundedRect: CGRect(x: x, y: -6, width: width, height: height + 6), cornerRadius: 2), with: .foreground, lineWidth: 1)
-                x += width + 5
-                number += 1
+            // An ellipse that reaches 1.3 widths to the sides and 1.1 heights down.
+            let radius = size.width * 1.3
+            guard radius > 0 else { return }
+            context.translateBy(x: size.width / 2, y: 0)
+            context.scaleBy(x: 1, y: size.height * 1.1 / radius)
+            let light = Gradient(stops: [.init(color: .white.opacity(0.24), location: 0), .init(color: .white.opacity(0.08), location: 0.55), .init(color: .white.opacity(0), location: 1)])
+            context.fill(Path(CGRect(x: -radius, y: 0, width: radius * 2, height: radius * 2)), with: .radialGradient(light, center: .zero, startRadius: 0, endRadius: radius))
+        }
+        .opacity(scheme == .dark ? 0 : 1).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// Three bands that hang from the upper edge at the right, for 「书架」. None in the dark.
+struct TopDrapes: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Canvas { context, size in
+            // White from 0.13 just above the edge down to nothing. The whole layer is shown at three tenths.
+            let paint = GraphicsContext.Shading.linearGradient(Gradient(colors: [.white.opacity(0.13 / 0.3), .white.opacity(0)]),
+                                                               startPoint: CGPoint(x: 0, y: -12), endPoint: CGPoint(x: 0, y: 220))
+            // How far left of the right edge, how wide, and where each ends.
+            for (right, width, foot) in [(168, 30, 128), (122, 50, 228), (58, 34, 168)] as [(CGFloat, CGFloat, CGFloat)] {
+                context.fill(Path(roundedRect: CGRect(x: size.width - right, y: -20, width: width, height: foot + 20), cornerRadius: 10), with: paint)
             }
         }
-        .mask(LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing))
+        .opacity(scheme == .dark ? 0 : 1)
     }
 }
 
@@ -160,11 +272,26 @@ struct BlueTileLabel: View {
     var body: some View {
         // In a narrow column the icon goes first, and then the letters shrink.
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 9) {
-                image.foregroundStyle(icon).accessibilityHidden(true)
+            HStack(spacing: 0) {
+                image.foregroundStyle(icon).accessibilityHidden(true).padding(.trailing, 10)
                 name.fixedSize()
-                Spacer(minLength: 4)
+                Spacer(minLength: 6)
                 count
+            }
+            // A narrow column first draws the three closer together.
+            HStack(spacing: 0) {
+                image.foregroundStyle(icon).accessibilityHidden(true).padding(.trailing, 4)
+                name.fixedSize()
+                Spacer(minLength: 2)
+                count
+            }
+            // The icon says what the word at the right says, so with very large letters that word goes and the name stays whole.
+            if keepsIcon {
+                HStack(spacing: 4) {
+                    image.foregroundStyle(icon).accessibilityHidden(true)
+                    name.fixedSize()
+                    Spacer(minLength: 0)
+                }
             }
             HStack(spacing: 4) {
                 if keepsIcon { image.foregroundStyle(icon).accessibilityHidden(true) }
@@ -175,9 +302,9 @@ struct BlueTileLabel: View {
         }
     }
 
-    private var name: some View { Text(title).lettered(.shelf).lineLimit(1) }
+    private var name: some View { Text(title).lettered(.tile).lineLimit(1) }
     @ViewBuilder private var count: some View {
-        if let words { Text(words).lettered(.meta).lineLimit(1).monospacedDigit().opacity(0.72) }
+        if let words { Text(words).lettered(.status).lineLimit(1).monospacedDigit().opacity(0.78) }
     }
 }
 
@@ -185,11 +312,24 @@ struct BlueTileLabel: View {
 struct FixedTileStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .environment(\.tileIcon, .onBlue)
+            .environment(\.tileIcon, .blueIcon)
             .foregroundStyle(Color.onBlue)
-            .padding(.horizontal, 11).frame(maxWidth: .infinity, minHeight: 50)
-            .background(Color.onBlueFill, in: .rect(cornerRadius: 14))
+            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 50)
+            .background { TileGround() }
             .contentShape(.rect).opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+/// The same look as white at 17 of 100 over the blue, but opaque in the light, so that the drapes of the shelf pass behind.
+private struct TileGround: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        ZStack {
+            if scheme == .light { shape.fill(Color.tone(.accent)) }
+            shape.fill(Color.onBlueFill)
+        }
     }
 }
 
@@ -202,8 +342,8 @@ struct JoinedTileStyle: ButtonStyle {
         configuration.label
             .environment(\.tileIcon, Color.tone(isOffline ? .muted : .accent))
             .foregroundStyle(Color.tone(.ink))
-            .padding(.horizontal, 11).frame(maxWidth: .infinity, minHeight: 50)
-            .background(Color.tone(isOpen ? .side : .soft), in: .rect(cornerRadius: 16))
+            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 50)
+            .background(Color.tone(isOpen ? .side : .soft), in: .rect(cornerRadius: 16, style: .continuous))
             .contentShape(.rect).opacity(configuration.isPressed ? 0.6 : 1)
     }
 }

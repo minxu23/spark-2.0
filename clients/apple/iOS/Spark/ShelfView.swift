@@ -16,8 +16,20 @@ struct ShelfView: View {
     @Environment(MobileSession.self) private var session
     @Environment(Vault.self) private var vault
     @Environment(\.isPhone) private var isPhone
+    @Environment(\.hasRail) private var hasRail
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        // The bar at the side of a closed Duo takes its buttons from the one stack that is shown, so there the topics
+        // pages take the place of the shelf instead of lying over it.
+        if place.topics, hasRail, let episodes {
+            NavigationStack { TopicsPage(connection: connection, episodes: episodes) { place.topics = false } }
+        } else {
+            shelfColumns
+        }
+    }
+
+    @ViewBuilder private var shelfColumns: some View {
         @Bindable var place = place
         let base = place.base ?? ShelfFilter(), list = connection.list(base)
         NavigationSplitView(columnVisibility: $columns) {
@@ -25,12 +37,11 @@ struct ShelfView: View {
                 .navigationDestination(item: $place.visit) { key in
                     if let page = connection.page(key) { ReaderView(page: page).id(key) }
                 }
-                // Over the overview on a phone. Elsewhere they take the column of the article, which has room for them.
-                .navigationDestination(isPresented: Binding(get: { place.topics && width == .compact }, set: { if !$0, width == .compact { place.topics = false } })) {
-                    if let episodes { TopicsPage(connection: connection, episodes: episodes) }
-                }
                 .navigationDestination(isPresented: $place.vault) { VaultPage() }
-                .columnButton()
+                // The bar at the side of a Duo is beside the column, yet the split view still keeps room for it here.
+                .ignoresSafeArea(.container, edges: place.showsColumn && !place.isFull ? .trailing : [])
+                // Where the column stands, it has the buttons.
+                .columnButton(!place.showsColumn)
                 .paperBehindTabs()
                 .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
         } content: {
@@ -50,14 +61,23 @@ struct ShelfView: View {
                 .listWidth(upTo: place.fold)
         } detail: {
             if place.topics, width != .compact, let episodes {
-                NavigationStack { TopicsPage(connection: connection, episodes: episodes) }.besideFold()
+                NavigationStack { TopicsPage(connection: connection, episodes: episodes).columnButton(isPad) }.besideFold()
             } else {
                 ReadingColumn(connection: connection, selection: place.shelf)
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .accessibilityHidden(place.topics && width == .compact)
+        // Over the overview on a phone, in a stack of their own: on the single column of the split view a second page
+        // pushed from them never stops laying out. Elsewhere they take the column of the article.
+        .overlay {
+            if place.topics, width == .compact, let episodes {
+                NavigationStack { TopicsPage(connection: connection, episodes: episodes) { place.topics = false } }.transition(.move(edge: .trailing))
+            }
+        }
+        .animation(.default, value: place.topics && width == .compact)
         // Beside the bar as well, whose search field would run across it. An article has a column of its own.
-        .besideColumn(!place.isFull) { ShelfColumn(connection: connection) }
+        .besideColumn(!place.isFull, washed: place.base == nil && !place.topics && !place.vault) { ShelfColumn(connection: connection).edgeButtons { AddMenu(adding: $adding) } }
         // A phone keeps the list ready behind the overview. It reads only what was opened.
         .reads(place.base == nil && width == .compact || base.list == .recent ? nil : list, of: connection)
         .task(id: base) { if base.list == .recent { await connection.loadOpened() } }
@@ -88,6 +108,8 @@ struct ShelfView: View {
         }
     }
 
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
     private var episodes: Episodes? { connection.isLocal ? session.episodes : nil }
 
     private var fitting: NavigationSplitViewVisibility {
@@ -102,21 +124,22 @@ struct ShelfView: View {
                 Note(text: problem, action: ("重试", { Task { await connection.facets.load() } })).plainRow()
             }
             if let facets = connection.facets.value {
+                // One card holds the categories, and the ways to everything.
                 TitledSection {
                     ForEach(connection.shelves, id: \.self) { filter in
                         let unread = connection.unread(of: filter) ?? 0
-                        row(filter, unread > 0 ? "\(unread.words) 篇未读" : "\((connection.count(of: filter) ?? 0).words) 篇")
+                        row(filter, unread > 0 ? "\(unread.words) 篇未读" : "\((connection.count(of: filter) ?? 0).words) 篇", isFirst: filter == connection.shelves.first)
                     }
-                    if !isPhone { row(ShelfFilter(list: .recent)) }
-                    row(ShelfFilter(), "\(facets.total.words) 篇", isLast: !connection.canWrite)
+                    if !isPhone { row(ShelfFilter(list: .recent), isFirst: connection.shelves.isEmpty) }
+                    row(ShelfFilter(), "\(facets.total.words) 篇", isFirst: connection.shelves.isEmpty && isPhone, isLast: !connection.canWrite)
                     if connection.canWrite { trash }
                 } header: {
-                    SectionTitle("分类", detail: "共 \(facets.total.words) 篇")
+                    SectionTitle("分类", isFirst: true)
                 }
             }
             // What a service adds lies under the categories.
             if connection.guests != nil || !connection.isLocal, connection.hasLists {
-                joined(connection.facets.value).plainRow().listRowInsets(EdgeInsets(top: 18, leading: 21, bottom: 0, trailing: 21))
+                joined(connection.facets.value).plainRow().listRowInsets(EdgeInsets(top: 16, leading: 21, bottom: 0, trailing: 21))
             }
         }
         .pageList()
@@ -129,26 +152,29 @@ struct ShelfView: View {
         .sheet(isPresented: $trashing) { TrashView(connection: connection, other: connection.guests?.service) }
         .adds($adding, to: connection)
         .bluePage("书架") { AddMenu(adding: $adding) } tools: {
-            ToolbarItem(placement: .topBarTrailing) { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: false) } }
-            ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding) }
+            if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding).tint(Color.tone(.ink)) } }
         }
     }
 
-    /// The blue part: on a phone the box to search in, and the fixed buttons.
+    /// The blue part: the fixed buttons, and at the lower edge the box to search in.
     private var top: some View {
-        BlueTop("书架") { AddMenu(adding: $adding) } lines: { TopSpines() } content: {
-            VStack(spacing: 12) {
-                if isPhone {
-                    Button { place.search(ShelfFilter(), isPhone: true) } label: {
-                        HStack(spacing: 10) { Image(.search).accessibilityHidden(true); Text("搜索"); Spacer(minLength: 0) }
-                            .foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).frame(minHeight: 50)
-                            .background(Color.blueField, in: .rect(cornerRadius: 25)).contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                }
-                // Before anything is counted as well, so that nothing moves.
-                if connection.hasLists || connection.isLocal { tiles(connection.facets.value) }
+        BlueTop("书架") { AddMenu(adding: $adding) } lines: { TopDrapes() } content: {
+            // Before anything is counted as well, so that nothing moves.
+            if connection.hasLists || connection.isLocal {
+                tiles(connection.facets.value)
+                    // The design puts them 31 below the title of a phone, and 35 below the edge of a card.
+                    .padding(.top, isPhone && !hasRail ? 31 : 15)
+                    .padding(.horizontal, isPhone && !hasRail ? 0 : -4)
+                    // There is room for two rows of them above the box.
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             }
+        } bar: {
+            Button { place.search(ShelfFilter(), isPhone: isPhone) } label: {
+                HStack(spacing: 10) { Image(.search).accessibilityHidden(true); Text("搜索"); Spacer(minLength: 0) }
+                    .lettered(.field).foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).frame(minHeight: BlueTopMeasure.barHeight)
+                    .background(Color.blueField, in: Capsule()).contentShape(.rect)
+            }
+            .buttonStyle(.plain).dynamicTypeSize(...DynamicTypeSize.accessibility2)
         }
     }
 
@@ -176,7 +202,7 @@ struct ShelfView: View {
         let lists = facets?.lists
         var all = [part(.starred, Image(.star), lists.map { connection.count(.starred, service: $0.starred).words }),
                    part(.later, Image(.later), lists.map { connection.count(.later, service: $0.later).words }),
-                   Tile(title: "保险箱", icon: Image(systemName: vault.isOpen ? "lock.open" : "lock"), count: "", isOpen: false, open: {
+                   Tile(title: "保险箱", icon: Image(systemName: vault.isOpen ? "lock.open" : "lock"), count: vault.isOpen ? "已解锁" : "已锁定", isOpen: false, open: {
                        (place.base, place.shelf, place.visit, place.topics, place.vault) = (nil, nil, nil, false, true)
                    }, state: vault.isOpen ? "已解锁" : "已锁上")]
         if episodes != nil {
@@ -186,10 +212,11 @@ struct ShelfView: View {
         }
         // Where only a service is shown, 「复盘」 has no notes, so they stay here.
         if !connection.isLocal, connection.hasLists { all.append(part(.notes, Image(.notes), lists?.notes.words)) }
-        return rows(all) { tile in
+        // Two in a row on the blue with very large letters too, or they would reach the box.
+        return rows(all, columns: 2, spacing: 14) { tile in
             Button(action: tile.open) { BlueTileLabel(tile.title, image: tile.icon, words: tile.count.isEmpty ? nil : tile.count, keepsIcon: tile.state != nil) }
                 .buttonStyle(FixedTileStyle())
-                .overlay { if tile.isOpen { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.onBlue, lineWidth: 2) } }
+                .overlay { if tile.isOpen { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.onBlue, lineWidth: 2) } }
         }
     }
 
@@ -206,9 +233,9 @@ struct ShelfView: View {
     }
 
     /// Two in a row, one with very large letters.
-    private func rows(_ all: [Tile], @ViewBuilder button: @escaping (Tile) -> some View) -> some View {
-        let columns = tileColumns
-        return VStack(spacing: 10) {
+    private func rows(_ all: [Tile], columns: Int? = nil, spacing: CGFloat = 10, @ViewBuilder button: @escaping (Tile) -> some View) -> some View {
+        let columns = columns ?? tileColumns
+        return VStack(spacing: spacing) {
             ForEach(Array(stride(from: 0, to: all.count, by: columns)), id: \.self) { start in
                 let row = Array(all[start..<min(start + columns, all.count)])
                 HStack(spacing: 10) {
@@ -225,27 +252,29 @@ struct ShelfView: View {
     /// Not a part of the shelf, so it opens over it.
     private var trash: some View {
         Button { trashing = true } label: {
-            HStack {
+            HStack(spacing: 11) {
                 Text("废纸篓").lettered(.shelf).foregroundStyle(Color.tone(.ink))
                 Spacer()
                 if width == .compact { Chevron() }
             }
-            .frame(minHeight: 44).contentShape(.rect)
+            .frame(minHeight: 50).contentShape(.rect)
         }
-        .buttonStyle(.plain).linedRow(top: 5, bottom: 5, isLast: true)
+        .buttonStyle(.plain).selectionDisabled()
+        .cardRow(isLast: true)
     }
 
-    private func row(_ filter: ShelfFilter, _ detail: String = "", isLast: Bool = false) -> some View {
+    private func row(_ filter: ShelfFilter, _ detail: String = "", isFirst: Bool = false, isLast: Bool = false) -> some View {
         let selected = (place.base ?? ShelfFilter()) == filter && width != .compact
-        return HStack(spacing: 12) {
-            Text(filter.title).lettered(.shelf).fontWeight(selected ? .bold : nil).foregroundStyle(Color.tone(.ink))
+        return HStack(spacing: 11) {
+            Text(filter.title).lettered(.shelf).fontWeight(selected ? .bold : .medium).foregroundStyle(Color.tone(.ink))
             Spacer(minLength: 0)
             Text(detail).lettered(.status).foregroundStyle(Color.tone(.muted)).monospacedDigit()
             if width == .compact { Chevron() }
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: 50)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
-        .itemRow(filter, selected: selected, top: 5, bottom: 5, isLast: isLast)
+        .tag(filter)
+        .cardRow(isFirst: isFirst, isLast: isLast, selected: selected)
     }
 }
 

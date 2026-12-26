@@ -40,6 +40,9 @@ struct ReviewView: View {
             Group {
                 if connection.isLocal { ReviewOverview(connection: connection) } else { ServiceReview(connection: connection) }
             }
+            // As in 「书架」.
+            .ignoresSafeArea(.container, edges: place.showsColumn && !place.isFull ? .trailing : [])
+            .columnButton(!place.showsColumn)
             .paperBehindTabs()
             .listWidth(upTo: place.fold)
             .onAppear { overviewShown = true }
@@ -48,6 +51,11 @@ struct ReviewView: View {
             detail
         }
         .navigationSplitViewStyle(.balanced)
+        .besideColumn(!place.isFull, washed: place.review == nil) {
+            ReviewColumn(connection: connection).edgeButtons {
+                Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) }
+            }
+        }
         .onChange(of: place.review, initial: true) { front = place.review == nil ? .sidebar : .detail }
         // Going back on a phone closes what was open. A page that goes back inside the column says the same
         // while the overview is not there. Without a correction the column would lose what it shows.
@@ -59,6 +67,8 @@ struct ReviewView: View {
         // What was interrupted goes on, as on the page of all tasks.
         .task { episodes?.resume() }
     }
+
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     private var episodes: Episodes? { connection.isLocal ? session.episodes : nil }
 
@@ -79,7 +89,7 @@ struct ReviewView: View {
             }
         case .notes, .reports, .topics, .marks:
             if let episodes, let choice = place.review {
-                NavigationStack { side(choice, episodes) }
+                NavigationStack { side(choice, episodes).columnButton(isPad) }
                     .besideFold()
                     .id(choice)
             }
@@ -109,28 +119,29 @@ private struct ServiceReview: View {
     let connection: Connection
     @Environment(Place.self) private var place
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.isPhone) private var isPhone
 
     var body: some View {
         @Bindable var place = place
         Group {
             if let research = connection.research {
                 List(selection: $place.review) {
-                    ResearchTop.row(research) { find }
-                    ResearchFront(research: research, asks: false, articles: nil)
+                    ResearchTop.row(research, asks: false, articles: nil) { find }
+                    ResearchFront(research: research)
                     rows
                 }
-                .pageList().centred()
+                .pageList()
                 .refreshable { await research.load(); await research.loadFront(); await load() }
-                .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
+                .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find.tint(Color.tone(.ink)) } } }
             } else {
                 List(selection: $place.review) {
                     BlueTop("复盘", buttons: { find }, lines: { EmptyView() }) { newest }
                     rows
                 }
-                .pageList().centred()
+                .pageList()
                 .overlay(alignment: .bottom) { if loading, connection.sessions.value == nil, connection.reports.items.isEmpty { ProgressView("正在读取…").padding(.bottom, 90) } }
                 .refreshable { await load() }
-                .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
+                .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find.tint(Color.tone(.ink)) } } }
             }
         }
         .task { if !connection.reports.loaded, connection.sessions.value == nil { await load() } }

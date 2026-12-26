@@ -68,7 +68,7 @@ struct SearchView: View {
                 }
             }
             .foregroundStyle(Color.tone(.muted))
-            .padding(.horizontal, 16).frame(minHeight: 46).background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23))
+            .padding(.horizontal, 16).frame(minHeight: 46).background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23, style: .continuous))
             Button("取消") { place.finding = nil }.buttonStyle(RoomyButton()).fontWeight(.semibold)
         }
         .padding(.horizontal, 21).padding(.top, 4).padding(.bottom, 6)

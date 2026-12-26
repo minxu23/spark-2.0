@@ -122,7 +122,7 @@ struct RelatedRows: View {
 }
 
 /// Every change is kept at once, so closing the sheet loses nothing.
-private struct ReflectionEditor: View {
+struct ReflectionEditor: View {
     let page: ReaderPage
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
@@ -135,7 +135,7 @@ private struct ReflectionEditor: View {
                     .focused($focused).modifier(Written(page: page, isWriting: focused))
                     .scrollContentBackground(.hidden)
                     .padding(8)
-                    .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14))
+                    .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityLabel("读后感")
                 if let problem = page.notesProblem { Note(text: problem) }
                 if page.canSync, text.unicodeScalars.count > ReaderPage.reflectionLimit {

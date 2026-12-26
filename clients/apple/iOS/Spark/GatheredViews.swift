@@ -309,7 +309,7 @@ private struct TalkRow: View {
                 if picks { PickMark(isOn: choice?.has([talk.item]) == true) }
                 if let number { Text("\(number)").font(.subheadline).monospacedDigit().foregroundStyle(Color.tone(.muted)).frame(minWidth: 22, alignment: .leading) }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(simplified: talk.title).lettered(isRead ? .readTitle : .title).fontWeight(chosen ? .bold : nil)
+                    Text(simplified: talk.title).lettered(isRead ? .readTitle : .title).fontWeight(chosen ? .bold : isRead ? .regular : .semibold)
                         .foregroundStyle(Color.tone(isRead ? .muted : .ink)).lineLimit(3)
                     if !talk.by.isEmpty { Text(simplified: talk.by).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(1) }
                     if !facts.isEmpty { Text(simplified: facts).lettered(.meta).foregroundStyle(Color.tone(.muted)) }

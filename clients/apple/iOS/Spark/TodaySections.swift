@@ -79,7 +79,7 @@ struct SyncQuestion: View {
             }
             .font(.callout).foregroundStyle(Color.tone(.ink))
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 12)
-            .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 16))
+            .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .plainRow()
         }
     }
@@ -91,7 +91,11 @@ struct SectionTitle: View {
     let action: (title: String, run: () -> Void)?
     @Environment(\.dynamicTypeSize) private var textSize
 
-    init(_ title: String, detail: String = "", action: (title: String, run: () -> Void)? = nil) { (self.title, self.detail, self.action) = (title, detail, action) }
+    /// The first title under a blue top stands a little further from it than the others from their rows.
+    @Environment(\.isAside) private var isAside
+    var isFirst = false
+
+    init(_ title: String, detail: String = "", isFirst: Bool = false, action: (title: String, run: () -> Void)? = nil) { (self.title, self.detail, self.isFirst, self.action) = (title, detail, isFirst, action) }
 
     var body: some View {
         if let action {
@@ -102,15 +106,15 @@ struct SectionTitle: View {
                 Button(action.title, action: action.run).font(.subheadline.weight(.semibold)).foregroundStyle(Color.tone(.accent)).buttonStyle(.plain)
                     .frame(minWidth: 44, alignment: .trailing).padding(.vertical, 13).contentShape(.rect).padding(.vertical, -13)
             }
-            .textCase(nil).listRowInsets(Self.insets)
+            .textCase(nil).listRowInsets(insets)
         } else { plain }
     }
 
-    private static let insets = EdgeInsets(top: 24, leading: 21, bottom: 4, trailing: 21)
-    private func title(_ text: Text) -> some View { text.lettered(.section).foregroundStyle(Color.tone(.ink)) }
+    private var insets: EdgeInsets { EdgeInsets(top: isFirst ? 30 : 24, leading: 21, bottom: 0, trailing: 21) }
+    private func title(_ text: Text) -> some View { text.lettered(.section).foregroundStyle(Color.tone(isAside ? .muted : .ink)) }
 
     @ViewBuilder private var plain: some View {
-        let name = Text(title).lettered(.section).foregroundStyle(Color.tone(.ink))
+        let name = Text(title).lettered(.section).foregroundStyle(Color.tone(isAside ? .muted : .ink))
         let more = Text(detail).lettered(.meta).foregroundStyle(Color.tone(.muted))
         Group {
             if textSize.isAccessibilitySize, !detail.isEmpty {
@@ -121,7 +125,7 @@ struct SectionTitle: View {
         }
         .textCase(nil)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-        .listRowInsets(Self.insets)
+        .listRowInsets(insets)
     }
 }
 
@@ -161,9 +165,9 @@ struct Chips<Value: Hashable>: View {
                     Button { choose(choice.value) } label: {
                         // Inside the button, so that a finger may land beside the word.
                         Text(choice.title)
-                            .font(.subheadline.weight(on ? .semibold : .regular))
+                            .font(.footnote.weight(on ? .semibold : .regular))
                             .foregroundStyle(Color.tone(on ? .accent : .ink))
-                            .padding(.horizontal, 14).padding(.vertical, 6).frame(minWidth: 44, minHeight: 36)
+                            .padding(.horizontal, 12).padding(.vertical, 6).frame(minWidth: 44, minHeight: 32)
                             .background(on ? Color.chosen : .clear, in: Capsule())
                             .overlay { if !on { Capsule().strokeBorder(Color.tone(.rule), lineWidth: 1) } }
                             .frame(minHeight: 44).contentShape(.rect)

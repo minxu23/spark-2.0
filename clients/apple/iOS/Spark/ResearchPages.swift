@@ -214,7 +214,7 @@ struct ResearchProjects: View {
             }
         }
         .foregroundStyle(Color.tone(.muted))
-        .padding(.horizontal, 16).frame(minHeight: 46).background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23))
+        .padding(.horizontal, 16).frame(minHeight: 46).background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23, style: .continuous))
         .padding(.horizontal, 21).padding(.vertical, 6).background(Color.tone(.paper))
         // It has to be on the screen first.
         .onAppear { typing = true }
