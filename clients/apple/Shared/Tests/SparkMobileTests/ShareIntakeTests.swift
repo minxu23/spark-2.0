@@ -8,7 +8,7 @@ struct ShareIntakeTests {
         var web = ShareIntake()
         web.address = "https://example.com/a"
         web.settle()
-        #expect(web.title == "example.com" && web.text.isEmpty)
+        #expect(web.title == "example.com/a" && web.text.isEmpty)
         var long = ShareIntake()
         long.title = String(repeating: "长", count: 130)
         long.settle()
