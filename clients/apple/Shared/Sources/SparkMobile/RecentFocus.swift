@@ -1,0 +1,329 @@
+import Foundation
+import Observation
+import SparkCore
+
+/// One of the topics that the person follows most these days.
+public struct FocusTopic: Codable, Sendable, Equatable, Identifiable {
+    /// An article of the person's own that a sentence rests on.
+    public struct Article: Codable, Sendable, Equatable {
+        let kind: String
+        let id: String
+        let isAway: Bool
+
+        init(_ key: ShelfItem.Key) { (kind, id, isAway) = (key.kind.rawValue, key.id, key.isAway) }
+
+        public var key: ShelfItem.Key? { ResourceKind(rawValue: kind).map { ShelfItem.Key(kind: $0, id: id, isAway: isAway) } }
+    }
+
+    /// One sentence about what changed, and where it comes from.
+    public struct Line: Codable, Sendable, Equatable, Identifiable {
+        public let text: String
+        public let source: String
+        /// As the source gave it. Empty where it gave none.
+        public let date: String
+        /// A page on the web, or nil for an article of the person's own.
+        public let link: URL?
+        public let article: Article?
+
+        public var id: String { text }
+    }
+
+    public struct Project: Codable, Sendable, Equatable, Identifiable {
+        public let name: String
+        public let about: String
+        public let link: URL
+
+        public var id: String { name }
+    }
+
+    public var name: String
+    public var words: [String]
+    public var read: Int
+    public var clipped: Int
+    public var lines: [Line]
+    public var judgement: String
+    public var projects: [Project]
+
+    public var id: String { name }
+}
+
+/// 「最近关注」: the three topics that the person read and clipped most in the last two weeks.
+///
+/// Off until the person turns it on, and the web until they turn that on too. At most once a day.
+/// What goes where: the chosen model reads titles and beginnings of the person's own articles, as for the brief of the day.
+/// Whatever searches the web, the model's own search and GitHub, is given the names and key words of the topics and nothing else.
+@MainActor @Observable public final class RecentFocus {
+    struct Saved: Codable, Equatable {
+        var version = 1
+        var isOn = false
+        var usesWeb = false
+        /// Names of topics that the person does not want to see.
+        var dropped = [String]()
+        var topics = [FocusTopic]()
+        var made: Date?
+        var tried: Date?
+        var triedWithWeb: Date?
+        /// Whether `topics` were written with what the web says.
+        var fromWeb = false
+        /// The accounts of services whose articles went into `topics`.
+        var accounts = Set<String>()
+        var problem: String?
+    }
+
+    public enum Status: Equatable, Sendable {
+        case off, needsModel
+        case working(String)
+        case failed(String)
+        /// Too little was read to speak of a topic.
+        case tooFew
+        case ready
+    }
+
+    private(set) var saved = Saved()
+    private(set) var step: String?
+    @ObservationIgnored private var file: URL?
+    @ObservationIgnored private var work: Task<Void, Never>?
+    /// A run that was stopped must not write over what came after it.
+    @ObservationIgnored private var round = 0
+
+    public init() {}
+
+    public var isOn: Bool { saved.isOn }
+    public var usesWeb: Bool { saved.usesWeb }
+    public var made: Date? { saved.made }
+    public var fromWeb: Bool { saved.fromWeb }
+    public var isWorking: Bool { step != nil }
+    public var dropped: [String] { saved.dropped }
+
+    // MARK: Keeping
+
+    func open(_ folder: URL) {
+        let new = folder.appending(path: "recent-focus.json")
+        guard file != new else { return }
+        file = new
+        saved = (try? Data(contentsOf: new)).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } ?? Saved()
+    }
+
+    private func change(_ change: (inout Saved) -> Void) {
+        guard let file else { return }
+        // What cannot be read, such as on a locked phone or what a newer build wrote, is not written over.
+        if FileManager.default.fileExists(atPath: file.path) {
+            guard let data = try? Data(contentsOf: file), let old = try? JSONDecoder().decode(Saved.self, from: data), old.version == 1 else { return }
+        }
+        change(&saved)
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(saved).write(to: file, options: LocalLibrary.options)
+    }
+
+    private func stop() {
+        work?.cancel()
+        (work, step) = (nil, nil)
+        round += 1
+    }
+
+    /// Turning it off takes away what was written.
+    func turn(on: Bool) {
+        if !on { stop() }
+        change {
+            $0.isOn = on
+            if !on { ($0.topics, $0.made, $0.accounts, $0.fromWeb, $0.problem) = ([], nil, [], false, nil) }
+        }
+    }
+
+    func turn(web: Bool) {
+        if !web { stop() }
+        change { $0.usesWeb = web }
+    }
+
+    /// 「不关注这个」.
+    public func drop(_ name: String) {
+        change {
+            if !$0.dropped.contains(name) { $0.dropped.append(name) }
+            $0.topics.removeAll { $0.name == name }
+        }
+    }
+
+    public func restore(_ name: String) { change { $0.dropped.removeAll { $0 == name } } }
+
+    // MARK: A run
+
+    func isDue(canSearch: Bool, now: Date = .now) -> Bool {
+        guard saved.isOn, work == nil else { return false }
+        let day = PhoneBrief.day(now)
+        // A clock that was wrong must not keep it away for ever.
+        func isOld(_ date: Date?) -> Bool { date.map { $0 < day || $0 > now.addingTimeInterval(86_400) } ?? true }
+        if isOld(saved.tried) { return true }
+        // The web was turned on after today's topics were written without it.
+        return saved.usesWeb && canSearch && !saved.fromWeb && isOld(saved.triedWithWeb)
+    }
+
+    struct Input: Sendable {
+        let articles: [FocusWriting.Seen]
+        let quotes: [String]
+        let accounts: Set<String>
+    }
+
+    /// Runs one round. `stillAllowed` is asked before every paid request.
+    func start(client: ModelClient, now: Date = .now, input: @escaping @MainActor () async throws -> Input,
+               stillAllowed: @escaping @MainActor () -> Bool) {
+        let search = saved.usesWeb ? FocusSearch(client) : nil
+        round += 1
+        let mine = round
+        step = "正在挑选最近读过的内容"
+        work = Task { [weak self] in
+            do {
+                let input = try await input()
+                guard let self, self.round == mine else { return }
+                guard input.articles.count >= FocusWriting.fewest else {
+                    // Nothing was asked, so another look later today costs nothing.
+                    self.change { ($0.topics, $0.made, $0.accounts, $0.problem) = ([], now, [], nil) }
+                    self.finish(mine)
+                    return
+                }
+                self.change {
+                    $0.tried = now
+                    if search != nil { $0.triedWithWeb = now }
+                }
+                let writing = FocusWriting(client: client, search: search, now: now) { words in
+                    guard self.round == mine, stillAllowed() else { throw CancellationError() }
+                    self.step = words
+                }
+                let topics = try await writing.topics(input.articles, quotes: input.quotes, dropped: self.saved.dropped)
+                guard self.round == mine else { return }
+                self.change { saved in
+                    let dropped = saved.dropped
+                    (saved.topics, saved.made, saved.accounts, saved.fromWeb, saved.problem) = (topics.filter { !dropped.contains($0.name) }, now, input.accounts, search != nil, nil)
+                }
+            } catch is CancellationError {
+            } catch {
+                guard let self, self.round == mine else { return }
+                let broken = error as? ModelClient.Interrupted
+                self.change {
+                    $0.problem = broken?.reason ?? error.localizedDescription
+                    // Without a network nothing was paid, and it goes on by itself.
+                    if let broken, !broken.isBroken { ($0.tried, $0.triedWithWeb) = (nil, nil) }
+                }
+            }
+            self?.finish(mine)
+        }
+    }
+
+    private func finish(_ mine: Int) {
+        guard round == mine else { return }
+        (work, step) = (nil, nil)
+    }
+
+    /// Waits for the round that goes on.
+    func settled() async { await work?.value }
+
+    /// The person asks for another try after one that did not work.
+    func forgetTry() { change { ($0.tried, $0.triedWithWeb, $0.problem) = (nil, nil, nil) } }
+}
+
+extension LocalLibrary {
+    /// What the person read or clipped since `since`, newest first. Their own notes, reports and what others share are left out.
+    ///
+    /// Another kind of material, such as what followed firms wrote lately, would be gathered beside this one.
+    func seen(since: Date, _ own: [String: State], _ there: Guests.Snapshot?) throws -> [FocusWriting.Seen] {
+        try load()
+        let (lists, states) = lists(own, there)
+        let begin = Int(since.timeIntervalSince1970)
+        return lists.present(by: .newest).compactMap { entry -> FocusWriting.Seen? in
+            guard !["报告", "简报", "随手记"].contains(entry.category) else { return nil }
+            let row = lists.isAway(entry.id) ? lists.rows[entry.id] : nil
+            guard row?.away != .shared else { return nil }
+            let state = states[entry.id]
+            let opened = state?.opened.flatMap { $0 >= since ? Int($0.timeIntervalSince1970) : nil }
+            // What was moved here from elsewhere keeps the day on which it was collected.
+            let clipped = entry.category == "剪藏" && min(entry.created, entry.updated) >= begin ? min(entry.created, entry.updated) : nil
+            guard let moment = [opened, clipped].compactMap({ $0 }).max() else { return nil }
+            var words = entry.summary
+            if row == nil, let stored = entries[entry.id], stored.page == nil, stored.writer == nil || words.isEmpty,
+               let parts = try? LibraryText(stored, in: folder(entry.id)).parts() {
+                words = parts.made.isEmpty ? parts.whole : parts.made
+            }
+            return FocusWriting.Seen(key: row?.key ?? ShelfItem.Key(kind: .doc, id: entry.id), title: entry.title, source: entry.source, words: words,
+                                     moment: moment, isClipped: clipped != nil, isMarked: !(state?.marks.isEmpty ?? true))
+        }
+        .sorted { ($0.moment, $0.key.name) > ($1.moment, $1.key.name) }
+    }
+}
+
+extension MobileSession {
+    private var focusAssistant: Assistant? { episodes?.assistant }
+
+    /// The model that writes the brief of the day writes this too. None is taken that the person did not choose.
+    public var focusModel: ModelChoice? { focusAssistant?.briefChoice }
+
+    /// Whether the model that was chosen can search the web itself, with the key that is there.
+    public var focusCanSearch: Bool { focusModel.map { FocusSearch.works(with: $0.provider) } ?? false }
+
+    public var focusStatus: RecentFocus.Status {
+        if !recentFocus.isOn { return .off }
+        if focusModel == nil { return .needsModel }
+        if let step = recentFocus.step { return .working(step) }
+        if let problem = recentFocus.saved.problem { return .failed(problem) }
+        // Nothing is said before a first round has come to an end.
+        return focusTopics.isEmpty && recentFocus.made != nil ? .tooFew : .ready
+    }
+
+    /// Those of another account are not shown.
+    public var focusTopics: [FocusTopic] {
+        guard recentFocus.isOn else { return [] }
+        let here = Set([local?.guests?.service.identity.file, connection?.identity.file].compactMap { $0 })
+        return recentFocus.saved.accounts.isSubset(of: here) ? recentFocus.saved.topics : []
+    }
+
+    /// Reads what was kept. Cheap, and safe to call again.
+    public func openFocus() {
+        openLibrary()
+        if let library { recentFocus.open(library.root) }
+    }
+
+    public func setFocus(on: Bool) {
+        openFocus()
+        recentFocus.turn(on: on)
+        Task { await updateFocus() }
+    }
+
+    public func setFocus(web: Bool) {
+        openFocus()
+        recentFocus.turn(web: web)
+        Task { await updateFocus() }
+    }
+
+    public func retryFocus() {
+        recentFocus.forgetTry()
+        Task { await updateFocus() }
+    }
+
+    /// Writes the topics of the day when it is time for that.
+    public func updateFocus(now: Date = .now) async {
+        openFocus()
+        guard !isOffline, let local, let assistant = focusAssistant else { return }
+        assistant.reload()
+        guard let client = assistant.briefClient, recentFocus.isDue(canSearch: focusCanSearch, now: now) else { return }
+        for _ in 0..<150 where restoring { try? await pause(.milliseconds(200)) }
+        await local.refreshGuests(always: false)
+        // Another call may have been quicker.
+        guard recentFocus.isDue(canSearch: focusCanSearch, now: now) else { return }
+        recentFocus.start(client: client, now: now) { [weak self] in
+            guard let self, let library = self.library, let local = self.local else { throw LocalLibrary.Problem.closed }
+            let since = now.addingTimeInterval(-FocusWriting.window), states = local.store.states
+            let articles = try await library.seen(since: since, states, local.guests?.snapshot)
+            var accounts = try await library.accounts(of: articles.filter { !$0.key.isAway }.map(\.key.id), states)
+            if articles.contains(where: \.key.isAway), let service = local.guests?.service { accounts.insert(service.identity.file) }
+            let interests = await local.interests(now: now)
+            return .init(articles: articles, quotes: interests.quotes, accounts: accounts.union(interests.accounts))
+        } stillAllowed: { [weak assistant] in
+            assistant?.allows(client.choice) == true
+        }
+    }
+
+    /// The article of the person's own that a sentence rests on, ready to read. Nil when it is gone.
+    public func focusPage(_ article: FocusTopic.Article) async -> ReaderPage? {
+        guard let local, let library, let key = article.key else { return nil }
+        guard let item = try? await library.listed([key], local.store.states, local.guests?.snapshot)[key] else { return nil }
+        return local.page(item)
+    }
+}

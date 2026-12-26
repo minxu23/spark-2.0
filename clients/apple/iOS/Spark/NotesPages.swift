@@ -311,6 +311,14 @@ private extension View {
 
 private extension Color {
     static var noteBox: Color { Color(UIColor { UIColor(white: 1, alpha: $0.userInterfaceStyle == .dark ? 0.05 : 0.62) }) }
+}
+
+private extension Date {
+    /// These pages say the day, also for today.
+    var noteWords: String { Calendar.current.isDateInToday(self) ? "今天" : listWords }
+}
+
+extension Color {
     /// The blue of the accent. In the dark, where the accent is light, it is taken down towards the page.
     static var noteCard: Color {
         Color(UIColor { traits in
@@ -322,9 +330,4 @@ private extension Color {
             return UIColor(red: mixed(red, 16), green: mixed(green, 18), blue: mixed(blue, 22), alpha: 1)
         })
     }
-}
-
-private extension Date {
-    /// These pages say the day, also for today.
-    var noteWords: String { Calendar.current.isDateInToday(self) ? "今天" : listWords }
 }

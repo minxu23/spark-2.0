@@ -593,6 +593,8 @@ public extension ShelfItem {
     }
 
     public private(set) var connection: Connection?
+    /// 「最近关注」 on the page of research. It needs no service.
+    public let recentFocus = RecentFocus()
     /// The library of this phone, once it was opened.
     public internal(set) var local: Connection?
     /// Whether the screens show it instead of the service, which goes on in the background.
