@@ -6,6 +6,8 @@ import SwiftUI
 nonisolated enum ResearchSpot: Hashable {
     case project(String)
     case judgement(project: String, id: String)
+    /// A topic of 「最近关注」, which needs no service.
+    case focus(String)
 }
 
 /// The five pages of a project.
@@ -30,13 +32,17 @@ private struct ResearchPage: View {
     @Environment(MobileSession.self) private var session
 
     var body: some View {
-        if let research = session.connection?.research {
-            switch spot {
-            case .project(let id): ProjectPage(file: research.file(id), open: open)
-            case .judgement(let project, let id): JudgementPage(file: research.file(project), id: id)
-            }
-        } else { List { NoResearch() }.researchPage("研究") }
+        let research = session.connection?.research
+        switch spot {
+        case .focus(let name): FocusPage(name: name)
+        case .project(let id):
+            if let research { ProjectPage(file: research.file(id), open: open) } else { unconnected }
+        case .judgement(let project, let id):
+            if let research { JudgementPage(file: research.file(project), id: id) } else { unconnected }
+        }
     }
+
+    private var unconnected: some View { List { NoResearch() }.researchPage("研究") }
 }
 
 /// 「研究项目」 under 「复盘」, or one project or judgement of it, with all that is opened from there.
@@ -250,6 +256,7 @@ struct ResearchProjects: View {
     var body: some View {
         let research = session.connection?.research
         List {
+            if typed.trimmingCharacters(in: .whitespaces).isEmpty { RecentFocusRow { open(.focus($0)) } }
             if let research { content(research) } else { NoResearch() }
         }
         .pageList().centred(widest: isWide ? 2 * Self.column + Self.gap + 2 * BlueTopMeasure.margin : BlueTopMeasure.widest).solidTop()

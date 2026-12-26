@@ -161,28 +161,31 @@ struct FocusPage: View {
             if let topic = session.focusTopics.first(where: { $0.name == name }) {
                 Text(simplified: "近两周读过\(topic.read)篇，剪藏\(topic.clipped)篇" + (topic.words.isEmpty ? "" : "，常出现：" + topic.words.joined(separator: "、")))
                     .lettered(.meta).foregroundStyle(Color.tone(.muted)).plainRow()
-                Section {
+                card("近期变化", session.recentFocus.made.map { $0.syncWords + "更新" } ?? "") {
                     ForEach(topic.lines) { line in
+                        if line.id != topic.lines.first?.id { rule }
                         Button { follow(line) } label: {
                             row(line.text, line.date.isEmpty ? line.source : "\(line.source)，\(line.date)")
                         }
-                        .buttonStyle(.plain).linedRow(isLast: line.id == topic.lines.last?.id)
+                        .buttonStyle(.plain)
                     }
-                } header: { heading("近期变化", session.recentFocus.made.map { $0.syncWords + "更新" } ?? "") }
-                if !topic.judgement.isEmpty {
-                    Section {
-                        Text(simplified: topic.judgement).font(.callout).foregroundStyle(Color.tone(.ink)).linedRow(isLast: true)
-                    } header: { heading("初步判断", "由智能体写") }
                 }
-                Section {
+                if !topic.judgement.isEmpty {
+                    card("初步判断", "由智能体写") {
+                        Text(simplified: topic.judgement).font(.callout).foregroundStyle(Color.tone(.ink))
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 12)
+                    }
+                }
+                card("GitHub上的新项目", "") {
                     if topic.projects.isEmpty {
-                        Text(simplified: session.recentFocus.fromWeb ? "没有查到近期出圈的项目。" : "没有联网查。").font(.callout).foregroundStyle(Color.tone(.muted)).linedRow(isLast: true)
+                        Text(simplified: session.recentFocus.fromWeb ? "没有查到近期出圈的项目。" : "没有联网查。").font(.callout).foregroundStyle(Color.tone(.muted))
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 12)
                     }
                     ForEach(topic.projects) { project in
-                        Button { openURL(project.link) } label: { row(project.name, project.about) }
-                            .buttonStyle(.plain).linedRow(isLast: project.id == topic.projects.last?.id)
+                        if project.id != topic.projects.first?.id { rule }
+                        Button { openURL(project.link) } label: { row(project.name, project.about) }.buttonStyle(.plain)
                     }
-                } header: { heading("GitHub上的新项目", "") }
+                }
                 Button("不关注这个") {
                     session.recentFocus.drop(name)
                     dismiss()
@@ -208,20 +211,30 @@ struct FocusPage: View {
         }
     }
 
-    private func heading(_ title: String, _ aside: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(simplified: title).lettered(.section).foregroundStyle(Color.tone(.ink))
-            Spacer()
-            Text(simplified: aside).lettered(.meta).foregroundStyle(Color.tone(.muted))
+    /// One part of the page on a card of its own, as a row of the list.
+    private func card(_ title: String, _ aside: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(simplified: title).font(.headline).foregroundStyle(Color.tone(.ink)).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Text(simplified: aside).lettered(.meta).foregroundStyle(Color.tone(.muted))
+            }
+            .frame(minHeight: 46)
+            content()
         }
-        .textCase(nil)
+        .padding(.horizontal, 16).padding(.vertical, 4)
+        .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .listRowInsets(EdgeInsets(top: 6, leading: BlueTopMeasure.margin, bottom: 6, trailing: BlueTopMeasure.margin))
+        .listRowSeparator(.hidden).listRowBackground(PageRowGround())
     }
+
+    private var rule: some View { Rectangle().fill(Color.tone(.rule)).frame(height: 1) }
 
     private func row(_ title: String, _ about: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(simplified: title).font(.body).foregroundStyle(Color.tone(.ink))
             if !about.isEmpty { Text(simplified: about).lettered(.meta).foregroundStyle(Color.tone(.muted)) }
         }
-        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 12).contentShape(.rect)
     }
 }
