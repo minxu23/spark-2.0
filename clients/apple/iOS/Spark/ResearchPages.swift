@@ -262,7 +262,14 @@ struct ResearchProjects: View {
         let research = session.research
         List {
             if typed.trimmingCharacters(in: .whitespaces).isEmpty { RecentFocusRow { open(.focus($0)) } }
-            if let research { content(research) } else { NoResearch() }
+            if let research { content(research) } else if let lack = NoResearchData.now(session) {
+                // Nothing to look at again, and no projects: the heading stays, with why.
+                Group {
+                    head("全部项目", nil) {}
+                    Note(text: lack.words)
+                }
+                .placed()
+            }
         }
         .pageList().centred(widest: isWide ? 2 * Self.column + Self.gap + 2 * BlueTopMeasure.margin : BlueTopMeasure.widest).solidTop()
         .onGeometryChange(for: Bool.self) { $0.size.width >= 2 * Self.column + Self.gap } action: { isWide = $0 }

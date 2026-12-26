@@ -2,9 +2,10 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
-/// The pages that stand beside each other under 「复盘」. The first needs a service, the others the library of this phone.
+/// The pages that stand beside each other under 「复盘」. The first needs a service for its projects, but what the phone follows by
+/// itself stands there too; the others need the library of this phone.
 @MainActor private func besides(_ session: MobileSession) -> [(title: String, value: ReviewChoice)] {
-    (session.research == nil ? [] : [("研究项目", .research)]) + (session.episodes == nil || session.current?.isLocal != true ? [] : [("读书笔记", .notes), ("复盘报告", .reports), ("主题", .topics)])
+    (session.research == nil && session.current?.isLocal != true ? [] : [("研究项目", .research)]) + (session.episodes == nil || session.current?.isLocal != true ? [] : [("读书笔记", .notes), ("复盘报告", .reports), ("主题", .topics)])
 }
 
 extension View {
@@ -85,7 +86,11 @@ struct ReviewOverview: View {
             if let research {
                 ResearchFront(research: research)
             } else if let lack {
-                RecentCard(title: "最近的研究") { RecentNone(words: lack.words) }
+                RecentCard(title: "最近的研究") {
+                    RecentNone(words: lack.words)
+                    // What the phone follows by itself is on that page.
+                    AllRow(title: "全部研究项目", count: nil) { place.study() }
+                }
             }
             reportsCard
         }
