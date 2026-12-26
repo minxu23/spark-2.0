@@ -12,6 +12,10 @@ public struct LookBack: Sendable, Equatable {
         public let created: Date
         /// When the mark or its note was changed last.
         let changed: Date
+        /// The last part, where what was marked in one go goes over several paragraphs. A note is written there, so that
+        /// the parts stay together. Nil where the highlight stands alone.
+        var last: UUID? = nil
+        public var noted: UUID { last ?? mark }
         public var id: UUID { mark }
     }
 
@@ -108,7 +112,7 @@ public struct ArticleNotes: Sendable, Equatable, Identifiable {
 
     /// The highlights in the order of the text. What two names of an article say about one of them is all kept, and what was marked in one go
     /// over several paragraphs reads as one, with the note that stands at its end.
-    private static func passages(_ all: [(ShelfItem.Key, Highlight)]) -> [(name: ShelfItem.Key, mark: Highlight, words: String, note: String)] {
+    private static func passages(_ all: [(ShelfItem.Key, Highlight)]) -> [(name: ShelfItem.Key, mark: Highlight, last: UUID, words: String, note: String)] {
         var at = [String: Int](), found = [(name: ShelfItem.Key, mark: Highlight, words: String, notes: [String])]()
         for (name, mark) in all {
             let index = at[mark.key] ?? found.endIndex
@@ -123,16 +127,17 @@ public struct ArticleNotes: Sendable, Equatable, Identifiable {
             }
         }
         func place(_ mark: Highlight) -> (Int, Int, Int, Int) { (mark.section == .summary ? 0 : 1, mark.paragraph, mark.leaf, mark.start) }
-        var joined = [(name: ShelfItem.Key, mark: Highlight, words: String, note: String)]()
+        var joined = [(name: ShelfItem.Key, mark: Highlight, last: UUID, words: String, note: String)]()
         for one in found.sorted(by: { place($0.mark) < place($1.mark) }) {
             let note = one.notes.joined(separator: "\n\n")
             // The parts of one go were made at the same moment.
             if let last = joined.indices.last, joined[last].note.isEmpty, joined[last].mark.section == one.mark.section, joined[last].mark.created == one.mark.created {
                 joined[last].words = [joined[last].words, one.words].filter { !$0.isEmpty }.joined(separator: "\n")
                 joined[last].note = note
+                joined[last].last = one.mark.id
                 if !note.isEmpty { joined[last].mark.updated = one.mark.updated }
             } else {
-                joined.append((one.name, one.mark, one.words, note))
+                joined.append((one.name, one.mark, one.mark.id, one.words, note))
             }
         }
         return joined
@@ -146,7 +151,7 @@ public struct ArticleNotes: Sendable, Equatable, Identifiable {
             return !said.isEmpty && thoughts.insert(said).inserted
         }.joined(separator: "\n\n")
         quotes = Self.passages(held.flatMap { name, record in record.highlights.map { (name, $0) } })
-            .map { one in .init(article: one.name, title: title, mark: one.mark.id, words: one.words, note: one.note, created: one.mark.created, changed: one.mark.updated) }
+            .map { one in .init(article: one.name, title: title, mark: one.mark.id, words: one.words, note: one.note, created: one.mark.created, changed: one.mark.updated, last: one.last) }
     }
 }
 
