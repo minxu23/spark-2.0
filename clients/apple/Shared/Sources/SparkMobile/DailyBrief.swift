@@ -252,10 +252,12 @@ extension Connection {
     func interests(now: Date, projects: Bool = true) async -> PhoneBrief.Interests {
         var result = PhoneBrief.Interests()
         guard let library = session?.library else { return result }
-        if projects, let service = session?.connection, !service.unconfirmed, let research = service.research {
+        if projects, let research = session?.research {
             if research.projects == nil { await research.load() }
-            result.projects = (research.projects ?? []).filter { $0.state == "active" && !$0.name.isEmpty }.prefix(PhoneBrief.mostProjects).map { String($0.name.prefix(60)) }
-            if !result.projects.isEmpty { result.accounts.insert(service.identity.file) }
+            let service = session?.connection
+            let named = (research.projects ?? []).filter { $0.state == "active" && !$0.name.isEmpty && (Research.isOnPhone($0.id) || service?.unconfirmed == false) }.prefix(PhoneBrief.mostProjects)
+            result.projects = named.map { String($0.name.prefix(60)) }
+            if let service, named.contains(where: { !Research.isOnPhone($0.id) }) { result.accounts.insert(service.identity.file) }
         }
         let since = now.addingTimeInterval(-PhoneBrief.marked)
         let marks = recorded.flatMap { key, record in record.highlights.filter { $0.created >= since && $0.created <= now && $0.quote?.isEmpty == false }.map { (key: key, tags: record.tags, mark: $0) } }

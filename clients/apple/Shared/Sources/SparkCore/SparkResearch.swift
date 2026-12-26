@@ -23,6 +23,8 @@ public struct ResearchAgenda: Decodable, Equatable, Identifiable, Sendable {
     public let id, name: String
     public let due: [ResearchDue]
 
+    public init(id: String, name: String, due: [ResearchDue]) { (self.id, self.name, self.due) = (id, name, due) }
+
     /// The judgements to look at again. The one that has waited longest comes first.
     public var reviews: [ResearchDue] { due.filter { $0.type == "thesis" }.sorted { ($0.date, $0.id) < ($1.date, $1.id) } }
 }

@@ -138,7 +138,10 @@ public actor LocalLibrary {
     /// Entries that a newer Spark wrote or that are broken. They stay as they are.
     public private(set) var damaged = 0
 
-    public init(_ root: URL) { self.root = root }
+    /// The research projects of this phone, which its pages ask for in the way of a service.
+    nonisolated let studies: PhoneResearch
+
+    public init(_ root: URL) { (self.root, studies) = (root, PhoneResearch(root.appending(path: "研究项目"))) }
 
     /// Where the reading state of this library lies. Apart from that of the services, so nothing that clears theirs comes here.
     nonisolated var notes: URL { root.appending(path: "Reading") }
@@ -996,6 +999,10 @@ public actor LocalLibrary {
     /// `there` is what a connected service adds to the lists. Nothing of it is written anywhere.
     nonisolated func send(there: @escaping There = { nil }, _ states: @escaping States) -> SparkTransport.Send {
         { request, _, _ in
+            if let operation = request.url?.lastPathComponent, PhoneResearch.isOperation(operation) {
+                let answer = await self.studies.answer(operation, request.httpBody)
+                return (answer.data, Self.reply(to: request, answer.status))
+            }
             let (now, there) = await MainActor.run { (states(), there()) }
             if var search = try await self.search(request, now, there) {
                 // Outside, because it may read every text. An article opens meanwhile.

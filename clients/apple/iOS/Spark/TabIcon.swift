@@ -107,7 +107,7 @@ struct TabStrip: View {
     }
 
     /// Whether something there is due.
-    private func waits(_ tab: Place.Tab) -> Bool { tab == .review && (session.connection?.research?.dueCount ?? 0) > 0 }
+    private func waits(_ tab: Place.Tab) -> Bool { tab == .review && (session.research?.dueCount ?? 0) > 0 }
 
     private struct Anchor: UIViewRepresentable {
         let view: UIView
@@ -152,7 +152,7 @@ struct TopTabs: View {
                         .padding(.horizontal, 18).frame(height: 36)
                         .background(isChosen ? Color.chosenOnBar : .clear, in: Capsule())
                         .overlay(alignment: .topTrailing) {
-                            if tab == .review, (session.connection?.research?.dueCount ?? 0) > 0 { Circle().fill(.red).frame(width: 7, height: 7).offset(x: -9, y: 7) }
+                            if tab == .review, (session.research?.dueCount ?? 0) > 0 { Circle().fill(.red).frame(width: 7, height: 7).offset(x: -9, y: 7) }
                         }
                         .contentShape(.rect)
                 }

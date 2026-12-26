@@ -160,15 +160,23 @@ struct NewProjectForm: View {
     @State private var name = ""
     @State private var kind = ResearchWords.kinds[0].id
     @State private var id: String?
+    /// On this phone, unless the person says otherwise.
+    @State private var place = "phone"
 
     var body: some View {
+        let places = research.places
         ResearchForm(title: "新建研究项目", action: "新建", isTyped: !name.isBlank, canSave: !name.isBlank) {
-            let answer = await research.create(name: name, kind: kind)
+            let answer = await research.create(name: name, kind: kind, onService: places.service && place == "service")
             id = answer.id
             return answer.problem
         } done: { if let id { made(id) } } fields: {
             Section { TextField("名称", text: $name).submitLabel(.done) }
             Section { ResearchChoices(title: "类型", all: ResearchWords.kinds, chosen: $kind) }
+            if places.phone, places.service {
+                Section {
+                    ResearchChoices(title: "保存在", all: [ResearchChoice("phone", "这部手机"), .init("service", "连接的服务")], chosen: $place)
+                } footer: { FormWords(place == "phone" ? "只存在这部手机上，不会传给服务。" : "存在服务上，断开连接后手机上看不到。") }
+            }
         }
     }
 }
@@ -369,16 +377,20 @@ struct GatherForm: View {
     }
 
     var body: some View {
-        let source = research.source(of: page), projects = research.projects?.filter(\.isOpen)
+        let projects = research.projects?.filter(\.isOpen)
         let file = (projects?.first { $0.id == project } ?? projects?.first).map { research.file($0.id) }
+        // A project of this phone takes an article of this phone or an own one; one of a service only what the service has.
+        let isOnPhone = file.map { Research.isOnPhone($0.id) } ?? (research.places.phone)
+        let source = isOnPhone ? research.phoneSource(of: page) : research.source(of: page)
         let all = file?.contents.map { contents in contents.judgements.filter(contents.isActive) } ?? [], chosen = all.first { $0.id == thesis } ?? all.first
         ResearchForm(title: "加入研究", action: source != nil && chosen != nil ? "加入" : nil, isTyped: false) {
             guard let source, let file, let chosen else { return "请先选择判断。" }
-            return await file.addEvidence(excerpt, from: source, for: chosen.id, relation: relation, isTold: file.contents?.isShared == true)
+            let own = isOnPhone && page.connection?.isLocal != true ? page.document : nil
+            return await file.addEvidence(excerpt, from: source, own: own, for: chosen.id, relation: relation, isTold: file.contents?.isShared == true)
         } done: { done() } fields: {
             Section { Text(simplified: excerpt.words).lineLimit(8).padding(.horizontal, 4).background(Color.tone(.mark)) }
-            if source == nil {
-                Section { Text("只能加入属于你、并且已经同步到服务的文章。") }
+            if source == nil, projects?.isEmpty == true {
+                Section { Text("只能加入属于你的文章。") }
             } else if let projects {
                 if projects.isEmpty {
                     Section { Button("新建研究项目") { adding = .project } } footer: { FormWords("还没有可以加入的项目。") }
@@ -387,7 +399,9 @@ struct GatherForm: View {
                         ResearchChoices(title: "项目", all: projects.map { ResearchChoice($0.id, $0.name) }, chosen: Binding(get: { file.id }, set: { (project, thesis) = ($0, "") }))
                         Button("新建研究项目", systemImage: "plus") { adding = .project }
                     }
-                    judgements(file, all, chosen?.id)
+                    if source == nil {
+                        Section { Text(isOnPhone ? "只能加入属于你的文章。" : "只能加入属于你、并且已经同步到服务的文章。") }
+                    } else { judgements(file, all, chosen?.id) }
                 }
             } else if let problem = research.problem {
                 Section { Text(simplified: problem); Button("重试") { Task { await research.load() } } }
@@ -427,7 +441,7 @@ struct GatherForm: View {
                 } header: { FormWords("判断").textCase(nil) }
                 Section {
                     Picker("关系", selection: $relation) { ForEach(ResearchWords.relations) { Text($0.name).tag($0.id) } }.pickerStyle(.segmented)
-                } footer: { FormWords(contents.isShared ? "加入后，项目的其他参与人可以阅读这篇文章的全文。" : "服务会把这篇文章的全文存进项目。") }
+                } footer: { FormWords(contents.isShared ? "加入后，项目的其他参与人可以阅读这篇文章的全文。" : Research.isOnPhone(file.id) ? "这篇文章现在的全文会存进项目。" : "服务会把这篇文章的全文存进项目。") }
             }
         } else if file.problem == nil { Section { ProgressView("正在读取…") } }
     }
@@ -442,9 +456,9 @@ struct GathersResearch: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: session.connection?.research != nil && !page.isGlance, initial: true) { marking.offersResearch = $1 }
+            .onChange(of: session.research != nil && !page.isGlance, initial: true) { marking.offersResearch = $1 }
             .sheet(item: $marking.gathering) { excerpt in
-                if let research = session.connection?.research { GatherForm(excerpt: excerpt, page: page, research: research) { isDone = true } }
+                if let research = session.research { GatherForm(excerpt: excerpt, page: page, research: research) { isDone = true } }
             }
             .overlay(alignment: .bottom) {
                 if isDone {

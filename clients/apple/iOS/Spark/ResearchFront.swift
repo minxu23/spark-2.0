@@ -144,7 +144,8 @@ enum NoResearchData {
 
     /// Nil where there is research.
     @MainActor static func now(_ session: MobileSession) -> NoResearchData? {
-        session.connection.map { $0.research == nil ? .notSupported : nil } ?? .notConnected
+        // The phone keeps its own projects, so this is only for a screen without its library.
+        session.research != nil ? nil : session.connection == nil ? .notConnected : .notSupported
     }
 
     /// At the right of the blue top.

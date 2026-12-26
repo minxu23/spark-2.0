@@ -69,7 +69,7 @@ struct ReviewOverview: View {
     @State private var connects = false
 
     var body: some View {
-        let research = session.connection?.research, lack = NoResearchData.now(session)
+        let research = session.research, lack = NoResearchData.now(session)
         List {
             if let research {
                 ResearchTop.row(research, asks: session.episodes != nil, articles: connection.count(of: ShelfFilter())) { find }

@@ -32,7 +32,7 @@ private struct ResearchPage: View {
     @Environment(MobileSession.self) private var session
 
     var body: some View {
-        let research = session.connection?.research
+        let research = session.research
         switch spot {
         case .focus(let name): FocusPage(name: name)
         case .project(let id):
@@ -259,7 +259,7 @@ struct ResearchProjects: View {
     private static let column: CGFloat = 440, gap: CGFloat = 20
 
     var body: some View {
-        let research = session.connection?.research
+        let research = session.research
         List {
             if typed.trimmingCharacters(in: .whitespaces).isEmpty { RecentFocusRow { open(.focus($0)) } }
             if let research { content(research) } else if let lack = NoResearchData.now(session) {
@@ -290,7 +290,7 @@ struct ResearchProjects: View {
             await research?.load()
             await research?.loadListed()
         }
-        .task(id: session.connection?.id) { await research?.load() }
+        .task(id: session.researchPlaces) { await research?.load() }
         .task(id: research?.listStamp) { await research?.loadListed() }
         // Another day may have come, which changes nothing in the list.
         .onChange(of: phase) { if phase == .active { Task { await research?.load(); await research?.loadListed() } } }
