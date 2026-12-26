@@ -22,13 +22,16 @@ public struct Introduction: Sendable, Equatable, Decodable {
 struct Introductions: Decodable {
     static let file = "播客和会议介绍.json"
     var shows = [String: Introduction](), meetings = [String: Introduction]()
-    private enum CodingKeys: String, CodingKey { case shows = "节目", meetings = "会议" }
+    /// Two names that one meeting came under: the one that is not shown, and the one it is shown under.
+    var merged = [String: String]()
+    private enum CodingKeys: String, CodingKey { case shows = "节目", meetings = "会议", merged = "合并" }
 
     init() {}
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         shows = ((try? values.decodeIfPresent([String: Introduction].self, forKey: .shows)) ?? nil) ?? [:]
         meetings = ((try? values.decodeIfPresent([String: Introduction].self, forKey: .meetings)) ?? nil) ?? [:]
+        merged = ((try? values.decodeIfPresent([String: String].self, forKey: .merged)) ?? nil) ?? [:]
     }
 
     static func read(_ folder: URL) -> Introductions {
@@ -37,9 +40,6 @@ struct Introductions: Decodable {
 }
 
 extension Gathering {
-    /// The paragraph of the card on its own page has so many characters at most.
-    public static let most = 50
-
     /// A date in the name, for a meeting of which only the month is known.
     private var namedYear: Int? { name.firstMatch(of: /(?:^|\D)(20\d\d)(?!\d)/).flatMap { Int($0.1) } }
     private var beganYear: Int? { Int(introduction.start.prefix(4)) ?? namedYear }
@@ -59,36 +59,34 @@ extension Gathering {
         return year * 10000 + month * 100
     }
 
-    /// Whole sentences only, the first that are given up standing first. What must stay is never given up.
-    private static func fitted(_ sentences: [(text: String, rank: Int)]) -> String {
-        var kept = sentences.filter { !$0.text.isEmpty }
-        while kept.reduce(0, { $0 + $1.text.count }) > most, let drop = kept.filter({ $0.rank > 0 }).max(by: { $0.rank < $1.rank }) {
-            kept.removeAll { $0.rank == drop.rank }
-        }
-        return kept.map(\.text).joined()
+    /// The paragraph with all its sentences, then with fewer, for the card to take the first that stands in two lines.
+    /// Those of the higher rank leave first, and the last to stay never does.
+    private static func shorter(_ sentences: [(text: String, rank: Int)]) -> [String] {
+        let said = sentences.filter { !$0.text.isEmpty }
+        let ranks = Set(said.map(\.rank)).sorted(by: >)
+        let all = [Int.max] + ranks.filter { $0 > 0 }.map { $0 - 1 }
+        return all.map { most in said.filter { $0.rank <= most }.map(\.text).joined() }.filter { !$0.isEmpty }
     }
 
     /// Who makes it, what the latest issues speak of, and when the latest came. Short videos do not count.
-    public func showWords(now: Date = Date(), calendar: Calendar = .current) -> String {
+    public func showWords(now: Date = Date(), calendar: Calendar = .current) -> [String] {
         var date = ""
         if let latest = talks.first {
             let value = calendar.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: Double(latest.moment)))
             let year = value.year == calendar.component(.year, from: now) ? "" : "\(value.year ?? 0)年"
-            date = "最新一期发布于\(year)\(value.month ?? 0)月\(value.day ?? 0)日。"
+            date = "\(year)\(value.month ?? 0)月\(value.day ?? 0)日更新。"
         }
-        return Self.fitted([(introduction.about, 1), (introduction.topics, 2), (date, 0)])
+        return Self.shorter([(introduction.about, 1), (introduction.topics, 2), (date, 0)])
     }
 
-    /// What it is, when and where, how many talks, and what it was about.
-    public func meetingWords(now: Date = Date(), calendar: Calendar = .current) -> String {
-        let when = held(now: now, calendar: calendar) + introduction.place
-        let lead = [introduction.about, when].filter { !$0.isEmpty }.joined(separator: "，")
-        let count = "收录\(talks.count)个议题。"
+    /// Who holds what and how many talks it has, what it was about, and when it was held. Not where.
+    public func meetingWords(now: Date = Date(), calendar: Calendar = .current) -> [String] {
+        let count = "收录\(talks.count)个议题。", when = held(now: now, calendar: calendar)
+        let lead = introduction.about.isEmpty ? "" : "\(introduction.about)，\(count)"
         let focus = talks.count > 1 ? introduction.focus.isEmpty ? about : introduction.focus : ""
-        let whole = lead.isEmpty ? count : "\(lead)，\(count)"
-        if whole.count + focus.count <= Self.most { return whole + focus }
-        if whole.count <= Self.most { return whole }
-        // Without the words about it, when and how many still stand.
-        return when.isEmpty ? count : "\(when)，\(count)"
+        let date = when.isEmpty ? "" : "\(when)。"
+        if lead.isEmpty { return Self.shorter([(count, 0), (focus, 2), (date, 0)]) }
+        // Without the words about it, how many and when still stand.
+        return Self.shorter([(lead, 1), (focus, 2), (date, 0)]).dropLast() + [count + date]
     }
 }

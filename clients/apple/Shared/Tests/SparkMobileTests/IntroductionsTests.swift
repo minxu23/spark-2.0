@@ -1,5 +1,4 @@
 import Foundation
-import SparkCore
 import Testing
 @testable import SparkMobile
 
@@ -59,23 +58,39 @@ import Testing
         try Data(#"{"节目":{"编造节目":{"介绍":"编造的访谈节目。","近期话题":"最近几期谈编造的事。"}},"会议":{"新大会":{"介绍":"编造的大会","会期":"10月12日至15日","开始":"2026-10-12","地点":"在某地举行","重点":"重点是散热。"},"旧大会 2025":{"会期":"4月","开始":null}}}"#.utf8)
             .write(to: root.appending(path: Introductions.file))
         let show = try #require(try await library.gathered("播客", [:], nil).first)
-        #expect(show.showWords(now: now, calendar: calendar) == "编造的访谈节目。最近几期谈编造的事。最新一期发布于12月11日。")
+        #expect(show.showWords(now: now, calendar: calendar) == ["编造的访谈节目。最近几期谈编造的事。12月11日更新。", "编造的访谈节目。12月11日更新。", "12月11日更新。"])
         let meetings = try await library.gathered("会议", [:], nil)
         // By when they were held, although the videos of the older one came later.
         #expect(meetings.map(\.name) == ["新大会", "旧大会 2025"])
-        #expect(meetings[0].meetingWords(now: now, calendar: calendar) == "编造的大会，10月12日至15日在某地举行，收录2个议题。重点是散热。")
+        #expect(meetings[0].meetingWords(now: now, calendar: calendar) == ["编造的大会，收录2个议题。重点是散热。10月12日至15日。", "编造的大会，收录2个议题。10月12日至15日。", "收录2个议题。10月12日至15日。"])
         #expect(meetings[1].held(now: now, calendar: calendar) == "2025年4月")
-        #expect(meetings[1].meetingWords(now: now, calendar: calendar) == "2025年4月，收录1个议题。")
+        #expect(meetings[1].meetingWords(now: now, calendar: calendar) == ["收录1个议题。2025年4月。"])
     }
 
-    @Test func wholeSentencesLeaveWhereThereIsNoRoom() {
-        var group = Gatherings.make([], category: "播客").first
-        #expect(group == nil)
-        let item = try! JSONDecoder().decode(ShelfItem.self, from: Data(#"{"kind":"doc","id":"a","title":"一期","rev":1,"updated":1796947200,"source":"节目"}"#.utf8))
-        group = Gatherings.make([.init(item: item, published: 1_796_947_200, updated: 1_796_947_200)], category: "播客").first
-        group?.introduction = .init(about: String(repeating: "介", count: 17) + "。", topics: String(repeating: "题", count: 30) + "。")
-        #expect(group?.showWords(now: now, calendar: calendar) == String(repeating: "介", count: 17) + "。最新一期发布于12月11日。")
-        group?.introduction.about = String(repeating: "介", count: 60)
-        #expect(group?.showWords(now: now, calendar: calendar) == "最新一期发布于12月11日。")
+    @Test func oneMeetingUnderTwoNamesIsShownOnce() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LocalLibrary(root)
+        try await library.load()
+        try await put(library, "a1", "会议", "编造大会", title: "甲")
+        try await put(library, "a2", "会议", "编造大会", title: "乙")
+        try await put(library, "b1", "会议", "编造大会 别名", title: "甲")
+        try await put(library, "b2", "会议", "编造大会 别名", title: "乙")
+        try await put(library, "b3", "会议", "编造大会 别名", title: "丙")
+        try Data(#"{"合并":{"编造大会 别名":"编造大会"}}"#.utf8).write(to: root.appending(path: Introductions.file))
+        // The hidden copy of 甲 was read; the one of 乙 carries the only note, so it is the one shown.
+        var read = LocalLibrary.State(), noted = LocalLibrary.State()
+        read.read = true
+        noted.reflection = "编造的感想"
+        let meetings = try await library.gathered("会议", ["b1": read, "b2": noted], nil)
+        #expect(meetings.map(\.name) == ["编造大会"])
+        #expect(Set(meetings[0].talks.map(\.item.id)) == ["a1", "b2", "b3"])
+        #expect(meetings[0].talks.first { $0.item.id == "a1" }?.item.read == true)
+        let news = try await library.arrivals(since: 0, limit: 20, [:], nil)
+        #expect(news.compactMap { if case .batch(_, "编造大会", let count, _) = $0 { count } else { nil } } == [3])
+        // With notes on both sides, both stay to be found.
+        let both = try await library.gathered("会议", ["a2": noted, "b2": noted], nil)
+        #expect(Set(both[0].talks.map(\.item.id)) == ["a1", "a2", "b2", "b3"])
+        // Nothing of the library itself changed.
+        #expect(await library.entries["b1"]?.source == "编造大会 别名")
     }
 }
