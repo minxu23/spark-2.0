@@ -59,7 +59,10 @@ extension LibraryWriter {
     }
 
     static func occupied(_ location: LibraryLocation, _ path: String) -> Bool {
-        guard let (dir, name) = try? LibraryWriter.directory(location, path, create: false) else {
+        // `directory` only takes a Markdown name, and a folder or an archive can hold the name too.
+        var parts = path.components(separatedBy: "/")
+        guard let name = parts.popLast(), !name.isEmpty,
+              let (dir, _) = try? LibraryWriter.directory(location, (parts + ["x.md"]).joined(separator: "/"), create: false) else {
             return false
         }
         defer { try? dir.close() }

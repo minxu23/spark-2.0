@@ -40,4 +40,12 @@ import Testing
         #expect(LibraryWriter.contentDay("昨天", now: now) == now)
         #expect(LibraryWriter.contentDay("2031-01-01", now: now) == now)
     }
+
+    // An export of the same day, or a project folder, holds its name although it is no Markdown file.
+    @Test func otherNamesCountAsTakenToo() throws {
+        let location = try LibraryLocation(WorkflowTests().root())
+        #expect(!LibraryWriter.occupied(location, "资料.zip"))
+        try Data().write(to: location.folder.appendingPathComponent("资料.zip"))
+        #expect(LibraryWriter.occupied(location, "资料.zip"))
+    }
 }

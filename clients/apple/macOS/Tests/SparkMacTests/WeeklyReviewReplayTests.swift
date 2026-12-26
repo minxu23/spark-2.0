@@ -192,9 +192,11 @@ private final class WeeklyReplayPreferences: UserDefaults, @unchecked Sendable {
     @Test(arguments: [false, true]) func existingEditionClearsPending(legacy: Bool) async throws {
         let f = try Fixture()
         let library = try await f.library()
-        let path = legacy ? LibraryWriter.priorPeriodPath(library, weekly: true, title: f.title) : f.numbered(3)
+        // An edition of that age carries the title of that age.
+        let old = "本周复盘 " + f.stamp
+        let path = legacy ? LibraryWriter.priorPeriodPath(library, weekly: true, title: old) : f.numbered(3)
         let text = legacy
-            ? LibraryWriter.document(f.title, kind: "报告", source: "本机摘录",
+            ? LibraryWriter.document(old, kind: "报告", source: "本机摘录",
                                      body: "本期共 1 篇，每类列出最近 30 篇。\n\n## 信息\n\n### 合成旧稿")
             : f.generated(f.tick, items: LibraryWriter.hash("covered"))
         if !legacy {

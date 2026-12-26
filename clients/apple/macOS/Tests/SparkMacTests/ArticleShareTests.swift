@@ -188,7 +188,7 @@ struct ArticleShareTests {
         let library = try #require(workspace.local), article = try #require(workspace.articles.first)
         let file = try await ArticlePDF.make(article, library: library)
         let document = try #require(PDFDocument(url: file)), text = Self.plain(document)
-        #expect(file.lastPathComponent == "带图文章.pdf" && document.pageCount > 2)
+        #expect(file.lastPathComponent.wholeMatch(of: /[0-9]{8}_带图文章\.pdf/) != nil && document.pageCount > 2)
         #expect(text.contains("第一段") && text.contains("很长的一段正文") && !text.contains("读后感"))
         #expect(!text.contains("<img") && !text.contains("未找到"))
         let marked = try await self.workspace()

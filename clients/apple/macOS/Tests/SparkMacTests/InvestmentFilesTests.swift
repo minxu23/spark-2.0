@@ -63,7 +63,7 @@ struct InvestmentFilesTests {
 
         let scan = try await LocalLibrary.scan(root)
         #expect(scan.files.map(\.relative) == ["Spark/笔记/旧笔记.md"])
-        #expect(scan.assets.isEmpty && scan.attachments == 0 && scan.projects.count == 2)
+        #expect(scan.assets.isEmpty && scan.attachments == 0 && scan.projects.count == 3)
     }
 
     @Test func aRefusedOrFailedWriteChangesNothing() throws {
