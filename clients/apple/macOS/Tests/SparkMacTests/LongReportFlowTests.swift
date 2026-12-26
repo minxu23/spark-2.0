@@ -100,10 +100,11 @@ import Testing
         #expect(draft.title == "洞察报告：接入决定进度" && draft.writer == "fixture-writer")
         #expect(draft.text.contains("## 阅读地图") && draft.text.contains("判断1：接入排队会持续到明年。"))
         #expect(Set(draft.used.map(\.title)) == ["电网排队", "夜间负载"])
-        // Two cards by the small model, then the outline, the opening, one chapter and the end by the other.
+        // Two cards by the small model, then by the other the outline, the opening, one chapter, the end
+        // and a check of each of the two articles.
         let writing = model.sent.dropFirst(searched)
         #expect(writing.count { $0.target == jobs.target(.summary) } == 2)
-        #expect(writing.count { $0.target == jobs.target(.report) } == 4)
+        #expect(writing.count { $0.target == jobs.target(.report) } == 6)
         #expect(!model.sent.contains { $0.prompt.contains("不应再发送") || $0.prompt.contains("番茄炒蛋") })
         #expect(!writing.contains { $0.prompt.contains("桥面翻修") })
 
