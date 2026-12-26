@@ -2,7 +2,7 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
-/// 「复盘报告」 and 「读书笔记」, two alike at the bottom of 「复盘」: a name and one line under it.
+/// 「读书笔记」 and 「复盘报告」, two alike at the bottom of 「复盘」: a name and one line under it.
 struct ReviewCards: View {
     let connection: Connection
     let open: (ReviewChoice) -> Void
@@ -14,8 +14,8 @@ struct ReviewCards: View {
     var body: some View {
         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
         layout {
-            card("复盘报告", reports, connection.reports.items.first?.title, .reports)
             card("读书笔记", connection.count(of: ShelfFilter(list: .notes)).map { "\($0.words) 篇" }, latest, .notes)
+            card("复盘报告", reports, connection.reports.items.first?.title, .reports)
         }
         .task(id: connection.stamp) {
             // Not with every letter of a note.

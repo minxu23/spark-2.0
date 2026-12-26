@@ -116,14 +116,19 @@ struct ResearchTop: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).contentShape(.rect)
                 .accessibilityElement(children: .combine).accessibilityHint("打开判断")
             }
-            HStack(spacing: 18) {
-                counts(lead)
-                Spacer(minLength: 0)
-                if lead.isDue { reviewButton(lead) } else { day(lead) }
+            // Where very large letters leave no room beside the button, the counts go above it.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 18) {
+                    counts(lead)
+                    Spacer(minLength: 0)
+                    if lead.isDue { reviewButton(lead) } else { day(lead) }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 18) { counts(lead) }
+                    if lead.isDue { reviewButton(lead) } else { day(lead) }
+                }
             }
             .lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 36)
-            // Else the counts are cut off beside the button.
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
         .padding(.top, isPhone ? 12 : 0).padding(.bottom, 4)
         // The height of the top follows the letters only so far.
@@ -222,8 +227,8 @@ struct ResearchAsk: View {
     var body: some View {
         Button { place.review = .discussion } label: {
             HStack(spacing: 11) {
-                Image(systemName: "bubble.left").foregroundStyle(Color.tone(.accent)).accessibilityHidden(true)
-                Text(articles.map { "向 \($0.words) 篇资料提问" } ?? "提问").lettered(.field).foregroundStyle(Color.tone(.muted)).lineLimit(1).minimumScaleFactor(0.7)
+                Image(systemName: "bubble.left").font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).accessibilityHidden(true)
+                Text(articles.map { "向 \($0.words) 篇资料提问" } ?? "提问").lettered(.field).foregroundStyle(Color.tone(.muted)).lineLimit(1).minimumScaleFactor(0.5)
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.tone(scheme == .dark ? .paper : .soft))
                     .frame(width: 38, height: 38).background(Color.tone(.accent), in: Circle()).accessibilityHidden(true)
