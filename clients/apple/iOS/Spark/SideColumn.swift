@@ -12,23 +12,29 @@ extension View {
     func columnButton() -> some View { modifier(ColumnButton()) }
 }
 
+enum SideColumn {
+    static func width(in window: Double) -> Double { min(284, max(248, window * 0.22)) }
+}
+
 private struct BesideColumn<Column: View>: ViewModifier {
     let isShown: Bool
     let column: Column
     @Environment(Place.self) private var place
     @State private var width = 0.0
     @Environment(\.blueWash) private var isWash
+    @Environment(\.isPadTop) private var isPadTop
 
     func body(content: Content) -> some View {
         let shows = isShown && place.showsColumn
         let fold = shows ? place.fold?.inView(width: width) : nil
         // The same view at every width, so that nothing is made anew when the window changes.
         HStack(spacing: 0) {
-            content.frame(maxWidth: fold.map { $0.start } ?? .infinity)
+            content.frame(maxWidth: isPadTop ? BlueTopMeasure.widest : .infinity).frame(maxWidth: fold.map { $0.start } ?? .infinity)
             if shows {
                 Color.tone(.rule).frame(width: 1).ignoresSafeArea()
                 if let fold { Color.clear.frame(width: fold.end - fold.start - 1) }
-                column.frame(maxWidth: fold == nil ? min(284, max(248, width * 0.22)) : .infinity)
+                column.safeAreaInset(edge: .top, spacing: 0) { if isPadTop { Color.clear.frame(height: BlueTopMeasure.titleRow + BlueTopMeasure.cardGap) } }
+                    .frame(maxWidth: fold == nil ? SideColumn.width(in: width) : .infinity)
             }
         }
         .onGeometryChange(for: Double.self) { $0.widthToEdge } action: { width = $0 }

@@ -73,6 +73,7 @@ struct ReviewOverview: View {
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.isPhone) private var isPhone
     /// The note written last. Nil too before the notes were read, which `counted` tells.
     @State private var said: LookBack.Quote?
     @State private var counted = false
@@ -87,7 +88,7 @@ struct ReviewOverview: View {
                 }
                 .pageList()
                 .refreshable { await research.load(); await research.loadFront() }
-                .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
+                .bluePage("复盘", buttons: { if !isPhone { find } }) { ToolbarItem(placement: .topBarTrailing) { find } }
             } else {
                 List {
                     BlueTop("复盘", buttons: { find }, lines: { EmptyView() }) { NoteTop(said: said, counted: counted) { place.review = .notes } }
@@ -97,7 +98,7 @@ struct ReviewOverview: View {
                     lately
                 }
                 .pageList()
-                .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
+                .bluePage("复盘", buttons: { if !isPhone { find } }) { ToolbarItem(placement: .topBarTrailing) { find } }
             }
         }
         // Counted again whenever something was marked, read or tagged.

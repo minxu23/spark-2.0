@@ -10,6 +10,10 @@ extension EnvironmentValues {
     @Entry var bluePull: CGFloat?
     /// On a blue page in the dark, where the colour is painted behind the list and there is no card.
     @Entry var blueWash = false
+    /// An iPad with its own one row at the top of a main page, in the place of the two bars of the system. `PadTop`.
+    @Entry var isPadTop = false
+    /// The tabs of the account that is shown.
+    @Entry var tabs: [Place.Tab] = []
     /// How far the floating bar reaches above the safe edge, with some room over it. Zero without the bar.
     @Entry var tabRoom = 0.0
 }
@@ -20,24 +24,23 @@ private struct MainPage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
     @ViewBuilder let buttons: Buttons
     @ToolbarContentBuilder let tools: Tools
     @Environment(\.isPhone) private var isPhone
-    @Environment(Place.self) private var place
     @State private var isScrolled = false
 
     func body(content: Content) -> some View {
+        // A Duo is a phone, whose own rail of four entries is enough.
+        let isPad = !isPhone && UIDevice.current.userInterfaceIdiom == .pad
         content
+            .frame(maxWidth: isPad ? BlueTopMeasure.widest : .infinity).frame(maxWidth: .infinity)
+            .background(Color.tone(.paper).ignoresSafeArea())
             .navigationTitle(title)
-            .toolbar {
-                if !isPhone {
-                    tools
-                    // A Duo is a phone, whose own rail of four entries is enough.
-                    if UIDevice.current.userInterfaceIdiom == .pad {
-                        ToolbarItem(placement: .topBarLeading) { Button("侧栏", systemImage: "sidebar.left") { place.sidebar = true } }
-                    }
-                }
-            }
-            .toolbar(isPhone ? .hidden : .automatic, for: .navigationBar)
+            .toolbar { if !isPhone, !isPad { tools } }
+            .toolbar(isPhone || isPad ? .hidden : .automatic, for: .navigationBar)
             .onScrolled { isScrolled = $0 }
-            .safeAreaInset(edge: .top, spacing: 0) { if isPhone { PageTop(title: title, isScrolled: isScrolled) { buttons } } }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if isPhone { PageTop(title: title, isScrolled: isScrolled) { buttons } }
+                if isPad { Color.clear.frame(height: PadTop<EmptyView>.height).accessibilityHidden(true) }
+            }
+            .overlay(alignment: .top) { if isPad { PadTop(title: title, isScrolled: isScrolled) { buttons } } }
             .aboveTabs()
     }
 }
@@ -56,6 +59,8 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
     @Environment(Place.self) private var place
     /// How far the list was moved up. Below nought while it is pulled down.
     @State private var moved: CGFloat = 0
+    /// Another page lies over this one.
+    @State private var isCovered = false
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
@@ -64,6 +69,7 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
         let height = BlueTopMeasure.height(isPhone: isPhone, size: size)
         // The three pages keep to the middle of a wide window alike, unless a column takes the rest.
         let widest: CGFloat = isPhone || (hasColumn && place.showsColumn) ? .infinity : BlueTopMeasure.widest
+        let isPad = !isPhone && UIDevice.current.userInterfaceIdiom == .pad
         GeometryReader { space in
             let room = isPhone ? space.safeAreaInsets.top : 0
             // Under the status bar: nothing while the top stands, the blue while it passes, the page after it.
@@ -72,6 +78,7 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
                 .environment(\.topRoom, room)
                 .environment(\.bluePull, isPhone ? max(0, -moved) + room : nil)
                 .environment(\.blueWash, isWash)
+                .environment(\.isPadTop, isPad)
                 .modifier(Moved { moved = $0 })
                 .ignoresSafeArea(.container, edges: isPhone ? .top : [])
                 .overlay(alignment: .top) {
@@ -91,6 +98,9 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
                 }
         }
         .frame(maxWidth: widest).frame(maxWidth: .infinity)
+        .overlay(alignment: .top) {
+            if isPad { PadTop(title: title, isScrolled: moved > 1, hasColumn: hasColumn) { buttons } }
+        }
         .background {
             ZStack(alignment: .top) {
                 Color.tone(.paper)
@@ -102,23 +112,30 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
             }
             .ignoresSafeArea()
         }
+        // On an iPad the column of the split view ends at the status bar, and only what is behind the column reaches above it.
+        .modifier(AboveColumn(colour: isPad && isWash && moved <= 1 && !isCovered ? BlueWash.stops(appearance.palette)[0] : nil))
+        .onAppear { isCovered = false }
+        .onDisappear { isCovered = true }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if !isPhone {
+            if !isPhone, !isPad {
                 // The title stands on the card below.
                 ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
                 tools
-                if UIDevice.current.userInterfaceIdiom == .pad {
-                    ToolbarItem(placement: .topBarLeading) { Button("侧栏", systemImage: "sidebar.left") { place.sidebar = true } }
-                }
             }
         }
-        .toolbar(isPhone ? .hidden : .automatic, for: .navigationBar)
+        .toolbar(isPhone || isPad ? .hidden : .automatic, for: .navigationBar)
         // White status bar words over the blue of the light appearance.
         .toolbarColorScheme(isPhone && moved < height - 60 ? .dark : nil, for: .navigationBar)
         .aboveTabs()
     }
+}
+
+private struct AboveColumn: ViewModifier {
+    let colour: Color?
+
+    func body(content: Content) -> some View { content.paperBehindTabs(colour ?? Color.tone(.paper)) }
 }
 
 /// The colour at the upper edge of the blue top.
@@ -159,6 +176,51 @@ private struct PageGround: View {
     var body: some View {
         // Clear where the page behind draws its own colour.
         (isWash && !isPresented ? Color.clear : Color.tone(.paper)).overlay(alignment: .top) { if let pull, !isPresented, !isWash { Color.tone(.accent).frame(height: pull + 2) } }.ignoresSafeArea()
+    }
+}
+
+/// The one row at the top of a main page of an iPad: the sidebar, the title, the tabs in the middle and the buttons of the page.
+private struct PadTop<Buttons: View>: View {
+    let title: String
+    let isScrolled: Bool
+    var hasColumn = false
+    @ViewBuilder let buttons: Buttons
+    @Environment(Place.self) private var place
+    @State private var width = 0.0
+
+    /// From the safe edge to where a page may begin.
+    static var height: CGFloat { BlueTopMeasure.titleRow + BlueTopMeasure.cardGap }
+
+    var body: some View {
+        // The title keeps to the left edge of what stands below it, and clear of the button before it.
+        let under = hasColumn && place.showsColumn ? width - SideColumn.width(in: width) : width
+        let title = max(70, (under - BlueTopMeasure.widest) / 2 + BlueTopMeasure.margin)
+        ZStack(alignment: .top) {
+            Text(self.title).lettered(.page).foregroundStyle(Color.tone(.ink)).lineLimit(1).accessibilityAddTraits(.isHeader)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1).accessibilityShowsLargeContentViewer()
+                .padding(.top, 11).padding(.leading, title).frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .top, spacing: 0) {
+                Button("侧栏", systemImage: "sidebar.left") { place.sidebar = true }.buttonStyle(RoundButton()).floating()
+                Spacer(minLength: 8)
+                HStack(spacing: 0) { buttons }.buttonStyle(RoundButton()).floating().fixedSize()
+                if hasColumn, place.column {
+                    Button(place.columnHidden ? "显示右栏" : "收起右栏", systemImage: "sidebar.right") { place.columnHidden.toggle() }
+                        .buttonStyle(RoundButton()).floating().padding(.leading, 8)
+                }
+            }
+            .padding(.horizontal, 18).padding(.top, 6)
+            TopTabs().padding(.top, 6)
+        }
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
+        // Clear over the colour, and the page once the list moves under the row.
+        .background {
+            if isScrolled {
+                Color.tone(.paper)
+                    .overlay(alignment: .bottom) { PaperFade(edge: .top).frame(height: 12).offset(y: 12) }
+                    .ignoresSafeArea(edges: .top)
+            }
+        }
     }
 }
 
@@ -311,9 +373,13 @@ private struct AboveTabs: ViewModifier {
 
 private struct SolidTop: ViewModifier {
     @Environment(\.isPhone) private var isPhone
+    @Environment(Place.self) private var place
 
     func body(content: Content) -> some View {
-        content.toolbarBackground(Color.tone(.paper), for: .navigationBar).toolbarBackground(isPhone ? .visible : .automatic, for: .navigationBar)
+        let isPad = !isPhone && UIDevice.current.userInterfaceIdiom == .pad
+        content.toolbarBackground(Color.tone(.paper), for: .navigationBar).toolbarBackground(isPhone || isPad ? .visible : .automatic, for: .navigationBar)
+            // Beside the button back, as on the first pages.
+            .toolbar { if isPad { ToolbarItem(placement: .topBarLeading) { Button("侧栏", systemImage: "sidebar.left") { place.sidebar = true } } } }
     }
 }
 

@@ -17,6 +17,11 @@ struct RootView: View {
         let waiting: Int
     }
 
+    private var tabs: [Place.Tab] {
+        let reviews = session.current.map { $0.hasReviews || $0.hasFilters } ?? false
+        return [.today, .shelf] + (reviews ? [.review] : []) + [.mine]
+    }
+
     var body: some View {
         @Bindable var place = place
         let isPhone = width == .compact
@@ -44,7 +49,7 @@ struct RootView: View {
                 .id(connection.id)
                 .overlay(alignment: .bottom) {
                     if isPhone, !place.isFull {
-                        TabStrip(tabs: [.today, .shelf] + (connection.hasReviews || connection.hasFilters ? [.review] : []) + [.mine], hasHomeLine: hasHomeLine)
+                        TabStrip(tabs: tabs, hasHomeLine: hasHomeLine)
                             .transition(.opacity)
                             // The keyboard covers the bar instead of lifting it.
                             .frame(maxHeight: .infinity, alignment: .bottom).ignoresSafeArea(.keyboard, edges: .bottom)
@@ -62,6 +67,7 @@ struct RootView: View {
             if let connection = session.current { SearchView(connection: connection, scope: finding.part).environment(\.isPhone, isPhone).environment(\.tabRoom, 0) }
         }
         .environment(\.isPhone, isPhone)
+        .environment(\.tabs, tabs)
         .environment(\.tabRoom, isPhone ? TabStrip.room(hasHomeLine: hasHomeLine) : 0)
         .background(Color.tone(.paper))
         .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.bottom > 0 } action: { hasHomeLine = $0 }

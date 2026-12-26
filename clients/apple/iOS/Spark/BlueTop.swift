@@ -28,13 +28,17 @@ struct BlueTop<Buttons: View, Lines: View, Content: View>: View {
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.topRoom) private var room
     @Environment(\.blueWash) private var isWash
+    @Environment(\.isPadTop) private var isPadTop
 
     var body: some View {
         // In the light a wider window has a card with its title above it. In the dark no window has one.
         let isCard = !isPhone && !isWash
         let height = BlueTopMeasure.height(isPhone: isPhone, size: size)
         VStack(spacing: 0) {
-            if !isPhone {
+            if isPadTop {
+                // The title stands in the row of `PadTop`, which stays.
+                Color.clear.frame(height: BlueTopMeasure.titleRow + BlueTopMeasure.cardGap).accessibilityHidden(true)
+            } else if !isPhone {
                 titleRow.foregroundStyle(Color.tone(.ink)).padding(.horizontal, BlueTopMeasure.margin).padding(.bottom, BlueTopMeasure.cardGap)
             }
             VStack(alignment: .leading, spacing: 0) {
@@ -95,7 +99,7 @@ enum BlueTopMeasure {
     /// At both sides of a page, and of the card.
     static let margin: CGFloat = 21
     /// The row of the large title, and what lies between it and a card.
-    static let titleRow: CGFloat = 51, cardGap: CGFloat = 12
+    static let titleRow: CGFloat = 51, cardGap: CGFloat = 10
     /// The widest a page without a column gets: 660 between its margins.
     static let widest: CGFloat = 660 + 2 * margin
     /// How far down the colour of the dark reaches, from the upper edge of the screen.
@@ -247,8 +251,21 @@ struct FixedTileStyle: ButtonStyle {
             .environment(\.tileIcon, .blueIcon)
             .foregroundStyle(Color.onBlue)
             .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 50)
-            .background(Color.onBlueFill, in: .rect(cornerRadius: 16, style: .continuous))
+            .background { TileGround() }
             .contentShape(.rect).opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+/// The same look as white at 17 of 100 over the blue, but opaque in the light, so that the drapes of the shelf pass behind.
+private struct TileGround: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        ZStack {
+            if scheme == .light { shape.fill(Color.tone(.accent)) }
+            shape.fill(Color.onBlueFill)
+        }
     }
 }
 

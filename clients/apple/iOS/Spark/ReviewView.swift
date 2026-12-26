@@ -109,6 +109,7 @@ private struct ServiceReview: View {
     let connection: Connection
     @Environment(Place.self) private var place
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.isPhone) private var isPhone
 
     var body: some View {
         @Bindable var place = place
@@ -121,7 +122,7 @@ private struct ServiceReview: View {
                 }
                 .pageList()
                 .refreshable { await research.load(); await research.loadFront(); await load() }
-                .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
+                .bluePage("复盘", buttons: { if !isPhone { find } }) { ToolbarItem(placement: .topBarTrailing) { find } }
             } else {
                 List(selection: $place.review) {
                     BlueTop("复盘", buttons: { find }, lines: { EmptyView() }) { newest }
@@ -130,7 +131,7 @@ private struct ServiceReview: View {
                 .pageList()
                 .overlay(alignment: .bottom) { if loading, connection.sessions.value == nil, connection.reports.items.isEmpty { ProgressView("正在读取…").padding(.bottom, 90) } }
                 .refreshable { await load() }
-                .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
+                .bluePage("复盘", buttons: { if !isPhone { find } }) { ToolbarItem(placement: .topBarTrailing) { find } }
             }
         }
         .task { if !connection.reports.loaded, connection.sessions.value == nil { await load() } }
