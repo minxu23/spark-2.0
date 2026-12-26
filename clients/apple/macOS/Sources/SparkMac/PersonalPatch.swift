@@ -1,4 +1,5 @@
 import Foundation
+import SparkCore
 
 /// Carries a change that was made on a phone back into the file of the library.
 ///
@@ -54,18 +55,18 @@ enum PersonalPatch {
     /// A line without the signs of its marks.
     static func key(_ line: String) -> String {
         guard line.contains("==") else { return line }
-        return line.replacing(mark) { String($0.output.words) }
+        return AddressSigns.shown(AddressSigns.hidden(line).replacing(mark) { String($0.output.words) })
     }
 
     /// `line` with the marks of `old` around the same words. Nil when one of them is gone or stands there twice.
     private static func remarked(_ old: String, _ line: String) -> String? {
-        var result = line
-        for one in old.matches(of: mark) {
+        var result = AddressSigns.hidden(line)
+        for one in AddressSigns.hidden(old).matches(of: mark) {
             let words = String(one.output.words), found = result.ranges(of: words)
             guard found.count == 1 else { return nil }
             result.replaceSubrange(found[0], with: String(one.output.0))
         }
-        return result
+        return AddressSigns.shown(result)
     }
 
     /// Which line of the second text each line of the first one is.

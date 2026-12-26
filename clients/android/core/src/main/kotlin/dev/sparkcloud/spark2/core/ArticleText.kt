@@ -43,6 +43,15 @@ data class ArticleText(val text: String, val spans: List<Span>) {
         private val BREAK = Regex("""<br\s*/?>""")
         private val STRONG = Regex("""\*\*(\S|\S.{0,1500}?\S)\*\*""")
         private val MARKED = Regex("""==(\S|\S.{0,1500}?\S)==""")
+        // A web address may hold `==`, as WeChat's do. The same rule as on the Web.
+        private val ADDRESS = Regex("""(?<=\]\()<?(?:[^\s()<>]|\([^\s()]*\))+|https?://(?:[^\s<>\[\]()"'`\x{80}-\x{10FFFF}]|\([^\s()]*\))+""")
+        private const val SIGN = '\uE010'
+        private fun hideSigns(text: String) = if ("==" !in text) text else ADDRESS.replace(text) { found ->
+            val closing = found.value.startsWith("http") && found.value.endsWith("==") &&
+                !text.substring(0, found.range.first).endsWith("](")
+            val kept = if (closing) found.value.length - 2 else found.value.length
+            found.value.substring(0, kept).replace('=', SIGN) + found.value.substring(kept)
+        }
         private val NOTE = Regex("""\[\^([^\]\s]{1,100})\]""")
         /** The same rules as on the Web. A dollar sign before a number that ends a pair is money. */
         private val TEX = Regex(
@@ -89,7 +98,7 @@ data class ArticleText(val text: String, val spans: List<Span>) {
             changed = BREAK.replaceIn(changed) { "\n" }
             // CommonMark refuses emphasis next to Chinese quotation marks, so bold is applied here.
             changed = STRONG.replaceIn(changed) { "$BOLD${it[1]}$BOLD_END" }
-            changed = MARKED.replaceIn(changed) { "$HIGHLIGHT${it[1]}$HIGHLIGHT_END" }
+            changed = MARKED.replaceIn(hideSigns(changed)) { "$HIGHLIGHT${it[1]}$HIGHLIGHT_END" }.replace(SIGN, '=')
             changed = NOTE.replaceIn(changed) { "$FOOTNOTE${it[1]}$FOOTNOTE_END" }
             DEFINITION.replaceIn(changed) { it[1] + "\\:" }
         }

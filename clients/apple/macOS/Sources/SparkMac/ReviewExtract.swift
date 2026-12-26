@@ -1,4 +1,5 @@
 import Foundation
+import SparkCore
 
 struct ReviewExtract: Sendable, Codable {
     var part = 0
@@ -34,7 +35,7 @@ struct ReviewExtract: Sendable, Codable {
         }
         var extracts: [Self] = []
         var seen: [String:Int] = [:]
-        for match in marks.matches(in:plain,range:full) {
+        for match in marks.matches(in:AddressSigns.hidden(plain),range:full) {
             let quote = text.substring(with:match.range(at:1))
             let comments = reference.matches(in:plain,range:match.range(at:2)).compactMap {
                 definitions[text.substring(with:$0.range(at:1))]
