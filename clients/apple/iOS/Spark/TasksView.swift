@@ -49,7 +49,7 @@ struct TasksView: View {
                 .itemRow(task.id, selected: false)
             }
             if connection.info.episode {
-                Text("连接时，24 小时内还能提交 \(connection.info.remaining) 次。重试也算一次。")
+                Text("连接时，24小时内还能提交\(connection.info.remaining)次。重试也算一次。")
                     .font(.meta).foregroundStyle(Color.tone(.muted)).plainRow()
             }
         }

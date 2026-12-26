@@ -88,7 +88,7 @@ public struct Jottings: Sendable, Equatable, CustomStringConvertible {
     public let marks, notes, reflections: Int
     public var hasWords: Bool { notes > 0 || reflections > 0 }
     public var description: String {
-        [marks > 0 ? "\(marks) 处划线" : nil, notes > 0 ? "\(notes) 条批注" : nil, reflections > 0 ? "\(reflections) 篇读后感" : nil].compactMap { $0 }.joined(separator: "，")
+        [marks > 0 ? "\(marks)处划线" : nil, notes > 0 ? "\(notes)条批注" : nil, reflections > 0 ? "\(reflections)篇读后感" : nil].compactMap { $0 }.joined(separator: "，")
     }
 }
 

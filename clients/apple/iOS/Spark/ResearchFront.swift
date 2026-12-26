@@ -66,155 +66,148 @@ struct ResearchTop: View {
         var id: String { file.id + thesis.id }
     }
 
-    /// As the first row of the page.
+    /// As the first row of the page. The whole blue is one button to the judgement on it.
     static func row(_ research: Research, asks: Bool, articles: Int?, @ViewBuilder buttons: () -> some View) -> some View {
-        BlueTop("复盘", buttons: buttons, lines: { EmptyView() }) {
+        ResearchRow(research: research, asks: asks, articles: articles, buttons: buttons())
+    }
+
+    var body: some View {
+        Group {
+            if let lead = research.lead { judgement(lead) } else if research.hasNone { start } else if research.frontProblem == nil {
+                // On its way. What could not be read is said below.
+                ProgressView("正在读取…").tint(Color.onBlue).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .foregroundStyle(Color.onBlue)
+        // The height of the top follows the letters only so far.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+
+    private var start: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            heading(research.projects?.isEmpty == false ? "还没有判断" : "还没有研究项目", state: "新建", isStrong: true, isDue: false)
+            Text("写下一个判断，\n用读过的文章检验它").lettered(.verdict).lineLimit(3).minimumScaleFactor(0.6)
+        }
+        .padding(.top, isPhone ? 12 : 0)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func judgement(_ lead: ResearchLead) -> some View {
+        let isLong = lead.statement.count > 26
+        return VStack(alignment: .leading, spacing: 0) {
+            heading(lead.project.name, state: ResearchWords.state(of: lead, due: research.dueCount), isStrong: lead.isDue || lead.fresh > 0, isDue: lead.isDue)
+            Text(simplified: lead.statement).lettered(isLong ? .longVerdict : .verdict).lineLimit(isLong ? 3 : 2).minimumScaleFactor(0.7)
+                .multilineTextAlignment(.leading).padding(.top, 6).layoutPriority(1)
+            Spacer(minLength: 0)
+            // Nothing before the project was read, so no wrong number shows for a moment.
+            if let counts = ResearchWords.counts(of: lead) { Text(counts).lettered(.tally).monospacedDigit().opacity(0.86).lineLimit(1).minimumScaleFactor(0.7) }
+        }
+        .padding(.top, isPhone ? 12 : 0).padding(.bottom, isPhone ? 10 : 8)
+    }
+
+    /// The name at the left, what is to be said of it at the right.
+    private func heading(_ name: String, state: String, isStrong: Bool, isDue: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Text(simplified: name).lettered(.reflectionName).fontWeight(.semibold).lineLimit(1)
+            Spacer(minLength: 0)
+            HStack(spacing: 7) {
+                if isDue { Circle().fill(Color(red: 1, green: 0x9D / 255, blue: 0x8F / 255)).frame(width: 7, height: 7) }
+                Text(state).lettered(.verdictState).fontWeight(isStrong ? .semibold : nil).monospacedDigit().lineLimit(1)
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).opacity(0.8)
+            }
+            .opacity(isStrong ? 1 : 0.82).fixedSize(horizontal: !size.isAccessibilitySize, vertical: false)
+        }
+    }
+}
+
+extension ResearchWords {
+    /// What stands at the right above the judgement: that it is due, else what is new, else its day.
+    static func state(of lead: ResearchLead, due: Int) -> String {
+        if lead.isDue { return due > 1 ? "今天复核1/\(due)" : "今天复核" }
+        if lead.fresh > 0 { return "新增\(lead.fresh)条证据" }
+        return lead.day.isEmpty ? "" : researchDay(lead.day) + "复核"
+    }
+
+    /// Nil until the project was read.
+    static func counts(of lead: ResearchLead) -> String? {
+        guard let supports = lead.supports, let opposes = lead.opposes else { return nil }
+        let words = [supports > 0 ? "支持\(supports)" : nil, opposes > 0 ? "反驳\(opposes)" : nil].compactMap(\.self)
+        return words.isEmpty ? "暂无证据" : words.joined(separator: "，")
+    }
+}
+
+private extension Research {
+    /// There is no judgement to put on the blue.
+    var hasNone: Bool { projects?.isEmpty == true || hasNoJudgement }
+}
+
+private struct ResearchRow<Buttons: View>: View {
+    let research: Research
+    let asks: Bool
+    let articles: Int?
+    let buttons: Buttons
+    @Environment(Place.self) private var place
+    @Environment(\.colorScheme) private var scheme
+    @State private var adding = false
+
+    var body: some View {
+        BlueTop("复盘", buttons: { buttons }, lines: { EmptyView() }) {
             ResearchTop(research: research)
         } bar: {
             // Without a model to ask its place stays empty, so that the top is the same.
             if asks { ResearchAsk(articles: articles) } else { Color.clear.frame(height: BlueTopMeasure.barHeight).accessibilityHidden(true) }
         }
-    }
-
-    var body: some View {
-        Group {
-            if let lead = research.lead { judgement(lead) } else if research.projects?.isEmpty == true || research.hasNoJudgement { start } else {
-                // On its way, or it could not be read, which the list below says.
-                EvidencePicture(evidence: [], seed: 4).padding(.horizontal, -21)
-                    .overlay { if research.frontProblem == nil { ProgressView("正在读取…").tint(Color.onBlue) } }
-            }
-        }
-        .foregroundStyle(Color.onBlue).buttonStyle(.plain)
+        .opening(whole)
         .sheet(isPresented: $adding) { NewProjectForm(research: research) { place.study(.project($0)) } }
-        .sheet(item: $reviewing) { ReviewForm(file: $0.file, thesis: $0.thesis) }
     }
 
-    private var start: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("写下一个判断，\n用读过的文章检验它").lettered(.judgement).lineLimit(3).minimumScaleFactor(0.6)
-                .accessibilityAddTraits(.isHeader).layoutPriority(1).padding(.top, 4)
-            Spacer(minLength: 0)
-            HStack {
-                Spacer(minLength: 0)
-                Button { adding = true } label: { Label("新建研究项目", systemImage: "plus").labelStyle(PillLabel()) }.buttonStyle(OnBlueButton())
+    private var whole: BlueTopWhole {
+        // In the dark there is only the colour.
+        let art = AnyView(Group { if scheme != .dark { Silk() } })
+        if let lead = research.lead {
+            let words = [lead.project.name, ResearchWords.state(of: lead, due: research.dueCount), lead.statement, ResearchWords.counts(of: lead)]
+            return BlueTopWhole(name: words.compactMap(\.self).filter { !$0.isEmpty }.joined(separator: "，"), hint: "打开判断", art: art) {
+                place.study(.judgement(project: lead.project.id, id: lead.thesis))
             }
         }
-        .padding(.top, isPhone ? 12 : 0).padding(.bottom, 4)
-        // From the edge to the edge of the top.
-        .background { RisingLines().padding(.horizontal, isPhone ? -21 : -22).padding(.top, isPhone ? 6 : -6) }
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-    }
-
-    private func judgement(_ lead: ResearchLead) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button { place.study(.judgement(project: lead.project.id, id: lead.thesis)) } label: {
-                VStack(alignment: .leading, spacing: 0) {
-                    heading(lead)
-                    Text(simplified: lead.statement).lettered(.judgement).lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.leading).padding(.top, 4).layoutPriority(1)
-                    EvidencePicture(evidence: lead.evidence).frame(minHeight: 0, maxHeight: 14).padding(.horizontal, -21).padding(.top, 6)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).contentShape(.rect)
-                .accessibilityElement(children: .combine).accessibilityHint("打开判断")
-            }
-            // Where very large letters leave no room beside the button, the counts go above it.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 18) {
-                    counts(lead)
-                    Spacer(minLength: 0)
-                    if lead.isDue { reviewButton(lead) } else { day(lead) }
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 18) { counts(lead) }
-                    if lead.isDue { reviewButton(lead) } else { day(lead) }
-                }
-            }
-            .lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 36)
-        }
-        .padding(.top, isPhone ? 12 : 0).padding(.bottom, 4)
-        // The height of the top follows the letters only so far.
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-    }
-
-    /// The project and what is new. Its kind is left out where there is no room for all of it.
-    private func heading(_ lead: ResearchLead) -> some View {
-        let name = Text(simplified: lead.project.name).font(.body.weight(.semibold))
-        let news = Text("新增 \(lead.fresh) 条证据").font(.footnote.weight(.semibold)).monospacedDigit()
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 9) {
-                name.fixedSize()
-                Text(simplified: lead.project.topic).font(.footnote).foregroundStyle(Color.onBlueFaint).fixedSize()
-                Spacer(minLength: 0)
-                if lead.fresh > 0 { news.fixedSize() }
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 9) {
-                name
-                Spacer(minLength: 0)
-                if lead.fresh > 0, !size.isAccessibilitySize { news.fixedSize() }
-            }
-        }
-        .lineLimit(1)
-    }
-
-    private func reviewButton(_ lead: ResearchLead) -> some View {
-        Button(research.dueCount > 1 ? "今天复核 \(research.dueCount)" : "今天复核") { review(lead) }.buttonStyle(OnBlueButton()).fixedSize()
-    }
-
-    @ViewBuilder private func day(_ lead: ResearchLead) -> some View {
-        if !lead.day.isEmpty { Text(researchDay(lead.day) + "复核").font(.subheadline).monospacedDigit().foregroundStyle(Color.onBlueFaint) }
-    }
-
-    /// Nothing before the project was read, so no wrong number shows for a moment.
-    @ViewBuilder private func counts(_ lead: ResearchLead) -> some View {
-        if let supports = lead.supports, let opposes = lead.opposes {
-            HStack(spacing: 7) { Circle().frame(width: 9, height: 9).accessibilityHidden(true); Text("支持 \(supports)") }.font(.subheadline).accessibilityElement(children: .combine)
-            if opposes > 0 {
-                HStack(spacing: 7) { Circle().strokeBorder(lineWidth: 2).frame(width: 10, height: 10).accessibilityHidden(true); Text("反驳 \(opposes)") }.font(.subheadline).accessibilityElement(children: .combine)
-            }
-        }
-    }
-
-    /// The form at once, when the judgement is here and the person may review it. Its page says otherwise why not.
-    private func review(_ lead: ResearchLead) {
-        let file = research.file(lead.project.id)
-        if let one = file.contents?.record("thesis", lead.thesis), file.mayReview(one) { reviewing = Reviewing(file: file, thesis: one) } else { place.study(.judgement(project: lead.project.id, id: lead.thesis)) }
+        let none = research.hasNone
+        return BlueTopWhole(name: none ? "新建研究项目，写下一个判断，用读过的文章检验它" : "正在读取研究项目", hint: "", isOn: none, art: art) { adding = true }
     }
 }
 
-/// The one thing to do on the blue: a small pill, white there, the accent in the dark. It is pressed 44 high.
-private struct OnBlueButton: ButtonStyle {
-    @Environment(\.colorScheme) private var scheme
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.subheadline.weight(.semibold)).padding(.horizontal, 24).frame(minHeight: 36)
-            .foregroundStyle(Color.tone(scheme == .dark ? .paper : .accent)).background(scheme == .dark ? Color.tone(.accent) : .white, in: Capsule())
-            .contentShape(Capsule().inset(by: -4)).opacity(configuration.isPressed ? 0.6 : 1)
-    }
-}
-
-/// The icon close before the words.
-private struct PillLabel: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 5) { configuration.icon; configuration.title }
-    }
-}
-
-/// Thin pale lines that rise from the lower left to the upper right, where there is no judgement yet.
-private struct RisingLines: View {
+/// Fine pale threads of one bundle, from the lower left to the upper right. Quiet where the words stand.
+private struct Silk: View {
     var body: some View {
         Canvas { canvas, size in
-            let sx = size.width / 390, sy = size.height / 150
-            for index in 0..<24 {
-                let t = Double(index) / 23, w = sin(Double(index) * 2.4)
-                func point(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x * sx, y: y * sy) }
+            let width = size.width, height = size.height, rise = atan2(height * 0.62, width), length = hypot(width, height) * 1.12
+            for index in 0..<46 {
+                let u = Double(index) / 45 * 2 - 1
                 var path = Path()
-                path.move(to: point(-12, 92 + t * 56))
-                path.addCurve(to: point(402, 70 - t * 84), control1: point(104 + w * 34, 182 - t * 96), control2: point(236 - w * 40, -4 + t * 132))
+                for step in 0...64 {
+                    let t = Double(step) / 64, angle = rise + 0.16 * sin(t * 3.1)
+                    let wide = (9 + height * 0.62 * pow(t, 1.35)) * (u + 0.34 * sin(t * 5.4 + u * 2.6))
+                    let point = CGPoint(x: -26 + cos(angle) * length * t - sin(angle) * wide, y: height + 14 - sin(angle) * length * t - cos(angle) * wide)
+                    if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                }
                 var line = canvas
-                line.opacity = 0.16 + 0.34 * abs(sin(Double(index) * 0.7))
+                line.opacity = 0.2 + 0.46 * abs(sin(Double(index) * 0.33 + 0.4))
                 line.stroke(path, with: .color(Color(red: 0xA9 / 255, green: 0xC4 / 255, blue: 0xF5 / 255)), lineWidth: 1)
             }
         }
-        .accessibilityHidden(true).allowsHitTesting(false)
+        .mask {
+            Canvas { canvas, size in
+                // The phone's top is 340 high, a card 244.
+                let isPhone = size.height > 290 && size.width < 450
+                let centre = isPhone ? CGPoint(x: 130, y: 165) : CGPoint(x: min(230, size.width * 0.4), y: 62)
+                let radius = isPhone ? 200 : min(330, size.width * 0.62)
+                var oval = canvas
+                oval.translateBy(x: centre.x, y: centre.y)
+                oval.scaleBy(x: 1, y: 0.6)
+                let gradient = Gradient(stops: [.init(color: .black.opacity(0.23), location: 0), .init(color: .black.opacity(0.29), location: 0.6), .init(color: .black, location: 1)])
+                oval.fill(Path(CGRect(x: -2000, y: -2000, width: 4000, height: 4000)), with: .radialGradient(gradient, center: .zero, startRadius: 0, endRadius: radius))
+            }
+        }
+        .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -228,7 +221,7 @@ struct ResearchAsk: View {
         Button { place.review = .discussion } label: {
             HStack(spacing: 11) {
                 Image(systemName: "bubble.left").font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).accessibilityHidden(true)
-                Text(articles.map { "向 \($0.words) 篇资料提问" } ?? "提问").lettered(.field).foregroundStyle(Color.tone(.muted)).lineLimit(1).minimumScaleFactor(0.5)
+                Text(articles.map { "向\($0.words)篇资料提问" } ?? "提问").lettered(.field).foregroundStyle(Color.tone(.muted)).lineLimit(1).minimumScaleFactor(0.5)
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.tone(scheme == .dark ? .paper : .soft))
                     .frame(width: 38, height: 38).background(Color.tone(.accent), in: Circle()).accessibilityHidden(true)
@@ -241,44 +234,22 @@ struct ResearchAsk: View {
     }
 }
 
-/// The research of 「复盘」 below its top: the title with the way to a new project, and up to three projects.
+/// Below the blue: the projects that changed last, and the way to all of them.
 struct ResearchFront: View {
     let research: Research
     @Environment(Place.self) private var place
-    @Environment(\.dynamicTypeSize) private var size
     @State private var adding = false
 
     var body: some View {
-        let count = research.projects?.count ?? 0, outlines = research.outlines
-        // Very large letters take a line for the title and one for the buttons.
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
-        Section {
-            if research.projects?.isEmpty != true {
-                layout {
-                    Text("研究项目").lettered(.section).foregroundStyle(Color.tone(.ink)).accessibilityAddTraits(.isHeader)
-                    if !size.isAccessibilitySize { Spacer(minLength: 0) }
-                    HStack(spacing: 4) {
-                        if count > 0 {
-                            Button("全部 \(count)") { place.study() }.font(.subheadline.weight(.semibold)).foregroundStyle(Color.tone(.accent)).buttonStyle(.plain)
-                                .padding(.horizontal, 12).frame(minHeight: 44).contentShape(.rect)
-                        }
-                        // Where the top offers a new project, it is not offered twice.
-                        if !(research.lead == nil && research.hasNoJudgement) {
-                            Button { adding = true } label: {
-                                Label("新建", systemImage: "plus").labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold)).foregroundStyle(Color.tone(.accent))
-                                    .padding(.leading, 11).padding(.trailing, 15).frame(minHeight: 40).background(Color.tone(.side), in: Capsule()).frame(minHeight: 44).contentShape(.rect)
-                            }
-                            .buttonStyle(.plain).accessibilityLabel("新建研究项目")
-                        }
-                    }
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                }
-                .plainRow()
-            }
+        Group {
             if let problem = research.frontProblem { Note(text: problem, action: ("重试", { Task { await research.load(); await research.loadFront() } })).plainRow() }
-            ForEach(outlines) { one in
-                Button { place.study(.project(one.id)) } label: { OutlineRow(outline: one) }
-                    .buttonStyle(.plain).linedRow(top: 9, bottom: 9, isLast: one.id == outlines.last?.id)
+            RecentCard(title: "最近的研究", add: ("新建研究项目", { adding = true })) {
+                let recent = research.recent
+                ForEach(recent) { one in
+                    RecentRow { place.study(.project(one.id)) } words: { ProjectLines(recent: one) }
+                }
+                if recent.isEmpty { RecentNone(words: "还没有研究项目") }
+                if let count = research.projects?.count, count > 0 { AllRow(title: "全部研究项目", count: count) { place.study() } }
             }
         }
         .task(id: research.frontStamp) { await research.loadFront() }
@@ -286,52 +257,37 @@ struct ResearchFront: View {
     }
 }
 
-/// The day of the next review, the name of a project, and one of its judgements.
-private struct OutlineRow: View {
-    let outline: ResearchOutline
+private struct ProjectLines: View {
+    let recent: ResearchRecent
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 0))
-        layout {
-            day.frame(minWidth: 50, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) { name.lineLimit(1).fixedSize(); Spacer(minLength: 0); state }
-                    HStack(alignment: .firstTextBaseline, spacing: 10) { name.lineLimit(textSize.isAccessibilitySize ? 3 : 1); Spacer(minLength: 0); if !textSize.isAccessibilitySize { state.fixedSize() } }
-                }
-                if textSize.isAccessibilitySize { state }
-                if let next = outline.next { Text(simplified: next.text("statement")).font(.subheadline).foregroundStyle(Color.tone(.ink)).lineLimit(textSize.isAccessibilitySize ? 3 : 1) }
+        VStack(alignment: .leading, spacing: 2) {
+            let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+            layout {
+                Text(simplified: recent.project.name).lettered(.tag).fontWeight(.semibold).foregroundStyle(Color.tone(.ink)).lineLimit(textSize.isAccessibilitySize ? 3 : 1)
+                if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
+                state
             }
+            Text(simplified: line).lettered(.preview).foregroundStyle(Color.tone(.muted)).lineLimit(textSize.isAccessibilitySize ? 3 : 1)
         }
-        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).contentShape(.rect)
-        .accessibilityElement(children: .combine)
     }
 
-    private var name: Text { Text(simplified: outline.project.name).font(.body.weight(.semibold)).foregroundStyle(Color.tone(.ink)) }
-
-    private var state: some View {
-        let isNew = outline.fresh > 0
-        // Before the project was read there is only what the list says of it.
-        let words = isNew ? "新增 \(outline.fresh) 条证据" : outline.judgements.map { $0 == 0 ? "暂无判断" : "\($0) 个判断" } ?? outline.project.topic
-        return Text(simplified: words).lettered(.meta).fontWeight(isNew ? .semibold : nil).foregroundStyle(Color.tone(isNew ? .accent : .muted)).monospacedDigit().lineLimit(1)
+    private var line: String {
+        if let statement = recent.statement { return statement }
+        guard let judgements = recent.judgements, let evidence = recent.evidence else { return recent.project.topic }
+        return judgements == 0 ? "还没有判断" : "\(judgements)个判断，\(evidence)条证据"
     }
 
-    @ViewBuilder private var day: some View {
-        let parts = outline.day.split(separator: "-").compactMap { Int($0) }
-        if outline.isDue {
-            Text(textSize.isAccessibilitySize ? "今天复核" : "今天\n复核").font(.caption.weight(.semibold)).foregroundStyle(Color.tone(.accent))
-        } else if parts.count == 3 {
-            if textSize.isAccessibilitySize { Text("\(parts[1]) 月 \(parts[2]) 日复核").font(.caption).foregroundStyle(Color.tone(.muted)) } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("\(parts[1]) 月").font(.caption)
-                    Text("\(parts[2])").font(.title2.weight(.semibold)).monospacedDigit().foregroundStyle(Color.tone(.ink))
-                    Text("复核").font(.caption)
-                }
-                .foregroundStyle(Color.tone(.muted))
-                // Heard as one day.
-                .accessibilityElement(children: .ignore).accessibilityLabel("\(parts[1]) 月 \(parts[2]) 日复核")
-            }
-        } else { Color.clear.frame(width: 0, height: 0).accessibilityHidden(true) }
+    @ViewBuilder private var state: some View {
+        let words: (String, Bool)? = switch recent.state {
+        case .due: ("今天复核", true)
+        case .fresh(let count): ("新增\(count)条证据", true)
+        case .day(let day): (researchDay(day) + "复核", false)
+        case .none: nil
+        }
+        if let (text, isNew) = words {
+            Text(text).lettered(.tally).fontWeight(isNew ? .semibold : nil).foregroundStyle(Color.tone(isNew ? .accent : .muted)).monospacedDigit().lineLimit(1).fixedSize()
+        }
     }
 }

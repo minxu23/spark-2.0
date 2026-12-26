@@ -317,8 +317,8 @@ actor FakeMac {
         calendar.timeZone = try #require(TimeZone(identifier: "Asia/Shanghai"))
         func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int) throws -> Date { try #require(calendar.date(from: .init(year: year, month: month, day: day, hour: hour, minute: minute))) }
         let now = try date(2027, 1, 1, 9, 0)
-        #expect(try date(2027, 1, 1, 8, 5).syncWords(now: now, calendar: calendar) == "今天 08:05")
-        #expect(try date(2026, 12, 31, 20, 45).syncWords(now: now, calendar: calendar) == "昨天 20:45")
+        #expect(try date(2027, 1, 1, 8, 5).syncWords(now: now, calendar: calendar) == "今天08:05")
+        #expect(try date(2026, 12, 31, 20, 45).syncWords(now: now, calendar: calendar) == "昨天20:45")
         #expect(try date(2026, 12, 3, 20, 45).syncWords(now: now, calendar: calendar) == "2026年12月3日")
         #expect(try date(2026, 12, 3, 20, 45).syncWords(now: date(2026, 12, 26, 9, 0), calendar: calendar) == "12月3日")
     }

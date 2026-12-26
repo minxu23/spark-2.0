@@ -46,7 +46,7 @@ struct NotesPanel: View {
                     .onChange(of: page.record.reflection) { if $1 != reflection { reflection = $1 } }
                     .plainRow()
                 if page.canSync, reflection.unicodeScalars.count > ReaderPage.reflectionLimit {
-                    Note(text: "超过 \(ReaderPage.reflectionLimit) 字的读后感只留在这台设备上。").plainRow()
+                    Note(text: "超过\(ReaderPage.reflectionLimit)字的读后感只留在这台设备上。").plainRow()
                 }
             } header: {
                 SectionTitle("读后感", detail: page.canSync ? "在 Mac 和网页版显示为备注" : page.record.isShared ? "同步已关闭" : "仅本机")
@@ -129,7 +129,7 @@ struct NotesPanel: View {
                 } else if note.places.count > 1 {
                     Menu("放回…") {
                         ForEach(note.places, id: \.self) { place in
-                            Button("第 \(place + 1) 段") { Task { _ = await page.putBack(note, at: place, in: note.section) } }
+                            Button("第\(place + 1)段") { Task { _ = await page.putBack(note, at: place, in: note.section) } }
                         }
                     }
                 } else {

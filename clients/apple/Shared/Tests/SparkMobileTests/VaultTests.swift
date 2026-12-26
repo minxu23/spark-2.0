@@ -210,15 +210,15 @@ import Testing
         for _ in 0..<4 { #expect(await vault.unlock("wrong") == false) }
         #expect(vault.problem?.contains("后再试") == false)
         #expect(await vault.unlock("wrong") == false)
-        #expect(vault.problem?.contains("30 秒后再试") == true)
+        #expect(vault.problem?.contains("30秒后再试") == true)
         let again = Vault(root, weakest: 1000, now: { time })
         await again.look()
         #expect(await again.unlock(Self.password) == false)
-        #expect(again.problem?.contains("30 秒后再试") == true)
+        #expect(again.problem?.contains("30秒后再试") == true)
         // Turned back, the clock makes nobody wait for years.
         time -= 1_000_000
         #expect(await again.unlock(Self.password) == false)
-        #expect(again.problem?.contains("30 秒后再试") == true)
+        #expect(again.problem?.contains("30秒后再试") == true)
         time += 1_000_030
         #expect(await again.unlock(Self.password))
         again.lock()

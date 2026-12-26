@@ -84,14 +84,14 @@ private extension View {
 func researchDay(_ date: String) -> String {
     let parts = date.split(separator: "-").compactMap { Int($0) }
     guard parts.count == 3 else { return date }
-    return (parts[0] == Calendar.current.component(.year, from: .now) ? "" : "\(parts[0]) 年 ") + "\(parts[1]) 月 \(parts[2]) 日"
+    return (parts[0] == Calendar.current.component(.year, from: .now) ? "" : "\(parts[0])年") + "\(parts[1])月\(parts[2])日"
 }
 
 private func shortDay(_ time: Int) -> String {
     let date = Date(timeIntervalSince1970: Double(time)), calendar = Calendar.current
     if calendar.isDateInToday(date) { return "今天" }
     if calendar.isDateInYesterday(date) { return "昨天" }
-    return (calendar.isDate(date, equalTo: .now, toGranularity: .year) ? "" : "\(calendar.component(.year, from: date)) 年 ") + date.dayWords
+    return (calendar.isDate(date, equalTo: .now, toGranularity: .year) ? "" : "\(calendar.component(.year, from: date))年") + date.dayWords
 }
 
 /// What it is and how it stands, then the words themselves.
@@ -158,7 +158,7 @@ private struct ProjectRow: View {
     }
 
     private var topic: some View { Text(simplified: project.topic).foregroundStyle(Color.tone(.muted)) }
-    private var state: some View { Text(due > 0 ? "\(due) 项待复核" : shortDay(project.updated) + "更新").foregroundStyle(Color.tone(due > 0 ? .accent : .muted)).monospacedDigit() }
+    private var state: some View { Text(due > 0 ? "\(due)项待复核" : shortDay(project.updated) + "更新").foregroundStyle(Color.tone(due > 0 ? .accent : .muted)).monospacedDigit() }
 }
 
 /// All projects. Whoever shows them gives them a title, and opens the one that was chosen.
@@ -353,7 +353,7 @@ private struct ProjectPage: View {
     private func row(_ one: InvestmentRecord, _ contents: ResearchContents, isLast: Bool = false) -> some View {
         let next = one.text("nextReview"), count = contents.proofs(of: one.id).count
         return ResearchRow(kind: ResearchWords.status(one.text("status")), state: next.isEmpty || !contents.isActive(one) ? "" : contents.isDue(one) ? "今天复核" : researchDay(next) + "复核",
-                           title: one.text("statement"), about: count == 0 ? "" : "\(count) 条证据").leading(isLast: isLast) { show(one.id) }
+                           title: one.text("statement"), about: count == 0 ? "" : "\(count)条证据").leading(isLast: isLast) { show(one.id) }
     }
 
     @ViewBuilder private func figure(_ figure: ResearchContents.Figure, _ contents: ResearchContents) -> some View {
@@ -368,7 +368,7 @@ private struct ProjectPage: View {
                     Text(simplified: contents.value(one)).fontWeight(.semibold).monospacedDigit().foregroundStyle(Color.tone(.ink)).multilineTextAlignment(.trailing)
                 }
             }
-            if hasMore, !isOpen { Text("共 \(figure.values.count) 期").lettered(.meta).foregroundStyle(Color.tone(.muted)) }
+            if hasMore, !isOpen { Text("共\(figure.values.count)期").lettered(.meta).foregroundStyle(Color.tone(.muted)) }
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect).accessibilityElement(children: .combine)
         if hasMore { Button { unfolded.formSymmetricDifference([figure.id]) } label: { words }.buttonStyle(.plain).accessibilityHint(isOpen ? "收起" : "展开各期") } else { words }
@@ -437,7 +437,7 @@ private struct JudgementPage: View {
         TitledSection {
             if proofs.isEmpty { Text("尚未记录。阅读时选中文字，点「加入研究」。").foregroundStyle(Color.tone(.muted)).plainRow() }
             ForEach(proofs) { proof in ProofRow(file: file, proof: proof, isLast: proof.id == proofs.last?.id) { sheet = .text($0, proof.position) } }
-        } header: { SectionTitle("证据", detail: "\(proofs.count) 条") }
+        } header: { SectionTitle("证据", detail: "\(proofs.count)条") }
     }
 }
 

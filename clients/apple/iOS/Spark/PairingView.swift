@@ -89,7 +89,7 @@ struct PairingView: View {
         Toggle(isOn: $remember) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("在这台设备上保持连接")
-                Text("凭据存入这台设备的钥匙串，30 天内有效。不打开时，退出 App 后需要重新配对，已离线保存的文章也会删掉。")
+                Text("凭据存入这台设备的钥匙串，30天内有效。不打开时，退出 App 后需要重新配对，已离线保存的文章也会删掉。")
                     .font(.meta).foregroundStyle(Color.tone(.muted))
             }
         }
@@ -98,7 +98,7 @@ struct PairingView: View {
             Note(text: "配对成功后，会断开现在的 \(current.service.title)。")
         }
         if unsaved > 0 {
-            Note(text: "这台设备上有 \(unsaved) 篇没保存的修改。配对同一个账号会保留，换成别的账号或工作空间会全部删掉，不能恢复。")
+            Note(text: "这台设备上有\(unsaved)篇没保存的修改。配对同一个账号会保留，换成别的账号或工作空间会全部删掉，不能恢复。")
         }
     }
 
@@ -120,7 +120,7 @@ struct PairingView: View {
         Text("到电脑上确认显示的数字和这里一致，再点「允许」。数字不同就点「拒绝」。")
         HStack(spacing: 10) {
             ProgressView()
-            Text("\(Date(timeIntervalSince1970: Double(status.expires)).formatted(date: .omitted, time: .shortened)) 前有效")
+            Text("\(Date(timeIntervalSince1970: Double(status.expires)).clockWords)前有效")
                 .foregroundStyle(Color.tone(.muted))
         }
     }

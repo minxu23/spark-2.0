@@ -86,7 +86,7 @@ extension ReaderPage {
     /// The day in plain words, with its year when that is another one.
     public nonisolated static func day(_ moment: Int) -> String {
         let day = Calendar.current.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: Double(moment)))
-        return (day.year == Calendar.current.component(.year, from: Date()) ? "" : "\(day.year ?? 0) 年 ") + "\(day.month ?? 0) 月 \(day.day ?? 0) 日"
+        return (day.year == Calendar.current.component(.year, from: Date()) ? "" : "\(day.year ?? 0)年") + "\(day.month ?? 0)月\(day.day ?? 0)日"
     }
 
     /// What stands above the title: what it is, where it comes from, who wrote it, when it came out and how long it lasts.

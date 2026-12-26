@@ -10,7 +10,7 @@ struct LibrarySyncQuestion: View {
         if let sync = session.librarySync, sync.asks, let service = session.connection?.service.title {
             VStack(alignment: .leading, spacing: 4) {
                 Text("让这台设备和 \(service) 保持一致？").fontWeight(.semibold)
-                Text("你收录、改过、整理过的，以及加了星标、稍后再读或笔记的资料，会存到 \(service)，只有你自己能看到。\(service) 上你自己的文章也会存到这台设备，先取最近的 \(LibrarySync.limit) 篇，含图片和附件，建议连着无线网络开始。以后联网时自动同步，断开服务后这些资料仍留在本机资料库。")
+                Text("你收录、改过、整理过的，以及加了星标、稍后再读或笔记的资料，会存到 \(service)，只有你自己能看到。\(service) 上你自己的文章也会存到这台设备，先取最近的\(LibrarySync.limit)篇，含图片和附件，建议连着无线网络开始。以后联网时自动同步，断开服务后这些资料仍留在本机资料库。")
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 24) {
                     Button("开始同步") { sync.turn(true) }.fontWeight(.medium)
@@ -38,7 +38,7 @@ struct LibrarySyncSection: View {
             Toggle("本机资料库与 \(service) 同步", isOn: Binding(get: { sync.isOn }, set: sync.turn)).toggleStyle(.palette)
             if sync.isOn {
                 if sync.isWorking {
-                    LabeledContent("正在同步", value: sync.progress.map { "\($0.done) / \($0.all) 篇" } ?? "")
+                    LabeledContent("正在同步", value: sync.progress.map { "\($0.done) / \($0.all)篇" } ?? "")
                 } else {
                     if let last = sync.last { LabeledContent("上次同步", value: last.syncWords) }
                     Button("立即同步") { Task { await sync.run(whole: true) } }

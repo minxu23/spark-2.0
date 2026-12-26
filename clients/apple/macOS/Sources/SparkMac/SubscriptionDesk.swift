@@ -268,9 +268,9 @@ private struct SubscriptionLine:View {
                 if feed.automatic {
                     Text("每\(feed.minutes/60)小时 · "+(feed.captionsSince == nil ? "仅发现":"收字幕"))
                     if let date=feed.nextCheck,date>Date() {
-                        Text("下次约 "+date.momentWords)
+                        Text("下次约"+date.dayAndClock)
                     } else {Text("等待下次唤醒")}
-                } else if let date=feed.lastChecked { Text(date.momentWords).foregroundStyle(Theme.muted) }
+                } else if let date=feed.lastChecked { Text(date.dayAndClock).foregroundStyle(Theme.muted) }
                 else if feed.result==nil && !active { Text("尚未刷新").foregroundStyle(Theme.muted) }
             }.lineLimit(1).font(.system(size:12)).frame(width:148,alignment:.trailing)
             Button(action:refresh){Image(systemName:"arrow.clockwise").frame(width:30,height:30).foregroundStyle(prefs.accent)}

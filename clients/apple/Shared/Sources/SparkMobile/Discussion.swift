@@ -103,11 +103,11 @@ import Observation
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, !isBusy else { return false }
         guard question.count <= Self.longest else {
-            problem = "问题不要超过 \(Self.longest) 字。"
+            problem = "问题不要超过\(Self.longest)字。"
             return false
         }
         guard turns.count < DiscussPrompt.maxSaveTurns else {
-            problem = "一次对话最多 \(DiscussPrompt.maxSaveTurns) 轮。先存下来，再重新开始。"
+            problem = "一次对话最多\(DiscussPrompt.maxSaveTurns)轮。先存下来，再重新开始。"
             return false
         }
         (asking, problem, report, status) = (question, nil, nil, "正在回答…")
@@ -174,7 +174,7 @@ import Observation
             }
             try Task.checkCancellation()
             guard !found.isEmpty else { return Turn(question: question, answer: DiscussPrompt.notFound, sources: [], cited: [], remark: "找的是：" + reply.terms.joined(separator: "、")) }
-            status = "正在用 \(found.count) 篇材料写回答…"
+            status = "正在用\(found.count)篇材料写回答…"
             let materials = found.map(\.material), accounts = try await library.accounts(of: found.map(\.source.path), states)
             let prompt = if let total { DiscussPrompt.listPrompt(question: question, history: history, materials: materials, total: total, tag: topic, style: ReviewPrompt.style) } else {
                 DiscussPrompt.answerPrompt(question: question, history: history, materials: materials, tag: topic, style: ReviewPrompt.style)

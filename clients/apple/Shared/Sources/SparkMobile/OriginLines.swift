@@ -20,7 +20,7 @@ public struct OriginLines: Sendable, Equatable {
                 source = value
             } else {
                 guard let day = value.prefixMatch(of: /(\d{4})(?:年|-|\/)(\d{1,2})(?:月|-|\/)(\d{1,2})/), let y = Int(day.1), let month = Int(day.2), let date = Int(day.3) else { continue }
-                let words = (y == year ? "" : "\(y) 年 ") + "\(month) 月 \(date) 日"
+                let words = (y == year ? "" : "\(y)年") + "\(month)月\(date)日"
                 if found.1 == "收录时间" { collected = words + "收录" } else { published = words + "发布" }
             }
             hidden.insert(block.id)

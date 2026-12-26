@@ -109,9 +109,10 @@ import SparkCore
     nonisolated static let mostQuestions = 400
     /// A source may bring any number of episodes, and each of them costs money.
     static let mostAutomatic = 30
-    private static let fullDay = "一天内已经自动整理了 \(mostAutomatic) 篇，先停下了，免得多花钱。"
+    private static let fullDay = "一天内已经自动整理了\(mostAutomatic)篇，先停下了，免得多花钱。"
     /// The automatic work of a day is done. The person's own wishes go on as ever.
-    public var isFull: Bool { halt == Self.fullDay }
+    // The words are saved with the jobs. Versions before 2026-12-26 wrote them with a space around the number.
+    public var isFull: Bool { halt?.replacing(" ", with: "") == Self.fullDay }
 
     /// Articles that a screen asked about.
     public private(set) var offers = [String: Offer]()
@@ -161,7 +162,7 @@ import SparkCore
         } catch CocoaError.fileReadNoSuchFile {} catch { return false }
         for index in jobs.indices where jobs[index].state == .running {
             // Otherwise a file that ends the app would end it again at every start.
-            if jobs[index].begun ?? 0 >= 3 { (jobs[index].state, jobs[index].words, jobs[index].begun) = (.failed, "做这一篇时 Spark 连续 3 次意外关闭，先不再试。", nil) } else {
+            if jobs[index].begun ?? 0 >= 3 { (jobs[index].state, jobs[index].words, jobs[index].begun) = (.failed, "做这一篇时 Spark 连续3次意外关闭，先不再试。", nil) } else {
                 (jobs[index].state, jobs[index].words) = (.waiting, "上次被打断，接着做")
             }
         }
@@ -252,7 +253,7 @@ import SparkCore
         public internal(set) var unfit = 0
 
         public var skipped: String {
-            [(done, "已有小结或正在排队"), (silent, "只有音频，要逐篇点「转写」"), (unfit, "正文太短或还没取到")].filter { $0.0 > 0 }.map { "\($0.0) 篇\($0.1)" }.joined(separator: "，")
+            [(done, "已有小结或正在排队"), (silent, "只有音频，要逐篇点「转写」"), (unfit, "正文太短或还没取到")].filter { $0.0 > 0 }.map { "\($0.0)篇\($0.1)" }.joined(separator: "，")
         }
     }
 
@@ -462,7 +463,7 @@ import SparkCore
                 }
                 if let broken = error as? ModelClient.Interrupted, broken.isBroken {
                     change(id) { $0.broken = ($0.broken ?? 0) + 1 }
-                    if job(id)?.broken ?? 0 >= 3 { error = ModelClient.Failure("和模型服务的连接连续断了 3 次，先不再试，免得重复付费。请检查网络后重试。") }
+                    if job(id)?.broken ?? 0 >= 3 { error = ModelClient.Failure("和模型服务的连接连续断了3次，先不再试，免得重复付费。请检查网络后重试。") }
                 }
                 if let reason = Self.interruption(error) ?? (Task.isCancelled ? "已暂停，打开 Spark 时接着做" : nil) {
                     change(id) { ($0.state, $0.words) = (.waiting, reason) }
@@ -500,7 +501,7 @@ import SparkCore
                 if error is Wordless { continue }
                 failures += 1
                 if failures == 3, jobs.contains(where: { $0.state == .waiting }) {
-                    (halt, wished) = ("连续 3 篇没有做成，先停下了。" + Self.message(error), false)
+                    (halt, wished) = ("连续3篇没有做成，先停下了。" + Self.message(error), false)
                     write()
                     return
                 }
@@ -561,7 +562,7 @@ import SparkCore
         let client = try chosen(), pieces = await Task.detached { ArticleTranslation.pieces(material.text) }.value
         let places = pieces.indices.filter { pieces[$0].wants }, language = Transcript.language(of: material.text)
         guard !Self.isTooLong(places.map { pieces[$0].source }) else { throw ModelClient.Failure("这篇太长，不翻译。") }
-        step(id, "正在翻译 \(places.count) 段")
+        step(id, "正在翻译\(places.count)段")
         // Nor is a paragraph that is longer than any answer.
         let texts = places.map { pieces[$0].source.count > 12_000 ? "[-]" : pieces[$0].source }, name = language.hasPrefix("en") ? "英文" : SpeechScript.langName(language)
         let (found, problem) = try await SpeechScript.translated(texts, langName: name, batch: ArticleTranslation.batch, prompt: { ArticleTranslation.prompt($0, from: name) }, ask: ask(.article(id), client))
@@ -584,8 +585,8 @@ import SparkCore
         await look(id)
         await session?.local?.changed(.init(kind: .doc, id: id), title: title, rev: rev)
         let missing = places.count - translations.count
-        if let problem { throw ModelClient.Failure("已配上 \(translations.count) 段译文，还缺 \(missing) 段：" + Self.message(problem) + "重试只补缺的部分。") }
-        return "已配上中文译文" + (missing == 0 ? "" : "，有 \(missing) 段模型没有译出")
+        if let problem { throw ModelClient.Failure("已配上\(translations.count)段译文，还缺\(missing)段：" + Self.message(problem) + "重试只补缺的部分。") }
+        return "已配上中文译文" + (missing == 0 ? "" : "，有\(missing)段模型没有译出")
     }
 
     /// The words of an episode: from earlier, from YouTube, from the podcast, and from its audio only when the person said so.
@@ -702,7 +703,7 @@ import SparkCore
     private func pay(_ id: String) throws {
         guard let job = job(id) else { return }
         guard job.paid ?? 0 < Self.mostQuestions else {
-            throw ModelClient.Failure("已经问了模型 \(Self.mostQuestions) 次还没有做完，停在「\(job.words)」，免得多花钱。要接着做，请点重试。", isRefusal: true)
+            throw ModelClient.Failure("已经问了模型\(Self.mostQuestions)次还没有做完，停在「\(job.words)」，免得多花钱。要接着做，请点重试。", isRefusal: true)
         }
         if job.isAutomatic, job.isCounted != true { spent.append(.now) }
         change(id) { ($0.paid, $0.isCounted) = (($0.paid ?? 0) + 1, $0.isAutomatic ? true : $0.isCounted) }
@@ -859,7 +860,7 @@ import SparkCore
         change(id) { $0.lacksTranslation = nil }
         await library.forgetAnswers(for: .article(id))
         if translations.isEmpty { return missing == 0 ? "已写好小结" : "已写好小结，模型给的译文不能用，没有配上" }
-        return "已写好小结，文字稿配了译文" + (missing == 0 ? "" : "，有 \(missing) 段模型没有译出")
+        return "已写好小结，文字稿配了译文" + (missing == 0 ? "" : "，有\(missing)段模型没有译出")
     }
 
     private func put(_ id: String, _ made: String, _ summary: EpisodePrompt.Summary, _ client: ModelClient, _ translations: [String: String] = [:]) async throws {

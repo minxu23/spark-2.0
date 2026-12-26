@@ -398,9 +398,9 @@ import SparkCore
     }
 
     static func summary(new: Int, left: Int, failed: [String], of total: Int) -> String {
-        var parts = [new > 0 ? "收到 \(new) 篇新内容" : failed.count == total ? "" : "没有新内容"]
-        if left > 0 { parts.append("还有 \(left) 篇，再检查一次接着收") }
-        if !failed.isEmpty { parts.append("\(failed.count) 个来源没有打开：" + failed.prefix(3).joined(separator: "、") + (failed.count > 3 ? "等" : "")) }
+        var parts = [new > 0 ? "收到\(new)篇新内容" : failed.count == total ? "" : "没有新内容"]
+        if left > 0 { parts.append("还有\(left)篇，再检查一次接着收") }
+        if !failed.isEmpty { parts.append("\(failed.count)个来源没有打开：" + failed.prefix(3).joined(separator: "、") + (failed.count > 3 ? "等" : "")) }
         return parts.filter { !$0.isEmpty }.joined(separator: "；") + "。"
     }
 

@@ -14,7 +14,7 @@ struct PagePictures: Sendable {
         /// Icons of an article that is there already.
         var tiny = 0
         var note: String? {
-            if missing > 0 { return "有 \(missing) 张图片没有取到，可以在浏览器里看。" }
+            if missing > 0 { return "有\(missing)张图片没有取到，可以在浏览器里看。" }
             return tiny > 0 && files.isEmpty ? "网页里只有图标大小的图片，没有存下。" : nil
         }
     }

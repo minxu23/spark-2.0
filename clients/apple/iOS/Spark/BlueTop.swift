@@ -23,6 +23,15 @@ struct BlueTop<Buttons: View, Lines: View, Content: View, Bar: View>: View {
     /// The long white box of the page. It stands at the lower edge, whatever is above it, so that it never moves between the pages.
     @ViewBuilder let bar: Bar
 
+    private var whole: BlueTopWhole?
+
+    /// The whole blue is one button, and what the title and the content say is heard as its name. The buttons and the box stay their own.
+    func opening(_ whole: BlueTopWhole) -> Self {
+        var one = self
+        one.whole = whole
+        return one
+    }
+
     init(_ title: String, @ViewBuilder buttons: () -> Buttons, @ViewBuilder lines: () -> Lines, @ViewBuilder content: () -> Content, @ViewBuilder bar: () -> Bar) {
         (self.title, self.buttons, self.lines, self.content, self.bar) = (title, buttons(), lines(), content(), bar())
     }
@@ -54,6 +63,8 @@ struct BlueTop<Buttons: View, Lines: View, Content: View, Bar: View>: View {
                 content.frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading).foregroundStyle(Color.onBlue)
                     // What stands on a card is laid out for one, on a closed Duo too.
                     .environment(\.isPhone, isPhone)
+                    // Touches go through to the button behind.
+                    .allowsHitTesting(whole == nil).accessibilityHidden(whole != nil)
                 bar.environment(\.isPhone, isPhone)
             }
             // The same without a card, in the dark.
@@ -71,6 +82,11 @@ struct BlueTop<Buttons: View, Lines: View, Content: View, Bar: View>: View {
                         .mask(LinearGradient(stops: [.init(color: isWash && !isPhone ? .clear : .black, location: 0), .init(color: .black, location: 0.12),
                                                      .init(color: .black, location: 0.88), .init(color: isWash && !isPhone ? .clear : .black, location: 1)],
                                              startPoint: .leading, endPoint: .trailing))
+                    if let whole {
+                        whole.art
+                        Button(action: whole.action) { Color.clear.contentShape(.rect) }
+                            .buttonStyle(PressedShade()).disabled(!whole.isOn).accessibilityLabel(whole.name).accessibilityHint(whole.hint)
+                    }
                 }
             }
             .clipShape(.rect(cornerRadius: isCard ? BlueTopMeasure.radius : 0, style: .continuous))
@@ -86,7 +102,7 @@ struct BlueTop<Buttons: View, Lines: View, Content: View, Bar: View>: View {
 
     private var titleRow: some View {
         HStack(spacing: 12) {
-            Text(title).lettered(.page).lineLimit(1).accessibilityAddTraits(.isHeader)
+            Text(title).lettered(.page).lineLimit(1).accessibilityAddTraits(.isHeader).allowsHitTesting(whole == nil)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1).accessibilityShowsLargeContentViewer()
                 .padding(.top, 7)
             Spacer(minLength: 0)
@@ -95,6 +111,19 @@ struct BlueTop<Buttons: View, Lines: View, Content: View, Bar: View>: View {
         }
         .frame(minHeight: BlueTopMeasure.titleRow, alignment: .top)
     }
+}
+
+/// What makes the whole blue of a page one button.
+struct BlueTopWhole {
+    let name, hint: String
+    var isOn = true
+    /// Lies behind the words, over the whole blue.
+    let art: AnyView
+    let action: () -> Void
+}
+
+private struct PressedShade: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label.background(.black.opacity(configuration.isPressed ? 0.08 : 0)) }
 }
 
 extension BlueTop where Bar == EmptyView {

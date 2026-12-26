@@ -122,7 +122,7 @@ struct BegunRow: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(simplified: item.title).lettered(.title).fontWeight(isBold ? .bold : .semibold).foregroundStyle(Color.tone(.ink)).lineLimit(2)
             RowFacts([item.categoryTitle, item.source].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "，"),
-                     part.map { "读到 \(Int(($0 * 100).rounded()))%" } ?? "", isAway: item.away == .own)
+                     part.map { "读到\(Int(($0 * 100).rounded()))%" } ?? "", isAway: item.away == .own)
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
@@ -136,7 +136,7 @@ struct BatchRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(simplified: "\(name)，新增 \(count.words) \(category == "会议" ? "个议题" : "期")").lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(2).multilineTextAlignment(.leading)
+            Text(simplified: "\(name)，新增\(count.words)\(category == "会议" ? "个议题" : "期")").lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(2).multilineTextAlignment(.leading)
             RowFacts(category, Date(timeIntervalSince1970: Double(updated)).listWords)
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)

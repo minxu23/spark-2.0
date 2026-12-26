@@ -81,11 +81,11 @@ import Testing
     }
 
     @Test func datesAndLengthsAreSaidShortly() {
-        #expect(Gatherings.span(moment(2026, 10, 12), moment(2026, 10, 12), calendar: calendar) == "2026 年 10 月 12 日")
-        #expect(Gatherings.span(moment(2026, 10, 12), moment(2026, 10, 15), calendar: calendar) == "2026 年 10 月 12 日至 15 日")
-        #expect(Gatherings.span(moment(2026, 4, 28), moment(2026, 5, 27), calendar: calendar) == "2026 年 4 月 28 日至 5 月 27 日")
-        #expect(Gatherings.span(moment(2026, 12, 30), moment(2027, 1, 2), calendar: calendar) == "2026 年 12 月 30 日至 2027 年 1 月 2 日")
-        #expect(Gatherings.length(0) == "" && Gatherings.length(45) == "45 秒" && Gatherings.length(2374) == "40 分钟")
+        #expect(Gatherings.span(moment(2026, 10, 12), moment(2026, 10, 12), calendar: calendar) == "2026年10月12日")
+        #expect(Gatherings.span(moment(2026, 10, 12), moment(2026, 10, 15), calendar: calendar) == "2026年10月12日至15日")
+        #expect(Gatherings.span(moment(2026, 4, 28), moment(2026, 5, 27), calendar: calendar) == "2026年4月28日至5月27日")
+        #expect(Gatherings.span(moment(2026, 12, 30), moment(2027, 1, 2), calendar: calendar) == "2026年12月30日至2027年1月2日")
+        #expect(Gatherings.length(0) == "" && Gatherings.length(45) == "45秒" && Gatherings.length(2374) == "40分钟")
     }
 
     @Test func aNameKeepsItsPattern() {

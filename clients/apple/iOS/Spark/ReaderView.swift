@@ -697,7 +697,7 @@ struct ReaderView: View {
             Text(simplified: page.line.joined(separator: "，")).font(.meta).foregroundStyle(Color.tone(.muted)).padding(.top, 10).padding(.bottom, 4)
             Group {
                 if let origin = page.origin, !origin.sources.isEmpty || origin.previous != nil {
-                    Button(origin.sources.isEmpty ? "上一版" : "引用的原文 \(origin.sources.count) 处") { citing = true }.buttonStyle(RoomyButton()).font(.callout)
+                    Button(origin.sources.isEmpty ? "上一版" : "引用的原文\(origin.sources.count)处") { citing = true }.buttonStyle(RoomyButton()).font(.callout)
                 }
                 if page.canEdit, page.hasDraft { Note(text: "这篇有没保存的修改。", action: ("接着改", { editor = page.editor() })) }
                 if let archiveProblem { Note(text: archiveProblem) }
@@ -834,7 +834,7 @@ struct FootnoteView: View {
                     .foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading).padding(21)
             }
             .background(Color.tone(.paper))
-            .smallTitle("脚注 \(label)")
+            .smallTitle("脚注\(label)")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
         .presentationDetents([.medium])

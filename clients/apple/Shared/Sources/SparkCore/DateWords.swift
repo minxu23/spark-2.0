@@ -7,14 +7,14 @@ extension Date {
     public var clock: String { clock(in: .current) }
 
     /// 12月3日 20:45, with the year when that is another one.
-    public var momentWords: String { day(from: Date(), in: .current) + " " + clock }
+    public var dayAndClock: String { day(from: Date(), in: .current) + " " + clock }
 
-    /// When something was synced last: 今天 20:45, 昨天 20:45, 12月3日.
+    /// When something was synced last: 今天20:45, 昨天20:45, 12月3日.
     public var syncWords: String { syncWords(now: Date()) }
 
     package func syncWords(now: Date, calendar: Calendar = .current) -> String {
-        if calendar.isDate(self, inSameDayAs: now) { return "今天 " + clock(in: calendar) }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(self, inSameDayAs: yesterday) { return "昨天 " + clock(in: calendar) }
+        if calendar.isDate(self, inSameDayAs: now) { return "今天" + clock(in: calendar) }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(self, inSameDayAs: yesterday) { return "昨天" + clock(in: calendar) }
         return day(from: now, in: calendar)
     }
 

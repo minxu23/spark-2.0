@@ -104,7 +104,7 @@ struct NotedPage: View {
     private func head(_ count: Int?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(onlyRemarked ? "有批注的文章" : "有划线的文章").lettered(.listName).foregroundStyle(Color.tone(.ink)).accessibilityAddTraits(.isHeader)
-            if let count { Text("\(count.words) 篇").lettered(.byline).foregroundStyle(Color.tone(.muted)) }
+            if let count { Text("\(count.words)篇").lettered(.byline).foregroundStyle(Color.tone(.muted)) }
             Spacer(minLength: 0)
             Menu {
                 Picker("显示", selection: $onlyRemarked) {
@@ -136,7 +136,7 @@ struct NotedPage: View {
                         .padding(.horizontal, 7).padding(.vertical, 2).background(Color.gray.opacity(0.13), in: Capsule())
                 }
                 Text(simplified: known.map { one in
-                    one.remarks > 0 ? "\(one.quotes.count.words) 处划线，\(one.remarks.words) 条批注" : "\(one.quotes.count.words) 处划线"
+                    one.remarks > 0 ? "\(one.quotes.count.words)处划线，\(one.remarks.words)条批注" : "\(one.quotes.count.words)处划线"
                 } ?? jottings.description)
                 Spacer(minLength: 0)
                 if let date = known?.latest { Text(date.noteWords) }
@@ -218,8 +218,8 @@ struct ArticleNotesPage: View {
         let from = [item.source, item.category].compactMap { $0 }.first { !$0.isEmpty }
         var parts = [from, Date(timeIntervalSince1970: Double(item.updated)).noteWords].compactMap { $0 }
         if let notes {
-            parts.append("\(notes.quotes.count.words) 处划线")
-            if notes.remarks > 0 { parts.append("\(notes.remarks.words) 条批注") }
+            parts.append("\(notes.quotes.count.words)处划线")
+            if notes.remarks > 0 { parts.append("\(notes.remarks.words)条批注") }
         }
         return parts.joined(separator: "，")
     }

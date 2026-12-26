@@ -34,7 +34,7 @@ struct ReadingEnd: View {
                     Button(action: openNotes) {
                         aside {
                             title("笔记").frame(maxWidth: .infinity, alignment: .leading)
-                            Text(notes > 0 ? "\(all.count) 处划线，\(notes) 条批注" : "\(all.count) 处划线").font(.meta).foregroundStyle(Color.tone(.muted))
+                            Text(notes > 0 ? "\(all.count)处划线，\(notes)条批注" : "\(all.count)处划线").font(.meta).foregroundStyle(Color.tone(.muted))
                         }
                         .frame(minHeight: 44).contentShape(.rect)
                     }
@@ -50,7 +50,7 @@ struct ReadingEnd: View {
                         }
                         .buttonStyle(.plain).accessibilityHint("到这一处")
                     }
-                    if all.count > Self.shown { Button("全部 \(all.count) 处", action: openNotes).buttonStyle(RoomyButton()).font(.subheadline) }
+                    if all.count > Self.shown { Button("全部\(all.count)处", action: openNotes).buttonStyle(RoomyButton()).font(.subheadline) }
                 }
                 .entry()
             }
@@ -139,7 +139,7 @@ struct ReflectionEditor: View {
                     .accessibilityLabel("读后感")
                 if let problem = page.notesProblem { Note(text: problem) }
                 if page.canSync, text.unicodeScalars.count > ReaderPage.reflectionLimit {
-                    Note(text: "超过 \(ReaderPage.reflectionLimit) 字的读后感只留在这台设备上。")
+                    Note(text: "超过\(ReaderPage.reflectionLimit)字的读后感只留在这台设备上。")
                 }
             }
             .foregroundStyle(Color.tone(.ink))

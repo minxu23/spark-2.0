@@ -83,9 +83,9 @@ struct SubscriptionsView: View {
             Section {
                 Text(simplified: subscriptions.status).font(.meta).foregroundStyle(Color.tone(.muted)).plainRow()
                 if let problem = problem ?? subscriptions.problem { Note(text: problem).plainRow() }
-                if subscriptions.damaged > 0 { Note(text: "有 \(subscriptions.damaged) 个订阅读不出来，文件仍在这台设备上。").plainRow() }
+                if subscriptions.damaged > 0 { Note(text: "有\(subscriptions.damaged)个订阅读不出来，文件仍在这台设备上。").plainRow() }
                 if !subscriptions.failed.isEmpty, subscriptions.progress == nil {
-                    Button("重试没有打开的 \(subscriptions.failed.count) 个") { Task { await subscriptions.check(Set(subscriptions.failed.map(\.id))) } }
+                    Button("重试没有打开的\(subscriptions.failed.count)个") { Task { await subscriptions.check(Set(subscriptions.failed.map(\.id))) } }
                         .buttonStyle(RoomyButton()).plainRow()
                 }
                 if subscriptions.feeds.isEmpty {
@@ -174,7 +174,7 @@ struct SubscriptionsView: View {
 
     private func detail(_ group: Group) -> String {
         let unread = subscriptions.unread(in: group.feeds)
-        return unread > 0 ? "\(unread) 篇未读" : "\(group.feeds.count) 个"
+        return unread > 0 ? "\(unread)篇未读" : "\(group.feeds.count)个"
     }
 
     /// Its articles, on the shelf.
@@ -191,7 +191,7 @@ struct SubscriptionsView: View {
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         problem = nil
         guard let data = try? Data(contentsOf: url), let list = subscriptions.listing(data) else {
-            return problem = "这个文件里没有订阅清单。请选择 OPML 文件，或 Spark 1.0 的订阅清单。"
+            return problem = "这个文件里没有订阅清单。请选择 OPML 文件，或 Spark 1.0的订阅清单。"
         }
         listing = list
     }
@@ -222,7 +222,7 @@ private struct FeedRow: View {
                     if let unread = tally?.unread, unread > 0 {
                         Text(unread, format: .number).font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(Color.tone(.accent))
                             .padding(.horizontal, 7).padding(.vertical, 2).background(Color.chosen, in: Capsule())
-                            .accessibilityLabel("\(unread) 篇未读")
+                            .accessibilityLabel("\(unread)篇未读")
                     }
                 }
                 .frame(minHeight: 44).contentShape(.rect)
@@ -237,7 +237,7 @@ private struct FeedRow: View {
     private var detail: String {
         if let failure = feed.failure { return failure }
         guard let tally else { return feed.kind + (feed.checked == nil ? "，还没有检查" : "，还没有内容") }
-        return "\(tally.count) 篇，" + Date(timeIntervalSince1970: Double(tally.latest)).formatted(.dateTime.month().day()) + "更新"
+        return "\(tally.count)篇，" + Date(timeIntervalSince1970: Double(tally.latest)).formatted(.dateTime.month().day()) + "更新"
     }
 }
 
@@ -359,7 +359,7 @@ struct AddFeedView: View {
                     Section {
                         TextField("名称", text: $title)
                         FeedPlace(subscriptions: subscriptions, kind: $kind, group: $group)
-                        Stepper("先收最近 \(start) 篇", value: $start, in: 0...Subscriptions.firstLimit)
+                        Stepper("先收最近\(start)篇", value: $start, in: 0...Subscriptions.firstLimit)
                     } footer: {
                         FormWords("更早的不收。" + (subscriptions.isAutomatic ? "以后打开 Spark 时自动收新内容。" : "以后检查时再收新内容。"))
                     }
@@ -422,13 +422,13 @@ private struct ImportFeedsView: View {
         NavigationStack {
             Form {
                 Section {
-                    LabeledContent("可以导入", value: "\(listing.count) 个")
-                    if listing.known > 0 { LabeledContent("已经订阅", value: "\(listing.known) 个") }
-                    if listing.left > 0 { LabeledContent("没有订阅地址，不导入", value: "\(listing.left) 个") }
+                    LabeledContent("可以导入", value: "\(listing.count)个")
+                    if listing.known > 0 { LabeledContent("已经订阅", value: "\(listing.known)个") }
+                    if listing.left > 0 { LabeledContent("没有订阅地址，不导入", value: "\(listing.left)个") }
                 }
                 .listRowBackground(Color.tone(.soft))
                 Section {
-                    Stepper("每个来源先收 \(start) 篇", value: $start, in: 0...5)
+                    Stepper("每个来源先收\(start)篇", value: $start, in: 0...5)
                 } footer: {
                     FormWords("导入后会逐个检查，来源多时要几分钟，可以随时停止。")
                 }

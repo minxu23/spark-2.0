@@ -49,10 +49,10 @@ struct StyleView: View {
             .tint(Color.tone(.muted))
             .listRowBackground(Color.tone(.soft))
             Section {
-                slider("字号", $appearance.style.size, ReadingStyle.sizes, step: 1) { "\(Int($0)) 点" }
+                slider("字号", $appearance.style.size, ReadingStyle.sizes, step: 1) { "\(Int($0))点" }
                 slider("行距", $appearance.style.line, ReadingStyle.lines, step: 0.05) { $0.formatted(.number.precision(.fractionLength(2))) }
-                slider("页边距", $appearance.style.margin, ReadingStyle.margins, step: 1) { "\(Int($0)) 点" }
-                slider("最大栏宽", $appearance.style.width, ReadingStyle.widths, step: 2) { "\(Int($0)) 点" }
+                slider("页边距", $appearance.style.margin, ReadingStyle.margins, step: 1) { "\(Int($0))点" }
+                slider("最大栏宽", $appearance.style.width, ReadingStyle.widths, step: 2) { "\(Int($0))点" }
                     .listRowSeparator(.hidden, edges: .bottom)
                 levels("标题大小", $appearance.style.headings)
                 levels("段落间距", $appearance.style.gaps)

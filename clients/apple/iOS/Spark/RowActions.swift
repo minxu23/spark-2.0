@@ -98,7 +98,7 @@ struct RowQuestions: ViewModifier {
             .onChange(of: work.picked != nil) { tell($1) }
             .onAppear { tell(work.picked != nil) }
             .onDisappear { tell(false) }
-            .confirmationDialog(work.discarding.count == 1 ? "移到废纸篓？" : "把 \(work.discarding.count) 篇移到废纸篓？",
+            .confirmationDialog(work.discarding.count == 1 ? "移到废纸篓？" : "把\(work.discarding.count)篇移到废纸篓？",
                                 isPresented: Binding(get: { !work.discarding.isEmpty }, set: { if !$0 { work.discarding = [] } }), titleVisibility: .visible, presenting: work.discarding) { leaving in
                 Button("移到废纸篓", role: .destructive) { archive(leaving) }
             } message: { leaving in
@@ -132,7 +132,7 @@ struct RowQuestions: ViewModifier {
 
     private var bar: some View {
         let chosen = chosen
-        let count = Text(work.moving ? "正在移到废纸篓…" : work.wanted != nil ? "正在清点…" : "已选 \(chosen.count) 篇").monospacedDigit()
+        let count = Text(work.moving ? "正在移到废纸篓…" : work.wanted != nil ? "正在清点…" : "已选\(chosen.count)篇").monospacedDigit()
         let buttons = HStack(spacing: 18) {
             Button(chosen.count == items.count ? "全不选" : "全选") { work.picked = chosen.count == items.count ? [] : Set(items.map(\.key)) }.disabled(items.isEmpty || work.moving)
             Menu("处理") {
@@ -142,12 +142,12 @@ struct RowQuestions: ViewModifier {
                 Button("标为未读") { mark(.read, false) }
                 if connection.isLocal {
                     // The model of this phone reads only what lies here.
-                    let here = chosen.compactMap(connection.localID), less = here.count < chosen.count ? "（手机上的 \(here.count) 篇）" : ""
+                    let here = chosen.compactMap(connection.localID), less = here.count < chosen.count ? "（手机上的\(here.count)篇）" : ""
                     if !here.isEmpty { Button("整理或写小结…" + less) { work.wanted = here } }
                     if here.count > 1 { Button("综合小结…" + less) { work.review = ReviewWish(kind: .picked, articles: here) } }
                 }
                 let own = chosen.filter(connection.canArchive)
-                if !own.isEmpty { Button(own.count == chosen.count ? "移到废纸篓" : "把自己的 \(own.count) 篇移到废纸篓", role: .destructive) { work.discarding = own } }
+                if !own.isEmpty { Button(own.count == chosen.count ? "移到废纸篓" : "把自己的\(own.count)篇移到废纸篓", role: .destructive) { work.discarding = own } }
             }
             .disabled(chosen.isEmpty || work.moving || work.wanted != nil)
             Button("取消") { (work.picked, work.wanted) = (nil, nil) }
@@ -184,7 +184,7 @@ struct RowQuestions: ViewModifier {
 
 extension Place {
     func offer(_ discarded: Connection.Discarded, of connection: Connection, _ session: MobileSession) {
-        undo = Undo(text: discarded.count == 1 ? "已移到废纸篓" : "已把 \(discarded.count) 篇移到废纸篓") {
+        undo = Undo(text: discarded.count == 1 ? "已移到废纸篓" : "已把\(discarded.count)篇移到废纸篓") {
             Task { if let problem = await connection.putBack(discarded) { session.unfinished = "没有全部恢复。" + problem } }
         }
     }
@@ -197,8 +197,8 @@ extension Connection {
         let there = isLocal ? items.filter { $0.away != nil } : items, shared = there.count { $0.shared != false }
         guard !there.isEmpty else { return (syncs ? "同步过的文章，在服务上也会移到废纸篓。" : "") + back }
         return (there.contains { $0.away == .version } ? "手机上和 \(guests?.name ?? "服务") 上的两份都会移走。" : "")
-            + (isLocal && there.count < items.count ? "其中 \(there.count) 篇在 \(guests?.name ?? "服务") 上，移走后" : "")
-            + (shared > 0 ? "所有设备上都不再显示，\(items.count > 1 && shared < items.count ? "其中 \(shared) 篇的" : "")共享也会停止。以后恢复，要在 Mac 或网页版重新共享。" : "所有设备上都不再显示。" + back)
+            + (isLocal && there.count < items.count ? "其中\(there.count)篇在 \(guests?.name ?? "服务") 上，移走后" : "")
+            + (shared > 0 ? "所有设备上都不再显示，\(items.count > 1 && shared < items.count ? "其中\(shared)篇的" : "")共享也会停止。以后恢复，要在 Mac 或网页版重新共享。" : "所有设备上都不再显示。" + back)
     }
 }
 
@@ -245,7 +245,7 @@ struct SummaryQuestion: ViewModifier {
 
     private var title: String {
         guard let plan, !plan.articles.isEmpty else { return "没有可以整理的文章" }
-        return "整理 \(plan.articles.count) 篇？"
+        return "整理\(plan.articles.count)篇？"
     }
 
     private var message: String {
@@ -291,7 +291,7 @@ struct FoldedRow: View {
                 Text(verbatim: item.title).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(1).padding(.top, 3)
                 HStack(spacing: 6) {
                     Image(systemName: "square.stack.3d.up").font(.caption).foregroundStyle(Color.tone(.muted)).accessibilityHidden(true)
-                    RowFacts(tally.map { $0.unread > 0 ? "\($0.unread) 篇未读" : "全部已读" } ?? "来源", count.map { "\($0) 篇" } ?? "")
+                    RowFacts(tally.map { $0.unread > 0 ? "\($0.unread)篇未读" : "全部已读" } ?? "来源", count.map { "\($0)篇" } ?? "")
                 }
                 .padding(.top, 6)
             }

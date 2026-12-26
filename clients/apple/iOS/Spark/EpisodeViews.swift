@@ -35,7 +35,7 @@ struct EpisodeBar: View {
                 }
                 if offer.writer == nil, offer.kind == .audio, failed == nil {
                     if Listener.isPossible { Button("转写并整理") { listening = true }.buttonStyle(RoomyButton()).font(.callout) } else {
-                        Note(text: "这一期只有音频。这台设备不能在本机转写：需要 iOS 26 或更新的系统，而且部分机型不支持。").padding(.top, 12)
+                        Note(text: "这一期只有音频。这台设备不能在本机转写：需要 iOS 26或更新的系统，而且部分机型不支持。").padding(.top, 12)
                     }
                 }
                 HStack(spacing: 18) {
@@ -59,7 +59,7 @@ struct EpisodeBar: View {
         .confirmationDialog("翻译这一篇？", isPresented: $translating, titleVisibility: .visible) {
             Button("翻译") { episodes.translate(id, title: title) }
         } message: {
-            Text("还没有译文的 \(episodes.offers[id]?.untranslated ?? 0) 段会分批发给 \(episodes.assistant.choice?.model ?? "模型")，可能产生费用。译文写在每段原文下面，原文不变。")
+            Text("还没有译文的\(episodes.offers[id]?.untranslated ?? 0)段会分批发给 \(episodes.assistant.choice?.model ?? "模型")，可能产生费用。译文写在每段原文下面，原文不变。")
         }
         .confirmationDialog("写这篇论文的导读？", isPresented: $guiding, titleVisibility: .visible) {
             Button("写导读") { episodes.start(id, title: title) }
@@ -97,7 +97,7 @@ struct ListenQuestion: ViewModifier {
 
     private var message: String {
         let size = (offer?.seconds ?? 0) / 60
-        return (size > 0 ? "音频大约 \(size) MB，" : "") + "转写在这台设备上完成，写好后删除音频。选过模型的话，接着写小结和整理稿。"
+        return (size > 0 ? "音频大约\(size) MB，" : "") + "转写在这台设备上完成，写好后删除音频。选过模型的话，接着写小结和整理稿。"
     }
 }
 

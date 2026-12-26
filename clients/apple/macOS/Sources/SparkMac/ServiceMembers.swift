@@ -482,7 +482,7 @@ private struct ServiceMembershipPage: View {
     }
 
     private func accessDate(_ seconds: Int) -> String {
-        Date(timeIntervalSince1970:Double(seconds)).momentWords
+        Date(timeIntervalSince1970:Double(seconds)).dayAndClock
     }
 
     private func detailBox(_ text: String) -> some View {
@@ -517,7 +517,7 @@ private struct ServiceMembershipPage: View {
     }
 
     private func date(_ seconds: Int) -> String {
-        Date(timeIntervalSince1970:Double(seconds)).momentWords
+        Date(timeIntervalSince1970:Double(seconds)).dayAndClock
     }
 
     private func confirm(_ action: Action, in item: Sheet) {

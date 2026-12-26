@@ -221,7 +221,7 @@ import SparkCore
         } catch let failure as ReadingProblem {
             guard client === self.client else { return }
             switch failure {
-            case .expired: forget("这台设备和 Mac 已经超过 30 天没有联系。请重新扫码配对，已经同步的资料都还在。")
+            case .expired: forget("这台设备和 Mac 已经超过30天没有联系。请重新扫码配对，已经同步的资料都还在。")
             case _ where failure.endsSession: forget("Mac 上已经移除了这台设备。需要同步时请重新扫码，已经同步的资料都还在。")
             case .unreachable, .lost: isAway = true
             case .certificate: problem = "连到的电脑不是配对时的那一台，没有同步。"
@@ -314,7 +314,7 @@ import SparkCore
             try keep()
         }
         if changed { await session?.local?.refreshLists() }
-        if failed > 0 { problem = "有 \(failed) 篇没能同步过来，其他的都已完成。之后会自动再试。" }
+        if failed > 0 { problem = "有\(failed)篇没能同步过来，其他的都已完成。之后会自动再试。" }
         return isWhole
     }
 
