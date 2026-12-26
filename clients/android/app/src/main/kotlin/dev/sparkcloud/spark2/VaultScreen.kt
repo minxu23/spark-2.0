@@ -122,7 +122,7 @@ private fun Locked(vault: Vault, state: Vault.State) {
             quick = app.vaultKey.isKept
         }
     }
-    Meta("${state.count} 篇，已锁上")
+    Meta("${state.count}篇，已锁上")
     Field(password, { password = it }, "保险箱密码", hint = "1.0 里设的密码", isSecret = true, actions = KeyboardActions { open() })
     PrimaryButton(if (state.busy) "正在解锁…" else "解锁", !state.busy && password.isNotEmpty(), ::open)
     if (quick) PlainButton("用指纹或面容解锁", run = ::touch)
@@ -144,7 +144,7 @@ private fun Titles(all: List<Vault.Item>, count: Int, open: (Vault.Item) -> Unit
     val found = remember(all, words) { words.trim().let { wanted -> if (wanted.isEmpty()) all else all.filter { it.title.contains(wanted, true) || it.source.contains(wanted, true) } } }
     LazyColumn(Modifier.fillMaxSize(), rememberLazyListState(), horizontalAlignment = Alignment.CenterHorizontally) {
         item("search") { Wide { Column(Modifier.padding(vertical = 9.dp)) { Field(words, { words = it }, "搜索标题和来源", hint = "搜索标题和来源") } } }
-        item("count") { Wide { Text(if (words.isBlank()) "$count 篇" else "${found.size} 篇", color = Spark.colors.muted, style = Spark.status) } }
+        item("count") { Wide { Text(if (words.isBlank()) "${count}篇" else "${found.size}篇", color = Spark.colors.muted, style = Spark.status) } }
         items(found, { it.name }) { item ->
             Column((if (item.problem == null) Modifier.clickable(role = Role.Button) { open(item) } else Modifier).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Wide {

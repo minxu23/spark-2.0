@@ -104,7 +104,7 @@ class Discussion internal constructor(/** Null for the library. */ val article: 
         val question = text.trim()
         if (question.isEmpty() || now.isBusy) return
         val problem = when {
-            question.codePointCount(0, question.length) > QUESTION_LIMIT -> "问题不要超过 $QUESTION_LIMIT 字。"
+            question.codePointCount(0, question.length) > QUESTION_LIMIT -> "问题不要超过${QUESTION_LIMIT}字。"
             now.turns.size >= DiscussPrompt.MOST_TURNS -> "一次对话最多 ${DiscussPrompt.MOST_TURNS} 轮。先存下来，再重新开始。"
             else -> null
         }
@@ -164,7 +164,7 @@ class Discussion internal constructor(/** Null for the library. */ val article: 
         // Few of them hold the words, but all are about the topic. The newest ones help out with their summaries.
         if (tag != null && !isList && found.size < DiscussPrompt.LEAST_ON_TAG) found = LibraryQuestions.filled(found, texts, reply)
         if (found.isEmpty()) return Turn(question, DiscussPrompt.NOT_FOUND, remark = "找的是：" + reply.words.joinToString("、"))
-        tell("正在用 ${found.size} 篇材料写回答…")
+        tell("正在用${found.size}篇材料写回答…")
         val accounts = library.accounts(found.map { it.source.id }, states)
         val materials = found.map { it.material }
         val prompt = if (isList) DiscussPrompt.list(question, history, materials, total, tag) else DiscussPrompt.answer(question, history, materials, tag)

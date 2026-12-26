@@ -151,7 +151,7 @@ private fun ColumnScope.Sources(square: Square, place: Place) {
     LaunchedEffect(square) { square.directory.load() }
     val all = state.value?.sources.orEmpty().filter { it.active || it.followed }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 21.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Text(state.value?.let { "已关注 ${all.count { one -> one.followed }} 个，共 ${all.size} 个" }.orEmpty(), Modifier.weight(1f), color = Spark.colors.muted, style = Spark.status)
+        Text(state.value?.let { "已关注${all.count { one -> one.followed }}个，共${all.size}个" }.orEmpty(), Modifier.weight(1f), color = Spark.colors.muted, style = Spark.status)
         for (one in listOf("") + PublicDirectory.KINDS) Choice(if (one.isEmpty()) "全部" else PublicDirectory.kindTitle(one), kind == one) { kind = one }
     }
     Lines(square.directory::load) {
@@ -307,9 +307,9 @@ fun PublishScreen(published: () -> Unit, close: () -> Unit) {
 @Composable
 private fun Writing(draft: PublicDraft, state: PublicDraft.State) {
     Meta("公开的是一份副本，这台 Cloud 的所有成员都能看到。私人笔记不会公开，以后改文章也不会改动它。")
-    if (state.removed > 0) Meta("已去掉 ${state.removed} 处私人批注或划线。")
+    if (state.removed > 0) Meta("已去掉${state.removed}处私人批注或划线。")
     if (state.hasPaths) Text("正文里有像是电脑文件位置的文字，请检查。", color = Spark.colors.warm, style = Spark.meta)
-    if (state.heic > 0) Meta("${state.heic} 张 HEIC 图片不能公开，已去掉。")
+    if (state.heic > 0) Meta("${state.heic}张 HEIC 图片不能公开，已去掉。")
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Meta("标题"); Field(state.title, draft::setTitle, "标题") }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Meta("公开昵称"); Field(state.nickname, draft::setNickname, "公开昵称", hint = "别人看到的名字") }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Meta("原文链接（可不填）"); Field(state.url, draft::setUrl, "原文链接", hint = "https://…", keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri)) }

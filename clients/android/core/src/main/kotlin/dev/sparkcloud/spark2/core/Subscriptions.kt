@@ -242,7 +242,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
             for (row in listing.feeds) if (known(row.address) == null && !save(new(row.title, row.kind, row.group, row.address, start))) break else left -= 1
             try { follow() } catch (_: LocalLibrary.Problem) {}
         }
-        if (left > 0) _state.update { it.copy(problem = "只导入了 ${listing.feeds.size - left} 个订阅，还有 $left 个没有存下。请清出空间后再导入一次。") }
+        if (left > 0) _state.update { it.copy(problem = "只导入了${listing.feeds.size - left}个订阅，还有${left}个没有存下。请清出空间后再导入一次。") }
         session.work { ask(state.value.feeds.filter { it.checked == null }.map { it.id }.toSet()) }
     }
 
@@ -491,9 +491,9 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         const val TITLE = 200
 
         fun summary(new: Int, left: Int, failed: List<String>, total: Int): String = listOf(
-            if (new > 0) "收到 $new 篇新内容" else if (failed.size == total) "" else "没有新内容",
-            if (left > 0) "还有 $left 篇，再检查一次接着收" else "",
-            if (failed.isEmpty()) "" else "${failed.size} 个来源没有打开：" + failed.take(3).joinToString("、") + if (failed.size > 3) "等" else "",
+            if (new > 0) "收到${new}篇新内容" else if (failed.size == total) "" else "没有新内容",
+            if (left > 0) "还有${left}篇，再检查一次接着收" else "",
+            if (failed.isEmpty()) "" else "${failed.size}个来源没有打开：" + failed.take(3).joinToString("、") + if (failed.size > 3) "等" else "",
         ).filter { it.isNotEmpty() }.joinToString("；") + "。"
     }
 }
@@ -521,7 +521,7 @@ class FoldedSources internal constructor(private val file: File) {
     }
 
     /** What stands for this article in a list: the identifier of a rule, or the name of a source. */
-    private fun group(item: ShelfItem): String? = rule(item)?.let { "rule ${it.id}" } ?: item.source?.takeIf { it in names.value }?.let { "source $it" }
+    internal fun group(item: ShelfItem): String? = rule(item)?.let { "rule ${it.id}" } ?: item.source?.takeIf { it in names.value }?.let { "source $it" }
 
     fun rule(item: ShelfItem): FoldRule? = if (rules.value.isEmpty()) null else Where.Subject(item.id, item.title, item.category.orEmpty(), item.source.orEmpty(), item.link).let { subject -> rules.value.firstOrNull { it.where.matches(subject) } }
 

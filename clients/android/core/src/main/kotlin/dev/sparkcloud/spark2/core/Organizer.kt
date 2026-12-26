@@ -146,7 +146,7 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
     fun ask(text: String) {
         val asked = text.trim()
         if (asked.isEmpty() || now.isAsking) return
-        if (asked.codePointCount(0, asked.length) > Discussion.QUESTION_LIMIT) { _state.update { it.copy(problem = "一次不要超过 ${Discussion.QUESTION_LIMIT} 字。") }; return }
+        if (asked.codePointCount(0, asked.length) > Discussion.QUESTION_LIMIT) { _state.update { it.copy(problem = "一次不要超过${Discussion.QUESTION_LIMIT}字。") }; return }
         val mine = Message(UUID.randomUUID().toString(), true, asked)
         _state.update { it.copy(messages = it.messages + mine, isAsking = true, problem = null, status = "正在想…") }
         episodes.asks(1)
@@ -220,7 +220,7 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
                 val name = (call as? JsonObject)?.get("name")?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
                 val isRead = name == "read_article"
                 if (isRead) reads += 1
-                val whole = if (isRead && reads > MOST_READS) "一句话最多读 $MOST_READS 次。" else try { look(name, call.jsonArgs(), catalog) } catch (wrong: Plan.Wrong) { "没有成功：" + wrong.words }
+                val whole = if (isRead && reads > MOST_READS) "一句话最多读${MOST_READS}次。" else try { look(name, call.jsonArgs(), catalog) } catch (wrong: Plan.Wrong) { "没有成功：" + wrong.words }
                 val text = whole.firstPoints(room)
                 room -= text.length
                 "[${place + 1}] ${name.firstPoints(40)}\n$text" + if (text.length < whole.length) "\n（太多，后面没有给）" else ""
@@ -236,7 +236,7 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
                 Card(id, preview, plan = plan, source = raw.toString().firstPoints(600), seen = seen)
             } catch (wrong: Plan.Wrong) { Card(id, null, wrong.words) }
         }
-        val more = if (reply.dropped > 0) listOf(Card(UUID.randomUUID().toString(), null, "还有 ${reply.dropped} 条超过了一次 ${Plan.MOST} 条，没有采用。")) else emptyList()
+        val more = if (reply.dropped > 0) listOf(Card(UUID.randomUUID().toString(), null, "还有${reply.dropped}条超过了一次${Plan.MOST}条，没有采用。")) else emptyList()
         if (plans.isEmpty() && reply.words.startsWith(CANNOT)) note(reply.words.removePrefix(CANNOT).trimStart('。', '，', ' ').ifEmpty { reply.words }, asked)
         return Message(UUID.randomUUID().toString(), false, reply.words, plans + more)
     }
@@ -266,9 +266,9 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
         fun meant() = Plan.where(args["where"], true, ::article).let { where -> catalog.subjects.filter(where::matches) }
         fun one() = article(args["article"] ?: throw Plan.Wrong("没有写是哪一篇。")).let { catalog.byId[it] ?: throw Plan.Wrong("这一篇已经不在了。") }
         return when (name) {
-            "count" -> "${meant().size} 篇"
+            "count" -> "${meant().size}篇"
             "list_articles" -> meant().let { all ->
-                (listOf("共 ${all.size} 篇" + if (all.size > MOST_LISTED) "，只列最近的 $MOST_LISTED 篇" else "") + all.take(MOST_LISTED).map { "${number(it.id)} | ${it.title.replace('\n', ' ').firstPoints(80)} | ${it.source.ifEmpty { it.category }.firstPoints(30)} | ${it.day}" }).joinToString("\n")
+                (listOf("共${all.size}篇" + if (all.size > MOST_LISTED) "，只列最近的${MOST_LISTED}篇" else "") + all.take(MOST_LISTED).map { "${number(it.id)} | ${it.title.replace('\n', ' ').firstPoints(80)} | ${it.source.ifEmpty { it.category }.firstPoints(30)} | ${it.day}" }).joinToString("\n")
             }
             "read_article" -> {
                 val subject = one()
@@ -313,17 +313,17 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
                 val rest = all.filter { (plan.name in it.tags) != plan.isAdded }
                 val full = if (plan.isAdded) rest.filter { it.tags.size >= ArticleTags.MOST } else emptyList()
                 val wanted = rest - full.toSet()
-                Preview((if (plan.isAdded) "加标签「" else "去掉标签「") + plan.name + "」", plan.where.words(all.size) + "。" + (if (rest.size < all.size) "${all.size - rest.size} 篇已经是这样。" else "") + if (full.isEmpty()) "" else "${full.size} 篇的标签已满。",
+                Preview((if (plan.isAdded) "加标签「" else "去掉标签「") + plan.name + "」", plan.where.words(all.size) + "。" + (if (rest.size < all.size) "${all.size - rest.size}篇已经是这样。" else "") + if (full.isEmpty()) "" else "${full.size}篇的标签已满。",
                         wanted.map(::row), if (wanted.isEmpty()) "没有要改的文章。" else null) to seen(wanted)
             }
             is Plan.Merge -> {
                 val known = plan.gone.filter { name -> catalog.subjects.any { name in it.tags } }
                 val all = catalog.subjects.filter { one -> known.any { it in one.tags } }
-                Preview("合并标签", (known.ifEmpty { plan.gone }).joinToString("、") { "「$it」" } + "换成「${plan.into}」，共 ${all.size} 篇。", all.map(::row), if (all.isEmpty()) "没有文章带这些标签。" else null) to seen(all)
+                Preview("合并标签", (known.ifEmpty { plan.gone }).joinToString("、") { "「$it」" } + "换成「${plan.into}」，共${all.size}篇。", all.map(::row), if (all.isEmpty()) "没有文章带这些标签。" else null) to seen(all)
             }
             is Plan.Rename -> {
                 val all = catalog.subjects.filter { it.source == plan.source }
-                Preview("来源改名", "「${plan.source}」改成「${plan.name}」，共 ${all.size} 篇。", emptyList(),
+                Preview("来源改名", "「${plan.source}」改成「${plan.name}」，共${all.size}篇。", emptyList(),
                         if (plan.source !in catalog.feeds) "只能改订阅来源的名字，没有找到「${plan.source}」这个订阅。" else if (plan.name == plan.source) "名字没有变化。" else if (plan.name in catalog.feeds) "已经有叫「${plan.name}」的订阅。" else null) to emptyMap()
             }
             is Plan.Edit -> {
@@ -331,9 +331,9 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
                 val all = hits(plan.where).mapNotNull { one -> entries[one.id]?.let { one to it } }
                 val fixed = if (plan.field == Plan.Field.SOURCE) all.filter { it.second.feed != null } else emptyList()
                 val wanted = (all - fixed.toSet()).filter { field(it.second, plan.field) != plan.value }
-                Preview("改${plan.field.title}", plan.where.words(all.size) + "，${plan.field.title}改成「${plan.value}」。" + if (fixed.isEmpty()) "" else "${fixed.size} 篇来自订阅，不改来源。",
+                Preview("改${plan.field.title}", plan.where.words(all.size) + "，${plan.field.title}改成「${plan.value}」。" + if (fixed.isEmpty()) "" else "${fixed.size}篇来自订阅，不改来源。",
                         wanted.take(Plan.MOST_EDITS + 1).map { (one, entry) -> row(one, listOf(Sample("", field(entry, plan.field).ifEmpty { "（空）" }, plan.value, ""))) },
-                        if (wanted.isEmpty()) "没有要改的文章。" else if (plan.field == Plan.Field.TITLE && wanted.size > 1) "标题一次只能改一篇，这里有 ${wanted.size} 篇。" else tooMany(wanted.size)) to wanted.associate { it.first.id to it.second.rev }
+                        if (wanted.isEmpty()) "没有要改的文章。" else if (plan.field == Plan.Field.TITLE && wanted.size > 1) "标题一次只能改一篇，这里有${wanted.size}篇。" else tooMany(wanted.size)) to wanted.associate { it.first.id to it.second.rev }
             }
             is Plan.Replace -> {
                 val all = hits(plan.where).filter { it.category !in SPOKEN }
@@ -346,11 +346,11 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
                     if (places.isEmpty()) continue
                     count += places.size
                     revs[one.id] = rest.rev
-                    rows += row(one, places.take(3).map { place -> PlainWords.around(rest.text, place).let { (before, old, after) -> Sample(before, old, plan.new, after) } }).let { it.copy(about = it.about + "，${places.size} 处") }
+                    rows += row(one, places.take(3).map { place -> PlainWords.around(rest.text, place).let { (before, old, after) -> Sample(before, old, plan.new, after) } }).let { it.copy(about = it.about + "，${places.size}处") }
                     if (count > Plan.MOST_HITS || rows.size > Plan.MOST_EDITS) break
                 }
-                Preview("替换文字", "「${plan.old}」" + (if (plan.new.isEmpty()) "删去" else "换成「${plan.new}」") + "，${rows.size} 篇里有 $count 处。链接、图片、代码和小结不改。", rows,
-                        if (rows.isEmpty()) "没有找到这段文字。" else if (count > Plan.MOST_HITS) "超过了一次 ${Plan.MOST_HITS} 处，请缩小范围。" else tooMany(rows.size)) to revs
+                Preview("替换文字", "「${plan.old}」" + (if (plan.new.isEmpty()) "删去" else "换成「${plan.new}」") + "，${rows.size}篇里有${count}处。链接、图片、代码和小结不改。", rows,
+                        if (rows.isEmpty()) "没有找到这段文字。" else if (count > Plan.MOST_HITS) "超过了一次${Plan.MOST_HITS}处，请缩小范围。" else tooMany(rows.size)) to revs
             }
             is Plan.Note -> {
                 val one = catalog.byId[plan.article] ?: throw Plan.Wrong("这一篇已经不在了。")
@@ -360,7 +360,7 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
         }
     }
 
-    private fun tooMany(count: Int) = if (count > Plan.MOST_EDITS) "超过了一次 ${Plan.MOST_EDITS} 篇，请缩小范围。" else null
+    private fun tooMany(count: Int) = if (count > Plan.MOST_EDITS) "超过了一次${Plan.MOST_EDITS}篇，请缩小范围。" else null
 
     private fun field(entry: LocalLibrary.Entry, field: Plan.Field): String = when (field) {
         Plan.Field.TITLE -> entry.title
@@ -408,7 +408,7 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
             is Plan.Fold -> {
                 val folds = connection.folded ?: throw Plan.Wrong("本机资料库没有打开。")
                 folds.rules.value.firstOrNull { it.where == plan.where }?.let { throw Plan.Wrong("已经有条件相同的一组「${it.name}」。") }
-                if (folds.rules.value.size >= FoldedSources.MOST_RULES) throw Plan.Wrong("最多 ${FoldedSources.MOST_RULES} 条折叠规则。")
+                if (folds.rules.value.size >= FoldedSources.MOST_RULES) throw Plan.Wrong("最多${FoldedSources.MOST_RULES}条折叠规则。")
                 val rule = FoldRule(UUID.randomUUID().toString().take(8), plan.name, plan.where)
                 begin(base.copy(fold = rule, result = "已折叠成一组"))
                 if (!folds.add(rule)) throw Plan.Wrong("没有存下，请检查剩余空间。")
@@ -464,7 +464,7 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
             if (new == old) null else id to Tags(new - old.toSet(), old - new.toSet())
         }.toMap()
         if (changes.isEmpty()) throw Plan.Wrong("没有要改的文章。")
-        begin(base.copy(tags = changes, result = "改了 ${changes.size} 篇"))
+        begin(base.copy(tags = changes, result = "改了${changes.size}篇"))
         connection.retag(changes.keys.map(::key), change)
     }
 
@@ -485,7 +485,7 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
         var count = 0
         var problem: String? = null
         for (change in wanted) try { if (put(change.entry.id, change.entry.rev, change.field, change.new)) count += 1 } catch (closed: LocalLibrary.Problem) { problem = closed.words; break }
-        end("改了 $count 篇" + if (problem != null) "，其余没有改：$problem" else if (count < seen) "，${seen - count} 篇刚刚改过，没有动" else "")
+        end("改了${count}篇" + if (problem != null) "，其余没有改：$problem" else if (count < seen) "，${seen - count}篇刚刚改过，没有动" else "")
     }
 
     /** False for an article that is another one than [rev] by now. */
@@ -557,8 +557,8 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
             if (there == old.old) continue
             if (there == null || mark(there) != old.made || !put(old.id, rev, field, old.old, old.at)) left += 1
         }
-        if (left == earlier.size) throw Plan.Wrong(if (left == 1) "这篇后来又改过，没有动。" else "这 $left 篇后来又改过，没有动。")
-        return if (left > 0) "$left 篇后来又改过，没有动。" else ""
+        if (left == earlier.size) throw Plan.Wrong(if (left == 1) "这篇后来又改过，没有动。" else "这${left}篇后来又改过，没有动。")
+        return if (left > 0) "${left}篇后来又改过，没有动。" else ""
     }
 
     internal companion object {

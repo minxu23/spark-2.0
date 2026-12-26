@@ -94,7 +94,7 @@ fun EpisodeBar(page: ReaderPage, episodes: Episodes, place: Place) {
     }
     if (translating) Question({ translating = false }, { PlainButton("翻译") { translating = false; session.work { episodes.translate(id, title) } } },
                                  dismissButton = { PlainButton("取消") { translating = false } }, title = { Text("翻译这一篇？") },
-                                 text = { Text("还没有译文的 ${offer.untranslated} 段会分批发给 ${episodes.assistant.state.value.choice?.model ?: "模型"}，可能产生费用。译文写在每段原文下面，原文不变。") })
+                                 text = { Text("还没有译文的${offer.untranslated}段会分批发给 ${episodes.assistant.state.value.choice?.model ?: "模型"}，可能产生费用。译文写在每段原文下面，原文不变。") })
     if (guiding) Question({ guiding = false }, { PlainButton("写导读") { guiding = false; session.work { episodes.start(id, title) } } },
                           dismissButton = { PlainButton("取消") { guiding = false } }, title = { Text("写导读？") },
                           text = { Text("论文全文会发给 ${episodes.assistant.state.value.choice?.model ?: "模型"}，可能产生费用。导读写在正文前面，正文不变。") })
@@ -235,7 +235,7 @@ private fun PlanQuestion(episodes: Episodes, plan: Episodes.Plan, close: () -> U
     val skipped = if (plan.skipped.isEmpty()) "" else (if (count == 0) "" else "不整理的：") + plan.skipped + "。"
     Question(close, { if (count == 0) PlainButton("好", run = close) else PlainButton("整理") { close(); start() } },
                 dismissButton = if (count == 0) null else ({ PlainButton("取消", run = close) }),
-                title = { Text(if (count == 0) "没有可以整理的文章" else "整理 $count 篇？") },
+                title = { Text(if (count == 0) "没有可以整理的文章" else "整理${count}篇？") },
                 text = { Text(if (count == 0) skipped else "文字会一篇一篇发给 ${model.choice?.model ?: "模型"}，可能产生费用。节目写小结和整理稿，文章只写小结。$skipped") })
 }
 

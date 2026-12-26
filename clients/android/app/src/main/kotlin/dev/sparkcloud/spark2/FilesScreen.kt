@@ -343,7 +343,7 @@ private fun Pages(page: ReaderPage, name: String, data: ByteArray) {
                     now.draw(index, pixels * steps)?.let { shown = it }
                 }
                 Box(Modifier.fillMaxWidth().aspectRatio(shape).background(androidx.compose.ui.graphics.Color.White), Alignment.Center) {
-                    shown?.let { Image(it.asImageBitmap(), "第 ${index + 1} 页，共 ${now.count} 页", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) } ?: Meta("${index + 1}")
+                    shown?.let { Image(it.asImageBitmap(), "第${index + 1}页，共${now.count}页", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) } ?: Meta("${index + 1}")
                 }
             }
         }

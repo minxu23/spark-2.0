@@ -69,9 +69,9 @@ fun CleanupScreen(connection: Connection, close: () -> Unit) {
                 now == null -> item { Inset { Working("正在查找…") } }
                 now.pictures.isEmpty() && now.remains == 0 -> item { Inset { Note("没有可以清理的内容。") } }
                 else -> {
-                    if (now.remains > 0) item("remains") { Wide { Check("残留文件", "${now.remains} 个，${bytesText(now.remainingBytes)}。写入中断时留下的，没有文章用到。", remains) { remains = it } } }
+                    if (now.remains > 0) item("remains") { Wide { Check("残留文件", "${now.remains}个，${bytesText(now.remainingBytes)}。写入中断时留下的，没有文章用到。", remains) { remains = it } } }
                     if (now.pictures.isNotEmpty()) item("title") {
-                        SectionTitle("没有用到的图片") { Meta("${now.pictures.size} 张") }
+                        SectionTitle("没有用到的图片") { Meta("${now.pictures.size}张") }
                         Wide { Meta("所在的文章里没有提到它们。一天内改过的文章不预先勾选。") }
                     }
                     items(now.pictures, { it.article + "/" + it.name }) { one ->
@@ -94,7 +94,7 @@ fun CleanupScreen(connection: Connection, close: () -> Unit) {
                     tries += 1
                 }
             }
-        }, dismissButton = { PlainButton("取消") { asking = false } }, title = { Text(if (chosen.isEmpty()) "删除残留文件？" else "删除 ${chosen.size} 张图片？") },
+        }, dismissButton = { PlainButton("取消") { asking = false } }, title = { Text(if (chosen.isEmpty()) "删除残留文件？" else "删除${chosen.size}张图片？") },
                              text = { Text("删除后不能恢复。" + if (chosen.isEmpty()) "" else "文章的文字不变。已经同步的文章，服务上的这些图片也会去掉。") })
     }
 }

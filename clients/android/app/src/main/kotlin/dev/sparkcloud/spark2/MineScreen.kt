@@ -53,7 +53,7 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
     val total = connection.facets.state.collectAsStateWithLifecycle().value.value?.total
     val sync = session.librarySync.collectAsStateWithLifecycle().value?.state?.collectAsStateWithLifecycle()?.value
     LaunchedEffect(connection) { if (connection.hasFacets) connection.facets.load() }
-    Text(listOfNotNull("本机资料库", total?.let { "$it 篇" }, service?.service?.title?.let { if (sync?.isOn == true && sync.problem == null && sync.last != null) "已与 $it 同步" else "已连接 $it" }).joinToString("，"), color = Spark.colors.muted, style = Spark.status)
+    Text(listOfNotNull("本机资料库", total?.let { "${it}篇" }, service?.service?.title?.let { if (sync?.isOn == true && sync.problem == null && sync.last != null) "已与 $it 同步" else "已连接 $it" }).joinToString("，"), color = Spark.colors.muted, style = Spark.status)
     notice?.let { Note(it) }
     LibrarySyncQuestion(session)
     service?.let { NoteSyncQuestion(it) }
@@ -62,15 +62,15 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
     var size by remember { mutableStateOf<LocalLibrary.Size?>(null) }
     LaunchedEffect(connection, stamp) { size = connection.size() }
     trouble?.let { Note(it) }
-    if ((size?.damaged ?: 0) > 0) Note("有 ${size?.damaged} 篇暂时读不出来，内容仍在这台手机上。")
+    if ((size?.damaged ?: 0) > 0) Note("有${size?.damaged}篇暂时读不出来，内容仍在这台手机上。")
     val feeds = session.subscriptions?.state?.collectAsStateWithLifecycle()?.value?.feeds?.size
     val jobs = session.episodes?.state?.collectAsStateWithLifecycle()?.value?.jobs?.count { it.isOpen }
     // Changes to what the service has, which go there when it answers again.
     val waiting = service?.let { now -> now.store.stamp.collectAsStateWithLifecycle().value; now.sync.waiting }
     Group("内容") {
-        Line("订阅", feeds?.let { "$it 个" }.orEmpty()) { place.over = Place.Over.Feeds }
-        Line("整理任务", jobs?.let { if (it == 0) "无" else "$it 个" }.orEmpty()) { place.over = Place.Over.Jobs }
-        if (waiting != null) Line("待提交", if (waiting == 0) "无" else "$waiting 篇")
+        Line("订阅", feeds?.let { "${it}个" }.orEmpty()) { place.over = Place.Over.Feeds }
+        Line("整理任务", jobs?.let { if (it == 0) "无" else "${it}个" }.orEmpty()) { place.over = Place.Over.Jobs }
+        if (waiting != null) Line("待提交", if (waiting == 0) "无" else "${waiting}篇")
         Line("保险箱") { place.over = Place.Over.Vault }
         Line("废纸篓") { place.over = Place.Over.Trash }
     }

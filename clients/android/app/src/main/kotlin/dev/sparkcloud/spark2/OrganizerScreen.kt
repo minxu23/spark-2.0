@@ -106,7 +106,7 @@ fun OrganizerScreen(organizer: Organizer, episodes: Episodes, place: Place, cove
             }
             Record.REFUSALS -> Records(if (state.refusals.isEmpty()) "提过但还做不到的事会记在这里，只存在这台手机上。" else null) {
                 items(state.refusals, { it.id }) { one ->
-                    RecordRow(one.asked, shortDay(one.at) + if (one.count > 1) "，提过 ${one.count} 次" else "") {
+                    RecordRow(one.asked, shortDay(one.at) + if (one.count > 1) "，提过${one.count}次" else "") {
                         Text(one.reason, style = Spark.note)
                         val session = session
                         PlainLink("移除") { session.work { organizer.forgetRefusal(one.id) } }
@@ -209,8 +209,8 @@ private fun CardView(card: Organizer.Card, done: Organizer.Operation?, organizer
         }
         val more = preview.rows.size - rows.size
         if (preview.rows.size > FEW) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            PlainLink(if (isWhole) "收起" else "全部 ${preview.rows.size} 篇") { isWhole = !isWhole }
-            if (isWhole && more > 0) Meta("还有 $more 篇没有列出")
+            PlainLink(if (isWhole) "收起" else "全部${preview.rows.size}篇") { isWhole = !isWhole }
+            if (isWhole && more > 0) Meta("还有${more}篇没有列出")
         }
         preview.note?.takeIf { it.isNotEmpty() }?.let { Text(it, Modifier.padding(vertical = 6.dp), style = Spark.note) }
         preview.earlier?.takeIf { it.isNotEmpty() }?.let { Text("原来的读后感：$it", Modifier.padding(vertical = 6.dp), Spark.colors.muted, style = Spark.note, maxLines = 6, overflow = TextOverflow.Ellipsis) }

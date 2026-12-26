@@ -50,7 +50,7 @@ class LookBack internal constructor(
 
 /** What the person wrote about one article, as its row in 「读书笔记」 says it. */
 data class Jottings(val marks: Int, val notes: Int, val reflections: Int) {
-    override fun toString() = listOfNotNull("$marks 处划线".takeIf { marks > 0 }, "$notes 条批注".takeIf { notes > 0 }, "$reflections 篇读后感".takeIf { reflections > 0 }).joinToString("，")
+    override fun toString() = listOfNotNull("${marks}处划线".takeIf { marks > 0 }, "${notes}条批注".takeIf { notes > 0 }, "${reflections}篇读后感".takeIf { reflections > 0 }).joinToString("，")
 }
 
 fun Connection.jottings(item: ShelfItem): Jottings = records(item.key).let { all ->

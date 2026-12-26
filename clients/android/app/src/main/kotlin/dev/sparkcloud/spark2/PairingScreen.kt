@@ -103,7 +103,7 @@ private fun Confirmation(session: MobileSession, link: PairingLink, label: Strin
         Field(label, rename, "设备名")
         Meta("电脑上会显示这个名字。")
     }
-    Toggle("在这台设备上保持连接", "凭据加密后存在这台设备上，30 天内有效。不打开时，退出 App 后需要重新配对。", remember, change = keep)
+    Toggle("在这台设备上保持连接", "凭据加密后存在这台设备上，30天内有效。不打开时，退出 App 后需要重新配对。", remember, change = keep)
     connection?.let { Note("配对成功后，会断开现在的 ${it.service.title}。") }
 }
 

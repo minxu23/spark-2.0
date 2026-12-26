@@ -318,7 +318,7 @@ class EpisodeTest {
 
     @Test fun subscriptionsBringTheirNewEpisodesOnlyWhenThatIsWanted() = runTest {
         fun feed(vararg days: Int) = "<rss><channel><title>电台</title>" + days.joinToString("") {
-            "<item><title>第 $it 期</title><guid>$it</guid><pubDate>${"%02d".format(it)} Dec 2026 08:00:00 +0000</pubDate><enclosure url=\"https://example.com/$it.mp3\" type=\"audio/mpeg\"/><podcast:transcript url=\"https://example.com/$it.srt\" type=\"application/x-subrip\"/></item>" } + "</channel></rss>"
+            "<item><title>第${it}期</title><guid>$it</guid><pubDate>${"%02d".format(it)} Dec 2026 08:00:00 +0000</pubDate><enclosure url=\"https://example.com/$it.mp3\" type=\"audio/mpeg\"/><podcast:transcript url=\"https://example.com/$it.srt\" type=\"application/x-subrip\"/></item>" } + "</channel></rss>"
         (1..5).forEach { web["https://example.com/$it.srt"] = "1\n00:00:01,000 --> 00:00:05,000\n${SPOKEN.repeat(2)}\n" }
         web["https://example.com/feed"] = feed(1, 2)
         val session = session()
@@ -336,7 +336,7 @@ class EpisodeTest {
         feeds.check()
         runCurrent()
         session.work.finished()
-        assertEquals(listOf("第 4 期"), session.work.state.value.jobs.map { it.title })
+        assertEquals(listOf("第4期"), session.work.state.value.jobs.map { it.title })
         assertEquals("已写好小结和整理稿", session.work.state.value.jobs.single().words)
         // Who leaves the subscription does not want what still waits.
         model = { throw PageReader.Offline() }
@@ -385,7 +385,7 @@ class EpisodeTest {
         session.work.run(id)
         repeat(3) { session.work.resume(); session.work.finished() }
         assertEquals(3, asked.size)
-        assertTrue(session.work.job(id)!!.words, session.work.job(id)!!.run { step == Episodes.Job.Step.FAILED && "连续断了 3 次" in words })
+        assertTrue(session.work.job(id)!!.words, session.work.job(id)!!.run { step == Episodes.Job.Step.FAILED && "连续断了3次" in words })
     }
 
     @Test fun aFullPhoneStopsBeforeTheNextQuestion() = runTest {
@@ -403,7 +403,7 @@ class EpisodeTest {
     @Test fun aFileThatIsBuiltToHurtIsOnlyRefused() = runTest {
         val session = session()
         for ((place, text) in listOf("[".repeat(200_000), "[" + "{},".repeat(900_000) + "{}]", "\\[ ".repeat(30_000)).withIndex()) {
-            val id = session.taken(FeedItem("第 $place 期", "https://example.com/$place", "简介。", published = time, key = "$place", transcript = "https://example.com/$place.json", seconds = 60))
+            val id = session.taken(FeedItem("第${place}期", "https://example.com/$place", "简介。", published = time, key = "$place", transcript = "https://example.com/$place.json", seconds = 60))
             web["https://example.com/$place.json"] = text
             session.work.run(id)
             assertFalse(session.work.job(id)!!.isOpen)
@@ -534,7 +534,7 @@ class EpisodeTest {
         session.work.run(done)
         val plan = session.work.plan(listOf(article, short, audio, done))
         assertEquals(listOf(article), plan.articles.map { it.id })
-        assertEquals("1 篇已有小结或正在排队，1 篇只有音频，要逐篇点「转写」，1 篇正文太短或还没取到", plan.skipped)
+        assertEquals("1篇已有小结或正在排队，1篇只有音频，要逐篇点「转写」，1篇正文太短或还没取到", plan.skipped)
     }
 
     @Test fun aSummaryOfTheBeginningSaysSo() = runTest {

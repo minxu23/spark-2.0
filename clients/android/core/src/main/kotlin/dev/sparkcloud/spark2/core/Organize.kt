@@ -39,7 +39,7 @@ data class Where(
 
     internal val isEmpty get() = this == Where()
 
-    /** 「来源名里有「a16z」、标题里有「Investing in」的 16 篇信息」. */
+    /** 「来源名里有「a16z」、标题里有「Investing in」的16篇信息」. */
     fun words(count: Int): String {
         val parts = listOfNotNull(
             domains.takeIf { it.isNotEmpty() }?.let { "来自 ${it.joinToString(" 或 ")}" }, source.takeIf { it.isNotEmpty() }?.let { "来源名里有「$it」" }, title.takeIf { it.isNotEmpty() }?.let { "标题里有「$it」" },
@@ -48,9 +48,9 @@ data class Where(
             "选出来".takeIf { articles != null },
         )
         val kinds = categories.joinToString("、").ifEmpty { "文章" }
-        if (parts.isEmpty()) return "全部 $count 篇$kinds"
+        if (parts.isEmpty()) return "全部${count}篇$kinds"
         val head = parts.joinToString("、")
-        return head + (if (head.last().let { it.code < 128 && it.isLetterOrDigit() }) " " else "") + "的 $count 篇$kinds"
+        return head + (if (head.last().let { it.code < 128 && it.isLetterOrDigit() }) " " else "") + "的${count}篇$kinds"
     }
 
     companion object {
@@ -112,7 +112,7 @@ internal sealed interface Plan {
 
         private fun JsonObject.need(name: String, title: String, most: Int = LONGEST_TEXT): String {
             val text = word(name)?.trim().orEmpty()
-            if (text.isEmpty() || text.codePointCount(0, text.length) > most || text.any { it.code < 32 || it.code == 127 }) throw Wrong("${title}要是一段不超过 $most 字的文字。")
+            if (text.isEmpty() || text.codePointCount(0, text.length) > most || text.any { it.code < 32 || it.code == 127 }) throw Wrong("${title}要是一段不超过${most}字的文字。")
             return text
         }
 
@@ -170,8 +170,8 @@ internal sealed interface Plan {
                 "replace_text" -> {
                     val old = all.word("find").orEmpty()
                     val new = all.word("replace") ?: throw Wrong("没有写换成什么。")
-                    if (old.isBlank() || old.codePointCount(0, old.length) > LONGEST_TEXT || '\n' in old || '\r' in old) throw Wrong("要替换的原文不能是空的，不能换行，最多 $LONGEST_TEXT 字。")
-                    if (new.codePointCount(0, new.length) > LONGEST_TEXT * 5 || '\n' in new || '\r' in new) throw Wrong("新文字不能换行，最多 ${LONGEST_TEXT * 5} 字。")
+                    if (old.isBlank() || old.codePointCount(0, old.length) > LONGEST_TEXT || '\n' in old || '\r' in old) throw Wrong("要替换的原文不能是空的，不能换行，最多${LONGEST_TEXT}字。")
+                    if (new.codePointCount(0, new.length) > LONGEST_TEXT * 5 || '\n' in new || '\r' in new) throw Wrong("新文字不能换行，最多${LONGEST_TEXT * 5}字。")
                     if (old == new) throw Wrong("新旧文字一样，没有要改的。")
                     Replace(old, new, (all["case_sensitive"] as? JsonPrimitive)?.booleanOrNull != false, where())
                 }

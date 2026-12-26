@@ -497,7 +497,7 @@ class SyncTest {
         service.most = 0
         val id = page.highlight(listOf(1), 0, 3)!!
         until("refused") { id in page.state.value.stuck }
-        assertTrue("500 条" in page.connection.sync.problem.value!!)
+        assertTrue("500条" in page.connection.sync.problem.value!!)
     }
 
     @Test fun thePlaceInTheOtherDraftIsTakenOver() = runTest {

@@ -289,7 +289,7 @@ internal fun ReadingEnd(page: ReaderPage, state: ReaderPage.State, notes: () -> 
             val written = all.count { it.note.isNotEmpty() }
             Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = notes).padding(top = 12.dp).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Heading("笔记")
-                Meta("${all.size} 处划线" + if (written > 0) "，$written 条批注" else "")
+                Meta("${all.size}处划线" + if (written > 0) "，${written}条批注" else "")
             }
             all.take(SHOWN).forEach { one ->
                 Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { val spot = state.spots[one.parts[0].id]; if (spot != null) page.go(one.last.section, spot.path[0], spot.start) else notes() }.padding(vertical = 10.dp), Arrangement.spacedBy(4.dp)) {
@@ -297,7 +297,7 @@ internal fun ReadingEnd(page: ReaderPage, state: ReaderPage.State, notes: () -> 
                     if (one.note.isNotEmpty()) Text(one.note, color = Spark.colors.muted, style = Spark.note, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (all.size > SHOWN) PlainButton("全部 ${all.size} 处", run = notes)
+            if (all.size > SHOWN) PlainButton("全部${all.size}处", run = notes)
         }
     }
     if (ask != null) line("追问这一篇", run = ask)
@@ -342,7 +342,7 @@ internal fun ReportSources(page: ReaderPage, place: Place) {
     var open by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(page, open) { sources = library.sources(page.item.id) }
     if (sources.isEmpty()) return
-    PlainButton("用到的原文 ${sources.size} 篇") { open = true }
+    PlainButton("用到的原文${sources.size}篇") { open = true }
     if (open) Question({ open = false }, { PlainButton("关闭") { open = false } }, title = { Text("用到的原文") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             sources.forEach { source ->

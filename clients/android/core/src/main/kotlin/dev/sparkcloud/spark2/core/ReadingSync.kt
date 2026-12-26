@@ -282,7 +282,7 @@ class ReadingSync internal constructor(private val connection: Connection) {
                         page.refuse(steps.filterIsInstance<Step.Mark>())
                         steps = steps.filter { it !is Step.Mark }
                     }
-                    _problem.value = "一篇最多同步 500 条划线，多出的只留在这台设备上。"
+                    _problem.value = "一篇最多同步500条划线，多出的只留在这台设备上。"
                 }
                 continue
             }

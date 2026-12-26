@@ -31,6 +31,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -113,7 +116,10 @@ private fun Modifier.faded() = graphicsLayer(compositingStrategy = CompositingSt
 
 /** The four main pages, over the end of the list. */
 @Composable
-fun TabBar(place: Place, modifier: Modifier) =
+fun TabBar(place: Place, modifier: Modifier) {
+    val research = research
+    RefreshResearch(research)
+    val isDue = research?.state?.collectAsStateWithLifecycle()?.value?.reviews?.isNotEmpty() == true
     Row(modifier.widthIn(max = 460.dp).fillMaxWidth().floating(9.dp)
             .pointerInput(Unit) { detectTapGestures {} }.heightIn(min = 62.dp).padding(4.dp).selectableGroup()) {
         // Large letters would push each other out. The picture and the place say the same.
@@ -123,11 +129,15 @@ fun TabBar(place: Place, modifier: Modifier) =
             Column(Modifier.weight(1f).clip(CircleShape).background(if (on) Spark.colors.chosen else Color.Transparent)
                        .selectable(on, role = Role.Tab) { place.choose(tab) }.heightIn(min = 54.dp), Arrangement.spacedBy(2.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
                 val color = if (on) Spark.colors.accent else Spark.colors.ink
-                Icon(painterResource(if (on) tab.chosen else tab.icon), null, Modifier.size(25.dp), color)
+                Box {
+                    Icon(painterResource(if (on) tab.chosen else tab.icon), null, Modifier.size(25.dp), color)
+                    if (isDue && tab == Place.Tab.REVIEW) Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(Spark.colors.warm, CircleShape).semantics { contentDescription = "有到期的复核" })
+                }
                 Text(tab.title, color = color, fontSize = 10.5.sp * small, lineHeight = 13.sp * small, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
             }
         }
     }
+}
 
 /** Something that was done a moment ago, and the way back. */
 class Undo(val words: String, /** Null when there is nothing to take back. */ val run: (() -> Unit)?)

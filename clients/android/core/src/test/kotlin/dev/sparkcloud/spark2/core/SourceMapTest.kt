@@ -31,7 +31,7 @@ class SourceMapTest {
         // What looks like an address inside code is shown as it is.
         assertEquals("example.org", quote("example.org", "写作 `[甲](example.org/abc)` 即可"))
         assertEquals("[甲](https://a.example)乙", quote("甲乙", "[甲](https://a.example)乙"))
-        assertEquals("1 个苹果", quote("1 个苹果", "1. 1 个苹果"))
+        assertEquals("1个苹果", quote("1个苹果", "1. 1个苹果"))
         assertEquals("二", quote("二", "- 一\n- 二", 1))
         assertEquals("同", quote("同", "- 同\n- 同", 1))
         assertEquals("标题", quote("标题", "## 标题"))

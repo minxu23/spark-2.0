@@ -440,7 +440,7 @@ class ReviewTest {
         val session = session()
         session.add("a", "小城的旧书店", "说的是一条街。")
         val job = session.run(Review(Review.Kind.TOPIC, topic = "书店"))
-        assertTrue(job.words, job.step == Episodes.Job.Step.FAILED && "只有 1 篇" in job.words)
+        assertTrue(job.words, job.step == Episodes.Job.Step.FAILED && "只有1篇" in job.words)
         for (name in listOf("b", "c")) session.add(name, "又一家书店 $name", "说的是另一条街。")
         session.work.retry(job.id)
         runCurrent()

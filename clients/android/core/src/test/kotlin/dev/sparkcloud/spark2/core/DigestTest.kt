@@ -23,7 +23,7 @@ class DigestTest {
         assertEquals(setOf(0), left("原网页：https://a.example/1"))
         for (line in listOf("作者：[小林](https://a.example)", "发表于：昨天", "时长：约两小时", "作者：小林\n一行别的话", "发表于：2026-12-25 上午修订过")) assertEquals(line, emptySet<Int>(), left(line))
         // What is told about the author at the end of a long article is known from nowhere else.
-        assertEquals(emptySet<Int>(), said((1..30).joinToString("\n\n") { "第 $it 段。" } + "\n\n作者：小林，某大学教授。", null))
+        assertEquals(emptySet<Int>(), said((1..30).joinToString("\n\n") { "第${it}段。" } + "\n\n作者：小林，某大学教授。", null))
     }
 
     @Test fun aSummaryWithoutPlainWordsIsStillThere() {

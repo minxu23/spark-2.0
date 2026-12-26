@@ -222,12 +222,12 @@ class ResearchTest {
         // Never outside the text.
         assertNull(ResearchPlaces.quote(text, JsonObject(mapOf("section" to JsonPrimitive("body"), "paragraph" to JsonPrimitive(9)))))
         assertNull(ResearchPlaces.quote(text, JsonObject(mapOf("section" to JsonPrimitive("body"), "paragraph" to JsonPrimitive(1), "start" to JsonPrimitive(1), "end" to JsonPrimitive(9)))))
-        assertEquals("第 2 页", ResearchPlaces.title(JsonObject(mapOf("page" to JsonPrimitive(2)))))
+        assertEquals("第2页", ResearchPlaces.title(JsonObject(mapOf("page" to JsonPrimitive(2)))))
     }
 
     @Test fun periods() {
         val day = LocalDate.of(2026, 2, 10)
-        assertEquals(listOf("2025 年", "2025 年下半年", "2025 年第 4 季度", "2026 年 1 月"), ResearchWords.periods.keys.map { ResearchPeriod.last(it, day).title })
+        assertEquals(listOf("2025年", "2025年下半年", "2025年第4季度", "2026年1月"), ResearchWords.periods.keys.map { ResearchPeriod.last(it, day).title })
         assertEquals("2026-02-28", ResearchPeriod("month", 2026, 1).stepped(1).field["end"]!!.jsonPrimitive.content)
         assertEquals(ResearchPeriod("quarter", 2024, 4), ResearchPeriod("quarter", 2025, 1).stepped(-1))
     }

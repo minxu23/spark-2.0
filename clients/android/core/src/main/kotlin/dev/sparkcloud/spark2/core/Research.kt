@@ -81,10 +81,10 @@ object ResearchWords {
         val year = value.text("year")
         val number = value.text("n")
         return when (value.text("type")) {
-            "year" -> "$year 年"
-            "half" -> "$year 年" + if (number == "1") "上半年" else "下半年"
-            "quarter" -> "$year 年第 $number 季度"
-            "month" -> "$year 年 $number 月"
+            "year" -> "${year}年"
+            "half" -> "${year}年" + if (number == "1") "上半年" else "下半年"
+            "quarter" -> "${year}年第${number}季度"
+            "month" -> "${year}年${number}月"
             else -> ""
         }
     }
@@ -156,11 +156,11 @@ internal object ResearchPlaces {
 
     /** 「正文第 3 段」 */
     fun title(position: JsonObject?): String {
-        (position?.get("page") as? JsonPrimitive)?.intOrNull?.let { return "第 $it 页" }
+        (position?.get("page") as? JsonPrimitive)?.intOrNull?.let { return "第${it}页" }
         val ms = (position?.get("ms") as? JsonPrimitive)?.intOrNull?.let { "%d:%02d".format(it / 60_000, it / 1000 % 60) }
         val first = (position?.get("paragraph") as? JsonPrimitive)?.intOrNull ?: return ms.orEmpty()
         val last = (position["through"] as? JsonPrimitive)?.intOrNull
-        return listOfNotNull(ms, (if (position.text("section") == "summary") "摘要" else "正文") + "第 ${first + 1}" + (if (last == null || last == first) "" else " 至 ${last + 1}") + " 段").joinToString("，")
+        return listOfNotNull(ms, (if (position.text("section") == "summary") "摘要" else "正文") + "第${first + 1}" + (if (last == null || last == first) "" else "至${last + 1}") + "段").joinToString("，")
     }
 
     private fun plain(text: String) = SparkText.nfc(ArticleText.plain(text)).split(Regex("\\s+")).joinToString(" ").trim()

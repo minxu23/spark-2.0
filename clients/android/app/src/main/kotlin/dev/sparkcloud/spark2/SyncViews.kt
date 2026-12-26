@@ -35,7 +35,7 @@ fun LibrarySyncQuestion(session: MobileSession) {
     val service = session.connection.collectAsStateWithLifecycle().value?.service?.title ?: return
     Panel {
         Text("让这台手机和 $service 保持一致？", fontWeight = FontWeight.SemiBold)
-        Text("你收录、改过、整理过的，以及加了星标、稍后再读或笔记的资料，会存到 $service，只有你自己能看到。$service 上你自己的文章也会存到这台手机，先取最近的 ${LibrarySync.LIMIT} 篇，含图片和附件，建议连着无线网络开始。以后联网时自动同步，断开服务后这些资料仍留在本机资料库。")
+        Text("你收录、改过、整理过的，以及加了星标、稍后再读或笔记的资料，会存到 $service，只有你自己能看到。$service 上你自己的文章也会存到这台手机，先取最近的${LibrarySync.LIMIT}篇，含图片和附件，建议连着无线网络开始。以后联网时自动同步，断开服务后这些资料仍留在本机资料库。")
         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             PlainButton("开始同步") { sync.turn(true) }
             PlainButton("分开存放") { sync.turn(false) }
@@ -56,7 +56,7 @@ fun LibrarySyncPanel(session: MobileSession) {
         state.problem?.let { Text(it, color = Spark.colors.warm) }
         Toggle("本机资料库与 $service 同步", "", state.isOn, change = sync::turn)
         if (state.isOn) {
-            if (state.isWorking) Working(if (state.all > 0) "正在同步，${state.done} / ${state.all} 篇" else "正在同步…") else {
+            if (state.isWorking) Working(if (state.all > 0) "正在同步，${state.done} / ${state.all}篇" else "正在同步…") else {
                 state.last?.let { Fact("上次同步", "${dayText(it)} ${timeText(it)}") }
                 PlainButton("立即同步") { session.work { sync.run(whole = true) } }
             }
@@ -98,7 +98,7 @@ fun NoteSyncQuestion(service: Connection) {
     if (!service.sync.asks) return
     Panel {
         Text("现在可以在你的设备之间同步", fontWeight = FontWeight.SemiBold)
-        Text("这台手机上有 ${service.store.noted} 篇的划线和笔记。同步后会存到 ${service.service.title}，用同一个账号的手机和平板都能接着读，其他成员看不到。")
+        Text("这台手机上有${service.store.noted}篇的划线和笔记。同步后会存到 ${service.service.title}，用同一个账号的手机和平板都能接着读，其他成员看不到。")
         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             PlainButton("开始同步") { service.sync.turn(true) }
             PlainButton("只留在这台手机") { service.sync.turn(false) }
@@ -119,6 +119,6 @@ fun NoteSyncPanel(service: Connection) {
         Toggle("笔记和阅读位置在我的设备之间同步", if (syncs == true) "划线、笔记、读后感、星标、已读和读到的位置会存到 ${service.service.title}，只有你自己能看到。没有网络时先存在这台手机上，连上后再同步。"
                else "新的划线、笔记、星标、已读和读到的位置只存在这台手机上，以前同步过的仍在服务上。", syncs == true, change = service.sync::turn)
         val waiting = service.sync.waiting
-        if (syncs == true && waiting > 0) Fact("还没有同步", "$waiting 篇")
+        if (syncs == true && waiting > 0) Fact("还没有同步", "${waiting}篇")
     }
 }

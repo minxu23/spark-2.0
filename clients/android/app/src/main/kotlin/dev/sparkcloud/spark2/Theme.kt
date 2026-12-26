@@ -320,8 +320,8 @@ fun isThisWeek(seconds: Long) = moment(seconds).toLocalDate() >= LocalDateTime.n
 
 fun agoText(seconds: Long): String = when (val past = System.currentTimeMillis() / 1000 - seconds) {
     in 0..59 -> "刚刚"
-    in 60..3599 -> "${past / 60} 分钟前"
-    in 3600..86_399 -> "${past / 3600} 小时前"
+    in 60..3599 -> "${past / 60}分钟前"
+    in 3600..86_399 -> "${past / 3600}小时前"
     else -> shortDay(seconds)
 }
 
