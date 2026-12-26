@@ -248,6 +248,9 @@ class Connection internal constructor(
     /** How much of an article lies above the screen, from 0 to 1, where it was read last. */
     fun part(item: ShelfItem): Float = (listOf(item.key) + guests?.others(item.key).orEmpty()).mapNotNull { key -> host(key)?.store?.record(key.there) }.maxByOrNull { it.moved ?: 0 }?.part ?: 0f
 
+    /** 「新到」 as it was read last, so that the page does not first show the rows one by one. */
+    var lately: List<Arrival>? = null
+        internal set
     private val _picks = MutableStateFlow<List<Pick>?>(null)
     /** Three articles to begin with. They stay until the person wants others, so nothing moves while they are read. */
     val picks: StateFlow<List<Pick>?> = _picks.asStateFlow()

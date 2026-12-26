@@ -1,5 +1,6 @@
 package dev.sparkcloud.spark2
 
+import androidx.compose.ui.test.longClick
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -257,11 +258,11 @@ let x = 1
         shot("22-holds")
         screen.onNodeWithText("收起").performClick()
         waitFor("展开")
-        screen.onNodeWithText("第 1 节").performClick()
+        screen.onNodeWithText("第1节").performClick()
         waitFor("读后感和笔记")
         shot("23-contents")
         screen.onNodeWithText("第 3 章").performClick()
-        waitFor("第 3 节")
+        waitFor("第3节")
         val words = texts().first { it.text.startsWith("这是第 3 章") }
         select(words, 2, 8, 0)
         waitFor("撤销")
@@ -284,7 +285,7 @@ let x = 1
         assertEquals(0, page.state.value.highlights.size)
         screen.onNodeWithText("撤销").performClick()
         wait { page.state.value.highlights.size == 1 }
-        screen.onNodeWithText("第 3 节").performClick()
+        screen.onNodeWithText("第3节").performClick()
         screen.onNodeWithText("划线 1").performClick()
         shot("25-marks")
         screen.onNodeWithText("章节").performClick()
@@ -546,6 +547,24 @@ let x = 1
         screen.onNodeWithText("书架").performClick()
         waitFor("新的一篇")
         screen.onNodeWithText("新的一篇").assertIsDisplayed()
+    }
+
+    @Test fun whatIsNewCanBeChosenAndFolded() {
+        shared("甲的第一篇", "正文", "news.example.com")
+        shared("甲的第二篇", "正文", "news.example.com")
+        start()
+        waitFor("甲的第二篇")
+        screen.onAllNodesWithText("甲的第二篇").onLast().performTouchInput { longClick() }
+        waitFor("选择多篇")
+        screen.onNodeWithText("选择多篇").performClick()
+        waitFor("已选1篇")
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        screen.waitForIdle()
+        waitFor("已选1篇", gone = true)
+        // A folded source stands as one row here too.
+        screen.runOnUiThread { app.session.openLibrary()!!.folded!!.set("news.example.com", true) }
+        screen.waitForIdle()
+        waitFor("2篇，2篇未读")
     }
 
     @Test fun anArticleInTheTrashIsNotOfferedAgain() {
@@ -885,7 +904,7 @@ let x = 1
         screen.onAllNodesWithText("智能体权限的设计方法")[0].performClick()
         waitFor("展开")
         screen.runOnUiThread { page.go(ReadingSection.BODY, page.state.value.text.outline(dev.sparkcloud.spark2.core.Bilingual.Language.BOTH)[2].block) }
-        waitFor("第 3 节")
+        waitFor("第3节")
         select(texts().first { it.text.startsWith("这是第 3 章") }, 2, 8, 0)
         waitFor("撤销", gone = true)
         everyLook("article")
@@ -949,7 +968,7 @@ let x = 1
         waitFor("周末读到的一篇好文章")
         shot("a3-square")
         click("全文")
-        wait { screen.onAllNodesWithContentDescription("图片 1").fetchSemanticsNodes().isNotEmpty() }
+        wait { screen.onAllNodesWithContentDescription("图片1").fetchSemanticsNodes().isNotEmpty() }
         shot("a4-post")
         // An own article on the service can be recommended.
         click("今天")
@@ -962,7 +981,7 @@ let x = 1
         screen.onNodeWithContentDescription("更多操作").performClick()
         waitFor("推荐到广场…")
         click("公开划线")
-        waitFor("4 人划过")
+        waitFor("4人划过")
         shot("a5-marks")
         screen.onNodeWithContentDescription("返回").performClick()
         screen.onNodeWithContentDescription("更多操作").performClick()

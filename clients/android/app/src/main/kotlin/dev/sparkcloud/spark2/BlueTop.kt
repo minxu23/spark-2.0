@@ -1,5 +1,6 @@
 package dev.sparkcloud.spark2
 
+import androidx.compose.ui.platform.LocalConfiguration
 import android.app.Activity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -128,7 +129,8 @@ fun BluePage(rows: LazyListState, covered: Boolean, modifier: Modifier = Modifie
     // Words of the system must be read on the blue as well as on the page. A page over this one sets its own.
     val view = LocalView.current
     val window = (view.context as? Activity)?.window
-    val light = !colors.isDark && gone
+    // Where the window is wide, the blue starts below those words, or an article stands beside it on paper.
+    val light = !colors.isDark && (gone || LocalConfiguration.current.screenWidthDp >= 600)
     if (window != null && !covered) {
         SideEffect { WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = light }
         DisposableEffect(window, colors.isDark) { onDispose { WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !colors.isDark } }

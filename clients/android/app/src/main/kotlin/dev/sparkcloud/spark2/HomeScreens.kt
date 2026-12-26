@@ -1,5 +1,7 @@
 package dev.sparkcloud.spark2
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.activity.compose.BackHandler
 import dev.sparkcloud.spark2.core.Research
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
@@ -93,6 +95,17 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
     val list = connection.today
     val scope = rememberCoroutineScope()
     val work = remember(connection) { RowWork() }
+    val picked = work.picked
+    DisposableEffect(place, picked != null) {
+        place.picking = picked != null
+        onDispose { place.picking = false }
+    }
+    BackHandler(!covered && picked != null) { work.picked = null }
+    val folded = connection.folded
+    val names = folded?.names?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val rules = folded?.rules?.collectAsStateWithLifecycle()?.value.orEmpty()
+    // While several are chosen, every row is an article of its own.
+    val folds = picked == null && (names.isNotEmpty() || rules.isNotEmpty())
     val facets by connection.facets.state.collectAsStateWithLifecycle()
     val picks by connection.picks.collectAsStateWithLifecycle()
     val later by connection.list(LATER).state.collectAsStateWithLifecycle()
@@ -101,10 +114,10 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
     val changes by connection.changes.collectAsStateWithLifecycle()
     val asksLibrary = asksForLibrarySync(session)
     var begun by remember(connection) { mutableStateOf<List<ShelfItem>>(emptyList()) }
-    var arrived by remember(connection) { mutableStateOf<List<Arrival>?>(null) }
+    var arrived by remember(connection) { mutableStateOf(connection.lately) }
     var edition by remember(connection) { mutableStateOf<Edition?>(null) }
     // It may have been read to its end or moved to the trash.
-    LaunchedEffect(connection, stamp, changes, shown.items, place.today) {
+    LaunchedEffect(connection, stamp, changes, shown.items, place.today, place.isRoomy, names, rules) {
         begun = connection.begun().ifEmpty { listOfNotNull(connection.resumed()) }
         arrived = connection.arrivals()
         edition = connection.edition()
@@ -118,7 +131,8 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
     val isDone = unread == 0 && (facets.value?.total ?: 0) > 0
     LaunchedEffect(isDone, stamp) { if (isDone) connection.list(LATER).let { if (!it.state.value.loaded || it.isStale) it.reload() } }
     val isEmpty = shown.loaded && shown.items.isEmpty()
-    val news: List<Arrival> = arrived ?: shown.items.map { Arrival.Article(it) }
+    // A library of its own is read at once. Its rows are not shown one by one first.
+    val news: List<Arrival> = arrived ?: if (connection.isLocal) emptyList() else shown.items.map { Arrival.Article(it) }
     val asks = session.episodes != null && connection.isLocal
     val research = research
     RefreshResearch(research)
@@ -133,7 +147,7 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
                 try { list.reload(); connection.refreshGuests(); research?.load(); arrived = connection.arrivals() } finally { pulled = false }
             }
         }, Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.fillMaxSize(), place.todayRows, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
+            LazyColumn(Modifier.fillMaxSize(), place.todayRows, contentPadding = PaddingValues(bottom = if (picked == null) LocalRoom.current else 100.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 item("top") {
                     BlueTop("今天", {
                         PictureButton(R.drawable.search, "搜索") { place.search() }
@@ -180,12 +194,18 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
                     item("new title") { PartTitle("新到", first = begun.isEmpty()) { PlainLink("全部") { place.open(ShelfFilter()) } } }
                     items(news, { "new ${it.id}" }) { one ->
                         when (one) {
-                            is Arrival.Article -> ItemRow(connection, one.item, Listed(), work, place) { place.today = one.item.key }
+                            is Arrival.Article -> if (folds && folded?.holds(one.item) == true) folded.rule(one.item).let { rule ->
+                                FoldedRow(connection, one.item, rule, place) { place.open(if (rule != null) ShelfFilter(fold = rule) else ShelfFilter(source = one.item.source.orEmpty())) }
+                            } else ItemRow(connection, one.item, Listed(), work, place) { place.today = one.item.key }
                             is Arrival.Batch -> BatchRow(one) { place.open(ShelfFilter(category = one.category, source = one.name)) }
                         }
                     }
                 }
             }
+        }
+        if (picked != null) {
+            val rows = chosen.map { it.item } + later.items.take(3) + news.mapNotNull { (it as? Arrival.Article)?.item }
+            Box(Modifier.align(Alignment.BottomCenter)) { PickedBar(connection, rows.distinctBy { it.key }.map(connection::merged), work, place) }
         }
     }
 }
@@ -205,13 +225,13 @@ private fun BatchRow(batch: Arrival.Batch, open: () -> Unit) = Column(Modifier.r
 /** An article that was left in the middle, and how far it was read. */
 @Composable
 private fun Resumed(connection: Connection, item: ShelfItem, show: () -> Unit) {
-    val part = (connection.part(item) * 100).toInt().coerceIn(1, 100)
+    val part = (connection.part(item) * 100).toInt().let { if (connection.part(item) > 0) it.coerceIn(1, 100) else 0 }
     Column(Modifier.row().clickable(role = Role.Button, onClick = show).padding(horizontal = Blue.MARGIN.dp).semantics(mergeDescendants = true) {}) {
         Column(Modifier.padding(top = 13.dp, bottom = 14.dp), Arrangement.spacedBy(6.dp)) {
             Text(item.title, style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 4, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(listOfNotNull(item.category, item.source).filter { it.isNotEmpty() }.distinct().joinToString("，"), Modifier.weight(1f), Spark.colors.muted, style = Spark.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Meta("读到$part%")
+                if (part > 0) Meta("读到$part%")
             }
         }
         HorizontalDivider(color = Spark.colors.rule)

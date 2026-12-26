@@ -128,7 +128,7 @@ private fun ServicePanel(session: MobileSession, service: Connection, add: () ->
     val remembers by session.remembers.collectAsStateWithLifecycle()
     var leaving by remember { mutableStateOf(false) }
     val expiry = dayText(service.expires)
-    if (service.expiresSoon()) Note("这台设备的授权将在 ${expiry}到期。请在到期前重新配对。", "重新配对", add)
+    if (service.expiresSoon()) Note("这台设备的授权将在${expiry}到期。请在到期前重新配对。", "重新配对", add)
     Panel {
         Text(service.service.title, fontWeight = FontWeight.SemiBold)
         Meta("里面的文章和这台手机上的列在一起。")

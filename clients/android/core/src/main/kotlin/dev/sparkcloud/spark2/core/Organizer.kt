@@ -214,7 +214,7 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
             library.forgetAnswers(DESK)
             reply = Plan.read(answer)
             if (reply.tools.isEmpty()) break
-            if (round == ROUNDS) throw Plan.Wrong("查了 $ROUNDS 轮还没有结果。请说得具体一些。")
+            if (round == ROUNDS) throw Plan.Wrong("查了${ROUNDS}轮还没有结果。请说得具体一些。")
             _state.update { it.copy(status = "正在查资料库…") }
             val found = reply.tools.take(MOST_CALLS).mapIndexed { place, call ->
                 val name = (call as? JsonObject)?.get("name")?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()

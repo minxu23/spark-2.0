@@ -250,7 +250,7 @@ internal fun Contents(state: ReaderPage.State, language: Bilingual.Language, has
         if (!marks) {
             if (state.digest != null) item { line("摘要") { go(Goal(Goal.Kind.SUMMARY)) } }
             if (headings.isEmpty()) item { line("正文") { go(Goal(Goal.Kind.TEXT)) } }
-            itemsIndexed(headings) { index, one -> line(one.title, "第 ${index + 1} 节", (one.level - top).coerceIn(0, 3)) { show(state.text.section, one.block, 0) } }
+            itemsIndexed(headings) { index, one -> line(one.title, "第${index + 1}节", (one.level - top).coerceIn(0, 3)) { show(state.text.section, one.block, 0) } }
             if (notes != null) item { line("读后感和笔记") { go(Goal(Goal.Kind.NOTES)) } }
             if (hasRelated) item { line("相关推荐") { go(Goal(Goal.Kind.RELATED)) } }
         } else {

@@ -891,7 +891,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     /** The latest 随手记, with the first words of it. */
     internal suspend fun lastNote(): Pair<ShelfItem, String>? = work {
         val entry = present().firstOrNull { it.category == "随手记" && it.page == null } ?: return@work null
-        val words = try { text(entry).lineSequence().map { it.trim().trimStart('#', '>', '-', '*').trim() }.firstOrNull { it.isNotEmpty() } } catch (_: Problem) { null }
+        val words = try { // As it reads, not as it is written. A line that is only a picture says nothing.
+            text(entry).lineSequence().map { it.trim() }.filterNot { it.startsWith("![") }.map { ArticleText.plain(it.trimStart('#', '>').removePrefix("- ").removePrefix("* ").trim()).trim() }.firstOrNull { it.isNotEmpty() } } catch (_: Problem) { null }
         row(entry, null) to (words ?: entry.title)
     }
 

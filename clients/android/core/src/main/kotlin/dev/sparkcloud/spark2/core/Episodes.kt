@@ -803,7 +803,7 @@ class Episodes internal constructor(
 
     private fun summary(summary: EpisodePrompt.Summary, video: String?, client: ModelClient, source: String, count: Int, heading: String = "小结", most: Int = EpisodePrompt.MOST): String {
         // Nothing after that was sent.
-        val part = if (count > most) "的前 ${maxOf(1, most * 100L / count)}%" else ""
+        val part = if (count > most) "的前${maxOf(1, most * 100L / count)}%" else ""
         return listOf(
             "## $heading",
             if (summary.tldr.isEmpty()) "" else "**${EpisodePrompt.contained(summary.tldr)}**",

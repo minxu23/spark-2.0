@@ -466,7 +466,7 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
                 rows.canScrollBackward && below != null && below.offset < info.viewportEndOffset / 2 || rows.canScrollBackward && !rows.canScrollForward -> "文末"
                 entry is Entry.Words && entry.inDigest || (entry == Entry.Head || entry == Entry.Summary) && unfolded -> "摘要"
                 chapters.isEmpty() -> "目录"
-                else -> "第 ${maxOf(1, reading?.let { block -> chapters.count { it <= block } } ?: 1)} 节"
+                else -> "第${maxOf(1, reading?.let { block -> chapters.count { it <= block } } ?: 1)}节"
             }
         }
     }

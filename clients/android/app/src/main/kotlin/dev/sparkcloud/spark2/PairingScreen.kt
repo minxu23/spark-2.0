@@ -73,7 +73,7 @@ fun PairingScreen(session: MobileSession, pairing: Pairing) {
                     .semantics { contentDescription = digits.toList().joinToString(" ") },
                      fontSize = 56.sp, lineHeight = 68.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center)
                 Text("到电脑上确认显示的数字和这里一致，再点「允许」。数字不同就点「拒绝」。")
-                Working("${timeText(pairing.status.expires)} 前有效")
+                Working("${timeText(pairing.status.expires)}前有效")
             }
             is Pairing.Failed -> {
                 Heading("没有完成配对")

@@ -41,6 +41,7 @@ suspend fun Connection.arrivals(limit: Int = 40): List<Arrival>? {
     val library = library ?: return null
     val since = java.time.Instant.ofEpochSecond(session.now()).atZone(java.time.ZoneId.systemDefault()).toLocalDate().minusDays(6).atStartOfDay(java.time.ZoneId.systemDefault()).toEpochSecond()
     val found = try { library.arrivals(since, limit, store.freshStates(), guests?.snapshot(), folding()) } catch (_: LocalLibrary.Problem) { return null }
+    lately = found
     return found
 }
 

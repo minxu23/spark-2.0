@@ -455,7 +455,7 @@ private val ShelfHit.Place.label get() = when (this) {
 /** All articles of a source or a group as one row, which opens them. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FoldedRow(connection: Connection, item: ShelfItem, rule: FoldRule?, place: Place, open: () -> Unit) {
+internal fun FoldedRow(connection: Connection, item: ShelfItem, rule: FoldRule?, place: Place, open: () -> Unit) {
     val source = item.source.orEmpty()
     val facets by connection.facets.state.collectAsStateWithLifecycle()
     val tally = remember(facets.value, source, rule) { facets.value?.run { if (rule != null) groups.firstOrNull { it.name == rule.id } else sources.firstOrNull { it.name == source } } }
@@ -511,7 +511,7 @@ private fun Context.share(found: Connection.Shared) = when (found) {
 
 /** What can be done with the rows that were chosen. */
 @Composable
-private fun PickedBar(connection: Connection, items: List<ShelfItem>, work: RowWork, place: Place) {
+internal fun PickedBar(connection: Connection, items: List<ShelfItem>, work: RowWork, place: Place) {
     val context = LocalContext.current
     val session = (context.applicationContext as SparkApp).session
     val chosen = items.filter { it.key in work.picked.orEmpty() }

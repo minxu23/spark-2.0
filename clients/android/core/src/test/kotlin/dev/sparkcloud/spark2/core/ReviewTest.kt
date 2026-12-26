@@ -602,7 +602,7 @@ class ReviewTest {
         val id = session.add("a", "长文", "很长的一段话。\n\n".repeat(45_000))
         val talk = session.work.discussion(id)
         assertTrue(ask(talk, "在哪？"))
-        assertTrue(talk.state.value.turns[0].remark, "前 ${EpisodePrompt.MOST * 100L / (45_000 * 9 - 2)}%" in talk.state.value.turns[0].remark)
+        assertTrue(talk.state.value.turns[0].remark, "前${EpisodePrompt.MOST * 100L / (45_000 * 9 - 2)}%" in talk.state.value.turns[0].remark)
     }
 
     @Test fun aQuestionToTheLibraryNamesItsSourcesAndBecomesAReport() = runTest {

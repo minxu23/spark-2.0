@@ -262,7 +262,7 @@ private fun PublicText(text: String, count: Int, load: suspend () -> List<ByteAr
     if (isMissing) Note("图片没有取到。", "重试") { tries += 1 }
     for (part in parts) when (part) {
         is PublicPictures.Part.Words -> PlainArticle(part.text)
-        is PublicPictures.Part.Picture -> pictures?.getOrNull(part.number)?.let { PublicPicture(it, "图片 ${part.number + 1}") } ?: if (!isMissing) Meta("图片 ${part.number + 1}，正在读取…") else Unit
+        is PublicPictures.Part.Picture -> pictures?.getOrNull(part.number)?.let { PublicPicture(it, "图片${part.number + 1}") } ?: if (!isMissing) Meta("图片${part.number + 1}，正在读取…") else Unit
     }
 }
 
@@ -320,8 +320,8 @@ private fun Writing(draft: PublicDraft, state: PublicDraft.State) {
             Meta("位置信息会去掉，图上的人脸和文字不会处理。")
             state.pictures.forEachIndexed { index, picture ->
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    picture.data?.let { PublicPicture(it, "图片 ${index + 1}", Modifier.size(64.dp)) }
-                    Column(Modifier.weight(1f)) { Toggle("图片 ${index + 1}", picture.problem ?: if (picture.data == null) "正在读取…" else "", picture.isOn, picture.data != null) { draft.setPicture(index, it) } }
+                    picture.data?.let { PublicPicture(it, "图片${index + 1}", Modifier.size(64.dp)) }
+                    Column(Modifier.weight(1f)) { Toggle("图片${index + 1}", picture.problem ?: if (picture.data == null) "正在读取…" else "", picture.isOn, picture.data != null) { draft.setPicture(index, it) } }
                 }
             }
             if (state.pictures.any { it.problem != null }) PlainButton("重新读取图片", run = draft::retryPictures)
@@ -374,7 +374,7 @@ fun PublicMarksScreen(page: ReaderPage, there: ShelfItem.Key, close: () -> Unit)
                 about.passages.forEach { passage ->
                     Panel {
                         Text(passage.words, maxLines = 6, overflow = TextOverflow.Ellipsis)
-                        if (passage.count > 0) Meta("${passage.count} 人划过")
+                        if (passage.count > 0) Meta("${passage.count}人划过")
                         passage.notes.forEach { PublicNote(it) }
                         PlainButton("看原文") { if (page.goTo(passage.words)) close() else tell(context, "手机上的这一篇没有这一段。") }
                     }

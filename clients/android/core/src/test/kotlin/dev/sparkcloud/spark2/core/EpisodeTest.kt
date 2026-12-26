@@ -542,7 +542,7 @@ class EpisodeTest {
         session.choose()
         val id = session.article(text = "这是一句正文。".repeat(30_000))
         session.work.run(id)
-        assertTrue(session.body(id).takeLast(300_000).contains("原文的前 57%写成"))
+        assertTrue(session.body(id).takeLast(300_000).contains("原文的前57%写成"))
     }
 
     @Test fun aSearchFindsWhatWasSaid() = runTest {
