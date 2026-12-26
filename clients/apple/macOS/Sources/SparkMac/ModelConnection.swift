@@ -15,7 +15,7 @@ struct ModelConnection: Equatable, Sendable {
         self.base = provider == .compatible ? (base ?? CompatibleEndpoint.current) : ""
     }
 
-    private func checkedSecret() throws -> String {
+    func checkedSecret() throws -> String {
         if provider == .compatible {
             guard base == CompatibleEndpoint.current else {
                 throw LibraryWriter.Failure("接口地址已变化，请重新确认任务。")

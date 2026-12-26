@@ -151,6 +151,10 @@ enum ModelUsage {
                     let upper = [row.amount, reported, estimate].compactMap { $0 }.max()
                     row.amount = upper == 0 ? nil : upper
                     row.source = "兼容接口 · 保守估算"
+                } else if response.1 == 400 || response.1 == 422, reported == nil, estimate == nil {
+                    // The service refused the request itself, so no model ran.
+                    row.amount = 0
+                    row.source = "请求被拒 · 未计费"
                 } else if let actual = reported ?? estimate {
                     row.amount = success ? actual : max(actual, row.amount ?? 0)
                     row.source = success ? (reported == nil ? "按 token 估算" : "服务商报价") : "失败 · 保守计费"
