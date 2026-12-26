@@ -128,11 +128,11 @@ import Testing
         #expect(chosen.count == PhoneBrief.most && chosen[0].key.id == "300" && chosen.prefix(4).contains { $0.key.id == "200" })
     }
 
-    /// The card has three lines, whatever the model writes.
+    /// The card has four lines, whatever the model writes.
     @Test func theCardHoldsWholeSentences() {
         let sentence = "电网接入成了新建机房的主要限制 [1]。"
-        let (card, others) = PhoneBrief.fit(String(repeating: sentence, count: 4))
-        #expect(card == String(repeating: "电网接入成了新建机房的主要限制[1]。", count: 2) && others == card && PhoneBrief.width(card) <= PhoneBrief.room)
+        let (card, others) = PhoneBrief.fit(String(repeating: sentence, count: 6))
+        #expect(card == String(repeating: "电网接入成了新建机房的主要限制[1]。", count: 3) && others == card && PhoneBrief.width(card) <= PhoneBrief.room)
         // The number may stand behind the full stop.
         #expect(PhoneBrief.fit("甲变了。[1]乙没变。[2]").card == "甲变了。[1]乙没变。[2]")
         let long = String(repeating: "很长", count: 60)
@@ -149,7 +149,43 @@ import Testing
         await episodes.finished()
         #expect(world.asked.count == 2)
         #expect(await session.local?.edition()?.words == "短的一句[1]。")
-        #expect(try await session.library!.text(try #require(try await briefs(session).first)).contains("很长很长"))
+        // Not the same thing twice.
+        #expect(try await !session.library!.text(try #require(try await briefs(session).first)).contains("很长很长"))
+    }
+
+    /// A short sentence before one that does not fit would leave the card nearly empty.
+    @Test func aCardThatWouldBeNearlyEmptyIsWrittenAgain() async throws {
+        let long = String(repeating: "很长", count: 40) + "[1]。"
+        world.answers { $0.contains("改短") ? "两件事合在一起说完整 [1]。" : "短的 [1]。" + long }
+        let session = try session(), episodes = try #require(session.episodes)
+        try await add(session, "a", "甲")
+        await session.writeBrief()
+        await episodes.finished()
+        #expect(world.asked.count == 2)
+        #expect(await session.local?.edition()?.words == "两件事合在一起说完整[1]。")
+    }
+
+    @Test func theOneOfTodayIsWrittenAgainWhenAsked() async throws {
+        world.answers { _ in "第一次 [1]。" }
+        let session = try session(), episodes = try #require(session.episodes)
+        #expect(await session.rewriteBrief() != nil && world.asked.isEmpty)
+        try await add(session, "a", "甲", hoursAgo: 20)
+        await session.writeBrief()
+        await episodes.finished()
+        world.answers { _ in "第二次 [1]。" }
+        // Times are kept in whole seconds, and the newer one is shown.
+        try await Task.sleep(for: .seconds(1.1))
+        #expect(await session.rewriteBrief() == nil)
+        await episodes.finished()
+        #expect(world.asked.count == 2 && world.asked.last?.contains("《甲》") == true && episodes.canRewriteBrief)
+        // The earlier one stays, and the day has had its brief.
+        #expect(try await briefs(session).count == 2 && !episodes.isBriefDue())
+        #expect(await session.local?.edition()?.words == "第二次[1]。")
+        // Also when the list was cleared.
+        episodes.clearDone()
+        #expect(await session.rewriteBrief() == nil)
+        await episodes.finished()
+        #expect(world.asked.count == 3)
     }
 
     /// The second question brings nothing, and the brief is there all the same.
