@@ -17,6 +17,8 @@ OPERATIONS = tuple("investment_" + name for name in (
 # What the pages of a paired phone need. Everything else about a project is done where the person signed in.
 PHONE = frozenset("investment_" + name for name in ("list", "create", "get", "write", "material_read", "today"))
 # It adds to these or changes them, and never deletes one.
+# A text that the phone kept for a project of its own. It names no file and decides nothing about who may use it.
+PHONE_TEXT = frozenset({"id", "text", "summary", "title", "kind", "origin", "published"})
 PHONE_TYPES = frozenset({"thesis", "evidence", "link", "task", "metric", "observation", "decision"})
 
 # `seq` in investment_projects belongs to the project's own details, `rev` counts every write in it.
@@ -90,7 +92,8 @@ def initialize(c):
 
 
 def capabilities(available, mode, phone=False):
-    """`phone` tells a paired device that it may use the operations in PHONE. The other words stay false there."""
+    """`phone` tells a paired device that it may use the operations in PHONE, `upload` that a write from it may
+    carry the text of a material, as when a project of the phone is put here. The other words stay false there."""
     # `analysis` covers what stage 19B added: valuations, expectations, plans, promises and investigations.
     # `review` covers stage 19C: rounds, opinions, memos, who may see a material, and lessons across projects.
     # `categories` says that a material can carry what kind of document it is.
@@ -98,7 +101,7 @@ def capabilities(available, mode, phone=False):
     # `outlook` covers what could go right and wrong, who was interviewed, and subjects side by side.
     # `renewal` covers who answers for a resolution, who argues against it, looking back on a no, and deciding afresh.
     # `funding` covers the money of a proposal in stages.
-    return dict(version=1, projects=available, outlook=available, renewal=available, funding=available, analysis=available, review=available, excerpts=available, categories=available, competition=available, participants=available and mode == "team", tracking=available, phone=phone)
+    return dict(version=1, projects=available, outlook=available, renewal=available, funding=available, analysis=available, review=available, excerpts=available, categories=available, competition=available, participants=available and mode == "team", tracking=available, phone=phone, upload=phone)
 
 
 def phone_only(op, data):
@@ -115,7 +118,8 @@ def phone_only(op, data):
             # A resolution binds others, so it is entered where the person signed in.
             require(kind != "decision" or type(value) is dict and value.get("kind") == "diary", 403, "primary_only")
     # Who may see a material, and whether a model or an export gets it, is not decided on a phone.
-    require(type(material) is not dict or set(material) <= {"id", "source"}, 403, "primary_only")
+    require(type(material) is not dict or set(material) <= {"id", "source"} or set(material) <= PHONE_TEXT,
+            403, "primary_only")
 
 
 def limit(ok):

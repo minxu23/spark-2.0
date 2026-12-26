@@ -16,7 +16,7 @@ public actor PhoneResearch {
     static let texts = "原文"
     private static let logBytes = 128 * 1024 * 1024
 
-    private let root: URL
+    let root: URL
     private let now: @Sendable () -> Int
 
     public init(_ root: URL, now: @escaping @Sendable () -> Int = { Int(Date().timeIntervalSince1970) }) {
@@ -344,7 +344,7 @@ public actor PhoneResearch {
 
     // MARK: Files
 
-    private static var writing: Data.WritingOptions {
+    static var writing: Data.WritingOptions {
         #if os(iOS)
         [.atomic, .completeFileProtection]
         #else
@@ -352,7 +352,7 @@ public actor PhoneResearch {
         #endif
     }
 
-    private func folder(_ id: String) -> URL { root.appending(path: id, directoryHint: .isDirectory) }
+    func folder(_ id: String) -> URL { root.appending(path: id, directoryHint: .isDirectory) }
 
     private func frozen(_ project: String, _ digest: String) -> String? {
         guard let data = try? Data(contentsOf: folder(project).appending(path: Self.texts).appending(path: digest + ".txt")),

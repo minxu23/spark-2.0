@@ -105,6 +105,8 @@ public struct Capabilities: Codable, Sendable, Equatable {
 public struct ResearchCapability: Codable, Sendable, Equatable {
     /// Whether a paired phone may use research projects. An older service does not say so and refuses.
     public let phone: Bool?
+    /// Whether it also takes the text of a material from a phone, as a project of the phone brings it.
+    public let upload: Bool?
 }
 
 public struct PairingReceipt: Codable, Sendable, Equatable {

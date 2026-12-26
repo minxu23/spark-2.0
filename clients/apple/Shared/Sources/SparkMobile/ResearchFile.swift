@@ -173,7 +173,7 @@ public struct ResearchContents: Sendable {
     /// The last read was refused, so nothing of the project is to be shown.
     public private(set) var isHidden = false
 
-    @ObservationIgnored private weak var research: Research?
+    @ObservationIgnored private(set) weak var research: Research?
     @ObservationIgnored private var round = 0
     @ObservationIgnored private var view: String?
     /// The number of the last change that came.

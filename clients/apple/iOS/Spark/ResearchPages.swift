@@ -494,6 +494,7 @@ private struct ProjectPage: View {
 
     @ViewBuilder private func overview(_ contents: ResearchContents) -> some View {
         ClashSection(file: file, contents: contents, clashes: contents.clashes)
+        UploadSection(file: file)
         if let confirmed = contents.confirmed {
             Text("最近确认的判断").lettered(.meta).foregroundStyle(Color.tone(.muted)).plainRow()
             row(confirmed, contents)
@@ -607,6 +608,43 @@ private struct JudgementPage: View {
             if proofs.isEmpty { Text("尚未记录。阅读时选中文字，点「加入研究」。").foregroundStyle(Color.tone(.muted)).plainRow() }
             ForEach(proofs) { proof in ProofRow(file: file, proof: proof, isLast: proof.id == proofs.last?.id) { sheet = .text($0, proof.position) } }
         } header: { SectionTitle("证据", detail: "\(proofs.count)条") }
+    }
+}
+
+/// Puts a project of this phone on the connected Team or Cloud, only when the person asks.
+private struct UploadSection: View {
+    let file: ResearchFile
+    @State private var done: Int?
+    @State private var problem: String?
+    @State private var isAsking = false
+    @State private var isSending = false
+
+    var body: some View {
+        if let name = file.uploadName {
+            VStack(alignment: .leading, spacing: 4) {
+                if let done {
+                    Text("\(shortDay(done))已传到\(name)。以后两边各改各的，这部手机上的改动不会再传过去。").lettered(.meta).foregroundStyle(Color.tone(.muted))
+                } else {
+                    if let problem { Note(text: problem) }
+                    Button(isSending ? "正在传…" : "传到\(name)…") { isAsking = true }
+                        .buttonStyle(.borderless).foregroundStyle(Color.tone(.accent)).frame(minHeight: 44).disabled(isSending)
+                }
+            }
+            .plainRow()
+            .task(id: name) { done = await file.uploaded() }
+            .confirmationDialog("把这个项目传到\(name)？", isPresented: $isAsking, titleVisibility: .visible) {
+                Button("传到\(name)") {
+                    isSending = true
+                    Task {
+                        problem = await file.upload()
+                        done = await file.uploaded()
+                        isSending = false
+                    }
+                }
+            } message: {
+                Text("判断、证据、待办和引用的原文会一起传上去，参与这个项目的人能读到原文。删掉和撤回的内容不传。手机上的这一份保留，之后两边不再互相同步。")
+            }
+        }
     }
 }
 
