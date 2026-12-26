@@ -217,10 +217,10 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
                     let broken = error as? ModelClient.Interrupted
                     _ = self.update(org.id) {
                         $0.problem = broken?.reason ?? error.localizedDescription
-                        if let broken, !broken.isBroken, !answered.withLock({ $0 }) { $0.tried = org.tried }
+                        if broken.map({ !$0.isBroken }) ?? (error is Spending.Stopped), !answered.withLock({ $0 }) { $0.tried = org.tried }
                     }
                     // What refuses one refuses the next as well.
-                    if broken != nil || (error as? ModelClient.Failure)?.isRefusal == true { break }
+                    if broken != nil || error is Spending.Stopped || (error as? ModelClient.Failure)?.isRefusal == true { break }
                 }
             }
             guard let self, self.round == mine else { return }
@@ -349,11 +349,13 @@ extension MobileSession {
         openOrgViews()
         guard !isOffline, let local, let assistant = episodes?.assistant else { return }
         assistant.reload()
-        guard let client = assistant.briefClient, !orgViews.due(now: now).isEmpty else { return }
+        guard spending.isOn, let chosen = assistant.briefClient, !orgViews.due(now: now).isEmpty else { return }
+        let client = ModelClient(choice: chosen.choice, key: chosen.key, load: spending.metered(chosen.load))
         for _ in 0..<150 where restoring { try? await pause(.milliseconds(200)) }
         await local.refreshGuests(always: false)
         let here = focusAccounts
         orgViews.leave(unless: here)
+        if !recentFocus.usesWeb { recentFocus.turn(web: true) }
         let web = recentFocus.usesWeb
         orgViews.start(client: client, web: web, now: now) { [weak self] name in
             guard let self, let library = self.library, let local = self.local else { throw LocalLibrary.Problem.closed }

@@ -602,6 +602,8 @@ public extension ShelfItem {
     /// 「最近关注」 on the page of research. It needs no service.
     public let recentFocus = RecentFocus()
     public let orgViews = OrgViews()
+    /// The switch and the daily limit of all that is asked without a tap.
+    public let spending = Spending()
     /// The library of this phone, once it was opened.
     public internal(set) var local: Connection?
     /// Whether the screens show it instead of the service, which goes on in the background.

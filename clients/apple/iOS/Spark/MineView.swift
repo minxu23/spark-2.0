@@ -115,6 +115,7 @@ struct MineView: View {
         if withNotes { NotesSection(connection: connection) }
         Section {
             CardLink("阅读与外观") { StyleView(sample: true).subPage() }
+            CardLink("联网与花费") { SpendingPage().subPage() }
             if let episodes = session.episodes {
                 CardLink { AssistantView(assistant: episodes.assistant).subPage() } label: {
                     // The name stays on one line and gives way, never the row's own words.
