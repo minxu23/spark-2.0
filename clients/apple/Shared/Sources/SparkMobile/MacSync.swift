@@ -5,7 +5,7 @@ import SparkCore
 
 /// Brings the library of the person's own Mac to this phone or tablet, over the local network.
 ///
-/// Only one direction for now: what was changed, translated or deleted here stays as it is here.
+/// First comes what the Mac has, then `MacUpload` sends what was done here.
 /// The articles have the names that a cable gave them, so whoever was filled by cable goes on without a second copy.
 @MainActor @Observable public final class MacSync {
     /// What this device and the Mac had in common about one article.
@@ -26,9 +26,22 @@ import SparkCore
         var isHeld: Bool?
         /// It went into the trash because the Mac deleted it.
         var isBuried: Bool?
+        /// It was thrown away here, and the Mac knows.
+        var isTrashed: Bool?
+        /// The digest of the title with the text when both sides had the same.
+        var content: String?
+        /// A request that may have arrived without an answer, by the digest of what it says.
+        var request: Request?
+        /// What the Mac could not take, by the digest of what was tried.
+        var refused: String?
+        var missed: [String]?
     }
 
-    private struct Contents: Codable {
+    struct Request: Codable, Sendable, Equatable {
+        let id, digest: String
+    }
+
+    struct Contents: Codable {
         var version = 1
         var library = "", name = ""
         /// Set once everything of a list was taken over.
@@ -36,6 +49,10 @@ import SparkCore
         var last: Date?
         var takesLarge = false
         var pairs = [String: Pair]()
+        /// New articles that the Mac does not take, with their revision then.
+        var refused: [String: Int]?
+        /// Requests for articles that the Mac does not have yet.
+        var requests: [String: Request]?
     }
 
     public struct Kept: Identifiable, Sendable, Equatable {
@@ -59,13 +76,17 @@ import SparkCore
     public private(set) var held = [Kept]()
     /// With files that are too large for this device.
     public private(set) var left = [Kept]()
+    /// With something from here that the Mac could not take.
+    public internal(set) var unsent = [Kept]()
+    /// So much was thrown away here that the person is asked on the Mac first.
+    public internal(set) var isAsked = false
 
-    @ObservationIgnored private let library: LocalLibrary
+    @ObservationIgnored let library: LocalLibrary
     @ObservationIgnored private let device: any DeviceStore
     @ObservationIgnored private let send: SparkTransport.Send
     @ObservationIgnored private let pause: @Sendable (Duration) async throws -> Void
     @ObservationIgnored weak var session: MobileSession?
-    @ObservationIgnored private var contents = Contents()
+    @ObservationIgnored var contents = Contents()
     @ObservationIgnored private var isLoaded = false
     @ObservationIgnored private var client: MacClient?
     @ObservationIgnored private var round: Task<Void, Never>?
@@ -110,7 +131,7 @@ import SparkCore
         return true
     }
 
-    private func save() throws {
+    func save() throws {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try JSONEncoder().encode(contents).write(to: file, options: LocalLibrary.options)
@@ -223,6 +244,18 @@ import SparkCore
     private func take(_ client: MacClient) async throws {
         let list = try await list(client)
         isWaiting = false
+        try await merge(list, client)
+        // What was sent comes back in the form of the Mac, which is then the same on both sides.
+        if try await upload(client) {
+            contents.stamp = nil
+            try await merge(self.list(client), client)
+        }
+        (contents.last, last) = (Date(), Date())
+        await tell()
+        try? FileManager.default.removeItem(at: arriving)
+    }
+
+    private func merge(_ list: MacShare.Library, _ client: MacClient) async throws {
         if list.library != contents.library {
             // The same articles have the same names there, and are compared by what they are.
             (contents.library, contents.pairs, contents.stamp) = (list.library, [:], nil)
@@ -233,9 +266,6 @@ import SparkCore
             // What failed is looked at again the next time.
             contents.stamp = isWhole ? list.stamp : nil
         }
-        (contents.last, last) = (Date(), Date())
-        await tell()
-        try? FileManager.default.removeItem(at: arriving)
     }
 
     /// False when something is still missing.
@@ -250,7 +280,7 @@ import SparkCore
 
         // First what costs nothing, so that the number of the others is known.
         var wanted = [MacShare.Row]()
-        for (index, row) in items.enumerated() where LocalLibrary.isName(row.id) && row.id.hasPrefix("mac-") {
+        for (index, row) in items.enumerated() where LocalLibrary.isName(row.id) {
             if index % 50 == 0 { try Task.checkCancellation(); await Task.yield() }
             if try await needs(row) { wanted.append(row) }
         }
@@ -310,6 +340,8 @@ import SparkCore
             guard pair?.isBuried == true else { return false }
             try await library.setArchived(row.id, false)
             pair?.isBuried = nil
+            // Its revision went on with the way back.
+            if let now = try await library.entry(row.id)?.rev, entry.rev == pair?.rev { pair?.rev = now }
             contents.pairs[row.id] = pair
         }
         if let pair {
@@ -327,7 +359,7 @@ import SparkCore
         let beginning = row.state.isEmpty ? MacShare.State() : nil
         if own == (known.content, known.files) {
             guard known.isCurrent else { return true }
-            contents.pairs[row.id] = Pair(text: row.text, rev: entry.rev, base: beginning)
+            contents.pairs[row.id] = Pair(text: row.text, rev: entry.rev, base: beginning, content: own.content)
         } else {
             contents.pairs[row.id] = Pair(text: known.isCurrent ? row.text : "", rev: 0, base: beginning, isHeld: known.isCurrent ? nil : true)
         }
@@ -350,6 +382,7 @@ import SparkCore
         if let entry, let own = try await digests(row.id) {
             if own == (known.content, known.files) {
                 (pair.text, pair.rev, pair.isHeld) = (new.text, isNew || entry.rev == pair.rev ? entry.rev : 0, nil)
+                pair.content = own.content
                 contents.pairs[row.id] = pair
                 return true
             }
@@ -366,6 +399,7 @@ import SparkCore
         try Task.checkCancellation()
         guard let rev = try await library.receive(new, files: arrived, over: entry?.rev) else { return false }
         (pair.text, pair.rev, pair.isHeld) = (new.text, rev, nil)
+        pair.content = known.content
         if entry == nil { pair.base = MacShare.State() }
         // The words of a mark may stand in this text.
         if pair.misses == true { (pair.state, pair.misses) = ("?", nil) }

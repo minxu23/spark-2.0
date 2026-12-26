@@ -228,6 +228,11 @@ struct WorkspaceView: View {
                 editingLayout = true
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .personalWrote)) { note in
+            guard let folder = note.object as? URL, workspace.local?.location.folder == folder else { return }
+            workspace.restoreReading()
+            workspace.rescanWhenIdle()
+        }
         .onChange(of: workspace.route) { _, route in
             if route.articleID == nil || route.inspector != nil { editingLayout = false }
             if route.space != .profile {

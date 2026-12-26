@@ -10,7 +10,7 @@ actor PersonalCatalog {
     enum Problem: Error { case unknown }
 
     struct Tally: Equatable, Sendable {
-        var articles = 0, held = 0
+        var articles = 0, held = 0, asked = 0
     }
 
     let location: LibraryLocation
@@ -42,7 +42,7 @@ actor PersonalCatalog {
     /// An export for a phone that was made before there was this service. Whoever installs Spark lays it there.
     static let brought = "phone-ledger.json"
 
-    var tally: Tally { Tally(articles: living.count, held: ledger?.held?.count ?? 0) }
+    var tally: Tally { Tally(articles: living.count, held: ledger?.held?.count ?? 0, asked: ledger?.asked ?? 0) }
     var isReady: Bool { library != nil }
 
     /// Looks for changes, unless that was just done. Several devices that ask at once wait for the same look.

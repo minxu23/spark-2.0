@@ -70,7 +70,9 @@ extension PersonalCatalog {
         let library = try await current()
         if let answer = ledger?.answer(to: change.request), let outcome = answer.outcome { return .init(outcome) }
         let outcome: MacShare.Outcome
-        if change.isTrash { outcome = try trash(change) } else if let place = places[change.id], let row = ledger?.rows[living[place].row] {
+        // A kind of file that the library does not take. Nothing is written, so that nothing seems to be here that is not.
+        let isFit = change.files.allSatisfy { LibraryAsset.types[($0.name as NSString).pathExtension.lowercased()] != nil }
+        if !isFit { outcome = .passed } else if change.isTrash { outcome = try trash(change) } else if let place = places[change.id], let row = ledger?.rows[living[place].row] {
             let article = library.articles[living[place].article]
             if row.text == change.base, try await isWritten(change, over: article, in: library) { outcome = .written } else {
                 try add(change, to: library, isCopy: true)
@@ -101,7 +103,7 @@ extension PersonalCatalog {
         let old = PhoneCopy.clean(await phone(article).body)
         guard let markdown = PersonalPatch.apply(from: old, to: change.body, in: document.markdown) else { return false }
         var changed = article
-        changed.documents[0] = .init(path: document.path, markdown: markdown, pdf: document.pdf, video: document.video)
+        changed.documents[0].markdown = markdown
         guard await PhoneCopy.clean(phone(changed).body) == change.body else { return false }
         do { try LibraryWriter.write(location, path: document.path, text: original.replacingOccurrences(of: document.markdown, with: markdown), expected: original) } catch is LibraryWriter.Conflict { return false }
         return true
@@ -119,8 +121,6 @@ extension PersonalCatalog {
         var pdf: String?
         for file in change.files {
             let asset = OfflineCapture.Asset(data: try arrived(file), ext: (file.name as NSString).pathExtension.lowercased())
-            // A kind of file that the library does not take stays on the phone alone.
-            guard LibraryAsset.types[asset.ext] != nil else { continue }
             try OfflineCapture.store(asset, at: folder + "/attachments/" + asset.name, library: library)
             for name in [file.name, file.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file.name] {
                 body = body.replacing("](attachments/\(name))", with: "](attachments/\(asset.name))").replacing("](<attachments/\(name)>)", with: "](attachments/\(asset.name))")
@@ -143,8 +143,7 @@ extension PersonalCatalog {
         // Into the trash of the Mac, where every file can be put back.
         for document in row.documents { try FileManager.default.trashItem(at: location.folder.appendingPathComponent(document.path), resultingItemURL: nil) }
         ledger?.rows[living[place].row].isGone = true
-        wrote()
-        return .passed
+        return .written
     }
 
     /// The person said on the Mac that so many may go.
