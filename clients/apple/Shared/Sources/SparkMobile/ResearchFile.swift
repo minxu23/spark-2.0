@@ -140,6 +140,8 @@ public struct ResearchContents: Sendable {
     public private(set) var problem: String?
     /// It is not there for this person any more.
     public private(set) var isGone = false
+    /// The last read was refused, so nothing of the project is to be shown.
+    public private(set) var isHidden = false
 
     @ObservationIgnored private weak var research: Research?
     @ObservationIgnored private var round = 0
@@ -201,11 +203,11 @@ public struct ResearchContents: Sendable {
             guard mine == round, research?.live != nil else { return }
             (view, seen) = (shown, all.values.map(\.seq).max() ?? 0)
             texts.removeAll { !new.readable.contains($0.id) }
-            (contents, loading, isGone) = (new, false, false)
+            (contents, loading, isGone, isHidden) = (new, false, false, false)
         } catch {
             guard mine == round, research?.live != nil else { return }
             let problem = error as? ReadingProblem
-            if problem?.hidesContent == true { close() }
+            if problem?.hidesContent == true { close(); isHidden = true }
             if case .refused(404, _) = problem { isGone = true }
             (loading, self.problem) = (false, Research.message(error))
             await connection.session?.check(error, from: connection)

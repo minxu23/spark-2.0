@@ -36,6 +36,40 @@ public struct ResearchRecent: Identifiable, Sendable {
     public var id: String { project.id }
 }
 
+/// A judgement with a day, for the list of all projects: whatever is due, and what is reviewed later.
+public struct ResearchWaiting: Identifiable, Sendable {
+    /// What the evidence of the last thirty days says.
+    public enum Trend: Equatable, Sendable {
+        case stronger, weaker
+        /// As much for it as against it.
+        case split
+        /// There is evidence, but none of late.
+        case steady
+        case unproven
+    }
+    public let project: ResearchProject
+    public let thesis, statement, day: String
+    public let isDue, isToday: Bool
+    /// Nil until the project was read.
+    public let trend: Trend?
+    public var id: String { project.id + " " + thesis }
+}
+
+/// A project in the list of all of them.
+public struct ResearchListed: Identifiable, Sendable {
+    public let project: ResearchProject
+    /// The question to be answered, else one of the judgements. Empty where there is neither.
+    public let question: String
+    /// Nil until the project was read.
+    public let judgements, evidence: Int?
+    /// The evidence that came since the last review.
+    public let fresh: Int
+    /// The next review. Empty when no day is set.
+    public let day: String
+    public let isDue, isToday: Bool
+    public var id: String { project.id }
+}
+
 /// The one judgement that stands above everything else.
 public struct ResearchLead: Sendable {
     public let project: ResearchProject
@@ -123,6 +157,80 @@ extension Research {
             func key(_ item: (offset: Int, element: ResearchOutline)) -> (Int, String, Int) { (item.element.isDue ? 0 : 1, item.element.day.isEmpty ? "9999" : item.element.day, item.offset) }
             return key(one) < key(other)
         }.map(\.element)
+    }
+
+    /// The judgements with a day, the earliest first. Until a project is read, only what waits in it is known, from the list of today.
+    public var waiting: [ResearchWaiting] { waiting(now: .now) }
+
+    func waiting(now: Date) -> [ResearchWaiting] {
+        let here = Self.day(now, in: .current)
+        let all = (projects ?? []).flatMap { project -> [ResearchWaiting] in
+            let file = file(project.id)
+            guard let contents = file.contents else {
+                // The list of today is older than a refusal.
+                if file.isGone || file.isHidden { return [] }
+                return (reviews.first { $0.id == project.id }?.all ?? []).map {
+                    ResearchWaiting(project: project, thesis: $0.id, statement: $0.label ?? "", day: $0.date, isDue: true, isToday: $0.date == here, trend: nil)
+                }
+            }
+            return contents.judgements.filter { contents.isActive($0) && !$0.text("nextReview").isEmpty }.map { one in
+                let day = one.text("nextReview")
+                return ResearchWaiting(project: project, thesis: one.id, statement: one.text("statement"), day: day, isDue: contents.isDue(one),
+                                       isToday: day == contents.today, trend: Self.trend(contents.proofs(of: one.id), now: now))
+            }
+        }
+        return all.sorted { ($0.day, $0.id) < ($1.day, $1.id) }
+    }
+
+    static func trend(_ proofs: [ResearchContents.Proof], now: Date) -> ResearchWaiting.Trend {
+        let since = Int(now.timeIntervalSince1970) - 30 * 86_400
+        let late = proofs.filter { $0.relation != "context" && $0.link.at >= since }
+        let supports = late.count { $0.relation == "supports" }, opposes = late.count - supports
+        if late.isEmpty { return proofs.isEmpty ? .unproven : .steady }
+        return supports > opposes ? .stronger : opposes > supports ? .weaker : .split
+    }
+
+    private static func day(_ date: Date, in zone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    /// All projects, as the list has them.
+    public var listed: [ResearchListed] {
+        let here = Self.day(.now, in: .current)
+        return (projects ?? []).map { project in
+            let asked = project.data.text("question"), due = reviews.first { $0.id == project.id }
+            guard let contents = file(project.id).contents else {
+                let isToday = due?.all.contains { $0.date == here } == true
+                return ResearchListed(project: project, question: asked.isEmpty ? project.topic : asked, judgements: nil, evidence: nil, fresh: 0,
+                                      day: isToday ? here : due?.first.date ?? "", isDue: due != nil, isToday: isToday)
+            }
+            let next = contents.next
+            // What is due today is named before what has waited longer.
+            let isToday = contents.judgements.contains { contents.isActive($0) && $0.text("nextReview") == contents.today }
+            return ResearchListed(project: project, question: asked.isEmpty ? (next ?? contents.judgements.first)?.text("statement") ?? "" : asked, judgements: contents.judgements.count,
+                                  evidence: contents.judgements.reduce(0) { $0 + contents.proofs(of: $1.id).count }, fresh: contents.fresh,
+                                  day: isToday ? contents.today : next?.text("nextReview") ?? "", isDue: next.map(contents.isDue) == true, isToday: isToday)
+        }
+    }
+
+    /// Changes when a project has to be read again.
+    public var listStamp: String { (projects ?? []).map { "\($0.id) \($0.updated)" }.joined(separator: "\n") }
+
+    /// Some project is still to be read, so the list of judgements may grow.
+    public var isReadingList: Bool { (projects ?? []).contains { file($0.id).contents == nil && file($0.id).problem == nil } }
+
+    /// Why the list of all projects does not have everything.
+    public var listProblem: String? { problem ?? (projects ?? []).lazy.compactMap { self.file($0.id).problem }.first }
+
+    /// Reads every project, one after the other.
+    public func loadListed() async {
+        for project in projects ?? [] {
+            guard !Task.isCancelled else { return }
+            await file(project.id).load()
+        }
     }
 
     /// What is due first, else what has new evidence, else what is reviewed next. Nil while there is no judgement, or none is known.
