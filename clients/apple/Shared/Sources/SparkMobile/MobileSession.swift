@@ -738,9 +738,9 @@ public extension ShelfItem {
         }
         macPairing?.cancel()
         macPairing = Task { [credential, send] in
-            func end(_ message: String) {
-                (self.credential, macPairing, macClient) = ("", nil, nil)
-                pairing = .failed(message)
+            @MainActor func end(_ message: String) {
+                (self.credential, self.macPairing, self.macClient) = ("", nil, nil)
+                self.pairing = .failed(message)
             }
             var paired: ReadingClient.Paired
             do { paired = try await ReadingClient.pair(link, label: label, credential: credential, send: send) } catch ReadingProblem.lost {

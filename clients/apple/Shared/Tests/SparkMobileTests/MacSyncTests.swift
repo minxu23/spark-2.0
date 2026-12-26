@@ -157,7 +157,8 @@ actor FakeMac {
         // Deleted on the Mac: the changed one stays, the other goes into the trash, and comes back when the file does.
         await mac.set { ($0.copies, $0.gone) = ([:], [one, other]) }
         await sync.run()
-        #expect(try await library.entry(one)?.archived == false && library.entry(other)?.archived == true)
+        #expect(try await library.entry(one)?.archived == false)
+        #expect(try await library.entry(other)?.archived == true)
         await put([Self.copy("乙", "Mac 上改过的。")])
         await mac.set { $0.gone = [one] }
         await sync.run()
