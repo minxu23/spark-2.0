@@ -1,4 +1,3 @@
-import CoreText
 import SparkMobile
 import SwiftUI
 
@@ -11,7 +10,6 @@ final class ShareViewController: UIViewController {
         // As the person chose it in Spark. Read again each time, because the system may keep this process.
         let look = inbox?.look ?? (.cloud, .system)
         overrideUserInterfaceStyle = switch look.shade { case .system: .unspecified; case .light: .light; case .dark: .dark }
-        Self.registerReadingFont()
         view.backgroundColor = .clear
 
         let palette = look.palette
@@ -48,10 +46,4 @@ final class ShareViewController: UIViewController {
     }
 
     private struct Unshared: Error {}
-
-    /// The font of articles is a file of the app around this extension, two folders up.
-    private static func registerReadingFont() {
-        let app = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
-        CTFontManagerRegisterFontsForURL(app.appending(path: "LXGWWenKai-Regular.ttf") as CFURL, .process, nil)
-    }
 }

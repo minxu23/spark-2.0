@@ -32,7 +32,6 @@ public struct ShareSheet<Later: View>: View {
     private let layout: ShareLayout
     private let colours: ShareColours
     private let goesToLibrary: Bool
-    private let readingFont: String
     private let later: (Binding<Bool>) -> Later
     private let save: (ShareIntake, ShareChoice) throws -> Void
     private let message: (Error) -> String
@@ -52,11 +51,10 @@ public struct ShareSheet<Later: View>: View {
     @ScaledMetric(relativeTo: .body) private var unit: CGFloat = 1
     @Environment(\.accessibilityReduceMotion) private var still
 
-    public init(items: [NSExtensionItem], layout: ShareLayout, colours: ShareColours, goesToLibrary: Bool, readingFont: String = "LXGWWenKai-Regular",
-                keeps: @escaping (String) -> Bool = { _ in true }, message: @escaping (Error) -> String, save: @escaping (ShareIntake, ShareChoice) throws -> Void,
+    public init(items: [NSExtensionItem], layout: ShareLayout, colours: ShareColours, goesToLibrary: Bool, keeps: @escaping (String) -> Bool = { _ in true }, message: @escaping (Error) -> String, save: @escaping (ShareIntake, ShareChoice) throws -> Void,
                 done: @escaping (Bool) -> Void, @ViewBuilder later: @escaping (Binding<Bool>) -> Later) {
         (self.items, self.layout, self.colours, self.goesToLibrary) = (items, layout, colours, goesToLibrary)
-        (self.readingFont, self.message, self.save, self.done, self.later) = (readingFont, message, save, done, later)
+        (self.message, self.save, self.done, self.later) = (message, save, done, later)
         self.keeps = keeps
     }
 
@@ -185,13 +183,13 @@ public struct ShareSheet<Later: View>: View {
             if let address = shared.address { origin(address) }
             if goesToLibrary || staysHere, let notice = SitePages.notice(for: shared.address) { words(notice, colour: colours.muted) }
             if !shared.text.isEmpty {
-                Text(verbatim: shared.text).font(.custom(readingFont, size: 16 * unit, relativeTo: .body)).lineSpacing(7).lineLimit(4)
+                Text(verbatim: shared.text).font(font(16)).lineSpacing(7).lineLimit(4)
             }
             files(shared)
-            if shared.tooLarge > 0 { words("有 \(shared.tooLarge) 个文件放不下，不会收录。一次合计不超过 10 MB。", colour: colours.warm) }
-            if shared.tooMany > 0 { words("有 \(shared.tooMany) 个文件不会收录。一次最多 32 个。", colour: colours.warm) }
-            if shared.refused > 0 { words("有 \(shared.refused) 个文件的类型资料库收不了，不会收录。", colour: colours.warm) }
-            if shared.missed > 0 { words("有 \(shared.missed) 项没有读到，不会收录。", colour: colours.warm) }
+            if shared.tooLarge > 0 { words("合计超过 10 MB，\(shared.tooLarge) 个文件未收录", colour: colours.warm) }
+            if shared.tooMany > 0 { words("超过 32 个，\(shared.tooMany) 个文件未收录", colour: colours.warm) }
+            if shared.refused > 0 { words("\(shared.refused) 个文件类型不支持，未收录", colour: colours.warm) }
+            if shared.missed > 0 { words("\(shared.missed) 项没读到，未收录", colour: colours.warm) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)

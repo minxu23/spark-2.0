@@ -1,5 +1,4 @@
 import AppKit
-import CoreText
 import SparkMobile
 import SwiftUI
 
@@ -13,7 +12,6 @@ import SwiftUI
     override func loadView() {
         let inbox = ShareFolder.inbox()
         let look = inbox?.look ?? (.cloud, .system)
-        Self.registerReadingFont()
 
         let palette = look.palette
         func tone(_ tone: Tone) -> Color {
@@ -60,12 +58,6 @@ import SwiftUI
     /// The window grows with the card, which is filled after it opened.
     override func preferredContentSizeDidChange(for viewController: NSViewController) {
         preferredContentSize = viewController.preferredContentSize
-    }
-
-    /// The font of articles is a file of the app around this extension.
-    private static func registerReadingFont() {
-        let contents = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
-        CTFontManagerRegisterFontsForURL(contents.appending(path: "Resources/SparkMac_SparkMac.bundle/Fonts/LXGWWenKai-Regular.ttf") as CFURL, .process, nil)
     }
 }
 
