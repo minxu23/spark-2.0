@@ -56,7 +56,8 @@ struct TodayTopContent<Status: View>: View {
                     .background(Color.askField, in: Capsule()).contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityHint("向整个资料库提问")
-                .layoutPriority(1).padding(.top, 14).disabled(isPicking)
+                // Four lines and the box fill the card of a closed Duo.
+                .layoutPriority(1).padding(.top, hasRail ? 8 : 14).disabled(isPicking)
             }
         }
         .onGeometryChange(for: Bool.self) { $0.size.width >= 520 } action: { isRoomy = $0 }
