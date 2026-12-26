@@ -178,6 +178,11 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
     val look = (LocalContext.current.applicationContext as SparkApp).look
     val order = look.shelfOrder
     val work = remember(list) { RowWork() }
+    // Meetings and programmes stand as such, not every text by itself. Only the library of this phone has all of them at once.
+    val gathered = part.category.takeIf { (it == "会议" || it == "播客") && part == ShelfFilter(category = it) && connection.isLocal }
+    if (gathered != null) return GatheredPages(connection, place, gathered, covered) {
+        SubTop(part.title, { place.open(null) }, siblings(part, connection, place, (facets.value?.lists?.shared ?: 0) > 0)) { PictureButton(R.drawable.search, "搜索") { place.search(part) } }
+    }
     BackHandler(!covered && connection.hasFacets) { place.open(null) }
     LaunchedEffect(connection, stamp) { if (connection.hasFacets) connection.facets.load() }
     LaunchedEffect(list, order) {

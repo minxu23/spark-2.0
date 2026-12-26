@@ -39,6 +39,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.Discussion
 import dev.sparkcloud.spark2.core.FoldRule
+import dev.sparkcloud.spark2.core.Gathering
 import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.NoteDraft
 import dev.sparkcloud.spark2.core.ReaderPage
@@ -158,6 +160,29 @@ class Place {
     /** The part of the shelf that is open. Null shows the overview. */
     var part by mutableStateOf<ShelfFilter?>(null)
 
+    /** How far into the meetings and programmes of the shelf the person has gone: one of them, and one track of a meeting. */
+    var gathering by mutableStateOf<String?>(null)
+    var track by mutableStateOf<String?>(null)
+    /** What the pages 「会议」 and 「播客」 read last, by category, so that they stand at once when the person comes back. */
+    val gathered = mutableStateMapOf<String, List<Gathering>>()
+    /** Where each of these pages was scrolled to. */
+    private val gatheredRows = mutableMapOf<String, LazyListState>()
+    fun gatheredRows(page: String) = gatheredRows.getOrPut(page) { LazyListState() }
+    /** The page of one meeting or programme, from wherever it is named. */
+    fun gather(category: String, name: String) { open(ShelfFilter(category = category)); gathering = name; shown = PAGE }
+    /** What is typed and chosen on the page of one meeting or programme. It stays while one of its talks is read. */
+    val picks = mutableStateMapOf<String, String>()
+    /** How far the list on the screen goes. */
+    var shown: Int
+        get() = counts["${part?.category}|$gathering|$track"] ?: PAGE
+        set(new) { counts["${part?.category}|$gathering|$track"] = new }
+    private val counts = mutableStateMapOf<String, Int>()
+    /** The roundups that 「复盘报告」 read last, and whether all of them are shown. */
+    var roundups by mutableStateOf<List<Pair<dev.sparkcloud.spark2.core.Talk, String>>>(emptyList())
+    var allRoundups by mutableStateOf(false)
+    /** 「读书笔记」 shows every article with marks, not only those with words of the person. */
+    var showsAllNotes by mutableStateOf(false)
+
     /** A search, which stays while the person looks at what it found. */
     class Find(scope: ShelfFilter, words: String = "") {
         var scope by mutableStateOf(scope)
@@ -207,6 +232,7 @@ class Place {
     /** What brings the person back to the same page after the system ended Spark. */
     fun saved(): Bundle = Bundle().also { box ->
         box.putInt("tab", tab.ordinal)
+        box.putBoolean("all notes", showsAllNotes)
         // What came from a service is not there after a new start.
         fun put(name: String, key: ShelfItem.Key?) = key?.takeIf { !it.isAway }?.let { box.putStringArray(name, arrayOf(it.kind.name, it.id)) }
         put("today", today)
@@ -220,6 +246,7 @@ class Place {
         for ((tab, all) in looks) box.putStringArray("looks ${tab.name}", all.map { it.saved }.toTypedArray())
         for ((tab, way) in followed) if (way.none { it.first.isAway || it.second.isAway }) box.putStringArray("followed ${tab.name}", way.flatMap { it.toList() }.flatMap { listOf(it.kind.name, it.id) }.toTypedArray())
         part?.let { box.putStringArray("part", arrayOf(it.category, it.source, it.list.name, it.fold?.id.orEmpty())) }
+        gathering?.let { box.putStringArray("gathering", arrayOf(it, track.orEmpty())) }
         for ((tab, find) in finds) if (!find.isForTopics) box.putStringArray("find ${tab.name}", find.scope.run { arrayOf(category, source, list.name, find.words) })
         when (val now = over) {
             Over.Add -> box.putString("over", "add")
@@ -237,6 +264,7 @@ class Place {
 
     fun restore(box: Bundle, /** The folded groups. */ rules: List<FoldRule> = emptyList()) {
         tab = Tab.entries.getOrElse(box.getInt("tab")) { Tab.TODAY }
+        showsAllNotes = box.getBoolean("all notes")
         fun key(name: String) = box.getStringArray(name)?.let { (kind, id) -> ShelfItem.Key(ResourceKind.valueOf(kind), id) }
         today = key("today")
         shelf = key("shelf")
@@ -249,6 +277,7 @@ class Place {
             followed[tab] = all.toList().chunked(4).filter { it.size == 4 }.map { (kind, id, from, source) -> ShelfItem.Key(ResourceKind.valueOf(kind), id) to ShelfItem.Key(ResourceKind.valueOf(from), source) }
         }
         part = box.getStringArray("part")?.let { ShelfFilter(it[0], it[1], ShelfFilter.Collected.valueOf(it[2]), fold = it.getOrNull(3)?.ifEmpty { null }?.let { id -> rules.firstOrNull { rule -> rule.id == id } }) }
+        box.getStringArray("gathering")?.let { (name, of) -> gathering = name; track = of.ifEmpty { null } }
         for (tab in Tab.entries) box.getStringArray("find ${tab.name}")?.let { (category, source, list, words) -> finds[tab] = Find(ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)), words) }
         over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "style" -> Over.Style; "licenses" -> Over.Licenses; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); "ask" -> box.getString("id")?.let(Over::Ask); else -> null }
     }
@@ -319,7 +348,9 @@ class Place {
             else -> null
         }?.let { if (it.hasEnded) this.over = null }
         if (over is Over.Publish || over is Over.PublicMarks || over == Over.Suggest || over is Over.OfResearch) over = null
-        for (tab in Tab.entries) looks[tab]?.let { all -> looks[tab] = all.filter { !it.isRemote } }
+        for (tab in Tab.entries) looks[tab]?.let { all -> looks[tab] = all.filter { !it.isRemote && !(it is Side.Noted && it.article.isAway) } }
+        gathered.clear()
+        roundups = emptyList()
         followed.values.removeAll { way -> way.any { it.first.isAway || it.second.isAway } }
         if (part?.list == ShelfFilter.Collected.SHARED) part = null
         finds.entries.removeAll { it.value.scope.list == ShelfFilter.Collected.SHARED }
@@ -336,6 +367,10 @@ class Place {
 
     fun open(filter: ShelfFilter?) {
         part = filter
+        gathering = null
+        track = null
+        picks.clear()
+        counts.clear()
         shelf = null
         finds.remove(Tab.SHELF)
         looks.remove(Tab.SHELF)
@@ -347,7 +382,7 @@ class Place {
         if (new != tab) { tab = new; return }
         finds.remove(tab)
         looks.remove(tab)
-        if (tab == Tab.SHELF) part = null
+        if (tab == Tab.SHELF) { part = null; gathering = null; track = null; picks.clear() }
     }
 }
 
