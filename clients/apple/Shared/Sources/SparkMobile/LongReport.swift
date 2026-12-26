@@ -460,7 +460,8 @@ public enum LongReport {
         var (title, subtitle, chapters) = outline(skeleton)
         // An outline that cannot be read still gives a report of one chapter.
         if chapters.isEmpty { chapters = [.init(topic: focus.isEmpty ? "综合分析" : String(focus.prefix(30)), tension: "", numbers: [])] }
-        chapters = Array(chapters.prefix(depth.chapters + 2))
+        // No more than the depth says, as the cost was told for that many.
+        chapters = Array(chapters.prefix(depth.chapters))
 
         let shortOutline = String(skeleton.prefix(largeRoom / 3))
         let beside = max(3000, largeRoom - shortOutline.count - overhead)

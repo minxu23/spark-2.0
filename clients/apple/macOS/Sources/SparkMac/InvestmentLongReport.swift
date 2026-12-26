@@ -80,15 +80,19 @@ extension InvestmentStore {
                 let excerpts = texts.map { InvestmentSuggest.Excerpt(material: $0.0.id, title: $0.0.title, digest: $0.0.digest, text: "", total: $0.1.body.count) }
                 // Asked before every call, as a material can be withdrawn or closed to a model while the report is written.
                 @MainActor func ask(_ target: ModelConnection, _ prompt: String, _ most: Int, _ article: Int?) async throws -> String {
-                    try Task.checkCancellation()
-                    guard jobs.target(.summary) == small, jobs.target(.report) == large,
-                          let project = self.entry(id)?.project, chosen.allSatisfy({ project.isReadable($0) && project.materials[$0]?.available == true }),
-                          self.refused(project, chosen, by: target).isEmpty else { throw LibraryIssue.changed }
+                    @MainActor func check() throws {
+                        try Task.checkCancellation()
+                        guard jobs.target(.summary) == small, jobs.target(.report) == large,
+                              let project = self.entry(id)?.project, chosen.allSatisfy({ project.isReadable($0) && project.materials[$0]?.available == true }),
+                              self.refused(project, chosen, by: target).isEmpty else { throw LibraryIssue.changed }
+                    }
+                    try check()
                     // A card asks about its own material. What draws on all asks about all, in parts that the service can answer.
                     for group in article.map({ [[excerpts[$0 - 1]]] }) ?? Self.groups(excerpts) {
                         try await self.clear(id, group, for: target)
                     }
-                    try Task.checkCancellation()
+                    // Asking the service takes a while, and much can change meanwhile.
+                    try check()
                     return try await model(target, prompt, most)
                 }
                 let materials = texts.map { item, text in
@@ -166,15 +170,23 @@ extension InvestmentStore {
                 "asOf": .text(InvestmentClock.day(InvestmentStore.today, in: project.info.zone))
             ])], material: value, materialID: kept)
             report.error = ""
-            report.isLimited = viewers != nil
+            report.isLimited = !report.used.allSatisfy(project.isOpenToAll)
             report.stage = .saved
         } catch { report.error = InvestmentMessage.text(error, self.entry(id)?.project) }
     }
 
     func takeFromLongReport(_ id: String, _ report: InvestmentLongReport) async {
-        guard report.stage == .saved, !report.saving, !report.isLimited, let entry = entry(id) else { return }
+        guard report.stage == .saved, !report.saving, !report.isLimited, entry(id) != nil else { return }
         report.saving = true
         defer { report.saving = false }
+        // A source may have been closed to some or withdrawn since the report was saved.
+        if self.entry(id)?.remote != nil { await load(open: id) }
+        guard let entry = self.entry(id) else { return }
+        guard report.used.allSatisfy(entry.project.isOpenToAll) else {
+            report.isLimited = true
+            (report.judgements, report.signals) = ([], [])
+            return
+        }
         func record(_ type: String, _ field: String, _ text: String, _ most: Int) -> InvestmentChange {
             let data = InvestmentField.starting(type, me: entry.me, info: entry.project.info).setting(field, .text(String(text.prefix(most))))
             return .init(type, InvestmentStore.newID(String(type.prefix(1))), data)
@@ -269,7 +281,7 @@ struct InvestmentLongReportSheet: View {
 
     @ViewBuilder private func taking(_ report: InvestmentLongReport) -> some View {
         if report.isLimited {
-            Text("报告已放进项目的材料。来源里有只给部分参与人看的材料，所以不能把报告里的话记成大家都能看到的判断和待办。").foregroundStyle(Theme.muted)
+            Text("报告已放进项目的材料。来源里有只给部分参与人看、或已经撤回的材料，所以不能把报告里的话记成大家都能看到的判断和待办。").foregroundStyle(Theme.muted)
         } else {
             takingChoices(report)
         }

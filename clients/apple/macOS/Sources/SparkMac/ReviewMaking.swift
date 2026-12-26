@@ -64,7 +64,9 @@ import SparkMobile
 
     var heading: String { target.map { "追加到《\($0.title)》" } ?? (kind == .picked ? "所选资料的报告" : kind.rawValue) }
     /// A long report with a search or cards that were paid for stays on the desk until it is written.
-    var isWorthKeeping: Bool { kind == .long && (searching || !found.isEmpty || !error.isEmpty) }
+    var isWorthKeeping: Bool { kind == .long && (wrote || searching || !found.isEmpty || !error.isEmpty) }
+    /// Writing was started once, so there are cards that were paid for.
+    var wrote = false
     /// What the report is about, as far as it was said.
     var subject: String { searched.isEmpty ? topic.trimmingCharacters(in: .whitespacesAndNewlines) : searched }
     var calls: Int { kind == .claims ? 2 : 1 }
@@ -330,7 +332,10 @@ extension Workspace {
         }
     }
 
-    func drop(_ draft: ReportDraft) { jobs?.review.reports.removeAll { $0.id == draft.id } }
+    func drop(_ draft: ReportDraft) {
+        if draft.searching { jobs?.review.stop() }
+        jobs?.review.reports.removeAll { $0.id == draft.id }
+    }
 
     /// The words of the file, with a link to every article.
     private func document(_ draft: ReportDraft, at path: String) -> String {

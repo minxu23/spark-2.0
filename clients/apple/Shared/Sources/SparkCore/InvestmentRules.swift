@@ -190,6 +190,11 @@ extension InvestmentProject {
         return found
     }
 
+    /// Whether everyone in the project may see it: nothing it was made from is withdrawn or shown to some only.
+    public func isOpenToAll(_ material: String) -> Bool {
+        origins(material).allSatisfy { materials[$0].map { $0.available && ($0.viewers ?? []).isEmpty } == true }
+    }
+
     /// False when withdrawn, or for a report made from something withdrawn.
     public func isReadable(_ material: String) -> Bool {
         origins(material).allSatisfy { materials[$0]?.available == true }

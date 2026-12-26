@@ -348,6 +348,13 @@ struct InvestmentRemoteTests {
         let shared = try #require(b.store.entry(id)?.project)
         let kept = try #require(shared.current("report").first { $0.data?.strings("materials") == ["m2", "m3"] })
         #expect(shared.materials[kept.text("material")] != nil)
+
+        // A source that is closed to some after the report was saved.
+        #expect(!open.isLimited)
+        try await a.store.allow(id, "m3", model: .external, export: false, viewers: [a.link.info.member])
+        open.judgements = ["接入排队会持续到明年。"]
+        await a.store.takeFromLongReport(id, open)
+        #expect(open.isLimited && a.store.entry(id)?.project.current("thesis").isEmpty == true)
     }
 
     /// Subjects, outlooks and informants go to the service and come back. It refuses to drop a subject in use.

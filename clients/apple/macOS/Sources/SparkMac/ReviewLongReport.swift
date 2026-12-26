@@ -143,7 +143,7 @@ extension Workspace {
         let depth = draft.depth
         let earlier = (used: draft.used, title: draft.title, text: draft.text, writer: draft.writer)
         draft.used = chosen.map { ($0.id, $0.title) }
-        draft.stage = .running
+        (draft.stage, draft.wrote) = (.running, true)
         draft.step = 1
         draft.detail = ""
         jobs.review.start("生成洞察长报告") { [weak self] in
