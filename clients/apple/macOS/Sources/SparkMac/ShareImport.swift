@@ -60,7 +60,7 @@ import SwiftUI
         let isPaper = item.address == nil && item.text.isEmpty && files.count == 1 && files[0].asset.ext == "pdf"
             || item.text.isEmpty && url.map(LinkIntake.isPaper) == true
 
-        var parts = [String](), title = item.title, pdf = files.first
+        var parts = [String](), title = item.title, pdf = files.first?.asset
         var link = item.address ?? ""
         if isPaper, let url {
             var file: OfflineCapture.Asset?, address = url
@@ -69,9 +69,9 @@ import SwiftUI
                 catch let moved as MediaMoved { address = moved.url }
             }
             guard let file else { throw LibraryWriter.Failure("地址跳转次数太多。") }
-            pdf = (InboxItem.File(name: "", size: file.data.count, digest: ""), file)
+            pdf = file
         }
-        if isPaper, let asset = pdf?.asset {
+        if isPaper, let asset = pdf {
             let paper = try await Task.detached { try OfflineCapture.paper(asset) }.value
             // The name of the file or of the host is no title.
             if !paper.0.isEmpty, title == host || title == item.files.first?.name || title == "未命名" { title = paper.0 }
@@ -99,7 +99,7 @@ import SwiftUI
         var front = ["spark_id: \(item.id.uuidString.lowercased())"]
         if item.later == true { front.append("later: true") }
         if !item.remark.isEmpty { front.append("note: " + String(decoding: (try? JSONEncoder().encode(item.remark)) ?? Data(), as: UTF8.self)) }
-        if isPaper, let asset = pdf?.asset {
+        if isPaper, let asset = pdf {
             front.append("pdf: " + (try OfflineCapture.storeAttachment(asset, title: title, at: destination.path, library: library)))
         } else {
             for (file, asset) in files {

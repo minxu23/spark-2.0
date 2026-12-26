@@ -4,7 +4,9 @@ import Foundation
 /// Where the share extension of the Mac leaves things for Spark. It runs in a sandbox and Spark does not,
 /// and without a developer account they have no app group, so both name this folder of the home directory.
 public enum ShareFolder {
-    public struct Missing: Error {}
+    public struct Missing: Error {
+        public init() {}
+    }
 
     /// The kinds of files that the library can keep.
     public static func keeps(_ name: String) -> Bool {

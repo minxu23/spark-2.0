@@ -45,11 +45,21 @@ import SwiftUI
             later: { on in
                 Toggle("稍后再读", isOn: on).toggleStyle(ShareSwitch(on: tone(.signal), off: tone(.off)))
             })
-        let host = NSHostingView(rootView: sheet)
-        host.sizingOptions = [.preferredContentSize]
-        view = host
+        let content = NSHostingController(rootView: sheet)
+        content.sizingOptions = [.preferredContentSize]
+        addChild(content)
+        let size = content.view.fittingSize
+        view = NSView(frame: NSRect(origin: .zero, size: size))
+        content.view.frame = view.bounds
+        content.view.autoresizingMask = [.width, .height]
+        view.addSubview(content.view)
         if look.shade != .system { view.appearance = NSAppearance(named: look.shade == .dark ? .darkAqua : .aqua) }
-        preferredContentSize = host.fittingSize
+        preferredContentSize = size
+    }
+
+    /// The window follows the page, which grows once what was shared has been read.
+    override func preferredContentSizeDidChange(for viewController: NSViewController) {
+        preferredContentSize = viewController.preferredContentSize
     }
 
     /// The font of articles is a file of the app around this extension.

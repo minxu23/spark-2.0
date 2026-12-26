@@ -83,7 +83,7 @@ public struct ShareSheet<Later: View>: View {
             VStack(spacing: 0) {
                 // The other app stays in sight above the sheet.
                 Color.black.opacity(0.18).ignoresSafeArea().onTapGesture { cancel() }.accessibilityHidden(true)
-                sheet.background(colours.paper.ignoresSafeArea(edges: .bottom), in: UnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30, style: .continuous))
+                sheet.background { UnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30, style: .continuous).fill(colours.paper).ignoresSafeArea(edges: .bottom) }
             }
             .background(alignment: .bottom) { colours.paper.frame(height: 1).ignoresSafeArea() }
         case .pad:
