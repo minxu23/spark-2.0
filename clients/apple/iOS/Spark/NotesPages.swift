@@ -27,7 +27,7 @@ struct NotedPage: View {
         let rows = list.items.map { connection.merged($0) }.map { ($0, connection.jottings($0)) }.filter { !onlyRemarked || $0.1.hasWords }
         let said = (back?.quotes ?? []).filter { !$0.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         List {
-            if !said.isEmpty { card(said).listRowInsets(EdgeInsets(top: 20, leading: 21, bottom: 4, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround()) }
+            if !said.isEmpty { card(said).listRowInsets(EdgeInsets(top: UIDevice.current.userInterfaceIdiom == .pad ? 6 : 20, leading: 21, bottom: 4, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround()) }
             head(count(rows.count, more: list.hasMore)).listRowInsets(EdgeInsets(top: 10, leading: 21, bottom: 1, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
             if let problem = list.problem { Note(text: problem, action: ("重试", { Task { await list.reload() } })).plainRow() }
             ForEach(rows, id: \.0.key) { item, jottings in
