@@ -495,6 +495,15 @@ class Captions(unittest.TestCase):
         only = [dict(format_id="18", language="ja", language_preference=-1)]
         self.assertEqual(captions.select(self.info(language="ja", formats=only, automatic_captions={"ja-orig": track, "en": track}))[0], "ja-orig")
 
+    def test_unmarked_voice_without_recognition(self):
+        # As YouTube answers for a Chinese talk of several hours: no language, nothing recognized, two written tracks.
+        track = [{"ext": "vtt"}]
+        for code in ("zh-CN", "zh-Hans", "zh-TW"):
+            with self.subTest(code):
+                self.assertEqual(captions.select(self.info(language=None, subtitles={"en-GB": track, code: track}))[0], code)
+        self.assertEqual(captions.select(self.info(language=None, subtitles={"en-GB": track}))[0], "en-GB")
+        self.assertEqual(captions.select(self.info(language="en", subtitles={"en": track, "zh-CN": track}))[0], "en")
+
     def test_refusals(self):
         self.assertEqual(captions.classify("ERROR: HTTP Error 429: Too Many Requests"), ("youtube_limited", True))
         self.assertEqual(captions.classify("Sign in to confirm you’re not a bot"), ("youtube_access", True))

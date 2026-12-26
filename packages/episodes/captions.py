@@ -142,9 +142,13 @@ def select(info):
         source = next(iter(originals)) if len(originals) == 1 else None
     family = _family(source) if source else None
     wanted = [source] if source else []
-    if family != "en":
+    # With no mark and no recognition at all, what an uploader wrote is mostly beside a voice that is Chinese:
+    # YouTube recognizes English nearly always, and often not a Chinese talk of several hours.
+    if not source and not automatic:
+        wanted += ["zh-hans", "zh-hant", "en"]
+    if family != "en" and "en" not in wanted:
         wanted.append("en")
-    if family not in ("zh-hans", "zh-hant"):
+    if family not in ("zh-hans", "zh-hant") and "zh-hans" not in wanted:
         wanted.append("zh-hans")
     families = [_family(code) for code in wanted]
     ranked = []
