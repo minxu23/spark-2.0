@@ -12,9 +12,9 @@ public struct ShareColours {
 
 /// How the sheet stands on the screen. The numbers are those of the design.
 public enum ShareLayout: Equatable, Sendable {
-    /// From the top of the sheet of a phone.
+    /// At the bottom of a phone.
     case phone
-    /// The same on an iPad, no wider than a card.
+    /// A card in the middle of an iPad.
     case pad
     /// The window of the Mac, with its buttons at the lower right.
     case mac
@@ -74,18 +74,30 @@ public struct ShareSheet<Later: View>: View {
             }
     }
 
+    /// The rest of the page: a tap there closes it. The system already darkens the other app, and a second
+    /// shade here would only show the outline of the system's sheet. Not quite clear, or no tap arrives.
+    private var outside: some View {
+        Color.black.opacity(0.01).ignoresSafeArea().onTapGesture { cancel() }.accessibilityHidden(true)
+    }
+
     @ViewBuilder private var placed: some View {
         switch layout {
-        case .phone, .pad:
-            // iOS puts a sheet of its own between this page and the other app, which cannot be seen through or
-            // made lower. So the page fills that sheet from the top: a card inside it would sit in a grey frame.
+        case .phone:
             VStack(spacing: 0) {
-                sheet.frame(maxWidth: 480)
-                Spacer(minLength: 0)
+                // The other app stays in sight above the sheet.
+                outside
+                // First in line for the height, or the stack would give it only half.
+                sheet.background {
+                    UnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30, style: .continuous).fill(colours.paper).ignoresSafeArea(edges: .bottom)
+                }
+                .layoutPriority(1)
             }
-            .padding(.top, 4)
-            .frame(maxWidth: .infinity)
-            .background(colours.paper.ignoresSafeArea())
+            .background(alignment: .bottom) { colours.paper.frame(height: 1).ignoresSafeArea() }
+        case .pad:
+            ZStack {
+                outside
+                sheet.frame(maxWidth: 480).background(colours.paper, in: RoundedRectangle(cornerRadius: 26, style: .continuous)).padding(20)
+            }
         case .mac:
             sheet.frame(width: 520).frame(maxHeight: .infinity).background(colours.paper)
         }
@@ -114,12 +126,25 @@ public struct ShareSheet<Later: View>: View {
                 }
                 .padding(inset)
             } else {
-                // As high as what it holds, and it scrolls when the text of the system is large.
-                ScrollView {
-                    form.padding(inset).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                // As high as what it holds. When there is less room, with the keyboard up or large text, what was
+                // shared scrolls and 取消 and 保存 stay where they are.
+                VStack(spacing: 12) {
+                    if layout == .phone { grab }
+                    header
+                    ScrollViewReader { scroll in
+                        ScrollView {
+                            VStack(spacing: 12) { content }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(maxHeight: height == 0 ? nil : height)
+                        // The note must stay in sight while it is written, also when the keyboard takes the room.
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                            if writingNote { scroll.scrollTo("note") }
+                        }
+                    }
+                    saveAndFootnote
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: height == 0 ? nil : height)
+                .padding(inset)
             }
         }
         .frame(maxWidth: .infinity)
@@ -127,18 +152,14 @@ public struct ShareSheet<Later: View>: View {
 
     private func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size * unit, weight: weight) }
 
-    private var form: some View {
-        VStack(spacing: 12) {
-            if layout == .phone { grab }
-            header
-            content
-            Button(action: store) { Text(saving ? "正在保存…" : "保存").font(font(17, .semibold)) }
-                .buttonStyle(ShareSaveStyle(colours: colours))
-                .disabled(shared?.isEmpty != false || saving)
-            if shared?.isEmpty == false {
-                Text(goesToLibrary ? "只存在这台设备上，不上传。下次打开 Spark 时放进本机资料库。" : "现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
-                    .font(font(12.5)).foregroundStyle(colours.muted).multilineTextAlignment(.center)
-            }
+    /// The button of the phone and the iPad, and where what is saved goes.
+    @ViewBuilder private var saveAndFootnote: some View {
+        Button(action: store) { Text(saving ? "正在保存…" : "保存").font(font(17, .semibold)) }
+            .buttonStyle(ShareSaveStyle(colours: colours))
+            .disabled(shared?.isEmpty != false || saving)
+        if shared?.isEmpty == false {
+            Text(goesToLibrary ? "只存在这台设备上，不上传。下次打开 Spark 时放进本机资料库。" : "现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
+                .font(font(12.5)).foregroundStyle(colours.muted).multilineTextAlignment(.center)
         }
     }
 
@@ -146,7 +167,7 @@ public struct ShareSheet<Later: View>: View {
     @ViewBuilder private var content: some View {
         if let shared, !shared.isEmpty || shared.missed + shared.tooLarge + shared.tooMany + shared.refused > 0 {
             card(shared)
-            note
+            note.id("note")
             later($isLater)
                 .font(font(16))
                 .padding(.horizontal, 16).frame(minHeight: 52)
