@@ -171,7 +171,7 @@ private struct NoteTop: View {
             VStack(alignment: .leading, spacing: 0) {
                 if let said {
                     Text("最近的批注").lettered(.title).layoutPriority(2)
-                    Text(simplified: said.note.replacing("\n", with: " ")).lettered(.headline).lineLimit(3).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true).layoutPriority(2).padding(.top, 8)
+                    Text(simplified: said.note.replacing("\n", with: " ")).lettered(.headline).lineLimit(3).fixedSize(horizontal: false, vertical: true).layoutPriority(2).padding(.top, 8)
                     Text(simplified: said.words.replacing("\n", with: " ")).font(.passage(quote)).lineSpacing(5).foregroundStyle(Color.onBlueFaint).lineLimit(3).layoutPriority(1).padding(.top, 10)
                     Spacer(minLength: 8)
                     Text(simplified: said.title).lettered(.meta).foregroundStyle(Color.onBlueFaint).lineLimit(1).layoutPriority(2)

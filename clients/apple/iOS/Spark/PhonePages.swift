@@ -424,6 +424,8 @@ private struct SolidTop: ViewModifier {
     func body(content: Content) -> some View {
         let isPad = !isPhone && UIDevice.current.userInterfaceIdiom == .pad
         content.toolbarBackground(Color.tone(.paper), for: .navigationBar).toolbarBackground(isPhone || isPad ? .visible : .automatic, for: .navigationBar)
+            // The split view's own button for its columns would look the same as ours, and stand beside it.
+            .toolbar(removing: isPad ? .sidebarToggle : nil)
             // Beside the button back, as on the first pages.
             .toolbar { if isPad { ToolbarItem(placement: .topBarLeading) { Button("侧栏", systemImage: "sidebar.left") { place.sidebar = true } } } }
     }
