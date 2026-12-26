@@ -194,7 +194,7 @@ def prepare(title, body, names=None):
     notes += strip(rf"(?m)^[ \t]*[-*+][ \t]+备注[：:].*{INDENTED}")
     strip(r"\[\^note-[^\[\]\n]{0,200}\]")
     text = SIGNED_ADDRESS.sub(hide_signs, text)
-    notes += strip(r"(?<!=)==([^=\s](?:(?:=?[^=\n])*=?[^=\s])?)==(?!=)", r"\1")
+    notes += strip(r"(?<!=)==([^= \t\n](?:(?:=?[^=\n])*=?[^= \t\n])?)==(?!=)", r"\1")
     text = text.replace("\ue010", "=")
     # Pictures live in the private library. Their paths must not reach the public copy.
     drawn = (lambda match: places.picture(match[0])) if places else ""
