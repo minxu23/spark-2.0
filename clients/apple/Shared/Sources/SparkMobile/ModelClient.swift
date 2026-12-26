@@ -143,12 +143,13 @@ struct ModelClient: Sendable {
     private func anthropic(_ prompt: String, _ limit: Int, _ timeout: TimeInterval) async throws -> String {
         func ask(_ limit: Int) async throws -> Answer {
             // Models differ in how they are told not to think. Some cannot be told at all.
-            var thinking: String? = "disabled"
+            var thinking: String? = "disabled", effort: String?
             while true {
                 // What it thinks counts too. A small limit would cut the answer off, and the next one is paid again.
-                let used = thinking == nil ? max(limit, 20_000) : limit
+                let used = thinking == nil || thinking == "adaptive" ? max(limit, 20_000) : limit
                 var body: [String: Any] = ["model": choice.model, "max_tokens": used, "messages": [["role": "user", "content": prompt]]]
                 if let thinking { body["thinking"] = ["type": thinking] }
+                if let effort { body["output_config"] = ["effort": effort] }
                 do {
                     let data = try await post(URL(string: "https://api.anthropic.com/v1/messages")!, ["x-api-key": key, "anthropic-version": "2023-06-01"],
                                               JSONSerialization.data(withJSONObject: body), timeout)
@@ -159,7 +160,12 @@ struct ModelClient: Sendable {
                     return Answer(text: parts.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined(),
                                   isCut: reason == "max_tokens", limit: used)
                 } catch let refused as Refused where refused.status == 400 && thinking != nil && refused.detail.lowercased().contains("thinking") {
-                    thinking = thinking == "disabled" && refused.detail.contains("between_tools") ? "between_tools" : nil
+                    // Some cannot be told not to think, and name the way to think as little as they can.
+                    if thinking == "disabled", refused.detail.contains("output_config.effort") {
+                        (thinking, effort) = ("adaptive", "low")
+                    } else {
+                        (thinking, effort) = (thinking == "disabled" && refused.detail.contains("between_tools") ? "between_tools" : nil, nil)
+                    }
                 }
             }
         }
