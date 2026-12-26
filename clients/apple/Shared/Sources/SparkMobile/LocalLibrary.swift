@@ -673,6 +673,33 @@ public actor LocalLibrary {
         return .written(title: changed.title, rev: changed.rev)
     }
 
+    /// The text below the facts and the summary. Nil while there is none.
+    func rest(_ id: String) throws -> (text: String, rev: Int)? {
+        try load()
+        guard let entry = entries[id], !entry.archived else { return nil }
+        let rest = try parts(entry).rest
+        return rest.isEmpty || Self.gap(in: rest) != nil ? nil : (rest, entry.rev)
+    }
+
+    /// Changes the text below the summary, or what the lists show of an article. Nil when it is another one than `rev` by now.
+    /// The person worked on it, so it is synchronised, but it does not become newer.
+    func amend(_ id: String, over rev: Int, text: String? = nil, _ change: @Sendable (inout Entry) -> Void = { _ in }) throws -> Int? {
+        try load()
+        guard let entry = entries[id], entry.rev == rev, !entry.archived else { return nil }
+        var body = try self.text(entry), facts = entry
+        if let text {
+            guard let old = try rest(id)?.text, let range = body.range(of: old, options: [.backwards, .literal]) else { return nil }
+            body.replaceSubrange(range, with: text)
+        }
+        change(&facts)
+        return try replace(entry, title: facts.title, body: body) {
+            ($0.updated, $0.request) = (entry.updated, Self.worked(entry))
+            // One that a model wrote says nothing of single words.
+            if text == nil || entry.writer != nil { $0.summary = entry.summary }
+            ($0.source, $0.author, $0.published) = (facts.source, facts.author, facts.published)
+        }.rev
+    }
+
     private static func worked(_ entry: Entry) -> String { entry.request.isEmpty ? "model" : entry.request }
 
     /// Adds answers to the end of an article. Those made of the words of an account must not reach another one.
@@ -730,6 +757,8 @@ public actor LocalLibrary {
     /// Where work lies that is not done: beside its article, or in a folder of its own for a report that is still being written.
     enum Desk: Sendable, Equatable {
         case article(String), report(String), questions(Discussion.Subject)
+        /// The conversation that gets things done.
+        case organizer
     }
 
     private func place(_ desk: Desk) -> URL {
@@ -739,6 +768,7 @@ public actor LocalLibrary {
         case .questions(.article(let id)): root.appending(path: "Questions").appending(path: id)
         // No article has a name with a dot.
         case .questions(.library): root.appending(path: "Questions").appending(path: "all.library")
+        case .organizer: root.appending(path: "Questions").appending(path: "all.organizer")
         // A tag may hold a slash, and its name may be too long for a file.
         case .questions(.tag(let tag)): root.appending(path: "Questions").appending(path: SparkTransport.fingerprint(Data(tag.utf8)) + ".tag")
         }
@@ -1217,10 +1247,11 @@ public actor LocalLibrary {
     private func chosen(_ input: [String: Any], _ lists: Joined, _ states: [String: State]) -> [Entry] {
         let today = input["today"] as? Int ?? 0, order = ShelfOrder(rawValue: input["order"] as? String ?? "") ?? .newest
         let category = input["category"] as? String ?? "", source = input["source"] as? String ?? "", list = input["list"] as? String ?? ""
+        let fold = (input["fold"] as? String).map { FoldRule(filter: $0)?.place.matcher() ?? { _ in false } }
         guard input["owned"] as? String != "others" else { return [] }
         let rows = lists.present(by: order).filter { entry in
             guard entry.updated >= today, category.isEmpty || entry.category == (category == ShelfFilter.uncategorized ? "" : category),
-                  source.isEmpty || entry.source == source else { return false }
+                  source.isEmpty || entry.source == source, fold?(.init(entry)) != false else { return false }
             let state = states[entry.id] ?? State()
             return switch list {
             case "starred": state.starred
@@ -1262,6 +1293,22 @@ public actor LocalLibrary {
             tally.count += 1
             if states[entry.id]?.read != true { tally.unread += 1 }
             result[entry.source] = tally
+        }
+    }
+
+    /// The same for groups of articles that stand as one row, by the names of their rules.
+    func tallies(_ rules: [FoldRule], _ own: [String: State], there: Guests.Snapshot? = nil) throws -> [String: Tally] {
+        try load()
+        let (lists, states) = lists(own, there), all = rules.map { ($0.id, $0.place.matcher()) }
+        guard !all.isEmpty else { return [:] }
+        return lists.present(by: .newest).reduce(into: [:]) { result, entry in
+            let subject = Where.Subject(entry)
+            // An article stands in the first group that it fits.
+            guard let name = all.first(where: { $0.1(subject) })?.0 else { return }
+            var tally = result[name] ?? Tally(latest: entry.updated)
+            tally.count += 1
+            if states[entry.id]?.read != true { tally.unread += 1 }
+            result[name] = tally
         }
     }
 
