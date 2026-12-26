@@ -60,6 +60,19 @@ xcrun swiftc -swift-version 5 -O -target "$(uname -m)-apple-macos15.0" -module-n
     -emit-library -o "$plugin/Contents/MacOS/SparkDockTile" \
     "$package/DockTile/SparkDockTile.swift" "$package/Sources/SparkMac/AppIcon.swift"
 codesign --force --sign - "$plugin"
+# 系统分享菜单的扩展。它在沙盒里，只能写应用自己名下的那一个交接文件夹。
+app_id="$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")"
+share="$app/Contents/PlugIns/SparkShare.appex"
+mkdir -p "$share/Contents/MacOS"
+cp "$binary_dir/SparkShare" "$share/Contents/MacOS/SparkShare"
+cp "$package/Share/Info.plist" "$share/Contents/"
+plutil -replace CFBundleIdentifier -string "$app_id.share" "$share/Contents/Info.plist"
+for key in CFBundleShortVersionString CFBundleVersion; do
+    plutil -replace "$key" -string "$(plutil -extract "$key" raw "$app/Contents/Info.plist")" "$share/Contents/Info.plist"
+done
+plutil -lint "$share/Contents/Info.plist"
+sed "s/SPARK_APP_ID/$app_id/" "$package/Share/Share.entitlements" > "$snapshots/Share.entitlements"
+codesign --force --sign - --entitlements "$snapshots/Share.entitlements" "$share"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 python3 "$project/tools/verify-baseline.py" finish "$app" "$snapshots/inputs.json"

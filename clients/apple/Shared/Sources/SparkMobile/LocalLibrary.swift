@@ -357,7 +357,7 @@ public actor LocalLibrary {
         let paper = item.address == nil && item.text.isEmpty && item.files.count == 1 && item.files[0].name.lowercased().hasSuffix(".pdf") ? item.files[0].name : nil
         if let paper { (page, body) = ("file:" + paper, body + "\n\n" + Self.unread) }
         let entry = Entry(id: id, title: item.title.short(300), rev: 1, created: Self.now, updated: Self.now,
-                          category: paper != nil ? Paper.category : item.address == nil ? "随手记" : "剪藏", source: String((item.address.flatMap { URL(string: $0)?.host() } ?? "").prefix(200)),
+                          category: paper != nil ? Paper.category : item.address == nil && item.shared != true ? "随手记" : "剪藏", source: String((item.address.flatMap { URL(string: $0)?.host() } ?? "").prefix(200)),
                           summary: Self.excerpt(body), files: item.files.map { .init(name: $0.name, digest: $0.digest, size: $0.size) },
                           page: page.map { .waiting($0) }, link: item.address, collected: words)
         try create(entry, body: body, files: files)

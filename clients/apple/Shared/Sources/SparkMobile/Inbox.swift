@@ -50,6 +50,8 @@ public struct InboxItem: Codable, Sendable, Equatable, Identifiable {
     var goesToLibrary: Bool?
     /// The person wants to find it under 「稍后再读」. Nil in the files of earlier versions.
     public var later: Bool?
+    /// It came through the share sheet, which shows it as 「剪藏」. Nil for what was written in Spark.
+    public var shared: Bool?
 
     public enum Place: Sendable { case waiting, here, sent }
 
@@ -114,6 +116,11 @@ public struct InboxFolder: Sendable {
     let root: URL
 
     public init(_ root: URL) { self.root = root }
+
+    /// The folder of the items, to be watched.
+    public var path: String { root.path }
+
+    public func prepare() { try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
 
     /// The folder that both parts of Spark may open.
     public static func shared(group: String) -> InboxFolder? {
@@ -189,7 +196,7 @@ public struct InboxFolder: Sendable {
 
     /// Writes everything beside the inbox and moves it in at the end, so an item is there completely or not at all.
     public func add(title: String, address: String? = nil, text: String = "", remark: String = "",
-                    files: [(name: String, data: Data)] = [], staysHere: Bool = false, later: Bool = false) throws -> InboxItem {
+                    files: [(name: String, data: Data)] = [], staysHere: Bool = false, later: Bool = false, shared: Bool = false) throws -> InboxItem {
         guard files.count <= Self.maxFiles else { throw Problem.tooMany }
         guard files.reduce(0, { $0 + $1.data.count }) <= Self.maxBytes else { throw Problem.tooLarge }
         guard address != nil || SparkText.hasVisibleText(text) || !files.isEmpty else { throw Problem.empty }
@@ -197,7 +204,7 @@ public struct InboxFolder: Sendable {
         var item = InboxItem(title: title, address: address, text: text, remark: remark, files: zip(names, files).map {
             .init(name: $0, size: $1.data.count, digest: SparkTransport.fingerprint($1.data))
         }, staysHere: staysHere)
-        (item.goesToLibrary, item.later) = (goesToLibrary, later ? true : nil)
+        (item.goesToLibrary, item.later, item.shared) = (goesToLibrary, later ? true : nil, shared ? true : nil)
         let making = root.appending(path: "." + item.id.uuidString)
         do {
             try FileManager.default.createDirectory(at: making, withIntermediateDirectories: true)
@@ -212,7 +219,7 @@ public struct InboxFolder: Sendable {
     }
 
     /// The items, the latest first, and how many could not be read.
-    func load() -> (items: [InboxItem], damaged: Int) {
+    public func load() -> (items: [InboxItem], damaged: Int) {
         let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
         var items = [InboxItem](), damaged = 0
         // Left behind when the extension was ended in the middle.
@@ -239,7 +246,7 @@ public struct InboxFolder: Sendable {
         do { try JSONEncoder().encode(item).write(to: folder(item.id).appending(path: ".item.json"), options: Self.options) } catch { throw Problem.disk }
     }
 
-    func remove(_ id: UUID) throws {
+    public func remove(_ id: UUID) throws {
         do { try FileManager.default.removeItem(at: folder(id)) } catch CocoaError.fileNoSuchFile {} catch { throw Problem.disk }
     }
 
