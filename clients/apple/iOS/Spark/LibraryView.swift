@@ -298,6 +298,9 @@ struct ShelfListing: View {
     /// Where everything stands together, a folded source is one row.
     private var folds: Bool { list.query.isEmpty && work.picked == nil && (list.onlyToday || list.base == ShelfFilter()) && list.filter.source.isEmpty }
 
+    /// Nothing is asked where this phone has no model.
+    private var hasBox: Bool { isNews && session.episodes != nil }
+
     private var todayTop: some View {
         BlueTop("今天") {
             Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: true) }
@@ -307,7 +310,9 @@ struct ShelfListing: View {
         } content: {
             TodayTopContent(status: {
                 if connection.isLocal { TodayStatus(connection: connection, open: { status = $0 }, onBlue: true, hasBrief: isNews && edition?.kind == .brief) } else { header }
-            }, edition: isNews ? edition : nil, isBlank: isBlank, read: { selection = $0 }, ask: isNews && session.episodes != nil ? { asking = true } : nil, isPicking: work.picked != nil)
+            }, edition: isNews ? edition : nil, isBlank: isBlank, read: { selection = $0 }, hasBox: hasBox, isPicking: work.picked != nil)
+        } bar: {
+            if hasBox { TodayAsk(ask: { asking = true }, isPicking: work.picked != nil) }
         }
     }
 

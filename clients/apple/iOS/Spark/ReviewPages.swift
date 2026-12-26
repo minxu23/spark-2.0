@@ -83,9 +83,12 @@ struct ReviewOverview: View {
                 .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find.tint(Color.tone(.ink)) } } }
             } else {
                 List {
-                    BlueTop("复盘", buttons: { find }, lines: { EmptyView() }) { NoteTop(said: said, counted: counted) { place.review = .notes } }
-                    // A service without research still answers to questions about the library.
-                    if session.connection != nil, session.episodes != nil { ask.plainRow() }
+                    BlueTop("复盘", buttons: { find }, lines: { EmptyView() }) {
+                        NoteTop(said: said, counted: counted) { place.review = .notes }
+                    } bar: {
+                        // A service without research still answers to questions about the library.
+                        if session.connection != nil, session.episodes != nil { ResearchAsk(articles: nil).padding(.top, 8) }
+                    }
                     cards
                     lately
                 }
@@ -142,19 +145,6 @@ struct ReviewOverview: View {
                 SectionTitle("最近的报告").padding(.bottom, 12)
             }
         }
-    }
-
-    private var ask: some View {
-        Button { place.review = .discussion } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "bubble.left").accessibilityHidden(true)
-                Text("提问")
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).frame(minHeight: 46)
-            .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23, style: .continuous)).contentShape(.rect)
-        }
-        .buttonStyle(.plain).accessibilityHint("向整个资料库提问，回答注明出处")
     }
 }
 

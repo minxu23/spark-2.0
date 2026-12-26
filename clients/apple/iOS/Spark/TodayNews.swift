@@ -2,15 +2,15 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
-/// What stands on the blue of 「今天」 under the title: the line of the day, today's brief and, at the lower edge, the question box.
+/// What stands on the blue of 「今天」 under the title: the line of the day and today's brief.
 struct TodayTopContent<Status: View>: View {
     @ViewBuilder let status: Status
     let edition: Edition?
     /// Nothing is here yet at all.
     let isBlank: Bool
     let read: (ShelfItem.Key) -> Void
-    /// Nil where this phone has no model to ask.
-    let ask: (() -> Void)?
+    /// Whether the box to ask in stands below this.
+    let hasBox: Bool
     /// While several rows are chosen nothing here opens.
     var isPicking = false
 
@@ -45,22 +45,9 @@ struct TodayTopContent<Status: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .padding(.top, 14)
             .disabled(isPicking)
-            if let ask {
-                Button(action: ask) {
-                    HStack(spacing: 11) {
-                        Text("提问，或交代一件事").lettered(.field).foregroundStyle(Color.tone(.muted)).lineLimit(1)
-                        Spacer(minLength: 0)
-                        Image(systemName: "arrow.up").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.tone(scheme == .dark ? .paper : .soft))
-                            .frame(width: 38, height: 38).background(Color.tone(.accent), in: Circle()).accessibilityHidden(true)
-                    }
-                    .padding(.leading, 20).padding(.trailing, 7).frame(maxWidth: .infinity, minHeight: BlueTopMeasure.barHeight)
-                    .background(Color.askField, in: Capsule()).contentShape(.rect)
-                }
-                .buttonStyle(.plain).accessibilityHint("向整个资料库提问")
-                // Four lines and the box fill the card of a closed Duo.
-                .layoutPriority(1).padding(.top, hasRail ? 8 : 14).disabled(isPicking)
-            }
         }
+        // The box to ask in stands below, in its own place. Four lines and the box fill the card of a closed Duo.
+        .padding(.bottom, hasBox ? (hasRail ? 8 : 14) : 0)
         .onGeometryChange(for: Bool.self) { $0.size.width >= 520 } action: { isRoomy = $0 }
     }
 
@@ -80,6 +67,27 @@ struct TodayTopContent<Status: View>: View {
         case .highlight: "最近一条划线"
         case .note: "最近一条随手记"
         }
+    }
+}
+
+/// The box to ask in, at the lower edge of the blue of 「今天」.
+struct TodayAsk: View {
+    let ask: () -> Void
+    var isPicking = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button(action: ask) {
+            HStack(spacing: 11) {
+                Text("提问，或交代一件事").lettered(.field).foregroundStyle(Color.tone(.muted)).lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.tone(scheme == .dark ? .paper : .soft))
+                    .frame(width: 38, height: 38).background(Color.tone(.accent), in: Circle()).accessibilityHidden(true)
+            }
+            .padding(.leading, 20).padding(.trailing, 7).frame(maxWidth: .infinity, minHeight: BlueTopMeasure.barHeight)
+            .background(Color.askField, in: Capsule()).contentShape(.rect)
+        }
+        .buttonStyle(.plain).accessibilityHint("向整个资料库提问").disabled(isPicking)
     }
 }
 

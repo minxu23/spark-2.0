@@ -278,6 +278,13 @@ struct BlueTileLabel: View {
                 Spacer(minLength: 6)
                 count
             }
+            // A narrow column first draws the three closer together.
+            HStack(spacing: 0) {
+                image.foregroundStyle(icon).accessibilityHidden(true).padding(.trailing, 4)
+                name.fixedSize()
+                Spacer(minLength: 2)
+                count
+            }
             // The icon says what the word at the right says, so with very large letters that word goes and the name stays whole.
             if keepsIcon {
                 HStack(spacing: 4) {

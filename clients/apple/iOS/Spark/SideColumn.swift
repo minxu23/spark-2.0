@@ -41,6 +41,8 @@ private struct BesideColumn<Column: View>: ViewModifier {
         HStack(spacing: 0) {
             content.environment(\.hasOuterColumn, isShown).environment(\.hasColumnBeside, shows)
                 .frame(maxWidth: isPadTop ? BlueTopMeasure.widest : .infinity)
+                // A page that does not start at the edge of the window keeps as much clear before the fold.
+                .padding(.trailing, fold == nil ? 0 : left)
                 // Both sides would share the room alike, which ends the first one short of the fold.
                 .frame(minWidth: fold?.start, maxWidth: fold?.start ?? .infinity)
             if shows {

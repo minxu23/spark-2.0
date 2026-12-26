@@ -7,6 +7,7 @@ struct NotedPage: View {
     let connection: Connection
     @Environment(Place.self) private var place
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.hasRail) private var hasRail
     @State private var onlyRemarked = true
     @State private var back: LookBack?
     /// What a phone knows about each article by itself. Empty where only a service keeps them.
@@ -22,12 +23,15 @@ struct NotedPage: View {
         func hash(into hasher: inout Hasher) { hasher.combine(item.key) }
     }
 
+    /// Beside a rail or a column a Duo has more room above the card of its own.
+    private var cardTop: CGFloat { UIDevice.current.userInterfaceIdiom == .pad ? 6 : hasRail || place.showsColumn ? 0 : 20 }
+
     var body: some View {
         let list = connection.list(ShelfFilter(list: .notes))
         let rows = list.items.map { connection.merged($0) }.map { ($0, connection.jottings($0)) }.filter { !onlyRemarked || $0.1.hasWords }
         let said = (back?.quotes ?? []).filter { !$0.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         List {
-            if !said.isEmpty { card(said).listRowInsets(EdgeInsets(top: UIDevice.current.userInterfaceIdiom == .pad ? 6 : 20, leading: 21, bottom: 4, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround()) }
+            if !said.isEmpty { card(said).listRowInsets(EdgeInsets(top: cardTop, leading: 21, bottom: 4, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround()) }
             head(count(rows.count, more: list.hasMore)).listRowInsets(EdgeInsets(top: 10, leading: 21, bottom: 1, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
             if let problem = list.problem { Note(text: problem, action: ("重试", { Task { await list.reload() } })).plainRow() }
             ForEach(rows, id: \.0.key) { item, jottings in

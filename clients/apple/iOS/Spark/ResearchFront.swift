@@ -214,7 +214,7 @@ private struct RisingLines: View {
 }
 
 /// Looks like a field on the blue, and opens the page where the question is written.
-private struct ResearchAsk: View {
+struct ResearchAsk: View {
     let articles: Int?
     @Environment(Place.self) private var place
     @Environment(\.colorScheme) private var scheme
@@ -248,23 +248,28 @@ struct ResearchFront: View {
         // Very large letters take a line for the title and one for the buttons.
         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
         Section {
-            layout {
-                Text("研究项目").lettered(.section).foregroundStyle(Color.tone(.ink)).accessibilityAddTraits(.isHeader)
-                if !size.isAccessibilitySize { Spacer(minLength: 0) }
-                HStack(spacing: 4) {
-                    if count > 0 {
-                        Button("全部 \(count)") { place.study() }.font(.subheadline.weight(.semibold)).foregroundStyle(Color.tone(.accent)).buttonStyle(.plain)
-                            .padding(.horizontal, 12).frame(minHeight: 44).contentShape(.rect)
+            if research.projects?.isEmpty != true {
+                layout {
+                    Text("研究项目").lettered(.section).foregroundStyle(Color.tone(.ink)).accessibilityAddTraits(.isHeader)
+                    if !size.isAccessibilitySize { Spacer(minLength: 0) }
+                    HStack(spacing: 4) {
+                        if count > 0 {
+                            Button("全部 \(count)") { place.study() }.font(.subheadline.weight(.semibold)).foregroundStyle(Color.tone(.accent)).buttonStyle(.plain)
+                                .padding(.horizontal, 12).frame(minHeight: 44).contentShape(.rect)
+                        }
+                        // Where the top offers a new project, it is not offered twice.
+                        if !(research.lead == nil && research.hasNoJudgement) {
+                            Button { adding = true } label: {
+                                Label("新建", systemImage: "plus").labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold)).foregroundStyle(Color.tone(.accent))
+                                    .padding(.leading, 11).padding(.trailing, 15).frame(minHeight: 40).background(Color.tone(.side), in: Capsule()).frame(minHeight: 44).contentShape(.rect)
+                            }
+                            .buttonStyle(.plain).accessibilityLabel("新建研究项目")
+                        }
                     }
-                    Button { adding = true } label: {
-                        Label("新建", systemImage: "plus").labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold)).foregroundStyle(Color.tone(.accent))
-                            .padding(.leading, 11).padding(.trailing, 15).frame(minHeight: 40).background(Color.tone(.side), in: Capsule()).frame(minHeight: 44).contentShape(.rect)
-                    }
-                    .buttonStyle(.plain).accessibilityLabel("新建研究项目")
+                    .lineLimit(1).minimumScaleFactor(0.6)
                 }
-                .lineLimit(1).minimumScaleFactor(0.6)
+                .plainRow()
             }
-            .plainRow()
             if let problem = research.frontProblem { Note(text: problem, action: ("重试", { Task { await research.load(); await research.loadFront() } })).plainRow() }
             ForEach(outlines) { one in
                 Button { place.study(.project(one.id)) } label: { OutlineRow(outline: one) }
