@@ -34,7 +34,7 @@ import SparkCore
 
     init() {}
 
-    static func isOnPhone(_ id: String) -> Bool { id.hasPrefix(PhoneResearch.prefix) }
+    public static func isOnPhone(_ id: String) -> Bool { id.hasPrefix(PhoneResearch.prefix) }
 
     /// The library of this phone, once it is open.
     var phone: Connection? { session?.local.flatMap { $0.ended ? nil : $0 } }
