@@ -17,13 +17,13 @@ import SwiftUI
 
         let palette = look.palette
         func tone(_ tone: Tone) -> Color {
-            Color(nsColor: NSColor(name: nil) { appearance in
+            Color(nsColor: NSColor(name: nil) { @Sendable appearance in
                 let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
                 return NSColor(hex: tone.hex(palette, dark: dark))
             })
         }
         let colours = ShareColours(paper: tone(.paper), soft: tone(.soft), ink: tone(.ink), muted: tone(.muted), rule: tone(.rule), accent: tone(.accent),
-                                   onAccent: Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(hex: 0x14213D) : .white }),
+                                   onAccent: Color(nsColor: NSColor(name: nil) { @Sendable in $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(hex: 0x14213D) : .white }),
                                    warm: tone(.warm), segment: tone(.side))
         let sheet = ShareSheet(
             items: (extensionContext?.inputItems as? [NSExtensionItem]) ?? [],
@@ -31,7 +31,8 @@ import SwiftUI
             keeps: { ShareFolder.keeps($0) },
             message: { $0 is ShareFolder.Missing ? "没有找到 Spark 的文件夹。请先打开一次 Spark，再分享。" : Inbox.message($0) },
             save: { shared, choice in
-                guard let inbox else { throw ShareFolder.Missing() }
+                // Spark makes the folder. The sandbox does not let the extension do that.
+                guard let inbox, FileManager.default.fileExists(atPath: inbox.path) else { throw ShareFolder.Missing() }
                 _ = try inbox.add(title: choice.title, address: shared.address, text: shared.text, remark: choice.remark,
                                   files: shared.files, later: choice.later, shared: true)
             },
@@ -45,11 +46,20 @@ import SwiftUI
             later: { on in
                 Toggle("稍后再读", isOn: on).toggleStyle(ShareSwitch(on: tone(.signal), off: tone(.off)))
             })
-        let host = NSHostingView(rootView: sheet)
-        host.sizingOptions = [.preferredContentSize]
-        view = host
+        let content = NSHostingController(rootView: sheet)
+        content.sizingOptions = [.preferredContentSize]
+        addChild(content)
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 320))
+        content.view.frame = view.bounds
+        content.view.autoresizingMask = [.width, .height]
+        view.addSubview(content.view)
         if look.shade != .system { view.appearance = NSAppearance(named: look.shade == .dark ? .darkAqua : .aqua) }
-        preferredContentSize = host.fittingSize
+        preferredContentSize = view.frame.size
+    }
+
+    /// The window grows with the card, which is filled after it opened.
+    override func preferredContentSizeDidChange(for viewController: NSViewController) {
+        preferredContentSize = viewController.preferredContentSize
     }
 
     /// The font of articles is a file of the app around this extension.

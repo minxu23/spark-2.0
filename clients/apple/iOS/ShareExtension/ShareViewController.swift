@@ -17,7 +17,7 @@ final class ShareViewController: UIViewController {
         let palette = look.palette
         let colours = ShareColours(paper: .tone(.paper, of: palette), soft: .tone(.soft, of: palette), ink: .tone(.ink, of: palette),
                                    muted: .tone(.muted, of: palette), rule: .tone(.rule, of: palette), accent: .tone(.accent, of: palette),
-                                   onAccent: Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x14213D) : .white }),
+                                   onAccent: Color(uiColor: UIColor { @Sendable in $0.userInterfaceStyle == .dark ? UIColor(hex: 0x14213D) : .white }),
                                    warm: .tone(.warm, of: palette), segment: .tone(.side, of: palette))
         let sheet = ShareSheet(
             items: (extensionContext?.inputItems as? [NSExtensionItem]) ?? [],
