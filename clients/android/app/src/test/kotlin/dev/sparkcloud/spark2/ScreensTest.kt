@@ -1130,6 +1130,25 @@ let x = 1
         waitFor("已下载3篇到本机")
     }
 
+    @Test @Config(qualifiers = "zh-rCN-w750dp-h832dp-xhdpi") fun foldingKeepsWhatIsTicked() {
+        meeting()
+        start()
+        pair()
+        screen.runOnUiThread { app.session.librarySync.value!!.turn(false) }
+        screen.onNodeWithText("书架").performClick()
+        waitFor("全部资料")
+        screen.onNodeWithText("会议").performScrollTo().performClick()
+        waitFor("3个议题")
+        click("2026合成大会")
+        waitFor("选择")
+        click("选择")
+        click("全选")
+        waitFor("已选3项")
+        fold(isUpright = true)
+        screen.onNodeWithText("已选3项").assertIsDisplayed()
+        screen.onNodeWithText("下载到本机").assertIsDisplayed()
+    }
+
     private fun share(intent: Intent) = ActivityScenario.launch<ShareActivity>(intent.setClass(app, ShareActivity::class.java))
 
     @Test fun aSharedPageStandsInTheSheetBeforeItIsSaved() {

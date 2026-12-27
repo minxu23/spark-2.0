@@ -130,7 +130,8 @@ internal fun GatheredPages(connection: Connection, place: Place, category: Strin
                 val group = groups?.firstOrNull { it.name == name }
                 val back = { if (track != null) place.track = null else { place.gathering = null; place.picks.clear() } }
                 BackHandler(!covered) { back() }
-                Picking(place, choice, category + name, covered)
+                val tab = remember { place.tab }
+                Picking(place, choice, category + name, covered) { place.tab == tab && place.gathering == name }
                 SubTop("", back)
                 if (group == null) Inset { if (groups == null) Working("正在读取…") else Note(if (category == "会议") "这场会议已经不在资料库里。" else "这个节目已经不在资料库里。") }
                 else if (category == "会议") { if (track != null) TrackPage(connection, place, group, track) else MeetingPage(connection, place, group) }

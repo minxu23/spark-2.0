@@ -260,6 +260,8 @@ private fun RecentFocusRow(place: Place) {
     Column(Modifier.widthIn(max = 942.dp).fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
         if (cards.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
             val width = maxWidth
+            // Below the two columns of the page, the cards keep to its one column.
+            val column = if (width >= 880.dp) Modifier else Modifier.align(Alignment.TopCenter).widthIn(max = 708.dp).fillMaxWidth()
             // Side by side on a wide window, and a row to push along where they are more than fit.
             if (width >= 880.dp && cards.size > 3) LazyRow(contentPadding = PaddingValues(horizontal = 21.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(cards) { card -> Blue(card, Modifier.width(maxOf(240.dp, (width - 57.dp) / 3.2f))) { open(card) } }
@@ -267,7 +269,7 @@ private fun RecentFocusRow(place: Place) {
                 for (card in cards) Blue(card, Modifier.weight(1f).fillMaxHeight()) { open(card) }
             } else {
                 val pages = rememberPagerState { cards.size }
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(column, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     HorizontalPager(pages, contentPadding = PaddingValues(horizontal = 21.dp), pageSpacing = 12.dp, verticalAlignment = Alignment.Top) { at ->
                         cards.getOrNull(at)?.let { Blue(it, Modifier.fillMaxWidth()) { open(it) } }
                     }
@@ -405,7 +407,8 @@ internal fun ColumnScope.OrgPage(connection: dev.sparkcloud.spark2.core.Connecti
         if (orgs.isEmpty()) item("none") { Inset { Note("还没有跟踪的机构", "添加机构") { place.over = Place.Over.Orgs } } }
         for (org in orgs) item("org ${org.id}") {
             Column(Modifier.widthIn(max = 942.dp).fillMaxWidth()) {
-                Inset {
+                // As wide as the changes below, so that the count ends where they do.
+                Box(Modifier.padding(horizontal = 21.dp, vertical = 8.dp)) {
                     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                         Text(org.name, Modifier.weight(1f).semantics { heading() }, style = Spark.row, fontWeight = FontWeight.Bold)
                         if (org.changes.isNotEmpty()) Meta("${org.changes.size}处变化")
