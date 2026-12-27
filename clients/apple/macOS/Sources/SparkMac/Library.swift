@@ -126,6 +126,10 @@ extension Article {
               let at = path.lastIndex(of: "播客"), path.count > at + 2 else { return nil }
         return path[...(at + 1)].joined(separator: "/")
     }
+    /// The source as people read it: without the folders that Spark 1.0 keeps for its own order.
+    var sourceWord: String {
+        source.split(separator: "/").filter { !["根目录遗留", "旧版产物", "topics"].contains($0) }.joined(separator: "/")
+    }
     /// The word that lists show for it.
     var kindWord: String { isRoundup ? "主题综述" : kind }
     var place: String {

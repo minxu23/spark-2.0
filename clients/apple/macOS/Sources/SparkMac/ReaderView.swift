@@ -139,7 +139,7 @@ struct ReaderView: View {
                         }
                 }
             }.frame(minHeight: 30)
-            Text(isBrief ? "今日简报　 /　 12 月 15 日" : "\(article.source)　/　\(article.kind)").font(.system(size: 12, weight: .semibold))
+            Text(isBrief ? "今日简报　 /　 12 月 15 日" : [article.sourceWord, article.kind].filter { !$0.isEmpty }.joined(separator: "　/　")).font(.system(size: 12, weight: .semibold))
                 .tracking(1.2).foregroundStyle(prefs.accent)
             if isBrief {
                 Text(article.title).font(prefs.briefFont(34 * style.scale, .bold)).tracking(-1).chineseSigns(prefs.briefHeading)
@@ -219,7 +219,7 @@ struct ReaderRecommendations: View {
                 ZStack(alignment: .topTrailing) {
                     Button { workspace.open(item) } label: {
                         VStack(alignment: .leading, spacing: 7) {
-                            Text(item.kind + "　·　" + item.source).font(.system(size: 12)).foregroundStyle(prefs.accent).padding(.trailing, 25).frame(minHeight: 20.4)
+                            Text([item.kind, item.sourceWord].filter { !$0.isEmpty }.joined(separator: "　·　")).font(.system(size: 12)).foregroundStyle(prefs.accent).padding(.trailing, 25).frame(minHeight: 20.4)
                             Text(item.title).font(.system(size: 15, weight: .bold)).lineSpacing(5).frame(minHeight: 23.25)
                             Text(entry.reason).font(.system(size: 13)).foregroundStyle(Theme.muted)
                                 .lineSpacing(6).lineLimit(2).frame(minHeight: 22).offset(y: 3)

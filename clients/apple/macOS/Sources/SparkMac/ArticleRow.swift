@@ -13,8 +13,8 @@ struct ArticleRow: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Text(article.kindWord).font(.caption.weight(.medium)).fixedSize()
-                    if !article.source.isEmpty {
-                        Text(article.source).font(.caption).lineLimit(1).truncationMode(.middle)
+                    if !article.sourceWord.isEmpty {
+                        Text(article.sourceWord).font(.caption).lineLimit(1).truncationMode(.middle)
                     }
                 }.foregroundStyle(Theme.muted)
                 Text(article.title).font(.headline)

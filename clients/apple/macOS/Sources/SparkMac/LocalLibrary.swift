@@ -446,7 +446,8 @@ extension Article {
 
     static func shelfSummary(_ parts:[String], title:String) -> String {
         for part in parts.prefix(30) {
-            for line in part.prefix(4096).split(separator:"\n") {
+            // A comment is for programs, also where it runs over several lines or is cut off.
+            for line in String(part.prefix(4096)).replacing(/(?s)<!--.*?(-->|$)/, with: "").split(separator:"\n") {
                 var text = line.trimmingCharacters(in:.whitespaces)
                 if text.hasPrefix("#") || text.hasPrefix("> 来源") || text.hasPrefix("- 发布时间") || text.hasPrefix("- 收录时间") || text.hasPrefix("- 播出时间") || text.hasPrefix("生成时间：") { continue }
                 text = text.replacing(summaryLink) { match in
