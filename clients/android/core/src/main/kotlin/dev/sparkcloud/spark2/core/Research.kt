@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -211,7 +212,9 @@ class ResearchText(val id: String, val title: String, val origin: String = "", v
 @Serializable
 internal class ResearchPage(val project: ResearchProject, val records: List<ResearchRecord>, val next: Int? = null, val view: String = "", val reset: Boolean = false,
                             val members: List<Member> = emptyList(), val materials: List<ResearchMaterial> = emptyList(), val today: String = "", val due: List<ResearchDue> = emptyList(),
-                            /** Figures whose material this person may not see. */ val locked: List<String> = emptyList()) {
+                            /** Figures whose material this person may not see. */ val locked: List<String> = emptyList(),
+                            /** Records that the phone and the Mac each changed. Only a project of this phone has any. */
+                            val conflicts: List<List<ResearchRecord>> = emptyList(), val overtaken: List<ResearchOvertaken> = emptyList()) {
     @Serializable
     class Member(val member: String, val name: String = "", val active: Boolean = true)
 }
@@ -220,10 +223,14 @@ internal class ResearchPage(val project: ResearchProject, val records: List<Rese
 internal class ResearchReceipt(val id: String, val rev: Int, val material: String? = null)
 
 /** A change of one record. [base] is the version that it was made from, or 0 for a new one. */
-internal class ResearchChange(val type: String, val id: String, val base: Int, val data: Map<String, JsonElement>) {
+internal class ResearchChange(val type: String, val id: String, val base: Int, /** Null deletes, which only the phone's own projects are asked for. */ val data: Map<String, JsonElement>?) {
     val key get() = "$type:$id"
-    val field get() = JsonObject(mapOf("type" to JsonPrimitive(type), "id" to JsonPrimitive(id), "base" to JsonPrimitive(base), "data" to JsonObject(data)))
+    val field get() = JsonObject(mapOf("type" to JsonPrimitive(type), "id" to JsonPrimitive(id), "base" to JsonPrimitive(base), "data" to (data?.let(::JsonObject) ?: JsonNull)))
 }
+
+/** A change that the phone or the Mac made to a record while the other made later ones, so that it no longer shows. */
+@Serializable
+data class ResearchOvertaken(val lost: ResearchRecord, val current: ResearchRecord, val lostOnMac: Boolean)
 
 /**
  * The research projects that live on this phone, and those of the connected service with the rights that the person has there.
@@ -360,6 +367,12 @@ class Research internal constructor(internal val session: MobileSession) {
         return page.state.value.document?.takeIf { !page.host.ended && it.owner == page.host.info.member }?.let { Source(page.key.there, it) }
     }
 
+    /** The sync with the Mac wrote into the projects of this phone. */
+    internal suspend fun phoneChanged() {
+        loadPhone()
+        open.values.filter { isOnPhone(it.id) && it.state.value.loaded }.toList().forEach { it.load() }
+    }
+
     /** Takes away all that came from a service. The pages still hold the files, so these stay and are empty. */
     internal fun dropService() {
         round += 1
@@ -456,6 +469,11 @@ class Research internal constructor(internal val session: MobileSession) {
 
 /** One project that is open. */
 class ResearchFile internal constructor(private val research: Research, val id: String) {
+    /** Versions of one record that the person has to choose from. [overtaken] is set when one side changed it more often. */
+    class Clash(val versions: List<ResearchRecord>, val overtaken: ResearchOvertaken? = null) {
+        val key get() = versions[0].key
+    }
+
     class Proof(val link: ResearchRecord, val evidence: ResearchRecord, /** Null when the person may not see it. */ val material: ResearchMaterial?) {
         val relation get() = link.text("relation")
         internal val position get() = evidence.data?.get("position") as? JsonObject
@@ -467,8 +485,22 @@ class ResearchFile internal constructor(private val research: Research, val id: 
 
     data class State(val project: ResearchProject? = null, private val records: Map<String, ResearchRecord> = emptyMap(), val materials: List<ResearchMaterial> = emptyList(), val people: Map<String, String> = emptyMap(),
                      val today: String = "", val due: List<ResearchDue> = emptyList(), private val locked: Set<String> = emptySet(), val loaded: Boolean = false, val loading: Boolean = false,
-                     val problem: String? = null, /** It is not there for this person any more. */ val isGone: Boolean = false) {
+                     val problem: String? = null, /** It is not there for this person any more. */ val isGone: Boolean = false,
+                     /** Those that the person can settle here. */ val clashes: List<Clash> = emptyList()) {
         internal val all get() = records
+
+        /** What a version says, for the person who chooses between two. */
+        fun words(version: ResearchRecord): List<String> {
+            if (version.data == null) return listOf("删掉了这一条")
+            return when (version.type) {
+                "thesis" -> listOf(version.text("statement"), ResearchWords.status(version.text("status")), version.text("nextReview").ifEmpty { null }?.let { "下次复核$it" }.orEmpty(), version.text("reason"))
+                "task" -> listOf(version.text("question"), if (version.text("state") == "closed") "已完成" else "未完成", version.text("due"), version.text("closing"))
+                "observation" -> listOf(value(version), version.period)
+                "metric" -> listOf(version.text("name"), version.text("unit"))
+                "link" -> listOf(ResearchWords.relations[version.text("relation")] ?: version.text("relation"))
+                else -> listOf(ResearchPlaces.title(version.data["position"] as? JsonObject))
+            }.filter { it.isNotEmpty() }
+        }
         fun current(type: String) = records.values.filter { it.type == type && it.data != null }
         fun record(type: String, id: String) = records["$type:$id"]?.takeIf { it.data != null }
 
@@ -584,7 +616,8 @@ class ResearchFile internal constructor(private val research: Research, val id: 
             view = shown
             seen = records.values.maxOfOrNull { it.seq } ?: 0
             texts.keys.retainAll(last.materials.filter { it.readable }.mapTo(HashSet()) { it.id })
-            _state.value = State(last.project, records, last.materials, last.members.filter { it.active }.associate { it.member to it.name }, last.today, last.due, last.locked.toSet(), loaded = true)
+            val clashes = last.conflicts.filter { it.isNotEmpty() }.map { Clash(it) } + last.overtaken.map { Clash(listOf(it.lost, it.current), it) }
+            _state.value = State(last.project, records, last.materials, last.members.filter { it.active }.associate { it.member to it.name }, last.today, last.due, last.locked.toSet(), loaded = true, clashes = clashes)
         } catch (stopped: CancellationException) {
             if (mine == round) _state.update { it.copy(loading = false) }
             throw stopped
@@ -671,6 +704,26 @@ class ResearchFile internal constructor(private val research: Research, val id: 
     private fun tidy(vararg data: Pair<String, JsonElement?>): Map<String, JsonElement> = data.mapNotNull { (name, value) -> value?.let { name to it } }.toMap()
     private fun words(text: String) = text.trim().takeIf(SparkText::hasVisibleText)?.let(::JsonPrimitive)
     private fun isTooLong(text: String, limit: Int) = text.trim().let { it.codePointCount(0, it.length) > limit }
+
+    /** Keeps this version of a record that the phone and the Mac each changed. */
+    suspend fun settle(version: ResearchRecord, clash: Clash): String? {
+        val over = clash.overtaken ?: return keep(version, version.rev)
+        // What shows now stays, and nothing has to be written.
+        if (version != over.current) keep(version, over.current.rev)?.let { return it }
+        val store = session.library?.studies ?: return Research.GONE
+        try { store.settled(id, clash.key) } catch (_: java.io.IOException) { return Research.message(ReadingProblem(ReadingProblem.Kind.REFUSED, 500, "storage_failed")) }
+        load()
+        return null
+    }
+
+    private suspend fun keep(version: ResearchRecord, base: Int): String? {
+        val note = JsonPrimitive("手机和Mac都改过，对照后保留这一版。")
+        var data: Map<String, JsonElement>? = version.data?.minus("snapshot")
+        if (version.type == "thesis") data = data?.plus("reason" to note)
+        if (version.type == "observation") data = data?.plus("correction" to note)
+        // Both versions say the same number. Which one was chosen tells them apart.
+        return write(listOf("settle", version.key, version.data.toString()).joinToString("\u0000")) { listOf(ResearchChange(version.type, version.id, base, data)) }
+    }
 
     /** Keeps the status, the next day and the reason of a review together. Everything else stays as the latest version has it. */
     suspend fun review(thesis: ResearchRecord, status: String, next: LocalDate?, reason: String): String? {

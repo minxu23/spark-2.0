@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.MobileSession.Pairing
 import dev.sparkcloud.spark2.core.PairingLink
+import dev.sparkcloud.spark2.core.ServiceMode
 
 /** The steps after a code was read: agree, compare the digits, wait for the computer. */
 @Composable
@@ -59,11 +60,11 @@ fun PairingScreen(session: MobileSession, pairing: Pairing) {
         when (pairing) {
             is Pairing.Confirm -> {
                 Confirmation(session, pairing.link, label, { label = it }, remember) { remember = it }
-                PrimaryButton("配对") { session.confirmPairing(label, remember) }
+                PrimaryButton(if (pairing.link.service == ServiceMode.PERSONAL) "配对并同步" else "配对") { session.confirmPairing(label, remember) }
             }
-            is Pairing.Sending -> Working("正在联系服务…")
+            is Pairing.Sending -> Working(if (pairing.link.service == ServiceMode.PERSONAL) "正在联系 Mac…" else "正在联系服务…")
             is Pairing.Uncertain -> {
-                Note("没有收到服务的答复，配对可能已经送达。请重试，不用重新扫码。")
+                Note("没有收到${if (pairing.link.service == ServiceMode.PERSONAL) " Mac " else "服务"}的答复，配对可能已经送达。请重试，不用重新扫码。")
                 PrimaryButton("重试") { session.confirmPairing(label, remember) }
             }
             is Pairing.Waiting -> {
@@ -72,7 +73,7 @@ fun PairingScreen(session: MobileSession, pairing: Pairing) {
                 Text(digits, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Spark.colors.soft).padding(vertical = 12.dp)
                     .semantics { contentDescription = digits.toList().joinToString(" ") },
                      fontSize = 56.sp, lineHeight = 68.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center)
-                Text("到电脑上确认显示的数字和这里一致，再点「允许」。数字不同就点「拒绝」。")
+                Text("到${if (pairing.status.service == ServiceMode.PERSONAL.key) " Mac 上" else "电脑上"}确认显示的数字和这里一致，再点「允许」。数字不同就点「拒绝」。")
                 Working("${timeText(pairing.status.expires)}前有效")
             }
             is Pairing.Failed -> {
@@ -93,7 +94,8 @@ fun PairingScreen(session: MobileSession, pairing: Pairing) {
 private fun Confirmation(session: MobileSession, link: PairingLink, label: String, rename: (String) -> Unit,
                          remember: Boolean, keep: (Boolean) -> Unit) {
     val connection by session.connection.collectAsStateWithLifecycle()
-    Heading("连接 ${link.service.title}？")
+    val isMac = link.service == ServiceMode.PERSONAL
+    Heading(if (isMac) "和你的 Mac 同步？" else "连接 ${link.service.title}？")
     Panel {
         Fact("地址", link.route.hosts.joinToString("\n"))
         Fact("证书", if (link.route.certificate == null) "由系统核对的公开证书" else "只接受二维码写明的那一张")
@@ -101,10 +103,14 @@ private fun Confirmation(session: MobileSession, link: PairingLink, label: Strin
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Meta("设备名")
         Field(label, rename, "设备名")
-        Meta("电脑上会显示这个名字。")
+        Meta(if (isMac) "Mac 上会显示这个名字。" else "电脑上会显示这个名字。")
     }
-    Toggle("在这台设备上保持连接", "凭据加密后存在这台设备上，30天内有效。不打开时，退出 App 后需要重新配对。", remember, change = keep)
-    connection?.let { Note("配对成功后，会断开现在的 ${it.service.title}。") }
+    if (isMac && session.mac?.state?.value?.isPaired == true) Note("配对成功后，会换掉现在配对的 Mac，手机上的内容从此和新的这台同步。")
+    if (isMac) Meta("Mac 资料库里的文章、划线笔记和研究项目会同步到这部手机，手机上收集和改过的也会传回 Mac。凭据加密后存在这部手机上，超过30天没有联系需要重新配对。")
+    else {
+        Toggle("在这台设备上保持连接", "凭据加密后存在这台设备上，30天内有效。不打开时，退出 App 后需要重新配对。", remember, change = keep)
+        connection?.let { Note("配对成功后，会断开现在的 ${it.service.title}。") }
+    }
 }
 
 @Composable

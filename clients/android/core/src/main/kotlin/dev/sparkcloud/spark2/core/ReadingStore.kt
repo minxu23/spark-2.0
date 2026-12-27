@@ -145,6 +145,9 @@ class ReadingStore internal constructor(folder: File?, internal val identity: Id
     init { load() }
 
     /** Never writes over a file it could not read: a newer Spark may have written it. */
+    /** False while the file cannot be read, and then an empty record says nothing about what the person did. */
+    internal fun isReadable() = load()
+
     private fun load(): Boolean {
         if (loaded) return true
         val data = try { file?.contents() } catch (_: IOException) {

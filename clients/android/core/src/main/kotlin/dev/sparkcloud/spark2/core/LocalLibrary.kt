@@ -605,6 +605,19 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     internal class Whole(val title: String, val body: String, val files: List<NamedFile>, val digest: String, val fileDigest: String)
 
+    /** An article on its way to the Mac. Its files stay on disk until they are sent. */
+    internal class Leaving(val title: String, val body: String, val files: List<Piece>, val digest: String, val fileDigest: String)
+
+    internal class Piece(val name: String, val digest: String, val file: File)
+
+    internal suspend fun leaving(id: String): Leaving? = work {
+        val entry = entries[id] ?: return@work null
+        val body = text(entry)
+        val files = entry.files.map { Piece(it.name, it.digest, File(File(folder(id), "files"), it.digest)) }
+        if (files.any { !it.file.isFile }) throw Problem(Problem.Kind.MISSING)
+        Leaving(entry.title, body, files, digest(entry.title, body), fileDigest(entry.files.map { it.name to it.digest }))
+    }
+
     internal suspend fun all(): List<Entry> = work { entries.values.sortedWith(compareBy({ it.created }, { it.id })) }
 
     internal suspend fun linked(link: String, known: Set<String>, origin: String): String? = work {
@@ -620,6 +633,85 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     internal suspend fun isBroken(id: String): Boolean = work { id !in entries && isName(id) && folder(id).exists() }
 
     internal suspend fun whole(id: String): Whole? = work { entries[id]?.let(::whole) }
+
+    // The other side of a synchronization with the person's own Mac
+
+    /** The digests of the title with the text and of the files. Null when the article is not here. */
+    internal suspend fun digests(id: String): MacShare.Known? = work {
+        val entry = entries[id] ?: return@work null
+        val body = try { text(entry) } catch (problem: Problem) { if (problem.kind == Problem.Kind.MISSING) return@work null else throw problem }
+        MacShare.Known(digest(entry.title, body), fileDigest(entry.files.map { it.name to it.digest }), true)
+    }
+
+    /** The Mac has it now, so it goes to no service. False when it belongs to one already. */
+    /**
+     * The articles that a service has, or is being sent, by the records on this phone. They count also while the service cannot
+     * be reached or is disconnected. Null when a record cannot be read.
+     */
+    internal suspend fun heldByServices(): Set<String>? = work {
+        val records = File(root, "Sync").listFiles().orEmpty().filter { it.isFile && ('.' !in it.name || it.name.endsWith(".sending")) }
+        records.flatMapTo(HashSet<String>()) { record ->
+            val all = try { record.contents()?.let { decodeOrNull<JsonObject>(String(it)) } } catch (_: IOException) { null } ?: return@work null
+            if (record.name.endsWith(".sending")) all.keys else (all["pairs"] as? JsonObject)?.keys.orEmpty()
+        }
+    }
+
+    internal suspend fun claim(id: String): Boolean = work {
+        val entry = entries[id]?.takeIf { it.origin == null || it.origin == MAC } ?: return@work false
+        save(entry.copy(origin = MAC))
+        true
+    }
+
+    /**
+     * Takes in an article of the person's own Mac. Its new files lie at [arrived], by their digests, and are moved from there.
+     * Null when the article here is no longer the one it was compared with.
+     */
+    internal suspend fun receive(new: MacShare.Article, arrived: Map<String, File>, over: Int?): Int? = work {
+        val old = entries[new.id]
+        if (old?.rev != over || old?.archived == true) return@work null
+        val files = new.files.map { Entry.Attached(it.name, it.digest, it.size.toInt()) }
+        // Writing a new text makes a summary of its own, and the Mac cuts it off after some words.
+        val kept = old?.summary.orEmpty()
+        val summary = if (new.summary.isNotEmpty() && kept.startsWith(new.summary)) kept else new.summary
+        fun describe(entry: Entry) = entry.copy(files = files, category = new.category, source = new.source, summary = summary, updated = new.updated, link = new.link, author = new.author,
+                                                published = new.published, seconds = new.seconds, track = new.track, number = new.number, writer = entry.writer ?: new.writer, origin = MAC, page = null)
+        fun fill(place: File) = writing {
+            for (digest in files.map { it.digest }.toSet()) {
+                val target = File(place, digest)
+                if (target.exists()) continue
+                val source = arrived[digest] ?: throw Problem(Problem.Kind.MISSING)
+                Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            }
+        }
+        if (old == null) {
+            val entry = describe(Entry(id = new.id, title = new.title, rev = 1, created = new.created, updated = new.updated))
+            val making = File(documents, ".new-" + UUID.randomUUID())
+            try {
+                writing {
+                    File(making, "files").makeFolder()
+                    fill(File(making, "files"))
+                    File(making, "body-1.md").replace(new.body.toByteArray())
+                    File(making, "entry.json").replace(json.encodeToString(entry).toByteArray())
+                    if (folder(entry.id).exists()) throw IOException("there already")
+                    Files.move(making.toPath(), folder(entry.id).toPath(), StandardCopyOption.ATOMIC_MOVE)
+                }
+            } finally {
+                making.deleteRecursively()
+            }
+            grave(entry.id).delete()
+            entries[entry.id] = entry
+            changedLists()
+            changed?.invoke()
+            return@work 1
+        }
+        val place = File(folder(new.id), "files")
+        writing { place.makeFolder() }
+        fill(place)
+        val entry = replace(old, new.title, new.body, ::describe)
+        val left = files.map { it.digest }.toSet()
+        old.files.filter { it.digest !in left }.forEach { File(place, it.digest).delete() }
+        entry.rev
+    }
 
     private fun whole(entry: Entry): Whole {
         val body = text(entry)
@@ -1121,7 +1213,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             if (row?.away == ShelfItem.Away.SHARED) return@mapNotNull null
             val state = states[entry.id]
             // Nothing is sent of an account that is not connected.
-            if (row == null && !(listOfNotNull(entries[entry.id]?.origin) + state?.accounts.orEmpty()).all { it in here || it == LibrarySync.EPISODE }) return@mapNotNull null
+            if (row == null && !(listOfNotNull(entries[entry.id]?.origin) + state?.accounts.orEmpty()).all { it in here || it == LibrarySync.EPISODE || it == MAC }) return@mapNotNull null
             val opened = state?.opened?.takeIf { it >= since }
             // What was moved here from elsewhere keeps the day on which it was collected.
             val clipped = minOf(entry.created, entry.updated).takeIf { entry.category == "剪藏" && it >= since }
@@ -1140,7 +1232,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             val row = if (away) lists.rows[entry.id] ?: return@mapNotNull null else null
             if (row?.away == ShelfItem.Away.SHARED) return@mapNotNull null
             val stored = if (away) null else entries[entry.id]
-            if (row == null && !(listOfNotNull(stored?.origin) + states[entry.id]?.accounts.orEmpty()).all { it in here || it == LibrarySync.EPISODE }) return@mapNotNull null
+            if (row == null && !(listOfNotNull(stored?.origin) + states[entry.id]?.accounts.orEmpty()).all { it in here || it == LibrarySync.EPISODE || it == MAC }) return@mapNotNull null
             val moment = stored?.published ?: minOf(entry.created, entry.updated)
             if (moment < since || !(entry.source.contains(name, ignoreCase = true) || entry.title.contains(name, ignoreCase = true))) return@mapNotNull null
             Seen(row?.key ?: ShelfItem.Key(ResourceKind.DOC, entry.id), entry.title, entry.source, if (row == null) beginning(entry) else entry.summary, moment, false, false)
@@ -1185,14 +1277,15 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     /** The accounts whose words a model saw: those of the articles, and those of the notes on them. */
     internal suspend fun accounts(articles: Collection<String>, states: Map<String, State>): Set<String> = work {
         // The person's own episodes belong to no account of a service.
-        (articles.mapNotNull { entries[it]?.origin } + articles.flatMap { states[it]?.accounts.orEmpty() }).toSet() - LibrarySync.EPISODE
+        (articles.mapNotNull { entries[it]?.origin } + articles.flatMap { states[it]?.accounts.orEmpty() }).toSet() - LibrarySync.EPISODE - MAC
     }
 
     /** Stores a finished report. The same one again changes nothing. */
     internal suspend fun report(id: String, title: String, body: String, summary: String, writer: String, sources: List<String>, accounts: Set<String>,
                                 category: String = "报告", source: String = "复盘"): Entry = work {
+        val fromMac = sources.any { entries[it]?.origin == MAC }
         entries[id] ?: create(Entry(id = id, title = title.firstPoints(TITLE_LIMIT), rev = 1, created = clock(), updated = clock(), category = category, source = source, summary = summary.firstPoints(160),
-                                    writer = writer.ifEmpty { null }, origin = origin(accounts), sources = sources), body, emptyList())
+                                    writer = writer.ifEmpty { null }, origin = origin(if (fromMac) accounts + MAC else accounts), sources = sources), body, emptyList())
     }
 
     /** Adds answers to the end of an article. Those made of the words of an account must not reach another one. Null when it is gone. */
@@ -1466,7 +1559,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         private const val PAGE = 100
         /** Nobody reads on after that many, and looking on would take long for a common word. */
         internal const val MOST_FOUND = 150
-        private val CATEGORIES = ShelfFilter.CATEGORIES + "简报"
+        /** The origin of what came from the person's own Mac, or has gone there. No account of a service gets it. */
+        internal const val MAC = "mac"
+        internal val CATEGORIES = ShelfFilter.CATEGORIES + "简报"
         private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
         internal val ROUTE = ServiceRoute(listOf("https://library.invalid"))
         internal val INFO = Capabilities(1, "local", "team", MEMBER, "owner", true, Capabilities.Lists(1, labels = true, filters = true, lists = true, brief = true))

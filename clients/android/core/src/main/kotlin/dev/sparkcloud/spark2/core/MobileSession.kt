@@ -481,6 +481,8 @@ class MobileSession(
     /** Where the reading state of paired services lies. */
     private val notes: File? = null,
     internal val standalone: Standalone? = null,
+    /** Where the credential of the person's own Mac lies. Without it there is no sync with a Mac. */
+    macStore: DeviceStore? = null,
     internal val now: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
     sealed interface Pairing {
@@ -541,6 +543,9 @@ class MobileSession(
     internal val studies = Research(this)
     /** Research projects: those of this phone, and those of a service that opens them to phones. */
     val research: Research? get() = studies.takeIf { library != null || it.service != null }
+
+    /** Keeps the library of this phone and that of the person's own Mac alike. */
+    val mac: MacSync? = if (standalone == null || macStore == null) null else MacSync(this, standalone.library, macStore, transport)
 
     private val _librarySync = MutableStateFlow<LibrarySync?>(null)
     /** Keeps the library of this phone and the connected service alike. */
@@ -625,11 +630,13 @@ class MobileSession(
             local?.clipper?.run()
             begin()
         }
+        mac?.resume()
         reconnect()
     }
 
     /** The network or the person came back. What waited for the service goes on. */
     fun reconnect() {
+        mac?.let { scope.launch { it.run() } }
         val connection = _connection.value
         if (connection == null) {
             if (_restoreProblem.value != null && !_restoring.value) restore()
@@ -642,6 +649,7 @@ class MobileSession(
 
     /** What the reader did last goes to the service before the app sleeps. */
     suspend fun leave() {
+        mac?.rest()
         flush()
         local?.clipper?.leave()
         val connection = _connection.value ?: return
@@ -693,12 +701,56 @@ class MobileSession(
         val name = label.trim().let { it.substring(0, it.offsetByCodePoints(0, minOf(60, it.codePointCount(0, it.length)))) }
         val chosen = credential
         work?.cancel()
+        if (link.service == ServiceMode.PERSONAL) {
+            // The service keeps its credential, whatever becomes of this.
+            waiting = null
+            replaced = null
+        }
         work = scope.launch {
             try {
                 val paired = ReadingClient.pair(link, name.ifEmpty { "手机" }, chosen, transport, background)
-                wait(paired.client, paired.token, link.service, paired.status, remember)
+                if (link.service == ServiceMode.PERSONAL) waitForMac(paired.client, paired.token, paired.status)
+                else wait(paired.client, paired.token, link.service, paired.status, remember)
             } catch (problem: ReadingProblem) {
                 if (problem.kind == Kind.LOST) _pairing.value = Pairing.Uncertain(link) else endPairing(pairingMessage(problem, link))
+            }
+        }
+    }
+
+    /** The person allows this phone on the Mac. Nothing of a connected service changes. */
+    private suspend fun waitForMac(client: ReadingClient, token: String, first: PairingStatus) {
+        waiting = Waiter(client, token)
+        var status = first
+        while (true) {
+            when (status.state) {
+                PairingStatus.State.ALLOWED -> {
+                    if (mac?.adopt(SavedDevice(ServiceMode.PERSONAL, client.route, token)) != true) {
+                        try { client.leave() } catch (_: ReadingProblem) {}
+                        return endPairing(if (mac == null) "这部手机上没有资料库，不能与 Mac 同步。" else NOT_KEPT_MAC)
+                    }
+                    waiting = null
+                    _pairing.value = null
+                    credential = ""
+                    work = null
+                    showLibrary()
+                    mac?.resume()
+                    // The check of a saved service gave way to this pairing.
+                    if (_connection.value == null) restore()
+                    return
+                }
+                PairingStatus.State.DENIED -> return endPairing("配对被拒绝。请核对数字，在 Mac 上重新生成二维码再试。")
+                PairingStatus.State.WAITING -> {
+                    if (status.digits == null) return endPairing(message(ReadingProblem(Kind.UNREADABLE)))
+                    _pairing.value = Pairing.Waiting(status)
+                }
+            }
+            delay(2000)
+            try {
+                status = client.status()
+            } catch (problem: ReadingProblem) {
+                if (!problem.endsSession) continue
+                val late = status.state == PairingStatus.State.WAITING && status.expires < now()
+                return endPairing(if (late) "等待确认已超过五分钟。请在 Mac 上重新生成二维码。" else "配对请求已失效。请在 Mac 上重新生成二维码。")
             }
         }
     }
@@ -959,10 +1011,13 @@ class MobileSession(
 
     internal companion object {
         const val NOT_KEPT = "无法在这台设备上安全保存凭据，退出 App 后需要重新配对。"
+        const val NOT_KEPT_MAC = "无法在这部手机上安全保存凭据，没有配对。"
         const val EXPIRED = "这台设备的授权满30天，已经到期。重新配对同一个账号后，这里的划线、笔记和阅读位置都还在。"
         const val ENDED = "这台设备的授权已结束，可能已过期或被解除。请重新配对。"
 
         fun pairingMessage(problem: ReadingProblem, link: PairingLink): String = when {
+            link.service == ServiceMode.PERSONAL && problem.kind == Kind.UNREACHABLE -> "连不上 Mac。请确认手机和 Mac 在同一个局域网，Mac 上的 Spark 开着，「与手机和平板同步」已打开。"
+            link.service == ServiceMode.PERSONAL && problem.kind == Kind.CERTIFICATE -> "Mac 的证书与二维码不一致，已停止连接，没有发出配对码。请在 Mac 上重新生成二维码。"
             problem.reason == "pairing_used" -> "配对码已被使用。如果不是你操作的，请在电脑上拒绝那个请求，再重新生成二维码。"
             problem.reason == "invalid_pairing" || problem.reason == "invalid_credential" -> "配对码已过期或已作废。请重新生成二维码。"
             problem.reason == "access_denied" -> "这个账号不能配对设备，或已经失去访问权限。"

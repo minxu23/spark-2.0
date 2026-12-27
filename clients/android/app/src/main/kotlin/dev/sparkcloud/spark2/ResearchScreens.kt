@@ -138,6 +138,7 @@ internal fun ColumnScope.ProjectPage(place: Place, look: Side.Project, back: () 
         state.problem?.let { item("problem") { Inset { if (state.isGone) Note(it) else Note(it, "重试") { scope.launch { file.load() } } } } }
         if (project == null) { if (state.problem == null) item("loading") { Inset { Working("正在读取…") } }; return@ResearchLines }
         item("name") { Wide { Text(project.name, Modifier.padding(top = 8.dp), style = Spark.heading); Meta(listOfNotNull(project.topic, if (state.isOnPhone) "存在这部手机" else null, if (project.isOpen) null else "只能查看").joinToString("，"), Modifier.padding(top = 4.dp, bottom = 6.dp)) } }
+        if (look.part == Side.Project.Part.OVERVIEW) clashes(state, file, state.clashes)
         when (look.part) {
             Side.Project.Part.OVERVIEW -> {
                 overview(state, place, file)
@@ -171,6 +172,33 @@ internal fun ColumnScope.ProjectPage(place: Place, look: Side.Project, back: () 
                 }
             }
         }
+    }
+}
+
+/** Records that the phone and the Mac each changed. The person says which version counts. */
+private fun LazyListScope.clashes(state: ResearchFile.State, file: ResearchFile, clashes: List<ResearchFile.Clash>) {
+    if (clashes.isEmpty()) return
+    item("clashes title") { SectionTitle("手机和 Mac 都改过") }
+    items(clashes, { "clash ${it.key}" }) { clash -> ClashRows(state, file, clash) }
+}
+
+@Composable
+private fun ClashRows(state: ResearchFile.State, file: ResearchFile, clash: ResearchFile.Clash) = Wide {
+    var problem by remember(clash.key) { mutableStateOf<String?>(null) }
+    var isSaving by remember(clash.key) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    problem?.let { Note(it) }
+    clash.versions.forEachIndexed { index, version ->
+        Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(6.dp)) {
+            val over = clash.overtaken
+            Meta(if (over == null) "第${index + 1}版，${shortDay(version.at)}改的"
+                 else (if ((index == 0) == over.lostOnMac) "Mac " else "手机") + "上改的，${shortDay(version.at)}" + (if (index == 1) "，现在显示的" else ""))
+            Text(state.words(version).joinToString("\n"))
+            if (state.project?.isOpen == true) PlainButton(if (isSaving) "正在保存…" else "保留这一版") {
+                if (!isSaving) { isSaving = true; scope.launch { problem = file.settle(version, clash); isSaving = false } }
+            }
+        }
+        HorizontalDivider(color = Spark.colors.rule)
     }
 }
 
@@ -220,7 +248,7 @@ private fun UploadRow(project: String) {
         }
     }
     if (asks) Question({ asks = false }, { PlainButton("传到$name") { asks = false; sending.run({}) { research.upload(project) } } }, dismissButton = { PlainButton("取消") { asks = false } }, title = { Text("把这个项目传到$name？") },
-                       text = { Text("判断、证据、待办、指标、日记和引用的原文会一起传上去，参与这个项目的人能读到原文。手机上的这一份保留，之后两边不再互相同步。") })
+                       text = { Text("判断、证据、待办、指标、日记和引用的原文会一起传上去，参与这个项目的人能读到原文。Mac 上添的条件、信号和研究对象不传。手机上的这一份保留，之后两边不再互相同步。") })
 }
 
 @Composable
@@ -252,6 +280,7 @@ internal fun ColumnScope.JudgementPage(place: Place, look: Side.Judgement, back:
         val project = state.project ?: return@ResearchLines run { if (state.problem == null) item("loading") { Inset { Working("正在读取…") } } }
         val one = state.record("thesis", look.id) ?: return@ResearchLines run { item("gone") { Inset { Note("这条判断已被删除。") } } }
         val next = one.text("nextReview")
+        clashes(state, file, state.clashes.filter { it.versions.first().type == "thesis" && it.versions.first().id == one.id })
         item("head") {
             Wide {
                 Meta(project.name, Modifier.padding(top = 10.dp))

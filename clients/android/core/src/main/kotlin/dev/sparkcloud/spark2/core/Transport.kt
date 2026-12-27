@@ -71,12 +71,13 @@ class ReadingProblem(val kind: Kind, val status: Int = 0, val reason: String? = 
 /** One HTTPS exchange. The certificate rule belongs to the request, never to the whole app. */
 fun interface Transport {
     /** [connect] covers finding the address and the handshake, [total] everything. Both in seconds. */
-    data class Limits(val connect: Long, val total: Long)
+    data class Limits(val connect: Long, val total: Long, /** How long the reply may stand still. */ val idle: Long = 30)
 
     /** [once]: never send it twice, because the service acts on it. */
-    class Message(val url: String, val bearer: String, val body: String, val certificate: String?, val limits: Limits, val once: Boolean)
+    class Message(val url: String, val bearer: String, val body: String, val certificate: String?, val limits: Limits, val once: Boolean,
+                  /** The reply is wanted as it comes, such as a part of a file. */ val raw: Boolean = false)
 
-    class Reply(val status: Int, val body: String)
+    class Reply(val status: Int, val body: String, /** Only for a raw request that was carried out. */ val bytes: ByteArray? = null)
 
     /** Throws [ReadingProblem] when there is no complete reply. */
     suspend fun send(message: Message): Reply
@@ -133,6 +134,7 @@ class HttpsTransport : Transport {
         val call = client(message.certificate).newBuilder()
             .callTimeout(message.limits.total, TimeUnit.SECONDS)
             .connectTimeout(message.limits.connect, TimeUnit.SECONDS)
+            .readTimeout(message.limits.idle, TimeUnit.SECONDS)
             .eventListener(listener)
             // The service may just have closed an idle connection. Other requests are then repeated, this one cannot be.
             .apply { if (message.once) connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS)) }
@@ -158,12 +160,12 @@ class HttpsTransport : Transport {
 
             override fun onResponse(call: Call, response: Response) {
                 try {
-                    val source = response.use {
+                    val reply = response.use {
                         val source = it.body.source()
                         if (source.request(MAX_BYTES)) throw ReadingProblem(ReadingProblem.Kind.UNREADABLE)
-                        source.buffer.readUtf8()
+                        if (message.raw && it.code == 200) Transport.Reply(it.code, "", source.buffer.readByteArray()) else Transport.Reply(it.code, source.buffer.readUtf8())
                     }
-                    result.complete(Transport.Reply(response.code, source))
+                    result.complete(reply)
                 } catch (_: IOException) {
                     result.completeExceptionally(broken())
                 } catch (problem: ReadingProblem) {

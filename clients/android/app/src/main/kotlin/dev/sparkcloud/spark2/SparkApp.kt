@@ -38,13 +38,14 @@ open class SparkApp : Application() {
     val isOnline = MutableStateFlow(true)
     private var began = 0L
     protected open val devices: DeviceStore by lazy { KeystoreStore(this) }
+    protected open val macDevices: DeviceStore by lazy { KeystoreStore(this, "mac") }
     protected open val transport: Transport by lazy { HttpsTransport() }
     protected open val keys: ModelKeys by lazy { KeystoreKeys(this) }
 
     /** Belongs to the process, so that turning the phone or closing the window does not end a pairing or the reading of a page. */
     val session by lazy {
         MobileSession(devices, transport, scope, notes = File(filesDir, "Reading"),
-                      standalone = PageCapture(this).let { capture -> Standalone(LocalLibrary(root), capture, Pictures, keys, listener(this, { capture.isOffline }) { isInFront }, SiteBrowser(this) { capture.isOffline }) { capture.isOffline } })
+                      standalone = PageCapture(this).let { capture -> Standalone(LocalLibrary(root), capture, Pictures, keys, listener(this, { capture.isOffline }) { isInFront }, SiteBrowser(this) { capture.isOffline }) { capture.isOffline } }, macStore = macDevices)
             .also { WorkService.follow(this, it); tidy(it) }
     }
 
@@ -106,6 +107,7 @@ class SparkActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         dress()
         session.restore()
+        roomy()
         // An activity that comes back still carries the link of its first start.
         if (savedInstanceState == null) read(intent) else forgetLink()
         setContent { Dressed(::dress) { RootScreen(session, app.note) } }
@@ -115,7 +117,11 @@ class SparkActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         dress()
+        roomy()
     }
+
+    /** A phone that has opened wide once has room for the large files of the Mac. */
+    private fun roomy() { if (resources.configuration.smallestScreenWidthDp >= 600) session.mac?.takesLarge = true }
 
     override fun onStart() {
         super.onStart()

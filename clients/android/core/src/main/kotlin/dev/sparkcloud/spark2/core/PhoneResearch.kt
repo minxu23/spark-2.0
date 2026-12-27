@@ -24,9 +24,9 @@ import kotlinx.serialization.json.intOrNull
  * The research projects that live on this phone. No service is needed for them.
  *
  * It answers the requests about research as a service does, so the pages are the same. Each project is a folder with a log of commits and the
- * frozen texts it quotes, in the format of `PhoneResearch.swift` and of the Mac's library, so that a later sync only has to hand lines and
- * texts over. The rules of writing are those of `InvestmentProject.swift` for the records that a phone writes. Conditions and their signals
- * are not among them: whoever brings projects of a Mac here has to add those first.
+ * frozen texts it quotes, in the format of `PhoneResearch.swift` and of the Mac's library, so that the sync with the person's Mac only has to
+ * hand lines and texts over. The rules of writing are those of `InvestmentProject.swift` for the records that a phone writes. Conditions are
+ * set on a Mac, and their signals are kept up here as well.
  */
 class PhoneResearch internal constructor(internal val root: File, private val now: () -> Long) {
     // The log
@@ -52,7 +52,8 @@ class PhoneResearch internal constructor(internal val root: File, private val no
     /** What the lines of a log come to. */
     internal class Project(val id: String, private var _info: Info?) {
         val info get() = _info!!
-        private val history = mutableMapOf<String, List<ResearchRecord>>()
+        internal val history = mutableMapOf<String, List<ResearchRecord>>()
+        private val clashes = mutableMapOf<String, MutableList<ResearchRecord>>()
         val materials = mutableMapOf<String, Material>()
         private val seen = mutableSetOf<String>()
         var seq = _info?.seq ?: 0
@@ -78,17 +79,25 @@ class PhoneResearch internal constructor(internal val root: File, private val no
 
         fun add(record: ResearchRecord) {
             val versions = history[record.key].orEmpty()
-            if (versions.none { it.rev == record.rev }) history[record.key] = (versions + record).sortedBy { it.rev }
+            val same = versions.firstOrNull { it.rev == record.rev }
+            if (same == null) history[record.key] = (versions + record).sortedBy { it.rev }
+            // Two devices wrote the same version. Both are kept, and neither is picked silently.
+            else if (record.type != "signal" && same.data != record.data) clashes.getOrPut(record.key) { mutableListOf(same) }.add(record)
             seq = maxOf(seq, record.seq)
         }
 
         fun copy() = Project(id, _info).also { new ->
             new.history += history
+            clashes.forEach { (key, versions) -> new.clashes[key] = versions.toMutableList() }
             new.materials += materials
             new.seq = seq
             new.latest = latest
         }
 
+        /** A later version settles a clash. Until then both versions are shown. */
+        val conflicts: List<List<ResearchRecord>> get() = clashes.values.filter { rev(it[0].key) == it[0].rev }.sortedBy { it[0].key }.map { it.toList() }
+
+        fun versions(key: String) = history[key].orEmpty()
         fun rev(key: String) = history[key]?.last()?.rev ?: 0
         fun record(key: String): ResearchRecord? = history[key]?.last()?.takeIf { it.data != null }
         val records get() = history.values.map { it.last() }.filter { it.data != null }.sortedBy { it.key }
@@ -135,7 +144,7 @@ class PhoneResearch internal constructor(internal val root: File, private val no
         "investment_material_read" -> {
             val project = read(input.text("id")).first
             val material = project.materials[input.text("material")] ?: throw ResearchRefusal(404, "not_found")
-            val text = (if (material.isAvailable) frozen(project.id, material.digest) else null) ?: throw ResearchRefusal(404, "material_withdrawn")
+            val text = (if (project.isReadable(material.id)) frozen(project.id, material.digest) else null) ?: throw ResearchRefusal(404, "material_withdrawn")
             jsonOf("id" to material.id, "title" to material.title, "body" to text.substringBefore(SEPARATOR), "summary" to text.substringAfter(SEPARATOR, ""))
         }
         "investment_create" -> create(input)
@@ -150,9 +159,10 @@ class PhoneResearch internal constructor(internal val root: File, private val no
 
     /** Always the whole project from the start, so that a record that is gone leaves the pages as well. */
     private fun page(project: Project): JsonObject {
-        val materials = project.materials.values.map { ResearchMaterial(it.id, it.owner, it.kind, it.resource, it.digest, it.title, it.origin, it.published, it.isAvailable, it.excerpts.orEmpty()) }
+        val materials = project.materials.values.map { ResearchMaterial(it.id, it.owner, it.kind, it.resource, it.digest, it.title, it.origin, it.published, project.isReadable(it.id), it.excerpts.orEmpty()) }
         val day = today(project)
-        return format.encodeToJsonElement(ResearchPage(shown(project), project.records, reset = true, members = listOf(ResearchPage.Member(MEMBER, "我")), materials = materials, today = day, due = project.due(day))) as JsonObject
+        return format.encodeToJsonElement(ResearchPage(shown(project), project.records, reset = true, members = listOf(ResearchPage.Member(MEMBER, "我")), materials = materials, today = day, due = project.due(day),
+                                                       conflicts = project.conflicts, overtaken = overtaken(project))) as JsonObject
     }
 
     // Changes
@@ -198,9 +208,9 @@ class PhoneResearch internal constructor(internal val root: File, private val no
         val changes = (input["changes"] as? JsonArray).orEmpty().map { one ->
             val change = one as? JsonObject ?: throw ResearchRules.bad()
             val base = (change["base"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull ?: throw ResearchRules.bad()
-            // A phone deletes nothing.
-            var data = change["data"] as? JsonObject ?: throw ResearchRefusal(403, "primary_only")
-            renamed?.let { (asked, known) -> if (data.text("material") == asked) data = JsonObject(data + ("material" to JsonPrimitive(known))) }
+            // No data deletes, which only comes up when the person keeps the side that had deleted.
+            var data = if (change["data"] is JsonNull) null else change["data"] as? JsonObject ?: throw ResearchRules.bad()
+            renamed?.let { (asked, known) -> data?.takeIf { it.text("material") == asked }?.let { data = JsonObject(it + ("material" to JsonPrimitive(known))) } }
             ResearchChange(change.text("type"), change.text("id"), base, data)
         }
         if (changes.isNotEmpty()) items += stage(changes, next, time).map { Commit.Item(record = it) }
@@ -220,8 +230,13 @@ class PhoneResearch internal constructor(internal val root: File, private val no
         }
         if (changes.any { it.base != next.rev(it.key) }) throw ResearchRefusal(409, "revision_conflict")
         val before = changes.associate { it.key to next.record(it.key) }
-        val found = changes.map { change ->
-            val data = JsonObject(change.data)
+        val found = changes.mapNotNull { change ->
+            val data = change.data?.let(::JsonObject)
+            if (data == null) {
+                if (change.type !in choosable || next.record(change.key) == null) throw ResearchRules.bad()
+                next.add(ResearchRecord(change.type, change.id, change.base + 1, next.seq + 1, time, MEMBER, null))
+                return@mapNotNull null
+            }
             if (data.toString().toByteArray().size > RECORD_BYTES) throw ResearchRefusal(413, "project_limit")
             ResearchRules.check(change.type, data).also { next.add(ResearchRecord(change.type, change.id, change.base + 1, next.seq + 1, time, MEMBER, data)) }
         }
@@ -229,10 +244,22 @@ class PhoneResearch internal constructor(internal val root: File, private val no
             if (one.records.any { next.record(it) == null } || one.materials.any { next.materials[it]?.isAvailable != true }) throw ResearchRefusal(400, "missing_reference")
             if (one.members.any { it != MEMBER }) throw ResearchRules.bad()
         }
-        val records = changes.map { next.record(it.key)!! }
-        for (record in records) verify(record, before[record.key]?.data, next)
+        val records = changes.map { next.versions(it.key).last() }
+        for (record in records) if (record.data != null) verify(record, before[record.key]?.data, next) else if (isQuoted(record, next)) throw ResearchRefusal(409, "still_referenced")
         if (next.records.size > MOST_RECORDS) throw ResearchRefusal(413, "project_limit")
-        return records.map { if (it.type == "decision") it.copy(data = JsonObject(it.data!! + ("snapshot" to snapshot(next, it.key)))) else it }
+        val stored = records.map { if (it.type == "decision") it.copy(data = JsonObject(it.data!! + ("snapshot" to snapshot(next, it.key, time)))) else it }
+        val settled = next.settleSignals(stored, time)
+        return stored + settled + next.refreshSignals(time)
+    }
+
+    /** Whether another record names this one. Ids are too long to be met by chance. */
+    private fun isQuoted(gone: ResearchRecord, project: Project): Boolean {
+        fun names(value: JsonElement): Boolean = when (value) {
+            is JsonObject -> value.any { (name, one) -> name != "snapshot" && names(one) }
+            is JsonArray -> value.any(::names)
+            is JsonPrimitive -> value.isString && value.content == gone.id
+        }
+        return project.records.any { it.type != "signal" && it.data?.let(::names) == true }
     }
 
     private fun verify(record: ResearchRecord, old: JsonObject?, project: Project) {
@@ -253,7 +280,7 @@ class PhoneResearch internal constructor(internal val root: File, private val no
             }
             "evidence" -> {
                 val material = project.materials[data.text("material")]
-                val text = material?.takeIf { it.isAvailable }?.let { frozen(project.id, it.digest) } ?: throw ResearchRefusal(400, "missing_reference")
+                val text = material?.takeIf { project.isReadable(it.id) }?.let { frozen(project.id, it.digest) } ?: throw ResearchRefusal(400, "missing_reference")
                 if (ResearchPlaces.quote(ResearchText(material.id, "", "", text.substringBefore(SEPARATOR), text.substringAfter(SEPARATOR, "")), data["position"] as? JsonObject) == null) throw ResearchRules.bad()
             }
             "link" -> if (project.current("link").any { it.id != record.id && it.text("evidence") == data.text("evidence") && it.data!!["target"] == data["target"] }) throw ResearchRefusal(409, "duplicate_link")
@@ -269,9 +296,27 @@ class PhoneResearch internal constructor(internal val root: File, private val no
     }
 
     /** What was known when an entry was written. Pointers are enough: a stored version is never rewritten. */
-    private fun snapshot(project: Project, except: String) = JsonObject(mapOf(
-        "records" to JsonArray(project.records.filter { it.key != except }.map { JsonArray(listOf(JsonPrimitive(it.type), JsonPrimitive(it.id), JsonPrimitive(it.rev))) }),
-        "materials" to JsonArray(project.materials.values.filter { it.isAvailable }.sortedBy { it.id }.map { JsonArray(listOf(JsonPrimitive(it.id), JsonPrimitive(it.digest))) })))
+    private fun snapshot(project: Project, except: String, time: Long): JsonObject {
+        val records = project.records.filter { it.key != except && (it.type != "opinion" || isOpened(it, project, time)) }
+        val fields = mutableMapOf<String, JsonElement>(
+            "records" to JsonArray(records.map { JsonArray(listOf(JsonPrimitive(it.type), JsonPrimitive(it.id), JsonPrimitive(it.rev))) }),
+            "materials" to JsonArray(project.materials.values.filter { it.isAvailable }.sortedBy { it.id }.map { JsonArray(listOf(JsonPrimitive(it.id), JsonPrimitive(it.digest))) }))
+        // Subjects have no versions of their own, so what they were called is kept here.
+        val named = (project.info.data["subjects"] as? JsonArray).orEmpty().mapNotNull { one -> (one as? JsonObject)?.takeIf { it.text("id").isNotEmpty() }?.let { it.text("id") to it.text("name") } }.sortedBy { it.first }
+        if (named.isNotEmpty()) fields["subjects"] = JsonArray(named.map { (id, name) -> JsonArray(listOf(JsonPrimitive(id), JsonPrimitive(name))) })
+        return JsonObject(fields)
+    }
+
+    /** A sealed opinion is in no entry of the diary. It opens once all have submitted or the day has passed. */
+    private fun isOpened(opinion: ResearchRecord, project: Project, time: Long): Boolean {
+        if (opinion.text("state") != "submitted") return false
+        val round = project.record("round:" + opinion.text("round")) ?: return false
+        if (round.data?.get("cancelled") != null) return false
+        val zone = try { ZoneId.of(round.text("timezone")) } catch (_: java.time.DateTimeException) { project.zone }
+        if (Instant.ofEpochSecond(time).atZone(zone).toLocalDate().toString() > round.text("due")) return true
+        val submitted = project.current("opinion").count { it.text("round") == round.id && it.data?.get("to") == null && it.text("state") == "submitted" }
+        return submitted >= ((round.data?.get("reviewers") as? JsonArray)?.size ?: Int.MAX_VALUE)
+    }
 
     /** Freezes the text of an article. The second is null when the project has it already. */
     private fun add(input: JsonObject, project: Project, time: Long): Pair<String, Material?> {
@@ -305,14 +350,16 @@ class PhoneResearch internal constructor(internal val root: File, private val no
     /** Those that cannot be read are left out, and stay as they are on the disk. */
     private fun all(): List<Project> {
         if (!root.exists()) return emptyList()
-        // A folder without a log is what stays of a start that failed. It is no project.
-        val names = (root.list() ?: throw IOException("unreadable")).filter { isName(it) && File(folder(it), LOG).exists() }.sorted()
+        val names = names()
         var problem: Exception? = null
         val found = names.mapNotNull { try { read(it).first } catch (failure: IOException) { problem = failure; null } catch (failure: ResearchRefusal) { problem = failure; null } }
         // This must not look like having no project.
         if (found.isEmpty()) problem?.let { throw it }
         return found
     }
+
+    // A folder without a log is what stays of a start that failed. It is no project.
+    private fun names() = (root.list() ?: throw IOException("unreadable")).filter { isName(it) && File(folder(it), LOG).exists() }.sorted()
 
     private fun isName(id: String) = id.startsWith(PREFIX) && '/' !in id && id.length <= 200
 
@@ -351,6 +398,128 @@ class PhoneResearch internal constructor(internal val root: File, private val no
         is JsonObject -> JsonObject(value.toSortedMap().mapValues { sorted(it.value) })
         is JsonArray -> JsonArray(value.map(::sorted))
         else -> value
+    }
+
+    // With the person's own Mac
+
+    /** What this phone holds of one project. */
+    internal class Held(val lines: List<ResearchLog.Line>, /** The digests of its texts. */ val texts: Set<String>)
+
+    /** Every project here by its id, with its lines in order and the digests of its texts. */
+    internal suspend fun held(): Map<String, Held> = turns.withLock { if (!root.exists()) emptyMap() else names().associateWith(::holding) }
+
+    internal suspend fun held(id: String): Held = turns.withLock { holding(id) }
+
+    private fun holding(id: String): Held {
+        val data = File(folder(id), LOG).contents() ?: ByteArray(0)
+        val texts = File(folder(id), TEXTS).list().orEmpty().filter { it.endsWith(".txt") }
+        return Held(ResearchLog.lines(data), texts.mapTo(HashSet()) { it.removeSuffix(".txt") })
+    }
+
+    internal suspend fun textData(id: String, digest: String): ByteArray? = turns.withLock { frozen(id, digest)?.toByteArray() }
+
+    /**
+     * Lines that the Mac has. It is the one that rewrites a line, so its words of a commit count. [onMac] names all the commits that
+     * the Mac has.
+     */
+    internal suspend fun receive(id: String, lines: List<ByteArray>, onMac: Set<String>): Unit = turns.withLock {
+        if (!isName(id)) return@withLock
+        val file = File(folder(id), LOG)
+        val old = file.contents() ?: ByteArray(0)
+        val new = ResearchLog.merge(old, lines, replacing = true)?.takeIf { it.size <= LOG_BYTES } ?: return@withLock
+        fun commits(all: List<ByteArray>) = all.mapNotNull { decodeOrNull<Commit>(it.decodeToString()) }
+        if (commits(ResearchLog.lines(new).map { it.data }).none { commit -> commit.items.any { it.project != null } }) return@withLock
+        folder(id).makeFolder()
+        val had = ResearchLog.lines(old)
+        val known = had.mapTo(HashSet()) { it.id }
+        // Noted before the lines are written, which make the two sides look alike.
+        note(id, commits(had.filter { it.id !in onMac }.map { it.data }), commits(lines.filter { line -> ResearchLog.id(line)?.let { it !in known } == true }))
+        file.replace(new)
+        discardUnused(id)
+    }
+
+    /** A text that the Mac has. It is kept only when a material of the project still quotes it. */
+    internal suspend fun receive(id: String, text: ByteArray): Unit = turns.withLock {
+        val project = try { read(id).first } catch (_: ResearchRefusal) { return@withLock }
+        val digest = fingerprint(text)
+        if (project.materials.values.none { it.isAvailable && it.digest == digest }) return@withLock
+        val texts = File(folder(id), TEXTS)
+        texts.makeFolder()
+        File(texts, "$digest.txt").replace(text)
+    }
+
+    /** A withdrawn text goes as soon as no other material of the project has the same words. */
+    private fun discardUnused(id: String) {
+        val project = try { read(id).first } catch (_: ResearchRefusal) { return } catch (_: IOException) { return }
+        val used = project.materials.values.filter { it.isAvailable }.mapTo(HashSet()) { it.digest }
+        project.materials.values.map { it.digest }.filter { it !in used && ResearchRules.isID(it) }.forEach { File(File(folder(id), TEXTS), "$it.txt").delete() }
+    }
+
+    /** The projects that the library with this name has had. One of them that is gone there was taken away on the Mac. */
+    internal suspend fun synced(library: String): Set<String> = turns.withLock { ledger()[library].orEmpty() }
+
+    internal suspend fun remember(id: String, library: String): Unit = turns.withLock {
+        val all = ledger()
+        if (id in all[library].orEmpty()) return@withLock
+        root.makeFolder()
+        File(root, SYNCED).replace(format.encodeToString(all + (library to all[library].orEmpty() + id)).toByteArray())
+    }
+
+    private fun ledger(): Map<String, Set<String>> {
+        val data = File(root, SYNCED).contents() ?: return emptyMap()
+        // Starting over would bring back what was taken away on the Mac.
+        return decodeOrNull<Map<String, Set<String>>>(String(data)) ?: throw IOException("unreadable")
+    }
+
+    /** A version that lost to later ones of the other side, kept until the person chooses. */
+    @Serializable
+    private class Kept(val lost: ResearchRecord, val lostOnMac: Boolean)
+
+    private val choosable = setOf("thesis", "evidence", "link", "task", "metric", "observation")
+
+    private fun kept(id: String): Map<String, Kept> {
+        val data = File(folder(id), OVERTAKEN).contents() ?: return emptyMap()
+        // A broken note must not stop the project from opening or syncing. The log still has every version.
+        return decodeOrNull<Map<String, Kept>>(String(data)) ?: emptyMap()
+    }
+
+    private fun keep(all: Map<String, Kept>, id: String) = File(folder(id), OVERTAKEN).replace(format.encodeToString(all).toByteArray())
+
+    /** The person has chosen. */
+    internal suspend fun settled(id: String, key: String): Unit = turns.withLock {
+        val all = kept(id)
+        if (key in all) keep(all - key, id)
+    }
+
+    /**
+     * Records that each side changed since they last met, one of them more often than the other. The log keeps both versions,
+     * but the project shows only the later one, so the other is noted for the person.
+     */
+    private fun note(id: String, phone: List<Commit>, mac: List<Commit>) {
+        fun last(commits: List<Commit>): Map<String, ResearchRecord> {
+            val found = linkedMapOf<String, ResearchRecord>()
+            for (record in commits.flatMap { it.items }.mapNotNull { it.record }) if (record.type in choosable && record.rev >= (found[record.key]?.rev ?: 0)) found[record.key] = record
+            return found
+        }
+        val theirs = last(mac)
+        val all = kept(id).toMutableMap()
+        var changed = false
+        for ((key, one) in last(phone)) {
+            // With the same version number the project itself shows both.
+            val other = theirs[key] ?: continue
+            if (one.rev == other.rev || one.data == other.data) continue
+            all[key] = Kept(if (one.rev < other.rev) one else other, one.rev > other.rev)
+            changed = true
+        }
+        if (changed) keep(all, id)
+    }
+
+    private fun overtaken(project: Project): List<ResearchOvertaken> {
+        val clashing = project.conflicts.mapTo(HashSet()) { it[0].key }
+        return kept(project.id).toSortedMap().mapNotNull { (key, one) ->
+            val current = project.versions(one.lost.key).lastOrNull()
+            if (key in clashing || current == null || current.data == one.lost.data) null else ResearchOvertaken(one.lost, current, one.lostOnMac)
+        }
     }
 
     // Onto a service
@@ -465,6 +634,16 @@ class PhoneResearch internal constructor(internal val root: File, private val no
         const val LOG = "项目.jsonl"
         const val TEXTS = "原文"
         private const val UPLOADS = "上传.json"
+        private const val SYNCED = "synced.json"
+        private const val OVERTAKEN = "两处改过.json"
+        /** A project that came from a Mac, and so goes back only to a library that has had it. */
+        private const val BROUGHT = "phone-mac-"
+
+        /** The name of the folder on the Mac. A project made here keeps its name there. */
+        fun macName(id: String) = id.removePrefix(BROUGHT)
+        /** The id here of a project of the Mac. */
+        fun nameOfMac(id: String) = if (id.startsWith(PREFIX) && !id.startsWith(BROUGHT)) id else BROUGHT + id
+        fun isFromMac(id: String) = id.startsWith(BROUGHT)
         /** What is there cannot be read. It is another matter than a full disk. */
         const val UNREADABLE = "storage_unreadable"
         private const val SEPARATOR = '\u001e'
@@ -476,7 +655,6 @@ class PhoneResearch internal constructor(internal val root: File, private val no
         private const val TEXT_BYTES = 2 * 1024 * 1024
         private const val ALL_TEXT_BYTES = 64L * 1024 * 1024
         private const val LOG_BYTES = 128 * 1024 * 1024
-        private val VALUE_FIELDS = listOf("metric", "period", "kind", "value", "missing", "confirmed", "scope", "span")
 
         /** The other clients miss a field that is left out, and take none that is null. */
         private val format = Json { encodeDefaults = true; explicitNulls = false }

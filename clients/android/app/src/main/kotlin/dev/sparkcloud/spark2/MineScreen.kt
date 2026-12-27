@@ -53,7 +53,8 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
     val total = connection.facets.state.collectAsStateWithLifecycle().value.value?.total
     val sync = session.librarySync.collectAsStateWithLifecycle().value?.state?.collectAsStateWithLifecycle()?.value
     LaunchedEffect(connection) { if (connection.hasFacets) connection.facets.load() }
-    Text(listOfNotNull("本机资料库", total?.let { "${it}篇" }, service?.service?.title?.let { if (sync?.isOn == true && sync.problem == null && sync.last != null) "已与 $it 同步" else "已连接 $it" }).joinToString("，"), color = Spark.colors.muted, style = Spark.status)
+    Text(listOfNotNull("本机资料库", total?.let { "${it}篇" }, service?.service?.title?.let { if (sync?.isOn == true && sync.problem == null && sync.last != null) "已与 $it 同步" else "已连接 $it" },
+                    session.mac?.state?.collectAsStateWithLifecycle()?.value?.takeIf { it.isPaired && it.last != null && it.problem == null }?.let { "已与 Mac 同步" }).joinToString("，"), color = Spark.colors.muted, style = Spark.status)
     notice?.let { Note(it) }
     LibrarySyncQuestion(session)
     service?.let { NoteSyncQuestion(it) }
@@ -97,6 +98,7 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
             PlainButton("扫码连接", run = add)
         }
     }
+    MacPanel(session, add)
     Group("关于") {
         Line("版本", BuildConfig.VERSION_NAME)
         Line("占用空间", size?.let { bytesText(it.bytes) }.orEmpty())

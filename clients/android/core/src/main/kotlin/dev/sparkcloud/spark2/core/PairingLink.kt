@@ -43,7 +43,9 @@ internal inline fun <reified T> decodeOrNull(text: String): T? = try {
 @Serializable
 enum class ServiceMode(val title: String) {
     @SerialName("team") TEAM("Spark Team"),
-    @SerialName("cloud") CLOUD("Spark Cloud");
+    @SerialName("cloud") CLOUD("Spark Cloud"),
+    /** The person's own Mac, whose library goes on this phone. It is no service that is read from. */
+    @SerialName("personal") PERSONAL("Mac");
 
     /** The name the service itself uses. */
     val key get() = name.lowercase(java.util.Locale.ROOT)
@@ -89,7 +91,8 @@ class LinkProblem(val kind: Kind) : IllegalArgumentException(kind.words) {
  */
 class PairingLink(val service: ServiceMode, val route: ServiceRoute, val code: String) {
     init {
-        if (!code.matches(CODE)) throw LinkProblem(LinkProblem.Kind.DAMAGED)
+        // A Mac always names its certificate. A link without one would let any server on the internet pose as the person's Mac.
+        if (!code.matches(CODE) || service == ServiceMode.PERSONAL && route.certificate == null) throw LinkProblem(LinkProblem.Kind.DAMAGED)
     }
 
     override fun toString() = "PairingLink(${service.key})"
