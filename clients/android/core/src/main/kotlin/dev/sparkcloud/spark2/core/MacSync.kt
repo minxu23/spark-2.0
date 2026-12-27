@@ -35,7 +35,7 @@ import kotlinx.serialization.json.encodeToJsonElement
  *
  * Used from the main thread only, like the session that owns it.
  */
-class MacSync internal constructor(private val session: MobileSession, private val library: LocalLibrary, private val device: DeviceStore, private val transport: Transport) {
+class MacSync internal constructor(internal val session: MobileSession, internal val library: LocalLibrary, private val device: DeviceStore, private val transport: Transport) {
     class Kept(val id: String, val title: String, /** The names of files that stayed on the Mac. Empty for an article that was changed on both sides. */ val files: List<String>)
 
     data class State(
@@ -59,9 +59,23 @@ class MacSync internal constructor(private val session: MobileSession, private v
         val unsent: List<Kept> = emptyList(),
         /** So much was thrown away here that the person is asked on the Mac first. */
         val isAsked: Boolean = false,
+        val feeds: FeedState = FeedState(),
     )
 
-    private val _state = MutableStateFlow(State(isPaired = device.load() != null))
+    /** What the page says about the subscriptions. */
+    data class FeedState(
+        val isOn: Boolean = false,
+        /** On both sides. */
+        val shared: Int = 0,
+        /** Whose address is a key, on the Mac and here. They stay where they are. */
+        val secretThere: Int = 0,
+        val secretHere: Int = 0,
+        /** Which only the Mac can read. */
+        val unreadable: Int = 0,
+        val problem: String? = null,
+    )
+
+    internal val _state = MutableStateFlow(State(isPaired = device.load() != null))
     val state: StateFlow<State> = _state.asStateFlow()
     val isPaired get() = _state.value.isPaired
 
@@ -119,6 +133,12 @@ class MacSync internal constructor(private val session: MobileSession, private v
          * An article without a pair then lost it to a sudden end. What it lacks was never taken away here.
          */
         var beganEmpty: Boolean = false,
+        /** The person wants the subscriptions of both sides alike. */
+        var syncsFeeds: Boolean = false,
+        /** The subscriptions here that both sides had, with every address that either knew them by. */
+        var feeds: MutableMap<String, Set<String>> = mutableMapOf(),
+        /** Those that the person left here since, by the same addresses. */
+        var feedsLeft: List<Set<String>> = emptyList(),
     )
 
     internal var contents = Contents()
@@ -147,7 +167,7 @@ class MacSync internal constructor(private val session: MobileSession, private v
         }
 
     /** Never writes over a file that it could not read. */
-    private fun load(): Boolean {
+    internal fun load(): Boolean {
         if (isLoaded) return true
         val data = try { file.contents() } catch (_: IOException) { return false }
         if (data != null) {
@@ -157,7 +177,7 @@ class MacSync internal constructor(private val session: MobileSession, private v
             contents = read ?: Contents()
         }
         isLoaded = true
-        _state.update { it.copy(name = contents.name, last = contents.last) }
+        _state.update { it.copy(name = contents.name, last = contents.last, feeds = FeedState(contents.syncsFeeds, contents.feeds.size)) }
         return true
     }
 
@@ -200,7 +220,7 @@ class MacSync internal constructor(private val session: MobileSession, private v
         client = null
         following?.cancel()
         following = null
-        _state.update { State(problem = message, name = it.name, last = it.last) }
+        _state.update { State(problem = message, name = it.name, last = it.last, feeds = it.feeds) }
     }
 
     // When
@@ -259,6 +279,7 @@ class MacSync internal constructor(private val session: MobileSession, private v
                     contents.stamp = null
                     take(client)
                 }
+                feeds(client)
                 studies(client)
                 // Parts of files that nobody asks for any more.
                 if (contents.stamp != null) arriving.deleteRecursively()
@@ -314,6 +335,11 @@ class MacSync internal constructor(private val session: MobileSession, private v
         _state.update { it.copy(isWaiting = false) }
         if (list.library != contents.library) {
             val beganEmpty = library.all().none { it.origin == LocalLibrary.MAC }
+            // Said yes to for another library, whose subscriptions would now be mixed with these.
+            if (contents.library.isNotEmpty() && contents.syncsFeeds) {
+                forgetFeeds()
+                _state.update { it.copy(feeds = FeedState(problem = "Mac 换了资料库，订阅同步已经关掉。需要时再打开。")) }
+            }
             // The same articles have the same names there, and are compared by what they are.
             contents.library = list.library
             contents.pairs = mutableMapOf()
@@ -472,6 +498,7 @@ class MacSync internal constructor(private val session: MobileSession, private v
             // The words of a mark may stand in this text.
             if (pair.misses) pair = pair.copy(state = "?", misses = false)
             contents.pairs[row.id] = pair
+            if (entry == null && contents.syncsFeeds) replace(new)
             true
         }
     }
@@ -679,7 +706,7 @@ class MacSync internal constructor(private val session: MobileSession, private v
     private fun isWanted(entry: LocalLibrary.Entry, state: LocalLibrary.State?): Boolean {
         if (entry.archived || contents.refused[entry.id] == entry.rev) return false
         if (entry.page != null && entry.page.reason == null) return false
-        return entry.feed == null || entry.writer != null || entry.isEdited || state != null && (state.starred || state.later || state.notes > 0 || state.tags.isNotEmpty())
+        return isTouched(entry, state)
     }
 
     private suspend fun create(entry: LocalLibrary.Entry, client: MacClient): Boolean {
@@ -737,7 +764,7 @@ class MacSync internal constructor(private val session: MobileSession, private v
         return done.outcome == "written"
     }
 
-    private inline fun <reified T> payload(value: T) = MacShare.format.encodeToJsonElement(value) as JsonObject
+    internal inline fun <reified T> payload(value: T) = MacShare.format.encodeToJsonElement(value) as JsonObject
 
     private suspend fun send(entry: LocalLibrary.Entry, whole: LocalLibrary.Leaving, base: String, request: String, client: MacClient): String {
         val files = whole.files.map { MacShare.File(it.name, it.digest, it.file.length()) to it.file }
@@ -936,6 +963,9 @@ class MacSync internal constructor(private val session: MobileSession, private v
     }
 
     internal companion object {
+        internal fun isTouched(entry: LocalLibrary.Entry, state: LocalLibrary.State?) =
+            entry.feed == null || entry.writer != null || entry.isEdited || state != null && (state.starred || state.later || state.notes > 0 || state.tags.isNotEmpty())
+
         private val DIGEST = Regex("[0-9a-f]{64}")
 
         /** Where both wrote, both are kept. */

@@ -362,6 +362,19 @@ struct PersonalServerTests {
         // Meeting changes no file.
         #expect(try file("剪藏/甲.md") == first && file("剪藏/乙.md") == "# 乙\n\n乙的正文。\n")
 
+        // The subscriptions, over the real connection.
+        let jobs = LibraryJobs(location, defaults: defaults), own = try #require(session.subscriptions)
+        jobs.subscriptions = [Subscription(title: "合成来源", kind: "信息", url: URL(string: "https://a.example/feed")!)]
+        own.isAutomatic = false
+        await next()
+        #expect(own.feeds.isEmpty)
+        sync.setSyncsFeeds(true)
+        await next()
+        #expect(own.feeds.map(\.title) == ["合成来源"] && sync.feedState.shared == 1 && sync.feedState.problem == nil)
+        own.remove(try #require(own.feeds.first).id)
+        await next()
+        #expect(jobs.subscriptions.isEmpty && own.feeds.isEmpty)
+
         // A text: only its line changes, and the mark stays.
         let id = try await entry("甲").id, key = ShelfItem.Key(kind: .doc, id: id)
         _ = try await library.rewrite(id, "第二段说到电网。", to: "第二段说到新的电网。")

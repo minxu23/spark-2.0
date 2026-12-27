@@ -45,7 +45,9 @@ extension MacSync {
         do {
             var answer = try await ask(.init())
             guard contents.syncsFeeds == true else { return }
-            func isThere(_ keys: Set<String>) -> Bool { answer.feeds.contains { !keys.isDisjoint(with: $0.addresses.map(FeedKey.of)) } }
+            // Compared once, because this goes on every minute and there may be hundreds.
+            let there = Set(answer.feeds.flatMap(\.addresses).map(FeedKey.of))
+            func isThere(_ keys: Set<String>) -> Bool { !keys.isDisjoint(with: there) }
 
             // What a person left on the Mac or on another device.
             let gone = Set(answer.gone.map(FeedKey.of))
@@ -58,7 +60,8 @@ extension MacSync {
 
             // What a person did here. One whose feed is still to be found waits, because the Mac may have it under that address.
             let left = contents.feedsLeft ?? []
-            let remove = left.filter { keys in isThere(keys) && !own.feeds.contains { !known($0).isDisjoint(with: keys) } }
+            let here = own.feeds.reduce(into: Set<String>()) { $0.formUnion(known($1)) }
+            let remove = left.filter { isThere($0) && here.isDisjoint(with: $0) }
             let new = own.feeds.filter { feed in
                 contents.feeds?[feed.id.uuidString] == nil && (feed.feed != nil || feed.failure != nil) && !Self.isSecret(feed) && !isThere(known(feed))
             }
@@ -74,13 +77,15 @@ extension MacSync {
             // What was left while the Mac answered waits for the next round.
             contents.feedsLeft = Array((contents.feedsLeft ?? []).dropFirst(left.count))
 
-            var isNew = false
+            var isNew = false, places = [String: Feed]()
+            for feed in own.feeds { for key in known(feed) where places[key] == nil { places[key] = feed } }
             for row in answer.feeds {
                 let keys = Set(row.addresses.map(FeedKey.of))
-                if let feed = own.feeds.first(where: { !known($0).isDisjoint(with: keys) }) {
+                if let feed = keys.lazy.compactMap({ places[$0] }).first {
                     agree(feed, keys)
                 } else if contents.feedsLeft?.contains(where: { !$0.isDisjoint(with: keys) }) != true, let feed = own.bring(row) {
                     agree(feed, keys)
+                    for key in keys { places[key] = feed }
                     isNew = true
                 }
             }
@@ -112,7 +117,9 @@ extension MacSync {
     /// The same article came from a subscription here before the Mac handed it over. The one that nobody worked on goes into the trash,
     /// and that it was read goes on with the other.
     func replace(with new: MacShare.Article) async throws {
-        guard let store = session?.local?.store, let old = try await library.twin(of: new), !Self.isTouched(old, store.states[old.id]) else { return }
+        // Changing nothing succeeds only when the notes can be read. Without them everything would look untouched.
+        guard let store = session?.local?.store, store.change(.init(kind: .doc, id: new.id), tells: false, { _ in }),
+              let old = try await library.twin(of: new), !Self.isTouched(old, store.states[old.id]) else { return }
         let was = store.record(.init(kind: .doc, id: old.id))
         try await library.setArchived(old.id, true)
         if was.read != nil || was.moved != nil || was.stayed != nil {
