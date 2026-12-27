@@ -301,7 +301,19 @@ struct WorkspaceView: View {
                 } else {
                     Menu {
                         ForEach(Space.allCases, id: \.self) { space in
-                            Button(space.rawValue, systemImage: space.symbol) { workspace.go(space) }
+                            Button(space.rawValue, systemImage: space.symbol) {
+                                // 「书架」 is the shelf itself, also when a meetings or podcasts page is open.
+                                if space == .library { clearManagement(); workspace.resetFilters(); workspace.libraryScope = "全部" }
+                                workspace.go(space)
+                            }
+                            // The pages with rows of their own in the sidebar, which this menu stands in for.
+                            if space == .library {
+                                ForEach(Article.sidebarShelves, id: \.self) { scope in
+                                    Button(scope, systemImage: scope == "会议" ? "calendar" : "mic") {
+                                        clearManagement(); workspace.resetFilters(); workspace.libraryScope = scope; workspace.go(.library)
+                                    }
+                                }
+                            }
                         }
                         if workspace.research.available { Button("研究项目", systemImage: "folder") { workspace.open(project: ProjectsPage.route, fresh: true) } }
                         if workspace.isLocal { Button("浏览来源", systemImage: "square.stack") { workspace.open(project: SourcesPage.route, fresh: true) } }
