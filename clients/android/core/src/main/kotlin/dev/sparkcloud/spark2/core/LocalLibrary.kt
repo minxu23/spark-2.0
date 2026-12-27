@@ -649,7 +649,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
      * be reached or is disconnected. Null when a record cannot be read.
      */
     internal suspend fun heldByServices(): Set<String>? = work {
-        val records = File(root, "Sync").listFiles().orEmpty().filter { it.isFile && ('.' !in it.name || it.name.endsWith(".sending")) }
+        val records = File(root, "Sync").listFiles().orEmpty().filter { it.isFile && (it.name.endsWith(".json") || it.name.endsWith(".sending")) }
         records.flatMapTo(HashSet<String>()) { record ->
             val all = try { record.contents()?.let { decodeOrNull<JsonObject>(String(it)) } } catch (_: IOException) { null } ?: return@work null
             if (record.name.endsWith(".sending")) all.keys else (all["pairs"] as? JsonObject)?.keys.orEmpty()

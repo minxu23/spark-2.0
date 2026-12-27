@@ -334,6 +334,40 @@ actor FakeMac {
         #expect(try await session.library?.all().filter { !$0.archived }.count == 2)
     }
 
+    @Test func whatAServiceHasStaysAwayFromTheMacAlsoWhenTheServiceIsNotThere() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        await mac.set { $0.takes = true }
+        let session = session(), sync = try #require(session.mac), library = try #require(session.library)
+        let there = UUID().uuidString.lowercased(), new = UUID().uuidString.lowercased()
+        for (id, title) in [(there, "服务上有的"), (new, "新收的")] {
+            try await library.create(.init(id: id, title: title, rev: 1, created: 1_790_000_000, updated: 1_790_000_000, category: "随手记"), body: "正文。", files: [])
+        }
+        let folder = library.root.appending(path: "Sync")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"{"pairs":{"\#(there)":{}}}"#.utf8).write(to: folder.appending(path: "someone.json"))
+        await sync.run()
+        #expect(await mac.changes.map(\.id) == [new])
+    }
+
+    @Test func anArticleRestoredAfterTheMacDeletedItGoesBack() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        await put([Self.copy("甲", "合成的一篇。")])
+        await mac.set { $0.takes = true }
+        let session = session(), sync = try #require(session.mac), library = try #require(session.library), id = PhoneCopy.name("甲")
+        await sync.run()
+        await mac.set { ($0.copies, $0.gone) = ([:], [id]) }
+        await sync.run()
+        #expect(try await library.entry(id)?.archived == true)
+        await mac.set { $0.gone = [] }
+        try await library.setArchived(id, false)
+        await sync.run()
+        #expect(await mac.changes.map(\.id) == [id])
+        // And it can be thrown away again.
+        try await library.setArchived(id, true)
+        await sync.run()
+        #expect(await mac.changes.last?.isTrash == true)
+    }
+
     @Test func notesOfBothSidesAreKept() {
         #expect(MacSync.words("手机", "旧", "旧") == "手机")
         #expect(MacSync.words("旧", "Mac", "旧") == "Mac" && MacSync.words("旧", "", "旧") == "")

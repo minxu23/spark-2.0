@@ -207,7 +207,7 @@ class MacSyncTest {
         time += 1
         val new = library.collect(Clip("新收的", text = "乙。"))
         File(root, "Local/Sync").mkdirs()
-        File(root, "Local/Sync/someone").writeText("""{"pairs":{"$there":{}}}""")
+        File(root, "Local/Sync/someone.json").writeText("""{"pairs":{"$there":{}}}""")
         sync(session)
         assertEquals(listOf(new), mac.changes.map { it.id })
     }

@@ -314,6 +314,7 @@ import SparkCore
         if list.library != contents.library {
             // The same articles have the same names there, and are compared by what they are.
             (contents.library, contents.pairs, contents.stamp) = (list.library, [:], nil)
+            (contents.refused, contents.requests) = (nil, nil)
         }
         (contents.name, name) = (list.name, list.name)
         if let items = list.items {
@@ -402,7 +403,17 @@ import SparkCore
         if let pair {
             let isUntouched = entry.rev == pair.rev
             if pair.text == row.text { return isUntouched && contents.takesLarge && pair.left?.contains { $0.size <= limit } == true }
-            if !isUntouched { contents.pairs[row.id]?.isHeld = true }
+            if !isUntouched {
+                // The article may be the Mac's text already: Spark ended after writing it and before noting that.
+                if let known = row.known, known.isCurrent, let own = try await digests(row.id), own == (known.content, known.files) {
+                    contents.pairs[row.id]?.text = row.text
+                    contents.pairs[row.id]?.rev = try await library.entry(row.id)?.rev ?? entry.rev
+                    contents.pairs[row.id]?.isHeld = nil
+                    contents.pairs[row.id]?.content = own.content + own.files
+                } else {
+                    contents.pairs[row.id]?.isHeld = true
+                }
+            }
             return isUntouched
         }
         guard let known = row.known else {

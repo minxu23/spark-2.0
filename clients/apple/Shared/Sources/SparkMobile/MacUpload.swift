@@ -12,11 +12,14 @@ extension MacSync {
         var sent = false, away = [Kept]()
         let states = store.states
         isAsked = false
+        // What a service has already must not go to the Mac as well.
+        let atServices = await library.heldByServices()
         for entry in try await library.all() {
             try Task.checkCancellation()
             do {
-                if entry.origin == nil {
-                    guard isWanted(entry, states[entry.id]), session?.librarySync?.holds(entry.id) != true else { continue }
+                // A report that a model here made of the Mac's articles is the Mac's too, and has yet to get there.
+                if entry.origin == nil || entry.origin == PhoneCopy.origin && entry.sources != nil && contents.pairs[entry.id] == nil {
+                    guard isWanted(entry, states[entry.id]), let atServices, !atServices.contains(entry.id), session?.librarySync?.holds(entry.id) != true else { continue }
                     if try await create(entry, client) { sent = true } else if contents.refused?[entry.id] == entry.rev { away.append(.init(id: entry.id, title: entry.title, files: [])) }
                     continue
                 }
@@ -25,9 +28,10 @@ extension MacSync {
                     if pair.isBuried != true, pair.isTrashed != true, !pair.text.isEmpty, try await trash(entry, pair, client) { sent = true }
                     continue
                 }
-                if pair.isTrashed == true {
+                if pair.isTrashed == true || pair.isBuried == true {
                     // Taken out of the trash again here. The Mac gets it anew.
                     contents.pairs[entry.id]?.isTrashed = nil
+                    contents.pairs[entry.id]?.isBuried = nil
                     contents.pairs[entry.id]?.text = ""
                     contents.pairs[entry.id]?.content = nil
                     // Nothing else tells that it is to be sent.
