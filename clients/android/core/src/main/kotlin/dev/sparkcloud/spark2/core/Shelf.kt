@@ -17,7 +17,7 @@ data class ShelfFilter(val category: String = "", val source: String = "", val l
             Collected.LATER -> "稍后再读"
             Collected.UNREAD -> "未读"
             Collected.NOTES, Collected.REMARKED -> "读书笔记"
-            Collected.SHARED -> "与我共享"
+            Collected.SHARED -> "与我分享"
             Collected.CLOUD -> "云端"
             Collected.ALL -> if (fold != null) fold.name else if (tag.isNotEmpty()) tag else source.ifEmpty { if (category == UNCATEGORIZED) "未分类" else category.ifEmpty { "全部资料" } }
         }

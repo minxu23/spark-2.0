@@ -1507,10 +1507,10 @@ let x = 1
         screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("别人分享", substring = true))
         assertEquals(1, screen.onAllNodesWithText("服务上的文章").fetchSemanticsNodes().size)
         screen.onNodeWithText("书架").performClick()
-        waitFor("与我共享")
+        waitFor("与我分享")
         shot("70b-shelf")
         // Under the fold since 云端 stands above it.
-        screen.onNodeWithText("与我共享").performSemanticsAction(SemanticsActions.OnClick)
+        screen.onNodeWithText("与我分享").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("同事分享的文章")
         shot("70c-shared")
         screen.onNodeWithText("今天").performClick()
