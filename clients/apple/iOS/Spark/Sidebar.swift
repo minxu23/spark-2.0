@@ -14,18 +14,17 @@ struct Sidebar: View {
                 Section {
                     ForEach(tabs, id: \.self) { tab in row(tab.name, image: tab.symbol, isChosen: place.tab == tab && (tab != .shelf || place.base == nil)) { (place.tab, place.base, place.shelf, place.today, place.topics) = (tab, nil, nil, nil, false) } }
                 }
+                // As on the shelf: its buttons, then its categories.
+                Section {
+                    if connection.hasLists { part(.starred, image: "star") }
+                    ForEach(ShelfFilter.gathered, id: \.self) { category(ShelfFilter(category: $0)) }
+                }
                 TitledSection {
-                    ForEach(connection.shelves, id: \.self) { filter in
-                        let unread = connection.unread(of: filter) ?? 0
-                        row(filter.title, detail: unread > 0 ? unread.words : "", isChosen: isOpen(filter)) { place.open(filter) }
-                    }
+                    if connection.hasLists { part(.later, image: "clock") }
+                    ForEach(connection.shelves, id: \.self) { category($0) }
                 } header: { SectionTitle("分类") }
-                if connection.hasLists {
-                    Section {
-                        part(.starred, image: "star")
-                        part(.later, image: "clock")
-                        if let shared = connection.facets.value?.lists?.shared, shared > 0 { part(.shared, image: "person.2") }
-                    }
+                if let shared = connection.facets.value?.lists?.shared, shared > 0, connection.hasLists {
+                    Section { part(.shared, image: "person.2") }
                 }
             }
             .pageList()
@@ -40,6 +39,11 @@ struct Sidebar: View {
     private var tabs: [Place.Tab] { [.today, .shelf] + (connection.hasReviews || connection.hasFilters ? [.review] : []) + [.mine] }
 
     private func isOpen(_ filter: ShelfFilter) -> Bool { place.tab == .shelf && place.base == filter }
+
+    private func category(_ filter: ShelfFilter) -> some View {
+        let unread = connection.unread(of: filter) ?? 0
+        return row(filter.title, detail: unread > 0 ? unread.words : "", isChosen: isOpen(filter)) { place.open(filter) }
+    }
 
     private func part(_ list: ShelfFilter.Collected, image: String) -> some View {
         let filter = ShelfFilter(list: list)

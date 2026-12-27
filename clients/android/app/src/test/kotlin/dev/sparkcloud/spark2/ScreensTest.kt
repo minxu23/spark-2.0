@@ -1822,7 +1822,8 @@ let x = 1
         waitFor("有划线的文章")
         screen.onNodeWithContentDescription("返回").performClick()
         screen.onNodeWithText("书架").performClick()
-        screen.onNodeWithText("主题").performClick()
+        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("主题"))
+        screen.onNodeWithText("主题").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("4个")
         shot("104-topics")
         screen.onNodeWithText("相近主题").performClick()
@@ -1888,6 +1889,25 @@ let x = 1
         number?.let { entry.put("number", it) }
         link?.let { entry.put("link", it) }
         File(folder, "entry.json").writeText(entry.toString())
+    }
+
+    @Test fun theShelfStandsInItsOrder() {
+        lay("s1", "随手写的一条", "随手记", "", System.currentTimeMillis() / 1000)
+        start()
+        screen.onNodeWithText("书架").performClick()
+        waitFor("全部资料")
+        fun top(name: String) = screen.onAllNodesWithText(name).fetchSemanticsNodes().first().positionInRoot
+        val tiles = listOf("星标", "保险箱", "会议", "播客").map(::top)
+        assertEquals(tiles[0].y, tiles[1].y)
+        assertEquals(tiles[2].y, tiles[3].y)
+        assert(tiles[0].y < tiles[2].y && tiles[0].x < tiles[1].x && tiles[2].x < tiles[3].x)
+        val rows = listOf("稍后再读", "随手记", "剪藏", "论文", "信息", "报告", "简报", "全部资料")
+        val heights = rows.map { top(it).y }
+        assertEquals(heights.sorted(), heights)
+        shot("110-shelf-order")
+        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("废纸篓"))
+        assertEquals(top("主题").y, top("废纸篓").y)
+        shot("111-shelf-bottom")
     }
 
     @Test fun meetingsAndProgrammesStandAsSuch() {

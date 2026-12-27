@@ -61,6 +61,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Arrival
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.Edition
+import dev.sparkcloud.spark2.core.ShelfFacets
 import dev.sparkcloud.spark2.core.ShelfFilter
 import dev.sparkcloud.spark2.core.ShelfItem
 import dev.sparkcloud.spark2.core.arrivals
@@ -314,13 +315,12 @@ fun ShelfOverview(connection: Connection, place: Place, covered: Boolean) {
                     BlueTop("书架", buttons, { isCard, top -> drapes(isCard, top) },
                             bar = { BlueField("搜索", R.drawable.search) { place.search() } }) {
                         val tiles = buildList {
-                            if (connection.hasLists) {
-                                add(TileData("星标", R.drawable.star, lists?.starred?.toString().orEmpty()) { place.open(ShelfFilter(list = ShelfFilter.Collected.STARRED)) })
-                                add(TileData("稍后再读", R.drawable.later, lists?.later?.toString().orEmpty()) { place.open(ShelfFilter(list = ShelfFilter.Collected.LATER)) })
-                            }
-                            if (connection.isLocal) {
-                                add(TileData("保险箱", R.drawable.lock, if (locked.isOpen) "${locked.count ?: 0}" else if (locked.count != null) "已锁定" else "") { place.over = Place.Over.Vault })
-                                add(TileData("主题", R.drawable.review_topic, topics?.toString().orEmpty()) { place.look(Side.Topics) })
+                            if (connection.hasLists) add(TileData("星标", R.drawable.star, lists?.starred?.toString().orEmpty()) { place.open(ShelfFilter(list = ShelfFilter.Collected.STARRED)) })
+                            if (connection.isLocal) add(TileData("保险箱", R.drawable.lock, if (locked.isOpen) "${locked.count ?: 0}" else if (locked.count != null) "已锁定" else "") { place.over = Place.Over.Vault })
+                            // Meetings and programmes are parts of their own.
+                            GATHERED.zip(listOf(R.drawable.meeting, R.drawable.podcast)).forEach { (name, icon) ->
+                                val filter = ShelfFilter(category = name)
+                                add(TileData(name, icon, facets?.let { words(it, filter) }.orEmpty()) { place.open(filter) })
                             }
                         }
                         // Two rows of them stand above the box.
@@ -337,31 +337,43 @@ fun ShelfOverview(connection: Connection, place: Place, covered: Boolean) {
                 state.problem?.let { item("problem") { Inset { Note(it, "重试") { scope.launch { connection.facets.load() } } } } }
                 if (facets != null) {
                     item("categories") { PartTitle("分类", first = true) { Meta("共${facets.total}篇") } }
-                    val counts = facets.categories.associateBy { it.name }
-                    // The seven of the shelf always stand at the same place. Others come only when there is something in them.
-                    val names = ShelfFilter.CATEGORIES + facets.categories.filter { it.name !in ShelfFilter.CATEGORIES }.sortedBy { it.name.isEmpty() }.map { it.name }
+                    // These always stand at the same place. Others come only when there is something in them.
+                    val names = LISTED + facets.categories.filter { it.name !in LISTED && it.name !in GATHERED }.sortedBy { it.name.isEmpty() }.map { it.name }
                     item("card") {
                         Card {
+                            // What was put aside stands first among them.
+                            if (lists != null) CardRow("稍后再读", "${lists.later}篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.LATER)) }
                             names.forEach { name ->
                                 val filter = ShelfFilter(category = name.ifEmpty { ShelfFilter.UNCATEGORIZED })
-                                val count = counts[name]
-                                val unread = count?.unread ?: 0
-                                CardRow(filter.title, if (unread > 0) "${unread}篇未读" else if (count == null) "无" else "${count.count}篇") { place.open(filter) }
+                                CardRow(filter.title, words(facets, filter)) { place.open(filter) }
                             }
                             CardRow("全部资料", "${facets.total}篇", isLast = true) { place.open(ShelfFilter()) }
                         }
                     }
                 }
-                item("more") {
+                // What a service adds lies under the categories.
+                val shared = lists?.shared ?: 0
+                if (cloud != null || shared > 0) item("joined") {
+                    Pair2 {
+                        if (cloud != null) PaperTile("云端", R.drawable.cloud, cloud, Modifier.weight(1f), isOffline = cloud == "离线") { place.open(ShelfFilter(list = ShelfFilter.Collected.CLOUD)) }
+                        PaperTile(ShelfFilter(list = ShelfFilter.Collected.SHARED).title, R.drawable.people, "$shared", Modifier.weight(1f)) { place.open(ShelfFilter(list = ShelfFilter.Collected.SHARED)) }
+                        if (cloud == null) Spacer(Modifier.weight(1f))
+                    }
+                }
+                if (square != null || session.episodes != null) item("more") {
                     Box(Modifier.padding(top = 16.dp)) {
                         Card {
-                            if (cloud != null) CardRow("云端", cloud) { place.open(ShelfFilter(list = ShelfFilter.Collected.CLOUD)) }
-                            val shared = lists?.shared ?: 0
-                            if (shared > 0) CardRow(ShelfFilter(list = ShelfFilter.Collected.SHARED).title, "${shared}篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.SHARED)) }
-                            if (square != null) CardRow("公共订阅与广场") { place.look(Side.Public.LATEST) }
-                            if (session.episodes != null) CardRow("提问，或交代一件事") { place.tidy() }
-                            CardRow("废纸篓", isLast = true) { place.over = Place.Over.Trash }
+                            if (square != null) CardRow("公共订阅与广场", isLast = session.episodes == null) { place.look(Side.Public.LATEST) }
+                            if (session.episodes != null) CardRow("提问，或交代一件事", isLast = true) { place.tidy() }
                         }
+                    }
+                }
+                // At the bottom, what is not a part of the shelf.
+                item("others") {
+                    Pair2 {
+                        if (connection.isLocal) PaperTile("主题", R.drawable.review_topic, topics?.toString().orEmpty(), Modifier.weight(1f)) { place.look(Side.Topics) }
+                        PaperTile("废纸篓", R.drawable.trash, "", Modifier.weight(1f)) { place.over = Place.Over.Trash }
+                        if (!connection.isLocal) Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -371,6 +383,18 @@ fun ShelfOverview(connection: Connection, place: Place, covered: Boolean) {
 }
 
 private class TileData(val title: String, val icon: Int, val words: String, val open: () -> Unit)
+
+/** What is said of a category: what is unread in it, else how much it holds. */
+private fun words(facets: ShelfFacets, filter: ShelfFilter): String {
+    val count = facets.categories.firstOrNull { it.name == if (filter.category == ShelfFilter.UNCATEGORIZED) "" else filter.category }
+    val unread = count?.unread ?: 0
+    return if (unread > 0) "${unread}篇未读" else if (count == null) "无" else "${count.count}篇"
+}
+
+/** Two buttons beside each other, under the card of the categories. */
+@Composable
+private fun Pair2(content: @Composable RowScope.() -> Unit) =
+    Row(Modifier.row().padding(horizontal = Blue.MARGIN.dp).padding(top = 16.dp), Arrangement.spacedBy(10.dp), content = content)
 
 // 复盘
 

@@ -167,14 +167,22 @@ fun Entry(title: String, icon: Int? = null, detail: String = "", /** What it is,
         HorizontalDivider(color = Spark.colors.rule)
     }
 
-private val COLLECTED = listOf(ShelfFilter.Collected.STARRED, ShelfFilter.Collected.LATER, ShelfFilter.Collected.CLOUD, ShelfFilter.Collected.SHARED)
+/** The categories that stand as buttons on the shelf: what they hold is gathered by event or programme. */
+internal val GATHERED = listOf("会议", "播客")
+/** The categories as the card of the shelf lists them, under 「稍后再读」. */
+internal val LISTED = listOf("随手记", "剪藏", "论文", "信息", "报告", "简报")
 
 /** The parts of the shelf that stand beside [part]. */
 private fun siblings(part: ShelfFilter, connection: Connection, place: Place, /** Something is shared with the person. */ hasShared: Boolean): List<Sibling> {
+    // The buttons of the shelf are one group, and what its card of categories lists is the other.
+    val joined = listOfNotNull(ShelfFilter.Collected.CLOUD.takeIf { connection.guests != null || part.list == it },
+                               ShelfFilter.Collected.SHARED.takeIf { hasShared || part.list == it })
+    val buttons = listOf(ShelfFilter(list = ShelfFilter.Collected.STARRED)) + GATHERED.map { ShelfFilter(category = it) } + joined.map { ShelfFilter(list = it) }
+    val listed = listOfNotNull(ShelfFilter(list = ShelfFilter.Collected.LATER).takeIf { connection.hasLists }) + LISTED.map { ShelfFilter(category = it) }
     val all = when {
         part.source.isNotEmpty() || part.fold != null -> emptyList()
-        part.list in COLLECTED -> COLLECTED.filter { part.list == it || (it != ShelfFilter.Collected.SHARED || hasShared) && (it != ShelfFilter.Collected.CLOUD || connection.guests != null) }.map { ShelfFilter(list = it) }
-        part.category in ShelfFilter.CATEGORIES && connection.hasFacets -> ShelfFilter.CATEGORIES.map { ShelfFilter(category = it) }
+        part in buttons -> buttons.filter { it.category.isEmpty() || connection.hasFacets }
+        part in listed && connection.hasFacets -> listed
         else -> emptyList()
     }
     return all.map { one -> Sibling(one.title, one == part) { if (one != part) place.open(one) } }

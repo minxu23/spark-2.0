@@ -198,7 +198,7 @@ private fun Suggestions(connection: Connection, place: Place, isShelf: Boolean, 
             SideTitle("分类")
             val counts = facets.value?.categories.orEmpty().associateBy { it.name }
             // The lower half of the screen is wide and not high.
-            ShelfFilter.CATEGORIES.chunked(if (isApart) 2 else 1).forEach { names -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) { names.forEach { name -> Box(Modifier.weight(1f)) {
+            (GATHERED + LISTED).chunked(if (isApart) 2 else 1).forEach { names -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) { names.forEach { name -> Box(Modifier.weight(1f)) {
                 SideLine(name, counts[name]?.unread?.takeIf { it > 0 }?.toString()) { place.tab = Place.Tab.SHELF; place.open = null; place.endSearch(); place.leaveLooks(); place.open(ShelfFilter(category = name)) }
             } }; if (isApart && names.size == 1) Box(Modifier.weight(1f)) } }
         }
