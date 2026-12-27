@@ -320,7 +320,9 @@ public actor LocalLibrary {
 
     /// The beginning of the text without headings, pictures and addresses.
     static func excerpt(_ body: String) -> String {
-        var lines = body.split(whereSeparator: \.isNewline).prefix(200)
+        // A comment is for programs, also where it runs over several lines. 「summit2md」 stands in one and is looked for below.
+        let isMade = body.prefix(2000).contains("summit2md")
+        var lines = body.prefix(100_000).replacing(/(?s)<!--.*?(-->|$)/, with: "").split(whereSeparator: \.isNewline).prefix(200)
         if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") { lines = lines[(end + 1)...] }
         // Talks and episodes of Spark 1.0 begin with a list of facts. Behind it stands one line that says it all, or the talk itself.
         if lines.contains(where: { $0.hasPrefix("- 时长：约") }), let start = lines.firstIndex(where: { $0.hasPrefix("## ") }) {
@@ -329,7 +331,7 @@ public actor LocalLibrary {
             if isGist, let line = lines.first, line.hasPrefix("**") { lines = lines.prefix(1) }
         }
         // The page of a whole meeting begins with how it was made.
-        if lines.contains(where: { $0.contains("summit2md") }), let start = lines.firstIndex(of: "### 大会概览") ?? lines.firstIndex(of: "### 主题综述") ?? lines.firstIndex(where: { $0.hasPrefix("## ") }) {
+        if isMade || lines.contains(where: { $0.contains("summit2md") }), let start = lines.firstIndex(of: "### 大会概览") ?? lines.firstIndex(of: "### 主题综述") ?? lines.firstIndex(where: { $0.hasPrefix("## ") }) {
             lines = lines[(start + 1)...]
         }
         var words = ""

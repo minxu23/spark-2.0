@@ -115,6 +115,7 @@ import Testing
         #expect(LocalLibrary.excerpt(facts + "## 议题小结\n\n**一句话。**\n\n- 背景：别的\n\n## 整理稿\n\n正文") == "一句话。")
         #expect(LocalLibrary.excerpt(facts + "## 议题小结\n\n## 整理稿\n\n正文") == "正文")
         #expect(LocalLibrary.excerpt(facts + "## 整理稿\n\n**某人**：开场。") == "某人：开场。")
+        #expect(LocalLibrary.excerpt("<!-- made-by-a-program\nkey: 1\n-->\n合成正文。") == "合成正文。")
         #expect(LocalLibrary.excerpt("<!-- spark-guide -->\n# 甲\n\n> 由 summit2md 生成于 2026-01-02\n\n共 9 个视频\n\n## 大会总结\n\n### 大会概览\n\n概览。") == "概览。")
         #expect(LocalLibrary.excerpt("> 由 summit2md 从「甲」提取生成于 2026-01-02，涵盖 2 个期数\n\n### 主题综述\n\n综述。") == "综述。")
         #expect(LocalLibrary.excerpt("<!-- spark-recording-guide -->\n# 导读\n\n共 4 个议题。\n\n<!-- spark-topic-materials -->") == "共 4 个议题。")
