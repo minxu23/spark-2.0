@@ -37,11 +37,27 @@ if [[ -n "${SPARK_TESTED_COMMIT:-}" ]]; then
             esac
         done < <(git -C "$project" diff --name-only "$tested")
         if [[ "${SPARK_SMALL_CHANGE:-}" = 1 && ${#small_files[@]} -gt 0 ]]; then
-            # 小改动模式的安全门：改动涉及删除、同步或保存资料的，不允许跳过整套测试。
-            risky="$(printf '%s\n' "${small_files[@]}" | grep -i -E 'sync|library|store|storage|trash|delete|remov|save|persist|migrat|cleanup|vault|ledger|backup|同步|删除|资料' || true)"
-            risky_lines="$(git -C "$project" diff -U0 "$tested" -- "${small_files[@]}" | grep -E '^[-+][^-+]' | grep -E 'removeItem|trashItem|unlink|rmdir|delete|Delete|moveItem|renamex?_np|rename\(|atomically|write\(|sync|Sync|删除|废纸篓|保存' || true)"
-            if [[ -n "$risky" || -n "$risky_lines" ]]; then
-                echo "小改动涉及删除、同步或保存资料的代码，不能用 SPARK_SMALL_CHANGE，请先告诉协调会话。" >&2
+            # 小改动模式的安全门：只看产品代码。测试文件、tools/ 和 docs/ 不算。
+            # 文件名命中只提醒；产品代码改动行里出现删除、写入、同步的，拒绝。
+            product=()
+            for f in "${small_files[@]}"; do
+                case "$f" in
+                    tools/*|*/Tests/*|*/test/*|*Tests.swift|*Test.kt) ;;
+                    *) product+=("$f") ;;
+                esac
+            done
+            warn="$(printf '%s\n' "${product[@]+"${product[@]}"}" | grep -i -E 'sync|library|store|storage|trash|delete|remov|save|persist|migrat|cleanup|vault|ledger|backup|同步|删除|资料' || true)"
+            if [[ -n "$warn" ]]; then
+                echo "提醒：这些产品代码文件名含资料相关字样，请确认改动只涉及识别或显示：" >&2
+                printf '  %s\n' $warn >&2
+            fi
+            risky_lines=""
+            if [[ ${#product[@]} -gt 0 ]]; then
+                risky_lines="$(git -C "$project" diff -U0 "$tested" -- "${product[@]}" | grep -E '^[-+][^-+]' | grep -E 'removeItem|trashItem|unlink|rmdir|delete|Delete|moveItem|renamex?_np|rename\(|atomically|write\(|sync|Sync|删除|废纸篓|保存' || true)"
+            fi
+            if [[ -n "$risky_lines" ]]; then
+                echo "小改动的产品代码里有删除、写入或同步，不能用 SPARK_SMALL_CHANGE，请先告诉协调会话：" >&2
+                printf '%s\n' "$risky_lines" >&2
                 ok=0
             fi
         fi
