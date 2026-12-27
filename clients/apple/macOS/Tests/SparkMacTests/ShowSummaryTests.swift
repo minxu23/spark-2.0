@@ -31,6 +31,7 @@ import Foundation
         let summary = try #require(summaries.first)
         // What the programme's page looks for to offer 「阅读节目总结」.
         #expect(summary.showName == show)
+        #expect(workspace.articles.filter { !$0.isShowSummary }.allSatisfy { $0.showFolder == summary.showFolder })
 
         workspace.libraryScope = "播客"
         let episodes = workspace.categoryItems
@@ -44,6 +45,13 @@ import Foundation
         #expect(workspace.shelfItems.count == 2)
         #expect(workspace.unreadByKind["播客"] == 2)
         #expect(!workspace.countsAsUnread(summary))
+
+        // Searching on the covers of the programmes finds it too.
+        workspace.libraryScope = "播客"
+        workspace.shelfQuery = "合成总结词甲"
+        #expect(workspace.categoryItems.contains { $0.id == summary.id })
+        workspace.shelfQuery = ""
+        workspace.libraryScope = "全部"
 
         workspace.shelfQuery = "合成总结词甲"
         #expect(workspace.shelfItems.map(\.id) == [summary.id])

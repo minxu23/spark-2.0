@@ -169,7 +169,7 @@ struct ShelfView: View {
             VStack(alignment: .leading, spacing: 0) {
                 PageTitle(title)
                 if hasTabs { tabs }
-                PageStatus(text: "\(workspace.categoryItems.count) 篇") { tools }.padding(.bottom, 16)
+                PageStatus(text: Article.sidebarShelves.contains(scope) ? status(workspace.categoryItems) : "\(workspace.categoryItems.count) 篇") { tools }.padding(.bottom, 16)
                 ShelfPage(ws: workspace, width: size.size.width).id(scope)
             }
             .padding(.horizontal, min(56, max(28, (size.size.width + 212) * 0.037))).padding(.top, 20)

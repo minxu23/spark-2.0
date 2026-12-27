@@ -44,7 +44,9 @@ extension ShelfPage {
                         HStack {
                             link("‹　返回"){catalog.back(ws)}
                             Spacer()
-                            if let summary = ws.articles.first(where: { $0.isShowSummary && $0.showName == selected.showName }) {
+                            // By folder: the episodes may name their programme differently from the summary.
+                            let folders = Set((groups[selected.showName] ?? []).compactMap(\.showFolder))
+                            if let summary = ws.articles.first(where: { $0.isShowSummary && folders.contains($0.showFolder ?? "") }) {
                                 link("阅读节目总结") { ws.open(summary) }
                             }
                             link(on ? "取消固定":"固定节目") {

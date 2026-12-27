@@ -107,6 +107,12 @@ extension Article {
             $0.hasPrefix("#") && $0.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces) == "节目总结"
         }
     }
+    /// The folder of the programme that a note of a podcast lies in, as `…/播客/节目`.
+    var showFolder: String? {
+        guard kind == "播客", let path = documents.first?.path.split(separator: "/"),
+              let at = path.lastIndex(of: "播客"), path.count > at + 2 else { return nil }
+        return path[...(at + 1)].joined(separator: "/")
+    }
     /// The word that lists show for it.
     var kindWord: String { isRoundup ? "主题综述" : kind }
     var place: String {

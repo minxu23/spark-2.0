@@ -339,7 +339,8 @@ struct WorkspaceView: View {
             }
             if workspace.selected != nil {
                 // From a meeting or a podcast this leads back to its own page, not to the shelf.
-                let own = Article.sidebarShelves.first { $0 == workspace.libraryScope }
+                let own = workspace.route.space == .library
+                    ? Article.sidebarShelves.first { $0 == workspace.libraryScope && $0 == workspace.selected?.kind } : nil
                 Button {
                     workspace.resetFilters()
                     workspace.libraryScope = own ?? "全部"
@@ -826,7 +827,8 @@ struct WorkspaceView: View {
         case .team: "Spark Team"
         case .subscriptions: "公共订阅"
         case .square: "广场"
-        case nil: workspace.route.space == .library ? "书架" : "我的"
+        case nil: workspace.route.space != .library ? "我的"
+            : Article.sidebarShelves.first { $0 == workspace.libraryScope } ?? "书架"
         }
         switch route {
         case .jobs:

@@ -310,7 +310,7 @@ extension Workspace {
         item.hasNotes || !item.remark.isEmpty || item.documents.contains { journal?.annotated($0.path) == true }
     }
     var categoryItems:[Article] {
-        let filtered=articles.filter { jobs?.organization.entries[$0.id]?.folded != true && !$0.isShowSummary && $0.kind == libraryScope && (place=="全部" || $0.place==place) && (ownership=="全部" || $0.ownership==ownership) }
+        let filtered=articles.filter { jobs?.organization.entries[$0.id]?.folded != true && (!$0.isShowSummary || !shelfQuery.isEmpty) && $0.kind == libraryScope && (place=="全部" || $0.place==place) && (ownership=="全部" || $0.ownership==ownership) }
         guard libraryScope=="信息",let jobs else {return filtered}
         let groups=Dictionary(grouping:jobs.subscriptions.filter{$0.kind=="信息"},by:\.title)
         return filtered.map { item in
