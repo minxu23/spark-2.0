@@ -21,7 +21,7 @@ struct ShelfLine:View {
         return drill ? "":item.eventYear
     }
     var subtitle:String {
-        if news {return [item.source,item.summary].filter{!$0.isEmpty}.joined(separator:"　·　")}
+        if news {return [item.sourceWord,item.summary].filter{!$0.isEmpty}.joined(separator:"　·　")}
         if pod {
             let seconds = Int(ws.catalog.audio.elapsed(item))
             return [drill ? item.meta.speaker:item.showName,item.meta.seconds>0 ? "\(item.meta.seconds/60) 分钟":"",

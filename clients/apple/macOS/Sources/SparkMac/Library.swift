@@ -107,18 +107,15 @@ extension Article {
             $0.hasPrefix("#") && $0.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces) == "节目总结"
         }
     }
-    /// A summary of a meeting or of one of its tracks, as Spark 1.0 wrote it: `会议/…/专题/专题.md`.
+    /// What was written about a meeting or one of its tracks. As the copy for the phone does, it goes by where the file lies:
+    /// talks are in `speech`, `notes` and `transcripts`, theme pages in `topics`, and a summary or guide bears the name of its folder.
     var isMeetingSummary: Bool {
         guard kind == "会议", let document = documents.first else { return false }
         let path = document.path.split(separator: "/")
-        // Talks lie in folders of their own, and their texts need not be read.
         guard path.count >= 3, path.contains("会议"), !["speech", "notes", "transcripts"].contains(path[path.count - 2]) else { return false }
-        if meta.agendaOrder == 0 { return true }
-        let named = path[path.count - 1] == path[path.count - 2] + ".md"
+        if meta.agendaOrder == 0 || path.dropLast().contains("topics") || path[path.count - 1] == path[path.count - 2] + ".md" { return true }
         return document.markdown.split(whereSeparator: \.isNewline).contains {
-            guard $0.hasPrefix("#") else { return false }
-            let heading = $0.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces)
-            return heading == "大会总结" || named && heading == "包含的官网议程"
+            $0.hasPrefix("#") && $0.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces) == "大会总结"
         }
     }
     /// Written about episodes or talks and none of them: it stands in no list of what is new, and is not counted.
@@ -128,6 +125,10 @@ extension Article {
         guard kind == "播客", let path = documents.first?.path.split(separator: "/"),
               let at = path.lastIndex(of: "播客"), path.count > at + 2 else { return nil }
         return path[...(at + 1)].joined(separator: "/")
+    }
+    /// The source as people read it: without the folders that Spark 1.0 keeps for its own order.
+    var sourceWord: String {
+        source.split(separator: "/").filter { !["根目录遗留", "旧版产物", "topics"].contains($0) }.joined(separator: "/")
     }
     /// The word that lists show for it.
     var kindWord: String { isRoundup ? "主题综述" : kind }

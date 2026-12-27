@@ -69,6 +69,8 @@ import Foundation
         try put("播客/合成节目/topics/合成主题.md", "<!-- summit2md -->\n# 合成主题\n\n## 主题综述\n\n合成综述。\n")
         try put("会议/合成大会/合成专题/notes/001_演讲.md", "# 演讲\n\n合成小结。\n")
         try put("会议/合成大会/合成专题/合成专题.md", "# 合成专题\n\n## 包含的官网议程\n\n合成。\n")
+        try put("会议/合成大会/topics/合成会议主题.md", "<!-- summit2md -->\n# 合成会议主题\n\n## 主题综述\n\n合成。\n")
+        try put("会议/合成大会/大会导读/大会导读.md", "# 合成大会导读\n\n## 整理稿与文字记录\n\n合成。\n")
         try put("会议/合成大会/前几个专题的小结.md", "# 合成大会\n\n## 大会总结\n\n合成。\n")
 
         let preview = try await LocalLibrary.scan(try LibraryLocation(spark))
@@ -76,7 +78,7 @@ import Foundation
         let defaults = try #require(UserDefaults(suiteName: testSuite("AboutPages.\(UUID())")))
         let workspace = Workspace(local: library, defaults: defaults)
 
-        #expect(Set(workspace.articles.filter(\.isAbout).map(\.title)) == ["合成主题", "合成专题", "合成大会"])
+        #expect(Set(workspace.articles.filter(\.isAbout).map(\.title)) == ["合成主题", "合成专题", "合成大会", "合成会议主题", "合成大会导读"])
         #expect(workspace.unreadByKind["播客"] == 1)
         #expect(workspace.unreadByKind["会议"] == 1)
         #expect(Set(TodayEdition(workspace).updates.map(\.title)) == ["单集", "演讲"])
@@ -85,10 +87,18 @@ import Foundation
         workspace.libraryScope = "会议"
         #expect(workspace.categoryItems.map(\.title) == ["演讲"])
         // They are still there for the meeting's page, and a meeting of summaries alone keeps its cover.
-        #expect(workspace.articles.filter(\.isMeetingSummary).count == 2)
+        #expect(workspace.articles.filter(\.isMeetingSummary).count == 4)
         try put("会议/只有总结的大会/只有总结的大会.md", "# 只有总结的大会\n\n## 大会总结\n\n合成。\n")
         let again = Workspace(local: try await LocalLibrary.load(try await LocalLibrary.scan(try LibraryLocation(spark))), defaults: defaults)
         again.libraryScope = "会议"
         #expect(Set(again.categoryItems.map(\.title)) == ["演讲", "只有总结的大会"])
+    }
+
+    @Test func commentsAndTheFoldersOfSpark1AreNotShown() {
+        #expect(Article.shelfSummary(["<!-- made-by-a-program\nkey: 1\n-->\n合成正文。"], title: "题") == "合成正文。")
+        #expect(Article.shelfSummary(["<!-- cut off\nkey: 1"], title: "题") == "")
+        let item = Article(id: "a", kind: "会议", source: "会议/合成大会/旧版产物/topics", title: "题", summary: "", sections: [])
+        #expect(item.sourceWord == "会议/合成大会")
+        #expect(Article(id: "b", kind: "会议", source: "根目录遗留", title: "题", summary: "", sections: []).sourceWord == "")
     }
 }
