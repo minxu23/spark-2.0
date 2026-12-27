@@ -64,6 +64,7 @@ struct PrivacySection: View {
                     PrivacyBackupPanel(workspace: workspace, location: currentLibrary.location)
                         .id(currentLibrary.location.storageID)
                 case .cleanup:
+                    PictureBackfillSection(workspace: workspace, location: currentLibrary.location).id(currentLibrary.location.storageID)
                     CleanupPanel(workspace: workspace, location: currentLibrary.location).id(currentLibrary.location.storageID)
                 case .export:
                     LibraryExportPanel(location: currentLibrary.location).id(currentLibrary.location.storageID)
@@ -114,7 +115,7 @@ struct PrivacySection: View {
             Section("存储位置") {
                 navigation(.storage, "books.vertical", currentLibrary.location.folder.lastPathComponent)
                 navigation(.backup, "clock.arrow.circlepath", "创建本机副本，或校验备份后恢复到新文件夹")
-                navigation(.cleanup, "photo.stack", "找出没有文章在用的图片和重复图片，确认后移进废纸篓")
+                navigation(.cleanup, "photo.stack", "取回缺图；找出没有文章在用的图片和重复图片")
                 Button {
                     dismiss()
                     workspace.open(project: VaultPanel.route)
