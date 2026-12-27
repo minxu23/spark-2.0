@@ -167,8 +167,8 @@ private const val LIBRARY = "在资料库里找相关的内容，再回答。回
 private const val ARTICLE = "根据这一篇的内容回答。每个问题都会把正文发给模型，也可能带上之前的问答；对复盘追问时，还会带上它用到的原文。对话只存在这台设备上，点「存进本文」才写到文章末尾。"
 
 @Composable
-private fun TurnView(turn: Discussion.Turn, open: (String) -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-    SelectionContainer { Text(turn.question, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold) }
+internal fun TurnView(turn: Discussion.Turn, showsQuestion: Boolean = true, open: (String) -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+    if (showsQuestion) SelectionContainer { Text(turn.question, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold) }
     PlainArticle(turn.answer)
     if (turn.remark.isNotEmpty()) Meta(turn.remark)
     if (turn.sources.isNotEmpty()) Column {

@@ -147,7 +147,7 @@ class Place {
     var shelf by mutableStateOf<ShelfItem.Key?>(null)
     var review by mutableStateOf<ShelfItem.Key?>(null)
     /** Questions to the library, or to the articles with one [tag], perhaps below an article that an answer names. */
-    data class Talk(val tab: Tab, val tag: String? = null, /** It is about tidying the library. */ val tidies: Boolean = false)
+    data class Talk(val tab: Tab, val tag: String? = null, /** 「交代一件事」, which asks and gets things done. */ val tidies: Boolean = false)
     private var talking by mutableStateOf<Talk?>(null)
     /** Those that the open tab shows. */
     val talk get() = talking?.takeIf { it.tab == tab }

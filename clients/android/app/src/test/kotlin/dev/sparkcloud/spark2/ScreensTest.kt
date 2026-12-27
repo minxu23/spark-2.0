@@ -1513,6 +1513,33 @@ let x = 1
         shot("n6-institutions")
     }
 
+    @Test fun getsThingsDoneFromToday() {
+        answers("""{"reply":"好","plans":[{"action":"mark","flag":"starred","on":true,"where":{"title_contains":"周报"}},{"action":"collect","address":"https://example.org/a"},{"action":"subscribe","address":"https://evil.test/feed"},{"action":"review","kind":"reading","days":7}]}""",
+                """{"ask":true}""", "周报 电网", "电网排队时间变长 [1]。")
+        start()
+        for (n in 1..5) collect("周报第${n}期", "这一期讲电网排队。".repeat(30))
+        screen.runOnUiThread { assertNull(app.session.episodes!!.assistant.save(ModelChoice(ModelChoice.Provider.OPEN_ROUTER, "maker/trial-model"), "synthetic")) }
+        screen.onNodeWithText("提问，或交代一件事").performClick()
+        screen.onNode(hasSetTextAction() and hasText("提问，或交代一件事")).performTextInput("周报都加星标，收一下 https://example.org/a，再写近7天的阅读复盘")
+        screen.onNodeWithText("发送").performClick()
+        waitFor("改了5篇")
+        waitFor("正在执行", gone = true)
+        shot("127-agent-cards")
+        screen.onAllNodesWithText("收录")[0].assertExists()
+        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("网址要由你写在对话里", substring = true))
+        shot("128-agent-more-cards")
+        screen.onNode(hasSetTextAction() and hasText("提问，或交代一件事")).performTextInput("电网排队怎么样")
+        screen.onNodeWithText("发送").performClick()
+        waitFor("电网排队时间变长")
+        shot("129-agent-question")
+        // The questions asked so far have a page of their own, from where the person comes back.
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        screen.onNodeWithText("以前的问答").performClick()
+        waitFor("存成复盘")
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("阅读复盘：近7天")
+    }
+
     @Test fun tidiesTheLibrary() {
         answers("""{"tools":[{"name":"list_articles","args":{"where":{"title_contains":"机器人"}}}]}""",
                 """{"reply":"找到这些文章，核对后点执行。","plans":[{"action":"add_tag","tag":"机器人","where":{"title_contains":"机器人"}},{"action":"replace_text","find":"人形","replace":"双足","where":{"title_contains":"机器人"}},{"action":"fold","name":"贴文","where":{"domains":["x.com"]}},{"action":"delete","where":{}}]}""",
@@ -1525,28 +1552,27 @@ let x = 1
         waitFor("共11篇")
         screen.onRoot().performTouchInput { swipeUp() }
         shot("119-shelf")
-        screen.onNodeWithText("整理资料库").performSemanticsAction(SemanticsActions.OnClick)
-        waitFor("改动会先列出来")
-        shot("120-tidy")
-        screen.onNode(hasSetTextAction() and hasText("输入要求")).performTextInput("给机器人的文章加标签，再把人形换成双足")
+        screen.onNodeWithText("提问，或交代一件事").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("可以问资料库里的内容")
+        shot("120-agent")
+        screen.onNode(hasSetTextAction() and hasText("提问，或交代一件事")).performTextInput("给机器人的文章加标签，再把人形换成双足")
         screen.onNodeWithText("发送").performClick()
         waitFor("找到这些文章")
-        waitFor("全部8篇")
-        shot("121-tidy-answer")
-        screen.onAllNodesWithText("执行")[0].performScrollTo().performClick()
+        // Tags and the group are done at once, the replacement waits for a tap.
         waitFor("改了8篇")
-        shot("122-tidy-done")
-        screen.onAllNodesWithText("执行")[0].performScrollTo().performClick()
-        waitFor("改了8篇")
-        screen.onAllNodesWithText("执行")[0].performScrollTo().performClick()
         waitFor("已折叠成一组")
         waitFor("正在执行", gone = true)
-        shot("123-tidy-all")
+        shot("121-agent-answer")
+        screen.onAllNodesWithText("执行").assertCountEquals(1)
+        screen.onNodeWithText("执行").performScrollTo().performClick()
+        waitFor("正在执行", gone = true)
+        wait { screen.onAllNodesWithText("改了8篇").fetchSemanticsNodes().size == 2 }
+        shot("123-agent-all")
         var body = ""
         fun read() { body = ""; screen.runOnUiThread { app.session.work { body = app.session.library!!.content(ids[0]).body } }; wait { body.isNotEmpty() } }
         read()
         assertEquals("双足机器人走进第 1 间工厂。", body.trim().lines().last())
-        screen.onNode(hasSetTextAction() and hasText("输入要求")).performTextInput("把图标换掉")
+        screen.onNode(hasSetTextAction() and hasText("提问，或交代一件事")).performTextInput("把图标换掉")
         screen.onNodeWithText("发送").performClick()
         waitFor("这个我做不了")
         screen.onNodeWithContentDescription("更多操作").performClick()
@@ -1555,9 +1581,9 @@ let x = 1
         shot("124-tidy-refusals")
         screen.onNodeWithContentDescription("返回").performClick()
         screen.onNodeWithContentDescription("更多操作").performClick()
-        screen.onNodeWithText("最近操作").performClick()
+        screen.onNodeWithText("操作记录").performClick()
         waitFor("替换文字")
-        screen.onAllNodesWithText("撤销")[1].performClick()
+        screen.onAllNodesWithText("撤销")[0].performClick()
         waitFor("已撤销")
         shot("125-tidy-operations")
         read()
