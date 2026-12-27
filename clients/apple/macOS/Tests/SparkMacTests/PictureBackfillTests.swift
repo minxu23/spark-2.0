@@ -8,12 +8,15 @@ struct PictureBackfillTests {
 
     @Test func addressesThatOnePointZeroGotWrongAreSetRight() throws {
         func url(_ text: String) throws -> URL { try #require(URL(string: text)) }
-        #expect(MissingPicture.corrected(try url("https://arxiv.org/html/2512.00001v1/2512.00001v1/x1.png")).absoluteString == "https://arxiv.org/html/2512.00001v1/x1.png")
-        for same in ["https://arxiv.org/html/2512.00001v1/x1.png", "https://example.com/html/a/a/x.png", "https://arxiv.org/abs/2512.00001"] {
+        #expect(MissingPicture.corrected(try url("https://arxiv.org/html/2512.00001/2512.00001v1/assets/x1.png")).absoluteString == "https://arxiv.org/html/2512.00001v1/assets/x1.png")
+        for same in ["https://arxiv.org/html/2512.00001v1/x1.png", "https://arxiv.org/html/2512.00001v1/2512.00001v1_fig.png",
+                     "https://arxiv.org/html/2512.00001/2512.00002v1/x1.png", "https://example.com/html/a/a/x.png", "https://arxiv.org/abs/2512.00001"] {
             #expect(MissingPicture.corrected(try url(same)).absoluteString == same)
         }
         #expect(MissingPicture.fallbacks(try url("https://i.ytimg.com/vi/abc/maxresdefault.jpg")).map(\.absoluteString)
                 == ["https://i.ytimg.com/vi/abc/hqdefault.jpg", "https://i.ytimg.com/vi/abc/mqdefault.jpg"])
+        #expect(MissingPicture.fallbacks(try url("https://example.com/_next/image?url=https%3A%2F%2Fimg.youtube.com%2Fvi%2Fabc%2Fmaxresdefault.jpg&w=2560")).map(\.absoluteString)
+                == ["https://img.youtube.com/vi/abc/hqdefault.jpg", "https://img.youtube.com/vi/abc/mqdefault.jpg"])
         #expect(MissingPicture.fallbacks(try url("https://example.com/maxresdefault.jpg")).isEmpty)
     }
 

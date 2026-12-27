@@ -33,19 +33,25 @@ struct MissingPicture: Sendable {
         address = Self.corrected(url)
     }
 
-    /// Spark 1.0 named the folder of an arXiv paper twice in the addresses of its figures.
+    /// Spark 1.0 put the number of an arXiv paper before the folder of its version in the addresses of figures:
+    /// `/html/2512.00001/2512.00001v1/x.png` is `/html/2512.00001v1/x.png`.
     static func corrected(_ url: URL) -> URL {
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false), let host = parts.host?.lowercased(),
               host == "arxiv.org" || host.hasSuffix(".arxiv.org") else { return url }
         var path = parts.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        guard path.count > 4, path[1] == "html", !path[2].isEmpty, path[2] == path[3] else { return url }
-        path.remove(at: 3)
+        guard path.count > 4, path[1] == "html", !path[2].isEmpty, path[3].hasPrefix(path[2]),
+              path[3].dropFirst(path[2].count).wholeMatch(of: /v[0-9]+/) != nil else { return url }
+        path.remove(at: 2)
         parts.percentEncodedPath = path.joined(separator: "/")
         return parts.url ?? url
     }
 
     /// Smaller covers of the same video. The largest one does not exist for every video.
+    /// The address can also sit inside the picture service of a web page (`/_next/image?url=…`).
     static func fallbacks(_ url: URL) -> [URL] {
+        var url = url
+        if url.path == "/_next/image", let inner = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "url" })?.value.flatMap(allowed) { url = inner }
         guard ["i.ytimg.com", "img.youtube.com"].contains(url.host?.lowercased() ?? ""),
               ["maxresdefault", "sddefault"].contains(url.deletingPathExtension().lastPathComponent) else { return [] }
         return ["hqdefault", "mqdefault"].map { url.deletingLastPathComponent().appendingPathComponent($0 + "." + url.pathExtension) }
