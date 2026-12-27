@@ -81,6 +81,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -616,7 +619,7 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     if (paging == null) {
         article(rows, tops, PaddingValues(start = margin, end = margin, bottom = foot + barHeight + 36.dp))
         SideEffect { turner.turn = { way -> scope.launch { rows.animateScrollBy(way * (rows.layoutInfo.viewportSize.height - line * 2f).coerceAtLeast(line.toFloat())) } } }
-    } else BookPages(paging, rows, tops, layout to entries, goal, foot, { page.reachedEnd() }, article)
+    } else BookPages(paging, rows, tops, layout to entries, state.files.keys to state.pictures, goal, foot, { page.reachedEnd() }, article)
     if (holds) Box(Modifier.fillMaxWidth().background(Spark.colors.paper).padding(horizontal = margin), Alignment.TopCenter) {
         Box(column) { DigestBar(true) { scope.launch { rows.scrollToItem(1) }; unfolded = false } }
     }
@@ -644,12 +647,15 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
 
 private val PAGE_TOP = 12.dp
 
+/** No article is that long. */
+private const val MOST_PAGES = 600
+
 /** How wide the left one of two pages is. */
 internal class Paging(val left: Dp)
 
 /** The article as an open book. The right page goes on where the left one ends, and the crease stays free. */
 @Composable
-private fun BoxWithConstraintsScope.BookPages(paging: Paging, left: LazyListState, tops: MutableMap<Int, Tops>, /** Another one begins anew. */ laid: Any, goal: Goal?, foot: Dp, ends: () -> Unit, article: @Composable (LazyListState, MutableMap<Int, Tops>, PaddingValues) -> Unit) {
+private fun BoxWithConstraintsScope.BookPages(paging: Paging, left: LazyListState, tops: MutableMap<Int, Tops>, /** Another one begins anew. */ laid: Any, /** Pictures that came take other room, so the pages are counted again. */ pictures: Any, goal: Goal?, foot: Dp, ends: () -> Unit, article: @Composable (LazyListState, MutableMap<Int, Tops>, PaddingValues) -> Unit) {
     val right = rememberLazyListState()
     val others = remember { mutableMapOf<Int, Tops>() }
     val scope = rememberCoroutineScope()
@@ -671,6 +677,10 @@ private fun BoxWithConstraintsScope.BookPages(paging: Paging, left: LazyListStat
     val isLast = first?.isEnd != false || second?.isEnd != false
     val isFirst = !left.canScrollBackward
     var turning by remember { mutableStateOf(false) }
+    // Where each page begins, so that a page has its number also when the article was opened in the middle. Another size of the letters counts anew.
+    var starts by remember(laid, pictures, height, paging.left, maxWidth) { mutableStateOf<List<Pair<Int, Int>>?>(null) }
+    var recounts by remember(laid, pictures, height, paging.left, maxWidth) { mutableIntStateOf(0) }
+    val number = starts?.let { all -> all.count { it.first < left.firstVisibleItemIndex || it.first == left.firstVisibleItemIndex && it.second <= left.firstVisibleItemScrollOffset } }
     fun turn(way: Int) {
         if (turning || if (way > 0) isLast else isFirst) return
         turning = true
@@ -679,7 +689,11 @@ private fun BoxWithConstraintsScope.BookPages(paging: Paging, left: LazyListStat
                 if (way > 0) second?.let {
                     before.addLast(left.firstVisibleItemIndex to left.firstVisibleItemScrollOffset)
                     left.scrollToItem(it.index, it.offset)
-                } else before.removeLastOrNull()?.let { left.scrollToItem(it.first, it.second) } ?: run {
+                } else before.removeLastOrNull()?.let { left.scrollToItem(it.first, it.second) } ?: number?.let {
+                    // From the middle of a page, back to the spread that ends with it, so that nothing is left out.
+                    val here = left.firstVisibleItemIndex to left.firstVisibleItemScrollOffset
+                    starts?.getOrNull((it - if (starts?.getOrNull(it - 1) == here) 3 else 2).coerceAtLeast(0))
+                }?.let { left.scrollToItem(it.first, it.second) } ?: run {
                     left.scrollBy(-2f * height)
                     // Not in the middle of a line.
                     val (index, offset) = left.firstVisibleItemIndex to left.firstVisibleItemScrollOffset
@@ -694,7 +708,38 @@ private fun BoxWithConstraintsScope.BookPages(paging: Paging, left: LazyListStat
     LaunchedEffect(isLast, left.firstVisibleItemIndex) { if (isLast && first != null && left.canScrollBackward) ends() }
     var pulled by remember { mutableFloatStateOf(0f) }
     val far = with(density) { 48.dp.toPx() }
+    // A count made before everything was laid out, such as while a font came, shows at once: the page does not end where it said.
+    LaunchedEffect(first, starts) {
+        val all = starts ?: return@LaunchedEffect
+        val end = first?.takeIf { !it.isEnd } ?: return@LaunchedEffect
+        val at = all.indexOf(left.firstVisibleItemIndex to left.firstVisibleItemScrollOffset)
+        if (at >= 0 && all.getOrNull(at + 1) != end.index to end.offset && recounts < 3) { recounts += 1; starts = null }
+    }
     val paper = Spark.colors.paper
+    // One pass through the article that nobody sees, under the two pages.
+    if (starts == null && height > 0) {
+        val count = rememberLazyListState()
+        val lines = remember(laid, height) { mutableMapOf<Int, Tops>() }
+        Box(Modifier.width(paging.left).fillMaxHeight().padding(top = PAGE_TOP).clipToBounds().alpha(0f).clearAndSetSemantics {}) {
+            article(count, lines, PaddingValues(start = 26.dp, end = 10.dp, bottom = high))
+        }
+        LaunchedEffect(count, lines) {
+            val found = mutableListOf(0 to 0)
+            count.scrollToItem(0)
+            while (found.size < MOST_PAGES) {
+                // The lines of a row are known once it was laid out.
+                withFrameNanos {}
+                withFrameNanos {}
+                val next = cut(count.layoutInfo, height) { lines[it]?.lines() }
+                if (next == null || next.isEnd) break
+                val from = next.index to next.offset
+                if (from == found.last()) break
+                found += from
+                count.scrollToItem(next.index, next.offset)
+            }
+            starts = found
+        }
+    }
     Row(Modifier.fillMaxSize().padding(top = PAGE_TOP).draggable(rememberDraggableState { pulled += it }, Orientation.Horizontal, onDragStarted = { pulled = 0f }, onDragStopped = { if (pulled < -far) turn(1) else if (pulled > far) turn(-1) })) {
         @Composable
         fun side(list: LazyListState, tops: MutableMap<Int, Tops>, end: Cut?, isBlank: Boolean, modifier: Modifier, start: Dp, stop: Dp) = Box(modifier.fillMaxHeight().clipToBounds()) {
@@ -710,6 +755,10 @@ private fun BoxWithConstraintsScope.BookPages(paging: Paging, left: LazyListStat
     }
     Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = (foot - 6.dp).coerceAtLeast(0.dp)), Arrangement.SpaceBetween) {
         IconButton({ turn(-1) }, Modifier.size(48.dp), !isFirst) { Icon(painterResource(R.drawable.back), "上一页", Modifier.size(20.dp), if (isFirst) Spark.colors.rule else Spark.colors.ink) }
+        // Under each page its number, as in a book.
+        for (page in listOf(number, number?.takeIf { first?.isEnd != true }?.plus(1))) Box(Modifier.weight(1f).height(48.dp), Alignment.Center) {
+            if (page != null) Text("$page", Modifier.semantics { contentDescription = "第${page}页" }, Spark.colors.muted, style = Spark.meta)
+        }
         IconButton({ turn(1) }, Modifier.size(48.dp), !isLast) { Icon(painterResource(R.drawable.chevron), "下一页", Modifier.size(20.dp), if (isLast) Spark.colors.rule else Spark.colors.ink) }
     }
 }

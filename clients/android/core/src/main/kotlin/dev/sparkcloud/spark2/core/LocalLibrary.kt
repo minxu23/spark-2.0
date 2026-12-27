@@ -1068,6 +1068,52 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         }
     }
 
+    /** What is read of an article of this phone: its summary or else its text. The line of the list alone says too little. */
+    private fun beginning(entry: Entry): String {
+        if (entry.page != null) return entry.summary
+        val (summary, text) = try { LibraryText(entry, folder(entry.id)).parts() } catch (_: Problem) { null } ?: return entry.summary
+        return summary.ifEmpty { text }.ifEmpty { entry.summary }
+    }
+
+    /**
+     * What the person read or clipped since [since], newest first. Their own notes, reports and what others share are left out,
+     * and what belongs to an account that is not among [here].
+     */
+    internal suspend fun seen(since: Long, own: Map<String, State>, guests: Guests.Snapshot?, here: Set<String>): List<Seen> = work {
+        val (lists, states) = lists(own, guests)
+        lists.present().mapNotNull { entry ->
+            if (entry.category in UNSEEN) return@mapNotNull null
+            val away = Guests.key(entry.id).isAway
+            val row = if (away) lists.rows[entry.id] ?: return@mapNotNull null else null
+            if (row?.away == ShelfItem.Away.SHARED) return@mapNotNull null
+            val state = states[entry.id]
+            // Nothing is sent of an account that is not connected.
+            if (row == null && !(listOfNotNull(entries[entry.id]?.origin) + state?.accounts.orEmpty()).all { it in here }) return@mapNotNull null
+            val opened = state?.opened?.takeIf { it >= since }
+            // What was moved here from elsewhere keeps the day on which it was collected.
+            val clipped = minOf(entry.created, entry.updated).takeIf { entry.category == "剪藏" && it >= since }
+            val moment = listOfNotNull(opened, clipped).maxOrNull() ?: return@mapNotNull null
+            Seen(row?.key ?: ShelfItem.Key(ResourceKind.DOC, entry.id), entry.title, entry.source, if (row == null) beginning(entry) else entry.summary,
+                 moment, clipped != null, !state?.marks.isNullOrEmpty())
+        }.sortedWith(compareByDescending<Seen> { it.moment }.thenByDescending { it.key.name })
+    }
+
+    /** The person's own articles that name an institution in their source or title, since [since], newest first. */
+    internal suspend fun naming(name: String, since: Long, own: Map<String, State>, guests: Guests.Snapshot?, here: Set<String>): List<Seen> = work {
+        val (lists, states) = lists(own, guests)
+        lists.present().mapNotNull { entry ->
+            if (entry.category in UNSEEN) return@mapNotNull null
+            val away = Guests.key(entry.id).isAway
+            val row = if (away) lists.rows[entry.id] ?: return@mapNotNull null else null
+            if (row?.away == ShelfItem.Away.SHARED) return@mapNotNull null
+            val stored = if (away) null else entries[entry.id]
+            if (row == null && !(listOfNotNull(stored?.origin) + states[entry.id]?.accounts.orEmpty()).all { it in here }) return@mapNotNull null
+            val moment = stored?.published ?: minOf(entry.created, entry.updated)
+            if (moment < since || !(entry.source.contains(name, ignoreCase = true) || entry.title.contains(name, ignoreCase = true))) return@mapNotNull null
+            Seen(row?.key ?: ShelfItem.Key(ResourceKind.DOC, entry.id), entry.title, entry.source, if (row == null) beginning(entry) else entry.summary, moment, false, false)
+        }.sortedWith(compareByDescending<Seen> { it.moment }.thenByDescending { it.key.name }).take(24)
+    }
+
     /** A brief that somebody else shared is theirs, and does not stand for the person's own. */
     private fun Joined.isOwn(entry: Entry) = !Guests.key(entry.id).isAway || rows[entry.id]?.away == ShelfItem.Away.OWN
 

@@ -182,6 +182,10 @@ class Assistant internal constructor(folder: File, private val keys: ModelKeys, 
 
     /** The model to ask, or null when the person has not chosen one. */
     internal val client: ModelClient? get() = state.value.choice?.let { choice -> key(choice.provider)?.let { key -> turn.let { now -> ModelClient(choice, key, { turn == now }, load) } } }
+    /** The same model for 「最近关注」 and 「机构观点」, which have switches of their own. */
+    internal val focusClient: ModelClient? get() = state.value.briefChoice?.let { asked ->
+        key(asked.provider)?.let { key -> turn.let { now -> ModelClient(asked, key, { turn == now && state.value.briefChoice == asked }, load) } }
+    }
     internal val briefClient: ModelClient? get() = state.value.briefChoice?.let { asked ->
         key(asked.provider)?.let { key -> turn.let { now -> ModelClient(asked, key, { turn == now && state.value.briefChoice == asked && state.value.writesBriefs }, load) } }
     }

@@ -676,6 +676,16 @@ class EpisodeTest {
             }.complete("问")
         }
         assertEquals(listOf("20000"), limits)
+        // One that names the way to think little is asked that way, with no more room than was wanted.
+        limits.clear()
+        assertEquals("好", client(ModelChoice.Provider.ANTHROPIC) { body ->
+            if ("disabled" in body) """{"error":{"message":"thinking.type.disabled is not supported, use output_config.effort"}}""" to 400
+            else """{"stop_reason":"end_turn","content":[{"type":"text","text":"好"}]}""".also {
+                assertTrue(body, "\"adaptive\"" in body && "\"effort\":\"low\"" in body)
+                limits += Regex("max_tokens\":(\\d+)").find(body)!!.groupValues[1]
+            } to 200
+        }.complete("问", 6000))
+        assertEquals(listOf("6000"), limits)
     }
 
     @Test fun thePromptsAreThoseOfTheOtherClients() {

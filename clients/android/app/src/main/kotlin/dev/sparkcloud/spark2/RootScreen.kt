@@ -116,6 +116,11 @@ class Place {
         data object Suggest : Over
         data object Vault : Over
         data object Cleanup : Over
+        /** 「联网与花费」. */
+        data object Spending : Over
+        data object FocusSettings : Over
+        /** The institutions that are followed. */
+        data object Orgs : Over
         /** About research projects, of this phone or of the connected service. */
         sealed interface OfResearch : Over {
             /** Whether it shows something of a service that is gone. */
@@ -276,7 +281,7 @@ class Place {
             Over.Licenses -> box.putString("over", "licenses")
             is Over.Ask -> { box.putString("over", "ask"); box.putString("id", now.id) }
             is Over.Edit -> { box.putString("over", "edit"); box.putString("id", now.id) }
-            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, is Over.OfResearch, null -> Unit
+            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, Over.Spending, Over.FocusSettings, Over.Orgs, is Over.OfResearch, null -> Unit
         }
     }
 
@@ -423,6 +428,8 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
         Place().also { new ->
             if (connection?.isLocal == true) left[0]?.let { new.restore(it, connection.folded?.rules?.value.orEmpty()) }
             if (connection != null) left[0] = null
+            // What was tapped while a service was on the screen.
+            if (connection?.isLocal == true) session.wanted?.let { new.tab = Place.Tab.REVIEW; new.open = it; session.wanted = null }
         }
     }
     var picked by remember { mutableStateOf<List<Uri>?>(null) }
@@ -533,6 +540,9 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
             Place.Over.Suggest -> SuggestScreen { place.over = null }
             Place.Over.Vault -> VaultScreen(connection) { place.over = null }
             Place.Over.Cleanup -> CleanupScreen(connection) { place.over = null }
+            Place.Over.Spending -> SpendingScreen { place.over = null }
+            Place.Over.FocusSettings -> FocusSettingsScreen({ place.over = Place.Over.Spending }) { place.over = null }
+            Place.Over.Orgs -> OrgsScreen { place.over = null }
             is Place.Over.Tags -> TagsScreen(connection, over.page, place) { place.over = null }
             null -> Unit
         }

@@ -77,6 +77,7 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
     Group("设置") {
         Line("阅读与外观") { place.over = Place.Over.Style }
         Line("助手与模型") { place.over = Place.Over.Assistant() }
+        Line("联网与花费") { place.over = Place.Over.Spending }
     }
     LibrarySyncPanel(session)
     val now = service
