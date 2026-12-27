@@ -644,6 +644,18 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     }
 
     /** The Mac has it now, so it goes to no service. False when it belongs to one already. */
+    /**
+     * The articles that a service has, or is being sent, by the records on this phone. They count also while the service cannot
+     * be reached or is disconnected. Null when a record cannot be read.
+     */
+    internal suspend fun heldByServices(): Set<String>? = work {
+        val records = File(root, "Sync").listFiles().orEmpty().filter { it.isFile && ('.' !in it.name || it.name.endsWith(".sending")) }
+        records.flatMapTo(HashSet<String>()) { record ->
+            val all = try { record.contents()?.let { decodeOrNull<JsonObject>(String(it)) } } catch (_: IOException) { null } ?: return@work null
+            if (record.name.endsWith(".sending")) all.keys else (all["pairs"] as? JsonObject)?.keys.orEmpty()
+        }
+    }
+
     internal suspend fun claim(id: String): Boolean = work {
         val entry = entries[id]?.takeIf { it.origin == null || it.origin == MAC } ?: return@work false
         save(entry.copy(origin = MAC))

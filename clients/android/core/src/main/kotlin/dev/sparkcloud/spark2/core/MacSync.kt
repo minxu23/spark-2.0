@@ -7,6 +7,7 @@ import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -310,6 +311,8 @@ class MacSync internal constructor(private val session: MobileSession, private v
             // The same articles have the same names there, and are compared by what they are.
             contents.library = list.library
             contents.pairs = mutableMapOf()
+            contents.refused = mutableMapOf()
+            contents.requests = mutableMapOf()
             contents.stamp = null
         }
         contents.name = list.name
@@ -330,7 +333,8 @@ class MacSync internal constructor(private val session: MobileSession, private v
             save()
             saved = session.now()
         }
-        for (id in gone) if (bury(id)) changed = true
+        // What is written here and what is remembered of it go together, also when the round is called off.
+        for (id in gone) if (withContext(NonCancellable) { bury(id) }) changed = true
 
         // First what costs nothing, so that the number of the others is known.
         val wanted = mutableListOf<MacShare.Row>()
@@ -365,7 +369,7 @@ class MacSync internal constructor(private val session: MobileSession, private v
                 val one = answer.items[id]
                 val row = known[id]
                 if (one == null || row == null) { whole = false; continue }
-                if (apply(one, row)) changed = true
+                if (withContext(NonCancellable) { apply(one, row) }) changed = true
             }
             session.openLibrary()?.store?.flush()
             keep()
@@ -398,7 +402,14 @@ class MacSync internal constructor(private val session: MobileSession, private v
         if (pair != null) {
             val untouched = (library.entry(row.id)?.rev ?: entry.rev) == pair.rev
             if (pair.text == row.text) return untouched && contents.takesLarge && pair.left?.any { it.size <= limit } == true
-            if (!untouched) contents.pairs[row.id] = pair.copy(isHeld = true)
+            if (!untouched) {
+                // The article may be the Mac's text already: Spark ended after writing it and before noting that.
+                val own = library.digests(row.id)
+                val known = row.known
+                contents.pairs[row.id] = if (own != null && known != null && known.isCurrent && own.content == known.content && own.files == known.files)
+                    pair.copy(text = row.text, rev = library.entry(row.id)?.rev ?: entry.rev, isHeld = false, content = own.content + own.files)
+                else pair.copy(isHeld = true)
+            }
             return untouched
         }
         // Never written again since it came. Whether it is the same is only seen with the article itself.
@@ -440,12 +451,14 @@ class MacSync internal constructor(private val session: MobileSession, private v
         val arrived = mutableMapOf<String, File>()
         for (one in new.files) if (one.digest !in here && one.digest !in arrived) arrived[one.digest] = download(one, row.id, client)
         coroutineContext.ensureActive()
-        val rev = library.receive(new, arrived, entry?.rev) ?: return false
-        pair = pair.copy(text = new.text, rev = rev, isHeld = false, content = known.content + known.files, base = if (entry == null) MacShare.State() else pair.base)
-        // The words of a mark may stand in this text.
-        if (pair.misses) pair = pair.copy(state = "?", misses = false)
-        contents.pairs[row.id] = pair
-        return true
+        return withContext(NonCancellable) {
+            val rev = library.receive(new, arrived, entry?.rev) ?: return@withContext false
+            pair = pair.copy(text = new.text, rev = rev, isHeld = false, content = known.content + known.files, base = if (entry == null) MacShare.State() else pair.base)
+            // The words of a mark may stand in this text.
+            if (pair.misses) pair = pair.copy(state = "?", misses = false)
+            contents.pairs[row.id] = pair
+            true
+        }
     }
 
     /** Goes on where an earlier attempt stopped. */
@@ -599,13 +612,15 @@ class MacSync internal constructor(private val session: MobileSession, private v
         val away = mutableListOf<Kept>()
         val states = store.states()
         _state.update { it.copy(isAsked = false) }
+        // What a service has already must not go to the Mac as well.
+        val atServices = library.heldByServices()
         for (entry in library.all()) {
             coroutineContext.ensureActive()
             fun miss() { away += Kept(entry.id, entry.title, emptyList()) }
             try {
-                if (entry.origin == null) {
-                    // What a service has already must not go to the Mac as well, and only its record can say.
-                    if (!isWanted(entry, states[entry.id]) || session.isServiceUnread || session.librarySync.value?.holds(entry.id) == true) continue
+                // A report that a model here made of the Mac's articles is the Mac's too, and has yet to get there.
+                if (entry.origin == null || entry.origin == LocalLibrary.MAC && entry.sources != null && entry.id !in contents.pairs) {
+                    if (!isWanted(entry, states[entry.id]) || atServices == null || entry.id in atServices || session.librarySync.value?.holds(entry.id) == true) continue
                     if (create(entry, client)) sent = true else if (contents.refused[entry.id] == entry.rev) miss()
                     continue
                 }
@@ -615,9 +630,9 @@ class MacSync internal constructor(private val session: MobileSession, private v
                     if (!pair.isBuried && !pair.isTrashed && pair.text.isNotEmpty() && trash(entry, pair, client)) sent = true
                     continue
                 }
-                if (pair.isTrashed) {
+                if (pair.isTrashed || pair.isBuried) {
                     // Taken out of the trash again here. The Mac gets it anew. Revision zero says that it is to be sent.
-                    contents.pairs[entry.id] = pair.copy(isTrashed = false, text = "", content = null, rev = 0)
+                    contents.pairs[entry.id] = pair.copy(isTrashed = false, isBuried = false, text = "", content = null, rev = 0)
                 }
                 if (change(entry, client)) sent = true
                 if (note(entry, store, client)) sent = true
@@ -730,7 +745,8 @@ class MacSync internal constructor(private val session: MobileSession, private v
         while (offset < one.size) {
             val part = withContext(session.background) {
                 val bytes = ByteArray(minOf(one.size - offset, MacShare.SENT.toLong()).toInt())
-                RandomAccessFile(file, "r").use { it.seek(offset); it.readFully(bytes) }
+                try { RandomAccessFile(file, "r").use { it.seek(offset); it.readFully(bytes) } }
+                catch (_: IOException) { throw LocalLibrary.Problem(LocalLibrary.Problem.Kind.MISSING) }
                 Base64.getEncoder().encodeToString(bytes)
             }
             val answer: Size = client.call("put", fields("digest" to text(one.digest), "size" to JsonPrimitive(one.size), "offset" to JsonPrimitive(offset), "data" to text(part)))

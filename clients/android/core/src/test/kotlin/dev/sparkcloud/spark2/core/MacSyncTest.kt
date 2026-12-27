@@ -29,6 +29,7 @@ private class FakeMac : Transport {
     class Article(var body: String, var title: String = "合成文章", val files: MutableMap<String, ByteArray> = linkedMapOf())
 
     var library = "one"
+    val gone = mutableListOf<String>()
     val articles = linkedMapOf<String, Article>()
     val states = mutableMapOf<String, MacShare.State>()
     val known = mutableMapOf<String, MacShare.Known>()
@@ -68,8 +69,8 @@ private class FakeMac : Transport {
             "library" -> {
                 if (preparing > 0) { preparing -= 1; return refuse(503, "preparing") }
                 val rows = articles.keys.sorted().map { MacShare.Row(it, made(it)!!.text, token(states[it]), known[it]) }
-                val stamp = fingerprint((rows.joinToString { it.id + it.text + it.state } + library).toByteArray())
-                reply(MacShare.Library(library, "合成 Mac", stamp, rows.takeIf { maybe("since") != stamp }, emptyList<String>().takeIf { maybe("since") != stamp }))
+                val stamp = fingerprint((rows.joinToString { it.id + it.text + it.state } + library + gone).toByteArray())
+                reply(MacShare.Library(library, "合成 Mac", stamp, rows.takeIf { maybe("since") != stamp }, gone.toList().takeIf { maybe("since") != stamp }))
             }
             "states" -> reply(MacShare.States(input.getValue("ids").jsonArray.map { it.jsonPrimitive.content }.associateWith { id -> MacShare.One(token(states[id]), states[id] ?: MacShare.State()) }))
             "article" -> made(text("id"))?.let { reply(it) } ?: refuse(404, "not_found")
@@ -197,6 +198,38 @@ class MacSyncTest {
         assertEquals(listOf(small), mac.changes.map { it.id })
         assertEquals(listOf(large), session.mac!!.state.value.unsent.map { it.id })
         assertEquals(null, session.mac!!.state.value.problem)
+    }
+
+    @Test fun whatAServiceHasStaysAwayFromTheMacAlsoWhenTheServiceIsNotThere() = runTest {
+        val session = phone()
+        val library = session.library!!
+        val there = library.collect(Clip("服务上有的", text = "甲。"))
+        time += 1
+        val new = library.collect(Clip("新收的", text = "乙。"))
+        File(root, "Local/Sync").mkdirs()
+        File(root, "Local/Sync/someone").writeText("""{"pairs":{"$there":{}}}""")
+        sync(session)
+        assertEquals(listOf(new), mac.changes.map { it.id })
+    }
+
+    @Test fun anArticleRestoredAfterTheMacDeletedItGoesBackAndCanBeDeletedAgain() = runTest {
+        mac.articles["mac-a"] = FakeMac.Article("合成的一篇。")
+        val session = phone()
+        sync(session)
+        val library = session.library!!
+        val kept = mac.articles.remove("mac-a")!!
+        mac.gone += "mac-a"
+        sync(session)
+        assertEquals(true, library.entry("mac-a")!!.archived)
+        mac.gone.clear()
+        library.setArchived("mac-a", false)
+        sync(session)
+        assertEquals(listOf("mac-a"), mac.changes.map { it.id })
+        assertEquals(kept.body, mac.articles["mac-a"]!!.body)
+        sync(session)
+        library.setArchived("mac-a", true)
+        sync(session)
+        assertEquals(true, mac.changes.last().isTrash)
     }
 
     @Test fun aLinkToAMacWithoutACertificateIsRefused() {

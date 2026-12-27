@@ -618,8 +618,6 @@ class MobileSession(
 
     /** Whether this phone belongs to a service, also before that has answered. */
     val isPaired get() = _connection.value != null || store.load() != null
-    /** A service is paired whose record of what it holds is not at hand, such as one that does not answer. */
-    internal val isServiceUnread get() = _librarySync.value == null && store.load() != null
 
     /** Something was stored from another app. Whoever has no service finds it when Spark opens. */
     fun stored() {
