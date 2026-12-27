@@ -5,7 +5,7 @@ import kotlinx.serialization.encodeToString
 
 /** What a list keeps to. The names are those of `contracts/api/书架列表与简报.md`. */
 data class ShelfFilter(val category: String = "", val source: String = "", val list: Collected = Collected.ALL, /** Only the articles that belong to the person. */ val isMine: Boolean = false, /** The articles with this tag, in the library of this phone. */ val tag: String = "", /** The articles of a folded group, in the library of this phone. */ val fold: FoldRule? = null) {
-    enum class Collected(val key: String) { ALL(""), STARRED("starred"), LATER("later"), UNREAD("unread"), NOTES("notes"), /** What others shared. Only the lists of this phone know it. */ SHARED("shared"), /** Those of [NOTES] with words of the person. Only this phone knows them. */ REMARKED("remarked") }
+    enum class Collected(val key: String) { ALL(""), STARRED("starred"), LATER("later"), UNREAD("unread"), NOTES("notes"), /** What others shared. Only the lists of this phone know it. */ SHARED("shared"), /** Those of [NOTES] with words of the person. Only this phone knows them. */ REMARKED("remarked"), /** Everything of the person on the service. Only the lists of this phone know it. */ CLOUD("cloud") }
 
     /** Only what is chosen, because an older service would ignore a filter and send everything. */
     internal val payload: Map<String, String>
@@ -18,6 +18,7 @@ data class ShelfFilter(val category: String = "", val source: String = "", val l
             Collected.UNREAD -> "未读"
             Collected.NOTES, Collected.REMARKED -> "读书笔记"
             Collected.SHARED -> "与我共享"
+            Collected.CLOUD -> "云端"
             Collected.ALL -> if (fold != null) fold.name else if (tag.isNotEmpty()) tag else source.ifEmpty { if (category == UNCATEGORIZED) "未分类" else category.ifEmpty { "全部资料" } }
         }
 

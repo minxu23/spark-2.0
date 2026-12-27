@@ -105,13 +105,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-        <!-- 「收录到 Spark」 over the app that shares, which stays where it is. -->
+        <!-- 「Spark」 over the app that shares, which stays where it is. -->
         <activity
             android:name=".ShareActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode|keyboard|keyboardHidden|navigation|locale|layoutDirection"
             android:excludeFromRecents="true"
             android:exported="true"
-            android:label="收录到 Spark"
+            android:label="Spark"
             android:taskAffinity=""
             android:theme="@style/Spark.Share"
             android:windowSoftInputMode="adjustResize">
@@ -129,7 +129,7 @@
                 <data android:mimeType="image/*" />
                 <data android:mimeType="application/pdf" />
             </intent-filter>
-            <intent-filter android:label="存到 Spark">
+            <intent-filter android:label="Spark">
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />

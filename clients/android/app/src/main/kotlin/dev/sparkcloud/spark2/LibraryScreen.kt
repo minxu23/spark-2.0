@@ -167,13 +167,13 @@ fun Entry(title: String, icon: Int? = null, detail: String = "", /** What it is,
         HorizontalDivider(color = Spark.colors.rule)
     }
 
-private val COLLECTED = listOf(ShelfFilter.Collected.STARRED, ShelfFilter.Collected.LATER, ShelfFilter.Collected.SHARED)
+private val COLLECTED = listOf(ShelfFilter.Collected.STARRED, ShelfFilter.Collected.LATER, ShelfFilter.Collected.CLOUD, ShelfFilter.Collected.SHARED)
 
 /** The parts of the shelf that stand beside [part]. */
 private fun siblings(part: ShelfFilter, connection: Connection, place: Place, /** Something is shared with the person. */ hasShared: Boolean): List<Sibling> {
     val all = when {
         part.source.isNotEmpty() || part.fold != null -> emptyList()
-        part.list in COLLECTED -> COLLECTED.filter { it != ShelfFilter.Collected.SHARED || hasShared || part.list == it }.map { ShelfFilter(list = it) }
+        part.list in COLLECTED -> COLLECTED.filter { part.list == it || (it != ShelfFilter.Collected.SHARED || hasShared) && (it != ShelfFilter.Collected.CLOUD || connection.guests != null) }.map { ShelfFilter(list = it) }
         part.category in ShelfFilter.CATEGORIES && connection.hasFacets -> ShelfFilter.CATEGORIES.map { ShelfFilter(category = it) }
         else -> emptyList()
     }
@@ -190,6 +190,7 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
     val look = (LocalContext.current.applicationContext as SparkApp).look
     val order = look.shelfOrder
     val work = remember(list) { RowWork() }
+    if (part.list == ShelfFilter.Collected.CLOUD) return CloudPage(connection, place, covered, siblings(part, connection, place, (facets.value?.lists?.shared ?: 0) > 0))
     // Meetings and programmes stand as such, not every text by itself. Only the library of this phone has all of them at once.
     val gathered = part.category.takeIf { (it == "会议" || it == "播客") && part == ShelfFilter(category = it) && connection.isLocal }
     if (gathered != null) return GatheredPages(connection, place, gathered, covered) {

@@ -36,7 +36,8 @@ data class Capabilities(val version: Int, val workspace: String, val service: St
                         val investment: Investment = Investment()) {
     /** What the lists of this service can do beyond showing everything. */
     @Serializable
-    data class Lists(val version: Int = 1, val labels: Boolean = false, val filters: Boolean = false, val lists: Boolean = false, val brief: Boolean = false, val related: Boolean = false)
+    data class Lists(val version: Int = 1, val labels: Boolean = false, val filters: Boolean = false, val lists: Boolean = false, val brief: Boolean = false, val related: Boolean = false,
+                     /** It says when this device came last, and how large an article is. */ val visits: Boolean = false, val sizes: Boolean = false)
 
     /** What the service keeps of the reading of one person. An older service names none of it. */
     @Serializable
@@ -76,6 +77,7 @@ data class ShelfItem(
     /** The revision that brought the present text. Sharing raises only [rev]. */ val textRev: Int? = null,
     /** Set in the lists of this phone, for what only the connected service has. */ val away: Away? = null,
     /** Of a talk at a meeting: its track, and its place in the agenda. Older services leave them out. */ val track: String? = null, val number: Int? = null,
+    /** About how many bytes it takes to keep it, without any audio. Older services do not say. */ val size: Long? = null,
 ) {
     enum class Away {
         /** The person's own article, whose text is not on this phone yet. */
@@ -139,6 +141,7 @@ data class ReaderDocument(
     val version: Int = 0,
     val owner: String? = null,
     val shared: Boolean? = null,
+    /** The YouTube video of an episode, or else its page. */ val video: String? = null, val page: String? = null,
 )
 
 @Serializable
