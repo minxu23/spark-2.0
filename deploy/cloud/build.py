@@ -37,6 +37,7 @@ def sources():
     for name in INSTALLER:
         yield HERE / name, name
     yield GUIDE, "安装说明.md"
+    yield PROJECT / "THIRD_PARTY_NOTICES.txt", "THIRD_PARTY_NOTICES.txt"
 
 
 def base_version():
