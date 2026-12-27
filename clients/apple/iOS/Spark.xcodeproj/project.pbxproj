@@ -268,7 +268,7 @@
 				INFOPLIST_FILE = Config/Share.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Spark;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.minxu.spark2.beta.share;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SPARK_BUNDLE_ID).share";
 				PRODUCT_NAME = SparkShare;
 				SKIP_INSTALL = YES;
 			};
@@ -282,7 +282,7 @@
 				INFOPLIST_FILE = Config/Share.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Spark;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.minxu.spark2.beta.share;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SPARK_BUNDLE_ID).share";
 				PRODUCT_NAME = SparkShare;
 				SKIP_INSTALL = YES;
 			};

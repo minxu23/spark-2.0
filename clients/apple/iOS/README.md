@@ -8,7 +8,7 @@ swift test --package-path clients/apple/Shared
 
 ## 装到自己的设备
 
-1. 新建 `Config/Local.xcconfig`，写一行 `DEVELOPMENT_TEAM = <你的 Team ID>`。Git 会忽略这个文件。
+1. 新建 `Config/Local.xcconfig`，写一行 `DEVELOPMENT_TEAM = <你的 Team ID>`。Git 会忽略这个文件。别人的团队登记过的 App 标识不能再用，要在这个文件里再写一行 `SPARK_BUNDLE_ID = <自己的标识>`，系统分享、应用组和钥匙串会跟着变。换了标识就是另一个 App，资料库是空的。
 2. 用 Xcode 打开 `Spark.xcodeproj`，接上设备，选中它后运行。
 3. 首次打开前，在设备的「设置 → 通用 → VPN 与设备管理」里信任自己的开发者账号。
 

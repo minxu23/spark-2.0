@@ -1,12 +1,17 @@
-// The Apple team belongs in Config/Local.xcconfig, which Git ignores:
+// The name of the app at Apple. Its share extension, their common folder and their place in the keychain follow from it.
+SPARK_BUNDLE_ID = com.minxu.spark2.beta
+
+// The Apple team belongs in Config/Local.xcconfig, which Git ignores. A team that cannot have the name above gives its own there:
 //   DEVELOPMENT_TEAM = <Team ID>
+//   SPARK_BUNDLE_ID = <name>
+// Another name is another app, with an empty library.
 #include? "Local.xcconfig"
 
-PRODUCT_BUNDLE_IDENTIFIER = com.minxu.spark2.beta
+PRODUCT_BUNDLE_IDENTIFIER = $(SPARK_BUNDLE_ID)
 PRODUCT_NAME = Spark
 CODE_SIGN_STYLE = Automatic
 // The app and its share extension keep collected items in this folder.
-SPARK_APP_GROUP = group.com.minxu.spark2.beta
+SPARK_APP_GROUP = group.$(SPARK_BUNDLE_ID)
 CODE_SIGN_ENTITLEMENTS = Config/Spark.entitlements
 MARKETING_VERSION = 2.0
 CURRENT_PROJECT_VERSION = 1
