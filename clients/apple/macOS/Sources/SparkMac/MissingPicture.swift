@@ -5,7 +5,7 @@ import Foundation
 /// address in `.image-sources.json` beside it, and loads the picture when the article is opened. This does the same.
 struct MissingPicture: Sendable {
     typealias Load = @Sendable (URL) async throws -> Data
-    static let limit = 8 * 1024 * 1024
+    static let limit = 20 * 1024 * 1024
     private static let table = ".image-sources.json"
 
     let path: String, address: URL
@@ -30,7 +30,31 @@ struct MissingPicture: Sendable {
               let url = Self.allowed(text) else { return nil }
         self.path = path
         self.library = library
-        address = url
+        address = Self.corrected(url)
+    }
+
+    /// Spark 1.0 put the number of an arXiv paper before the folder of its version in the addresses of figures:
+    /// `/html/2512.00001/2512.00001v1/x.png` is `/html/2512.00001v1/x.png`.
+    static func corrected(_ url: URL) -> URL {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false), let host = parts.host?.lowercased(),
+              host == "arxiv.org" || host.hasSuffix(".arxiv.org") else { return url }
+        var path = parts.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard path.count > 4, path[1] == "html", !path[2].isEmpty, path[3].hasPrefix(path[2]),
+              path[3].dropFirst(path[2].count).wholeMatch(of: /v[0-9]+/) != nil else { return url }
+        path.remove(at: 2)
+        parts.percentEncodedPath = path.joined(separator: "/")
+        return parts.url ?? url
+    }
+
+    /// Smaller covers of the same video. The largest one does not exist for every video.
+    /// The address can also sit inside the picture service of a web page (`/_next/image?url=…`).
+    static func fallbacks(_ url: URL) -> [URL] {
+        var url = url
+        if url.path == "/_next/image", let inner = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "url" })?.value.flatMap(allowed) { url = inner }
+        guard ["i.ytimg.com", "img.youtube.com"].contains(url.host?.lowercased() ?? ""),
+              ["maxresdefault", "sddefault"].contains(url.deletingPathExtension().lastPathComponent) else { return [] }
+        return ["hqdefault", "mqdefault"].map { url.deletingLastPathComponent().appendingPathComponent($0 + "." + url.pathExtension) }
     }
 
     /// Always encrypted, and never a machine in the own network.
@@ -93,11 +117,24 @@ struct MissingPicture: Sendable {
     /// The stored picture, or the one from the web, which is stored first. `permits` is asked right before writing.
     func bytes(load: Load = Self.load, permits: @MainActor () -> Bool) async throws -> Data {
         if let stored = try? stored() { return stored }
-        let data = try await load(address)
+        let data = try await fetch(load)
         guard data.count <= Self.limit, LibraryAsset.pictureKind(data) != nil else { throw LibraryIssue.unavailable }
         guard await permits(), !Task.isCancelled else { throw CancellationError() }
-        try store(data)
+        // The reader may have stored the same picture meanwhile.
+        do { try store(data) } catch { if (try? stored()) == nil { throw error } }
         return try stored()
+    }
+
+    /// The first answer. Only when the site says there is none are smaller ones asked for, so that a passing fault
+    /// does not leave the smaller picture for good.
+    private func fetch(_ load: Load) async throws -> Data {
+        do { return try await load(address) } catch let failure as URLError where failure.code == .badServerResponse {
+            for other in Self.fallbacks(address) {
+                try Task.checkCancellation()
+                if let data = try? await load(other) { return data }
+            }
+            throw failure
+        }
     }
 
     private var note: String { (path as NSString).deletingLastPathComponent + "/picture.md" }
@@ -135,7 +172,7 @@ struct MissingPicture: Sendable {
         settings.httpShouldSetCookies = false
         settings.urlCredentialStorage = nil
         settings.timeoutIntervalForRequest = 15
-        settings.timeoutIntervalForResource = 40
+        settings.timeoutIntervalForResource = 90
         let session = URLSession(configuration: settings, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var place = address
@@ -151,7 +188,8 @@ struct MissingPicture: Sendable {
                 place = next
                 continue
             }
-            guard reply.statusCode == 200, reply.expectedContentLength <= Int64(limit) else { throw URLError(.badServerResponse) }
+            guard reply.statusCode == 200 else { throw URLError(.badServerResponse) }
+            guard reply.expectedContentLength <= Int64(limit) else { throw URLError(.dataLengthExceedsMaximum) }
             var data = Data()
             for try await byte in stream {
                 guard data.count < limit else { throw URLError(.dataLengthExceedsMaximum) }
