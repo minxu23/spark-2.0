@@ -146,7 +146,7 @@ struct ModelClient: Sendable {
             var thinking: String? = "disabled", effort: String?
             while true {
                 // What it thinks counts too. A small limit would cut the answer off, and the next one is paid again.
-                let used = thinking == nil || thinking == "adaptive" ? max(limit, 20_000) : limit
+                let used = thinking == nil ? max(limit, 20_000) : limit
                 var body: [String: Any] = ["model": choice.model, "max_tokens": used, "messages": [["role": "user", "content": prompt]]]
                 if let thinking { body["thinking"] = ["type": thinking] }
                 if let effort { body["output_config"] = ["effort": effort] }
