@@ -648,12 +648,17 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
      * The articles that a service has, or is being sent, by the records on this phone. They count also while the service cannot
      * be reached or is disconnected. Null when a record cannot be read.
      */
-    internal suspend fun heldByServices(): Set<String>? = work {
-        val records = File(root, "Sync").listFiles().orEmpty().filter { it.isFile && ('.' !in it.name || it.name.endsWith(".sending")) }
-        records.flatMapTo(HashSet<String>()) { record ->
+    internal class AtServices(val held: Set<String>, val sending: Set<String>)
+
+    internal suspend fun heldByServices(): AtServices? = work {
+        val held = HashSet<String>()
+        val sending = HashSet<String>()
+        val records = File(root, "Sync").listFiles().orEmpty().filter { it.isFile && (it.name.endsWith(".json") || it.name.endsWith(".sending")) }
+        for (record in records) {
             val all = try { record.contents()?.let { decodeOrNull<JsonObject>(String(it)) } } catch (_: IOException) { null } ?: return@work null
-            if (record.name.endsWith(".sending")) all.keys else (all["pairs"] as? JsonObject)?.keys.orEmpty()
+            if (record.name.endsWith(".sending")) sending += all.keys else held += (all["pairs"] as? JsonObject)?.keys.orEmpty()
         }
+        AtServices(held, sending)
     }
 
     internal suspend fun claim(id: String): Boolean = work {

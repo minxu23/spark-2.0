@@ -334,6 +334,63 @@ actor FakeMac {
         #expect(try await session.library?.all().filter { !$0.archived }.count == 2)
     }
 
+    @Test func whatAServiceHasStaysAwayFromTheMacAlsoWhenTheServiceIsNotThere() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        await mac.set { $0.takes = true }
+        let session = session(), sync = try #require(session.mac), library = try #require(session.library)
+        let there = UUID().uuidString.lowercased(), new = UUID().uuidString.lowercased()
+        for (id, title) in [(there, "服务上有的"), (new, "新收的")] {
+            try await library.create(.init(id: id, title: title, rev: 1, created: 1_790_000_000, updated: 1_790_000_000, category: "随手记"), body: "正文。", files: [])
+        }
+        let folder = library.root.appending(path: "Sync")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"{"pairs":{"\#(there)":{}}}"#.utf8).write(to: folder.appending(path: "someone.json"))
+        await sync.run()
+        #expect(await mac.changes.map(\.id) == [new])
+    }
+
+    @Test func anArticleRestoredAfterTheMacDeletedItGoesBack() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        await put([Self.copy("甲", "合成的一篇。")])
+        await mac.set { $0.takes = true }
+        let session = session(), sync = try #require(session.mac), library = try #require(session.library), id = PhoneCopy.name("甲")
+        await sync.run()
+        await mac.set { ($0.copies, $0.gone) = ([:], [id]) }
+        await sync.run()
+        #expect(try await library.entry(id)?.archived == true)
+        await mac.set { $0.gone = [] }
+        try await library.setArchived(id, false)
+        await sync.run()
+        #expect(await mac.changes.map(\.id) == [id])
+        // The Mac lists it again, and the two have something in common once more.
+        await put([Self.copy("甲", "合成的一篇。")])
+        await sync.run()
+        // And it can be thrown away again.
+        try await library.setArchived(id, true)
+        await sync.run()
+        #expect(await mac.changes.last?.isTrash == true)
+    }
+
+    @Test func marksStayOnAnArticleThatIsRestoredAfterTheMacDeletedIt() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = PhoneCopy.name("甲")
+        await put([Self.copy("甲", "一段\u{F5A0}重要\u{F5A1}的话。")])
+        let marked = Self.state("一段\u{F5A0}重要\u{F5A1}的话。", notes: ["批注"]) { ($0.reflection, $0.tags, $0.starred) = ("想法", ["标签"], true) }
+        await mac.set { $0.states[id] = marked; $0.takes = true }
+        let session = session(), sync = try #require(session.mac), library = try #require(session.library)
+        await sync.run()
+        await mac.set { ($0.copies, $0.states, $0.gone) = ([:], [:], [id]) }
+        await sync.run()
+        await mac.set { $0.gone = [] }
+        try await library.setArchived(id, false)
+        await sync.run()
+        // The Mac has the article again, without anything of the old one.
+        await put([Self.copy("甲", "一段重要的话。")])
+        await sync.run()
+        let record = try #require(session.local).store.record(.init(kind: .doc, id: id))
+        #expect(record.highlights.map(\.note) == ["批注"] && record.reflection == "想法" && record.tags == ["标签"] && record.starred?.value == true)
+    }
+
     @Test func notesOfBothSidesAreKept() {
         #expect(MacSync.words("手机", "旧", "旧") == "手机")
         #expect(MacSync.words("旧", "Mac", "旧") == "Mac" && MacSync.words("旧", "", "旧") == "")
