@@ -11,12 +11,15 @@ struct LibraryList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("书架").font(.title2.bold())
+                let scope = workspace.libraryScope
+                let own = Article.sidebarShelves.contains(scope)
+                Text(own ? scope : "书架").font(.title2.bold())
                 Spacer()
-                Picker("分类", selection: $workspace.libraryScope) {
-                    let scope = workspace.libraryScope
-                    ForEach(Article.shelfTabs + (Article.shelfTabs.contains(scope) ? [] : [scope]), id: \.self) { Text($0) }
-                }.secondaryPicker().labelsHidden().frame(width: 116)
+                if !own {
+                    Picker("分类", selection: $workspace.libraryScope) {
+                        ForEach(Article.shelfTabs + (Article.shelfTabs.contains(scope) ? [] : [scope]), id: \.self) { Text($0) }
+                    }.secondaryPicker().labelsHidden().frame(width: 116)
+                }
             }.padding(.bottom, 12)
             ScrollView {
                 LibraryResults(workspace: workspace, query: workspace.shelfQuery) { matches in
