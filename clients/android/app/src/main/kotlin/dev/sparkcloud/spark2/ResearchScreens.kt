@@ -81,7 +81,7 @@ internal fun RefreshResearch(research: Research?) {
 }
 
 /** 「2026-03-01」 as people read it. */
-private fun dayText(date: String): String = runCatching { LocalDate.parse(date) }.getOrNull()?.let { (if (it.year == LocalDate.now().year) "" else "${it.year}年 ") + "${it.monthValue}月${it.dayOfMonth}日" } ?: date
+internal fun dayText(date: String): String = runCatching { LocalDate.parse(date) }.getOrNull()?.let { (if (it.year == LocalDate.now().year) "" else "${it.year}年") + "${it.monthValue}月${it.dayOfMonth}日" } ?: date
 
 private fun dueText(date: String, today: String) = if (date <= today) "今天复核" else "${dayText(date)}复核"
 
