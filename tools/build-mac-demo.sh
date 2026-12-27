@@ -57,6 +57,7 @@ mkdir -p "$plugin/Contents/MacOS"
 cp "$package/DockTile/Info.plist" "$plugin/Contents/"
 plutil -lint "$plugin/Contents/Info.plist"
 xcrun swiftc -swift-version 5 -O -target "$(uname -m)-apple-macos15.0" -module-name SparkDockTile \
+    -Xlinker -install_name -Xlinker @rpath/SparkDockTile \
     -emit-library -o "$plugin/Contents/MacOS/SparkDockTile" \
     "$package/DockTile/SparkDockTile.swift" "$package/Sources/SparkMac/AppIcon.swift"
 if [[ "${1:-}" = --beta ]]; then strip -S -x "$plugin/Contents/MacOS/SparkDockTile"; fi
