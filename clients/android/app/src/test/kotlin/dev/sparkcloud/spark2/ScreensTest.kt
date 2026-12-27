@@ -1664,7 +1664,10 @@ let x = 1
         waitFor("共11篇")
         screen.onRoot().performTouchInput { swipeUp() }
         shot("119-shelf")
-        screen.onNodeWithText("提问，或交代一件事").performSemanticsAction(SemanticsActions.OnClick)
+        // The box to ask in stands on 「今天」 alone.
+        screen.onAllNodesWithText("提问，或交代一件事").assertCountEquals(0)
+        screen.onNodeWithText("今天").performClick()
+        screen.onNodeWithText("提问，或交代一件事").performClick()
         waitFor("可以问资料库里的内容")
         shot("120-agent")
         screen.onNode(hasSetTextAction() and hasText("提问，或交代一件事")).performTextInput("给机器人的文章加标签，再把人形换成双足")
@@ -1702,6 +1705,7 @@ let x = 1
         assertEquals("人形机器人走进第 1 间工厂。", body.trim().lines().last())
         screen.onNodeWithContentDescription("返回").performClick()
         screen.onNodeWithContentDescription("返回").performClick()
+        screen.onNodeWithText("书架").performClick()
         screen.onNodeWithText("全部资料").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("3篇，3篇未读")
         shot("126-folded")
