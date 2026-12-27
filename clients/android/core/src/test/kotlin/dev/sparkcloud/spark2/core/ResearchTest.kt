@@ -77,6 +77,21 @@ class ResearchTest {
         assertEquals(listOf("t"), research.state.value.reviews.map { it.second.id })
     }
 
+    @Test fun aShortListOfProjectsSaysWhatElseIsToBeDone() = runTest {
+        val file = research().file("p")
+        fun judgement(id: String, seq: Int, rev: Int, next: String) = record("thesis", id, seq, rev, mapOf("statement" to id, "status" to "pending", "owner" to "me", "nextReview" to next))
+        val link = record("link", "l", 9, data = mapOf("evidence" to "e", "relation" to "supports", "target" to mapOf("type" to "thesis", "id" to "later")))
+        service.get = { answer(judgement("shown", 5, 2, "2026-01-02"), judgement("later", 4, 1, "2026-03-01"), judgement("undated", 3, 1, ""),
+                               record("evidence", "old", 2, data = emptyMap<String, Any>()), record("evidence", "e", 8, data = emptyMap<String, Any>()), link) }
+        file.load()
+        val state = file.state.value
+        val all = state.recent(null)
+        assertEquals("shown" to true, all.statement to all.isDue)
+        assertEquals(listOf(1, 3, 1), listOf(all.fresh, all.judgements, all.evidence))
+        val rest = state.recent("shown")
+        assertEquals(Triple("later", false, "2026-03-01"), Triple(rest.statement, rest.isDue, rest.day))
+    }
+
     @Test fun onlyNewVersionsAreAskedFor() = runTest {
         val file = research().file("p")
         service.get = { if ("after" in it) answer(record("event", "e", 6, data = mapOf("title" to "事", "date" to "2026-03-01", "status" to "expected"))) else answer(thesis(5, 1), record("memo", "x", 4, data = mapOf("snapshot" to "很长")), next = 5) }

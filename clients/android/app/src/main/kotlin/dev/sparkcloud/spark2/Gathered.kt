@@ -86,6 +86,8 @@ import dev.sparkcloud.spark2.core.Talk
 import dev.sparkcloud.spark2.core.gathered
 import kotlin.math.cos
 import kotlin.math.sin
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 
 /** A long list shows so many at first. */
 internal const val PAGE = 40
@@ -290,6 +292,21 @@ private fun Choices(all: List<String>, chosen: Int, choose: (Int) -> Unit) =
         all.forEachIndexed { at, title -> Choice(title, at == chosen) { choose(at) } }
     }
 
+/** Two ways to look at one thing, side by side across the page. */
+@Composable
+private fun Segments(all: List<String>, chosen: Int, choose: (Int) -> Unit) {
+    val colors = Spark.colors
+    Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 14.dp).background(colors.side, CircleShape).padding(horizontal = 3.dp).selectableGroup()) {
+        all.forEachIndexed { at, title ->
+            Box(Modifier.weight(1f).heightIn(min = 48.dp).selectable(at == chosen, role = Role.Tab) { choose(at) }.padding(vertical = 3.dp), Alignment.Center) {
+                Box(Modifier.fillMaxWidth().then(if (at == chosen) Modifier.floating(2.dp) else Modifier).heightIn(min = 42.dp), Alignment.Center) {
+                    Text(title, style = Spark.note, fontWeight = if (at == chosen) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group: Gathering) {
     val words = place.picks["words " + group.name].orEmpty()
@@ -315,8 +332,9 @@ private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group:
             }
             tracks.isEmpty() -> numbered(connection, place, group.talks)
             else -> {
-                item("view") { Choices(listOf("分会", "按日期"), if (byDate) 1 else 0) { if (it == 1) place.picks["days " + group.name] = "" else place.picks.remove("days " + group.name); place.shown = PAGE } }
+                item("view") { Segments(listOf("分会", "按日期"), if (byDate) 1 else 0) { if (it == 1) place.picks["days " + group.name] = "" else place.picks.remove("days " + group.name); place.shown = PAGE } }
                 if (byDate) days(connection, place, group) else {
+                    item("how many") { Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 10.dp)) { Meta("${tracks.size}个分会") } }
                     items(tracks, { "track ${it.first}" }) { (name, talks) ->
                         Line({ place.track = name; place.shown = PAGE }) {
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {

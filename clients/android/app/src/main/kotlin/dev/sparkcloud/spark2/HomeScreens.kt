@@ -66,6 +66,9 @@ import dev.sparkcloud.spark2.core.arrivals
 import dev.sparkcloud.spark2.core.edition
 import dev.sparkcloud.spark2.core.topicCount
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.runtime.key
+import dev.sparkcloud.spark2.core.ResearchProject
 
 /** A row of a page below its blue top, at most as wide as the others. */
 private fun Modifier.row() = widthIn(max = 708.dp).fillMaxWidth()
@@ -144,7 +147,11 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
     RefreshResearch(research)
     val reviews = research?.state?.collectAsStateWithLifecycle()?.value?.reviews.orEmpty()
     var pulled by remember { mutableStateOf(false) }
-    BluePage(place.todayRows, covered) {
+    val buttons: @Composable RowScope.() -> Unit = {
+        PictureButton(R.drawable.search, "搜索") { place.search() }
+        PictureButton(R.drawable.add, "收录") { place.over = Place.Over.Add }
+    }
+    BluePage(place.todayRows, covered, "今天", buttons) {
         PullToRefreshBox(pulled, {
             pulled = true
             // Goes on by itself when the person leaves the page.
@@ -155,10 +162,7 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
         }, Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), place.todayRows, contentPadding = PaddingValues(bottom = if (picked == null) LocalRoom.current else 100.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 item("top") {
-                    BlueTop("今天", {
-                        PictureButton(R.drawable.search, "搜索") { place.search() }
-                        PictureButton(R.drawable.add, "收录") { place.over = Place.Over.Add }
-                    }, { isCard, top -> rings(isCard, top) }, bar = if (asks) ({ BlueField("向资料库提问", send = true) { place.talk() } }) else null) {
+                    BlueTop("今天", buttons, { isCard, top -> rings(isCard, top) }, bar = if (asks) ({ BlueField("向资料库提问", send = true) { place.talk() } }) else null) {
                         Status(connection, place, if (isEmpty) "暂无资料" else unread?.let { if (it > 0) "${it}篇未读" else "全部已读" }, hasBrief = edition?.kind == Edition.Kind.BRIEF)
                         Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp, bottom = 8.dp).clipToBounds()) {
                             if (isEmpty) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -297,14 +301,15 @@ fun ShelfOverview(connection: Connection, place: Place, covered: Boolean) {
     var pulled by remember { mutableStateOf(false) }
     val facets = state.value
     val lists = facets?.lists?.takeIf { connection.hasLists }
-    BluePage(place.shelfRows, covered) {
+    val buttons: @Composable RowScope.() -> Unit = { PictureButton(R.drawable.add, "收录") { place.over = Place.Over.Add } }
+    BluePage(place.shelfRows, covered, "书架", buttons) {
         PullToRefreshBox(pulled, {
             pulled = true
             scope.launch { try { connection.facets.load(); connection.refreshGuests() } finally { pulled = false } }
         }, Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), place.shelfRows, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
                 item("top") {
-                    BlueTop("书架", { PictureButton(R.drawable.add, "收录") { place.over = Place.Over.Add } }, { isCard, top -> drapes(isCard, top) },
+                    BlueTop("书架", buttons, { isCard, top -> drapes(isCard, top) },
                             bar = { BlueField("搜索", R.drawable.search) { place.search() } }) {
                         val tiles = buildList {
                             if (connection.hasLists) {
@@ -401,10 +406,11 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
     }
     // How much speaks for and against the judgement that waits.
     val counts = study?.reviews?.firstOrNull()?.let { (project, due) -> research?.let { evidenceLine(it, project.id, due.id) } }.orEmpty()
-    BluePage(rows, covered) {
+    val buttons: @Composable RowScope.() -> Unit = { PictureButton(R.drawable.search, "搜索") { place.search() } }
+    BluePage(rows, covered, "复盘", buttons) {
         LazyColumn(Modifier.fillMaxSize(), rows, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
             item("top") {
-                BlueTop("复盘", { PictureButton(R.drawable.search, "搜索") { place.search() } }, { isCard, top -> silk(isCard, top) }, open = lead.open, openName = "打开${lead.name}",
+                BlueTop("复盘", buttons, { isCard, top -> silk(isCard, top) }, open = lead.open, openName = "打开${lead.name}",
                         bar = if (session.episodes != null) ({ BlueField(total?.let { "向${it}篇资料提问" } ?: "提问", R.drawable.review_discuss, send = true) { place.talk() } }) else null) {
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                         Text(lead.name, Modifier.weight(1f), onBlue, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -428,7 +434,11 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                 Recent("最近的研究", research?.let { "新建研究项目" }, { place.over = Place.Over.NewProject() }) {
                     if (research == null) RecentNone(if (service == null) "连接 Spark 服务后可以使用" else "当前服务还不支持研究项目")
                     else if (study?.problem != null) RecentNone(study.problem.orEmpty()) else if (projects?.isEmpty() == true) RecentNone("还没有研究项目")
-                    projects?.take(2)?.forEach { RecentRow(it.name, "${shortDay(it.updated)}更新", it.topic) { place.look(Side.Project(it.id)) } }
+                    // The judgement on the blue is not said again below.
+                    val onBlueNow = study?.reviews?.firstOrNull()
+                    if (research != null) projects?.take(2)?.forEach { one ->
+                        key(one.id) { ProjectRow(research, one, onBlueNow?.takeIf { it.first.id == one.id }?.second?.id) { place.look(Side.Project(one.id)) } }
+                    }
                     AllRow("全部研究项目", projects?.size) { place.look(Side.Projects) }
                 }
             }
@@ -477,12 +487,30 @@ private fun Recent(title: String, add: String?, onAdd: () -> Unit, content: @Com
         content()
     }
 
+/** One project: what is to be done about it, and a judgement of it that is not the one in [except]. */
 @Composable
-private fun RecentRow(title: String, note: String, about: String, open: () -> Unit) = Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open)) {
+private fun ProjectRow(research: Research, project: ResearchProject, except: String?, open: () -> Unit) {
+    val file = remember(research, project.id) { research.file(project.id) }
+    val state by file.state.collectAsStateWithLifecycle()
+    LaunchedEffect(file, project.updated) { file.load() }
+    if (!state.loaded) return RecentRow(project.name, "", project.topic, open = open)
+    val recent = state.recent(except)
+    val note = when {
+        recent.isDue -> "今天复核"
+        recent.fresh > 0 -> "新增${recent.fresh}条证据"
+        recent.day.isNotEmpty() -> "${dayText(recent.day)}复核"
+        else -> ""
+    }
+    val about = recent.statement ?: if (recent.judgements == 0) "还没有判断" else "${recent.judgements}个判断，${recent.evidence}条证据"
+    RecentRow(project.name, note, about, isNew = recent.isDue || recent.fresh > 0, open = open)
+}
+
+@Composable
+private fun RecentRow(title: String, note: String, about: String, isNew: Boolean = false, open: () -> Unit) = Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open)) {
     Column(Modifier.heightIn(min = 70.dp).padding(vertical = 12.dp), Arrangement.spacedBy(4.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, Modifier.weight(1f), style = Spark.body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Meta(note)
+            if (isNew) Text(note, color = Spark.colors.accent, style = Spark.meta, fontWeight = FontWeight.SemiBold) else Meta(note)
         }
         if (about.isNotEmpty()) Text(about, color = Spark.colors.muted, style = Spark.status, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

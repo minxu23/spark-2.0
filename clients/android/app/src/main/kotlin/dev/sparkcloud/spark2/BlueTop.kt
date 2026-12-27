@@ -1,10 +1,10 @@
 package dev.sparkcloud.spark2
 
-import androidx.compose.ui.platform.LocalConfiguration
 import android.app.Activity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -61,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import dev.sparkcloud.spark2.core.Palette
 import kotlin.math.abs
@@ -105,32 +107,65 @@ private fun wash(palette: Palette, paper: Color): Array<Pair<Float, Color>> {
 
 /**
  * The ground of one of the three pages, around its list. By night the colour starts at the upper edge of the screen and goes with
- * the list. Once the top has left, a strip of the page colour keeps the words of the system apart from the rows, and their
- * colour follows what lies below them.
+ * the list. While the top passes under the words of the system, its colour keeps them apart from what moves below. Once it has
+ * left, the title with its buttons stays on the page colour, smaller, and the rows pass below.
  */
 @Composable
-fun BluePage(rows: LazyListState, covered: Boolean, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+fun BluePage(
+    rows: LazyListState, covered: Boolean, title: String, buttons: @Composable RowScope.() -> Unit, modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) = BoxWithConstraints(modifier.fillMaxSize()) {
     val colors = Spark.colors
     val palette = (androidx.compose.ui.platform.LocalContext.current.applicationContext as SparkApp).appearance.palette
     val density = LocalDensity.current
     val bar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val gone by remember(rows, density) {
-        derivedStateOf { rows.firstVisibleItemIndex > 0 || rows.firstVisibleItemScrollOffset > with(density) { (Blue.PHONE - 80).dp.toPx() } }
+    val room = LocalTop.current
+    // As [BlueTop] decides it.
+    val isCard = maxWidth >= 600.dp || room.isCard
+    // How far the list moves until the large title, or the whole blue of a phone, has left.
+    val away = if (isCard) 63.dp else (Blue.PHONE * growth(density.fontScale)).dp - bar - 4.dp
+    val passing by remember(rows) { derivedStateOf { rows.firstVisibleItemIndex > 0 || rows.firstVisibleItemScrollOffset > 1 } }
+    val gone by remember(rows, density, away) {
+        derivedStateOf { rows.firstVisibleItemIndex > 0 || rows.firstVisibleItemScrollOffset > with(density) { away.toPx() } }
     }
-    Box(modifier.fillMaxSize().background(colors.paper).clipToBounds()) {
+    // What stands at [from] below the upper edge of the screen. By night the colour there may not have left yet.
+    fun Modifier.ground(from: Dp) = background(colors.paper).then(if (!colors.isDark) Modifier else Modifier.clipToBounds().drawBehind {
+        if (rows.firstVisibleItemIndex > 0) return@drawBehind
+        val top = -rows.firstVisibleItemScrollOffset - from.toPx()
+        val height = Blue.WASH.dp.toPx()
+        drawRect(Brush.verticalGradient(*wash(palette, colors.paper), startY = top, endY = top + height), Offset(0f, top), Size(size.width, height))
+    })
+    Box(Modifier.fillMaxSize().background(colors.paper).clipToBounds()) {
         if (colors.isDark) Box(Modifier.fillMaxSize().drawBehind {
             val offset = if (rows.firstVisibleItemIndex > 0) return@drawBehind else rows.firstVisibleItemScrollOffset.toFloat()
             val height = Blue.WASH.dp.toPx()
             drawRect(Brush.verticalGradient(*wash(palette, colors.paper), startY = -offset, endY = height - offset), Offset(0f, -offset), Size(size.width, height))
         })
         content()
-        if (gone) Box(Modifier.fillMaxWidth().height(bar).background(colors.paper))
+        if (gone) Column(Modifier.fillMaxWidth()) {
+            // A touch on this row does not reach the row of the list that lies under it.
+            Column(Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures {} }) {
+                Box(Modifier.fillMaxWidth().height(bar).ground(0.dp))
+                Box(Modifier.fillMaxWidth().ground(bar), Alignment.TopCenter) {
+                    Row(Modifier.widthIn(max = Blue.widest).fillMaxWidth().heightIn(min = 51.dp).padding(horizontal = Blue.MARGIN.dp),
+                        Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                        Text(title, Modifier.weight(1f).semantics { heading() }, colors.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                             maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Buttons(buttons)
+                        room.button?.let { Buttons { it() } }
+                    }
+                }
+            }
+            if (!colors.isDark) Box(Modifier.fillMaxWidth().height(12.dp).background(Brush.verticalGradient(listOf(colors.paper, colors.paper.copy(alpha = 0f)))))
+        } else if (passing) Box(Modifier.fillMaxWidth().height(bar).then(
+            // The card of a wide window starts below, on the page.
+            if (!colors.isDark && !isCard) Modifier.background(colors.accent) else Modifier.ground(0.dp)))
     }
     // Words of the system must be read on the blue as well as on the page. A page over this one sets its own.
     val view = LocalView.current
     val window = (view.context as? Activity)?.window
     // Where the window is wide, the blue starts below those words, or an article stands beside it on paper.
-    val light = !colors.isDark && (gone || LocalConfiguration.current.screenWidthDp >= 600)
+    val light = !colors.isDark && (gone || isCard)
     if (window != null && !covered) {
         SideEffect { WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = light }
         DisposableEffect(window, colors.isDark) { onDispose { WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !colors.isDark } }
