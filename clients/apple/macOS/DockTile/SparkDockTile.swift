@@ -20,8 +20,8 @@ import AppKit
     private static func update(_ tile: NSDockTile, app: Bundle, id: String) {
         CFPreferencesAppSynchronize(id as CFString)
         let saved = CFPreferencesCopyAppValue(AppIcon.key as CFString, id as CFString) as? String
-        let icon = saved.flatMap(AppIcon.init(rawValue:)) ?? .stars
-        if icon != .stars,
+        let icon = saved.flatMap(AppIcon.init(rawValue:)) ?? .standard
+        if icon != .standard,
            let resources = app.url(forResource: "SparkMac_SparkMac", withExtension: "bundle").flatMap(Bundle.init(url:)),
            let file = resources.url(forResource: icon.title, withExtension: "png", subdirectory: "AppIcons"),
            let image = NSImage(contentsOf: file) {

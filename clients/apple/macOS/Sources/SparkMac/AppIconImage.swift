@@ -20,7 +20,7 @@ extension AppIcon {
 
     /// 运行时替换图标，再通知程序坞插件更新退出后的图标，最后更新访达中的图标。
     @MainActor func apply(to application: NSApplication = .shared) {
-        application.applicationIconImage = self == .stars ? nil : Self.images[self]
+        application.applicationIconImage = self == Self.standard ? nil : Self.images[self]
         guard let id = Bundle.main.bundleIdentifier else { return }
         CFPreferencesAppSynchronize(id as CFString)
         DistributedNotificationCenter.default().postNotificationName(Self.changed(id), object: nil, deliverImmediately: true)
@@ -29,14 +29,14 @@ extension AppIcon {
 
     /// 访达只认写在应用包根目录的自定义图标。它不改动程序和资源，但 codesign --verify --strict 会失败，
     /// 重新签名和打包要用没有打开过的应用。
-    /// 选回双星时移除，应用包恢复原样。更新安装会换掉应用包，下次启动时补上。
+    /// 选回默认图标时移除，应用包恢复原样。更新安装会换掉应用包，下次启动时补上。
     /// 记录里带路径，因为几份副本共用偏好，各自的图标可能不同。
     @MainActor @discardableResult
     func showInFinder(_ application: URL, defaults: UserDefaults = .standard) -> Bool {
         let key = Self.key + ".finder"
         let record = rawValue + " " + application.path
         let custom = FileManager.default.fileExists(atPath: application.appendingPathComponent("Icon\r").path)
-        if self == .stars {
+        if self == Self.standard {
             defaults.removeObject(forKey: key)
             return !custom || NSWorkspace.shared.setIcon(nil, forFile: application.path)
         }

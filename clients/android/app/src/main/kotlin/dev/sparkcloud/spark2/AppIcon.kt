@@ -30,13 +30,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
-/** The icon on the home screen. The same six as on the Mac and the iPhone, 双星 being the app's own. */
+/** The icon on the home screen. The same six as on the Mac and the iPhone, 一笔成星 being the app's own. */
 enum class AppIcon(val title: String, /** Its name in the manifest. */ val alias: String, val picture: Int) {
-    // The first keeps the name that the activity had, so that a shortcut made before stays.
-    STARS("双星", "MainActivity", R.drawable.icon_stars),
+    // The app's own keeps the name that the activity had, so that a shortcut made before stays.
+    STARS("双星", "IconStars", R.drawable.icon_stars),
     SEA("星映海面", "IconSea", R.drawable.icon_sea),
     BOOK("书中光", "IconBook", R.drawable.icon_book),
-    STROKE("一笔成星", "IconStroke", R.drawable.icon_stroke),
+    STROKE("一笔成星", "MainActivity", R.drawable.icon_stroke),
     PAPER("纸上一笔", "IconPaper", R.drawable.icon_paper),
     PAGE("翻页见夜空", "IconPage", R.drawable.icon_page);
 
@@ -45,7 +45,7 @@ enum class AppIcon(val title: String, /** Its name in the manifest. */ val alias
     companion object {
         private const val KEY = "icon"
 
-        fun chosen(kept: SharedPreferences) = entries.firstOrNull { it.name == kept.getString(KEY, null) } ?: STARS
+        fun chosen(kept: SharedPreferences) = entries.firstOrNull { it.name == kept.getString(KEY, null) } ?: STROKE
 
         fun choose(kept: SharedPreferences, icon: AppIcon) = kept.edit().putString(KEY, icon.name).apply()
 
@@ -56,16 +56,20 @@ enum class AppIcon(val title: String, /** Its name in the manifest. */ val alias
         fun apply(context: Context, kept: SharedPreferences) {
             val wanted = chosen(kept)
             val manager = context.packageManager
-            fun isOn(icon: AppIcon) = when (manager.getComponentEnabledSetting(icon.component(context))) {
+            // 一笔成星 had an entry of its own before it became the app's own. It stays for those who chose it then.
+            val former = ComponentName(context.packageName, "dev.sparkcloud.spark2.IconStroke")
+            val own = STROKE.component(context)
+            fun isOn(entry: ComponentName) = when (manager.getComponentEnabledSetting(entry)) {
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
-                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> icon == STARS
+                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> entry == own
                 else -> false
             }
-            fun set(icon: AppIcon, on: Boolean) = manager.setComponentEnabledSetting(icon.component(context),
+            fun set(entry: ComponentName, on: Boolean) = manager.setComponentEnabledSetting(entry,
                 if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+            val target = if (wanted == STROKE && isOn(former)) former else wanted.component(context)
             // The new one first: there is never a moment without an icon.
-            if (!isOn(wanted)) set(wanted, true)
-            entries.filter { it != wanted && isOn(it) }.forEach { set(it, false) }
+            if (!isOn(target)) set(target, true)
+            (entries.map { it.component(context) } + former).filter { it != target && isOn(it) }.forEach { set(it, false) }
         }
     }
 }

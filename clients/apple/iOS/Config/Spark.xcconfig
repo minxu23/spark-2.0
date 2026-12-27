@@ -35,5 +35,5 @@ INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationPort
 INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
 // The other icons that can be chosen under 我的, drawn by tools/app-icons.mjs.
-ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = AppIcon-sea AppIcon-book AppIcon-stroke AppIcon-paper AppIcon-page
+ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = AppIcon-stars AppIcon-sea AppIcon-book AppIcon-stroke AppIcon-paper AppIcon-page
 ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor

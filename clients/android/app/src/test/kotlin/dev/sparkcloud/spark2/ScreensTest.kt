@@ -553,7 +553,18 @@ let x = 1
         // And back again.
         AppIcon.choose(kept, AppIcon.STARS)
         AppIcon.apply(app, kept)
+        assertEquals(listOf("IconStars"), shown())
+        AppIcon.choose(kept, AppIcon.STROKE)
+        AppIcon.apply(app, kept)
         assertEquals(listOf("MainActivity"), shown())
+        // Chosen before it was the app's own: the entry that is on stays.
+        fun set(name: String, state: Int) = app.packageManager.setComponentEnabledSetting(android.content.ComponentName(app.packageName, "dev.sparkcloud.spark2.$name"), state, android.content.pm.PackageManager.DONT_KILL_APP)
+        set("IconStroke", android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
+        set("MainActivity", android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
+        AppIcon.apply(app, kept)
+        assertEquals(listOf("IconStroke"), shown())
+        kept.edit().clear().apply()
+        assertEquals(AppIcon.STROKE, AppIcon.chosen(kept))
         screen.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
     }
 

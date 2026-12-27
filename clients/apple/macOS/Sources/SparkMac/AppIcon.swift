@@ -4,6 +4,8 @@ import Foundation
 enum AppIcon: String, CaseIterable, Identifiable {
     case stars, sea, book, stroke, paper, page
     var id: String { rawValue }
+    /// 安装包自带的图标，没有选过的人看到它。
+    static let standard = AppIcon.stroke
     var title: String {
         switch self {
         case .stars: "双星"

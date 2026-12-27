@@ -25,7 +25,7 @@ import AppKit
         let key = "spark.icon.tests." + UUID().uuidString
         let store = try #require(UserDefaults(suiteName: testSuite(key)))
         defer { store.removePersistentDomain(forName: testSuite(key)) }
-        #expect(ReaderPreferences(defaults: store).icon == .stars)
+        #expect(ReaderPreferences(defaults: store).icon == .stroke)
         for icon in AppIcon.allCases {
             ReaderPreferences(defaults: store).icon = icon
             #expect(ReaderPreferences(defaults: store).icon == icon)
@@ -34,7 +34,7 @@ import AppKit
             #expect(image.representations.map(\.pixelsWide).sorted() == [64, 1024])
         }
         store.set("已删除的图标", forKey: "appearance.icon")
-        #expect(ReaderPreferences(defaults: store).icon == .stars)
+        #expect(ReaderPreferences(defaults: store).icon == .stroke)
     }
 
     @Test func appIconInFinder() throws {
@@ -48,7 +48,7 @@ import AppKit
             try? FileManager.default.removeItem(at: folder)
         }
         func contents() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: app.path) }
-        #expect(AppIcon.stars.showInFinder(app, defaults: store))
+        #expect(AppIcon.stroke.showInFinder(app, defaults: store))
         #expect(try contents().isEmpty)
         #expect(AppIcon.sea.showInFinder(app, defaults: store))
         #expect(try contents() == ["Icon\r"])
@@ -64,7 +64,7 @@ import AppKit
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
         #expect(AppIcon.sea.showInFinder(app, defaults: store))
         #expect(try contents() == ["Icon\r"])
-        #expect(AppIcon.stars.showInFinder(app, defaults: store))
+        #expect(AppIcon.stroke.showInFinder(app, defaults: store))
         #expect(try contents().isEmpty)
     }
 

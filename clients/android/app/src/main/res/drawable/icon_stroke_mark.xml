@@ -1,0 +1,4 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- 一笔成星 in one colour, for themed icons: the two lines, the marked line and the star. -->
+    <path android:pathData="M30.2,34.2h14.2a2.4,2.4 0,0 1,0 4.8h-14.2a2.4,2.4 0,0 1,0 -4.8zM30.2,69h18a2.4,2.4 0,0 1,0 4.8h-18a2.4,2.4 0,0 1,0 -4.8zM26,45.5H47.5L40.2,54L47.5,62.7H26zM30.2,51.5a2.4,2.4 0,0 0,0 4.8h4.8a2.4,2.4 0,0 0,0 -4.8zM63,31.2C66,44 73,51 86,54C73,57 66,64 63,76.8C60,64 53,57 40.2,54C53,51 60,44 63,31.2z" android:fillColor="#FFFFFF" android:fillType="evenOdd" />
+</vector>

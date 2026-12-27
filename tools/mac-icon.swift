@@ -1,4 +1,4 @@
-// 用设计系统导出的双星图生成安装包图标。32 像素及以下使用单独调整过的小图。
+// 用设计系统导出的一笔成星图生成安装包图标。32 像素及以下使用单独调整过的小图。
 import AppKit
 
 let source = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
@@ -10,8 +10,8 @@ func master(_ name: String) throws -> NSImage {
     guard let image = NSImage(data: data) else { throw CocoaError(.fileReadCorruptFile) }
     return image
 }
-let large = try master("双星.png")
-let small = try master("双星-小.png")
+let large = try master("一笔成星.png")
+let small = try master("一笔成星-小.png")
 
 func render(_ pixels: Int) throws -> Data {
     let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,

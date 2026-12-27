@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The icon on the Home Screen. The same six as on the Mac, 双星 being the app's own.
+/// The icon on the Home Screen. The same six as on the Mac, 一笔成星 being the app's own.
 enum AppIcon: String, CaseIterable, Identifiable {
     case stars, sea, book, stroke, paper, page
     var id: String { rawValue }
@@ -15,12 +15,18 @@ enum AppIcon: String, CaseIterable, Identifiable {
         }
     }
     /// What the system calls it. Nil is the app's own.
-    var alternate: String? { self == .stars ? nil : "AppIcon-" + rawValue }
+    var alternate: String? { self == .stroke ? nil : "AppIcon-" + rawValue }
+
+    /// What the system has on. 一笔成星 was an alternate before it became the app's own, and stays on for those who chose it then.
+    @MainActor static var current: String? {
+        let name = UIApplication.shared.alternateIconName
+        return name == "AppIcon-stroke" ? nil : name
+    }
 }
 
 /// The choice of icon, inside the page of 阅读与外观. The system keeps the choice, so it is read from there.
 struct IconChoice: View {
-    @State private var chosen = UIApplication.shared.alternateIconName
+    @State private var chosen = AppIcon.current
     @State private var problem: String?
 
     var body: some View {
@@ -54,7 +60,7 @@ struct IconChoice: View {
         problem = nil
         UIApplication.shared.setAlternateIconName(icon.alternate) { error in
             Task { @MainActor in
-                chosen = UIApplication.shared.alternateIconName
+                chosen = AppIcon.current
                 if error != nil { problem = "没能换图标，请稍后再试。" }
             }
         }

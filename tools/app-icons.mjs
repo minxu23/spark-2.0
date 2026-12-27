@@ -21,7 +21,7 @@ for (const [source, output] of [
     await page.screenshot({path: output + file.replace('.svg', '.png'), omitBackground: true})
   }
 }
-// iOS 自己裁圆角，所以图标要铺满画布，不带圆角、描边和投影。默认是双星，另外五个是备选图标，
+// iOS 自己裁圆角，所以图标要铺满画布，不带圆角、描边和投影。默认是一笔成星，另外五个是备选图标，
 // 名字和 iOS 应用里的 AppIcon.swift 一一对应。备选图标另出一张小图给选图标的页面用。
 const assets = root + 'clients/apple/iOS/Spark/Assets.xcassets/'
 for (const [id, name] of [['stars', '双星'], ['sea', '星映海面'], ['book', '书中光'], ['stroke', '一笔成星'], ['paper', '纸上一笔'], ['page', '翻页见夜空']]) {
@@ -30,8 +30,11 @@ for (const [id, name] of [['stars', '双星'], ['sea', '星映海面'], ['book',
     .replaceAll(/ (?:clip-path="url\(#\w\dc\)"|filter="url\(#\w\ds\)")/g, '')
     .replaceAll(/<path d="M512 100L[^"]*Z"( [^>]*)?\/>/g, (whole, style) => style?.includes('fill="none"') ? '' : `<rect width="1024" height="1024"${style ?? ''}/>`)
   const picture = `data:image/svg+xml;base64,${Buffer.from(phone).toString('base64')}`
+  // 一笔成星成为默认之前是备选图标，当时选了它的手机还记着这个名字，所以两份都要出。
+  const app = {idiom: 'universal', platform: 'ios', size: '1024x1024'}
   for (const [size, folder, file, contents] of [
-    [1024, id === 'stars' ? 'AppIcon.appiconset' : `AppIcon-${id}.appiconset`, 'AppIcon.png', {idiom: 'universal', platform: 'ios', size: '1024x1024'}],
+    ...(id === 'stroke' ? [[1024, 'AppIcon.appiconset', 'AppIcon.png', app]] : []),
+    [1024, `AppIcon-${id}.appiconset`, 'AppIcon.png', app],
     [192, `Icon-${id}.imageset`, 'Icon.png', {idiom: 'universal'}]
   ]) {
     mkdirSync(assets + folder, {recursive: true})
