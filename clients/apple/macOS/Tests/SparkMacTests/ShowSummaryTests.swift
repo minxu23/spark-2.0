@@ -95,8 +95,8 @@ import Foundation
     }
 
     @Test func commentsAndTheFoldersOfSpark1AreNotShown() {
-        #expect(LocalLibrary.shelfSummary(["<!-- made-by-a-program\nkey: 1\n-->\n合成正文。"], title: "题") == "合成正文。")
-        #expect(LocalLibrary.shelfSummary(["<!-- cut off\nkey: 1"], title: "题") == "")
+        #expect(Article.shelfSummary(["<!-- made-by-a-program\nkey: 1\n-->\n合成正文。"], title: "题") == "合成正文。")
+        #expect(Article.shelfSummary(["<!-- cut off\nkey: 1"], title: "题") == "")
         let item = Article(id: "a", kind: "会议", source: "会议/合成大会/旧版产物/topics", title: "题", summary: "", sections: [])
         #expect(item.sourceWord == "会议/合成大会")
         #expect(Article(id: "b", kind: "会议", source: "根目录遗留", title: "题", summary: "", sections: []).sourceWord == "")
