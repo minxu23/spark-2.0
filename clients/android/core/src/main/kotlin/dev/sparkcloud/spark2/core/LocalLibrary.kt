@@ -979,8 +979,10 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         if (entry.source.isEmpty() || entry.category !in GATHERED) return false
         val named = entry.title == entry.source
         // 「节目名」 or 「节目名 节目总结」, and no more: an episode may begin with the name of its programme and have such a part too.
-        val rest = entry.title.replace(entry.source, "").trim { it.isWhitespace() || !it.isLetterOrDigit() }
-        val summarizes = named || rest == "节目总结" || rest == "总结"
+        // A folder cannot bear every sign of a name, so only letters and numbers are compared.
+        fun letters(text: String) = text.filter(Char::isLetterOrDigit)
+        val rest = letters(entry.title).replace(letters(entry.source), "")
+        val summarizes = named || rest == "" || rest == "节目总结" || rest == "总结"
         fun says(words: String): Boolean {
             // What lies only on a service cannot be read here, so its name decides.
             if (away) return if (entry.category == "播客") summarizes else named

@@ -43,6 +43,23 @@ import Testing
         #expect(folded.map(\.id) == ["doc/news", "会议\n示例大会"])
     }
 
+    @Test func summariesAndRoundupsAreNoNews() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LocalLibrary(root)
+        try await library.load()
+        try await put(library, "one", "播客", "合成节目 The Show", at: 400)
+        try await put(library, "round", "播客", "合成节目 The Show", at: 500)
+        var round = try #require(await library.entry("round"))
+        round.role = MeetingRole.theme.rawValue
+        try await library.save(round)
+        // The folder cannot bear the colon of the name.
+        try await put(library, "sum", "播客", "合成节目 The Show", at: 510, body: "# 合成节目: The Show\n\n## 节目总结\n\n合成。")
+        var summary = try #require(await library.entry("sum"))
+        summary.title = "合成节目: The Show"
+        try await library.save(summary)
+        #expect(try await library.arrivals(since: 100, limit: 20, [:], nil) == [.batch(category: "播客", name: "合成节目 The Show", count: 1, updated: 400)])
+    }
+
     @Test func theEditionIsTodaysAndKeepsItsNumbers() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LocalLibrary(root)

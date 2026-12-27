@@ -238,9 +238,11 @@ extension LocalLibrary {
     func isAbout(_ entry: Entry, away: Bool) -> Bool {
         guard !entry.source.isEmpty, ["会议", "播客"].contains(entry.category) else { return false }
         let named = entry.title == entry.source
+        // A folder cannot bear every sign of a name, so only letters and numbers are compared.
+        func letters(_ text: String) -> String { text.filter { $0.isLetter || $0.isNumber } }
         // 「节目名」 or 「节目名 节目总结」, and no more: an episode may begin with the name of its programme and have such a part too.
-        let rest = entry.title.replacingOccurrences(of: entry.source, with: "").trimmingCharacters(in: .whitespaces.union(.punctuationCharacters))
-        let summarizes = named || ["节目总结", "总结"].contains(rest)
+        let rest = letters(entry.title).replacingOccurrences(of: letters(entry.source), with: "")
+        let summarizes = named || ["", "节目总结", "总结"].contains(rest)
         func says(_ words: String) -> Bool {
             // What lies only on a service cannot be read here, so its name decides.
             if away { return entry.category == "播客" ? summarizes : named }

@@ -54,6 +54,15 @@ class MeetingsTest {
         assertEquals(3, (news.single() as Arrival.Batch).count)
     }
 
+    @Test fun aSummaryIsFoundAlsoWhereTheFolderCannotBearTheName() = runTest {
+        val library = library()
+        library.put("e1", "Episode one", "正文", "播客", "合成节目 The Show", 1_788_000_000)
+        library.put("sum", "合成节目: The Show", "# 合成节目: The Show\n\n## 节目总结\n\n合成。", "播客", "合成节目 The Show", 1_790_000_000)
+        val programme = library.gathered("播客", emptyMap(), null).single()
+        assertEquals(listOf("e1"), programme.talks.map { it.item.id })
+        assertEquals("sum", programme.overview?.item?.id)
+    }
+
     @Test fun wordsOfTimeAndPatterns() {
         assertEquals("9月3日", Gatherings.day(1_788_400_000, zone))
         assertEquals("", Gatherings.length(0))

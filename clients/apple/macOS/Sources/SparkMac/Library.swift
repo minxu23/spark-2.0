@@ -107,6 +107,20 @@ extension Article {
             $0.hasPrefix("#") && $0.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces) == "节目总结"
         }
     }
+    /// A summary of a meeting or of one of its tracks, as Spark 1.0 wrote it: `会议/…/专题/专题.md`.
+    var isMeetingSummary: Bool {
+        guard kind == "会议", let document = documents.first else { return false }
+        let path = document.path.split(separator: "/")
+        guard path.count >= 3, path.contains("会议") else { return false }
+        let named = path[path.count - 1] == path[path.count - 2] + ".md"
+        return document.markdown.split(whereSeparator: \.isNewline).contains {
+            guard $0.hasPrefix("#") else { return false }
+            let heading = $0.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces)
+            return heading == "大会总结" || named && heading == "包含的官网议程"
+        }
+    }
+    /// Written about episodes or talks and none of them: it stands in no list of what is new, and is not counted.
+    var isAbout: Bool { isShowSummary || isRoundup || isMeetingSummary }
     /// The folder of the programme that a note of a podcast lies in, as `…/播客/节目`.
     var showFolder: String? {
         guard kind == "播客", let path = documents.first?.path.split(separator: "/"),

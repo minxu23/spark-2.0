@@ -56,4 +56,31 @@ import Foundation
         workspace.shelfQuery = "合成总结词甲"
         #expect(workspace.shelfItems.map(\.id) == [summary.id])
     }
+
+    @Test func roundupsAndMeetingSummariesAreNoNews() async throws {
+        let root = try WorkflowTests().root()
+        let spark = root.appendingPathComponent("Spark")
+        func put(_ path: String, _ text: String) throws {
+            let url = spark.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        }
+        try put("播客/合成节目/notes/20261201_单集.md", "# 单集\n\n合成小结。\n")
+        try put("播客/合成节目/topics/合成主题.md", "<!-- summit2md -->\n# 合成主题\n\n## 主题综述\n\n合成综述。\n")
+        try put("会议/合成大会/合成专题/notes/001_演讲.md", "# 演讲\n\n合成小结。\n")
+        try put("会议/合成大会/合成专题/合成专题.md", "# 合成专题\n\n## 包含的官网议程\n\n合成。\n")
+        try put("会议/合成大会/前几个专题的小结.md", "# 合成大会\n\n## 大会总结\n\n合成。\n")
+
+        let preview = try await LocalLibrary.scan(try LibraryLocation(spark))
+        let library = try await LocalLibrary.load(preview)
+        let defaults = try #require(UserDefaults(suiteName: testSuite("AboutPages.\(UUID())")))
+        let workspace = Workspace(local: library, defaults: defaults)
+
+        #expect(Set(workspace.articles.filter(\.isAbout).map(\.title)) == ["合成主题", "合成专题", "合成大会"])
+        #expect(workspace.unreadByKind["播客"] == 1)
+        #expect(workspace.unreadByKind["会议"] == 1)
+        #expect(Set(TodayEdition(workspace).updates.map(\.title)) == ["单集", "演讲"])
+        workspace.libraryScope = "播客"
+        #expect(workspace.categoryItems.map(\.title) == ["单集"])
+    }
 }
