@@ -4,6 +4,18 @@ Spark 的独立开发仓库。产品以「今天」「书架」「复盘」「�
 
 [文档索引](docs/README.md) · [开发排期](docs/开发排期.md) · [旧版资料库兼容](docs/使用与迁移/旧版资料库兼容与验收.md)
 
+## 下载安装包
+
+安装包在 [Releases](https://github.com/minxu23/spark-2.0/releases)，目前都是 Beta。
+
+| 文件 | 适用 |
+|---|---|
+| `Spark-2.0-mac-*-arm64.zip` | Apple 芯片的 Mac，macOS 15 或更新版本。内含本机 Team 和 Cloud 启动脚本（需要 Python 3.11 或更新版本） |
+| `Spark-2.0-*.apk` | Android 8.0 或更新版本 |
+| `spark-cloud-*.tar.gz` | 使用 systemd 的 Linux 服务器 |
+
+Mac 应用还没有经过 Apple 公证，首次打开会被拦下，到「系统设置 → 隐私与安全性」里点「仍要打开」。iPhone 和 iPad 版暂时没有可下载的安装包，需要[用 Xcode 自己安装](clients/apple/iOS/README.md)。
+
 ## 运行 Mac 开发版
 
 需要 macOS 15 或更新版本、Xcode 和装有 Pillow 的 Python 3。在项目根目录运行
