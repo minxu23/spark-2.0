@@ -242,13 +242,18 @@ struct PersonalServerTests {
         #expect(record.starred?.value == true && record.highlights.map(\.quote) == ["电网"] && record.highlights.first?.note == "想一想")
 
         // Deleted on the Mac: after ten minutes it is in the trash of the phone.
-        try FileManager.default.removeItem(at: folder.appendingPathComponent("剪藏/丙.md"))
+        let shelf = Workspace(local: try await SparkMac.LocalLibrary.load(SparkMac.LocalLibrary.scan(location)), defaults: nil)
+        try shelf.trash(#require(shelf.articles.first { $0.title == "丙" })) { [root] in try FileManager.default.moveItem(at: $0, to: root.appendingPathComponent("trashed.md")) }
         clock.pass(60)
         await settle(sync)
         #expect(try await entry("丙").archived == false)
         clock.pass(700)
         await settle(sync)
         #expect(try await entry("丙").archived)
+        // Nothing brings it back.
+        clock.pass(60)
+        await settle(sync)
+        #expect(try await entry("丙").archived && !FileManager.default.fileExists(atPath: folder.appendingPathComponent("剪藏/丙.md").path))
 
         // Removed on the Mac: the phone keeps what it has.
         share.remove(try #require(share.active.first))

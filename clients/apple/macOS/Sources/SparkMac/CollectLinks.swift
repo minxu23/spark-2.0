@@ -56,7 +56,7 @@ struct LinkFiling {
 extension LibraryJobs {
     /// Collects pages one after the other, then the episodes. What could not be read goes back into the draft of links.
     func collect(_ links: LinkIntake, _ filing: LinkFiling, workspace: Workspace, approval: ModelConnection?,
-                 read: @escaping @MainActor (URL) async throws -> WebCapture.Page = { try await WebCapture().capture($0, requiresBody: true) },
+                 read: @escaping @MainActor (URL) async throws -> WebCapture.Page = { try await WebCapture().read($0) },
                  videos: @escaping MeetingSource.List = MeetingSource.list) {
         guard let library = workspace.local, accepts(library.location), links.isReady else { return }
         guard links.episodes.isEmpty || filing.approval(self) == approval else { importSummary = "模型已变化，请重新确认。"; return }
@@ -230,6 +230,9 @@ struct CollectLinks: View {
                         FormEditor(label: "链接", prompt: "https://", text: $jobs.linkDraft).accessibilityIdentifier("collect.links")
                         Text(links.summary).font(.callout).foregroundStyle(links.problem.isEmpty ? Theme.muted : Theme.gold)
                             .accessibilityIdentifier("collect.links.summary")
+                        if let notice = links.pages.lazy.compactMap({ SitePages.notice(for: $0.absoluteString) }).first {
+                            Text(notice).font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     if !links.episodes.isEmpty { episodes(approval) }
                     if !links.pages.isEmpty || links.episodes.isEmpty {

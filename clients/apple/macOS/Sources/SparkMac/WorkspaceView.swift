@@ -170,6 +170,7 @@ struct WorkspaceView: View {
 
     var body: some View {
         presentedContent
+        .modifier(TrashQuestion(workspace: workspace))
         .sheet(isPresented: $showSearch) { searchSheet }
         .sheet(item: Binding(get: { workspace.research.capture }, set: { workspace.research.capture = $0 })) {
             InvestmentCaptureSheet(workspace: workspace, capture: $0)
@@ -523,6 +524,10 @@ struct WorkspaceView: View {
                     Button("节目资料", systemImage: "info.circle") { workspace.episodeInfoRequest = UUID() }
                 }
                 episodeMenu.buttons(for: article, in: workspace)
+            }
+            if workspace.canTrash(article) {
+                Divider()
+                TrashArticleButton(ws: workspace, x: article)
             }
         } label: {
             ToolbarIcon(symbol: "ellipsis")

@@ -66,6 +66,14 @@ import WebKit
         return one.form == other.form && one.name != other.name
     }
 
+    /// A post on X as the Mac keeps a page. Nil for every other address.
+    public nonisolated static func post(_ url: URL, load: @escaping Subscriptions.Load = Subscriptions.network) async throws -> WebCapture.Page? {
+        guard let id = XPost.id(in: url) else { return nil }
+        let post = try await XPost.read(id, load: load)
+        let published = post.facts.published.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.iso8601) } ?? ""
+        return .init(title: post.title, markdown: post.text, url: url, author: post.facts.author ?? "", published: published)
+    }
+
     /// Nil for every other page.
     static func read(_ url: URL, load: Subscriptions.Load, look: @MainActor (URL, [String], String) async throws -> (values: [String], address: URL) = PageLook.look) async throws -> Clipper.Page? {
         let site = site(of: url)
