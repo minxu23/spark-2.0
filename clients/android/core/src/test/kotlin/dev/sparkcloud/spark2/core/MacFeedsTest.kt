@@ -110,9 +110,32 @@ class MacFeedsTest {
         sync(session)
         assertEquals(listOf("https://c.example/feed"), session.addresses)
         assertTrue(mac.feeds!!.isEmpty())
-        assertEquals(listOf(listOf(listOf("a.example/feed"))), mac.feedChanges.map { it.remove })
+        assertEquals(listOf(listOf(listOf("https://a.example/feed"))), mac.feedChanges.map { it.remove })
         sync(session)
         assertEquals(1, mac.feedChanges.size)
+    }
+
+    @Test fun oneThatTheMacDoesNotTakeStaysHere() = runTest {
+        mac.feeds = mutableListOf()
+        mac.refusesFeeds = true
+        mac.feedsGone += "https://a.example/feed"
+        subscribe("https://a.example/feed" to "https://a.example/feed")
+        val session = phone()
+        val sync = turnOn(session)
+        repeat(2) { sync(session) }
+        assertEquals(listOf("https://a.example/feed"), session.addresses)
+        assertEquals(1, mac.feedChanges.size)
+        assertEquals(0, sync.state.value.feeds.shared)
+    }
+
+    @Test fun leavingNamesItAsTheMacDoes() = runTest {
+        mac.feeds = mutableListOf(feed("https://a.example/feed?q='x'"))
+        val session = phone()
+        turnOn(session)
+        session.subscriptions!!.remove(session.feeds[0].id)
+        sync(session)
+        assertEquals(listOf(listOf("https://a.example/feed?q='x'")), mac.feedChanges.single().remove)
+        assertTrue(session.feeds.isEmpty())
     }
 
     @Test fun turnedOffBothSidesKeepWhatTheyHave() = runTest {
@@ -158,13 +181,14 @@ class MacFeedsTest {
             library.take(FeedItem(name, "https://a.example/$name", "正文。".repeat(400), published = 1_790_000_000), session.feeds[0], NOW)!!
         }
         fun key(id: String) = ShelfItem.Key(ResourceKind.DOC, id)
-        store.change(key(ids[0])) { it.copy(read = LocalFlag(true)) }
+        store.change(key(ids[0])) { it.copy(read = LocalFlag(true), section = ReadingSection.BODY, part = 0.5f) }
         store.change(key(ids[1])) { it.copy(reflection = "想法") }
         for (name in listOf("one", "two")) mac.articles["mac-$name"] = FakeMac.Article("Mac 的正文。", "Mac 上的$name", link = "https://a.example/$name")
         sync(session)
         // What the person worked on stays, and so does what the Mac does not have.
         assertEquals(listOf(true, false, false), ids.map { library.entry(it)!!.archived })
         assertEquals(true, store.record(key("mac-one")).read?.value)
+        assertEquals(ReadingSection.BODY to 0.5f, store.record(key("mac-one")).let { it.section to it.part })
     }
 
     @Test fun addressesAreCompared() {

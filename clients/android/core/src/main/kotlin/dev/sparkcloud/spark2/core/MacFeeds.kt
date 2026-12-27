@@ -32,14 +32,17 @@ internal fun MacSync.forgetFeeds() {
 /** The person left it here. */
 internal fun MacSync.left(feed: Feed) {
     if (!load() || !contents.syncsFeeds) return
-    val agreed = contents.feeds.remove(feed.id) ?: return
+    val agreed = contents.feeds.remove(feed.id)?.ifEmpty { null } ?: return
     contents.feedsLeft += listOf(agreed + keys(feed))
-    _state.update { it.copy(feeds = it.feeds.copy(shared = contents.feeds.size)) }
+    _state.update { it.copy(feeds = it.feeds.copy(shared = agreedCount)) }
     try { save() } catch (_: LocalLibrary.Problem) { _state.update { it.copy(feeds = it.feeds.copy(problem = "退订没有存下，Mac 上可能还在。请检查剩余空间。")) } }
 }
 
 /** Whether leaving it here leaves it on the Mac as well. */
-fun MacSync.isShared(feed: Feed) = contents.syncsFeeds && feed.id in contents.feeds
+fun MacSync.isShared(feed: Feed) = contents.syncsFeeds && !contents.feeds[feed.id].isNullOrEmpty()
+
+/** One that the Mac did not take is kept without an address. It is neither offered again nor left because of what a person once left there. */
+private val MacSync.agreedCount get() = contents.feeds.count { it.value.isNotEmpty() }
 
 private fun keys(feed: Feed) = listOfNotNull(feed.address, feed.feed).map(FeedKey::of).toSet()
 private fun isSecret(feed: Feed) = listOfNotNull(feed.address, feed.feed).any(PrivateAddress::looks)
@@ -69,7 +72,7 @@ internal suspend fun MacSync.feeds(client: MacClient) {
         // What a person left on the Mac or on another device.
         val gone = answer.gone.map(FeedKey::of).toSet()
         for (feed in own.state.value.feeds) {
-            if (feed.id !in contents.feeds) continue
+            if (!isShared(feed)) continue
             val keys = known(feed)
             if (isThere(keys) || !gone.meets(keys)) continue
             withContext(NonCancellable) { own.remove(feed.id, tells = false) }
@@ -79,14 +82,20 @@ internal suspend fun MacSync.feeds(client: MacClient) {
         // What a person did here. One whose feed is still to be found waits, because the Mac may have it under that address.
         val left = contents.feedsLeft
         val here = own.state.value.feeds.flatMapTo(HashSet()) { known(it) }
-        val remove = left.filter { isThere(it) && !it.meets(here) }
+        val gives = left.filter { isThere(it) && !it.meets(here) }
+        // In the words of the Mac, which may write a sign in an address in another way.
+        val remove = answer.feeds.filter { row -> gives.any { it.meets(keys(row)) } }.map { it.addresses }
         val new = own.state.value.feeds.filter { it.id !in contents.feeds && (it.feed != null || it.failure != null) && !isSecret(it) && !isThere(known(it)) }
         if (remove.isNotEmpty() || new.isNotEmpty()) {
-            answer = ask(MacShare.FeedChange(new.map { MacShare.Feed(listOfNotNull(it.feed, it.address), it.title, it.kind, it.group, it.skipsShorts) }, remove.map { it.sorted() }))
+            answer = ask(MacShare.FeedChange(new.map { MacShare.Feed(listOfNotNull(it.feed, it.address), it.title, it.kind, it.group, it.skipsShorts) }, remove))
             // Turned off meanwhile.
             if (!contents.syncsFeeds) return
             // The Mac may keep one to itself or not take it. It is not offered again and again.
-            for (feed in new) agree(own, feed, emptySet())
+            val taken = answer.feeds.flatMapTo(HashSet()) { keys(it) }
+            for (feed in new) when {
+                known(feed).meets(taken) -> agree(own, feed, emptySet())
+                own.state.value.feeds.any { it.id == feed.id } -> contents.feeds[feed.id] = emptySet()
+            }
         }
         // What was left while the Mac answered waits for the next round.
         contents.feedsLeft = contents.feedsLeft.drop(left.size)
@@ -112,7 +121,7 @@ internal suspend fun MacSync.feeds(client: MacClient) {
         if (isNew) session.work { own.checkIfDue() }
         val feeds = own.state.value.feeds
         contents.feeds.keys.retainAll(feeds.map { it.id }.toSet())
-        tellFeeds(MacSync.FeedState(true, contents.feeds.size, answer.secret, feeds.count { isSecret(it) && !isShared(it) }, answer.unreadable))
+        tellFeeds(MacSync.FeedState(true, agreedCount, answer.secret, feeds.count { isSecret(it) && !isShared(it) }, answer.unreadable))
         save()
     } catch (problem: ReadingProblem) {
         val words = when {
@@ -127,13 +136,17 @@ internal suspend fun MacSync.feeds(client: MacClient) {
 
 /**
  * The same article came from a subscription here before the Mac handed it over. The one that nobody worked on goes into the trash,
- * and that it was read goes on with the other.
+ * and that it was read, and how far, goes on with the other.
  */
 internal suspend fun MacSync.replace(new: MacShare.Article) {
     val store = session.openLibrary()?.store ?: return
     val old = library.twin(new) ?: return
     if (!store.isReadable() || MacSync.isTouched(old, store.states()[old.id])) return
+    // Work that the person waits for, or words that were heard here.
+    if (old.hasWords || session.episodes?.state?.value?.job(old.id)?.isOpen == true) return
     val was = store.record(ShelfItem.Key(ResourceKind.DOC, old.id))
     library.setArchived(old.id, true)
-    if (was.read != null || was.moved != null || was.stayed != null) store.change(ShelfItem.Key(ResourceKind.DOC, new.id), tells = false) { it.copy(read = was.read, moved = was.moved, stayed = was.stayed) }
+    if (was.read != null || was.moved != null || was.stayed != null) store.change(ShelfItem.Key(ResourceKind.DOC, new.id), tells = false) { 
+        it.copy(read = was.read, moved = was.moved, stayed = was.stayed, section = was.section, places = was.places, part = was.part)
+    }
 }

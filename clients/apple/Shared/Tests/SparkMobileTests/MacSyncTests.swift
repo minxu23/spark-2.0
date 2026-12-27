@@ -26,6 +26,8 @@ actor FakeMac {
     /// The subscriptions. Nil for a Spark that does not know them yet.
     var feeds: [MacShare.Feed]?
     var feedsGone = [String]()
+    /// As with a source that the Mac cannot read.
+    var refusesFeeds = false
     private(set) var feedChanges = [MacShare.FeedChange]()
     private(set) var changes = [MacShare.Change](), notes = [MacShare.Note]()
 
@@ -86,7 +88,7 @@ actor FakeMac {
                 feedsGone += addresses
                 feeds!.removeAll { !keys.isDisjoint(with: $0.addresses.map(FeedKey.of)) }
             }
-            feeds! += change.add
+            if !refusesFeeds { feeds! += change.add }
             return reply(200, try JSONEncoder().encode(MacShare.Feeds(feeds: feeds!, gone: feedsGone, secret: 1)))
         case "research" where studies != nil:
             let projects = studies!.map { id, lines in

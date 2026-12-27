@@ -43,6 +43,8 @@ internal class FakeMac : Transport {
     /** The subscriptions. Null for a Spark that does not know them yet. */
     var feeds: MutableList<MacShare.Feed>? = null
     val feedsGone = mutableListOf<String>()
+    /** As with a source that the Mac cannot read. */
+    var refusesFeeds = false
     val feedChanges = mutableListOf<MacShare.FeedChange>()
     /** The logs of the research projects. Null for a Spark that does not know them yet. */
     var studies: MutableMap<String, MutableList<String>>? = null
@@ -109,7 +111,7 @@ internal class FakeMac : Transport {
                     feedsGone += addresses
                     all.removeAll { one -> one.addresses.any { FeedKey.of(it) in keys } }
                 }
-                all += change.add
+                if (!refusesFeeds) all += change.add
                 reply(MacShare.Feeds(all.toList(), feedsGone.toList(), 1))
             } ?: refuse(404, "unknown_operation")
             "research" -> studies?.let { all ->

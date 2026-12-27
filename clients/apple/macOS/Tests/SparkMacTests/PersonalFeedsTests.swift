@@ -29,6 +29,10 @@ import Testing
         let answer = try feeds.answer(.init())
         #expect(answer.feeds.map { $0.addresses[0] } == ["https://a.example/feed", "https://e.example/feed"])
         #expect(answer.secret == 2 && answer.unreadable == 1)
+        // No longer treated as private by the person, and its address is still a key.
+        jobs.subscriptions[1].privateFeed = false
+        #expect(try feeds.answer(.init()) == answer)
+        jobs.subscriptions[1].privateFeed = nil
         // Nobody can take one away that is not shown, and leaving it writes its address nowhere.
         _ = try feeds.answer(.init(remove: [["https://b.example/feed?token=synthetic"], ["c.example/plain"]]))
         #expect(jobs.subscriptions.count == 5)

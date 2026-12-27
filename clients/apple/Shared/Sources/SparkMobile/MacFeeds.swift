@@ -23,13 +23,15 @@ extension MacSync {
 
     /// The person left it here.
     func left(_ feed: Feed) {
-        guard load(), contents.syncsFeeds == true, let agreed = contents.feeds?.removeValue(forKey: feed.id.uuidString) else { return }
+        guard load(), contents.syncsFeeds == true, let agreed = contents.feeds?.removeValue(forKey: feed.id.uuidString), !agreed.isEmpty else { return }
         contents.feedsLeft = (contents.feedsLeft ?? []) + [agreed.union(Self.keys(feed))]
-        feedState.shared = contents.feeds?.count ?? 0
+        feedState.shared = agreedCount
         do { try save() } catch { feedState.problem = "退订没有存下，Mac 上可能还在。请检查剩余空间。" }
     }
 
-    func isShared(_ feed: UUID) -> Bool { contents.syncsFeeds == true && contents.feeds?[feed.uuidString] != nil }
+    /// One that the Mac did not take is kept without an address. It is neither offered again nor left because of what a person once left there.
+    func isShared(_ feed: UUID) -> Bool { contents.syncsFeeds == true && contents.feeds?[feed.uuidString]?.isEmpty == false }
+    private var agreedCount: Int { contents.feeds?.count { !$0.value.isEmpty } ?? 0 }
 
     private static func keys(_ feed: Feed) -> Set<String> { Set([feed.address, feed.feed].compactMap { $0 }.map(FeedKey.of)) }
     private static func isSecret(_ feed: Feed) -> Bool { [feed.address, feed.feed].compactMap { $0 }.contains(where: PrivateAddress.looks) }
@@ -51,7 +53,7 @@ extension MacSync {
 
             // What a person left on the Mac or on another device.
             let gone = Set(answer.gone.map(FeedKey.of))
-            for feed in own.feeds where contents.feeds?[feed.id.uuidString] != nil {
+            for feed in own.feeds where isShared(feed.id) {
                 let keys = known(feed)
                 guard !isThere(keys), !gone.isDisjoint(with: keys) else { continue }
                 own.remove(feed.id, tells: false)
@@ -72,7 +74,11 @@ extension MacSync {
                 // Turned off meanwhile.
                 guard contents.syncsFeeds == true else { return }
                 // The Mac may keep one to itself or not take it. It is not offered again and again.
-                for feed in new { agree(feed, []) }
+                let taken = Set(answer.feeds.flatMap(\.addresses).map(FeedKey.of))
+                for feed in new where known(feed).isDisjoint(with: taken) && own.feeds.contains(where: { $0.id == feed.id }) {
+                    contents.feeds = (contents.feeds ?? [:]).merging([feed.id.uuidString: []]) { $1 }
+                }
+                for feed in new where !known(feed).isDisjoint(with: taken) { agree(feed, []) }
             }
             // What was left while the Mac answered waits for the next round.
             contents.feedsLeft = Array((contents.feedsLeft ?? []).dropFirst(left.count))
@@ -93,7 +99,7 @@ extension MacSync {
             if isNew { Task { await own.checkIfDue() } }
             let ids = Set(own.feeds.map(\.id.uuidString))
             contents.feeds = (contents.feeds ?? [:]).filter { ids.contains($0.key) }
-            feedState = FeedState(isOn: true, shared: contents.feeds?.count ?? 0, secretThere: answer.secret, secretHere: own.feeds.count { Self.isSecret($0) && !isShared($0.id) }, unreadable: answer.unreadable)
+            feedState = FeedState(isOn: true, shared: agreedCount, secretThere: answer.secret, secretHere: own.feeds.count { Self.isSecret($0) && !isShared($0.id) }, unreadable: answer.unreadable)
             try save()
         } catch ReadingProblem.refused(404, _) {
             feedState.problem = "Mac 上的 Spark 还不会同步订阅，请先更新它。"
@@ -115,15 +121,20 @@ extension MacSync {
     // MARK: Articles that both sides collected
 
     /// The same article came from a subscription here before the Mac handed it over. The one that nobody worked on goes into the trash,
-    /// and that it was read goes on with the other.
+    /// and that it was read, and how far, goes on with the other.
     func replace(with new: MacShare.Article) async throws {
         // Changing nothing succeeds only when the notes can be read. Without them everything would look untouched.
         guard let store = session?.local?.store, store.change(.init(kind: .doc, id: new.id), tells: false, { _ in }),
-              let old = try await library.twin(of: new), !Self.isTouched(old, store.states[old.id]) else { return }
+              let old = try await library.twin(of: new), !Self.isTouched(old, store.states[old.id]),
+              // Work that the person waits for, or words that were heard here.
+              old.hasWords != true, session?.episodes?.job(old.id)?.isOpen != true else { return }
         let was = store.record(.init(kind: .doc, id: old.id))
         try await library.setArchived(old.id, true)
         if was.read != nil || was.moved != nil || was.stayed != nil {
-            store.change(.init(kind: .doc, id: new.id), tells: false) { ($0.read, $0.moved, $0.stayed) = (was.read, was.moved, was.stayed) }
+            store.change(.init(kind: .doc, id: new.id), tells: false) {
+                ($0.read, $0.moved, $0.stayed) = (was.read, was.moved, was.stayed)
+                ($0.section, $0.places, $0.part) = (was.section, was.places, was.part)
+            }
         }
     }
 }

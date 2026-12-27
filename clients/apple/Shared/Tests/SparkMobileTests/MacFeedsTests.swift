@@ -103,6 +103,18 @@ import Testing
         #expect(await mac.feedChanges.count == 1)
     }
 
+    @Test func oneThatTheMacDoesNotTakeStaysHere() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        await mac.set { $0.feeds = []; $0.refusesFeeds = true; $0.feedsGone = ["https://a.example/feed"] }
+        let session = session()
+        try subscribe(session, "https://a.example/feed")
+        let sync = try await turnOn(session)
+        await sync.run()
+        await sync.run()
+        #expect(addresses(session) == ["https://a.example/feed"] && sync.feedState.shared == 0)
+        #expect(await mac.feedChanges.count == 1)
+    }
+
     @Test func turnedOffBothSidesKeepWhatTheyHave() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         await mac.set { $0.feeds = [Self.feed("https://a.example/feed"), Self.feed("https://b.example/feed")] }
@@ -143,7 +155,7 @@ import Testing
         for name in ["读过", "划过", "别的"] {
             ids.append(try #require(try await library.take(FeedItem(title: name, link: "https://a.example/\(name)", text: String(repeating: "正文。", count: 400), published: day), of: feed, at: day)))
         }
-        store.change(.init(kind: .doc, id: ids[0])) { $0.read = LocalFlag(value: true, was: false) }
+        store.change(.init(kind: .doc, id: ids[0])) { ($0.read, $0.section, $0.part) = (LocalFlag(value: true, was: false), .body, 0.5) }
         store.change(.init(kind: .doc, id: ids[1])) { $0.reflection = "想法" }
         await mac.set { mac in
             for name in ["读过", "划过"] {
@@ -156,6 +168,7 @@ import Testing
         await sync.run()
         #expect(try await library.entry(ids[0])?.archived == true)
         #expect(store.record(.init(kind: .doc, id: PhoneCopy.name("读过"))).read?.value == true)
+        #expect(store.record(.init(kind: .doc, id: PhoneCopy.name("读过"))).part == 0.5)
         // What the person worked on stays, and so does what the Mac does not have.
         #expect(try await library.entry(ids[1])?.archived == false)
         #expect(try await library.entry(ids[2])?.archived == false)

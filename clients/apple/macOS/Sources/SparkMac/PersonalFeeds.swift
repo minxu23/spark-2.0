@@ -40,13 +40,13 @@ import SparkMobile
         }
         return .init(feeds: rows.filter(Self.isShared).map {
             .init(addresses: $0.addresses, title: $0.title, kind: $0.kind, group: $0.legacyGroup ?? "", skipsShorts: $0.skipShorts == true)
-        }, gone: defaults.stringArray(forKey: key + Subscription.left) ?? [], secret: rows.count(where: \.isPrivate),
-                     unreadable: rows.count(where: { !$0.isPrivate && !Self.isShared($0) }))
+        }, gone: defaults.stringArray(forKey: key + Subscription.left) ?? [], secret: rows.count(where: \.isSecret),
+                     unreadable: rows.count(where: { !$0.isSecret && !Self.isShared($0) }))
     }
 
     /// A phone reads feeds, and no page that only names its articles. An address that is a key stays on this Mac.
     private static func isShared(_ feed: Subscription) -> Bool {
-        !feed.isPrivate && ["rss", "atom", "youtube", "substack"].contains(feed.format ?? "rss") && !SourceReach.isUnreadable(feed.url)
+        !feed.isSecret && ["rss", "atom", "youtube", "substack"].contains(feed.format ?? "rss") && !SourceReach.isUnreadable(feed.url)
     }
 
     /// Checked by hand until the person chooses otherwise, because the phone collects its articles already.
@@ -65,6 +65,9 @@ extension Subscription {
     /// Beside the list: the addresses of what a person left.
     static let left = ".left"
 
+    /// One that the person no longer wants treated as private is still a key when its address looks like one, and leaves this Mac for no phone.
+    fileprivate var isSecret: Bool { isPrivate || Self.looksPrivate(url) }
+
     /// The feed itself comes first where the page of a source is what was entered.
     fileprivate var addresses: [String] {
         var urls = [url]
@@ -79,7 +82,7 @@ extension Subscription {
     /// An address that is a key is never written there.
     static func remember(from old: [Subscription], to new: [Subscription], in defaults: UserDefaults, _ key: String) {
         let ids = Set(new.map(\.id)), before = Set(old.map(\.id))
-        let gone = old.filter { !ids.contains($0.id) && !$0.isPrivate }, back = new.filter { !before.contains($0.id) }.reduce(into: Set<String>()) { $0.formUnion($1.keys) }
+        let gone = old.filter { !ids.contains($0.id) && !$0.isSecret }, back = new.filter { !before.contains($0.id) }.reduce(into: Set<String>()) { $0.formUnion($1.keys) }
         guard !gone.isEmpty || !back.isEmpty else { return }
         var left = (defaults.stringArray(forKey: key + Self.left) ?? []).filter { !back.contains(FeedKey.of($0)) }
         for address in gone.flatMap(\.addresses) where !left.contains(address) { left.append(address) }
