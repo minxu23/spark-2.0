@@ -192,6 +192,8 @@ class MacSync internal constructor(private val session: MobileSession, private v
     private fun forget(message: String?) {
         device.clear()
         client = null
+        following?.cancel()
+        following = null
         _state.update { State(problem = message, name = it.name, last = it.last) }
     }
 
@@ -246,8 +248,14 @@ class MacSync internal constructor(private val session: MobileSession, private v
             _state.update { it.copy(isAway = false, problem = null) }
             try {
                 take(client)
-                if (upload(client)) take(client)
+                if (upload(client)) {
+                    // The Mac's list is the same as before for it, not for this phone.
+                    contents.stamp = null
+                    take(client)
+                }
                 studies(client)
+                // Parts of files that nobody asks for any more.
+                if (contents.stamp != null) arriving.deleteRecursively()
                 contents.last = session.now()
                 _state.update { it.copy(last = contents.last) }
                 tell()
@@ -582,6 +590,11 @@ class MacSync internal constructor(private val session: MobileSession, private v
     /** True when the Mac has something new, so that its list is worth another look. */
     private suspend fun upload(client: MacClient): Boolean {
         val store = session.openLibrary()?.store ?: return false
+        // Everything would look taken away.
+        if (!store.isReadable()) {
+            _state.update { it.copy(problem = "这台手机上的笔记暂时读不出来，这次没有把改动传给 Mac。") }
+            return false
+        }
         var sent = false
         val away = mutableListOf<Kept>()
         val states = store.states()
@@ -591,7 +604,8 @@ class MacSync internal constructor(private val session: MobileSession, private v
             fun miss() { away += Kept(entry.id, entry.title, emptyList()) }
             try {
                 if (entry.origin == null) {
-                    if (!isWanted(entry, states[entry.id]) || session.librarySync.value?.holds(entry.id) == true) continue
+                    // What a service has already must not go to the Mac as well, and only its record can say.
+                    if (!isWanted(entry, states[entry.id]) || session.isServiceUnread || session.librarySync.value?.holds(entry.id) == true) continue
                     if (create(entry, client)) sent = true else if (contents.refused[entry.id] == entry.rev) miss()
                     continue
                 }
@@ -631,7 +645,7 @@ class MacSync internal constructor(private val session: MobileSession, private v
     private fun isWanted(entry: LocalLibrary.Entry, state: LocalLibrary.State?): Boolean {
         if (entry.archived || contents.refused[entry.id] == entry.rev) return false
         if (entry.page != null && entry.page.reason == null) return false
-        return entry.feed == null || entry.writer != null || state != null && (state.starred || state.later || state.notes > 0 || state.tags.isNotEmpty())
+        return entry.feed == null || entry.writer != null || entry.isEdited || state != null && (state.starred || state.later || state.notes > 0 || state.tags.isNotEmpty())
     }
 
     private suspend fun create(entry: LocalLibrary.Entry, client: MacClient): Boolean {

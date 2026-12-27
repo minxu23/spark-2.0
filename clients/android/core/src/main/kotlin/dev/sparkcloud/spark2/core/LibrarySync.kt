@@ -543,7 +543,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
     private fun isOurs(entry: Entry) = !(entry.origin == null && entry.id !in pairs && connection.session.mac?.isPaired == true) && (entry.origin == null || entry.origin == account)
 
     /** Whether the service has this article. */
-    fun holds(id: String) = id in pairs
+    fun holds(id: String) = !load() || id in pairs
 
     /** Follows the service into the trash. */
     private suspend fun bury(id: String, rev: Int) {

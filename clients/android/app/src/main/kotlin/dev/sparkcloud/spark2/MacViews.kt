@@ -18,15 +18,17 @@ import kotlinx.coroutines.launch
 internal fun MacPanel(session: MobileSession, add: () -> Unit) {
     val mac = session.mac ?: return
     val state by mac.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var leaving by remember { mutableStateOf(false) }
+    var unheard by remember { mutableStateOf(false) }
+    // Before the return below: the phone is no longer paired by the time the Mac fails to answer.
+    if (unheard) Question({ unheard = false }, { PlainButton("知道了") { unheard = false } }, title = { Text("Mac 没有收到") }, text = { Text("手机这边已经断开。请在 Mac 上的设备列表里移除这部手机。") })
     if (!state.isPaired) return Panel {
         Text("我的 Mac", fontWeight = FontWeight.SemiBold)
         Meta("在 Mac 上的 Spark 打开「与手机和平板同步」，扫那里的二维码。资料库、划线笔记和研究项目会在两边保持一致。要在同一个局域网。")
         state.problem?.let { Note(it) }
         PlainButton("扫码连接 Mac", run = add)
     }
-    val scope = rememberCoroutineScope()
-    var leaving by remember { mutableStateOf(false) }
-    var unheard by remember { mutableStateOf(false) }
     Panel {
         Text("我的 Mac", fontWeight = FontWeight.SemiBold)
         if (state.name.isNotEmpty()) Meta(state.name)
@@ -48,7 +50,6 @@ internal fun MacPanel(session: MobileSession, add: () -> Unit) {
     }
     if (leaving) Question({ leaving = false }, { PlainButton("断开", Spark.colors.warm) { leaving = false; session.work { if (!mac.disconnect()) unheard = true } } },
                           dismissButton = { PlainButton("取消") { leaving = false } }, title = { Text("断开这台 Mac？") }, text = { Text("已经同步到手机上的文章和笔记都留着。再次同步需要重新扫码。") })
-    if (unheard) Question({ unheard = false }, { PlainButton("知道了") { unheard = false } }, title = { Text("Mac 没有收到") }, text = { Text("手机这边已经断开。请在 Mac 上的设备列表里移除这部手机。") })
 }
 
 @Composable

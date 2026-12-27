@@ -624,7 +624,11 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     // The other side of a synchronization with the person's own Mac
 
     /** The digests of the title with the text and of the files. Null when the article is not here. */
-    internal suspend fun digests(id: String): MacShare.Known? = work { entries[id]?.let { MacShare.Known(digest(it.title, text(it)), fileDigest(it.files.map { file -> file.name to file.digest }), true) } }
+    internal suspend fun digests(id: String): MacShare.Known? = work {
+        val entry = entries[id] ?: return@work null
+        val body = try { text(entry) } catch (problem: Problem) { if (problem.kind == Problem.Kind.MISSING) return@work null else throw problem }
+        MacShare.Known(digest(entry.title, body), fileDigest(entry.files.map { it.name to it.digest }), true)
+    }
 
     /** The Mac has it now, so it goes to no service. False when it belongs to one already. */
     internal suspend fun claim(id: String): Boolean = work {
