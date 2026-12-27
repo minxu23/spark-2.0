@@ -156,9 +156,7 @@ fun OrganizerScreen(organizer: Organizer, episodes: Episodes, place: Place, cove
                 Column(Modifier.fillMaxWidth().background(Spark.colors.soft).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)), horizontalAlignment = Alignment.CenterHorizontally) {
                     Column(Modifier.widthIn(max = 708.dp).padding(horizontal = 21.dp, vertical = 10.dp), Arrangement.spacedBy(4.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
-                            Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(Spark.colors.paper)) {
-                                Field(text, { text = it; organizer.draft = it }, "要求", hint = TITLE, lines = 4, locked = state.isAsking)
-                            }
+                            Field(text, { text = it; organizer.draft = it }, "要求", Modifier.weight(1f), hint = TITLE, lines = 4, locked = state.isAsking, ground = Spark.colors.paper)
                             val canSend = !state.isAsking && text.isNotBlank()
                             PlainButton("发送", if (canSend) Spark.colors.accent else Spark.colors.muted) { if (canSend) episodes.withModel(place) { focus.clearFocus(); organizer.ask(organizer.draft) } }
                         }
