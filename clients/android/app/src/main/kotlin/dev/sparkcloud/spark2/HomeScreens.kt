@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -492,27 +493,32 @@ private fun Recent(title: String, add: String?, onAdd: () -> Unit, content: @Com
 private fun ProjectRow(research: Research, project: ResearchProject, except: String?, open: () -> Unit) {
     val file = remember(research, project.id) { research.file(project.id) }
     val state by file.state.collectAsStateWithLifecycle()
-    LaunchedEffect(file, project.updated) { file.load() }
+    // What is due depends on the day, which may change while the project does not.
+    LaunchedEffect(file, project.updated, java.time.LocalDate.now()) { file.load() }
     if (!state.loaded) return RecentRow(project.name, "", project.topic, open = open)
-    val recent = state.recent(except)
+    val glance = remember(state, except) { state.glance(except) }
     val note = when {
-        recent.isDue -> "今天复核"
-        recent.fresh > 0 -> "新增${recent.fresh}条证据"
-        recent.day.isNotEmpty() -> "${dayText(recent.day)}复核"
+        glance.isDue -> "今天复核"
+        glance.fresh > 0 -> "新增${glance.fresh}条证据"
+        glance.day.isNotEmpty() -> "${dayText(glance.day)}复核"
         else -> ""
     }
-    val about = recent.statement ?: if (recent.judgements == 0) "还没有判断" else "${recent.judgements}个判断，${recent.evidence}条证据"
-    RecentRow(project.name, note, about, isNew = recent.isDue || recent.fresh > 0, open = open)
+    val about = glance.statement ?: if (glance.judgements == 0) "还没有判断" else "${glance.judgements}个判断，${glance.evidence}条证据"
+    RecentRow(project.name, note, about, isNew = glance.isDue || glance.fresh > 0, open = open)
 }
 
 @Composable
 private fun RecentRow(title: String, note: String, about: String, isNew: Boolean = false, open: () -> Unit) = Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open)) {
+    // With very large letters what is said of a row goes below its name, and both may take more lines.
+    val isLarge = LocalDensity.current.fontScale >= 1.6f
+    @Composable
+    fun Name(modifier: Modifier) = Text(title, modifier, style = Spark.body, fontWeight = FontWeight.SemiBold, maxLines = if (isLarge) 3 else 1, overflow = TextOverflow.Ellipsis)
+    @Composable
+    fun Note() = if (isNew) Text(note, color = Spark.colors.accent, style = Spark.meta, fontWeight = FontWeight.SemiBold) else Meta(note)
     Column(Modifier.heightIn(min = 70.dp).padding(vertical = 12.dp), Arrangement.spacedBy(4.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, Modifier.weight(1f), style = Spark.body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (isNew) Text(note, color = Spark.colors.accent, style = Spark.meta, fontWeight = FontWeight.SemiBold) else Meta(note)
-        }
-        if (about.isNotEmpty()) Text(about, color = Spark.colors.muted, style = Spark.status, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (isLarge) { Name(Modifier); if (note.isNotEmpty()) Note() }
+        else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Name(Modifier.weight(1f)); Note() }
+        if (about.isNotEmpty()) Text(about, color = Spark.colors.muted, style = Spark.status, maxLines = if (isLarge) 3 else 1, overflow = TextOverflow.Ellipsis)
     }
     HorizontalDivider(color = Spark.colors.rule)
 }

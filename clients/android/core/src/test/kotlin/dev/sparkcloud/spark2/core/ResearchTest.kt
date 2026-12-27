@@ -85,10 +85,10 @@ class ResearchTest {
                                record("evidence", "old", 2, data = emptyMap<String, Any>()), record("evidence", "e", 8, data = emptyMap<String, Any>()), link) }
         file.load()
         val state = file.state.value
-        val all = state.recent(null)
+        val all = state.glance(null)
         assertEquals("shown" to true, all.statement to all.isDue)
         assertEquals(listOf(1, 3, 1), listOf(all.fresh, all.judgements, all.evidence))
-        val rest = state.recent("shown")
+        val rest = state.glance("shown")
         assertEquals(Triple("later", false, "2026-03-01"), Triple(rest.statement, rest.isDue, rest.day))
     }
 

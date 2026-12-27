@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -108,7 +109,8 @@ private fun wash(palette: Palette, paper: Color): Array<Pair<Float, Color>> {
 /**
  * The ground of one of the three pages, around its list. By night the colour starts at the upper edge of the screen and goes with
  * the list. While the top passes under the words of the system, its colour keeps them apart from what moves below. Once it has
- * left, the title with its buttons stays on the page colour, smaller, and the rows pass below.
+ * left, the title with its buttons stays on the page colour, smaller, and the rows pass below. In a wide window the large title
+ * itself stays where it stands.
  */
 @Composable
 fun BluePage(
@@ -122,11 +124,11 @@ fun BluePage(
     val room = LocalTop.current
     // As [BlueTop] decides it.
     val isCard = maxWidth >= 600.dp || room.isCard
-    // How far the list moves until the large title, or the whole blue of a phone, has left.
-    val away = if (isCard) 63.dp else (Blue.PHONE * growth(density.fontScale)).dp - bar - 4.dp
+    // How far the list moves until the whole blue of a phone has left. A wide window has its title stay from the first.
+    val away = if (isCard) 0.dp else (Blue.PHONE * growth(density.fontScale)).dp - bar - 4.dp
     val passing by remember(rows) { derivedStateOf { rows.firstVisibleItemIndex > 0 || rows.firstVisibleItemScrollOffset > 1 } }
     val gone by remember(rows, density, away) {
-        derivedStateOf { rows.firstVisibleItemIndex > 0 || rows.firstVisibleItemScrollOffset > with(density) { away.toPx() } }
+        derivedStateOf { rows.firstVisibleItemIndex > 0 || rows.firstVisibleItemScrollOffset > maxOf(1f, with(density) { away.toPx() }) }
     }
     // What stands at [from] below the upper edge of the screen. By night the colour there may not have left yet.
     fun Modifier.ground(from: Dp) = background(colors.paper).then(if (!colors.isDark) Modifier else Modifier.clipToBounds().drawBehind {
@@ -146,11 +148,13 @@ fun BluePage(
             // A touch on this row does not reach the row of the list that lies under it.
             Column(Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures {} }) {
                 Box(Modifier.fillMaxWidth().height(bar).ground(0.dp))
-                Box(Modifier.fillMaxWidth().ground(bar), Alignment.TopCenter) {
+                // The large title of a wide window stands a little lower, as in [BlueTop].
+                val lower = if (isCard) 12.dp else 0.dp
+                Box(Modifier.fillMaxWidth().ground(bar).padding(top = lower), Alignment.TopCenter) {
                     Row(Modifier.widthIn(max = Blue.widest).fillMaxWidth().heightIn(min = 51.dp).padding(horizontal = Blue.MARGIN.dp),
                         Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                        Text(title, Modifier.weight(1f).semantics { heading() }, colors.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
-                             maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(title, Modifier.weight(1f).semantics { heading() }, colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                             style = if (isCard) Spark.title else Spark.title.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold))
                         Buttons(buttons)
                         room.button?.let { Buttons { it() } }
                     }
@@ -165,7 +169,7 @@ fun BluePage(
     val view = LocalView.current
     val window = (view.context as? Activity)?.window
     // Where the window is wide, the blue starts below those words, or an article stands beside it on paper.
-    val light = !colors.isDark && (gone || isCard)
+    val light = !colors.isDark && (gone || isCard || LocalConfiguration.current.screenWidthDp >= 600)
     if (window != null && !covered) {
         SideEffect { WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = light }
         DisposableEffect(window, colors.isDark) { onDispose { WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !colors.isDark } }

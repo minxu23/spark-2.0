@@ -298,8 +298,9 @@ private fun Segments(all: List<String>, chosen: Int, choose: (Int) -> Unit) {
     val colors = Spark.colors
     Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 14.dp).background(colors.side, CircleShape).padding(horizontal = 3.dp).selectableGroup()) {
         all.forEachIndexed { at, title ->
-            Box(Modifier.weight(1f).heightIn(min = 48.dp).selectable(at == chosen, role = Role.Tab) { choose(at) }.padding(vertical = 3.dp), Alignment.Center) {
-                Box(Modifier.fillMaxWidth().then(if (at == chosen) Modifier.floating(2.dp) else Modifier).heightIn(min = 42.dp), Alignment.Center) {
+            Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).selectable(at == chosen, role = Role.Tab) { choose(at) }.padding(vertical = 3.dp), Alignment.Center) {
+                val chip = if (at != chosen) Modifier else Modifier.floating(2.dp).background(colors.segment, CircleShape)
+                Box(Modifier.fillMaxWidth().then(chip).heightIn(min = 42.dp), Alignment.Center) {
                     Text(title, style = Spark.note, fontWeight = if (at == chosen) FontWeight.SemiBold else FontWeight.Normal)
                 }
             }

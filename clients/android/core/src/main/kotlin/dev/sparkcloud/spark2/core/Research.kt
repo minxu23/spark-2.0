@@ -495,15 +495,15 @@ class ResearchFile internal constructor(private val research: Research, val id: 
          * What a short list of projects says of this one: the active judgement that is reviewed next, not counting [except].
          * [day] is its next review, and [fresh] the evidence that came since the last confirmed judgement.
          */
-        class Recent(val statement: String?, val isDue: Boolean, val fresh: Int, val day: String, val judgements: Int, val evidence: Int)
+        class Glance(val statement: String?, val isDue: Boolean, val fresh: Int, val day: String, val judgements: Int, val evidence: Int)
 
-        fun recent(except: String?): Recent {
+        fun glance(except: String?): Glance {
             val order = compareBy<ResearchRecord> { it.text("nextReview").ifEmpty { "9999" } }.thenByDescending { it.seq }
             val others = judgements.filter { isActive(it) && it.id != except }
             val due = others.filter(::isDue).minWithOrNull(order)
             val shown = due ?: others.minWithOrNull(order)
             val fresh = confirmed?.let { one -> current("evidence").count { it.seq > one.seq } } ?: 0
-            return Recent(shown?.text("statement"), due != null, fresh, shown?.text("nextReview").orEmpty(), judgements.size, judgements.sumOf { proofs("thesis", it.id).size })
+            return Glance(shown?.text("statement"), due != null, fresh, shown?.text("nextReview").orEmpty(), judgements.size, judgements.sumOf { proofs("thesis", it.id).size })
         }
 
         /** What came or changed since the last confirmed judgement. */
