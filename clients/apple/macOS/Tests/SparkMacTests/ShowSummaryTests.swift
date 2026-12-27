@@ -79,7 +79,7 @@ import Foundation
         #expect(Set(workspace.articles.filter(\.isAbout).map(\.title)) == ["合成主题", "合成专题", "合成大会"])
         #expect(workspace.unreadByKind["播客"] == 1)
         #expect(workspace.unreadByKind["会议"] == 1)
-        #expect(Set(TodayFigures(workspace).updates.map(\.title)) == ["单集", "演讲"])
+        #expect(Set(TodayEdition(workspace).updates.map(\.title)) == ["单集", "演讲"])
         workspace.libraryScope = "播客"
         #expect(workspace.categoryItems.map(\.title) == ["单集"])
     }
