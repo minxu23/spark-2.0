@@ -22,7 +22,8 @@ class SyncedService : Transport {
 
     class Article(var title: String, var body: String, var rev: Int = 1, var archived: Boolean = false, var shared: Boolean = false, var category: String = "", var source: String = "",
                   var files: List<Map<String, String>> = emptyList(), starred: Boolean = false, remark: String = "",
-                  var owner: String = "owner", var link: String? = null, var updated: Long = 100, var summary: String = "", var textRev: Int? = null) {
+                  var owner: String = "owner", var link: String? = null, var updated: Long = 100, var summary: String = "", var textRev: Int? = null,
+                  /** "job" is an episode that the service wrote. */ var kind: String = "doc", var video: String? = null, var track: String? = null, var size: Long? = null) {
         var version = 0
         val fields = mutableMapOf<String, JsonElement>()
         var marks = mapOf<String, Map<String, JsonElement>>()
@@ -86,6 +87,8 @@ class SyncedService : Transport {
     /** Another device writes these just before the next save arrives. */
     var rival: String? = null
     val operations = mutableListOf<String>()
+    /** When this device came before, as `visit` answers. */
+    var visited: Long? = null
     private val receipts = mutableMapOf<String, Int>()
 
     fun put(id: String, article: Article) { articles[id] = article }
@@ -109,9 +112,10 @@ class SyncedService : Transport {
         val article = articles[id]
         return when (operation) {
             "shelf" -> reply(mapOf("items" to articles.filter { !it.value.archived && (text("query").isNullOrEmpty() || text("query")!! in it.value.body) && (text("owned") != "mine" || it.value.owner == (base.abilities["member"] ?: "owner")) }.toSortedMap().map { (id, one) ->
-                mapOf("kind" to "doc", "id" to id, "title" to one.title, "rev" to one.rev, "updated" to one.updated, "owner" to one.owner, "link" to one.link, "textRev" to one.textRev, "shared" to one.shared, "category" to one.category,
+                mapOf("kind" to one.kind, "id" to id, "title" to one.title, "rev" to one.rev, "updated" to one.updated, "size" to one.size, "track" to one.track, "owner" to one.owner, "link" to one.link, "textRev" to one.textRev, "shared" to one.shared, "category" to one.category,
                       "source" to one.source, "summary" to one.summary, "read" to one.on("read"), "starred" to one.starred, "later" to one.on("later"), "notes" to one.marks.size) + if (tellsVersions) mapOf("personal" to one.version) else emptyMap()
             }, "next" to null))
+            "visit" -> reply(mapOf("since" to visited, "count" to 0))
             "versions" -> reply(input.getValue("ids").jsonArray.map { it.jsonPrimitive.content }.filter { articles[it]?.archived == false }.associateWith { articles.getValue(it).rev })
             "pull" -> reply(mapOf("items" to articles.toSortedMap().map { (id, one) -> mapOf("id" to id, "title" to one.title, "rev" to one.rev, "owner" to "owner", "archived" to one.archived) }, "next" to null))
             "report_get" -> if (id in reports) reply(mapOf("id" to id)) else refusal(404, "not_found")
@@ -123,7 +127,7 @@ class SyncedService : Transport {
                                     "body" to article.body, "attachments" to article.files))
             }
             "reader" -> if (article == null || article.archived) refusal(404, "not_found") else
-                reply(mapOf("kind" to "doc", "id" to id, "title" to article.title, "rev" to article.rev, "updated" to 100, "body" to article.body, "summary" to summary, "section" to "body",
+                reply(mapOf("kind" to article.kind, "id" to id, "title" to article.title, "rev" to article.rev, "updated" to article.updated, "video" to article.video, "body" to article.body, "summary" to summary, "section" to "body",
                             "paragraph" to article.paragraph, "marks" to article.notes, "version" to article.readingVersion, "owner" to article.owner, "shared" to article.shared))
             "reading_save" -> {
                 if (number("version") != article!!.readingVersion || number("rev") != article.rev) return conflict()

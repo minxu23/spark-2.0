@@ -57,6 +57,8 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import androidx.test.core.app.ActivityScenario
+import androidx.compose.ui.test.assertIsNotEnabled
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -1071,6 +1073,96 @@ let x = 1
 
     private fun click(text: String) = screen.onAllNodesWithText(text).onLast().performClick()
 
+    private fun meeting() {
+        val service = (app as TrialApp).service
+        for ((at, title) in listOf("数据中心的供电", "机柜级液冷", "光互连的下一步").withIndex()) {
+            service.put("talk$at", title, "讲了什么。\n\n第二段。")
+            service.file("talk$at", "会议", "2026合成大会")
+        }
+        service.put("paper", "一篇关于推理的论文", "正文")
+        service.file("paper", "论文", "某刊")
+    }
+
+    @Test fun whatTheServiceHasCanBeDownloaded() {
+        meeting()
+        start()
+        pair()
+        screen.runOnUiThread { app.session.librarySync.value!!.turn(false) }
+        screen.onNodeWithText("书架").performClick()
+        waitFor("云端")
+        waitFor("4篇")
+        shot("90-shelf-cloud")
+        screen.onNodeWithText("云端").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("2026合成大会")
+        waitFor("3个议题")
+        shot("91-cloud")
+        click("选择")
+        waitFor("尚未选择")
+        screen.onNodeWithText("2026合成大会").performClick()
+        waitFor("3个议题")
+        screen.onNodeWithText("下载到本机").assertIsDisplayed()
+        shot("92-cloud-chosen")
+        click("下载到本机")
+        waitFor("已下载3篇到本机")
+        shot("93-cloud-done")
+        click("好")
+        waitFor("已下载3篇到本机", gone = true)
+    }
+
+    @Test fun talksOfAMeetingCanBeChosen() {
+        meeting()
+        start()
+        pair()
+        screen.runOnUiThread { app.session.librarySync.value!!.turn(false) }
+        screen.onNodeWithText("书架").performClick()
+        waitFor("全部资料")
+        screen.onNodeWithText("会议").performScrollTo().performClick()
+        waitFor("阅读大会总结", gone = true)
+        waitFor("3个议题")
+        click("2026合成大会")
+        waitFor("选择")
+        shot("94-meeting")
+        click("选择")
+        click("全选")
+        waitFor("已选3项")
+        shot("95-meeting-chosen")
+        click("下载到本机")
+        waitFor("已下载3篇到本机")
+    }
+
+    private fun share(intent: Intent) = ActivityScenario.launch<ShareActivity>(intent.setClass(app, ShareActivity::class.java))
+
+    @Test fun aSharedPageStandsInTheSheetBeforeItIsSaved() {
+        start()
+        share(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://www.example.com/power").putExtra(Intent.EXTRA_SUBJECT, "数据中心怎样和城市共用电力")).use { sheet ->
+            waitFor("example.com")
+            waitFor("保存")
+            screen.onNodeWithText("Spark").assertIsDisplayed()
+            screen.onNodeWithContentDescription("标题").assertIsDisplayed()
+            screen.onNode(hasSetTextAction() and hasText("备注（可选）", substring = true)).performTextInput("记一笔")
+            var window: View? = null
+            sheet.onActivity { window = it.window.decorView }
+            screen.waitForIdle()
+            System.getenv("SPARK_SHOTS")?.let { folder ->
+                val view = window!!
+                val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { screen.runOnUiThread { view.draw(Canvas(it)) } }
+                File(folder).mkdirs()
+                File(folder, "96-share.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            screen.onNodeWithText("保存").performClick()
+            waitFor("已保存到这台手机")
+        }
+        waitFor("数据中心怎样和城市共用电力")
+    }
+
+    @Test fun nothingSharedCannotBeSaved() {
+        start()
+        share(Intent(Intent.ACTION_SEND).setType("text/plain")).use {
+            waitFor("没有可以收录的内容。")
+            screen.onNodeWithText("保存").assertIsNotEnabled()
+        }
+    }
+
     @Test fun aCloudHasASquare() {
         val service = (app as TrialApp).service
         service.isCloud = true
@@ -1398,7 +1490,8 @@ let x = 1
         screen.onNodeWithText("书架").performClick()
         waitFor("与我共享")
         shot("70b-shelf")
-        screen.onNodeWithText("与我共享").performClick()
+        // Under the fold since 云端 stands above it.
+        screen.onNodeWithText("与我共享").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("同事分享的文章")
         shot("70c-shared")
         screen.onNodeWithText("今天").performClick()

@@ -303,6 +303,7 @@ fun ShelfOverview(connection: Connection, place: Place, covered: Boolean) {
     val facets = state.value
     val lists = facets?.lists?.takeIf { connection.hasLists }
     val buttons: @Composable RowScope.() -> Unit = { PictureButton(R.drawable.add, "收录") { place.over = Place.Over.Add } }
+    val cloud = cloudWords(connection)
     BluePage(place.shelfRows, covered, "书架", buttons) {
         PullToRefreshBox(pulled, {
             pulled = true
@@ -354,6 +355,7 @@ fun ShelfOverview(connection: Connection, place: Place, covered: Boolean) {
                 item("more") {
                     Box(Modifier.padding(top = 16.dp)) {
                         Card {
+                            if (cloud != null) CardRow("云端", cloud) { place.open(ShelfFilter(list = ShelfFilter.Collected.CLOUD)) }
                             val shared = lists?.shared ?: 0
                             if (shared > 0) CardRow(ShelfFilter(list = ShelfFilter.Collected.SHARED).title, "${shared}篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.SHARED)) }
                             if (square != null) CardRow("公共订阅与广场") { place.look(Side.Public.LATEST) }

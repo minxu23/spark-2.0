@@ -82,6 +82,15 @@ class Connection internal constructor(
     /** Asks the service again for its list. */
     suspend fun refreshGuests() { guests?.refresh() }
 
+    /** What the page 「云端」 shows. Null without a service. */
+    suspend fun cloud(): CloudShelf? {
+        val library = library ?: return null
+        val guests = guests ?: return null
+        val shelf = library.cloud(store.states(), guests.snapshot(), guests.since)
+        // Nothing of a service comes back after its end.
+        return shelf.takeIf { guests === this.guests }
+    }
+
     /** One of several texts of the same article. */
     class Version(val title: String, val key: ShelfItem.Key)
 

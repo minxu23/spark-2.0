@@ -177,6 +177,13 @@ class Place {
     /** The part of the shelf that is open. Null shows the overview. */
     var part by mutableStateOf<ShelfFilter?>(null)
 
+    /** What is ticked for a download, on 「云端」, a meeting or a programme. */
+    val choice = DownloadChoice()
+    /** On 「云端」: what it read last, what it is narrowed to, and whether the open page of a meeting or a programme is which. */
+    var cloudShelf: dev.sparkcloud.spark2.core.CloudShelf? = null
+    var cloudSort by mutableStateOf<dev.sparkcloud.spark2.core.CloudBatch.Sort?>(null)
+    var cloudCategory by mutableStateOf("")
+
     /** How far into the meetings and programmes of the shelf the person has gone: one of them, and one track of a meeting. */
     var gathering by mutableStateOf<String?>(null)
     var track by mutableStateOf<String?>(null)
@@ -270,6 +277,7 @@ class Place {
         for ((tab, way) in followed) if (way.none { it.first.isAway || it.second.isAway }) box.putStringArray("followed ${tab.name}", way.flatMap { it.toList() }.flatMap { listOf(it.kind.name, it.id) }.toTypedArray())
         part?.let { box.putStringArray("part", arrayOf(it.category, it.source, it.list.name, it.fold?.id.orEmpty())) }
         gathering?.let { box.putStringArray("gathering", arrayOf(it, track.orEmpty())) }
+        box.putString("cloud category", cloudCategory)
         for ((tab, find) in finds) if (!find.isForTopics) box.putStringArray("find ${tab.name}", find.scope.run { arrayOf(category, source, list.name, find.words) })
         when (val now = over) {
             Over.Add -> box.putString("over", "add")
@@ -302,6 +310,7 @@ class Place {
         }
         part = box.getStringArray("part")?.let { ShelfFilter(it[0], it[1], ShelfFilter.Collected.valueOf(it[2]), fold = it.getOrNull(3)?.ifEmpty { null }?.let { id -> rules.firstOrNull { rule -> rule.id == id } }) }
         box.getStringArray("gathering")?.let { (name, of) -> gathering = name; track = of.ifEmpty { null } }
+        cloudCategory = box.getString("cloud category").orEmpty()
         for (tab in Tab.entries) box.getStringArray("find ${tab.name}")?.let { (category, source, list, words) -> finds[tab] = Find(ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)), words) }
         over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "style" -> Over.Style; "licenses" -> Over.Licenses; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); "ask" -> box.getString("id")?.let(Over::Ask); else -> null }
     }
@@ -376,8 +385,12 @@ class Place {
         gathered.clear()
         roundups = emptyList()
         followed.values.removeAll { way -> way.any { it.first.isAway || it.second.isAway } }
-        if (part?.list == ShelfFilter.Collected.SHARED) part = null
-        finds.entries.removeAll { it.value.scope.list == ShelfFilter.Collected.SHARED }
+        if (part?.list == ShelfFilter.Collected.SHARED || part?.list == ShelfFilter.Collected.CLOUD) { part = null; gathering = null; track = null }
+        cloudShelf = null
+        cloudCategory = ""
+        choice.picked = null
+        choice.word = null
+        finds.entries.removeAll { it.value.scope.list == ShelfFilter.Collected.SHARED || it.value.scope.list == ShelfFilter.Collected.CLOUD }
         undo = null
         if (leaving?.items?.any { it.away != null } == true) leaving = null
         swiped = null
@@ -391,6 +404,8 @@ class Place {
 
     fun open(filter: ShelfFilter?) {
         part = filter
+        cloudCategory = ""
+        choice.picked = null
         gathering = null
         track = null
         picks.clear()
