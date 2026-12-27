@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -208,7 +209,8 @@ private fun Form(library: Connection, incoming: Incoming, close: () -> Unit, nam
                 }
             }
         }
-        Text(if (session.isPaired) "先存在这台手机上。打开了资料库同步时，也会存到你的服务，只有你能看到。" else "只存在这台手机上，不上传。",
+        // With nothing to store there is nothing to say about where it goes.
+        if (!incoming.isEmpty) Text(if (session.isPaired) "先存在这台手机上。打开了资料库同步时，也会存到你的服务，只有你能看到。" else "只存在这台手机上，不上传。",
              Modifier.fillMaxWidth().clearAndSetSemantics {}, Spark.colors.muted, style = Spark.meta, textAlign = TextAlign.Center)
     }
 }
@@ -238,8 +240,9 @@ private fun Warning(words: String) = Text(words, color = Spark.colors.warm, styl
 private fun Origin(address: String) {
     val host = remember(address) { (WebAddress.host(address) ?: address).removePrefix("www.") }
     Row(Modifier.clearAndSetSemantics { text = AnnotatedString(address) }, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Box(Modifier.size(22.dp).background(Spark.colors.accent, RoundedCornerShape(6.dp)), Alignment.Center) {
-            Text(host.take(1).uppercase(), color = onAccent(), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        // The box grows with the letters, and a line as high as a letter keeps it in the middle.
+        Box(Modifier.size(with(LocalDensity.current) { 22.sp.toDp() }).background(Spark.colors.accent, RoundedCornerShape(6.dp)), Alignment.Center) {
+            Text(host.take(1).uppercase(), color = onAccent(), fontSize = 12.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold)
         }
         Text(host, color = Spark.colors.muted, style = Spark.meta, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
     }
