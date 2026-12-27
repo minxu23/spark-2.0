@@ -282,6 +282,18 @@ fun BlueTile(title: String, icon: Int, words: String, modifier: Modifier, run: (
     }
 }
 
+/** A button under the categories of the shelf, on the ground of the cards there. Without a network the icon turns grey. */
+@Composable
+fun PaperTile(title: String, icon: Int, words: String, modifier: Modifier, isOffline: Boolean = false, run: () -> Unit) {
+    val colors = Spark.colors
+    Row(modifier.clip(RoundedCornerShape(16.dp)).background(colors.soft).clickable(role = Role.Button, onClick = run).heightIn(min = 50.dp).padding(horizontal = 14.dp),
+        Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Icon(painterResource(icon), null, Modifier.size(21.dp), if (isOffline) colors.muted else colors.accent)
+        Text(title, Modifier.weight(1f), style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (words.isNotEmpty()) Text(words, color = colors.muted, style = Spark.status, maxLines = 1)
+    }
+}
+
 /** The long box of a page, which opens where the words are written. [send] is what stands at its end. */
 @Composable
 fun BlueField(words: String, icon: Int? = null, send: Boolean = false, run: () -> Unit) = Row(

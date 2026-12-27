@@ -134,7 +134,7 @@ struct ShelfCategories: View {
     var body: some View {
         if connection.facets.value != nil {
             TitledSection {
-                let shelves = connection.shelves
+                let shelves = ShelfFilter.gathered.map { ShelfFilter(category: $0) } + connection.shelves
                 ForEach(shelves, id: \.self) { filter in
                     let unread = connection.unread(of: filter) ?? 0
                     Button { place.open(filter) } label: {

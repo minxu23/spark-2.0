@@ -126,13 +126,17 @@ struct ShelfView: View {
             if let facets = connection.facets.value {
                 // One card holds the categories, and the ways to everything.
                 TitledSection {
-                    ForEach(connection.shelves, id: \.self) { filter in
-                        let unread = connection.unread(of: filter) ?? 0
-                        row(filter, unread > 0 ? "\(unread.words)篇未读" : "\((connection.count(of: filter) ?? 0).words)篇", isFirst: filter == connection.shelves.first)
+                    // What was put aside stands first among them.
+                    if connection.hasLists {
+                        row(ShelfFilter(list: .later), "\((connection.count(of: ShelfFilter(list: .later)) ?? 0).words)篇", isFirst: true)
                     }
-                    if !isPhone { row(ShelfFilter(list: .recent), isFirst: connection.shelves.isEmpty) }
-                    row(ShelfFilter(), "\(facets.total.words)篇", isFirst: connection.shelves.isEmpty && isPhone, isLast: !connection.canWrite)
-                    if connection.canWrite { trash }
+                    ForEach(connection.shelves, id: \.self) { filter in
+                        row(filter, words(of: filter), isFirst: !connection.hasLists && filter == connection.shelves.first)
+                    }
+                    if !isPhone { row(ShelfFilter(list: .recent)) }
+                    // Where only a service is shown, 「复盘」 has no notes, so they stay here.
+                    if !connection.isLocal, connection.hasLists { row(ShelfFilter(list: .notes), facets.lists.map { "\($0.notes.words)篇" } ?? "") }
+                    row(ShelfFilter(), "\(facets.total.words)篇", isLast: true)
                 } header: {
                     SectionTitle("分类", isFirst: true)
                 }
@@ -140,6 +144,10 @@ struct ShelfView: View {
             // What a service adds lies under the categories.
             if connection.guests != nil || !connection.isLocal, connection.hasLists {
                 joined(connection.facets.value).plainRow().listRowInsets(EdgeInsets(top: 16, leading: 21, bottom: 0, trailing: 21))
+            }
+            // At the bottom, what is not a part of the shelf.
+            if episodes != nil || connection.canWrite {
+                others.plainRow().listRowInsets(EdgeInsets(top: 16, leading: 21, bottom: 0, trailing: 21))
             }
         }
         .pageList()
@@ -160,14 +168,12 @@ struct ShelfView: View {
     private var top: some View {
         BlueTop("书架") { AddMenu(adding: $adding) } lines: { TopDrapes() } content: {
             // Before anything is counted as well, so that nothing moves.
-            if connection.hasLists || connection.isLocal {
-                tiles(connection.facets.value)
-                    // The design puts them 31 below the title of a phone, and 35 below the edge of a card.
-                    .padding(.top, isPhone && !hasRail ? 31 : 15)
-                    .padding(.horizontal, isPhone && !hasRail ? 0 : -4)
-                    // There is room for two rows of them above the box.
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            }
+            tiles(connection.facets.value)
+                // The design puts them 31 below the title of a phone, and 35 below the edge of a card.
+                .padding(.top, isPhone && !hasRail ? 31 : 15)
+                .padding(.horizontal, isPhone && !hasRail ? 0 : -4)
+                // There is room for two rows of them above the box.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         } bar: {
             Button { place.search(ShelfFilter(), isPhone: isPhone) } label: {
                 HStack(spacing: 10) { Image(.search).accessibilityHidden(true); Text("搜索"); Spacer(minLength: 0) }
@@ -191,8 +197,17 @@ struct ShelfView: View {
     }
 
     private func part(_ list: ShelfFilter.Collected, _ icon: Image, _ count: String?) -> Tile {
-        let filter = ShelfFilter(list: list)
-        return Tile(title: filter.title, icon: icon, count: count ?? "", isOpen: place.base == filter && width != .compact) { place.base = filter }
+        tile(ShelfFilter(list: list), icon, count)
+    }
+
+    private func tile(_ filter: ShelfFilter, _ icon: Image, _ count: String?) -> Tile {
+        Tile(title: filter.title, icon: icon, count: count ?? "", isOpen: place.base == filter && width != .compact) { place.base = filter }
+    }
+
+    /// What is said of a category: what is unread in it, and else how much it holds.
+    private func words(of filter: ShelfFilter) -> String {
+        let unread = connection.unread(of: filter) ?? 0
+        return unread > 0 ? "\(unread.words)篇未读" : "\((connection.count(of: filter) ?? 0).words)篇"
     }
 
     private var tileColumns: Int { textSize.isAccessibilitySize ? 1 : 2 }
@@ -200,18 +215,16 @@ struct ShelfView: View {
     /// The fixed ones, on the blue and always in the same places.
     private func tiles(_ facets: ShelfFacets?) -> some View {
         let lists = facets?.lists
-        var all = [part(.starred, Image(.star), lists.map { connection.count(.starred, service: $0.starred).words }),
-                   part(.later, Image(.later), lists.map { connection.count(.later, service: $0.later).words }),
-                   Tile(title: "保险箱", icon: Image(systemName: vault.isOpen ? "lock.open" : "lock"), count: vault.isOpen ? "已解锁" : "已锁定", isOpen: false, open: {
-                       (place.base, place.shelf, place.visit, place.topics, place.vault) = (nil, nil, nil, false, true)
-                   }, state: vault.isOpen ? "已解锁" : "已锁上")]
-        if episodes != nil {
-            all.append(Tile(title: "主题", icon: Image(systemName: "line.3.horizontal.decrease"), count: topics?.words ?? "", isOpen: place.topics && width != .compact) {
-                (place.base, place.shelf, place.vault, place.topics) = (nil, nil, false, true)
-            })
+        var all = [Tile]()
+        if connection.hasLists { all.append(part(.starred, Image(.star), lists.map { connection.count(.starred, service: $0.starred).words })) }
+        all.append(Tile(title: "保险箱", icon: Image(systemName: vault.isOpen ? "lock.open" : "lock"), count: vault.isOpen ? "已解锁" : "已锁定", isOpen: false, open: {
+            (place.base, place.shelf, place.visit, place.topics, place.vault) = (nil, nil, nil, false, true)
+        }, state: vault.isOpen ? "已解锁" : "已锁上"))
+        // Meetings and programmes are parts of their own.
+        for (name, symbol) in zip(ShelfFilter.gathered, ["calendar", "mic"]) {
+            let filter = ShelfFilter(category: name)
+            all.append(tile(filter, Image(systemName: symbol), facets == nil ? nil : words(of: filter)))
         }
-        // Where only a service is shown, 「复盘」 has no notes, so they stay here.
-        if !connection.isLocal, connection.hasLists { all.append(part(.notes, Image(.notes), lists?.notes.words)) }
         // Two in a row on the blue with very large letters too, or they would reach the box.
         return rows(all, columns: 2, spacing: 14) { tile in
             Button(action: tile.open) { BlueTileLabel(tile.title, image: tile.icon, words: tile.count.isEmpty ? nil : tile.count, keepsIcon: tile.state != nil) }
@@ -240,7 +253,7 @@ struct ShelfView: View {
                 let row = Array(all[start..<min(start + columns, all.count)])
                 HStack(spacing: 10) {
                     ForEach(row) { tile in
-                        button(tile).accessibilityLabel("\(tile.title)，\(tile.state ?? tile.count)").accessibilityAddTraits(tile.isOpen ? .isSelected : [])
+                        button(tile).accessibilityLabel([tile.title, tile.state ?? tile.count].filter { !$0.isEmpty }.joined(separator: "，")).accessibilityAddTraits(tile.isOpen ? .isSelected : [])
                     }
                     // A button alone keeps to its column.
                     ForEach(row.count..<columns, id: \.self) { _ in Color.clear.frame(height: 0) }
@@ -249,18 +262,19 @@ struct ShelfView: View {
         }
     }
 
-    /// Not a part of the shelf, so it opens over it.
-    private var trash: some View {
-        Button { trashing = true } label: {
-            HStack(spacing: 11) {
-                Text("废纸篓").lettered(.shelf).foregroundStyle(Color.tone(.ink))
-                Spacer()
-                if width == .compact { Chevron() }
-            }
-            .frame(minHeight: 50).contentShape(.rect)
+    /// 「主题」 and 「废纸篓」. Neither is a list of the shelf.
+    private var others: some View {
+        var all = [Tile]()
+        if episodes != nil {
+            all.append(Tile(title: "主题", icon: Image(systemName: "line.3.horizontal.decrease"), count: topics?.words ?? "", isOpen: place.topics && width != .compact) {
+                (place.base, place.shelf, place.vault, place.topics) = (nil, nil, false, true)
+            })
         }
-        .buttonStyle(.plain).selectionDisabled()
-        .cardRow(isLast: true)
+        if connection.canWrite { all.append(Tile(title: "废纸篓", icon: Image(systemName: "trash"), count: "", isOpen: false) { trashing = true }) }
+        return rows(all) { tile in
+            Button(action: tile.open) { BlueTileLabel(tile.title, image: tile.icon, words: tile.count.isEmpty ? nil : tile.count) }
+                .buttonStyle(JoinedTileStyle(isOpen: tile.isOpen))
+        }
     }
 
     private func row(_ filter: ShelfFilter, _ detail: String = "", isFirst: Bool = false, isLast: Bool = false) -> some View {
@@ -279,6 +293,9 @@ struct ShelfView: View {
 }
 
 extension ShelfFilter {
+    /// The categories that stand as buttons: what they hold is gathered by event or programme.
+    static let gathered = ["会议", "播客"]
+
     /// The name of a part of the shelf.
     var title: String {
         switch list {
@@ -432,16 +449,19 @@ extension ShelfDays {
 }
 
 extension Connection {
-    /// The categories in the order of Spark 1.0, after them those that it did not have, and at the end what has none. All of the first stand there, also empty.
+    /// The categories as they are listed, after them those that have no place of their own, and at the end what has none. All of the first stand there, also empty.
     var shelves: [ShelfFilter] {
-        let order = ["随手记", "剪藏", "论文", "会议", "播客", "信息", "报告"], names = facets.value?.categories.map(\.name) ?? []
-        return (order + names.filter { !order.contains($0) && !$0.isEmpty }).map { ShelfFilter(category: $0) } + (names.contains("") ? [ShelfFilter(category: ShelfFilter.uncategorized)] : [])
+        let order = ["随手记", "剪藏", "论文", "信息", "报告", "简报"], names = facets.value?.categories.map(\.name) ?? []
+        return (order + names.filter { !order.contains($0) && !ShelfFilter.gathered.contains($0) && !$0.isEmpty }).map { ShelfFilter(category: $0) }
+            + (names.contains("") ? [ShelfFilter(category: ShelfFilter.uncategorized)] : [])
     }
 
     /// The parts of the shelf that stand beside this one. Nil when it stands alone.
     func siblings(of filter: ShelfFilter) -> [ShelfFilter]? {
-        let lists = [ShelfFilter.Collected.starred, .later] + (cloudWords == nil ? [] : [.cloud]) + (guests != nil || facets.value?.lists?.shared ?? 0 > 0 || filter.list == .shared ? [.shared] : [])
-        let all = lists.contains(filter.list) ? lists.map { ShelfFilter(list: $0) } : shelves
+        // The buttons of the shelf are one group, and what its card of categories lists is the other.
+        let joined = (cloudWords == nil ? [] : [ShelfFilter.Collected.cloud]) + (guests != nil || facets.value?.lists?.shared ?? 0 > 0 || filter.list == .shared ? [.shared] : [])
+        let buttons = [ShelfFilter(list: .starred)] + ShelfFilter.gathered.map { ShelfFilter(category: $0) } + joined.map { ShelfFilter(list: $0) }
+        let all = buttons.contains(filter) ? buttons : (hasLists ? [ShelfFilter(list: .later)] : []) + shelves
         return all.count > 1 && all.contains(filter) ? all : nil
     }
 
