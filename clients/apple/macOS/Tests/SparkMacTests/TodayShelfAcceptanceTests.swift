@@ -103,13 +103,26 @@ struct TodayShelfAcceptanceTests {
         let defaults = try #require(UserDefaults(suiteName: testSuite("ShelfDisplay")))
         let library = LocalLibrary(location: loc, articles: [article("会议", kind: "会议", date: now)], skipped: 0)
         let workspace = Workspace(local: library, defaults: defaults)
-        workspace.libraryScope = "会议"
-        #expect(!workspace.showsGroups)
-        workspace.catalog.group("会议", true)
+        // Meetings and podcasts open on their covers, the other categories on the list.
+        workspace.libraryScope = "播客"
         #expect(workspace.showsGroups)
+        workspace.libraryScope = "论文"
+        #expect(!workspace.showsGroups)
+        workspace.catalog.group("论文", true)
+        workspace.libraryScope = "会议"
+        #expect(workspace.showsGroups)
+        workspace.catalog.group("会议", false)
+        #expect(!workspace.showsGroups)
         workspace.libraryScope = "全部"
         #expect(!workspace.showsGroups)
         let reopened = Workspace(local: library, defaults: defaults)
+        reopened.libraryScope = "会议"
+        #expect(!reopened.showsGroups)
+        reopened.libraryScope = "播客"
+        #expect(reopened.showsGroups)
+        reopened.libraryScope = "论文"
+        #expect(reopened.showsGroups)
+        reopened.catalog.group("会议", true)
         reopened.libraryScope = "会议"
         #expect(reopened.showsGroups)
     }
