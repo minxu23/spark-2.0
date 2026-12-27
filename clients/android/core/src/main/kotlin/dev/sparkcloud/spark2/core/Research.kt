@@ -367,6 +367,12 @@ class Research internal constructor(internal val session: MobileSession) {
         return page.state.value.document?.takeIf { !page.host.ended && it.owner == page.host.info.member }?.let { Source(page.key.there, it) }
     }
 
+    /** The sync with the Mac wrote into the projects of this phone. */
+    internal suspend fun phoneChanged() {
+        loadPhone()
+        open.values.filter { isOnPhone(it.id) && it.state.value.loaded }.toList().forEach { it.load() }
+    }
+
     /** Takes away all that came from a service. The pages still hold the files, so these stay and are empty. */
     internal fun dropService() {
         round += 1

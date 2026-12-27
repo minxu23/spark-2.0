@@ -43,7 +43,9 @@ internal inline fun <reified T> decodeOrNull(text: String): T? = try {
 @Serializable
 enum class ServiceMode(val title: String) {
     @SerialName("team") TEAM("Spark Team"),
-    @SerialName("cloud") CLOUD("Spark Cloud");
+    @SerialName("cloud") CLOUD("Spark Cloud"),
+    /** The person's own Mac, whose library goes on this phone. It is no service that is read from. */
+    @SerialName("personal") PERSONAL("Mac");
 
     /** The name the service itself uses. */
     val key get() = name.lowercase(java.util.Locale.ROOT)

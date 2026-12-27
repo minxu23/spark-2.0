@@ -540,7 +540,10 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
     }
 
     /** A text that came from another account does not go on to this one, even when both once had the same article. */
-    private fun isOurs(entry: Entry) = entry.origin == null || entry.origin == account
+    private fun isOurs(entry: Entry) = !(entry.origin == null && entry.id !in pairs && connection.session.mac?.isPaired == true) && (entry.origin == null || entry.origin == account)
+
+    /** Whether the service has this article. */
+    fun holds(id: String) = id in pairs
 
     /** Follows the service into the trash. */
     private suspend fun bury(id: String, rev: Int) {
