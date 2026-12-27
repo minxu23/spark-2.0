@@ -21,7 +21,7 @@ import SwiftUI
     }
 
     static func run(_ workspace: Workspace, from folder: InboxFolder? = ShareImport.inbox,
-                    read: @escaping @MainActor (URL) async throws -> WebCapture.Page = { try await WebCapture().capture($0, requiresBody: true) }) async {
+                    read: @escaping @MainActor (URL) async throws -> WebCapture.Page = { try await WebCapture().read($0) }) async {
         guard !running, let inbox = folder else { return }
         running = true
         defer { running = false }
