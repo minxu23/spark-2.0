@@ -22,21 +22,39 @@ if [[ -n "${SPARK_TESTED_COMMIT:-}" ]]; then
         echo "$tested 不是当前提交的祖先，照旧跑整套测试。" >&2
     else
         ok=1
+        small_files=()
         while IFS= read -r path; do
             [[ -z "$path" ]] && continue
             case "$path" in
                 docs/*) ;;
                 tools/build-mac-demo.sh)
                     bad="$(git -C "$project" diff -U0 "$tested" -- "$path" | grep -E '^[-+][^-+]' | grep -v -E 'CFBundle(Short)?Version' || true)"
-                    [[ -z "$bad" ]] || ok=0 ;;
-                *) ok=0 ;;
+                    if [[ -n "$bad" ]]; then
+                        [[ "${SPARK_SMALL_CHANGE:-}" = 1 ]] && small_files+=("$path") || ok=0
+                    fi ;;
+                *)
+                    if [[ "${SPARK_SMALL_CHANGE:-}" = 1 ]]; then small_files+=("$path"); else ok=0; fi ;;
             esac
         done < <(git -C "$project" diff --name-only "$tested")
+        if [[ "${SPARK_SMALL_CHANGE:-}" = 1 && ${#small_files[@]} -gt 0 ]]; then
+            # 小改动模式的安全门：改动涉及删除、同步或保存资料的，不允许跳过整套测试。
+            risky="$(printf '%s\n' "${small_files[@]}" | grep -i -E 'sync|library|store|storage|trash|delete|remov|save|persist|migrat|cleanup|vault|ledger|backup|同步|删除|资料' || true)"
+            risky_lines="$(git -C "$project" diff -U0 "$tested" -- "${small_files[@]}" | grep -E '^[-+][^-+]' | grep -E 'removeItem|trashItem|unlink|rmdir|delete|Delete|moveItem|renamex?_np|rename\(|atomically|write\(|sync|Sync|删除|废纸篓|保存' || true)"
+            if [[ -n "$risky" || -n "$risky_lines" ]]; then
+                echo "小改动涉及删除、同步或保存资料的代码，不能用 SPARK_SMALL_CHANGE，请先告诉协调会话。" >&2
+                ok=0
+            fi
+        fi
         if [[ "$ok" = 1 ]]; then
             skip_tests=1
-            printf '沿用 %s 的测试结果：之后只改了文档和构建号，跳过整套测试与窗口布局检查（布局检查依赖测试生成的样例）。\n' "$tested"
+            if [[ ${#small_files[@]} -gt 0 ]]; then
+                printf '沿用 %s 的测试结果：小改动模式，没有跑整套测试，只跑了相关测试。改动的代码文件：\n' "$tested"
+                printf '  %s\n' "${small_files[@]}"
+            else
+                printf '沿用 %s 的测试结果：之后只改了文档和构建号，跳过整套测试与窗口布局检查（布局检查依赖测试生成的样例）。\n' "$tested"
+            fi
         else
-            echo "$tested 之后改过代码或其他文件，照旧跑整套测试。" >&2
+            echo "$tested 之后的改动不符合跳过条件，照旧跑整套测试。" >&2
         fi
     fi
 fi
