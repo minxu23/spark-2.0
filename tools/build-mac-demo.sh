@@ -22,6 +22,7 @@ mkdir -p "$app/Contents/MacOS"
 mkdir -p "$app/Contents/Resources"
 cp -R "$binary_dir/SparkMac_SparkMac.bundle" "$app/Contents/Resources/"
 cp "$binary_dir/SparkMac" "$app/Contents/MacOS/SparkMac"
+cp "$project/THIRD_PARTY_NOTICES.txt" "$app/Contents/Resources/"
 swift "$project/tools/mac-icon.swift" "$package/Sources/SparkMac/AppIcons" "$snapshots/Spark.iconset"
 iconutil -c icns "$snapshots/Spark.iconset" -o "$app/Contents/Resources/Spark.icns"
 cat > "$app/Contents/Info.plist" <<'PLIST'
