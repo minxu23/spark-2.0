@@ -57,6 +57,8 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import androidx.test.core.app.ActivityScenario
+import androidx.compose.ui.test.assertIsNotEnabled
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -479,8 +481,13 @@ let x = 1
         screen.onAllNodesWithText("从机柜到电网")[0].performClick()
         wait { screen.onAllNodesWithContentDescription("下一页").fetchSemanticsNodes().isNotEmpty() }
         screen.waitForIdle()
+        // Each page has its number.
+        wait { screen.onAllNodesWithContentDescription("第2页").fetchSemanticsNodes().isNotEmpty() }
+        screen.onNodeWithContentDescription("第1页").assertExists()
         shot("f4-book")
         screen.onNodeWithContentDescription("下一页").performClick(); screen.waitForIdle()
+        wait { screen.onAllNodesWithContentDescription("第3页").fetchSemanticsNodes().isNotEmpty() && screen.onAllNodesWithContentDescription("第4页").fetchSemanticsNodes().isNotEmpty() }
+        screen.onNodeWithContentDescription("第2页").assertDoesNotExist()
         shot("f5-book-next")
         val page = app.session.openLibrary()!!.let { it.page(it.today.state.value.items[0].key)!! }
         val turned = page.place(page.state.value.section)!!
@@ -1066,6 +1073,96 @@ let x = 1
 
     private fun click(text: String) = screen.onAllNodesWithText(text).onLast().performClick()
 
+    private fun meeting() {
+        val service = (app as TrialApp).service
+        for ((at, title) in listOf("数据中心的供电", "机柜级液冷", "光互连的下一步").withIndex()) {
+            service.put("talk$at", title, "讲了什么。\n\n第二段。")
+            service.file("talk$at", "会议", "2026合成大会")
+        }
+        service.put("paper", "一篇关于推理的论文", "正文")
+        service.file("paper", "论文", "某刊")
+    }
+
+    @Test fun whatTheServiceHasCanBeDownloaded() {
+        meeting()
+        start()
+        pair()
+        screen.runOnUiThread { app.session.librarySync.value!!.turn(false) }
+        screen.onNodeWithText("书架").performClick()
+        waitFor("云端")
+        waitFor("4篇")
+        shot("90-shelf-cloud")
+        screen.onNodeWithText("云端").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("2026合成大会")
+        waitFor("3个议题")
+        shot("91-cloud")
+        click("选择")
+        waitFor("尚未选择")
+        screen.onNodeWithText("2026合成大会").performClick()
+        waitFor("3个议题")
+        screen.onNodeWithText("下载到本机").assertIsDisplayed()
+        shot("92-cloud-chosen")
+        click("下载到本机")
+        waitFor("已下载3篇到本机")
+        shot("93-cloud-done")
+        click("好")
+        waitFor("已下载3篇到本机", gone = true)
+    }
+
+    @Test fun talksOfAMeetingCanBeChosen() {
+        meeting()
+        start()
+        pair()
+        screen.runOnUiThread { app.session.librarySync.value!!.turn(false) }
+        screen.onNodeWithText("书架").performClick()
+        waitFor("全部资料")
+        screen.onNodeWithText("会议").performScrollTo().performClick()
+        waitFor("阅读大会总结", gone = true)
+        waitFor("3个议题")
+        click("2026合成大会")
+        waitFor("选择")
+        shot("94-meeting")
+        click("选择")
+        click("全选")
+        waitFor("已选3项")
+        shot("95-meeting-chosen")
+        click("下载到本机")
+        waitFor("已下载3篇到本机")
+    }
+
+    private fun share(intent: Intent) = ActivityScenario.launch<ShareActivity>(intent.setClass(app, ShareActivity::class.java))
+
+    @Test fun aSharedPageStandsInTheSheetBeforeItIsSaved() {
+        start()
+        share(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://www.example.com/power").putExtra(Intent.EXTRA_SUBJECT, "数据中心怎样和城市共用电力")).use { sheet ->
+            waitFor("example.com")
+            waitFor("保存")
+            screen.onNodeWithText("Spark").assertIsDisplayed()
+            screen.onNodeWithContentDescription("标题").assertIsDisplayed()
+            screen.onNode(hasSetTextAction() and hasText("备注（可选）", substring = true)).performTextInput("记一笔")
+            var window: View? = null
+            sheet.onActivity { window = it.window.decorView }
+            screen.waitForIdle()
+            System.getenv("SPARK_SHOTS")?.let { folder ->
+                val view = window!!
+                val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { screen.runOnUiThread { view.draw(Canvas(it)) } }
+                File(folder).mkdirs()
+                File(folder, "96-share.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            screen.onNodeWithText("保存").performClick()
+            waitFor("已保存到这台手机")
+        }
+        waitFor("数据中心怎样和城市共用电力")
+    }
+
+    @Test fun nothingSharedCannotBeSaved() {
+        start()
+        share(Intent(Intent.ACTION_SEND).setType("text/plain")).use {
+            waitFor("没有可以收录的内容。")
+            screen.onNodeWithText("保存").assertIsNotEnabled()
+        }
+    }
+
     @Test fun aCloudHasASquare() {
         val service = (app as TrialApp).service
         service.isCloud = true
@@ -1213,9 +1310,9 @@ let x = 1
         waitFor("研究项目")
         shot("c0-review-empty")
         screen.onNodeWithText("全部研究项目").performScrollTo().performClick()
-        wait { screen.onAllNodesWithContentDescription("新建研究项目").fetchSemanticsNodes().size == 1 }
+        wait { screen.onAllNodesWithContentDescription("添加").fetchSemanticsNodes().size == 1 }
         shot("c1-projects-empty")
-        screen.onNodeWithContentDescription("新建研究项目").performClick()
+        screen.onNodeWithContentDescription("添加").performClick(); click("新建研究项目")
         waitFor("名称")
         // With one place there is nothing to choose.
         assertEquals(0, screen.onAllNodesWithText("保存在").fetchSemanticsNodes().size)
@@ -1278,7 +1375,7 @@ let x = 1
         waitFor("全部研究项目")
         screen.onNodeWithText("全部研究项目").performScrollTo().performClick()
         waitFor("供应链重组")
-        screen.onNodeWithContentDescription("新建研究项目").performClick()
+        screen.onNodeWithContentDescription("添加").performClick(); click("新建研究项目")
         waitFor("保存在")
         waitFor("不会传给服务")
         shot("c9-place")
@@ -1393,7 +1490,8 @@ let x = 1
         screen.onNodeWithText("书架").performClick()
         waitFor("与我共享")
         shot("70b-shelf")
-        screen.onNodeWithText("与我共享").performClick()
+        // Under the fold since 云端 stands above it.
+        screen.onNodeWithText("与我共享").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("同事分享的文章")
         shot("70c-shared")
         screen.onNodeWithText("今天").performClick()
@@ -1448,6 +1546,93 @@ let x = 1
         })
     }
 
+    /** A made-up Claude, which also searches. */
+    private fun claude(answer: (String) -> String) {
+        val assistant = app.session.episodes!!.assistant
+        val models = assistant.javaClass.getDeclaredField("load").apply { isAccessible = true }
+        val reply = Class.forName("${models.type.name.substringBefore('$')}\$Reply").getConstructor(Int::class.java, String::class.java)
+        models.set(assistant, java.lang.reflect.Proxy.newProxyInstance(models.type.classLoader, arrayOf(models.type)) { _, _, args ->
+            val question = args[0]
+            val body = question.javaClass.getDeclaredMethod("getBody").invoke(question) as String
+            val found = JSONObject().put("type", "web_search_tool_result").put("content", JSONArray().put(JSONObject().put("url", "https://example.org/a")).put(JSONObject().put("url", "https://example.org/b")))
+            reply.newInstance(200, JSONObject().put("stop_reason", "end_turn").put("content", JSONArray().put(found).put(JSONObject().put("type", "text").put("text", answer(body)))).toString())
+        })
+    }
+
+    @Test fun recentTopicsAndInstitutionsShowOnTheResearchPage() {
+        start()
+        for (title in listOf("并网排队", "燃气自备", "长期购电")) collect(title, "说的是数据中心的电力。$title。", link = "https://example.org/${title.hashCode()}")
+        screen.runOnUiThread { assertNull(app.session.episodes!!.assistant.save(ModelChoice(ModelChoice.Provider.ANTHROPIC, "claude-sonnet-5-6"), "synthetic")) }
+        claude { body ->
+            when {
+                "过去一年" in body -> """{"findings":[{"fact":"甲：电力够用","url":"https://example.org/b","date":"2026年1月8日"},{"fact":"甲：电力会短缺","url":"https://example.org/a","date":"2026年12月1日"}]}"""
+                "web_search" in body -> """{"findings":[{"fact":"并网排队变长","url":"https://example.org/a","date":"12月1日"}]}"""
+                "最关注的主题" in body -> """{"topics":[{"name":"数据中心电力","words":["并网","燃气"],"en":["grid"],"articles":[1,2]}]}"""
+                "前后说法" in body -> """{"changes":[{"who":"电力，甲","kind":"观点改变","summary":"从电力够用改为会短缺","before":{"from":"W1","text":"电力够用"},"after":{"from":"W2","text":"电力会短缺"}}]}"""
+                else -> """{"topics":[{"name":"数据中心电力","lines":[{"text":"并网排队时间越来越长，新机房要多等几年","from":"W1"},{"text":"一些公司改用自备燃气发电来缩短等待","from":"A1"}],"judgement":"接下来看各地电网的扩容进度。","projects":[]}]}"""
+            }
+        }
+        click("复盘")
+        waitFor("全部研究项目")
+        screen.onNodeWithText("全部研究项目").performScrollTo().performClick()
+        waitFor("打开「最近关注」后")
+        click("打开…")
+        waitFor("每天最多认一次")
+        screen.onAllNodes(androidx.compose.ui.test.isToggleable())[0].performClick()
+        click("联网与花费")
+        waitFor("每日上限")
+        shot("n1-spending")
+        screen.onAllNodes(androidx.compose.ui.test.isToggleable())[0].performClick()
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("读过2篇")
+        shot("n2-research")
+        click("数据中心电力")
+        waitFor("初步判断")
+        shot("n3-topic")
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.onNodeWithContentDescription("添加").performClick(); click("跟踪的机构")
+        waitFor("机构名称或网址")
+        screen.onNode(hasSetTextAction() and androidx.compose.ui.test.hasContentDescription("机构名称或网址")).performTextInput("某研究所")
+        click("添加")
+        waitFor("不再跟踪", gone = true)
+        shot("n4-orgs")
+        screen.onNodeWithContentDescription("返回").performClick()
+        // The card stands beside that of the topic.
+        wait { app.session.orgViews.state.value.orgs.single().changes.isNotEmpty() }
+        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction() and androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.HorizontalScrollAxisRange)).performScrollToNode(hasText("机构观点"))
+        shot("n5-cards")
+        click("机构观点")
+        waitFor("电力会短缺")
+        shot("n6-institutions")
+    }
+
+    @Test fun getsThingsDoneFromToday() {
+        answers("""{"reply":"好","plans":[{"action":"mark","flag":"starred","on":true,"where":{"title_contains":"周报"}},{"action":"collect","address":"https://example.org/a"},{"action":"subscribe","address":"https://evil.test/feed"},{"action":"review","kind":"reading","days":7}]}""",
+                """{"ask":true}""", "周报 电网", "电网排队时间变长 [1]。")
+        start()
+        for (n in 1..5) collect("周报第${n}期", "这一期讲电网排队。".repeat(30))
+        screen.runOnUiThread { assertNull(app.session.episodes!!.assistant.save(ModelChoice(ModelChoice.Provider.OPEN_ROUTER, "maker/trial-model"), "synthetic")) }
+        screen.onNodeWithText("提问，或交代一件事").performClick()
+        screen.onNode(hasSetTextAction() and hasText("提问，或交代一件事")).performTextInput("周报都加星标，收一下 https://example.org/a，再写近7天的阅读复盘")
+        screen.onNodeWithText("发送").performClick()
+        waitFor("改了5篇")
+        waitFor("正在执行", gone = true)
+        shot("127-agent-cards")
+        screen.onAllNodesWithText("收录")[0].assertExists()
+        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("网址要由你写在对话里", substring = true))
+        shot("128-agent-more-cards")
+        screen.onNode(hasSetTextAction() and hasText("提问，或交代一件事")).performTextInput("电网排队怎么样")
+        screen.onNodeWithText("发送").performClick()
+        waitFor("电网排队时间变长")
+        shot("129-agent-question")
+        // The questions asked so far have a page of their own, from where the person comes back.
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        screen.onNodeWithText("以前的问答").performClick()
+        waitFor("存成复盘")
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("阅读复盘：近7天")
+    }
+
     @Test fun tidiesTheLibrary() {
         answers("""{"tools":[{"name":"list_articles","args":{"where":{"title_contains":"机器人"}}}]}""",
                 """{"reply":"找到这些文章，核对后点执行。","plans":[{"action":"add_tag","tag":"机器人","where":{"title_contains":"机器人"}},{"action":"replace_text","find":"人形","replace":"双足","where":{"title_contains":"机器人"}},{"action":"fold","name":"贴文","where":{"domains":["x.com"]}},{"action":"delete","where":{}}]}""",
@@ -1460,28 +1645,27 @@ let x = 1
         waitFor("共11篇")
         screen.onRoot().performTouchInput { swipeUp() }
         shot("119-shelf")
-        screen.onNodeWithText("整理资料库").performSemanticsAction(SemanticsActions.OnClick)
-        waitFor("改动会先列出来")
-        shot("120-tidy")
-        screen.onNode(hasSetTextAction() and hasText("输入要求")).performTextInput("给机器人的文章加标签，再把人形换成双足")
+        screen.onNodeWithText("提问，或交代一件事").performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("可以问资料库里的内容")
+        shot("120-agent")
+        screen.onNode(hasSetTextAction() and hasText("提问，或交代一件事")).performTextInput("给机器人的文章加标签，再把人形换成双足")
         screen.onNodeWithText("发送").performClick()
         waitFor("找到这些文章")
-        waitFor("全部8篇")
-        shot("121-tidy-answer")
-        screen.onAllNodesWithText("执行")[0].performScrollTo().performClick()
+        // Tags and the group are done at once, the replacement waits for a tap.
         waitFor("改了8篇")
-        shot("122-tidy-done")
-        screen.onAllNodesWithText("执行")[0].performScrollTo().performClick()
-        waitFor("改了8篇")
-        screen.onAllNodesWithText("执行")[0].performScrollTo().performClick()
         waitFor("已折叠成一组")
         waitFor("正在执行", gone = true)
-        shot("123-tidy-all")
+        shot("121-agent-answer")
+        screen.onAllNodesWithText("执行").assertCountEquals(1)
+        screen.onNodeWithText("执行").performScrollTo().performClick()
+        waitFor("正在执行", gone = true)
+        wait { screen.onAllNodesWithText("改了8篇").fetchSemanticsNodes().size == 2 }
+        shot("123-agent-all")
         var body = ""
         fun read() { body = ""; screen.runOnUiThread { app.session.work { body = app.session.library!!.content(ids[0]).body } }; wait { body.isNotEmpty() } }
         read()
         assertEquals("双足机器人走进第 1 间工厂。", body.trim().lines().last())
-        screen.onNode(hasSetTextAction() and hasText("输入要求")).performTextInput("把图标换掉")
+        screen.onNode(hasSetTextAction() and hasText("提问，或交代一件事")).performTextInput("把图标换掉")
         screen.onNodeWithText("发送").performClick()
         waitFor("这个我做不了")
         screen.onNodeWithContentDescription("更多操作").performClick()
@@ -1490,9 +1674,9 @@ let x = 1
         shot("124-tidy-refusals")
         screen.onNodeWithContentDescription("返回").performClick()
         screen.onNodeWithContentDescription("更多操作").performClick()
-        screen.onNodeWithText("最近操作").performClick()
+        screen.onNodeWithText("操作记录").performClick()
         waitFor("替换文字")
-        screen.onAllNodesWithText("撤销")[1].performClick()
+        screen.onAllNodesWithText("撤销")[0].performClick()
         waitFor("已撤销")
         shot("125-tidy-operations")
         read()

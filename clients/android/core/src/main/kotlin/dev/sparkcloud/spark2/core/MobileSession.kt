@@ -82,6 +82,15 @@ class Connection internal constructor(
     /** Asks the service again for its list. */
     suspend fun refreshGuests() { guests?.refresh() }
 
+    /** What the page 「云端」 shows. Null without a service. */
+    suspend fun cloud(): CloudShelf? {
+        val library = library ?: return null
+        val guests = guests ?: return null
+        val shelf = library.cloud(store.states(), guests.snapshot(), guests.since)
+        // Nothing of a service comes back after its end.
+        return shelf.takeIf { guests === this.guests }
+    }
+
     /** One of several texts of the same article. */
     class Version(val title: String, val key: ShelfItem.Key)
 
@@ -471,7 +480,7 @@ class MobileSession(
     internal val background: CoroutineContext = Dispatchers.Default,
     /** Where the reading state of paired services lies. */
     private val notes: File? = null,
-    private val standalone: Standalone? = null,
+    internal val standalone: Standalone? = null,
     internal val now: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
     sealed interface Pairing {
@@ -524,6 +533,10 @@ class MobileSession(
     /** The summaries that this phone writes, and the model that the person chose for them. */
     val episodes: Episodes? = standalone?.let { Episodes(it.library, Assistant(it.library.root, it.keys, it.models), it.feeds, it.listener, this) }
     private var showsLocal = false
+    /** 「最近关注」, 「机构观点」 and what they may spend. */
+    val recentFocus = RecentFocus(scope)
+    val orgViews = OrgViews(scope) { now() }
+    val spending = Spending { now() }
     /** Behind [research]. It is there even where there is nothing to show. */
     internal val studies = Research(this)
     /** Research projects: those of this phone, and those of a service that opens them to phones. */
@@ -567,6 +580,9 @@ class MobileSession(
     }
 
     private fun choose() { _current.value = if (showsLocal) local else _connection.value }
+
+    /** An article of this phone to be opened once its lists are on the screen. */
+    var wanted: ShelfItem.Key? = null
 
     /** The library of this phone, also while a service is on the screen. */
     fun openLibrary(): Connection? {

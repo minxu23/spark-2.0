@@ -116,7 +116,7 @@ fun AddScreen(connection: Connection, place: Place, note: NoteDraft) {
             Meta("图片和 PDF 作为附件，文本和 Markdown 成为正文；单独一份 PDF 会取出文字，记成论文。一次最多32个，合计不超过 10 MB。")
             PlainButton("选择文件") { place.pick() }
         }
-        Meta("在浏览器或其他应用里点「分享」，再选「收录到 Spark」，也能存进来。")
+        Meta("在浏览器或其他应用里点「分享」，再选「Spark」，也能存进来。")
     }
 }
 

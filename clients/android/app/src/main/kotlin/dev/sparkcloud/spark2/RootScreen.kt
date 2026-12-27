@@ -116,6 +116,11 @@ class Place {
         data object Suggest : Over
         data object Vault : Over
         data object Cleanup : Over
+        /** 「联网与花费」. */
+        data object Spending : Over
+        data object FocusSettings : Over
+        /** The institutions that are followed. */
+        data object Orgs : Over
         /** About research projects, of this phone or of the connected service. */
         sealed interface OfResearch : Over {
             /** Whether it shows something of a service that is gone. */
@@ -142,7 +147,7 @@ class Place {
     var shelf by mutableStateOf<ShelfItem.Key?>(null)
     var review by mutableStateOf<ShelfItem.Key?>(null)
     /** Questions to the library, or to the articles with one [tag], perhaps below an article that an answer names. */
-    data class Talk(val tab: Tab, val tag: String? = null, /** It is about tidying the library. */ val tidies: Boolean = false)
+    data class Talk(val tab: Tab, val tag: String? = null, /** 「交代一件事」, which asks and gets things done. */ val tidies: Boolean = false)
     private var talking by mutableStateOf<Talk?>(null)
     /** Those that the open tab shows. */
     val talk get() = talking?.takeIf { it.tab == tab }
@@ -171,6 +176,13 @@ class Place {
     private val way get() = followed[tab]?.takeIf { it.lastOrNull()?.first == open }.orEmpty()
     /** The part of the shelf that is open. Null shows the overview. */
     var part by mutableStateOf<ShelfFilter?>(null)
+
+    /** What is ticked for a download, on 「云端」, a meeting or a programme. */
+    val choice = DownloadChoice()
+    /** On 「云端」: what it read last, what it is narrowed to, and whether the open page of a meeting or a programme is which. */
+    var cloudShelf: dev.sparkcloud.spark2.core.CloudShelf? = null
+    var cloudSort by mutableStateOf<dev.sparkcloud.spark2.core.CloudBatch.Sort?>(null)
+    var cloudCategory by mutableStateOf("")
 
     /** How far into the meetings and programmes of the shelf the person has gone: one of them, and one track of a meeting. */
     var gathering by mutableStateOf<String?>(null)
@@ -265,6 +277,7 @@ class Place {
         for ((tab, way) in followed) if (way.none { it.first.isAway || it.second.isAway }) box.putStringArray("followed ${tab.name}", way.flatMap { it.toList() }.flatMap { listOf(it.kind.name, it.id) }.toTypedArray())
         part?.let { box.putStringArray("part", arrayOf(it.category, it.source, it.list.name, it.fold?.id.orEmpty())) }
         gathering?.let { box.putStringArray("gathering", arrayOf(it, track.orEmpty())) }
+        box.putString("cloud category", cloudCategory)
         for ((tab, find) in finds) if (!find.isForTopics) box.putStringArray("find ${tab.name}", find.scope.run { arrayOf(category, source, list.name, find.words) })
         when (val now = over) {
             Over.Add -> box.putString("over", "add")
@@ -276,7 +289,7 @@ class Place {
             Over.Licenses -> box.putString("over", "licenses")
             is Over.Ask -> { box.putString("over", "ask"); box.putString("id", now.id) }
             is Over.Edit -> { box.putString("over", "edit"); box.putString("id", now.id) }
-            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, is Over.OfResearch, null -> Unit
+            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, Over.Spending, Over.FocusSettings, Over.Orgs, is Over.OfResearch, null -> Unit
         }
     }
 
@@ -297,6 +310,7 @@ class Place {
         }
         part = box.getStringArray("part")?.let { ShelfFilter(it[0], it[1], ShelfFilter.Collected.valueOf(it[2]), fold = it.getOrNull(3)?.ifEmpty { null }?.let { id -> rules.firstOrNull { rule -> rule.id == id } }) }
         box.getStringArray("gathering")?.let { (name, of) -> gathering = name; track = of.ifEmpty { null } }
+        cloudCategory = box.getString("cloud category").orEmpty()
         for (tab in Tab.entries) box.getStringArray("find ${tab.name}")?.let { (category, source, list, words) -> finds[tab] = Find(ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)), words) }
         over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "style" -> Over.Style; "licenses" -> Over.Licenses; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); "ask" -> box.getString("id")?.let(Over::Ask); else -> null }
     }
@@ -371,8 +385,12 @@ class Place {
         gathered.clear()
         roundups = emptyList()
         followed.values.removeAll { way -> way.any { it.first.isAway || it.second.isAway } }
-        if (part?.list == ShelfFilter.Collected.SHARED) part = null
-        finds.entries.removeAll { it.value.scope.list == ShelfFilter.Collected.SHARED }
+        if (part?.list == ShelfFilter.Collected.SHARED || part?.list == ShelfFilter.Collected.CLOUD) { part = null; gathering = null; track = null }
+        cloudShelf = null
+        cloudCategory = ""
+        choice.picked = null
+        choice.word = null
+        finds.entries.removeAll { it.value.scope.list == ShelfFilter.Collected.SHARED || it.value.scope.list == ShelfFilter.Collected.CLOUD }
         undo = null
         if (leaving?.items?.any { it.away != null } == true) leaving = null
         swiped = null
@@ -386,6 +404,8 @@ class Place {
 
     fun open(filter: ShelfFilter?) {
         part = filter
+        cloudCategory = ""
+        choice.picked = null
         gathering = null
         track = null
         picks.clear()
@@ -423,6 +443,8 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
         Place().also { new ->
             if (connection?.isLocal == true) left[0]?.let { new.restore(it, connection.folded?.rules?.value.orEmpty()) }
             if (connection != null) left[0] = null
+            // What was tapped while a service was on the screen.
+            if (connection?.isLocal == true) session.wanted?.let { new.tab = Place.Tab.REVIEW; new.open = it; session.wanted = null }
         }
     }
     var picked by remember { mutableStateOf<List<Uri>?>(null) }
@@ -533,6 +555,9 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
             Place.Over.Suggest -> SuggestScreen { place.over = null }
             Place.Over.Vault -> VaultScreen(connection) { place.over = null }
             Place.Over.Cleanup -> CleanupScreen(connection) { place.over = null }
+            Place.Over.Spending -> SpendingScreen { place.over = null }
+            Place.Over.FocusSettings -> FocusSettingsScreen({ place.over = Place.Over.Spending }) { place.over = null }
+            Place.Over.Orgs -> OrgsScreen { place.over = null }
             is Place.Over.Tags -> TagsScreen(connection, over.page, place) { place.over = null }
             null -> Unit
         }

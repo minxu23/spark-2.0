@@ -50,7 +50,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.selection.toggleable
+import dev.sparkcloud.spark2.core.LibrarySync
+import dev.sparkcloud.spark2.core.ShelfItem
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
@@ -86,6 +90,8 @@ import dev.sparkcloud.spark2.core.Talk
 import dev.sparkcloud.spark2.core.gathered
 import kotlin.math.cos
 import kotlin.math.sin
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 
 /** A long list shows so many at first. */
 internal const val PAGE = 40
@@ -96,6 +102,7 @@ internal const val PAGE = 40
  */
 @Composable
 internal fun GatheredPages(connection: Connection, place: Place, category: String, covered: Boolean, top: @Composable () -> Unit) {
+    val choice = place.choice
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
     val changes by connection.changes.collectAsStateWithLifecycle()
     var failed by remember(connection, category) { mutableStateOf(false) }
@@ -123,10 +130,12 @@ internal fun GatheredPages(connection: Connection, place: Place, category: Strin
                 val group = groups?.firstOrNull { it.name == name }
                 val back = { if (track != null) place.track = null else { place.gathering = null; place.picks.clear() } }
                 BackHandler(!covered) { back() }
+                Picking(place, choice, category + name, covered)
                 SubTop("", back)
                 if (group == null) Inset { if (groups == null) Working("正在读取…") else Note(if (category == "会议") "这场会议已经不在资料库里。" else "这个节目已经不在资料库里。") }
                 else if (category == "会议") { if (track != null) TrackPage(connection, place, group, track) else MeetingPage(connection, place, group) }
                 else ShowPage(connection, place, group)
+                if (group != null) DownloadBar(choice, (group.talks + group.shorts + group.roundups).map { it.item }, if (category != "会议") "可以选一期或几期" else if (group.tracks.isEmpty()) "可以选一个或几个议题" else "可以选一个或几个分会")
             }
         }
     }
@@ -143,8 +152,8 @@ private fun ColumnScope.Listing(connection: Connection, place: Place, page: Stri
         scope.launch {
             try {
                 connection.refreshGuests()
-                val category = place.part?.category
-                if (category != null) connection.gathered(category)?.let { place.gathered[category] = it }
+                val category = page.substringBefore(' ').let { if (it == "节目") "播客" else if (it == "分会") "会议" else it }
+                connection.gathered(category)?.let { place.gathered[category] = it }
             } finally { pulled = false }
         }
     }, Modifier.weight(1f).fillMaxWidth()) {
@@ -228,13 +237,13 @@ private fun Heading(title: String) = Text(title, Modifier.widthIn(max = 708.dp).
                                           Spark.colors.muted, style = Spark.meta, fontWeight = FontWeight.SemiBold)
 
 /** A list under its months, [PAGE] at a time. */
-private fun LazyListScope.months(connection: Connection, place: Place, all: List<Talk>, unit: String, facts: (Talk) -> List<String>) {
+private fun LazyListScope.months(connection: Connection, place: Place, all: List<Talk>, unit: String, choice: DownloadChoice? = null, facts: (Talk) -> List<String>) {
     val shown = all.take(place.shown)
     var month = ""
     for (talk in shown) {
         val of = Gatherings.month(talk.moment)
         if (of != month) { month = of; item("month $of ${talk.key}") { Heading(of) } }
-        item("talk ${talk.key}") { TalkRow(connection, place, talk, facts(talk)) }
+        item("talk ${talk.key}") { TalkRow(connection, place, talk, facts(talk), choice = choice) }
     }
     more(place, all.size, unit)
 }
@@ -247,19 +256,25 @@ private fun LazyListScope.more(place: Place, size: Int, unit: String) {
 /** One talk or episode: its number, its title, who presents it, and what is known of when and how long. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TalkRow(connection: Connection, place: Place, talk: Talk, extra: List<String> = emptyList(), number: Int? = null) {
+private fun TalkRow(connection: Connection, place: Place, talk: Talk, extra: List<String> = emptyList(), number: Int? = null, choice: DownloadChoice? = null) {
     // The choices of this phone may be newer than the list.
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
     val item = remember(talk.item, stamp) { connection.merged(talk.item) }
     val isRead = item.read == true
     var menu by remember { mutableStateOf(false) }
     var finger by remember { mutableStateOf(DpOffset.Zero) }
-    val canAct = connection.canChoose(item)
-    val facts = (extra + Gatherings.length(talk.seconds)).filter { it.isNotEmpty() }.joinToString("，")
+    val picks = choice?.picked != null
+    val isHere = !LibrarySync.canTake(talk.item)
+    val isDone = onPhone(talk.item)
+    val canAct = !picks && connection.canChoose(item)
+    val facts = (extra + Gatherings.length(talk.seconds) + if (picks && isDone) "已下载" else "").filter { it.isNotEmpty() }.joinToString("，")
     Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().background(if (place.isRoomy && place.open == item.key) Spark.colors.side else Color.Transparent).finger { finger = it }) {
-        Column(Modifier.combinedClickable(role = Role.Button, onLongClickLabel = if (canAct) "更多操作" else null, onLongClick = if (canAct) ({ menu = true }) else null) { open(connection, place, talk) }
+        Column(Modifier.alpha(if (picks && isHere) 0.55f else 1f)
+                   .then(if (picks) Modifier.toggleable(choice!!.has(listOf(talk.item)), !isHere, Role.Checkbox) { choice.toggle(listOf(talk.item)) }
+                         else Modifier.combinedClickable(role = Role.Button, onLongClickLabel = if (canAct) "更多操作" else null, onLongClick = if (canAct) ({ menu = true }) else null) { open(connection, place, talk) })
                    .semantics { stateDescription = if (isRead) "已读" else "未读" }.padding(horizontal = 21.dp)) {
             Row(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 14.dp), Arrangement.spacedBy(12.dp)) {
+                if (picks) PickMark(choice!!.has(listOf(talk.item)))
                 if (number != null) Text("$number", Modifier.widthIn(min = 22.dp).padding(top = 3.dp), Spark.colors.muted, style = Spark.status)
                 Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
                     Text(talk.title, style = Spark.row, fontWeight = if (isRead) FontWeight.Normal else FontWeight.SemiBold, color = if (isRead) Spark.colors.muted else Spark.colors.ink,
@@ -271,6 +286,29 @@ private fun TalkRow(connection: Connection, place: Place, talk: Talk, extra: Lis
             HorizontalDivider(color = Spark.colors.rule)
         }
         FingerMenu(menu, finger, { menu = false }) { ItemActions(connection, item, place, isRow = true) { menu = false } }
+    }
+}
+
+/** One track of a meeting. While choosing, all of its talks are ticked at once. */
+@Composable
+private fun TrackRow(place: Place, name: String, items: List<ShelfItem>) {
+    val choice = place.choice
+    val picks = choice.picked != null
+    val isHere = items.none(LibrarySync::canTake)
+    val isDone = items.all(::onPhone)
+    val sync = takingSync()
+    val download = downloads(sync)
+    val moving = remember(download, items) { sync?.progress(items) }
+    Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().alpha(if (picks && isHere) 0.55f else 1f)
+               .then(if (picks) Modifier.toggleable(choice.has(items), !isHere, Role.Checkbox) { choice.toggle(items) } else Modifier.clickable(role = Role.Button) { place.track = name; place.shown = PAGE })
+               .padding(horizontal = 21.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 14.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            if (picks) PickMark(choice.has(items))
+            Text(name, Modifier.weight(1f), style = Spark.row, fontWeight = FontWeight.SemiBold)
+            Meta(moving?.let { "正在下载${it.first} / ${it.second}" } ?: if (picks && isDone) "已下载" else "${items.size}")
+            if (!picks) Icon(painterResource(R.drawable.chevron), null, Modifier.size(14.dp), Spark.colors.muted)
+        }
+        HorizontalDivider(color = Spark.colors.rule)
     }
 }
 
@@ -289,6 +327,22 @@ private fun Choices(all: List<String>, chosen: Int, choose: (Int) -> Unit) =
     Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 21.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp)) {
         all.forEachIndexed { at, title -> Choice(title, at == chosen) { choose(at) } }
     }
+
+/** Two ways to look at one thing, side by side across the page. */
+@Composable
+private fun Segments(all: List<String>, chosen: Int, choose: (Int) -> Unit) {
+    val colors = Spark.colors
+    Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 14.dp).background(colors.side, CircleShape).padding(horizontal = 3.dp).selectableGroup()) {
+        all.forEachIndexed { at, title ->
+            Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).selectable(at == chosen, role = Role.Tab) { choose(at) }.padding(vertical = 3.dp), Alignment.Center) {
+                val chip = if (at != chosen) Modifier else Modifier.floating(2.dp).background(colors.segment, CircleShape)
+                Box(Modifier.fillMaxWidth().then(chip).heightIn(min = 42.dp), Alignment.Center) {
+                    Text(title, style = Spark.note, fontWeight = if (at == chosen) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group: Gathering) {
@@ -313,22 +367,21 @@ private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group:
                 items(found.take(100), { "found ${it.key}" }) { TalkRow(connection, place, it, listOf(it.track.orEmpty())) }
                 if (found.size > 100) item("cut") { Inset { Meta("只列前100个，多写几个字可以缩小范围。") } }
             }
-            tracks.isEmpty() -> numbered(connection, place, group.talks)
+            tracks.isEmpty() -> {
+                item("how many") { ChoosingLine(place.choice, "${group.talks.size}个议题", group.talks.count { place.choice.has(listOf(it.item)) }, group.talks.map { it.item }) }
+                numbered(connection, place, group.talks, place.choice)
+            }
             else -> {
-                item("view") { Choices(listOf("分会", "按日期"), if (byDate) 1 else 0) { if (it == 1) place.picks["days " + group.name] = "" else place.picks.remove("days " + group.name); place.shown = PAGE } }
+                if (place.choice.picked == null) item("view") { Segments(listOf("分会", "按日期"), if (byDate) 1 else 0) { if (it == 1) place.picks["days " + group.name] = "" else place.picks.remove("days " + group.name); place.shown = PAGE } }
                 if (byDate) days(connection, place, group) else {
-                    items(tracks, { "track ${it.first}" }) { (name, talks) ->
-                        Line({ place.track = name; place.shown = PAGE }) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(name, Modifier.weight(1f), style = Spark.row, fontWeight = FontWeight.SemiBold)
-                                Meta("${talks.size}")
-                                Icon(painterResource(R.drawable.chevron), null, Modifier.size(14.dp), Spark.colors.muted)
-                            }
-                        }
+                    item("how many") {
+                        val choice = place.choice
+                        ChoosingLine(choice, "${tracks.size}个分会", tracks.count { (_, talks) -> choice.has(talks.map { it.item }) } + group.talks.count { it.track == null && choice.has(listOf(it.item)) }, group.talks.map { it.item })
                     }
+                    items(tracks, { "track ${it.first}" }) { (name, talks) -> TrackRow(place, name, talks.map { it.item }) }
                     // Talks of no track still stand somewhere.
                     val others = group.talks.filter { it.track == null }
-                    if (others.isNotEmpty()) { item("others") { Heading("未分会") }; numbered(connection, place, others) }
+                    if (others.isNotEmpty()) { item("others") { Heading("未分会") }; numbered(connection, place, others, place.choice) }
                 }
             }
         }
@@ -336,8 +389,8 @@ private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group:
 }
 
 /** In the order of the list of the meeting. */
-private fun LazyListScope.numbered(connection: Connection, place: Place, talks: List<Talk>) {
-    itemsIndexed(talks.take(place.shown), { _, it -> "talk ${it.key}" }) { at, talk -> TalkRow(connection, place, talk, number = at + 1) }
+private fun LazyListScope.numbered(connection: Connection, place: Place, talks: List<Talk>, choice: DownloadChoice? = null) {
+    itemsIndexed(talks.take(place.shown), { _, it -> "talk ${it.key}" }) { at, talk -> TalkRow(connection, place, talk, number = at + 1, choice = choice) }
     more(place, talks.size, "个")
 }
 
@@ -386,7 +439,8 @@ private fun ColumnScope.ShowPage(connection: Connection, place: Place, group: Ga
             val titles = listOf("全部") + parts.map { it.first }
             Choices(titles, titles.indexOf(part?.first ?: "全部")) { place.picks["kind " + group.name] = titles[it]; place.shown = PAGE }
         }
-        months(connection, place, talks, "期") { talk -> listOf(if (talk.role == MeetingRole.THEME) "主题综述" else "", Gatherings.day(talk.moment)) }
+        item("how many") { ChoosingLine(place.choice, "${talks.size}期", talks.count { place.choice.has(listOf(it.item)) }, talks.map { it.item }) }
+        months(connection, place, talks, "期", place.choice) { talk -> listOf(if (talk.role == MeetingRole.THEME) "主题综述" else "", Gatherings.day(talk.moment)) }
     }
 }
 

@@ -103,6 +103,40 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
     /** The connection ended, or the person switched it off. */
     private class Stopped : Exception()
 
+    /** Articles and episodes on their way to this phone. It lies in a file, so that it goes on after Spark was ended. */
+    @Serializable
+    data class Download(
+        internal val place: String,
+        /** Still to come, as the list of the service had them. */
+        internal val left: List<ShelfItem> = emptyList(),
+        /** How many it was in all. */
+        val all: Int = 0,
+        /** The names on the service and on this phone of those that came. */
+        internal val came: Set<String> = emptySet(),
+        /** Those that the service does not give, or that are damaged. */
+        val failed: List<String> = emptyList(),
+    ) {
+        val done get() = all - left.size - failed.size
+        val isOver get() = left.isEmpty()
+        internal fun has(item: ShelfItem) = item.there.key.name.let { it in came || it in failed }
+    }
+
+    /** The download, and why it stands still. */
+    data class Downloads(val download: Download? = null, val problem: String? = null)
+
+    private val _downloads = MutableStateFlow(Downloads())
+    val downloads: StateFlow<Downloads> = _downloads.asStateFlow()
+    private var download: Download?
+        get() = _downloads.value.download
+        set(value) = _downloads.update { it.copy(download = value) }
+    private var downloadProblem: String?
+        get() = _downloads.value.problem
+        set(value) = _downloads.update { it.copy(problem = value) }
+    private var isTaking = false
+    private var nextTry: Job? = null
+    private var triesDone = 0
+    /** How often each of them did not get through. */
+    private val tries = mutableMapOf<String, Int>()
     internal var pauses = Pauses()
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
@@ -111,6 +145,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
     private val account = connection.store.identity.file
     private val file = File(File(library.root, "Sync"), account)
     private val way = File(file.path + ".sending")
+    private val queue = File(file.path + ".downloads")
     private var contents = Contents(identity = connection.store.identity)
     /** What the file holds. */
     private var written = contents
@@ -186,6 +221,7 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
             if (data != null) try { write() } catch (_: IOException) { return false }
         }
         outgoing = try { way.contents() } catch (_: IOException) { null }?.let { decodeOrNull<Map<String, Outgoing>>(String(it)) }.orEmpty().toMutableMap()
+        try { queue.contents() } catch (_: IOException) { null }?.let { decodeOrNull<Download>(String(it)) }?.let { kept -> if (kept.place == place) download = kept else queue.delete() }
         loaded = true
         _state.update { it.copy(isOn = contents.on == true, isAnswered = contents.on != null, last = contents.last) }
         return true
@@ -259,6 +295,9 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
     /** Back in front, or newly connected. */
     internal suspend fun resume() {
         load()
+        triesDone = 0
+        downloadProblem = null
+        pump()
         val last = state.value.last
         // A clock that was set back must not stop it.
         if (state.value.isOn && (last == null || session.now() - last !in 0..pauses.whole)) run(whole = true) else soon()
@@ -277,6 +316,8 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
 
     internal fun stop() {
         timer?.cancel()
+        nextTry?.cancel()
+        try { keepDownload() } catch (_: Problem) {}
         if (unsaved > 0) trySaving()
         stopped = true
     }
@@ -289,13 +330,14 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
 
     private fun mayEnd(id: String, pair: Pair) = !pair.shared || allowed[id] == pair.rev
 
-    private fun check() { if (!state.value.isOn || stopped || connection.ended) throw Stopped() }
+    private fun check() { if (!(state.value.isOn || isTaking) || stopped || connection.ended) throw Stopped() }
 
     suspend fun run(whole: Boolean) {
         if (!isPossible || !state.value.isOn || stopped || connection.ended) return
-        if (state.value.isWorking) { again = true; wantsWhole = wantsWhole || whole; return }
+        if (state.value.isWorking || isTaking) { again = true; wantsWhole = wantsWhole || whole; return }
         _state.update { it.copy(isWorking = true) }
         try { rounds(whole || state.value.last == null) } finally { _state.update { it.copy(isWorking = false, done = 0, all = 0) } }
+        pump()
     }
 
     private var wantsWhole = false
@@ -622,6 +664,193 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         // Both changed. The text of the service takes the place that both know, and the one of this phone stands beside it.
         val isKept = pair == null || pair.unsure || own.digest != pair.digest || own.fileDigest != pair.fileDigest
         return bring(id, entry.rev, copied(entry.title).takeIf { isKept })
+    }
+
+    // What the person chose to download
+
+    /** Without any audio. What is here already, or on its way, is left out. */
+    fun take(items: List<ShelfItem>) {
+        if (!isPossible || !load()) { downloadProblem = "同步记录暂时读不出来。请稍后再试。"; return }
+        val old = download?.takeIf { !it.isOver } ?: Download(connection.route.place)
+        val seen = old.left.mapTo(HashSet()) { it.key }
+        val new = items.filter(::canTake).map { it.there }.filter { seen.add(it.key) }
+        if (new.isEmpty()) return
+        val names = new.map { it.key.name }.toSet()
+        val failed = old.failed.filter { it !in names }
+        tries.clear()
+        triesDone = 0
+        _downloads.value = Downloads(old.copy(left = old.left + new, all = old.all - (old.failed.size - failed.size) + new.size, failed = failed))
+        try { keepDownload() } catch (problem: Problem) { return stand(problem.words) }
+        pump()
+    }
+
+    /** What came stays. */
+    fun cancelDownload() {
+        nextTry?.cancel()
+        _downloads.value = Downloads()
+        try { keepDownload() } catch (_: Problem) {}
+    }
+
+    /** Puts away what it says after its end. */
+    fun closeDownload() { if (download?.isOver == true) cancelDownload() }
+
+    fun retryDownload() {
+        triesDone = 0
+        downloadProblem = null
+        pump()
+    }
+
+    /** How far these rows are, as done and all. Null when none of them is on its way. */
+    fun progress(items: List<ShelfItem>): kotlin.Pair<Int, Int>? {
+        val download = download?.takeIf { !it.isOver } ?: return null
+        val waiting = download.left.mapTo(HashSet()) { it.key }
+        val left = items.count { it.there.key in waiting }
+        if (left == 0) return null
+        val done = items.count { it.there.key !in waiting && download.has(it) }
+        return done to done + left
+    }
+
+    private fun keepDownload() {
+        // What was never read stays where it is.
+        if (!loaded) return
+        val download = download?.takeIf { !it.isOver }
+        try {
+            if (download == null) { queue.delete(); return }
+            queue.parentFile.makeFolder()
+            queue.replace(json.encodeToString(download).toByteArray())
+        } catch (_: IOException) { throw Problem(Problem.Kind.DISK) }
+    }
+
+    private val canServe get() = download?.isOver == false && downloadProblem == null && !stopped && isPossible && !connection.ended
+
+    /** Goes on with the download, unless a round is running, which does that itself afterwards. */
+    private fun pump() {
+        if (!canServe || state.value.isWorking || isTaking) return
+        isTaking = true
+        scope.launch {
+            try { serve() } finally { isTaking = false }
+            // Somebody wanted to compare both sides meanwhile. That goes on with the download as well.
+            if (state.value.isOn && again) run(wantsWhole) else { again = false; pump() }
+        }
+    }
+
+    private suspend fun serve() {
+        var fresh = 0
+        while (canServe) {
+            val next = download?.left?.firstOrNull() ?: break
+            try {
+                val id = if (next.kind == ResourceKind.JOB) takeEpisode(next) else takeArticle(next)
+                check()
+                settle(next, id)
+                if (id != null) fresh += 1
+                triesDone = 0
+            } catch (_: Stopped) {
+                break
+            } catch (failure: Exception) {
+                if (failure !is ReadingProblem && failure !is Problem) throw failure
+                miss(next, failure)
+            }
+            // What was not written is found again by comparing, so not every one needs a writing.
+            if (fresh >= 20) {
+                keepProgress()
+                local.refreshLists()
+                fresh = 0
+            }
+            if (state.value.isOn && again) break
+        }
+        if (!stopped) keepProgress()
+        local.refreshLists()
+    }
+
+    private fun keepProgress() {
+        try { keepDownload(); save(always = true) } catch (problem: Problem) { stand(problem.words) }
+    }
+
+    /** Null stands for one that does not come. */
+    private fun settle(item: ShelfItem, id: String?) {
+        // The person may have ended it meanwhile.
+        val now = download?.takeIf { now -> now.left.any { it.key == item.key } } ?: return
+        val left = now.left.filter { it.key != item.key }
+        download = if (id == null) now.copy(left = left, failed = now.failed + item.key.name)
+        else now.copy(left = left, came = now.came + item.key.name + ShelfItem.Key(ResourceKind.DOC, id).name)
+    }
+
+    private fun stand(words: String) { if (download?.isOver == false) downloadProblem = words }
+
+    private suspend fun miss(item: ShelfItem, failure: Exception) {
+        if (connection.ended || stopped) return
+        fun wait(words: String) {
+            stand(words)
+            nextTry?.cancel()
+            val times = minOf(60L, 1L shl minOf(triesDone, 6))
+            nextTry = scope.launch {
+                delay(pauses.retry * times)
+                if (downloadProblem == null) return@launch
+                downloadProblem = null
+                pump()
+            }
+            triesDone += 1
+        }
+        if (isAboutOne(failure)) return settle(item, null)
+        if (failure !is ReadingProblem) return stand((failure as Problem).words)
+        when {
+            failure.kind == ReadingProblem.Kind.UNREACHABLE -> wait("连不上服务，连上后接着下载。")
+            failure.isRefusal(429) -> wait("服务正忙，过一会儿接着下载。")
+            failure.isLost || failure.kind == ReadingProblem.Kind.REFUSED && failure.status >= 400 -> {
+                // It concerns this one alone only while the service answers otherwise.
+                try { connection.client.status() } catch (other: ReadingProblem) {
+                    session.check(other, connection)
+                    return wait("连不上服务，连上后接着下载。")
+                }
+                val count = (tries[item.key.name] ?: 0) + 1
+                tries[item.key.name] = count
+                if (failure.kind == ReadingProblem.Kind.REFUSED && failure.status < 500 || count >= 3) return settle(item, null)
+                // The others go first.
+                download?.let { now -> download = now.copy(left = now.left.filter { it.key != item.key } + now.left.filter { it.key == item.key }) }
+                if (count > 1) wait("服务暂时没有答复，过一会儿接着下载。")
+            }
+            else -> {
+                wait(MobileSession.message(failure))
+                session.check(failure, connection)
+            }
+        }
+    }
+
+    /** The name on this phone of an article that both sides have. */
+    private suspend fun here(remote: String): String? =
+        pairs.entries.firstOrNull { it.value.remote == remote }?.key?.takeIf { library.entry(it)?.archived == false }
+
+    /** By the same rules as every other article that both sides have. Null when the service does not give it. */
+    private suspend fun takeArticle(row: ShelfItem): String? {
+        here(row.id)?.let { return it }
+        // One that was changed here at the same moment is compared again.
+        repeat(2) {
+            rows = rows + (row.id to row)
+            take(row.id)
+            here(row.id)?.let { return it }
+            if (row.id in contents.reports) return null
+        }
+        return null
+    }
+
+    /** An episode as the phone writes its own. It has no counterpart that could be written on the service, so it never goes back. */
+    private suspend fun takeEpisode(row: ShelfItem): String? {
+        val id = ofEpisode(row.id)
+        if (!LocalLibrary.isName(id) || library.isBroken(id)) return null
+        val episode = connection.client.reader(row.key)
+        check()
+        val link = episode.video?.let { "https://www.youtube.com/watch?v=$it" } ?: episode.page?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        val parts = listOf("小结" to episode.summary, "整理稿" to episode.body).map { it.first to it.second.trim() }.filter { it.second.isNotEmpty() }
+        if (episode.owner != null && episode.owner != connection.info.member || parts.isEmpty()) return null
+        val body = (listOfNotNull(link?.let { "原网页：$it" }) + parts.map { "## ${it.first}\n\n" + EpisodePrompt.contained(it.second) }).joinToString("\n\n")
+        val old = library.entry(id)
+        if (old != null && !old.archived && library.whole(id)?.digest == LocalLibrary.digest(episode.title, body)) return id
+        val new = Brought(episode.title, body, row.category?.ifEmpty { null } ?: "播客", row.source.orEmpty(), episode.updated, emptyList(), EPISODE, row.track?.ifEmpty { null }, row.number)
+        check()
+        // Only the first text is surely the one of the service. What was written here since stays beside the new one.
+        library.bring(new, id, old?.rev, old?.takeIf { it.rev > 1 && !it.archived }?.let { copied(it.title) }, old?.archived) ?: return null
+        local.pages[ShelfItem.Key(ResourceKind.DOC, id)]?.renew()
+        return id
     }
 
     // To the service
@@ -1003,6 +1232,16 @@ class LibrarySync internal constructor(private val library: LocalLibrary, privat
         private const val NO_ROOM = "服务所在的电脑空间不够，请联系管理员。"
         private const val INCOMPLETE = "这一篇在这台设备上的文件不完整，没有同步。请重新收录一次。"
         private const val REFUSED = "服务没有收下这一篇。请把内容另存为一篇新的随手记。"
+
+        /** Where an episode of the service came from, in place of an account. */
+        internal const val EPISODE = "episode"
+        /** The name here of an episode that was taken from the service. */
+        internal fun ofEpisode(id: String) = "episode-$id"
+
+        /** Whether the person can bring this to the phone. Reports and what others share stay on the service. */
+        fun canTake(item: ShelfItem) = item.away == ShelfItem.Away.OWN
+
+        private val ShelfItem.there get() = copy(away = null)
 
         private fun copied(title: String) = title.firstPoints(280) + "（手机上的改动）"
 

@@ -326,7 +326,7 @@ enum SpeechScript {
     }
 
     /// What a model says about its own work, as was found in real answers.
-    static let remarkPattern = #"本部分在此结束|后续内容将在|下一部分继续|按(?:原意|要求)整理(?:到此|如下)|下面按要求整理|发言人标签(?:需要注意|说明)|两个发言(?:人)?标签|我会依据语境修正|以下整理遵循|第\d+[/／]\d+部分|(?:原文|记录)在此处?截断|以下(?:是|为)整理后的|整理成中文演讲稿[。.]\s*以下|^\W*(?:好的[，,]\s*)?(?:以下|下面)是(?:经过)?(?:整理|翻译)(?:好|后)?的"#
+    static let remarkPattern = #"本部分在此结束|后续内容将在|下一部分继续|按(?:原意|要求)整理(?:到此|如下)|下面按要求整理|发言人标签(?:需要注意|说明)|两个发言(?:人)?标签|我会依据语境修正|以下整理遵循|第\d+[/／]\d+部分|(?:原文|记录)在此处?(?:截断|中断)|整理如下[：:]|以下为[^。\n]{0,12}译文|以下(?:是|为)整理后的|整理成中文演讲稿[。.]\s*以下|^\W*(?:好的[，,]\s*)?(?:以下|下面)是(?:经过)?(?:整理|翻译)(?:好|后)?的"#
     private static let remark = rx(remarkPattern)
 
     /// Without the short paragraphs that speak about the work. What was said in the episode stays, also with such words.

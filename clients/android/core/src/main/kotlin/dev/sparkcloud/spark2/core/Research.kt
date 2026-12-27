@@ -491,6 +491,21 @@ class ResearchFile internal constructor(private val research: Research, val id: 
             (current("event").filter { it.text("status") !in listOf("cancelled", "occurred") }.map { day(it, it.text("date"), it.text("title"), "事件，" + ResearchWords.event(it.text("status"))) } +
                 current("thesis").filter(::isActive).map { day(it, it.text("nextReview"), it.text("statement"), "复核判断") } + tasks.map { day(it, it.text("due"), it.text("question"), "待办") }).filterNotNull().sortedBy { it.date }
         }
+        /**
+         * What a short list of projects says of this one: the active judgement that is reviewed next, not counting [except].
+         * [day] is its next review, and [fresh] the evidence that came since the last confirmed judgement.
+         */
+        class Glance(val statement: String?, val isDue: Boolean, val fresh: Int, val day: String, val judgements: Int, val evidence: Int)
+
+        fun glance(except: String?): Glance {
+            val order = compareBy<ResearchRecord> { it.text("nextReview").ifEmpty { "9999" } }.thenByDescending { it.seq }
+            val others = judgements.filter { isActive(it) && it.id != except }
+            val due = others.filter(::isDue).minWithOrNull(order)
+            val shown = due ?: others.minWithOrNull(order)
+            val fresh = confirmed?.let { one -> current("evidence").count { it.seq > one.seq } } ?: 0
+            return Glance(shown?.text("statement"), due != null, fresh, shown?.text("nextReview").orEmpty(), judgements.size, judgements.sumOf { proofs("thesis", it.id).size })
+        }
+
         /** What came or changed since the last confirmed judgement. */
         val news by lazy {
             val since = confirmed?.seq ?: return@lazy emptyList()

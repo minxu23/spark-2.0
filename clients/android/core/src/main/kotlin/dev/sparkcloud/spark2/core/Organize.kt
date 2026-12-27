@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Which articles are meant. All that is set has to be true. The rules follow `OrganizeRules.swift` of Spark 1.0. */
@@ -42,15 +43,14 @@ data class Where(
     /** 「来源名里有「a16z」、标题里有「Investing in」的16篇信息」. */
     fun words(count: Int): String {
         val parts = listOfNotNull(
-            domains.takeIf { it.isNotEmpty() }?.let { "来自 ${it.joinToString(" 或 ")}" }, source.takeIf { it.isNotEmpty() }?.let { "来源名里有「$it」" }, title.takeIf { it.isNotEmpty() }?.let { "标题里有「$it」" },
+            domains.takeIf { it.isNotEmpty() }?.let { "来自${it.joinToString("或")}" }, source.takeIf { it.isNotEmpty() }?.let { "来源名里有「$it」" }, title.takeIf { it.isNotEmpty() }?.let { "标题里有「$it」" },
             tag.takeIf { it.isNotEmpty() }?.let { "带标签「$it」" }, without.takeIf { it.isNotEmpty() }?.let { "没有标签「$it」" },
-            if (from.isNotEmpty() && to.isNotEmpty()) "$from 到 $to 之间" else if (from.isNotEmpty()) "$from 以后" else if (to.isNotEmpty()) "$to 以前" else null,
+            if (from.isNotEmpty() && to.isNotEmpty()) "${from}到${to}之间" else if (from.isNotEmpty()) "${from}以后" else if (to.isNotEmpty()) "${to}以前" else null,
             "选出来".takeIf { articles != null },
         )
         val kinds = categories.joinToString("、").ifEmpty { "文章" }
         if (parts.isEmpty()) return "全部${count}篇$kinds"
-        val head = parts.joinToString("、")
-        return head + (if (head.last().let { it.code < 128 && it.isLetterOrDigit() }) " " else "") + "的${count}篇$kinds"
+        return parts.joinToString("、") + "的${count}篇$kinds"
     }
 
     companion object {
@@ -63,7 +63,7 @@ data class Where(
 @Serializable
 data class FoldRule(val id: String, val name: String, val where: Where)
 
-/** What a model proposes. Nothing of it happens before the person says so. */
+/** What a model proposes. What cannot be taken back with a tap never happens before the person says so. */
 internal sealed interface Plan {
     data class Fold(val name: String, val where: Where) : Plan
     data class Unfold(val rule: String) : Plan
@@ -74,6 +74,29 @@ internal sealed interface Plan {
     data class Edit(val field: Field, val value: String, val where: Where) : Plan
     data class Replace(val old: String, val new: String, val isExact: Boolean, val where: Where) : Plan
     data class Note(val article: String, val text: String) : Plan
+    data class Marked(val mark: Mark, val isOn: Boolean, val where: Where) : Plan
+    data class Collect(val address: String) : Plan
+    data class Subscribe(val address: String, val title: String, val kind: String, val group: String) : Plan
+    data class Summarize(val where: Where) : Plan
+    /** A report about several articles. [where] only for those that the person picked. */
+    data class Report(val kind: Review.Kind, val days: Int, val months: Int, val topic: String, val where: Where?) : Plan
+
+    enum class Mark(val key: String, val flag: ReadingFlag, private val on: String, private val off: String) {
+        STARRED("starred", ReadingFlag.STARRED, "加星标", "去掉星标"),
+        LATER("later", ReadingFlag.LATER, "放进稍后再读", "移出稍后再读"),
+        READ("read", ReadingFlag.READ, "标成已读", "标成未读");
+
+        fun words(isOn: Boolean) = if (isOn) on else off
+    }
+
+    /** Whether it may be done without a tap, for so many articles. */
+    fun isDirect(count: Int): Boolean = when (this) {
+        // Only how the lists look.
+        is Fold, is Unfold -> true
+        is Tag, is Merge -> count <= MOST_DIRECT
+        is Marked -> mark != Mark.READ && count <= MOST_DIRECT
+        else -> false
+    }
 
     enum class Field(val key: String, val title: String) { TITLE("title", "标题"), AUTHOR("author", "作者"), SOURCE("source", "来源"), PUBLISHED("published", "发布日期") }
 
@@ -84,29 +107,80 @@ internal sealed interface Plan {
         const val MOST = 8
         const val MOST_EDITS = 50
         const val MOST_HITS = 500
+        /** More of them at once wait for a tap, although each can be taken back. */
+        const val MOST_DIRECT = 50
+        /** So many summaries at once, because each costs money. */
+        const val MOST_SUMMARIES = 30
+        private val UNCLEAR get() = Wrong("没有听懂，换个说法再试一次。")
+        private val LOOKS_FIRST = Regex("先找|先查|先看|找到.{0,12}再")
+        private val PROMISES = Regex("我会|我来|我先|我打算|我准备|我将")
         private const val LONGEST_NAME = 40
         private const val LONGEST_TEXT = 200
         private const val LONGEST_REPLY = 1000
         private val DOMAIN = Regex("(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.){1,20}[a-z0-9-]{2,63}")
         private val FENCED = Regex("```(?:json)?[ \\t]*\\n([\\s\\S]*)\\n[ \\t]*```")
         private val SPACE = Regex("\\s+")
-        private val FIELDS = mapOf("fold" to setOf("name", "where"), "delete_rule" to setOf("rule"), "add_tag" to setOf("tag", "where"), "remove_tag" to setOf("tag", "where"), "merge" to setOf("src", "dst"),
-                                   "query" to setOf("where"), "rename_source" to setOf("source", "name"), "edit" to setOf("key", "value", "where"),
-                                   "replace_text" to setOf("find", "replace", "case_sensitive", "where"), "write_note" to setOf("article", "note"))
-        private val CONDITIONS = setOf("categories", "domains", "source_contains", "title_contains", "has_tag", "lacks_tag", "date_from", "date_to", "articles")
+        /** The same table as `contracts/schemas/agent/actions.json`, which a test compares. */
+        val ACTIONS = mapOf("fold" to setOf("name", "where"), "delete_rule" to setOf("rule"), "add_tag" to setOf("tag", "where"), "remove_tag" to setOf("tag", "where"), "merge" to setOf("src", "dst"),
+                            "mark" to setOf("flag", "on", "where"), "query" to setOf("where"), "rename_source" to setOf("source", "name"), "edit" to setOf("key", "value", "where"),
+                            "replace_text" to setOf("find", "replace", "case_sensitive", "where"), "write_note" to setOf("article", "note"),
+                            "collect" to setOf("address"), "subscribe" to setOf("address", "name", "kind", "group"), "summarize" to setOf("where"), "review" to setOf("kind", "days", "months", "topic", "where"))
+        val CONDITIONS = setOf("categories", "domains", "source_contains", "title_contains", "has_tag", "lacks_tag", "date_from", "date_to", "articles")
+        /** These are done at once, up to [MOST_DIRECT] articles. All others wait on a card. */
+        val DIRECT = setOf("fold", "delete_rule", "add_tag", "remove_tag", "merge", "mark")
+        /** The parts of the shelf, also the one of the briefs. */
+        val CATEGORIES = ShelfFilter.CATEGORIES + "简报"
 
-        class Reply(val words: String, val plans: List<JsonElement>, val dropped: Int, /** The model wants to see these first. */ val tools: List<JsonElement>)
-
-        /** The whole answer has to be one object. A model that says a word and asks for data wants the data. */
-        fun read(answer: String): Reply {
-            val text = answer.trim().let { FENCED.matchEntire(it)?.groupValues?.get(1)?.trim() ?: it }
-            val whole = elementOrNull(text) as? JsonObject ?: throw Wrong("没有听懂，换个说法再试一次。")
-            val plans = when (val all = whole["plans"]) { null, JsonNull -> emptyList(); is JsonArray -> all.toList(); else -> throw Wrong("没有听懂，换个说法再试一次。") }
-            val tools = (whole["tools"] as? JsonArray).orEmpty().takeIf { plans.isEmpty() }.orEmpty()
-            val words = whole.word("reply").orEmpty().trim().firstPoints(LONGEST_REPLY)
-            if (words.isEmpty() && plans.isEmpty() && tools.isEmpty()) throw Wrong("没有听懂，换个说法再试一次。")
-            return Reply(words, plans.take(MOST), maxOf(0, plans.size - MOST), tools)
+        class Reply(val words: String, val plans: List<JsonElement>, val dropped: Int, /** The model wants to see these first. */ val tools: List<JsonElement>,
+                    /** The person asked something about what the articles say. */ val isQuestion: Boolean = false) {
+            /** Says that something will be done, and hands in nothing to do. */
+            val isPromise: Boolean
+                get() = plans.isEmpty() && tools.isEmpty() && !isQuestion && !Organizer.refuses(words) &&
+                    // Whoever wants to look first can do so at once, also when a question follows.
+                    (LOOKS_FIRST.containsMatchIn(words) || '？' !in words && '?' !in words && PROMISES.containsMatchIn(words))
         }
+
+        /**
+         * The answer has to be one object. Small models say a word before it or put marks around it, which is let through as long as the object is all that follows.
+         * A model that says a word and asks for data wants the data.
+         */
+        fun read(answer: String): Reply {
+            var text = answer.trim()
+            FENCED.matchEntire(text)?.let { text = it.groupValues[1].trim() }
+            val start = text.indexOf('{')
+            if (start > 0) text = text.substring(start).trim { it == '`' || it.isWhitespace() }
+            val whole = elementOrNull(text) as? JsonObject ?: throw UNCLEAR
+            var all = when (val plans = whole["plans"]) { null, JsonNull -> emptyList(); is JsonArray -> plans.toList(); else -> throw UNCLEAR }
+            var tools = (whole["tools"] as? JsonArray).orEmpty().takeIf { all.isEmpty() }.orEmpty()
+            // Some hand in a plan as if it were a question about the data. It is checked like any other.
+            val meant = tools.mapNotNull { tool ->
+                val call = tool as? JsonObject ?: return@mapNotNull null
+                val name = call.word("name")?.takeIf { it in ACTIONS } ?: return@mapNotNull null
+                JsonObject(((call["args"] as? JsonObject).orEmpty()) + ("action" to JsonPrimitive(name)))
+            }
+            if (meant.isNotEmpty() && meant.size == tools.size) { all = meant; tools = emptyList() }
+            val isQuestion = all.isEmpty() && tools.isEmpty() && (whole["ask"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
+            var words = whole.word("reply").orEmpty().trim().firstPoints(LONGEST_REPLY)
+            if (words.isEmpty() && all.isNotEmpty()) words = "我是这样理解的："
+            if (words.isEmpty() && all.isEmpty() && tools.isEmpty() && !isQuestion) throw UNCLEAR
+            return Reply(words, all.take(MOST), maxOf(0, all.size - MOST), tools, isQuestion)
+        }
+
+        /**
+         * The address as the person wrote it. A model may not think of one, and neither may the text of an article.
+         * [words] are what the person said, the oldest first.
+         */
+        fun address(wanted: String, words: List<String>): String? {
+            var bare = wanted.trim()
+            SCHEME.matchAt(bare, 0)?.let { bare = bare.substring(it.value.length) }
+            bare = bare.trimEnd('/')
+            if ('.' !in bare || bare.any(Char::isWhitespace)) return null
+            val found = Regex("(?<![A-Za-z0-9._@/:=&?#%-])(?:https?://)?" + Regex.escape(bare) + "/?(?![A-Za-z0-9_%=&?#/-]|\\.[A-Za-z0-9])", RegexOption.IGNORE_CASE)
+            val own = words.asReversed().firstNotNullOfOrNull { found.find(it)?.value } ?: return null
+            return if (own.startsWith("http", ignoreCase = true) && "://" in own) own else "https://$own"
+        }
+
+        private val SCHEME = Regex("https?://", RegexOption.IGNORE_CASE)
 
         fun JsonObject.word(name: String): String? = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
@@ -120,6 +194,9 @@ internal sealed interface Plan {
 
         fun date(text: String): String = try { LocalDate.parse(text.trim()).takeIf { it.year in 1..9999 }?.toString() } catch (_: DateTimeParseException) { null } ?: throw Wrong("日期要写成 YYYY-MM-DD。")
 
+        private val REVIEWS = mapOf("reading" to Review.Kind.READING, "clips" to Review.Kind.CLIPS, "topic" to Review.Kind.TOPIC, "claims" to Review.Kind.CLAIMS,
+                                    "picked" to Review.Kind.PICKED, "tag" to Review.Kind.TAG)
+
         /** [article] knows the numbers that the model was given. */
         fun where(from: JsonElement?, mayBeEmpty: Boolean, article: (JsonElement) -> String): Where {
             val all = when (from) { null, JsonNull -> JsonObject(emptyMap()); is JsonObject -> from; else -> throw Wrong("条件的写法不对。") }
@@ -128,7 +205,7 @@ internal sealed interface Plan {
             fun words(name: String) = list(name)?.map { (it as? JsonPrimitive)?.takeIf { one -> one.isString }?.content ?: throw Wrong("条件 $name 的写法不对。") }.orEmpty()
             fun text(name: String) = if (name in all) all.need(name, "条件 $name ") else ""
             val new = Where(
-                words("categories").onEach { if (it !in ShelfFilter.CATEGORIES) throw Wrong("没有「${it.firstPoints(LONGEST_NAME)}」这个分类。") }.distinct(),
+                words("categories").onEach { if (it !in CATEGORIES) throw Wrong("没有「${it.firstPoints(LONGEST_NAME)}」这个分类。") }.distinct(),
                 words("domains").map { it.trim().lowercase(Locale.ROOT).removePrefix("*.").removePrefix("www.").trim('.') }.onEach { if (it.length > 253 || !DOMAIN.matches(it)) throw Wrong("域名「${it.firstPoints(LONGEST_NAME)}」的写法不对。") }.distinct(),
                 text("source_contains"), text("title_contains"),
                 if ("has_tag" in all) tag(all.word("has_tag")) else "", if ("lacks_tag" in all) tag(all.word("lacks_tag")) else "",
@@ -143,9 +220,11 @@ internal sealed interface Plan {
         fun of(from: JsonElement, article: (JsonElement) -> String): Plan {
             val all = from as? JsonObject ?: throw Wrong("指令的写法不对。")
             val action = all.word("action").orEmpty()
-            val known = FIELDS[action] ?: throw Wrong("没有「${action.firstPoints(LONGEST_NAME)}」这个动作。")
+            val known = ACTIONS[action] ?: throw Wrong("这件事在这里做不了。")
             (all.keys - known - "action").firstOrNull { all[it].let { value -> value != JsonNull && value != JsonPrimitive("") && value != JsonArray(emptyList()) } }?.let { throw Wrong("$action 不带「${it.firstPoints(LONGEST_NAME)}」。") }
             fun where(mayBeEmpty: Boolean = false) = where(all["where"], mayBeEmpty, article)
+            fun isNothing(name: String) = all[name].let { it == null || it == JsonNull || it == JsonPrimitive("") || it == JsonArray(emptyList()) }
+            fun optional(name: String, title: String, most: Int = LONGEST_TEXT) = if (isNothing(name)) "" else all.need(name, title, most)
             return when (action) {
                 "fold" -> {
                     val where = where()
@@ -175,9 +254,37 @@ internal sealed interface Plan {
                     if (old == new) throw Wrong("新旧文字一样，没有要改的。")
                     Replace(old, new, (all["case_sensitive"] as? JsonPrimitive)?.booleanOrNull != false, where())
                 }
-                else -> {
+                "write_note" -> {
                     val note = all.word("note") ?: throw Wrong("没有写读后感的内容。")
-                    Note(article(all["article"] ?: throw Wrong("没有写是哪一篇。")), note.trim().firstPoints(ReadingRecord.REFLECTION_LIMIT))
+                    val number = all["article"] ?: throw Wrong("没有写是哪一篇。")
+                    val text = note.trim()
+                    if (text.codePointCount(0, text.length) > ReadingRecord.REFLECTION_LIMIT) throw Wrong("读后感最多${ReadingRecord.REFLECTION_LIMIT}字。")
+                    Note(article(number), text)
+                }
+                "mark" -> {
+                    val mark = Mark.entries.firstOrNull { it.key == all.word("flag") } ?: throw Wrong("只能改星标、稍后再读和已读。")
+                    val isOn = (all["on"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: throw Wrong("没有写是加上还是去掉。")
+                    Marked(mark, isOn, where())
+                }
+                "collect" -> Collect(all.need("address", "网址", 2000))
+                "subscribe" -> {
+                    val kind = optional("kind", "类型")
+                    if (kind.isNotEmpty() && kind !in Feed.KINDS) throw Wrong("订阅的类型只有${Feed.KINDS.joinToString("、")}。")
+                    Subscribe(all.need("address", "网址", 2000), optional("name", "名称"), kind, optional("group", "分组", LONGEST_NAME))
+                }
+                "summarize" -> Summarize(where())
+                else -> {
+                    val kind = REVIEWS[all.word("kind")] ?: throw Wrong("没有这一种复盘。")
+                    fun count(name: String, usual: Int, range: IntRange, title: String): Int {
+                        if (isNothing(name)) return usual
+                        val count = (all[name] as? JsonPrimitive)?.let { it.intOrNull ?: it.contentOrNull?.trim()?.toIntOrNull() }
+                        if (count == null || count !in range) throw Wrong("${title}要在${range.first}到${range.last}之间。")
+                        return count
+                    }
+                    val days = count("days", if (kind == Review.Kind.CLIPS) 30 else 7, 1..365, "复盘的天数")
+                    val months = count("months", 6, 1..60, "观点检验的月数")
+                    val topic = when (kind) { Review.Kind.TAG -> tag(all.word("topic")); Review.Kind.TOPIC -> all.need("topic", "主题"); else -> optional("topic", "主题") }
+                    Report(kind, days, months, topic, if (kind == Review.Kind.PICKED) where() else null)
                 }
             }
         }

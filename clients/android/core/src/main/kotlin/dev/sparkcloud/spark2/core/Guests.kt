@@ -47,6 +47,13 @@ class Guests internal constructor(internal val service: Connection, private val 
     private var rows = mapOf<ShelfItem.Key, ShelfItem>()
     internal var meld = Meld()
         private set
+    /** Unix seconds: when this device came to the service before. */
+    var since: Long? = null
+        private set
+    /** How many of the person's own articles the service has, and how many of them came or changed since [since]. */
+    class Tally(val all: Int = 0, val new: Int = 0)
+    var tally = Tally()
+        private set
     private var loading: Job? = null
     private var following: Job? = null
     private var isGone = false
@@ -68,6 +75,8 @@ class Guests internal constructor(internal val service: Connection, private val 
         loading?.cancel()
         rows = emptyMap()
         meld = Meld()
+        since = null
+        tally = Tally()
     }
 
     /** Reads the whole list again, unless that was done a moment ago. */
@@ -92,6 +101,13 @@ class Guests internal constructor(internal val service: Connection, private val 
             service.remember(part.items, asked)
             for (item in part.items) shown(item)?.takeIf { it.key !in withdrawn || it.key in earlier }?.let { found[it.key] = it }
             return part.next
+        }
+        if (service.info.library?.visits == true && service.info.mayWrite) try {
+            val known = service.writer.visit()
+            if (isGone) return
+            since = known
+        } catch (_: ReadingProblem) {
+            // The list says what is wrong. Only what is new stays unknown.
         }
         try {
             for (page in 1..PAGES) {
@@ -134,7 +150,10 @@ class Guests internal constructor(internal val service: Connection, private val 
     internal suspend fun join() {
         val now = rows
         val new = library.meld(now.values, session.librarySync.value?.links().orEmpty(), service.info.member)
-        if (!isGone && now === rows) meld = new
+        if (isGone || now !== rows) return
+        meld = new
+        val count = try { library.cloudTally(new, since) } catch (_: LocalLibrary.Problem) { return }
+        if (!isGone && meld === new) tally = count
     }
 
     internal fun row(key: ShelfItem.Key): ShelfItem? = rows[key]

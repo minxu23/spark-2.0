@@ -9,6 +9,8 @@ import org.json.JSONObject
 class TrialService : Transport {
     private class Article(var title: String, var body: String, var isShared: Boolean, val owner: String = "owner") {
         var rev = 1
+        var category = "信息"
+        var source = "合成来源"
         var isArchived = false
         var version = 0
         val fields = JSONObject().put("marksByID", JSONObject())
@@ -25,6 +27,9 @@ class TrialService : Transport {
 
     fun put(id: String, title: String, body: String, isShared: Boolean = false, owner: String = "owner") { articles[id] = Article(title, body, isShared, owner) }
     fun body(id: String) = articles[id]?.body
+    /** When this device came before, as `visit` answers. */
+    var visited: Long? = null
+    fun file(id: String, category: String, source: String) = articles.getValue(id).let { it.category = category; it.source = source }
     fun isStarred(id: String) = articles[id]?.fields?.optBoolean("starred") == true
     fun note(id: String, mark: String): String? = articles[id]?.marks?.optJSONObject(mark)?.optString("note")
     fun marks(id: String, marks: String) { articles.getValue(id).run { fields.put("marksByID", JSONObject(marks)); version += 1 } }
@@ -35,7 +40,7 @@ class TrialService : Transport {
         val id = input.optString("id").ifEmpty { input.optJSONObject("target")?.optString("id").orEmpty() }
         val article = articles[id]
         fun row(id: String, it: Article) = JSONObject().put("kind", "doc").put("id", id).put("title", it.title).put("rev", it.rev).put("updated", System.currentTimeMillis() / 1000).put("owner", it.owner)
-            .put("shared", it.isShared).put("category", "信息").put("source", "合成来源").put("summary", "").put("read", false).put("starred", it.fields.optBoolean("starred")).put("later", false).put("notes", it.marks.length())
+            .put("shared", it.isShared).put("category", it.category).put("source", it.source).put("size", it.body.toByteArray().size).put("summary", "").put("read", false).put("starred", it.fields.optBoolean("starred")).put("later", false).put("notes", it.marks.length())
         return when (message.url.substringAfterLast('/')) {
             "redeem" -> reply("token" to input.getString("next"))
             "pair_status" -> reply("id" to "phone", "state" to "allowed", "expires" to System.currentTimeMillis() / 1000 + 30 * 86_400, "service" to "team")
@@ -43,9 +48,10 @@ class TrialService : Transport {
             "capabilities" -> reply("version" to 1, "workspace" to "synthetic", "service" to "team", "member" to "owner", "role" to "owner", "paired" to true, "reading" to true,
                                     *listOf("publicSources", "publicMarks", "publicationHistory", "publicationPictures", "publicationLayout").map { it to isCloud }.toTypedArray(),
                                     "investment" to JSONObject().put("available", false).put("phone", hasResearch).put("upload", takesResearch),
-                                    "library" to JSONObject("""{"version":1,"labels":true,"filters":true,"lists":true,"brief":false}"""), "continuity" to JSONObject("""{"version":1,"personal":true,"exactMarks":true}"""))
+                                    "library" to JSONObject("""{"version":1,"labels":true,"filters":true,"lists":true,"brief":false,"visits":true,"sizes":true}"""), "continuity" to JSONObject("""{"version":1,"personal":true,"exactMarks":true}"""))
             "shelf" -> reply("items" to JSONArray(articles.filter { !it.value.isArchived && (input.optString("owned") != "mine" || it.value.owner == "owner") && input.optString("query") in it.value.body }.map { row(it.key, it.value) }), "next" to null)
             "shelf_facets" -> reply("total" to articles.size, "mine" to articles.size, "categories" to JSONArray(), "sources" to JSONArray(), "lists" to JSONObject("""{"starred":0,"later":0,"unread":1,"notes":0}"""))
+            "visit" -> reply("since" to visited, "count" to 0)
             "versions" -> reply(*articles.filter { !it.value.isArchived }.map { it.key to it.value.rev }.toTypedArray())
             "pull" -> reply("items" to JSONArray(), "next" to null)
             "read" -> if (article == null) reply("error" to "not_found", status = 404) else

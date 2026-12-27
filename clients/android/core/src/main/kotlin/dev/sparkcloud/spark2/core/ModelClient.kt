@@ -67,7 +67,7 @@ class ModelChoice(val provider: Provider, model: String, base: String = "") {
  * Asks the chosen model. The rules are those of `ModelClient.swift`: without thinking where that is possible,
  * and once more with a larger limit when an answer was cut off.
  */
-internal class ModelClient(val choice: ModelChoice, private val key: String, /** False once the person has changed the model or the key. */ private val isCurrent: () -> Boolean = { true }, private val load: Load) {
+internal class ModelClient(val choice: ModelChoice, internal val key: String, /** False once the person has changed the model or the key. */ private val isCurrent: () -> Boolean = { true }, private val load: Load) {
     class Question(val address: String, val headers: Map<String, String>, val body: String, /** How long the service may be silent. */ val seconds: Long)
     class Reply(val status: Int, val text: String)
 
@@ -97,6 +97,15 @@ internal class ModelClient(val choice: ModelChoice, private val key: String, /**
 
     private class Answer(val text: String, val isCut: Boolean, val limit: Int)
     private class Refused(val status: Int, val reason: String, val detail: String) : Exception()
+
+    /** The same, with what [around] does before and after each request. */
+    fun wrapped(around: (Load) -> Load) = ModelClient(choice, key, isCurrent, around(load))
+
+    /** A request that is not the plain question, such as a search. It goes the same way out. */
+    suspend fun send(question: Question): Reply {
+        if (!isCurrent()) throw Failure("模型或密钥刚刚改过，请重试。", isRefusal = true)
+        return load.load(question)
+    }
 
     suspend fun complete(prompt: String, limit: Int = 4000, seconds: Long = 600): String {
         coroutineContext.ensureActive()
@@ -140,6 +149,7 @@ internal class ModelClient(val choice: ModelChoice, private val key: String, /**
         suspend fun ask(limit: Int): Answer {
             // Models differ in how they are told not to think. Some cannot be told at all.
             var thinking: String? = "disabled"
+            var effort: String? = null
             while (true) {
                 // What it thinks counts too. A small limit would cut the answer off, and the next one is paid again.
                 val used = if (thinking == null) maxOf(limit, LONG) else limit
@@ -148,6 +158,7 @@ internal class ModelClient(val choice: ModelChoice, private val key: String, /**
                         question(prompt)
                         put("max_tokens", used)
                         thinking?.let { putJsonObject("thinking") { put("type", it) } }
+                        effort?.let { putJsonObject("output_config") { put("effort", it) } }
                     }
                     if (value["content"] !is JsonArray) throw Failure("读不懂模型服务的答复。")
                     val reason = value.word("stop_reason")
@@ -156,7 +167,14 @@ internal class ModelClient(val choice: ModelChoice, private val key: String, /**
                     return Answer(parts(value["content"]).filter { it.word("type") == "text" }.joinToString("") { it.word("text").orEmpty() }, reason == "max_tokens", used)
                 } catch (refused: Refused) {
                     if (refused.status != 400 || thinking == null || !refused.detail.contains("thinking", ignoreCase = true)) throw refused
-                    thinking = if (thinking == "disabled" && "between_tools" in refused.detail) "between_tools" else null
+                    // Some cannot be told not to think, and name the way to think as little as they can.
+                    if (thinking == "disabled" && "output_config.effort" in refused.detail) {
+                        thinking = "adaptive"
+                        effort = "low"
+                    } else {
+                        thinking = if (thinking == "disabled" && "between_tools" in refused.detail) "between_tools" else null
+                        effort = null
+                    }
                 }
             }
         }
@@ -212,7 +230,7 @@ internal class ModelClient(val choice: ModelChoice, private val key: String, /**
         429 -> "模型服务说请求太频繁或额度已用完，过一会儿再试。"
         in 500..599 -> "模型服务暂时出错（${refused.status}），过一会儿再试。"
         else -> "模型服务没有接受请求（${refused.status}），请核对模型名。"
-    } + if (refused.reason.isEmpty()) "" else "原话：" + refused.reason
+    } + if (refused.reason.isEmpty()) "" else "原话：" + refused.reason.replace(key, "…")
 
     companion object {
         private const val LONG = 20_000
@@ -294,9 +312,11 @@ internal class ModelClient(val choice: ModelChoice, private val key: String, /**
                 }
             } catch (problem: IOException) {
                 throw when {
-                    problem is InterruptedIOException && !isOffline() -> problem
+                    problem is InterruptedIOException && !isOffline() && body.isSent -> problem
                     body.isSent -> Broken()
                     isOffline() -> PageReader.Offline()
+                    // A connection that never came about cost nothing, and is not taken for a request that was not answered.
+                    problem is InterruptedIOException -> IOException("no connection", problem)
                     else -> problem
                 }
             }

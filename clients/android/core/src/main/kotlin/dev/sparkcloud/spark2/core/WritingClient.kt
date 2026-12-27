@@ -17,7 +17,7 @@ internal class WritingClient(private val route: ServiceRoute, private val token:
     private enum class Operation(val key: String) {
         PUT("put"), ARCHIVE("archive"), RESTORE("restore"), PERSONAL("personal_patch"), READING("reading_save"),
         FOLLOW("public_follow"), SUGGEST("public_suggest"), PUBLISH("publication_publish"), WITHDRAW("publication_withdraw"), COUNT("public_count"),
-        RESEARCH_NEW("investment_create"), RESEARCH("investment_write")
+        RESEARCH_NEW("investment_create"), RESEARCH("investment_write"), VISIT("visit")
     }
 
     @Serializable
@@ -47,6 +47,12 @@ internal class WritingClient(private val route: ServiceRoute, private val token:
         }
         throw problem
     }
+
+    @Serializable
+    private class Visit(val since: Long? = null)
+
+    /** Tells the service that the person looks now, and returns when this device came before. Null the first time. */
+    suspend fun visit(): Long? = call<Visit>(Operation.VISIT, emptyMap()).since
 
     /** Stores a new private document. The same request with the same content is stored once, however often it is sent. */
     suspend fun create(id: String, title: String, body: String, category: String, source: String, files: List<NamedFile>) {

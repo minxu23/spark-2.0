@@ -948,6 +948,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         }
         // An address that several articles have says nothing about any of them.
         val (trash, places) = entries.values.mapNotNull { entry -> address(entry.link, entry.category, entry.title)?.let { it to entry } }
+            // An episode that was downloaded and thrown away here is still there.
+            .filterNot { it.second.archived && it.second.origin == LibrarySync.EPISODE }
             .partition { it.second.archived }.toList().map { all -> all.groupBy({ it.first }, { it.second }) }
         val known = links.entries.associate { it.value.remote to it.key }
         val addresses = rows.associate { it.key to address(it.link, it.category, it.title) }
@@ -968,7 +970,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val leading = mutableMapOf<String, String>()
         for (row in rows.sortedWith(compareBy<ShelfItem> { it.owner != member }.thenByDescending { it.updated }.thenBy { it.id })) {
             val id = when {
-                row.kind != ResourceKind.DOC -> null
+                // This phone took it from there. Not every episode has an address that would tell.
+                row.kind != ResourceKind.DOC -> LibrarySync.ofEpisode(row.id).takeIf { name -> entries[name]?.let { it.origin == LibrarySync.EPISODE && !it.archived } == true }
                 row.owner == member -> known[row.id] ?: row.id.takeIf { it in entries }
                 // Another account of this person may have brought it there.
                 else -> row.id.takeIf { entries[it]?.archived == false }
@@ -1048,6 +1051,36 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         return lists to if (guests == null) own else lists.states(own, guests.states)
     }
 
+    /** Whether the service has something that this phone did not bring there itself. */
+    private fun isNew(name: String, row: ShelfItem, since: Long?) = since != null && row.updated > since && (entries[name]?.let { it.origin != null } ?: true)
+
+    /** The row that the person's own article has on the service. Reports stay there, so they are none of these. */
+    private fun Joined.own(name: String): ShelfItem? {
+        meld.guests[name]?.let { one -> return (listOf(one.row) + one.others).firstOrNull { it.away == ShelfItem.Away.OWN } }
+        return meld.twins[name]?.rows?.firstOrNull { it.away == ShelfItem.Away.OWN }
+    }
+
+    internal suspend fun cloudTally(meld: Guests.Meld, since: Long?): Guests.Tally = work {
+        val lists = joined?.takeIf { it.meld === meld } ?: Joined(meld).also { joined = it }
+        var all = 0
+        var new = 0
+        for (entry in lists.present()) {
+            val row = lists.own(entry.id) ?: continue
+            all += 1
+            if (isNew(entry.id, row, since)) new += 1
+        }
+        Guests.Tally(all, new)
+    }
+
+    /** Everything that the person has on the service, in the rows of the page 「云端」. */
+    internal suspend fun cloud(own: Map<String, State>, guests: Guests.Snapshot, since: Long?): CloudShelf = work {
+        val (lists, states) = lists(own, guests)
+        CloudShelf.of(lists.present().mapNotNull { entry ->
+            val row = lists.own(entry.id) ?: return@mapNotNull null
+            CloudShelf.Piece(lists.row(entry, states[entry.id]), row.updated, isNew(entry.id, row, since), entry.track, isAbout(entry, Guests.key(entry.id).isAway))
+        })
+    }
+
     /** Everything that came in after [since], on this phone and among the person's own articles on the service. What others share is left out. */
     internal suspend fun news(since: Long, own: Map<String, State>, guests: Guests.Snapshot?): List<PhoneBrief.News> = work {
         val (lists, states) = lists(own, guests)
@@ -1066,6 +1099,52 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                                 state?.tags.orEmpty(), LibraryText(mine, folder(mine.id)))
             }
         }
+    }
+
+    /** What is read of an article of this phone: its summary or else its text. The line of the list alone says too little. */
+    private fun beginning(entry: Entry): String {
+        if (entry.page != null) return entry.summary
+        val (summary, text) = try { LibraryText(entry, folder(entry.id)).parts() } catch (_: Problem) { null } ?: return entry.summary
+        return summary.ifEmpty { text }.ifEmpty { entry.summary }
+    }
+
+    /**
+     * What the person read or clipped since [since], newest first. Their own notes, reports and what others share are left out,
+     * and what belongs to an account that is not among [here].
+     */
+    internal suspend fun seen(since: Long, own: Map<String, State>, guests: Guests.Snapshot?, here: Set<String>): List<Seen> = work {
+        val (lists, states) = lists(own, guests)
+        lists.present().mapNotNull { entry ->
+            if (entry.category in UNSEEN) return@mapNotNull null
+            val away = Guests.key(entry.id).isAway
+            val row = if (away) lists.rows[entry.id] ?: return@mapNotNull null else null
+            if (row?.away == ShelfItem.Away.SHARED) return@mapNotNull null
+            val state = states[entry.id]
+            // Nothing is sent of an account that is not connected.
+            if (row == null && !(listOfNotNull(entries[entry.id]?.origin) + state?.accounts.orEmpty()).all { it in here || it == LibrarySync.EPISODE }) return@mapNotNull null
+            val opened = state?.opened?.takeIf { it >= since }
+            // What was moved here from elsewhere keeps the day on which it was collected.
+            val clipped = minOf(entry.created, entry.updated).takeIf { entry.category == "剪藏" && it >= since }
+            val moment = listOfNotNull(opened, clipped).maxOrNull() ?: return@mapNotNull null
+            Seen(row?.key ?: ShelfItem.Key(ResourceKind.DOC, entry.id), entry.title, entry.source, if (row == null) beginning(entry) else entry.summary,
+                 moment, clipped != null, !state?.marks.isNullOrEmpty())
+        }.sortedWith(compareByDescending<Seen> { it.moment }.thenByDescending { it.key.name })
+    }
+
+    /** The person's own articles that name an institution in their source or title, since [since], newest first. */
+    internal suspend fun naming(name: String, since: Long, own: Map<String, State>, guests: Guests.Snapshot?, here: Set<String>): List<Seen> = work {
+        val (lists, states) = lists(own, guests)
+        lists.present().mapNotNull { entry ->
+            if (entry.category in UNSEEN) return@mapNotNull null
+            val away = Guests.key(entry.id).isAway
+            val row = if (away) lists.rows[entry.id] ?: return@mapNotNull null else null
+            if (row?.away == ShelfItem.Away.SHARED) return@mapNotNull null
+            val stored = if (away) null else entries[entry.id]
+            if (row == null && !(listOfNotNull(stored?.origin) + states[entry.id]?.accounts.orEmpty()).all { it in here || it == LibrarySync.EPISODE }) return@mapNotNull null
+            val moment = stored?.published ?: minOf(entry.created, entry.updated)
+            if (moment < since || !(entry.source.contains(name, ignoreCase = true) || entry.title.contains(name, ignoreCase = true))) return@mapNotNull null
+            Seen(row?.key ?: ShelfItem.Key(ResourceKind.DOC, entry.id), entry.title, entry.source, if (row == null) beginning(entry) else entry.summary, moment, false, false)
+        }.sortedWith(compareByDescending<Seen> { it.moment }.thenByDescending { it.key.name }).take(24)
     }
 
     /** A brief that somebody else shared is theirs, and does not stand for the person's own. */
@@ -1105,7 +1184,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     /** The accounts whose words a model saw: those of the articles, and those of the notes on them. */
     internal suspend fun accounts(articles: Collection<String>, states: Map<String, State>): Set<String> = work {
-        (articles.mapNotNull { entries[it]?.origin } + articles.flatMap { states[it]?.accounts.orEmpty() }).toSet()
+        // The person's own episodes belong to no account of a service.
+        (articles.mapNotNull { entries[it]?.origin } + articles.flatMap { states[it]?.accounts.orEmpty() }).toSet() - LibrarySync.EPISODE
     }
 
     /** Stores a finished report. The same one again changes nothing. */
@@ -1119,7 +1199,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     internal suspend fun append(turns: List<DiscussPrompt.Turn>, id: String, accounts: Set<String>): Entry? = work {
         val entry = entries[id]?.takeIf { !it.archived } ?: return@work null
         replace(entry, entry.title, FollowUp.appending(text(entry), turns)) {
-            it.copy(updated = entry.updated, summary = entry.summary, isEdited = true, origin = origin(accounts + listOfNotNull(entry.origin)))
+            it.copy(updated = entry.updated, summary = entry.summary, isEdited = true, origin = origin(accounts + listOfNotNull(entry.origin) - LibrarySync.EPISODE) ?: entry.origin)
         }
     }
 
@@ -1249,6 +1329,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                     "notes" -> (state?.notes ?: 0) > 0
                     "remarked" -> state != null && (state.reflection.isNotBlank() || state.marks.any { it.note.isNotBlank() })
                     "shared" -> entry.id in lists.shared
+                    "cloud" -> lists.own(entry.id) != null
                     else -> true
                 }
         }.let { rows -> if (order == ShelfOrder.UNREAD) rows.partition { states[it.id]?.read != true }.let { (unread, read) -> unread + read } else rows }
