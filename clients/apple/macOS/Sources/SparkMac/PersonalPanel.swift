@@ -107,6 +107,11 @@ struct PersonalPanel: View {
     private var devices: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("设备").font(.headline)
+            if share.active.contains(where: { $0.synced == nil }) {
+                // A Mac cannot start it: the phone asks, and the Mac answers.
+                Text("还没有同步完的设备：在那台手机或平板上打开 Spark，点「我的」→「我的 Mac」→「立即同步」，同步完之前让它开着。它要和这台 Mac 连同一个 Wi-Fi；安卓只走 Wi-Fi。")
+                    .font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(share.active) { device in
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {

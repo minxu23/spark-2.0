@@ -40,7 +40,7 @@ internal fun MacPanel(session: MobileSession, add: () -> Unit) {
             state.isWorking -> Working("正在同步…")
         }
         state.problem?.let { Note(it) }
-        if (state.isAway) Meta("现在连不上 Mac。它开着 Spark、和手机在同一个局域网时会自动继续。")
+        if (state.isAway) Meta("现在连不上 Mac。请让手机和 Mac 连同一个 Wi-Fi，Mac 上开着 Spark，然后点「立即同步」。安卓手机只走 Wi-Fi，插线不能同步。")
         if (state.isAsked) Note("手机上删掉的文章比较多，请到 Mac 上确认。")
         Listed("两边都改过", "手机上的版本保留着，没有被覆盖。", state.held)
         Listed("留在 Mac 上的大文件", "", state.left)
