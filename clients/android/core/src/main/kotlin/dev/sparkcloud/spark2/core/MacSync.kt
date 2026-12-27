@@ -114,6 +114,11 @@ class MacSync internal constructor(private val session: MobileSession, private v
         var refused: MutableMap<String, Int> = mutableMapOf(),
         /** Requests for articles that the Mac does not have yet. */
         var requests: MutableMap<String, Request> = mutableMapOf(),
+        /**
+         * Nothing of this library was here when both sides met, so all of it came from the Mac by itself and no cable brought any.
+         * An article without a pair then lost it to a sudden end. What it lacks was never taken away here.
+         */
+        var beganEmpty: Boolean = false,
     )
 
     internal var contents = Contents()
@@ -308,12 +313,16 @@ class MacSync internal constructor(private val session: MobileSession, private v
         val list = list(client)
         _state.update { it.copy(isWaiting = false) }
         if (list.library != contents.library) {
+            val beganEmpty = library.all().none { it.origin == LocalLibrary.MAC }
             // The same articles have the same names there, and are compared by what they are.
             contents.library = list.library
             contents.pairs = mutableMapOf()
             contents.refused = mutableMapOf()
             contents.requests = mutableMapOf()
             contents.stamp = null
+            contents.beganEmpty = beganEmpty
+            // Known before the first article arrives.
+            save()
         }
         contents.name = list.name
         _state.update { it.copy(name = list.name) }
@@ -421,7 +430,7 @@ class MacSync internal constructor(private val session: MobileSession, private v
         val known = row.known ?: return true
         val own = library.digests(row.id) ?: return false
         // Nothing was ever done with it on the Mac, so whatever comes later is new.
-        val beginning = if (row.state.isEmpty()) MacShare.State() else null
+        val beginning = if (row.state.isEmpty() || contents.beganEmpty) MacShare.State() else null
         if (own.content == known.content && own.files == known.files) {
             if (!known.isCurrent) return true
             contents.pairs[row.id] = Shared(text = row.text, rev = entry.rev, base = beginning, content = own.content + own.files)
@@ -440,6 +449,7 @@ class MacSync internal constructor(private val session: MobileSession, private v
         val known = new.known
         val isNew = row.id !in contents.pairs
         var pair = (contents.pairs[row.id] ?: Shared()).copy(left = new.left.ifEmpty { null })
+        if (isNew && contents.beganEmpty) pair = pair.copy(base = MacShare.State())
         val own = if (entry == null) null else library.digests(row.id)
         if (entry != null && own != null) {
             if (own.content == known.content && own.files == known.files) {

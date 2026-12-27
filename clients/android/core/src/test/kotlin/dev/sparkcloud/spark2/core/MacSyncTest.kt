@@ -178,6 +178,35 @@ class MacSyncTest {
         assertTrue(mac.changes.isEmpty() && mac.notes.isEmpty())
     }
 
+    /** An empty phone, with a Mac that once filled another one by cable. Spark ends before it noted what had arrived. */
+    @Test fun aSuddenEndOfTheFirstSyncTakesNothingFromTheMac() = runTest {
+        mac.articles["mac-a"] = FakeMac.Article("一段重要的话。")
+        val state = MacShare.State(listOf(MacShare.Mark("t:1", "重要", 0, 1, "批注")), "想法", listOf("标签"), starred = true, later = true)
+        mac.states["mac-a"] = state.copy(first = MacShare.First(mapOf("t:1" to "批注"), "想法", listOf("标签"), starred = true, later = true))
+        val whole = phone().let { first -> sync(first); first.library!!.digests("mac-a")!! }
+        for (known in listOf(null, whole)) {
+            // As it was on the disk between the article and the next note about it, before its marks were there.
+            val before = phone()
+            assertTrue(before.mac!!.contents.beganEmpty)
+            before.mac!!.contents.pairs.clear()
+            before.mac!!.contents.stamp = null
+            before.mac!!.save()
+            before.store.change(key("mac-a")) { it.copy(highlights = emptyList(), reflection = "", starred = null, later = null).tagging { with(emptyList()) } }
+            before.store.flush()
+            if (known != null) mac.known["mac-a"] = known
+            val after = phone()
+            assertTrue(after.store.record(key("mac-a")).highlights.isEmpty())
+            sync(after)
+            sync(after)
+            assertTrue(mac.changes.isEmpty() && mac.notes.isEmpty())
+            val record = after.store.record(key("mac-a"))
+            assertEquals(listOf("重要" to "批注"), record.highlights.map { it.quote to it.note })
+            assertEquals("想法", record.reflection)
+            assertEquals(listOf("标签"), record.tags)
+            assertEquals(listOf(true, true), listOf(record.starred?.value, record.later?.value))
+        }
+    }
+
     @Test fun whatAModelMadeOfTheMacsArticlesStaysMarkedAsTheMacs() = runTest {
         mac.articles["mac-a"] = FakeMac.Article("Mac 上的合成文章。")
         val session = phone()
