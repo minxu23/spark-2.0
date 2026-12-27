@@ -83,6 +83,9 @@ struct ReadingJournal {
         syncAliases()
     }
 
+    /// Takes in what was written beside this copy, as a phone does while a window is open.
+    mutating func reread() { refreshSnapshot() }
+
     private mutating func refreshSnapshot() {
         guard let defaults else {return}
         flags = defaults.dictionary(forKey:key+".flags") as? [String:Bool] ?? [:]
