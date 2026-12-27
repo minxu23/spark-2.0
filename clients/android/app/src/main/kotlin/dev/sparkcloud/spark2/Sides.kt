@@ -115,6 +115,8 @@ sealed interface Side {
     /** One page of a research project. */
     data class Project(val id: String, val part: Part = Part.OVERVIEW) : Side { enum class Part(val title: String) { OVERVIEW("概览"), JUDGEMENTS("判断"), FIGURES("指标"), CALENDAR("日历"), REPORTS("报告") } }
     data class Judgement(val project: String, val id: String) : Side
+    /** A topic of 「最近关注」, or what the followed institutions changed where [name] is [ORGS]. It needs no service. */
+    data class Focus(val name: String) : Side { companion object { const val ORGS = "机构观点" } }
     /** It shows what only the connected service has. */
     val isRemote get() = this is Public || this is Project && !Research.isOnPhone(id) || this is Judgement && !Research.isOnPhone(project)
 
@@ -134,6 +136,7 @@ sealed interface Side {
             Projects -> "projects"
             is Project -> if (isRemote) "" else "project ${part.name} $id"
             is Judgement -> if (isRemote) "" else "judgement $project $id"
+            is Focus -> "focus $name"
         }
 
     companion object {
@@ -148,6 +151,7 @@ sealed interface Side {
                 "noted" -> name.split(' ', limit = 2).takeIf { it.size == 2 }?.let { (kind, id) -> ResourceKind.entries.firstOrNull { it.name == kind }?.let { Noted(ShelfItem.Key(it, id)) } }
                 "topic" -> Topic(name)
                 "projects" -> Projects
+                "focus" -> Focus(name)
                 "project" -> name.split(' ').takeIf { it.size == 2 }?.let { (part, id) -> Project.Part.entries.firstOrNull { it.name == part }?.let { Project(id, it) } }
                 "judgement" -> name.split(' ').takeIf { it.size == 2 }?.let { (project, id) -> Judgement(project, id) }
                 "kind", "single" -> dev.sparkcloud.spark2.core.Topics.Kind.entries.firstOrNull { it.name == name }?.let { Kind(it, saved.startsWith("single")) }
@@ -212,6 +216,7 @@ fun SidePage(connection: Connection, place: Place, look: Side, covered: Boolean)
             Side.Projects -> ProjectsPage(place, back)
             is Side.Project -> ProjectPage(place, look, back)
             is Side.Judgement -> JudgementPage(place, look, back)
+            is Side.Focus -> if (look.name == Side.Focus.ORGS) OrgPage(connection, place, back) else TopicPage(connection, place, look.name, back)
         }
     }
 }
@@ -309,7 +314,7 @@ private fun AnnotatedCard(connection: Connection, place: Place, all: List<LookBa
 
 /** A card with a thin edge, for an article in the list and for what was written after it. */
 @Composable
-private fun Modifier.noteBox(): Modifier {
+internal fun Modifier.noteBox(): Modifier {
     val shape = RoundedCornerShape(16.dp)
     return clip(shape).background(Color.White.copy(alpha = if (Spark.colors.isDark) 0.05f else 0.62f)).border(1.dp, Spark.colors.rule, shape)
 }

@@ -107,31 +107,11 @@ private fun LineRow(kind: String, state: String, title: String, isWarm: Boolean 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ColumnScope.Lines(reload: suspend () -> Unit, content: LazyListScope.() -> Unit) {
+internal fun ColumnScope.ResearchLines(reload: suspend () -> Unit, content: LazyListScope.() -> Unit) {
     val scope = rememberCoroutineScope()
     var pulled by remember { mutableStateOf(false) }
     PullToRefreshBox(pulled, { pulled = true; scope.launch { try { reload() } finally { pulled = false } } }, Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally, content = content)
-    }
-}
-
-@Composable
-internal fun ColumnScope.ProjectsPage(place: Place, back: () -> Unit) {
-    val research = research
-    val scope = rememberCoroutineScope()
-    SubTop("研究项目", back) { if (research != null) PictureButton(R.drawable.add, "新建研究项目") { place.over = Place.Over.NewProject() } }
-    if (research == null) return Inset { Note("连接支持研究项目的服务后可以使用。") }
-    val state by research.state.collectAsStateWithLifecycle()
-    LaunchedEffect(research) { research.load() }
-    Lines(research::load) {
-        state.problem?.let { item("problem") { Inset { Note(it, "重试") { scope.launch { research.load() } } } } }
-        val projects = state.projects
-        if (projects == null) { if (state.problem == null) item("loading") { Inset { Working("正在读取…") } }; return@Lines }
-        if (projects.isEmpty()) item("empty") { Inset { Note("暂无项目。") } }
-        items(projects, { it.id }) { project ->
-            val count = state.agenda.firstOrNull { it.id == project.id }?.reviews?.size ?: 0
-            LineRow(project.topic + if (research.hasTwoPlaces && Research.isOnPhone(project.id)) "，这部手机" else "", if (count > 0) "${count}项待复核" else "${shortDay(project.updated)}更新", project.name) { place.look(Side.Project(project.id)) }
-        }
     }
 }
 
@@ -154,9 +134,9 @@ internal fun ColumnScope.ProjectPage(place: Place, look: Side.Project, back: () 
     if (file == null || state == null) return Inset { Note("连接支持研究项目的服务后可以使用。") }
     LaunchedEffect(file) { file.load() }
     val scope = rememberCoroutineScope()
-    Lines(file::load) {
+    ResearchLines(file::load) {
         state.problem?.let { item("problem") { Inset { if (state.isGone) Note(it) else Note(it, "重试") { scope.launch { file.load() } } } } }
-        if (project == null) { if (state.problem == null) item("loading") { Inset { Working("正在读取…") } }; return@Lines }
+        if (project == null) { if (state.problem == null) item("loading") { Inset { Working("正在读取…") } }; return@ResearchLines }
         item("name") { Wide { Text(project.name, Modifier.padding(top = 8.dp), style = Spark.heading); Meta(listOfNotNull(project.topic, if (state.isOnPhone) "存在这部手机" else null, if (project.isOpen) null else "只能查看").joinToString("，"), Modifier.padding(top = 4.dp, bottom = 6.dp)) } }
         when (look.part) {
             Side.Project.Part.OVERVIEW -> {
@@ -267,10 +247,10 @@ internal fun ColumnScope.JudgementPage(place: Place, look: Side.Judgement, back:
     if (file == null || state == null) return Inset { Note("连接支持研究项目的服务后可以使用。") }
     LaunchedEffect(file) { file.load() }
     val scope = rememberCoroutineScope()
-    Lines(file::load) {
+    ResearchLines(file::load) {
         state.problem?.let { item("problem") { Inset { if (state.isGone) Note(it) else Note(it, "重试") { scope.launch { file.load() } } } } }
-        val project = state.project ?: return@Lines run { if (state.problem == null) item("loading") { Inset { Working("正在读取…") } } }
-        val one = state.record("thesis", look.id) ?: return@Lines run { item("gone") { Inset { Note("这条判断已被删除。") } } }
+        val project = state.project ?: return@ResearchLines run { if (state.problem == null) item("loading") { Inset { Working("正在读取…") } } }
+        val one = state.record("thesis", look.id) ?: return@ResearchLines run { item("gone") { Inset { Note("这条判断已被删除。") } } }
         val next = one.text("nextReview")
         item("head") {
             Wide {

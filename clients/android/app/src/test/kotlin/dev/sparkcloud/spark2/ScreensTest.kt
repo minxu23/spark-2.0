@@ -479,8 +479,13 @@ let x = 1
         screen.onAllNodesWithText("从机柜到电网")[0].performClick()
         wait { screen.onAllNodesWithContentDescription("下一页").fetchSemanticsNodes().isNotEmpty() }
         screen.waitForIdle()
+        // Each page has its number.
+        wait { screen.onAllNodesWithContentDescription("第2页").fetchSemanticsNodes().isNotEmpty() }
+        screen.onNodeWithContentDescription("第1页").assertExists()
         shot("f4-book")
         screen.onNodeWithContentDescription("下一页").performClick(); screen.waitForIdle()
+        wait { screen.onAllNodesWithContentDescription("第3页").fetchSemanticsNodes().isNotEmpty() && screen.onAllNodesWithContentDescription("第4页").fetchSemanticsNodes().isNotEmpty() }
+        screen.onNodeWithContentDescription("第2页").assertDoesNotExist()
         shot("f5-book-next")
         val page = app.session.openLibrary()!!.let { it.page(it.today.state.value.items[0].key)!! }
         val turned = page.place(page.state.value.section)!!
@@ -1213,9 +1218,9 @@ let x = 1
         waitFor("研究项目")
         shot("c0-review-empty")
         screen.onNodeWithText("全部研究项目").performScrollTo().performClick()
-        wait { screen.onAllNodesWithContentDescription("新建研究项目").fetchSemanticsNodes().size == 1 }
+        wait { screen.onAllNodesWithContentDescription("添加").fetchSemanticsNodes().size == 1 }
         shot("c1-projects-empty")
-        screen.onNodeWithContentDescription("新建研究项目").performClick()
+        screen.onNodeWithContentDescription("添加").performClick(); click("新建研究项目")
         waitFor("名称")
         // With one place there is nothing to choose.
         assertEquals(0, screen.onAllNodesWithText("保存在").fetchSemanticsNodes().size)
@@ -1278,7 +1283,7 @@ let x = 1
         waitFor("全部研究项目")
         screen.onNodeWithText("全部研究项目").performScrollTo().performClick()
         waitFor("供应链重组")
-        screen.onNodeWithContentDescription("新建研究项目").performClick()
+        screen.onNodeWithContentDescription("添加").performClick(); click("新建研究项目")
         waitFor("保存在")
         waitFor("不会传给服务")
         shot("c9-place")
@@ -1446,6 +1451,66 @@ let x = 1
         models.set(assistant, java.lang.reflect.Proxy.newProxyInstance(models.type.classLoader, arrayOf(models.type)) { _, _, _ ->
             reply.newInstance(200, JSONObject().put("choices", JSONArray().put(JSONObject().put("finish_reason", "stop").put("message", JSONObject().put("content", left.removeAt(0))))).toString())
         })
+    }
+
+    /** A made-up Claude, which also searches. */
+    private fun claude(answer: (String) -> String) {
+        val assistant = app.session.episodes!!.assistant
+        val models = assistant.javaClass.getDeclaredField("load").apply { isAccessible = true }
+        val reply = Class.forName("${models.type.name.substringBefore('$')}\$Reply").getConstructor(Int::class.java, String::class.java)
+        models.set(assistant, java.lang.reflect.Proxy.newProxyInstance(models.type.classLoader, arrayOf(models.type)) { _, _, args ->
+            val question = args[0]
+            val body = question.javaClass.getDeclaredMethod("getBody").invoke(question) as String
+            val found = JSONObject().put("type", "web_search_tool_result").put("content", JSONArray().put(JSONObject().put("url", "https://example.org/a")).put(JSONObject().put("url", "https://example.org/b")))
+            reply.newInstance(200, JSONObject().put("stop_reason", "end_turn").put("content", JSONArray().put(found).put(JSONObject().put("type", "text").put("text", answer(body)))).toString())
+        })
+    }
+
+    @Test fun recentTopicsAndInstitutionsShowOnTheResearchPage() {
+        start()
+        for (title in listOf("并网排队", "燃气自备", "长期购电")) collect(title, "说的是数据中心的电力。$title。", link = "https://example.org/${title.hashCode()}")
+        screen.runOnUiThread { assertNull(app.session.episodes!!.assistant.save(ModelChoice(ModelChoice.Provider.ANTHROPIC, "claude-sonnet-5-6"), "synthetic")) }
+        claude { body ->
+            when {
+                "过去一年" in body -> """{"findings":[{"fact":"甲：电力够用","url":"https://example.org/b","date":"2026年1月8日"},{"fact":"甲：电力会短缺","url":"https://example.org/a","date":"2026年12月1日"}]}"""
+                "web_search" in body -> """{"findings":[{"fact":"并网排队变长","url":"https://example.org/a","date":"12月1日"}]}"""
+                "最关注的主题" in body -> """{"topics":[{"name":"数据中心电力","words":["并网","燃气"],"en":["grid"],"articles":[1,2]}]}"""
+                "前后说法" in body -> """{"changes":[{"who":"电力，甲","kind":"观点改变","summary":"从电力够用改为会短缺","before":{"from":"W1","text":"电力够用"},"after":{"from":"W2","text":"电力会短缺"}}]}"""
+                else -> """{"topics":[{"name":"数据中心电力","lines":[{"text":"并网排队时间越来越长，新机房要多等几年","from":"W1"},{"text":"一些公司改用自备燃气发电来缩短等待","from":"A1"}],"judgement":"接下来看各地电网的扩容进度。","projects":[]}]}"""
+            }
+        }
+        click("复盘")
+        waitFor("全部研究项目")
+        screen.onNodeWithText("全部研究项目").performScrollTo().performClick()
+        waitFor("打开「最近关注」后")
+        click("打开…")
+        waitFor("每天最多认一次")
+        screen.onAllNodes(androidx.compose.ui.test.isToggleable())[0].performClick()
+        click("联网与花费")
+        waitFor("每日上限")
+        shot("n1-spending")
+        screen.onAllNodes(androidx.compose.ui.test.isToggleable())[0].performClick()
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("读过2篇")
+        shot("n2-research")
+        click("数据中心电力")
+        waitFor("初步判断")
+        shot("n3-topic")
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.onNodeWithContentDescription("添加").performClick(); click("跟踪的机构")
+        waitFor("机构名称或网址")
+        screen.onNode(hasSetTextAction() and androidx.compose.ui.test.hasContentDescription("机构名称或网址")).performTextInput("某研究所")
+        click("添加")
+        waitFor("不再跟踪", gone = true)
+        shot("n4-orgs")
+        screen.onNodeWithContentDescription("返回").performClick()
+        // The card stands beside that of the topic.
+        wait { app.session.orgViews.state.value.orgs.single().changes.isNotEmpty() }
+        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction() and androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.HorizontalScrollAxisRange)).performScrollToNode(hasText("机构观点"))
+        shot("n5-cards")
+        click("机构观点")
+        waitFor("电力会短缺")
+        shot("n6-institutions")
     }
 
     @Test fun tidiesTheLibrary() {

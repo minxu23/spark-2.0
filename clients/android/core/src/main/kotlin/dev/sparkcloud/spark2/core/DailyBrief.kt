@@ -249,11 +249,11 @@ $blocks
 }
 
 /** What the person cares about: the research projects, and the highlights of the last two weeks. */
-internal suspend fun Connection.interests(now: Long): PhoneBrief.Interests {
+internal suspend fun Connection.interests(now: Long, withProjects: Boolean = true): PhoneBrief.Interests {
     val library = library ?: return PhoneBrief.Interests()
     var projects = emptyList<String>()
     val accounts = mutableSetOf<String>()
-    val research = session.research
+    val research = session.research.takeIf { withProjects }
     if (research != null) {
         if (research.state.value.projects == null) research.load()
         val service = session.connection.value
