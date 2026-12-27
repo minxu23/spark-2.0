@@ -17,6 +17,8 @@ internal object MacShare {
     const val BATCH = 200
     /** As much of a file as goes to the Mac at once. */
     const val SENT = 512 * 1024
+    /** The Mac takes requests of 3 MB. */
+    const val REQUEST = 3 * 1024 * 1024
     /** About as much as goes into one request to the Mac, which takes three megabytes. */
     const val STUDY_BATCH = 1024 * 1024
 

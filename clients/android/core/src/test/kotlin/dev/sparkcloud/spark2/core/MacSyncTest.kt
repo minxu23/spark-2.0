@@ -18,6 +18,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -174,6 +175,35 @@ class MacSyncTest {
         sync(session)
         assertEquals(listOf("pair_status", "library", "research"), mac.asked)
         assertTrue(mac.changes.isEmpty() && mac.notes.isEmpty())
+    }
+
+    @Test fun whatAModelMadeOfTheMacsArticlesStaysMarkedAsTheMacs() = runTest {
+        mac.articles["mac-a"] = FakeMac.Article("Mac 上的合成文章。")
+        val session = phone()
+        sync(session)
+        val library = session.library!!
+        assertEquals("mac", library.report("r-1", "合成报告", "正文", "", "m", listOf("mac-a"), emptySet()).origin)
+        assertEquals("several", library.report("r-2", "合成报告", "正文", "", "m", listOf("mac-a"), setOf("team")).origin)
+        assertEquals("several", library.append(listOf(DiscussPrompt.Turn("问", "答")), "mac-a", setOf("team"))!!.origin)
+    }
+
+    @Test fun anArticleTooLargeForTheMacDoesNotHoldBackTheOthers() = runTest {
+        val session = phone()
+        val library = session.library!!
+        val large = library.collect(Clip("很长的合成文章", text = "长".repeat(1_100_000)))
+        time += 1
+        val small = library.collect(Clip("短的", text = "短。"))
+        sync(session)
+        assertEquals(listOf(small), mac.changes.map { it.id })
+        assertEquals(listOf(large), session.mac!!.state.value.unsent.map { it.id })
+        assertEquals(null, session.mac!!.state.value.problem)
+    }
+
+    @Test fun aLinkToAMacWithoutACertificateIsRefused() {
+        fun link(more: String) = "spark2://pair?d=" + Base64.getUrlEncoder().withoutPadding().encodeToString(
+            """{"spark":1,"service":"personal","at":["https://synthetic.example:443"],"code":"${"a".repeat(43)}"$more}""".toByteArray())
+        assertEquals(ServiceMode.PERSONAL, PairingLink.parse(link(""","cert":"${"0f".repeat(32)}"""")).service)
+        assertThrows(LinkProblem::class.java) { PairingLink.parse(link("")) }
     }
 
     @Test fun whatIsDoneOnThePhoneGoesToTheMac() = runTest {

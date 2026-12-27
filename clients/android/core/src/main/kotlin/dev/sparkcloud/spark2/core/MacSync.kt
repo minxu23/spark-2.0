@@ -649,7 +649,7 @@ class MacSync internal constructor(private val session: MobileSession, private v
     }
 
     private suspend fun create(entry: LocalLibrary.Entry, client: MacClient): Boolean {
-        val whole = library.whole(entry.id) ?: return false
+        val whole = library.leaving(entry.id) ?: return false
         val digest = whole.digest + whole.fileDigest
         val request = contents.requests[entry.id]?.takeIf { it.digest == digest } ?: Request(UUID.randomUUID().toString(), digest)
         contents.requests[entry.id] = request
@@ -669,8 +669,9 @@ class MacSync internal constructor(private val session: MobileSession, private v
     private suspend fun change(entry: LocalLibrary.Entry, client: MacClient): Boolean {
         var pair = contents.pairs[entry.id] ?: return false
         if (entry.rev == pair.rev && !pair.isHeld) return false
-        val whole = library.whole(entry.id) ?: return false
-        val digest = whole.digest + whole.fileDigest
+        // Compared without reading the files.
+        val known = library.digests(entry.id) ?: return false
+        val digest = known.content + known.files
         if (pair.content == digest) {
             // Only its place on the shelf changed. If the Mac has a newer text, nothing stands in its way.
             contents.pairs[entry.id] = pair.copy(rev = entry.rev, isHeld = false)
@@ -678,6 +679,7 @@ class MacSync internal constructor(private val session: MobileSession, private v
         }
         // Its text came to be before both sides met, and nobody knows from which one.
         if (pair.text.isEmpty() && pair.content != null || pair.refused == digest) return false
+        val whole = library.leaving(entry.id) ?: return false
         val request = pair.request?.takeIf { it.digest == digest } ?: Request(UUID.randomUUID().toString(), digest)
         contents.pairs[entry.id] = pair.copy(request = request)
         val outcome = send(entry, whole, if (pair.isHeld) "" else pair.text, request.id, client)
@@ -703,28 +705,38 @@ class MacSync internal constructor(private val session: MobileSession, private v
 
     private inline fun <reified T> payload(value: T) = MacShare.format.encodeToJsonElement(value) as JsonObject
 
-    private suspend fun send(entry: LocalLibrary.Entry, whole: LocalLibrary.Whole, base: String, request: String, client: MacClient): String {
-        val files = withContext(session.background) { whole.files.map { MacShare.File(it.name, fingerprint(it.data), it.data.size.toLong()) to it.data } }
+    private suspend fun send(entry: LocalLibrary.Entry, whole: LocalLibrary.Leaving, base: String, request: String, client: MacClient): String {
+        val files = whole.files.map { MacShare.File(it.name, it.digest, it.file.length()) to it.file }
+        val change = payload(MacShare.Change(entry.id, request, base, false, whole.title, whole.body, entry.category, entry.source, entry.link, entry.author,
+                                             entry.published, entry.created, entry.seconds, entry.summary, files.map { it.first }.filter { it.size > 0 }))
+        fits(change)
         // Written down first, so that the same request goes out again after a sudden end.
         save()
-        for ((one, data) in files) if (data.isNotEmpty()) put(one, data, client)
-        val change = MacShare.Change(entry.id, request, base, false, whole.title, whole.body, entry.category, entry.source, entry.link, entry.author,
-                                     entry.published, entry.created, entry.seconds, entry.summary, files.map { it.first }.filter { it.size > 0 })
-        return client.call<MacShare.Done>("change", payload(change)).outcome
+        for ((one, file) in files) if (one.size > 0) put(one, file, client)
+        return client.call<MacShare.Done>("change", change).outcome
+    }
+
+    /** The Mac closes the connection on a larger request, which would look like a Mac that went away. */
+    private fun fits(request: JsonObject) {
+        if (request.toString().toByteArray().size > MacShare.REQUEST) throw ReadingProblem(ReadingProblem.Kind.REFUSED, 413)
     }
 
     @Serializable
     private class Size(val size: Long)
 
-    private suspend fun put(one: MacShare.File, data: ByteArray, client: MacClient) {
-        var offset = 0
+    private suspend fun put(one: MacShare.File, file: File, client: MacClient) {
+        var offset = 0L
         var resets = 0
-        while (offset < data.size) {
-            val part = withContext(session.background) { Base64.getEncoder().encodeToString(data.copyOfRange(offset, minOf(offset + MacShare.SENT, data.size))) }
+        while (offset < one.size) {
+            val part = withContext(session.background) {
+                val bytes = ByteArray(minOf(one.size - offset, MacShare.SENT.toLong()).toInt())
+                RandomAccessFile(file, "r").use { it.seek(offset); it.readFully(bytes) }
+                Base64.getEncoder().encodeToString(bytes)
+            }
             val answer: Size = client.call("put", fields("digest" to text(one.digest), "size" to JsonPrimitive(one.size), "offset" to JsonPrimitive(offset), "data" to text(part)))
             if (answer.size <= offset) resets += 1
-            if (resets >= 3 || answer.size !in 0..data.size) throw ReadingProblem(ReadingProblem.Kind.UNREADABLE)
-            offset = answer.size.toInt()
+            if (resets >= 3 || answer.size !in 0..one.size) throw ReadingProblem(ReadingProblem.Kind.UNREADABLE)
+            offset = answer.size
         }
     }
 
@@ -767,7 +779,9 @@ class MacSync internal constructor(private val session: MobileSession, private v
         contents.pairs[entry.id] = pair.copy(request = request)
         save()
         note = note.copy(request = request.id)
-        val answer: MacShare.Noted = client.call("note", payload(note))
+        val sent = payload(note)
+        fits(sent)
+        val answer: MacShare.Noted = client.call("note", sent)
         val missed = answer.missed.toSet()
         val now = contents.pairs[entry.id] ?: return false
         var agreed = now.base ?: return false
@@ -830,8 +844,8 @@ class MacSync internal constructor(private val session: MobileSession, private v
         val store = library.studies
         val name = contents.library
         if (name.isEmpty()) return
-        val mine = store.held().toMutableMap()
-        val known = store.synced(name)
+        val mine = withContext(session.background) { store.held() }.toMutableMap()
+        val known = withContext(session.background) { store.synced(name) }
         val there = theirs.projects.associateBy { PhoneResearch.nameOfMac(it.id) }
         var brought = false
         for (id in (there.keys + mine.keys).sorted()) {
@@ -845,7 +859,7 @@ class MacSync internal constructor(private val session: MobileSession, private v
                 val wanted = other?.lines.orEmpty().filter { have[it.key] != it.value }.keys.sorted()
                 if (wanted.isNotEmpty()) {
                     val part: MacShare.StudyPart = client.call("research_get", fields("id" to text(macName), "lines" to JsonArray(wanted.map(::JsonPrimitive))))
-                    store.receive(id, part.lines.map { it.toByteArray() }, other?.lines?.keys.orEmpty())
+                    withContext(session.background) { store.receive(id, part.lines.map { it.toByteArray() }, other?.lines?.keys.orEmpty()) }
                     brought = true
                 }
                 var batch = mutableListOf<String>()
@@ -864,20 +878,20 @@ class MacSync internal constructor(private val session: MobileSession, private v
                 }
                 hand()
                 // Texts after the lines, which say whether a text is still wanted.
-                if (other != null || id in mine) mine[id] = store.held(id)
+                if (other != null || id in mine) mine[id] = withContext(session.background) { store.held(id) }
                 val here = mine[id]?.texts.orEmpty()
                 val far = other?.texts.orEmpty().toSet()
                 for (digest in (far - here).sorted()) {
                     val part: MacShare.StudyPart = client.call("research_get", fields("id" to text(macName), "text" to text(digest)))
                     val data = part.text?.let { try { Base64.getDecoder().decode(it) } catch (_: IllegalArgumentException) { throw ReadingProblem(ReadingProblem.Kind.UNREADABLE) } } ?: continue
-                    store.receive(id, data)
+                    withContext(session.background) { store.receive(id, data) }
                     brought = true
                 }
                 for (digest in (here - far).sorted()) {
-                    val data = store.textData(id, digest) ?: continue
+                    val data = withContext(session.background) { store.textData(id, digest) } ?: continue
                     client.call<MacShare.StudyPart>("research_put", fields("id" to text(macName), "text" to text(Base64.getEncoder().encodeToString(data))))
                 }
-                if (id in mine) store.remember(id, name)
+                if (id in mine) withContext(session.background) { store.remember(id, name) }
             } catch (problem: ReadingProblem) {
                 // The trouble lies in this one project, and the others go on.
                 if (!problem.isRefusal(400, 404, 409, 413)) throw problem

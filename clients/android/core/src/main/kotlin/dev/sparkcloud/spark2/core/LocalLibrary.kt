@@ -605,6 +605,19 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     internal class Whole(val title: String, val body: String, val files: List<NamedFile>, val digest: String, val fileDigest: String)
 
+    /** An article on its way to the Mac. Its files stay on disk until they are sent. */
+    internal class Leaving(val title: String, val body: String, val files: List<Piece>, val digest: String, val fileDigest: String)
+
+    internal class Piece(val name: String, val digest: String, val file: File)
+
+    internal suspend fun leaving(id: String): Leaving? = work {
+        val entry = entries[id] ?: return@work null
+        val body = text(entry)
+        val files = entry.files.map { Piece(it.name, it.digest, File(File(folder(id), "files"), it.digest)) }
+        if (files.any { !it.file.isFile }) throw Problem(Problem.Kind.MISSING)
+        Leaving(entry.title, body, files, digest(entry.title, body), fileDigest(entry.files.map { it.name to it.digest }))
+    }
+
     internal suspend fun all(): List<Entry> = work { entries.values.sortedWith(compareBy({ it.created }, { it.id })) }
 
     internal suspend fun linked(link: String, known: Set<String>, origin: String): String? = work {
@@ -1258,15 +1271,16 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     /** Stores a finished report. The same one again changes nothing. */
     internal suspend fun report(id: String, title: String, body: String, summary: String, writer: String, sources: List<String>, accounts: Set<String>,
                                 category: String = "报告", source: String = "复盘"): Entry = work {
+        val fromMac = sources.any { entries[it]?.origin == MAC }
         entries[id] ?: create(Entry(id = id, title = title.firstPoints(TITLE_LIMIT), rev = 1, created = clock(), updated = clock(), category = category, source = source, summary = summary.firstPoints(160),
-                                    writer = writer.ifEmpty { null }, origin = origin(accounts), sources = sources), body, emptyList())
+                                    writer = writer.ifEmpty { null }, origin = origin(if (fromMac) accounts + MAC else accounts), sources = sources), body, emptyList())
     }
 
     /** Adds answers to the end of an article. Those made of the words of an account must not reach another one. Null when it is gone. */
     internal suspend fun append(turns: List<DiscussPrompt.Turn>, id: String, accounts: Set<String>): Entry? = work {
         val entry = entries[id]?.takeIf { !it.archived } ?: return@work null
         replace(entry, entry.title, FollowUp.appending(text(entry), turns)) {
-            it.copy(updated = entry.updated, summary = entry.summary, isEdited = true, origin = origin(accounts + listOfNotNull(entry.origin) - LibrarySync.EPISODE - MAC) ?: entry.origin)
+            it.copy(updated = entry.updated, summary = entry.summary, isEdited = true, origin = origin(accounts + listOfNotNull(entry.origin) - LibrarySync.EPISODE) ?: entry.origin)
         }
     }
 

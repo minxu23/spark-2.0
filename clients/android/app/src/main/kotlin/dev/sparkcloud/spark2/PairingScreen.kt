@@ -105,6 +105,7 @@ private fun Confirmation(session: MobileSession, link: PairingLink, label: Strin
         Field(label, rename, "设备名")
         Meta(if (isMac) "Mac 上会显示这个名字。" else "电脑上会显示这个名字。")
     }
+    if (isMac && session.mac?.state?.value?.isPaired == true) Note("配对成功后，会换掉现在配对的 Mac，手机上的内容从此和新的这台同步。")
     if (isMac) Meta("Mac 资料库里的文章、划线笔记和研究项目会同步到这部手机，手机上收集和改过的也会传回 Mac。凭据加密后存在这部手机上，超过30天没有联系需要重新配对。")
     else {
         Toggle("在这台设备上保持连接", "凭据加密后存在这台设备上，30天内有效。不打开时，退出 App 后需要重新配对。", remember, change = keep)

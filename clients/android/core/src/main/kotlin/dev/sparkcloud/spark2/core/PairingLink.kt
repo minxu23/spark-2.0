@@ -91,7 +91,8 @@ class LinkProblem(val kind: Kind) : IllegalArgumentException(kind.words) {
  */
 class PairingLink(val service: ServiceMode, val route: ServiceRoute, val code: String) {
     init {
-        if (!code.matches(CODE)) throw LinkProblem(LinkProblem.Kind.DAMAGED)
+        // A Mac always names its certificate. A link without one would let any server on the internet pose as the person's Mac.
+        if (!code.matches(CODE) || service == ServiceMode.PERSONAL && route.certificate == null) throw LinkProblem(LinkProblem.Kind.DAMAGED)
     }
 
     override fun toString() = "PairingLink(${service.key})"
