@@ -889,6 +889,17 @@ public actor LocalLibrary {
         return entries.values.filter { $0.link == link && !$0.archived && !known.contains($0.id) && ($0.origin == nil || $0.origin == origin) }.map(\.id).min()
     }
 
+    /// The one article of a subscription here that an article of the Mac is the same as. Nil when that is not certain.
+    /// Some feeds give all their articles one link, so the day or the title has to fit as well.
+    func twin(of new: MacShare.Article) throws -> Entry? {
+        try load()
+        guard let link = new.link, !link.isEmpty else { return nil }
+        let same = entries.values.filter { $0.id != new.id && $0.link == link && !$0.archived }
+        guard same.count == 1, let one = same.first, one.feed != nil, one.origin == nil else { return nil }
+        let isSameDay = if let own = one.published, let there = new.published { abs(own - there) <= 129_600 } else { false }
+        return isSameDay || one.title == new.title ? one : nil
+    }
+
     /// The title of an article that the person deleted for good.
     func deleted(_ id: String) throws -> String? {
         try load()

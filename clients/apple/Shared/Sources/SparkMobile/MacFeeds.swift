@@ -1,0 +1,145 @@
+import Foundation
+import SparkCore
+
+/// The subscriptions of this device and of the person's own Mac, kept alike when the person wants that.
+///
+/// Nothing is ever taken for left because it is missing. Either side says by name what a person left, so a new and empty phone,
+/// a list that was lost and one that cannot be read all take nothing away from the other side.
+extension MacSync {
+    /// With the switch off, both sides keep what they have. When it goes on again, the lists are joined anew.
+    public func setSyncsFeeds(_ on: Bool) {
+        guard load(), on != (contents.syncsFeeds == true) else { return }
+        forgetFeeds()
+        contents.syncsFeeds = on ? true : nil
+        feedState = FeedState(isOn: on)
+        do { try save() } catch { feedState.problem = "这个选择没有存下，请检查剩余空间。" }
+        if on { Task { await run() } }
+    }
+
+    func forgetFeeds() {
+        (contents.syncsFeeds, contents.feeds, contents.feedsLeft) = (nil, nil, nil)
+        feedState = FeedState()
+    }
+
+    /// The person left it here.
+    func left(_ feed: Feed) {
+        guard load(), contents.syncsFeeds == true, let agreed = contents.feeds?.removeValue(forKey: feed.id.uuidString) else { return }
+        contents.feedsLeft = (contents.feedsLeft ?? []) + [agreed.union(Self.keys(feed))]
+        feedState.shared = contents.feeds?.count ?? 0
+        do { try save() } catch { feedState.problem = "退订没有存下，Mac 上可能还在。请检查剩余空间。" }
+    }
+
+    func isShared(_ feed: UUID) -> Bool { contents.syncsFeeds == true && contents.feeds?[feed.uuidString] != nil }
+
+    private static func keys(_ feed: Feed) -> Set<String> { Set([feed.address, feed.feed].compactMap { $0 }.map(FeedKey.of)) }
+    private static func isSecret(_ feed: Feed) -> Bool { [feed.address, feed.feed].compactMap { $0 }.contains(where: PrivateAddress.looks) }
+
+    /// Its addresses here and those that the Mac knew it by.
+    private func known(_ feed: Feed) -> Set<String> { Self.keys(feed).union(contents.feeds?[feed.id.uuidString] ?? []) }
+
+    func feeds(_ client: MacClient) async throws {
+        guard contents.syncsFeeds == true, let own = session?.subscriptions, own.open() else { return }
+        func ask(_ change: MacShare.FeedChange) async throws -> MacShare.Feeds {
+            try await client.call(MacShare.Operation.feeds.rawValue, Self.payload(change))
+        }
+        do {
+            var answer = try await ask(.init())
+            guard contents.syncsFeeds == true else { return }
+            func isThere(_ keys: Set<String>) -> Bool { answer.feeds.contains { !keys.isDisjoint(with: $0.addresses.map(FeedKey.of)) } }
+
+            // What a person left on the Mac or on another device.
+            let gone = Set(answer.gone.map(FeedKey.of))
+            for feed in own.feeds where contents.feeds?[feed.id.uuidString] != nil {
+                let keys = known(feed)
+                guard !isThere(keys), !gone.isDisjoint(with: keys) else { continue }
+                own.remove(feed.id, tells: false)
+                if !own.feeds.contains(where: { $0.id == feed.id }) { contents.feeds?[feed.id.uuidString] = nil }
+            }
+
+            // What a person did here. One whose feed is still to be found waits, because the Mac may have it under that address.
+            let left = contents.feedsLeft ?? []
+            let remove = left.filter { keys in isThere(keys) && !own.feeds.contains { !known($0).isDisjoint(with: keys) } }
+            let new = own.feeds.filter { feed in
+                contents.feeds?[feed.id.uuidString] == nil && (feed.feed != nil || feed.failure != nil) && !Self.isSecret(feed) && !isThere(known(feed))
+            }
+            if !remove.isEmpty || !new.isEmpty {
+                answer = try await ask(.init(add: new.map { feed in
+                    .init(addresses: [feed.feed, feed.address].compactMap { $0 }, title: feed.title, kind: feed.kind, group: feed.group, skipsShorts: feed.skipsShorts)
+                }, remove: remove.map { $0.sorted() }))
+                // Turned off meanwhile.
+                guard contents.syncsFeeds == true else { return }
+                // The Mac may keep one to itself or not take it. It is not offered again and again.
+                for feed in new { agree(feed, []) }
+            }
+            // What was left while the Mac answered waits for the next round.
+            contents.feedsLeft = Array((contents.feedsLeft ?? []).dropFirst(left.count))
+
+            var isNew = false
+            for row in answer.feeds {
+                let keys = Set(row.addresses.map(FeedKey.of))
+                if let feed = own.feeds.first(where: { !known($0).isDisjoint(with: keys) }) {
+                    agree(feed, keys)
+                } else if contents.feedsLeft?.contains(where: { !$0.isDisjoint(with: keys) }) != true, let feed = own.bring(row) {
+                    agree(feed, keys)
+                    isNew = true
+                }
+            }
+            // From this first look on, whatever is newer comes in.
+            if isNew { Task { await own.checkIfDue() } }
+            let ids = Set(own.feeds.map(\.id.uuidString))
+            contents.feeds = (contents.feeds ?? [:]).filter { ids.contains($0.key) }
+            feedState = FeedState(isOn: true, shared: contents.feeds?.count ?? 0, secretThere: answer.secret, secretHere: own.feeds.count { Self.isSecret($0) && !isShared($0.id) }, unreadable: answer.unreadable)
+            try save()
+        } catch ReadingProblem.refused(404, _) {
+            feedState.problem = "Mac 上的 Spark 还不会同步订阅，请先更新它。"
+        } catch let ReadingProblem.refused(503, reason) {
+            // While the Mac collects, its list stays as it is. The next round asks again.
+            feedState.problem = reason == "busy" ? "Mac 正在收录或整理，结束后会接着同步订阅。" : "Mac 上的订阅现在读不出来，两边都没有动。"
+        }
+    }
+
+    /// Someone may leave it while the Mac answers.
+    private func agree(_ feed: Feed, _ keys: Set<String>) {
+        guard let now = session?.subscriptions?.feeds.first(where: { $0.id == feed.id }) else {
+            contents.feedsLeft = (contents.feedsLeft ?? []) + [Self.keys(feed).union(keys)]
+            return
+        }
+        contents.feeds = (contents.feeds ?? [:]).merging([now.id.uuidString: known(now).union(keys)]) { $1 }
+    }
+
+    // MARK: Articles that both sides collected
+
+    /// The same article came from a subscription here before the Mac handed it over. The one that nobody worked on goes into the trash,
+    /// and that it was read goes on with the other.
+    func replace(with new: MacShare.Article) async throws {
+        guard let store = session?.local?.store, let old = try await library.twin(of: new), !Self.isTouched(old, store.states[old.id]) else { return }
+        let was = store.record(.init(kind: .doc, id: old.id))
+        try await library.setArchived(old.id, true)
+        if was.read != nil || was.moved != nil || was.stayed != nil {
+            store.change(.init(kind: .doc, id: new.id), tells: false) { ($0.read, $0.moved, $0.stayed) = (was.read, was.moved, was.stayed) }
+        }
+    }
+}
+
+extension Subscriptions {
+    /// Whether leaving it here leaves it on the Mac as well.
+    public func isShared(_ id: UUID) -> Bool { session?.mac?.isShared(id) == true }
+}
+
+/// What two addresses of the same source have in common, however they were written. Only for comparing.
+/// `FeedKey.kt` makes the same of them.
+public enum FeedKey {
+    public static func of(_ address: String) -> String {
+        guard let parts = URLComponents(string: address), var host = parts.host?.lowercased() else { return address }
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        let path = parts.percentEncodedPath.split(separator: "/").map(String.init)
+        if ["youtube.com", "m.youtube.com"].contains(host) {
+            func value(_ name: String) -> String? { parts.queryItems?.first { $0.name == name }?.value.flatMap { $0.isEmpty ? nil : $0 } }
+            if let list = value("playlist_id") ?? value("list") { return "youtube:" + list }
+            if let channel = value("channel_id") ?? (path.count >= 2 && path[0] == "channel" ? path[1] : nil) { return "youtube:" + channel }
+            host = "youtube.com"
+        }
+        let port = parts.port.map { [80, 443].contains($0) ? "" : ":\($0)" } ?? ""
+        return host + port + path.map { "/" + $0 }.joined() + (parts.percentEncodedQuery.map { $0.isEmpty ? "" : "?" + $0 } ?? "")
+    }
+}

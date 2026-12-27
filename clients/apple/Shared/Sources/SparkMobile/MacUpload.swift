@@ -67,7 +67,11 @@ extension MacSync {
     private func isWanted(_ entry: LocalLibrary.Entry, _ state: LocalLibrary.State?) -> Bool {
         guard !entry.archived, contents.refused?[entry.id] != entry.rev else { return false }
         if case .waiting = entry.page { return false }
-        return entry.feed == nil || entry.writer != nil || !entry.request.isEmpty || state.map { $0.starred || $0.later || $0.notes > 0 || !$0.tags.isEmpty } == true
+        return Self.isTouched(entry, state)
+    }
+
+    static func isTouched(_ entry: LocalLibrary.Entry, _ state: LocalLibrary.State?) -> Bool {
+        entry.feed == nil || entry.writer != nil || !entry.request.isEmpty || state.map { $0.starred || $0.later || $0.notes > 0 || !$0.tags.isEmpty } == true
     }
 
     // MARK: Texts
@@ -155,7 +159,7 @@ extension MacSync {
         }
     }
 
-    private static func payload(_ value: some Encodable) throws -> [String: any Sendable] {
+    static func payload(_ value: some Encodable) throws -> [String: any Sendable] {
         func plain(_ value: Any) -> any Sendable {
             switch value {
             case let words as String: words

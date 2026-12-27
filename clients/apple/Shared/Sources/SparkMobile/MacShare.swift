@@ -22,6 +22,36 @@ public enum MacShare {
     public enum Operation: String, Sendable {
         case library, states, article, file, put, change, note
         case research, researchGet = "research_get", researchPut = "research_put"
+        case feeds
+    }
+
+    /// One subscription, as both sides need it to begin. What a person changes about it later stays on that side.
+    public struct Feed: Codable, Sendable, Equatable {
+        /// Every address that it is known by. The first one is the one to ask.
+        public var addresses: [String]
+        public var title, kind, group: String
+        public var skipsShorts: Bool
+        public init(addresses: [String], title: String, kind: String, group: String, skipsShorts: Bool) {
+            (self.addresses, self.title, self.kind, self.group, self.skipsShorts) = (addresses, title, kind, group, skipsShorts)
+        }
+    }
+
+    /// What a device did with its subscriptions. With nothing in it, it only asks for the list.
+    public struct FeedChange: Codable, Sendable, Equatable {
+        public var add: [Feed]
+        /// The addresses of each one that a person left there.
+        public var remove: [[String]]
+        public init(add: [Feed] = [], remove: [[String]] = []) { (self.add, self.remove) = (add, remove) }
+    }
+
+    /// The subscriptions of the Mac after that. One that is missing was only left there when `gone` names it.
+    public struct Feeds: Codable, Sendable, Equatable {
+        public var feeds: [Feed]
+        /// The addresses of what a person left.
+        public var gone: [String]
+        /// How many stay on the Mac because their address is a key, and how many because only the Mac can read them.
+        public var secret, unreadable: Int
+        public init(feeds: [Feed], gone: [String], secret: Int = 0, unreadable: Int = 0) { (self.feeds, self.gone, self.secret, self.unreadable) = (feeds, gone, secret, unreadable) }
     }
 
     /// The research projects of the Mac's library, by what each side has of them. Only the names of commits and texts.

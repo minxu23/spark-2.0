@@ -35,7 +35,7 @@ struct PersonalPanel: View {
                 if let request = share.request { card(request) }
                 if share.phase == .on { pairing }
                 if !share.active.isEmpty { devices }
-                Text("Spark 开着才会同步，关掉窗口不影响。Mac 睡眠时手机连不上，醒来后会自己接着做。保险箱里的内容不会同步。")
+                Text("Spark 开着才会同步，关掉窗口不影响。Mac 睡眠时手机连不上，醒来后会自己接着做。保险箱里的内容不会同步。订阅默认不同步，要同步时在手机的「我的 Mac」里打开。")
                     .font(.callout).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             }
         }
