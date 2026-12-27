@@ -98,6 +98,15 @@ extension Article {
     }
     /// What Spark 1.0 wrote about one theme of several episodes. It stays with its programme and is no episode of it.
     var isRoundup: Bool { kind == "播客" && documents.first?.path.split(separator: "/").dropLast().contains("topics") == true }
+    /// What Spark 1.0 wrote about a whole programme, as `播客/节目/节目.md` under 「节目总结」. It is no episode of it.
+    var isShowSummary: Bool {
+        guard kind == "播客", let document = documents.first else { return false }
+        let path = document.path.split(separator: "/")
+        guard path.count >= 3, path[path.count - 3] == "播客", path[path.count - 1] == path[path.count - 2] + ".md" else { return false }
+        return document.markdown.split(whereSeparator: \.isNewline).contains {
+            $0.hasPrefix("#") && $0.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces) == "节目总结"
+        }
+    }
     /// The word that lists show for it.
     var kindWord: String { isRoundup ? "主题综述" : kind }
     var place: String {

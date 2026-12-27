@@ -54,7 +54,10 @@ struct ShelfLine:View {
                                     }
                                 }
                         }.help("播放或暂停").accessibilityLabel("播放或暂停"+item.title)
-                    } else { ShowArt(ws:ws,x:item).frame(width:47,height:47) }
+                    } else {
+                        Button { ws.catalog.drill(item.showName,workspace:ws) } label: { ShowArt(ws:ws,x:item).frame(width:47,height:47) }
+                            .accessibilityLabel("打开节目《\(item.showName)》")
+                    }
                 }
                 Button { ws.open(item) } label:{
                     HStack(spacing:16) {
@@ -89,7 +92,8 @@ struct PodcastFeature:View {
     var body:some View {
         let side = width<770 ? 86.0 : min(184,max(128,(width+(width>940 ? 212:176))*0.12))
         HStack(spacing:width<940 ? 16:25) {
-            Button { ws.open(x) } label:{ ShowArt(ws:ws,x:x).frame(width:side,height:side) }
+            Button { ws.catalog.drill(x.showName,workspace:ws) } label:{ ShowArt(ws:ws,x:x).frame(width:side,height:side) }
+                .accessibilityLabel("打开节目《\(x.showName)》")
             VStack(alignment:.leading,spacing:11) {
                 Text(x.showName+"　·　"+x.dateLabel).font(.system(size:12)).foregroundStyle(Theme.muted)
                 Button {ws.open(x)} label:{

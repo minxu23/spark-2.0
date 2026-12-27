@@ -167,7 +167,7 @@ struct TodayDay: Identifiable {
 
     init(_ workspace: Workspace, now: Date = .now) {
         self.now = now
-        let pool = workspace.articles.filter { !workspace.isFolded($0) }
+        let pool = workspace.articles.filter { !workspace.isFolded($0) && !$0.isShowSummary }
         events = TodayEvent.upcoming(pool, local: workspace.isLocal, now: now)
         if workspace.isLocal {
             brief = pool.compactMap { item -> (article: Article, date: Date)? in
