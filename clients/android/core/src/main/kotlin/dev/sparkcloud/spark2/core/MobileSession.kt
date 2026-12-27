@@ -481,9 +481,9 @@ class MobileSession(
     /** Where the reading state of paired services lies. */
     private val notes: File? = null,
     internal val standalone: Standalone? = null,
-    internal val now: () -> Long = { System.currentTimeMillis() / 1000 },
     /** Where the credential of the person's own Mac lies. Without it there is no sync with a Mac. */
     macStore: DeviceStore? = null,
+    internal val now: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
     sealed interface Pairing {
         /** The person still has to agree. Nothing was sent. */
