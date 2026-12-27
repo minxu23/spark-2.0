@@ -266,7 +266,7 @@ struct PersonalServerTests {
     @Test func anEmptyAppTakesNothingFromTheMac() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         for number in 1...30 {
-            try put("剪藏/第\(number)篇.md", "---\ntitle: \"第\(number)篇\"\ntags: [\"标签\", \"两 词\"]\nstarred: true\n---\n\n# 第\(number)篇\n\n第一段有==重要==的话[^note-1]。\n\n第\(number)段说到电网。\n\n## 读后感\n\n读完了。\n\n[^note-1]: 批注\n")
+            try put("剪藏/第\(number)篇.md", "---\ntitle: \"第\(number)篇\"\ntags: [\"标签\", \"两 词\"]\nstarred: true\n---\n\n# 第\(number)篇\n\n第一段有==重要==[^note-1]的话。\n\n第\(number)段说到电网。\n\n## 读后感\n\n读完了。\n\n[^note-1]: 批注\n")
         }
         // A cable filled the old app, so the record of the Mac tells of a phone that has everything.
         let old = root.appendingPathComponent("Local")
