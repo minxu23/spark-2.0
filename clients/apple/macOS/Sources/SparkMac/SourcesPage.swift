@@ -49,7 +49,7 @@ struct SourcesPage: View {
 
     private var sources: [Source] {
         var found = [String: Source]()
-        for article in workspace.articles where !article.source.isEmpty && !article.isShowSummary && !article.isRoundup {
+        for article in workspace.articles where !article.source.isEmpty && !article.isAbout {
             var source = found[article.source] ?? Source(id: article.source, latest: article)
             source.count += 1
             source.kinds[article.kind, default: 0] += 1

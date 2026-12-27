@@ -162,10 +162,16 @@ extension ShelfPage {
                 return (place(left.element),left.offset) < (place(right.element),right.offset)
             }.map(\.element) : items
             let family = grouped.values.compactMap(\.first).filter { $0.seriesName==x.seriesName }.sorted { $0.eventYear>$1.eventYear }
+            // What was written about the meeting and is no session of it, the summary of the whole first.
+            let shown = Set(entries.map(\.id))
+            let about = ws.articles.filter { $0.isMeetingSummary && $0.edition == x.edition && !shown.contains($0.id) }
+                .sorted { ($0.meta.agendaOrder ?? .max, $0.title) < ($1.meta.agendaOrder ?? .max, $1.title) }
+            let whole = about.first { $0.meta.agendaOrder == 0 || $0.documents.first?.markdown.contains("## 大会总结") == true }
             columns {
                 HStack {
                     link("‹　返回会议书架"){catalog.back(ws)}
                     Spacer()
+                    if let whole { link("阅读大会总结") { ws.open(whole) } }
                     if ws.isLocal,ws.jobs != nil {
                         MeetingButton(workspace:ws,articles:entries)
                         MeetingSummaryButton(workspace:ws,articles:entries)
@@ -177,6 +183,10 @@ extension ShelfPage {
                     .foregroundStyle(Theme.muted).padding(.top,6).padding(.bottom,33)
                 ForEach(Array(ordered.prefix(view.limit))){ a in details(a).id(a.id) }
                 more(items.count,"篇")
+                if !about.isEmpty {
+                    heading("总结与小结") { Text("\(about.count) 篇").font(.system(size:12)).foregroundStyle(Theme.muted) }.padding(.top,30)
+                    ForEach(about) { a in details(a).id(a.id) }
+                }
             } rail:{
                 heading("同系列会议"){EmptyView()}.padding(.bottom,14)
                 ForEach(family){ year in

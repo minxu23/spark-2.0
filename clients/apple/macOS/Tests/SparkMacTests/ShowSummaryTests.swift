@@ -82,5 +82,13 @@ import Foundation
         #expect(Set(TodayEdition(workspace).updates.map(\.title)) == ["单集", "演讲"])
         workspace.libraryScope = "播客"
         #expect(workspace.categoryItems.map(\.title) == ["单集"])
+        workspace.libraryScope = "会议"
+        #expect(workspace.categoryItems.map(\.title) == ["演讲"])
+        // They are still there for the meeting's page, and a meeting of summaries alone keeps its cover.
+        #expect(workspace.articles.filter(\.isMeetingSummary).count == 2)
+        try put("会议/只有总结的大会/只有总结的大会.md", "# 只有总结的大会\n\n## 大会总结\n\n合成。\n")
+        let again = Workspace(local: try await LocalLibrary.load(try await LocalLibrary.scan(try LibraryLocation(spark))), defaults: defaults)
+        again.libraryScope = "会议"
+        #expect(Set(again.categoryItems.map(\.title)) == ["演讲", "只有总结的大会"])
     }
 }

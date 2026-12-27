@@ -220,7 +220,7 @@ private extension Character {
             .sorted { ($0.element.meta.agendaOrder ?? .max, $0.offset) < ($1.element.meta.agendaOrder ?? .max, $1.offset) }.map(\.element)
         for item in sessions {
             // The summary is not one of the sessions.
-            if item.meta.agendaOrder == 0 { continue }
+            if item.meta.agendaOrder == 0 || item.isMeetingSummary { continue }
             counters[item.edition,default:0] += 1
             order[item.id] = counters[item.edition]
         }
@@ -309,8 +309,11 @@ extension Workspace {
     func noted(_ item:Article) -> Bool {
         item.hasNotes || !item.remark.isEmpty || item.documents.contains { journal?.annotated($0.path) == true }
     }
+    /// The meetings that have sessions. Only there do summaries stand apart, so that no meeting loses its cover.
+    var meetingsWithSessions:Set<String> { Set(articles.lazy.filter { $0.kind == "会议" && !$0.isMeetingSummary }.map(\.edition)) }
     var categoryItems:[Article] {
-        let filtered=articles.filter { jobs?.organization.entries[$0.id]?.folded != true && (!($0.isShowSummary || $0.isRoundup) || !shelfQuery.isEmpty) && $0.kind == libraryScope && (place=="全部" || $0.place==place) && (ownership=="全部" || $0.ownership==ownership) }
+        let sessions = libraryScope == "会议" && shelfQuery.isEmpty ? meetingsWithSessions : []
+        let filtered=articles.filter { jobs?.organization.entries[$0.id]?.folded != true && (!($0.isShowSummary || $0.isRoundup) || !shelfQuery.isEmpty) && !(!sessions.isEmpty && $0.isMeetingSummary && sessions.contains($0.edition)) && $0.kind == libraryScope && (place=="全部" || $0.place==place) && (ownership=="全部" || $0.ownership==ownership) }
         guard libraryScope=="信息",let jobs else {return filtered}
         let groups=Dictionary(grouping:jobs.subscriptions.filter{$0.kind=="信息"},by:\.title)
         return filtered.map { item in

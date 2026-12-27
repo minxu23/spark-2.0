@@ -111,7 +111,9 @@ extension Article {
     var isMeetingSummary: Bool {
         guard kind == "会议", let document = documents.first else { return false }
         let path = document.path.split(separator: "/")
-        guard path.count >= 3, path.contains("会议") else { return false }
+        // Talks lie in folders of their own, and their texts need not be read.
+        guard path.count >= 3, path.contains("会议"), !["speech", "notes", "transcripts"].contains(path[path.count - 2]) else { return false }
+        if meta.agendaOrder == 0 { return true }
         let named = path[path.count - 1] == path[path.count - 2] + ".md"
         return document.markdown.split(whereSeparator: \.isNewline).contains {
             guard $0.hasPrefix("#") else { return false }
