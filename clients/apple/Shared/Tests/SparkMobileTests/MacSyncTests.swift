@@ -362,6 +362,9 @@ actor FakeMac {
         try await library.setArchived(id, false)
         await sync.run()
         #expect(await mac.changes.map(\.id) == [id])
+        // The Mac lists it again, and the two have something in common once more.
+        await put([Self.copy("甲", "合成的一篇。")])
+        await sync.run()
         // And it can be thrown away again.
         try await library.setArchived(id, true)
         await sync.run()
