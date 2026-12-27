@@ -367,7 +367,9 @@ final class Workspace {
             let index = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id,$0) })
             return recentlyRead.compactMap { index[$0] }
         }
+        let sessions = shelfQuery.isEmpty && ["全部", "会议"].contains(libraryScope) ? meetingsWithSessions : []
         let results = candidates.filter { item in
+            if !sessions.isEmpty && item.isMeetingSummary && sessions.contains(item.edition) { return false }
             guard place == "全部" || item.place == place,
                   ownership == "全部" || item.ownership == ownership else { return false }
             // A programme's summary is found by searching for it, and stands in no list of issues.
