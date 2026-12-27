@@ -69,6 +69,8 @@ public struct FocusTopic: Codable, Sendable, Equatable, Identifiable {
         /// The accounts of services whose articles went into `topics`.
         var accounts = Set<String>()
         var problem: String?
+        /// The chosen `ProjectOrder`. Nil before anything was chosen.
+        var order: String?
     }
 
     public enum Status: Equatable, Sendable {
@@ -97,6 +99,11 @@ public struct FocusTopic: Codable, Sendable, Equatable, Identifiable {
     public var fromWeb: Bool { saved.fromWeb }
     public var isWorking: Bool { step != nil }
     public var dropped: [String] { saved.dropped }
+    /// It counts from the next run on. Choosing pays for nothing.
+    public var order: ProjectOrder {
+        get { saved.order.flatMap(ProjectOrder.init) ?? .rising }
+        set { change { $0.order = newValue.rawValue } }
+    }
 
     // MARK: Keeping
 
@@ -195,7 +202,8 @@ public struct FocusTopic: Codable, Sendable, Equatable, Identifiable {
             if answer.status == 200 { answered.withLock { $0 = true } }
             return answer
         }
-        let search = saved.usesWeb ? FocusSearch(client) : nil
+        var search = saved.usesWeb ? FocusSearch(client) : nil
+        search?.order = order
         round += 1
         let mine = round
         step = "正在挑选最近读过的内容"
