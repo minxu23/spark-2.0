@@ -9,7 +9,7 @@ struct ToolbarIcon: View {
         "person.crop.circle":"我的", "bookmark":"稍后再读", "number":"主题", "doc.text":"报告",
         "slider.horizontal.3":"设置", "xmark":"关闭"]
     static let icons: [String: NSImage] = {
-        guard let url = Bundle.module.url(forResource: "SparkGlyphs", withExtension: "json"),
+        guard let url = Bundle.spark.url(forResource: "SparkGlyphs", withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let paths = try? JSONDecoder().decode([String:String].self, from: data) else { return [:] }
         return paths.compactMapValues { path in

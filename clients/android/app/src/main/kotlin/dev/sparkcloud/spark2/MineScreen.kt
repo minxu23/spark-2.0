@@ -162,6 +162,10 @@ private val PARTS = listOf(
     Part("ZXing", "ZXing authors", R.raw.apache),
     Part("commonmark-java", "Atlassian Pty Ltd", R.raw.bsd),
     Part("PdfBox-Android", "Apache Software Foundation、Tom Roush", R.raw.apache),
+    Part("Apache PDFBox（NOTICE）", "The Apache Software Foundation", R.raw.pdfbox_notice),
+    Part("Liberation Sans 字体", "Google、Red Hat", R.raw.ofl_liberation),
+    Part("autolink-java", "Robin Stocker", R.raw.mit_autolink),
+    Part("Public Suffix List", "Mozilla 及贡献者。原文件见 github.com/publicsuffix/list", R.raw.mpl),
     Part("Bouncy Castle", "The Legion of the Bouncy Castle Inc.", R.raw.bouncycastle),
     Part("KaTeX、mhchem 等公式组件", "Khan Academy and others", null),
     Part("霞鹜文楷、思源黑体", "LXGW and Adobe", null, "OFL.txt"))

@@ -6,7 +6,7 @@ struct ThemeArtwork: View {
     @MainActor static let images: [AppPalette:NSImage] = {
         var result: [AppPalette:NSImage] = [:]
         for p in AppPalette.allCases {
-            if let file = Bundle.module.url(forResource: p.title, withExtension: "png", subdirectory: "ThemeArt") {
+            if let file = Bundle.spark.url(forResource: p.title, withExtension: "png", subdirectory: "ThemeArt") {
                 result[p] = NSImage(contentsOf: file)
             }
         }

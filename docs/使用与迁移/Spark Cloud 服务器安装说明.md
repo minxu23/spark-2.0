@@ -93,6 +93,8 @@ sudo spark-cloud episodes
 
 之后每位成员在网页「我的 → 整理节目的模型」选择自己的模型，填写自己的密钥。翻译和小结的费用由模型服务商向成员收取。没有选模型的成员只得到文字稿。
 
+两个转写模型是 NVIDIA 的 Parakeet TDT 0.6B v3（按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用）和 Silero VAD（MIT）。
+
 YouTube 经常改版，取字幕突然都失败时，再运行一次这条命令，会更新到最新的工具。已经下载的模型不会重新下载。不再需要时用 `--remove` 移除。
 
 ### 更换管理员令牌
