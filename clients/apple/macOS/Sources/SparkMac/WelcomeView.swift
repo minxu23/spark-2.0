@@ -42,7 +42,7 @@ struct WelcomeView: View {
                 .padding(.top,size.size.height * 0.09)
                 .frame(width:width,alignment:.leading)
                 .background {
-                    if let url = Bundle.module.url(forResource:"海边书房",withExtension:"png"),
+                    if let url = Bundle.spark.url(forResource:"海边书房",withExtension:"png"),
                        let art = NSImage(contentsOf:url) {
                         Image(nsImage:art).resizable().scaledToFill()
                         .frame(width:width,height:size.size.height).clipped()

@@ -7,7 +7,7 @@ extension AppIcon {
             let image = NSImage(size: NSSize(width: 256, height: 256))
             // 小图去掉了细节，供系统在 32 点及以下选用。
             for (name, points) in [(icon.title, 256), (icon.title + "-小", 32)] {
-                guard let file = Bundle.module.url(forResource: name, withExtension: "png", subdirectory: "AppIcons"),
+                guard let file = Bundle.spark.url(forResource: name, withExtension: "png", subdirectory: "AppIcons"),
                       let data = try? Data(contentsOf: file),
                       let picture = NSBitmapImageRep(data: data) else { continue }
                 picture.size = NSSize(width: points, height: points)
