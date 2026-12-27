@@ -15,12 +15,19 @@ struct FocusSearch: Sendable {
         let name, about: String
         let stars: Int
         let link: URL
+        var created: Date?
+
+        /// Stars a day since it was made. GitHub's search does not say how many came lately.
+        func pace(_ now: Date) -> Int? {
+            created.map { Int((Double(stars) / max(1, now.timeIntervalSince($0) / 86_400)).rounded()) }
+        }
     }
 
     /// Searches that one topic may cost at most.
     static let uses = 2
 
     let client: ModelClient
+    var order = ProjectOrder.rising
 
     init?(_ client: ModelClient) {
         guard Self.works(with: client.choice.provider) else { return nil }
@@ -138,13 +145,14 @@ struct FocusSearch: Sendable {
         return (message?["content"] as? String ?? "", Set(pages))
     }
 
-    /// GitHub's search for repositories of the last three months, by stars. It gets one English key word.
-    static func request(_ word: String, now: Date) -> URLRequest? {
+    /// GitHub's search by stars, of repositories made in the last three months, or for mature ones of any age that were
+    /// still worked on then. It gets one English key word. The pace is sorted here, out of the thirty with the most stars.
+    static func request(_ word: String, order: ProjectOrder = .rising, now: Date) -> URLRequest? {
         let word = String(word.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "-" ? Character($0) : " " }).split(separator: " ").joined(separator: " ")
         guard !word.isEmpty, word.count <= 40, var parts = URLComponents(string: "https://api.github.com/search/repositories") else { return nil }
         let since = LibraryText.day(now.addingTimeInterval(-90 * 86_400))
-        parts.queryItems = [.init(name: "q", value: "\"\(word)\" created:>\(since) stars:>100"), .init(name: "sort", value: "stars"),
-                            .init(name: "order", value: "desc"), .init(name: "per_page", value: "6")]
+        parts.queryItems = [.init(name: "q", value: "\"\(word)\" \(order == .mature ? "pushed" : "created"):>\(since) stars:>100"), .init(name: "sort", value: "stars"),
+                            .init(name: "order", value: "desc"), .init(name: "per_page", value: "30")]
         guard let url = parts.url else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 30)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -156,14 +164,36 @@ struct FocusSearch: Sendable {
         // The first word that finds something. GitHub allows ten searches a minute without a key.
         for word in words.prefix(2) {
             try Task.checkCancellation()
-            guard let request = Self.request(word, now: now) else { continue }
+            guard let request = Self.request(word, order: order, now: now) else { continue }
             let found = (try await send(request)["items"] as? [[String: Any]] ?? []).compactMap { item -> Repository? in
                 guard let name = item["full_name"] as? String, let address = item["html_url"] as? String, address.hasPrefix("https://github.com/"),
                       let link = URL(string: address) else { return nil }
-                return Repository(name: name, about: String((item["description"] as? String ?? "").prefix(200)), stars: item["stargazers_count"] as? Int ?? 0, link: link)
+                return Repository(name: name, about: String((item["description"] as? String ?? "").prefix(200)), stars: item["stargazers_count"] as? Int ?? 0, link: link,
+                                  created: (item["created_at"] as? String).flatMap { try? Date($0, strategy: .iso8601) })
             }
-            if !found.isEmpty { return found }
+            if !found.isEmpty { return Array(order.sorted(found, now: now).prefix(6)) }
         }
         return []
+    }
+}
+
+/// Which GitHub projects come first. Each person chooses.
+public enum ProjectOrder: String, CaseIterable, Identifiable, Sendable {
+    case rising, stars, mature
+
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .rising: "涨得快"
+        case .stars: "新项目总星数多"
+        case .mature: "成熟常用"
+        }
+    }
+
+    func sorted(_ found: [FocusSearch.Repository], now: Date) -> [FocusSearch.Repository] {
+        switch self {
+        case .rising: found.sorted { ($0.pace(now) ?? 0, $0.stars) > ($1.pace(now) ?? 0, $1.stars) }
+        case .stars, .mature: found.sorted { $0.stars > $1.stars }
+        }
     }
 }

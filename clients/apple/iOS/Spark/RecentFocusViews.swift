@@ -173,6 +173,13 @@ private struct FocusSettings: View {
                     Text(simplified: (session.spending.isOn ? session.spending.words() : "打开后才会运行。") + (session.focusModel == nil || session.focusCanSearch ? "" : "现在的模型服务没有联网搜索，换成Anthropic或OpenRouter后才能查网上的近况。"))
                 }
                 if session.recentFocus.isOn {
+                    Section {
+                        Picker("GitHub项目", selection: Binding(get: { session.recentFocus.order }, set: { session.recentFocus.order = $0 })) {
+                            ForEach(ProjectOrder.allCases) { Text(simplified: $0.title).tag($0) }
+                        }
+                    } footer: {
+                        Text(simplified: "涨得快：三个月内新建的，按平均每天涨的星数。新项目总星数多：三个月内新建的，按总星数。成熟常用：不限新旧、近三个月还在更新的，按总星数。下次更新时生效。")
+                    }
                     if !session.recentFocus.dropped.isEmpty {
                         Section("不关注的主题") {
                             ForEach(session.recentFocus.dropped, id: \.self) { name in

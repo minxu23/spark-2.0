@@ -253,6 +253,29 @@ import Testing
         #expect(focus.isOn && focus.dropped == ["甲"])
     }
 
+    @Test func eachOrderPicksItsOwnProjects() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func made(_ name: String, _ stars: Int, daysAgo: Double) throws -> FocusSearch.Repository {
+            .init(name: name, about: "", stars: stars, link: try #require(URL(string: "https://github.com/a/\(name)")),
+                  created: now.addingTimeInterval(-daysAgo * 86_400))
+        }
+        let found = [try made("old", 900, daysAgo: 90), try made("quick", 600, daysAgo: 3)]
+        #expect(ProjectOrder.rising.sorted(found, now: now).map(\.name) == ["quick", "old"])
+        #expect(ProjectOrder.stars.sorted(found, now: now).map(\.name) == ["old", "quick"])
+        func asked(_ order: ProjectOrder) -> String { FocusSearch.request("lean", order: order, now: now)?.url?.query(percentEncoded: false) ?? "" }
+        #expect(asked(.rising).contains("created:>") && asked(.mature).contains("pushed:>") && !asked(.mature).contains("created:>"))
+    }
+
+    @Test func theChosenOrderIsKept() {
+        let focus = RecentFocus()
+        focus.open(root)
+        #expect(focus.order == .rising)
+        focus.order = .mature
+        let again = RecentFocus()
+        again.open(root)
+        #expect(again.order == .mature)
+    }
+
     @Test func keyWordsCarryNoPassages() {
         #expect(FocusWriting.word("Lean 4", most: 30) == "Lean 4")
         #expect(FocusWriting.word("证明通过了检查。", most: 30) == nil && FocusWriting.word("这是从文章里抄出来的一整句话啊", most: 30) == nil)
