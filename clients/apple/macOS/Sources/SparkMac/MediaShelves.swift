@@ -44,6 +44,11 @@ extension ShelfPage {
                         HStack {
                             link("‹　返回"){catalog.back(ws)}
                             Spacer()
+                            // By folder: the episodes may name their programme differently from the summary.
+                            let folders = Set((groups[selected.showName] ?? []).compactMap(\.showFolder))
+                            if let summary = ws.articles.first(where: { $0.isShowSummary && folders.contains($0.showFolder ?? "") }) {
+                                link("阅读节目总结") { ws.open(summary) }
+                            }
                             link(on ? "取消固定":"固定节目") {
                                 if !on && catalog.shows.count>=4 { catalog.directory=true }
                                 else { catalog.pin(selected.showName,podcast:true) }
@@ -99,9 +104,9 @@ extension ShelfPage {
         if case .reading(let article) = lead {
             let side = width < 770 ? 86.0 : min(184, max(128, (width + (width > 940 ? 212 : 176)) * 0.12))
             HStack(spacing: width < 940 ? 16 : 25) {
-                Button { ws.resumePodcastReading(article) } label: {
+                Button { catalog.drill(article.showName,workspace:ws) } label: {
                     ShowArt(ws:ws,x:article).frame(width:side,height:side)
-                }.accessibilityLabel("继续阅读《\(article.title)》")
+                }.accessibilityLabel("打开节目《\(article.showName)》")
                 VStack(alignment:.leading, spacing:11) {
                     Text(article.showName+"　·　"+article.dateLabel).font(.system(size:12)).foregroundStyle(Theme.muted)
                     Button { ws.resumePodcastReading(article) } label: {

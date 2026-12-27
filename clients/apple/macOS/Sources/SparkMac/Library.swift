@@ -73,7 +73,11 @@ struct Article: Identifiable, Sendable, Codable {
 }
 
 extension Article {
-    static let shelfTabs = ["全部", "随手记", "剪藏", "论文", "会议", "播客", "信息", "报告", "简报"]
+    static let shelfTabs = ["全部", "随手记", "剪藏", "论文", "信息", "报告", "简报"]
+    /// Meetings and podcasts have rows of their own in the sidebar, and pages without the shelf's tabs.
+    static let sidebarShelves = ["会议", "播客"]
+    /// The categories named beside 「今天」.
+    static let todayKinds = ["随手记", "剪藏", "论文", "会议", "播客", "信息", "报告"]
     static let categories = ["全部", "信息", "播客", "会议", "论文", "剪藏", "随手记", "简报", "报告"]
     static let places = ["本机", "Spark Team", "云端"]
     static let shelf = ["brief","reason","grid","paper","diffusion","clip","training","note","weekly","hypothesis"]
@@ -94,6 +98,21 @@ extension Article {
     }
     /// What Spark 1.0 wrote about one theme of several episodes. It stays with its programme and is no episode of it.
     var isRoundup: Bool { kind == "播客" && documents.first?.path.split(separator: "/").dropLast().contains("topics") == true }
+    /// What Spark 1.0 wrote about a whole programme, as `播客/节目/节目.md` under 「节目总结」. It is no episode of it.
+    var isShowSummary: Bool {
+        guard kind == "播客", let document = documents.first else { return false }
+        let path = document.path.split(separator: "/")
+        guard path.count >= 3, path[path.count - 3] == "播客", path[path.count - 1] == path[path.count - 2] + ".md" else { return false }
+        return document.markdown.split(whereSeparator: \.isNewline).contains {
+            $0.hasPrefix("#") && $0.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces) == "节目总结"
+        }
+    }
+    /// The folder of the programme that a note of a podcast lies in, as `…/播客/节目`.
+    var showFolder: String? {
+        guard kind == "播客", let path = documents.first?.path.split(separator: "/"),
+              let at = path.lastIndex(of: "播客"), path.count > at + 2 else { return nil }
+        return path[...(at + 1)].joined(separator: "/")
+    }
     /// The word that lists show for it.
     var kindWord: String { isRoundup ? "主题综述" : kind }
     var place: String {

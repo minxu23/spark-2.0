@@ -120,7 +120,7 @@ struct TodayView: View {
     @ViewBuilder private var categories: some View {
         let unread = workspace.unreadByKind
         ColumnHeading("分类").padding(.top, 8)
-        ForEach(Article.shelfTabs.dropFirst().filter { $0 != "简报" }, id: \.self) { kind in
+        ForEach(Article.todayKinds, id: \.self) { kind in
             ColumnLine(title: kind, detail: unread[kind].map { "\($0) 篇未读" } ?? "", id: "today.category." + kind) {
                 workspace.resetFilters()
                 workspace.libraryScope = kind
@@ -167,7 +167,7 @@ struct TodayDay: Identifiable {
 
     init(_ workspace: Workspace, now: Date = .now) {
         self.now = now
-        let pool = workspace.articles.filter { !workspace.isFolded($0) }
+        let pool = workspace.articles.filter { !workspace.isFolded($0) && !$0.isShowSummary }
         events = TodayEvent.upcoming(pool, local: workspace.isLocal, now: now)
         if workspace.isLocal {
             brief = pool.compactMap { item -> (article: Article, date: Date)? in

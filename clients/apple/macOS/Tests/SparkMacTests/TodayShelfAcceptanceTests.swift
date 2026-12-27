@@ -103,13 +103,26 @@ struct TodayShelfAcceptanceTests {
         let defaults = try #require(UserDefaults(suiteName: testSuite("ShelfDisplay")))
         let library = LocalLibrary(location: loc, articles: [article("会议", kind: "会议", date: now)], skipped: 0)
         let workspace = Workspace(local: library, defaults: defaults)
-        workspace.libraryScope = "会议"
-        #expect(!workspace.showsGroups)
-        workspace.catalog.group("会议", true)
+        // Meetings and podcasts open on their covers, the other categories on the list.
+        workspace.libraryScope = "播客"
         #expect(workspace.showsGroups)
+        workspace.libraryScope = "论文"
+        #expect(!workspace.showsGroups)
+        workspace.catalog.group("论文", true)
+        workspace.libraryScope = "会议"
+        #expect(workspace.showsGroups)
+        workspace.catalog.group("会议", false)
+        #expect(!workspace.showsGroups)
         workspace.libraryScope = "全部"
         #expect(!workspace.showsGroups)
         let reopened = Workspace(local: library, defaults: defaults)
+        reopened.libraryScope = "会议"
+        #expect(!reopened.showsGroups)
+        reopened.libraryScope = "播客"
+        #expect(reopened.showsGroups)
+        reopened.libraryScope = "论文"
+        #expect(reopened.showsGroups)
+        reopened.catalog.group("会议", true)
         reopened.libraryScope = "会议"
         #expect(reopened.showsGroups)
     }
@@ -124,7 +137,8 @@ struct TodayShelfAcceptanceTests {
     }
 
     @Test func categorySearchAndStagedFiltersKeepTheSelection() async throws {
-        #expect(Article.shelfTabs == ["全部", "随手记", "剪藏", "论文", "会议", "播客", "信息", "报告", "简报"])
+        #expect(Article.shelfTabs == ["全部", "随手记", "剪藏", "论文", "信息", "报告", "简报"])
+        #expect(Article.sidebarShelves == ["会议", "播客"])
         let loc = try LibraryLocation(WorkflowTests().root())
         let conference = article("会议材料", kind: "会议", date: now, text: "合成电力数据")
         let clipping = article("收录材料", kind: "剪藏", date: now, text: "合成电力假设")

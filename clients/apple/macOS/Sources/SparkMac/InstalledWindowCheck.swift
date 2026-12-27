@@ -89,7 +89,7 @@ enum InstalledWindowCheck {
             model.go(.today)
             try await capture("today")
             model.go(.library)
-            for kind in Article.shelfTabs {
+            for kind in Article.shelfTabs + Article.sidebarShelves {
                 model.libraryScope = kind
                 try await capture("shelf-" + kind)
             }

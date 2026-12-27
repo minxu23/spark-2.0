@@ -86,7 +86,7 @@ struct ShelfView: View {
         let unread = items.lazy.filter { workspace.countsAsUnread($0) }.count
         let count = "\(items.count) 篇"
         if !query.isEmpty { return "「\(query)」，" + count }
-        return hasTabs && unread > 0 ? count + "，\(unread) 篇未读" : count
+        return (hasTabs || Article.sidebarShelves.contains(scope)) && unread > 0 ? count + "，\(unread) 篇未读" : count
     }
 
     @ViewBuilder private var tools: some View {
@@ -168,8 +168,8 @@ struct ShelfView: View {
         GeometryReader { size in
             VStack(alignment: .leading, spacing: 0) {
                 PageTitle(title)
-                tabs
-                PageStatus(text: "\(workspace.categoryItems.count) 篇") { tools }.padding(.bottom, 16)
+                if hasTabs { tabs }
+                PageStatus(text: Article.sidebarShelves.contains(scope) ? status(workspace.categoryItems) : "\(workspace.categoryItems.count) 篇") { tools }.padding(.bottom, 16)
                 ShelfPage(ws: workspace, width: size.size.width).id(scope)
             }
             .padding(.horizontal, min(56, max(28, (size.size.width + 212) * 0.037))).padding(.top, 20)
@@ -180,7 +180,7 @@ struct ShelfView: View {
         VStack(alignment: .leading, spacing: 0) {
             PageTitle(title)
             if !showsShared {
-                tabs.disabled(true)
+                if hasTabs { tabs.disabled(true) }
                 PageStatus(text: "") { location }.padding(.bottom, 12)
             }
             ShelfServiceResults(workspace: workspace, location: showsShared ? nil : workspace.shelfServiceLocation,
