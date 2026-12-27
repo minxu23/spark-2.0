@@ -45,7 +45,7 @@ PLIST
 if [[ "${1:-}" = --beta ]]; then
     plutil -replace CFBundleIdentifier -string local.spark2.macos.baseline14 "$app/Contents/Info.plist"
     plutil -replace CFBundleShortVersionString -string 0.1.17 "$app/Contents/Info.plist"
-    plutil -replace CFBundleVersion -string 66 "$app/Contents/Info.plist"
+    plutil -replace CFBundleVersion -string 67 "$app/Contents/Info.plist"
 fi
 plutil -lint "$app/Contents/Info.plist"
 agents="$app/Contents/Library/LaunchAgents"
@@ -57,8 +57,10 @@ mkdir -p "$plugin/Contents/MacOS"
 cp "$package/DockTile/Info.plist" "$plugin/Contents/"
 plutil -lint "$plugin/Contents/Info.plist"
 xcrun swiftc -swift-version 5 -O -target "$(uname -m)-apple-macos15.0" -module-name SparkDockTile \
+    -Xlinker -install_name -Xlinker @rpath/SparkDockTile \
     -emit-library -o "$plugin/Contents/MacOS/SparkDockTile" \
     "$package/DockTile/SparkDockTile.swift" "$package/Sources/SparkMac/AppIcon.swift"
+if [[ "${1:-}" = --beta ]]; then strip -S -x "$plugin/Contents/MacOS/SparkDockTile"; fi
 codesign --force --sign - "$plugin"
 # 系统分享菜单的扩展。它在沙盒里，只能写应用自己名下的那一个交接文件夹。
 app_id="$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")"
@@ -66,6 +68,8 @@ share="$app/Contents/PlugIns/SparkShare.appex"
 mkdir -p "$share/Contents/MacOS"
 cp "$binary_dir/SparkShare" "$share/Contents/MacOS/SparkShare"
 cp "$package/Share/Info.plist" "$share/Contents/"
+# 安装包会公开发布，去掉程序里带着本机路径的调试符号。
+if [[ "${1:-}" = --beta ]]; then strip -S -x "$app/Contents/MacOS/SparkMac" "$share/Contents/MacOS/SparkShare"; fi
 plutil -replace CFBundleIdentifier -string "$app_id.share" "$share/Contents/Info.plist"
 for key in CFBundleShortVersionString CFBundleVersion; do
     plutil -replace "$key" -string "$(plutil -extract "$key" raw "$app/Contents/Info.plist")" "$share/Contents/Info.plist"

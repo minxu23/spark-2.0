@@ -168,7 +168,7 @@ struct PDFItem: Identifiable {
             return (font.data, font.format)
         }
         guard url.host == "bundle", ["SourceHanSansCN-Medium.otf","LXGWWenKai-Regular.ttf"].contains(url.lastPathComponent),
-              let file = Bundle.module.url(forResource: url.lastPathComponent, withExtension: nil, subdirectory: "Fonts"),
+              let file = Bundle.spark.url(forResource: url.lastPathComponent, withExtension: nil, subdirectory: "Fonts"),
               let bytes = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
         return (bytes, file.pathExtension)
     }
@@ -280,7 +280,7 @@ struct RichArticle: NSViewRepresentable {
 
     static let page: String? = {
         func read(_ name: String) throws -> String {
-            guard let file = Bundle.module.url(forResource: name, withExtension: nil, subdirectory: "ReaderAssets")
+            guard let file = Bundle.spark.url(forResource: name, withExtension: nil, subdirectory: "ReaderAssets")
             else { throw CocoaError(.fileNoSuchFile) }
             return try String(contentsOf: file, encoding: .utf8)
         }

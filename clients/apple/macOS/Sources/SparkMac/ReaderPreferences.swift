@@ -96,7 +96,7 @@ final class ReaderPreferences {
 
     private static let registerBundledFonts: Void = {
         for file in ["LXGWWenKai-Regular.ttf", "SourceHanSansCN-Medium.otf"] {
-            if let url = Bundle.module.url(forResource: file, withExtension: nil, subdirectory: "Fonts") {
+            if let url = Bundle.spark.url(forResource: file, withExtension: nil, subdirectory: "Fonts") {
                 CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
             }
         }
