@@ -371,8 +371,8 @@ final class Workspace {
             guard place == "全部" || item.place == place,
                   ownership == "全部" || item.ownership == ownership else { return false }
             // A programme's summary is found by searching for it, and stands in no list of issues.
-            if item.isShowSummary && shelfQuery.isEmpty && ["全部", "播客"].contains(libraryScope) { return false }
-            if let scopedFolder { return item.source == scopedFolder && !item.isShowSummary }
+            if (item.isShowSummary || item.isRoundup) && shelfQuery.isEmpty && ["全部", "播客"].contains(libraryScope) { return false }
+            if let scopedFolder { return item.source == scopedFolder && !item.isShowSummary && !item.isRoundup }
             switch libraryScope {
             case "全部": return true
             case "会议": return item.kind == "会议" && (meetingName == nil || Meeting.name(item) == meetingName) && catalog.accepts(item,workspace:self)

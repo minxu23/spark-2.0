@@ -12,7 +12,7 @@ extension Workspace {
 
     /// Notes and reports are the person's own, and a report of today has its own state.
     func countsAsUnread(_ article: Article) -> Bool {
-        !["随手记", "报告", "简报"].contains(article.kind) && !article.isShowSummary && !isFolded(article) && !isRead(article)
+        !["随手记", "报告", "简报"].contains(article.kind) && !article.isAbout && !isFolded(article) && !isRead(article)
     }
 
     var unreadByKind: [String: Int] {
@@ -45,7 +45,7 @@ extension Workspace {
         if others { passedPicks.formUnion(pickedIDs) }
         else if now.count == 3, now.contains(where: { !isRead($0) }), !now.contains(where: { $0.id == resumed }) { return }
 
-        let all = articles.filter { !["报告", "简报"].contains($0.kind) && !$0.isShowSummary && !isFolded($0) }
+        let all = articles.filter { !["报告", "简报"].contains($0.kind) && !$0.isAbout && !isFolded($0) }
         let dates = journal?.lastReadingDates(for: recentlyRead) ?? [:]
         func choose() -> [String] {
             PickCandidate.choose(from: all.map { article in

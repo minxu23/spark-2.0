@@ -79,6 +79,15 @@ extension ShelfPage {
                     ForEach(Array(list.prefix(view.limit))) { x in details(x).id(x.id) }
                     more(list.count,"期")
                     }
+                    if let selected {
+                        let folders = Set((groups[selected.showName] ?? []).compactMap(\.showFolder))
+                        let roundups = ws.articles.filter { $0.isRoundup && folders.contains($0.showFolder ?? "") }
+                            .sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }
+                        if !roundups.isEmpty {
+                            heading("主题综述") { Text("\(roundups.count) 篇").font(.system(size:12)).foregroundStyle(Theme.muted) }.padding(.top,30)
+                            ForEach(roundups) { x in details(x).id(x.id) }
+                        }
+                    }
                 } rail:{
                     heading("我的节目"){link("全部 \(groups.count) 档　›"){change { $0.source="";$0.mode="节目" };catalog.parent=nil}}
                     HStack {
