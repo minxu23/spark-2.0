@@ -360,13 +360,8 @@ fun ShelfOverview(connection: Connection, place: Place, covered: Boolean) {
                         if (cloud == null) Spacer(Modifier.weight(1f))
                     }
                 }
-                if (square != null || session.episodes != null) item("more") {
-                    Box(Modifier.padding(top = 16.dp)) {
-                        Card {
-                            if (square != null) CardRow("公共订阅与广场", isLast = session.episodes == null) { place.look(Side.Public.LATEST) }
-                            if (session.episodes != null) CardRow("提问，或交代一件事", isLast = true) { place.tidy() }
-                        }
-                    }
+                if (square != null) item("more") {
+                    Box(Modifier.padding(top = 16.dp)) { Card { CardRow("公共订阅与广场", isLast = true) { place.look(Side.Public.LATEST) } } }
                 }
                 // At the bottom, what is not a part of the shelf.
                 item("others") {
