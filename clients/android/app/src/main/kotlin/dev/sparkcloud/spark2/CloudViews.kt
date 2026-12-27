@@ -1,5 +1,7 @@
 package dev.sparkcloud.spark2
 
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Button
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -145,10 +147,10 @@ internal fun DownloadBar(choice: DownloadChoice, /** Everything that can be chos
             // An older service does not say how large they are.
             val size = if (sizes.size == chosen.size) "约${Formatter.formatShortFileSize(LocalContext.current, sizes.sum())}，不含音频" else "不含音频"
             Bar(true, if (chosen.isEmpty()) "尚未选择" else "${chosen.size}$unit", if (chosen.isEmpty()) hint else size) {
-                PlainButton("下载到本机", if (chosen.isEmpty()) Spark.colors.muted else Spark.colors.accent) {
-                    if (chosen.isEmpty()) return@PlainButton
-                    sync.take(chosen)
-                    choice.picked = null
+                // Filled, as on the iPhone: it is what the page is for while something is ticked.
+                Button({ sync.take(chosen); choice.picked = null }, Modifier.heightIn(min = 44.dp).alpha(if (chosen.isEmpty()) 0.4f else 1f), chosen.isNotEmpty(), CircleShape,
+                       ButtonDefaults.buttonColors(Spark.colors.accent, Spark.colors.paper, Spark.colors.accent, Spark.colors.paper), contentPadding = PaddingValues(horizontal = 18.dp)) {
+                    Text("下载到本机", style = Spark.body, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
