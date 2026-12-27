@@ -87,8 +87,9 @@ private class SealedFile(context: Context, name: String) {
 }
 
 /** The connection to a service. */
-class KeystoreStore(context: Context) : DeviceStore {
-    private val file = SealedFile(context, "device")
+/** [name] tells the credential of a service from that of the person's own Mac. */
+class KeystoreStore(context: Context, name: String = "device") : DeviceStore {
+    private val file = SealedFile(context, name)
 
     override fun load(): SavedDevice? = file.load(SavedDevice::decoded)
     override fun save(device: SavedDevice): Boolean = file.save(device.encoded())
