@@ -210,6 +210,40 @@ actor FakeMac {
         #expect(sent.count == 1 && sent.first?.removed.count == 1 && sent.first?.untagged == ["一"] && sent.first?.reflection == nil)
     }
 
+    /// A new app on a phone, with a Mac that once filled another one by cable. Spark ends before it noted what had arrived.
+    @Test(arguments: [true, false]) func aSuddenEndOfTheFirstSyncTakesNothingFromTheMac(isKnown: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let copy = Self.copy("甲", "有\u{F5A0}第一处\u{F5A1}和第二处。"), id = PhoneCopy.name("甲")
+        await put([copy])
+        var state = Self.state(copy.body, notes: ["批注"]) { ($0.reflection, $0.tags, $0.starred, $0.later) = ("想法", ["标签"], true, true) }
+        state.first = .init(state)
+        let now = state
+        await mac.set { ($0.states[id], $0.takes) = (now, true) }
+        let first = session(), file = root.appending(path: "Mac/pairs.json")
+        await first.mac?.run()
+        #expect(first.mac?.contents.beganEmpty == true)
+        // As it was on the disk between the article and the next note about it, before its marks were there.
+        var lost = try #require(first.mac?.contents)
+        (lost.pairs, lost.stamp) = ([:], nil)
+        first.local?.store.change(.init(kind: .doc, id: id)) { record in
+            (record.highlights, record.reflection, record.starred, record.later) = ([], "", nil, nil)
+            record.setTags([])
+        }
+        first.local?.store.flush()
+        try JSONEncoder().encode(lost).write(to: file)
+        let whole = try #require(try await first.library?.whole(id))
+        if isKnown { await mac.set { $0.known[id] = .init(content: whole.digest, files: whole.fileDigest, isCurrent: true) } }
+
+        let second = session(), sync = try #require(second.mac)
+        await sync.run()
+        await sync.run()
+        let (noted, changed) = (await mac.notes, await mac.changes)
+        #expect(noted.isEmpty && changed.isEmpty)
+        let record = try #require(second.local).store.record(.init(kind: .doc, id: id))
+        #expect(record.highlights.map(\.quote) == ["第一处"] && record.highlights.map(\.note) == ["批注"])
+        #expect(record.reflection == "想法" && record.tags == ["标签"] && record.starred?.value == true && record.later?.value == true)
+    }
+
     @Test func aNewTextOfTheMacIsTakenWhenOnlyThePlaceOnTheShelfChanged() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         await put([Self.copy("甲", "原来的。")])

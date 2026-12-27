@@ -57,6 +57,9 @@ import SparkCore
         var refused: [String: Int]?
         /// Requests for articles that the Mac does not have yet.
         var requests: [String: Request]?
+        /// Nothing of this library was here when both sides met, so all of it came from the Mac by itself and no cable brought any.
+        /// An article without a pair then lost it to a sudden end. What it lacks was never taken away here.
+        var beganEmpty: Bool?
     }
 
     public struct Kept: Identifiable, Sendable, Equatable {
@@ -312,9 +315,13 @@ import SparkCore
 
     private func merge(_ list: MacShare.Library, _ client: MacClient) async throws {
         if list.library != contents.library {
+            let beganEmpty = try await !library.all().contains { $0.origin == PhoneCopy.origin }
             // The same articles have the same names there, and are compared by what they are.
             (contents.library, contents.pairs, contents.stamp) = (list.library, [:], nil)
             (contents.refused, contents.requests) = (nil, nil)
+            contents.beganEmpty = beganEmpty
+            // Known before the first article arrives.
+            try save()
         }
         (contents.name, name) = (list.name, list.name)
         if let items = list.items {
@@ -427,7 +434,7 @@ import SparkCore
         }
         guard let own = try await digests(row.id) else { return false }
         // Nothing was ever done with it on the Mac, so whatever comes later is new.
-        let beginning = row.state.isEmpty ? MacShare.State() : nil
+        let beginning = row.state.isEmpty || contents.beganEmpty == true ? MacShare.State() : nil
         if own == (known.content, known.files) {
             guard known.isCurrent else { return true }
             contents.pairs[row.id] = Pair(text: row.text, rev: entry.rev, base: beginning, content: own.content + own.files)
@@ -449,6 +456,7 @@ import SparkCore
         let entry = try await library.entry(row.id), known = new.known
         var pair = contents.pairs[row.id] ?? Pair(text: "", rev: 0)
         let isNew = contents.pairs[row.id] == nil
+        if isNew, contents.beganEmpty == true { pair.base = MacShare.State() }
         pair.left = new.left.isEmpty ? nil : new.left
         if let entry, let own = try await digests(row.id) {
             if own == (known.content, known.files) {

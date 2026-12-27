@@ -262,6 +262,68 @@ struct PersonalServerTests {
         #expect(try await library.all().count == 3)
     }
 
+    /// The app was deleted on the phone and another one, with nothing in it, takes its place. The old pairing is still there.
+    @Test func anEmptyAppTakesNothingFromTheMac() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        for number in 1...30 {
+            try put("剪藏/第\(number)篇.md", "---\ntitle: \"第\(number)篇\"\ntags: [\"标签\", \"两 词\"]\nstarred: true\n---\n\n# 第\(number)篇\n\n第一段有==重要==的话[^note-1]。\n\n第\(number)段说到电网。\n\n## 读后感\n\n读完了。\n\n[^note-1]: 批注\n")
+        }
+        // A cable filled the old app, so the record of the Mac tells of a phone that has everything.
+        let old = root.appendingPathComponent("Local")
+        _ = try await PhoneExport.copy(folder, to: old, load: Self.offline)
+        try store.write(Data(contentsOf: root.appendingPathComponent("phone-ledger.json")), PersonalCatalog.brought)
+        let defaults = try #require(UserDefaults(suiteName: testSuite("personal-empty"))), location = try LibraryLocation(folder), clock = clock, bin = root.appendingPathComponent("Bin")
+        var journal = ReadingJournal(location, defaults: defaults)
+        journal.setFlag("later", "local:剪藏/第1篇.md", value: true)
+        try journal.save(.init(id: "m", block: 0, start: 4, quote: "电网", comment: "想一想", total: 10, before: "说到", after: "。"), path: "剪藏/第1篇.md")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let share = PersonalShare(store: store, caches: root.appendingPathComponent("Caches"), defaults: defaults, port: 0, load: Self.offline, now: { clock.now }, discard: {
+            try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent))
+        })
+        defer { share.turnOff() }
+        share.turnOn(location)
+        func app(_ place: URL) -> MobileSession {
+            let session = MobileSession(store: Keeper(), library: SparkMobile.LocalLibrary(place), mac: Keeper(), send: SparkTransport.send, pause: { _ in try await Task.sleep(for: .milliseconds(50)) })
+            session.openLibrary()
+            return session
+        }
+        func files() throws -> [String: Data] {
+            try FileManager.default.subpathsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".md") }.reduce(into: [:]) { $0[$1] = try Data(contentsOf: folder.appendingPathComponent($1)) }
+        }
+        let first = app(old)
+        try await pair(share, first)
+        await settle(try #require(first.mac))
+        let before = try files()
+        #expect(before.count == 30)
+        first.mac?.rest()
+        try FileManager.default.removeItem(at: old)
+
+        let second = app(root.appendingPathComponent("New/Local"))
+        #expect(second.mac?.isPaired == false)
+        try await pair(share, second)
+        let sync = try #require(second.mac), library = try #require(second.library)
+        for _ in 0..<3 {
+            clock.pass(700)
+            await settle(sync)
+        }
+        #expect(share.active.count == 2)
+        #expect(try files() == before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: bin.path).isEmpty)
+        #expect(share.tally.articles == 30 && share.tally.asked == 0 && share.tally.held == 0)
+        let after = ReadingJournal(location, defaults: defaults)
+        #expect(after.flag("later", "local:剪藏/第1篇.md") == true && after.marks("剪藏/第1篇.md").map(\.quote) == ["电网"])
+        let all = try await library.all()
+        #expect(all.count == 30 && all.allSatisfy { !$0.archived } && sync.unsent.isEmpty && sync.held.isEmpty && sync.problem == nil)
+        let one = try #require(all.first { $0.title == "第1篇" }), record = try #require(second.local).store.record(.init(kind: .doc, id: one.id))
+        #expect(Set(record.highlights.compactMap(\.quote)) == ["重要", "电网"] && Set(record.tags) == ["标签", "两 词"] && record.reflection == "读完了。" && record.later?.value == true)
+        // What is thrown away in the new app goes, and only that.
+        try await library.setArchived(one.id, true)
+        clock.pass(60)
+        await settle(sync)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: bin.path) == ["第1篇.md"])
+        #expect(try files().count == 29)
+    }
+
     /// An open window holds its own copy of the reading state, taken before the phone wrote.
     @Test func anOpenWindowSeesWhatThePhoneWrote() throws {
         defer { try? FileManager.default.removeItem(at: root) }
