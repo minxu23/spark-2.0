@@ -163,7 +163,7 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
         }, Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), place.todayRows, contentPadding = PaddingValues(bottom = if (picked == null) LocalRoom.current else 100.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 item("top") {
-                    BlueTop("今天", buttons, { isCard, top -> rings(isCard, top) }, bar = if (asks) ({ BlueField("向资料库提问", send = true) { place.talk() } }) else null) {
+                    BlueTop("今天", buttons, { isCard, top -> rings(isCard, top) }, bar = if (asks) ({ BlueField("提问，或交代一件事", send = true) { place.tidy() } }) else null) {
                         Status(connection, place, if (isEmpty) "暂无资料" else unread?.let { if (it > 0) "${it}篇未读" else "全部已读" }, hasBrief = edition?.kind == Edition.Kind.BRIEF)
                         Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp, bottom = 8.dp).clipToBounds()) {
                             if (isEmpty) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -357,7 +357,7 @@ fun ShelfOverview(connection: Connection, place: Place, covered: Boolean) {
                             val shared = lists?.shared ?: 0
                             if (shared > 0) CardRow(ShelfFilter(list = ShelfFilter.Collected.SHARED).title, "${shared}篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.SHARED)) }
                             if (square != null) CardRow("公共订阅与广场") { place.look(Side.Public.LATEST) }
-                            if (session.episodes != null) CardRow("整理资料库") { place.tidy() }
+                            if (session.episodes != null) CardRow("提问，或交代一件事") { place.tidy() }
                             CardRow("废纸篓", isLast = true) { place.over = Place.Over.Trash }
                         }
                     }

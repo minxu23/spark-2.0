@@ -135,6 +135,9 @@ class Discussion internal constructor(/** Null for the library. */ val article: 
 
     fun stop() { work?.cancel() }
 
+    /** Waits for the answer that is on its way. */
+    internal suspend fun settled() { work?.join() }
+
     private suspend fun answer(question: String): Turn {
         val (client, ask) = episodes.client(desk)
         val history = now.turns.map { DiscussPrompt.Turn(it.question, it.answer) }

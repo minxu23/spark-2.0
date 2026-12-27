@@ -284,6 +284,13 @@ class Episodes internal constructor(
         if (open() && now.open.none { it.review == review }) begin(Job(Review.newId(), review.title, review = review))
     }
 
+    /** As above, with a name that the caller knows. False when the same report is on the list already or the list cannot be read. */
+    internal suspend fun start(review: Review, id: String): Boolean {
+        if (!open() || now.open.any { it.review == review }) return false
+        begin(Job(id, review.title, review = review))
+        return true
+    }
+
     private suspend fun begin(job: Job) {
         add(job)
         wish()
