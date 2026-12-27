@@ -103,6 +103,8 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
     /** What the person is writing. A word without an answer stays here. */
     var draft = ""
     private var work: Job? = null
+    /** The conversation about the library answers a question of this page. */
+    private var isAnswering = false
     private val folder = File(library.root, "Organizer")
     private var isLoaded = false
     /** One change after the other, or the record of one would be lost under that of the next. */
@@ -192,7 +194,8 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
 
     fun stop() {
         work?.cancel()
-        if (now.isAsking) episodes.discussion(null).stop()
+        // A question that the person asked on the page of the conversation goes on.
+        if (isAnswering) episodes.discussion(null).stop()
     }
 
     /** A new conversation. What was done stays among the operations. */
@@ -287,8 +290,11 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
         discussion.load()
         if (discussion.state.value.isBusy) throw Plan.Wrong("正在回答上一个问题，请稍后再问。")
         val before = discussion.state.value.turns.size
-        discussion.ask(asked)
-        discussion.settled()
+        isAnswering = true
+        try {
+            discussion.ask(asked)
+            discussion.settled()
+        } finally { isAnswering = false }
         currentCoroutineContext().ensureActive()
         val turn = discussion.state.value.turns.getOrNull(before) ?: throw Plan.Wrong(discussion.state.value.problem ?: "没有回答出来，请再问一次。")
         return Message(UUID.randomUUID().toString(), false, turn.answer, turn = turn, model = model, questions = questions + 2)
@@ -516,16 +522,27 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
                     throw failed
                 }
                 base.id
-            }; null } catch (wrong: Plan.Wrong) { wrong.words } catch (closed: LocalLibrary.Problem) { closed.words }
+            }; null } catch (failed: Exception) { words(failed) }
             change(id) { it.copy(isRunning = false, operation = made, isDirect = it.isDirect && problem == null, problem = problem) }
         }
+    }
+
+    /** Also what nobody foresaw is said on the card and does not end Spark. */
+    private fun words(failed: Exception) = when (failed) {
+        is CancellationException -> throw failed
+        is Plan.Wrong -> failed.words
+        else -> Episodes.message(failed)
     }
 
     private suspend fun perform(plan: Plan, card: Card, base: Operation) {
         load()
         val connection = session.openLibrary() ?: throw Plan.Wrong("本机资料库没有打开。")
         suspend fun begin(operation: Operation) { if (!keep(listOf(operation) + now.operations)) throw Plan.Wrong("没有存下撤销记录，所以没有改动。请检查剩余空间。") }
-        suspend fun end(result: String) { keep(now.operations.map { if (it.id == base.id) it.copy(result = result) else it }) }
+        // What was done is on the list also when there is no more room for its last words.
+        suspend fun end(change: (Operation) -> Operation) {
+            val all = now.operations.map { if (it.id == base.id) change(it) else it }
+            if (!keep(all)) _state.update { it.copy(operations = all) }
+        }
         when (plan) {
             is Plan.Marked -> {
                 val states = episodes.states()
@@ -552,7 +569,7 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
                 episodes.start(card.articles)
                 val jobs = card.articles.mapNotNull { one -> episodes.state.value.job(one.id)?.takeIf { it.isOpen }?.let { one.id to it.wish } }.toMap()
                 if (jobs.isEmpty()) throw Plan.Wrong("没有要整理的文章，可能已经整理过。")
-                keep(now.operations.map { if (it.id == base.id) it.copy(jobs = jobs, result = "已开始整理${jobs.size}篇") else it })
+                end { it.copy(jobs = jobs, result = "已开始整理${jobs.size}篇") }
             }
             is Plan.Report -> {
                 val id = Review.newId()
@@ -588,7 +605,7 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
             is Plan.Edit -> {
                 val entries = library.all().associateBy { it.id }
                 val wanted = card.seen.filter { (id, rev) -> entries[id]?.let { it.rev == rev && !it.archived } == true }.keys.mapNotNull(entries::get)
-                edit(wanted.map { Change(it, plan.field, field(it, plan.field), plan.value) }, card.seen.size, base, ::begin, ::end)
+                edit(wanted.map { Change(it, plan.field, field(it, plan.field), plan.value) }, card.seen.size, base, ::begin) { result -> end { it.copy(result = result) } }
             }
             is Plan.Replace -> {
                 val entries = library.all().associateBy { it.id }
@@ -597,7 +614,7 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
                     val rest = library.rest(id)?.takeIf { it.rev == rev } ?: return@mapNotNull null
                     Change(entry, null, rest.text, withContext(session.background) { PlainWords.replace(rest.text, PlainWords.find(rest.text, plan.old, plan.isExact, Plan.MOST_HITS), plan.new) })
                 }
-                edit(wanted, card.seen.size, base, ::begin, ::end)
+                edit(wanted, card.seen.size, base, ::begin) { result -> end { it.copy(result = result) } }
             }
             is Plan.Note -> {
                 val key = ShelfItem.Key(ResourceKind.DOC, plan.article)
@@ -692,7 +709,7 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
                     set { it.copy(isUndone = true, remark = remark) }
                     keep(now.operations)
                     null
-                } catch (wrong: Plan.Wrong) { wrong.words } catch (closed: LocalLibrary.Problem) { closed.words }
+                } catch (failed: Exception) { words(failed) }
                 set { it.copy(isUndoing = false, remark = problem ?: it.remark) }
             }
         }

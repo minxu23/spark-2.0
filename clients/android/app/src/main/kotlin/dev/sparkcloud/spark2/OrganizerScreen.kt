@@ -68,6 +68,7 @@ fun OrganizerScreen(organizer: Organizer, episodes: Episodes, place: Place, cove
     val work by episodes.state.collectAsStateWithLifecycle()
     var text by rememberSaveable { mutableStateOf(organizer.draft) }
     var record by rememberSaveable { mutableStateOf<Record?>(null) }
+    var asked by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var clearing by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -88,6 +89,8 @@ fun OrganizerScreen(organizer: Organizer, episodes: Episodes, place: Place, cove
         // An answer is read from its beginning.
         if (state.messages.isNotEmpty()) rows.animateScrollToItem(if (state.isAsking) state.messages.size else state.messages.size - 1)
     }
+    // The questions asked so far, from where the person comes back here.
+    if (asked) return DiscussionScreen(remember(episodes) { episodes.discussion(null) }, episodes, place, covered) { asked = false }
     BackHandler(!covered) { back() }
     Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.paper).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 9.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
@@ -97,7 +100,7 @@ fun OrganizerScreen(organizer: Organizer, episodes: Episodes, place: Place, cove
                 PictureButton(R.drawable.more, "更多操作") { menu = true }
                 DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.bar) {
                     Record.entries.forEach { one -> DropdownMenuItem({ Text(one.title) }, { menu = false; focus.clearFocus(); record = one }) }
-                    DropdownMenuItem({ Text("以前的问答") }, { menu = false; focus.clearFocus(); place.talk() })
+                    DropdownMenuItem({ Text("以前的问答") }, { menu = false; focus.clearFocus(); asked = true })
                     DropdownMenuItem({ Text("新对话") }, { menu = false; clearing = true }, enabled = state.messages.isNotEmpty() && !state.isAsking)
                 }
             }

@@ -1532,6 +1532,12 @@ let x = 1
         screen.onNodeWithText("发送").performClick()
         waitFor("电网排队时间变长")
         shot("129-agent-question")
+        // The questions asked so far have a page of their own, from where the person comes back.
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        screen.onNodeWithText("以前的问答").performClick()
+        waitFor("存成复盘")
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("阅读复盘：近7天")
     }
 
     @Test fun tidiesTheLibrary() {
