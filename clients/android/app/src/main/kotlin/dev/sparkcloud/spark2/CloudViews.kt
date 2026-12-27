@@ -95,10 +95,13 @@ internal fun downloads(sync: LibrarySync?): LibrarySync.Downloads {
     return state
 }
 
-/** Choosing ends with the page, and while it goes on the tab bar makes room. */
+/**
+ * Choosing ends with the page, and while it goes on the tab bar makes room. A fold or a turn builds the page anew while it
+ * [isStillOpen], and what was ticked stays.
+ */
 @Composable
-internal fun Picking(place: Place, choice: DownloadChoice, page: Any, covered: Boolean) {
-    DisposableEffect(choice, page) { onDispose { choice.picked = null } }
+internal fun Picking(place: Place, choice: DownloadChoice, page: Any, covered: Boolean, isStillOpen: () -> Boolean) {
+    DisposableEffect(choice, page) { onDispose { if (!isStillOpen()) choice.picked = null } }
     val picks = choice.picked != null
     DisposableEffect(place, picks) {
         place.picking = picks
@@ -239,7 +242,7 @@ internal fun CloudPage(connection: Connection, place: Place, covered: Boolean, s
             failed = false
         } catch (_: LocalLibrary.Problem) { failed = true }
     }
-    Picking(place, choice, "cloud", covered)
+    Picking(place, choice, "cloud", covered) { place.tab == Place.Tab.SHELF && place.part?.list == ShelfFilter.Collected.CLOUD && place.gathering == null }
     BackHandler(!covered && choice.picked == null) { place.open(null) }
     val sort = place.cloudSort
     val (new, earlier) = shelf?.rows(sort) ?: (emptyList<CloudBatch>() to emptyList())
