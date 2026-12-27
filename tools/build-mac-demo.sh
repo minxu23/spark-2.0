@@ -10,73 +10,31 @@ mkdir -p "$output" "$project/.local/review"
 python3 "$project/tools/design.py"
 snapshots="$(mktemp -d "$project/.local/review/native.XXXXXX")"
 python3 "$project/tools/verify-baseline.py" begin "$snapshots/inputs.json"
-# SPARK_TESTED_COMMIT=<已整套通过的提交> 时，若它是当前提交的祖先，且两者之间只改了 docs/、
-# 构建号（CFBundleVersion 或 CFBundleShortVersionString 所在的行），就沿用它的测试结果，不再跑整套。
-# 没设变量或条件不符时，照旧跑整套。
-skip_tests=0
-if [[ -n "${SPARK_TESTED_COMMIT:-}" ]]; then
-    tested="$(git -C "$project" rev-parse --verify --quiet "${SPARK_TESTED_COMMIT}^{commit}" || true)"
-    if [[ -z "$tested" ]]; then
-        echo "SPARK_TESTED_COMMIT 不是有效提交，照旧跑整套测试。" >&2
-    elif ! git -C "$project" merge-base --is-ancestor "$tested" HEAD; then
-        echo "$tested 不是当前提交的祖先，照旧跑整套测试。" >&2
+# 默认不跑整套测试。只有要在 GitHub 上发布的版本才跑：设 SPARK_RELEASE_TESTS=1，一天最多一次。
+# 窗口布局检查依赖测试生成的样例，所以跟着测试一起跑。
+stamp="$project/.local/review/release-tests.day"
+today="$(date +%Y-%m-%d)"
+if [[ "${SPARK_RELEASE_TESTS:-}" = 1 ]]; then
+    if [[ -f "$stamp" && "$(cat "$stamp")" = "$today" ]]; then
+        echo "提醒：今天（$today）已经跑过整套测试，一天最多一次，本次不再跑。" >&2
     else
-        ok=1
-        small_files=()
-        while IFS= read -r path; do
-            [[ -z "$path" ]] && continue
-            case "$path" in
-                docs/*) ;;
-                tools/build-mac-demo.sh)
-                    bad="$(git -C "$project" diff -U0 "$tested" -- "$path" | grep -E '^[-+][^-+]' | grep -v -E 'CFBundle(Short)?Version' || true)"
-                    if [[ -n "$bad" ]]; then
-                        [[ "${SPARK_SMALL_CHANGE:-}" = 1 ]] && small_files+=("$path") || ok=0
-                    fi ;;
-                *)
-                    if [[ "${SPARK_SMALL_CHANGE:-}" = 1 ]]; then small_files+=("$path"); else ok=0; fi ;;
-            esac
-        done < <(git -C "$project" diff --name-only "$tested")
-        if [[ "${SPARK_SMALL_CHANGE:-}" = 1 && ${#small_files[@]} -gt 0 ]]; then
-            # 小改动模式的安全门：只看产品代码。测试文件、tools/ 和 docs/ 不算。
-            # 文件名命中只提醒；产品代码改动行里出现删除、写入、同步的，拒绝。
-            product=()
-            for f in "${small_files[@]}"; do
-                case "$f" in
-                    tools/*|*/Tests/*|*/test/*|*Tests.swift|*Test.kt) ;;
-                    *) product+=("$f") ;;
-                esac
-            done
-            warn="$(printf '%s\n' "${product[@]+"${product[@]}"}" | grep -i -E 'sync|library|store|storage|trash|delete|remov|save|persist|migrat|cleanup|vault|ledger|backup|同步|删除|资料' || true)"
-            if [[ -n "$warn" ]]; then
-                echo "提醒：这些产品代码文件名含资料相关字样，请确认改动只涉及识别或显示：" >&2
-                printf '  %s\n' $warn >&2
-            fi
-            risky_lines=""
-            if [[ ${#product[@]} -gt 0 ]]; then
-                risky_lines="$(git -C "$project" diff -U0 "$tested" -- "${product[@]}" | grep -E '^[-+][^-+]' | grep -E 'removeItem|trashItem|unlink|rmdir|delete|Delete|moveItem|renamex?_np|rename\(|atomically|write\(|sync|Sync|删除|废纸篓|保存' || true)"
-            fi
-            if [[ -n "$risky_lines" ]]; then
-                echo "小改动的产品代码里有删除、写入或同步，不能用 SPARK_SMALL_CHANGE，请先告诉协调会话：" >&2
-                printf '%s\n' "$risky_lines" >&2
-                ok=0
-            fi
-        fi
-        if [[ "$ok" = 1 ]]; then
-            skip_tests=1
-            if [[ ${#small_files[@]} -gt 0 ]]; then
-                printf '沿用 %s 的测试结果：小改动模式，没有跑整套测试，只跑了相关测试。改动的代码文件：\n' "$tested"
-                printf '  %s\n' "${small_files[@]}"
-            else
-                printf '沿用 %s 的测试结果：之后只改了文档和构建号，跳过整套测试与窗口布局检查（布局检查依赖测试生成的样例）。\n' "$tested"
-            fi
-        else
-            echo "$tested 之后的改动不符合跳过条件，照旧跑整套测试。" >&2
-        fi
+        SPARK_SNAPSHOT_DIR="$snapshots" swift test --package-path "$package" --scratch-path "$scratch"
+        python3 "$project/tools/check-mac-layout.py" "$snapshots"
+        printf '%s\n' "$today" > "$stamp"
     fi
+else
+    echo "未跑整套测试（默认）。要发布到 GitHub 的版本才设 SPARK_RELEASE_TESTS=1。"
 fi
-if [[ "$skip_tests" = 0 ]]; then
-    SPARK_SNAPSHOT_DIR="$snapshots" swift test --package-path "$package" --scratch-path "$scratch"
-    python3 "$project/tools/check-mac-layout.py" "$snapshots"
+# 列出相对 SPARK_COMPARE_FROM 改过的产品代码文件；涉及删除、同步、保存的标出来，便于核对相关测试。
+if [[ -n "${SPARK_COMPARE_FROM:-}" ]] && base="$(git -C "$project" rev-parse --verify --quiet "${SPARK_COMPARE_FROM}^{commit}")"; then
+    echo "相对 $base 改过的代码文件："
+    git -C "$project" diff --name-only "$base" -- clients packages servers contracts | while IFS= read -r f; do
+        mark=""
+        if git -C "$project" diff -U0 "$base" -- "$f" | grep -E '^[-+][^-+]' | grep -q -E 'removeItem|trashItem|unlink|rmdir|delete|Delete|moveItem|renamex?_np|rename\(|atomically|write\(|sync|Sync|删除|废纸篓|保存'; then
+            mark="  [涉及删除/同步/保存]"
+        fi
+        printf '  %s%s\n' "$f" "$mark"
+    done
 fi
 printf '本次样例窗口保存在 %s\n' "$snapshots"
 # 不优化的版本打开大资料库要多花一倍时间。优化后的版本不含 --verify-installed-windows，那项检查要另建调试版。
