@@ -16,7 +16,7 @@ import Testing
         return session
     }
 
-    private static func feed(_ address: String, _ title: String = "合成来源") -> MacShare.Feed { .init(addresses: [address], title: title, kind: "信息", group: "组", skipsShorts: false) }
+    private nonisolated static func feed(_ address: String, _ title: String = "合成来源") -> MacShare.Feed { .init(addresses: [address], title: title, kind: "信息", group: "组", skipsShorts: false) }
 
     private func subscribe(_ session: MobileSession, _ address: String, feed: String? = nil) throws {
         let own = try #require(session.subscriptions)
