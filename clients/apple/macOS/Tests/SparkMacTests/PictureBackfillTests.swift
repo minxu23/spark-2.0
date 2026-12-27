@@ -40,4 +40,17 @@ struct PictureBackfillTests {
         #expect(try Data(contentsOf: folder.appendingPathComponent("attachments/" + names[0])) == png)
         #expect(PictureBackfill.scan(library).count == 2)
     }
+
+    @Test func whatWasNotTriedAfterStoppingIsStillCounted() async throws {
+        let location = try LibraryLocation(WorkflowTests().root())
+        let names = (1...9).map { String(format: "%016d.png", $0) }
+        try LibraryWriter.write(location, path: "Spark/剪藏/缺图.md", text: "# 缺图\n\n" + names.map { "![](attachments/\($0))" }.joined(separator: "\n\n") + "\n")
+        try JSONEncoder().encode(["images": Dictionary(uniqueKeysWithValues: names.map { ($0, "https://example.com/\($0)") })])
+            .write(to: location.folder.appendingPathComponent("Spark/剪藏/.image-sources.json"))
+        let missing = try await PictureBackfill.scan(LocalLibrary.load(LocalLibrary.scan(location)))
+        let png = Self.png
+        let report = await PictureBackfill.run(missing, load: { _ in png }, permits: { false }) { _, _ in }
+        #expect(report.isStopped && report.fetched == 0)
+        #expect(report.left.map(\.reason) == [PictureBackfill.stopped] && report.left.map(\.count) == [9])
+    }
 }

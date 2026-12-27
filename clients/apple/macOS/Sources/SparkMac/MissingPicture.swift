@@ -120,13 +120,15 @@ struct MissingPicture: Sendable {
         let data = try await fetch(load)
         guard data.count <= Self.limit, LibraryAsset.pictureKind(data) != nil else { throw LibraryIssue.unavailable }
         guard await permits(), !Task.isCancelled else { throw CancellationError() }
-        try store(data)
+        // The reader may have stored the same picture meanwhile.
+        do { try store(data) } catch { if (try? stored()) == nil { throw error } }
         return try stored()
     }
 
-    /// The first answer, or the first failure when no other address has the picture either.
+    /// The first answer. Only when the site says there is none are smaller ones asked for, so that a passing fault
+    /// does not leave the smaller picture for good.
     private func fetch(_ load: Load) async throws -> Data {
-        do { return try await load(address) } catch let failure where !(failure is CancellationError) {
+        do { return try await load(address) } catch let failure as URLError where failure.code == .badServerResponse {
             for other in Self.fallbacks(address) {
                 try Task.checkCancellation()
                 if let data = try? await load(other) { return data }

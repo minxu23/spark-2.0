@@ -14,6 +14,7 @@ struct PrivacySection: View {
     @State private var tasks = false
     @State private var models = false
     @State private var rebuild: Task<Void, Never>?
+    @State private var pictureWork: Task<Void, Never>?
     @State private var confirmRebuild = false
     @State private var indexMessage = ""
 
@@ -64,7 +65,7 @@ struct PrivacySection: View {
                     PrivacyBackupPanel(workspace: workspace, location: currentLibrary.location)
                         .id(currentLibrary.location.storageID)
                 case .cleanup:
-                    PictureBackfillSection(workspace: workspace, location: currentLibrary.location).id(currentLibrary.location.storageID)
+                    PictureBackfillSection(workspace: workspace, location: currentLibrary.location, work: $pictureWork).id(currentLibrary.location.storageID)
                     CleanupPanel(workspace: workspace, location: currentLibrary.location).id(currentLibrary.location.storageID)
                 case .export:
                     LibraryExportPanel(location: currentLibrary.location).id(currentLibrary.location.storageID)
@@ -96,8 +97,9 @@ struct PrivacySection: View {
                 LibraryTools(workspace: workspace, library: currentLibrary, jobs: jobs, tab: "订阅")
             }
         }
-        .onDisappear { rebuild?.cancel() }
+        .onDisappear { rebuild?.cancel(); pictureWork?.cancel() }
         .onChange(of: page) {
+            pictureWork?.cancel()
             if page != .storage {
                 confirmRebuild = false
                 rebuild?.cancel()

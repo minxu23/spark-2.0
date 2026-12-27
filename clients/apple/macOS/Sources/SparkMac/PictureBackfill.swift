@@ -27,12 +27,14 @@ struct PictureBackfill: Sendable {
         }
     }
 
-    static let noAddress = "没有记下原网址"
+    static let noAddress = "没有可用的原网址"
+    static let stopped = "停止了，还没有取"
 
     /// Reads the tables of addresses, so call it away from the main thread.
     static func scan(_ library: LocalLibrary) -> [Missing] {
         var seen = Set<String>(), result = [Missing]()
         for article in library.articles {
+            if Task.isCancelled { break }
             for document in article.documents {
                 for reference in ArticlePicture.references(in: document.markdown) {
                     guard let path = LibraryAsset.resolve(reference.link, from: document.path), MissingPicture.isName(path),
@@ -52,7 +54,7 @@ struct PictureBackfill: Sendable {
         await withTaskGroup(of: (String, String?).self) { group in
             var next = 0, done = 0
             func add() {
-                guard next < reachable.count, !Task.isCancelled else { return }
+                guard next < reachable.count, !report.isStopped, !Task.isCancelled else { return }
                 let one = reachable[next]
                 next += 1
                 group.addTask {
@@ -67,16 +69,20 @@ struct PictureBackfill: Sendable {
             while let (article, failure) = await group.next() {
                 done += 1
                 if let failure { report.leave(article, failure) } else { report.fetched += 1 }
+                // Stopped from outside, or writing is no longer allowed: the others need not be downloaded.
+                if failure == stopped { report.isStopped = true; group.cancelAll() }
                 await progress(done, reachable.count)
                 add()
             }
+            for one in reachable[next...] { report.leave(one.article, stopped) }
         }
-        report.isStopped = Task.isCancelled
+        if Task.isCancelled { report.isStopped = true }
         return report
     }
 
     static func reason(_ error: Error) -> String {
-        switch (error as? URLError)?.code {
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { return stopped }
+        return switch (error as? URLError)?.code {
         case .dataLengthExceedsMaximum: "超过 \(MissingPicture.limit / 1024 / 1024) MB"
         case .badServerResponse, .badURL, .httpTooManyRedirects: "原网址打不开"
         case .some: "没有连上原网站，可以稍后再试"
@@ -89,11 +95,12 @@ struct PictureBackfill: Sendable {
 struct PictureBackfillSection: View {
     let workspace: Workspace
     let location: LibraryLocation
-    @State private var work: Task<Void, Never>?
+    /// Held by the sheet: a row of the form that scrolls away must not end the work.
+    @Binding var work: Task<Void, Never>?
     @State private var progress = ""
     @State private var report: PictureBackfill.Report?
 
-    private var ready: Bool { work == nil && workspace.local?.location == location && workspace.jobs?.service.permits(location) == true }
+    private var ready: Bool { work == nil && workspace.jobs?.accepts(location) == true }
 
     var body: some View {
         Section("缺图") {
@@ -118,24 +125,27 @@ struct PictureBackfillSection: View {
                 }
             }
         }
-        .onDisappear { work?.cancel() }
     }
 
     private func summary(_ report: PictureBackfill.Report) -> String {
-        guard report.found > 0 else { return "没有缺图。" }
+        guard report.found > 0 else { return report.isStopped ? "已停止。" : "没有缺图。" }
         let left = report.left.reduce(0) { $0 + $1.count }
         return (report.isStopped ? "已停止。" : "") + "缺 \(report.found) 张，取回 \(report.fetched) 张" + (left > 0 ? "，还缺 \(left) 张。" : "。")
     }
 
     private func start() {
-        guard ready, let library = workspace.local else { return }
+        guard ready, let jobs = workspace.jobs, let library = workspace.local else { return }
         report = nil
         progress = "正在查找缺图…"
+        // Holds the library, so that no cleanup moves pictures meanwhile.
+        jobs.busy = true
         work = Task {
-            let missing = await Task.detached(priority: .userInitiated) { PictureBackfill.scan(library) }.value
-            report = await PictureBackfill.run(missing, permits: { [weak workspace, location] in
-                workspace?.local?.location == location && workspace?.jobs?.service.permits(location) == true
+            let scanning = Task.detached(priority: .userInitiated) { PictureBackfill.scan(library) }
+            let missing = await withTaskCancellationHandler { await scanning.value } onCancel: { scanning.cancel() }
+            report = Task.isCancelled ? .init(isStopped: true) : await PictureBackfill.run(missing, permits: { [weak workspace, location] in
+                jobs.service.permits(location) && workspace?.jobs === jobs
             }) { done, total in progress = "正在取图 \(done) / \(total)" }
+            jobs.busy = false
             work = nil
         }
     }
