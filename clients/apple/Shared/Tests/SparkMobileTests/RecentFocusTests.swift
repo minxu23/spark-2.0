@@ -293,6 +293,6 @@ import Testing
         let last = try #require(sent.withLock { $0.last })
         let body = try #require(try JSONSerialization.jsonObject(with: last) as? [String: Any])
         #expect((body["thinking"] as? [String: String]) == ["type": "adaptive"] && (body["output_config"] as? [String: String]) == ["effort": "low"])
-        #expect(body["max_tokens"] as? Int == 20_000 && sent.withLock { $0.count } == 2)
+        #expect(body["max_tokens"] as? Int == 4_000 && sent.withLock { $0.count } == 2)
     }
 }

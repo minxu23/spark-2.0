@@ -252,6 +252,29 @@ import Testing
         #expect(await titles(local, ShelfFilter(list: .shared)) == [])
     }
 
+    /// Neither one that a phone wrote nor one of the Mac: it does not stand on 「今天」, and the person's own is written all the same.
+    @Test func aBriefOfSomebodyElseIsNotTheOneOfToday() async throws {
+        await service.set { [now] in
+            $0.articles["phone"] = .init(title: "朋友的简报", body: "朋友写的 [1]。", shared: true, category: "简报", source: PhoneBrief.source, owner: "friend", updated: now, summary: "朋友写的 [1]。")
+            $0.articles["mac"] = .init(title: "朋友电脑上的简报", body: "朋友电脑写的。", shared: true, category: "简报", source: "Spark", owner: "friend", updated: now, summary: "朋友电脑写的。")
+        }
+        let session = session(), local = try await connect(session), library = try #require(session.library), since = now - 600
+        func today() async throws -> (has: Bool, edition: Edition?) {
+            let there = local.guests?.snapshot
+            return (try await library.hasBrief(since: Date(timeIntervalSince1970: Double(since)), local.store.states, there),
+                    try await library.edition(since: since, written: since, local.store.states, there))
+        }
+        // They are there, in the lists.
+        #expect(await titles(local, ShelfFilter(category: "简报")) == ["朋友电脑上的简报", "朋友的简报"].sorted())
+        var found = try await today()
+        #expect(!found.has && found.edition == nil)
+        // One that another device of the person wrote still counts, although the others are newer.
+        await service.set { [now] in $0.articles["own"] = .init(title: "自己的简报", body: "自己写的 [1]。", category: "简报", source: PhoneBrief.source, updated: now - 60, summary: "自己写的 [1]。") }
+        await local.refreshGuests()
+        found = try await today()
+        #expect(found.has && found.edition?.item.title == "自己的简报" && found.edition?.words == "自己写的 [1]。", "\(String(describing: found.edition?.words))")
+    }
+
     @Test func aNameThatAnotherAccountHasThereStandsForTheSameArticle() async throws {
         let session = session(), id = try await collect(session, "自己的", "正文")
         await service.set { $0.articles[id] = .init(title: "自己的", body: "正文", shared: true, owner: "friend", summary: "正文") }
