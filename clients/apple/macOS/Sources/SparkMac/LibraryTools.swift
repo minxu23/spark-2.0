@@ -545,7 +545,7 @@ struct LibraryTools:View {
         Task {
             defer { saving = false }
             do {
-                let page = try await WebCapture().capture(url,requiresBody:true)
+                let page = try await WebCapture().read(url)
                 drafts.capture.applyPage(page)
             } catch { self.error = error.localizedDescription }
         }
@@ -555,7 +555,7 @@ struct LibraryTools:View {
         Task {
             defer {saving=false}
             do {
-                let page = try await WebCapture().capture(url,requiresBody:true)
+                let page = try await WebCapture().read(url)
                 guard workspace.local?.location == library.location else {throw LibraryIssue.changed}
                 try body.check(page,before:draft)
                 bodyPage = page

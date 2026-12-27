@@ -194,6 +194,8 @@ final class Workspace {
     func tools(_ tab:String) { toolTab = tab; showTools = true }
     /// The local article whose sharing page is open. Opening the page sends nothing.
     var sharing: Article?
+    var trashing: Article?
+    var trashProblem: String?
     func canShare(_ article: Article) -> Bool {
         local?.articles.contains { $0.id == article.id && !$0.sections.isEmpty } == true
     }

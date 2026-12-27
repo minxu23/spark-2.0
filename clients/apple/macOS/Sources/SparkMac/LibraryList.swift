@@ -39,6 +39,7 @@ struct LibraryList: View {
                                 .contextMenu {
                                     ShareArticleButton(ws: workspace, x: article)
                                     episodeMenu?.buttons(for: article, in: workspace)
+                                    TrashArticleButton(ws: workspace, x: article)
                                 }
                         }
                     }.scrollTargetLayout()
