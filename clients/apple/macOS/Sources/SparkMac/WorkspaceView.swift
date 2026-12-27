@@ -325,9 +325,11 @@ struct WorkspaceView: View {
                 .keyboardShortcut("[", modifiers: .command)
             }
             if workspace.selected != nil {
+                // From a meeting or a podcast this leads back to its own page, not to the shelf.
+                let own = Article.sidebarShelves.first { $0 == workspace.libraryScope }
                 Button {
                     workspace.resetFilters()
-                    workspace.libraryScope = "全部"
+                    workspace.libraryScope = own ?? "全部"
                     workspace.go(.library)
                 } label: {
                     HStack(spacing: 8) {
@@ -339,11 +341,11 @@ struct WorkspaceView: View {
                                 Text(article.source).lineLimit(1).truncationMode(.middle)
                             }.font(.system(size: 13))
                         } else {
-                            Text(workspace.category ? "书架" : workspace.local?.location.folder.lastPathComponent ?? "全部资料")
+                            Text(own ?? (workspace.category ? "书架" : workspace.local?.location.folder.lastPathComponent ?? "全部资料"))
                                 .font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                         }
                     }.padding(.horizontal, 8).frame(height: 36).contentShape(Rectangle())
-                }.help("打开统一书架")
+                }.help("打开" + (own ?? "统一书架"))
             }
             Spacer()
             if let article = workspace.selected {
@@ -599,16 +601,10 @@ struct WorkspaceView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach([Space.today, .library, .review], id: \.self) { space in
-                        navigation(space.rawValue, systemImage: space.symbol,
-                                   selected: workspace.route.space == space && workspace.route.project == nil &&
-                                       (space != .library || Article.categories.contains(workspace.libraryScope)) &&
-                                       (space != .review || !showsNotes && !showsReports),
-                                   status: space == .review ? reviewStatus : nil) {
-                            if space == .library { workspace.resetFilters(); workspace.libraryScope = "全部" }
-                            workspace.go(space)
-                        }
-                    }
+                    primary(.today)
+                    primary(.library)
+                    ForEach(Article.sidebarShelves, id: \.self) { collection($0, symbol: $0) }
+                    primary(.review)
 
                     sidebarHeading("收藏")
                     collection("星标", symbol: "star")
@@ -683,6 +679,18 @@ struct WorkspaceView: View {
         Text(title).font(.system(size: 12)).foregroundStyle(Theme.muted)
             .padding(.top, 16).padding(.leading, 10).padding(.bottom, 5)
             .accessibilityAddTraits(.isHeader)
+    }
+
+    private func primary(_ space: Space) -> some View {
+        navigation(space.rawValue, systemImage: space.symbol,
+                   selected: workspace.route.space == space && workspace.route.project == nil &&
+                       (space != .library || Article.categories.contains(workspace.libraryScope) &&
+                           !Article.sidebarShelves.contains(workspace.libraryScope)) &&
+                       (space != .review || !showsNotes && !showsReports),
+                   status: space == .review ? reviewStatus : nil) {
+            if space == .library { workspace.resetFilters(); workspace.libraryScope = "全部" }
+            workspace.go(space)
+        }
     }
 
     private func collection(_ scope: String, title: String? = nil, symbol: String) -> some View {

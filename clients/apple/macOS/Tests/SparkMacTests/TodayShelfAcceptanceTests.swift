@@ -137,7 +137,8 @@ struct TodayShelfAcceptanceTests {
     }
 
     @Test func categorySearchAndStagedFiltersKeepTheSelection() async throws {
-        #expect(Article.shelfTabs == ["全部", "随手记", "剪藏", "论文", "会议", "播客", "信息", "报告", "简报"])
+        #expect(Article.shelfTabs == ["全部", "随手记", "剪藏", "论文", "信息", "报告", "简报"])
+        #expect(Article.sidebarShelves == ["会议", "播客"])
         let loc = try LibraryLocation(WorkflowTests().root())
         let conference = article("会议材料", kind: "会议", date: now, text: "合成电力数据")
         let clipping = article("收录材料", kind: "剪藏", date: now, text: "合成电力假设")
