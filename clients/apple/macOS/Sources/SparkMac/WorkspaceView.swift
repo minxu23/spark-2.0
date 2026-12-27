@@ -236,6 +236,7 @@ struct WorkspaceView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .personalWrote)) { note in
             guard let folder = note.object as? URL, workspace.local?.location.folder == folder else { return }
+            workspace.journal?.reread()
             workspace.restoreReading()
             workspace.rescanWhenIdle()
         }

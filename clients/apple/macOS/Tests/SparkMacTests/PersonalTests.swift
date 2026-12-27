@@ -262,6 +262,18 @@ struct PersonalServerTests {
         #expect(try await library.all().count == 3)
     }
 
+    /// An open window holds its own copy of the reading state, taken before the phone wrote.
+    @Test func anOpenWindowSeesWhatThePhoneWrote() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try put("甲.md", "# 甲\n\n正文。\n")
+        let defaults = try #require(UserDefaults(suiteName: testSuite("personal-reread"))), location = try LibraryLocation(folder)
+        var window = ReadingJournal(location, defaults: defaults), phone = ReadingJournal(location, defaults: defaults)
+        phone.setFlag("star", "local:甲.md", value: true)
+        try phone.save(.init(id: "m", block: ReadingJournal.anywhere, start: 0, quote: "正文", comment: "想一想", total: 1, before: "", after: ""), path: "甲.md")
+        window.reread()
+        #expect(window.flag("star", "local:甲.md") == true && window.annotated("甲.md"))
+    }
+
     @Test func whatIsDoneOnThePhoneComesBack() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let first = "---\ntitle: \"甲\"\ntags: [\"旧\"]\n---\n\n# 甲\n\n- 来源：示例\n\n第一段有==重要==的话。\n\n第二段说到电网。\n"
@@ -330,6 +342,16 @@ struct PersonalServerTests {
         #expect(count == 4 && back?.origin == "mac")
         let picture = try await library.data(of: back?.files.first?.name ?? "", in: made.id)
         #expect(picture == Data("图".utf8))
+
+        // What a phone takes in as a file is embedded by its name alone. It must not get lost on the way around.
+        let photo = SparkMobile.LocalLibrary.Entry(id: UUID().uuidString.lowercased(), title: "手机上的照片", rev: 1, created: 1_790_000_000, updated: 1_790_000_000, category: "随手记",
+                                                   files: [.init(name: "照片.png", digest: SparkTransport.fingerprint(Data("照".utf8)), size: 3)])
+        try await library.create(photo, body: "![[照片.png]]", files: [Data("照".utf8)])
+        await next()
+        await next()
+        let came = try #require(try await library.entry(photo.id))
+        #expect(came.origin == "mac" && came.files.count == 1)
+        #expect(try await library.data(of: came.files.first?.name ?? "", in: photo.id) == Data("照".utf8))
 
         // What is known about a clip stays the same on its way around.
         var clip = SparkMobile.LocalLibrary.Entry(id: UUID().uuidString.lowercased(), title: "他说\"好\"的那篇", rev: 1, created: 1_790_000_000, updated: 1_790_000_000, category: "剪藏")

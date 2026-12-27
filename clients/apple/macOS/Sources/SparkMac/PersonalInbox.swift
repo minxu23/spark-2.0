@@ -153,6 +153,8 @@ extension PersonalCatalog {
             for name in [file.name, file.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file.name] {
                 body = body.replacing("](attachments/\(name))", with: "](attachments/\(asset.name))").replacing("](<attachments/\(name)>)", with: "](attachments/\(asset.name))")
                     .replacing("](<\(name)>)", with: "](attachments/\(asset.name))").replacing("](\(name))", with: "](attachments/\(asset.name))")
+                    // A phone embeds what it took in as a file by the name alone.
+                    .replacing("![[\(name)]]", with: "![](attachments/\(asset.name))")
             }
             if asset.ext == "pdf", pdf == nil { pdf = "attachments/" + asset.name }
         }
