@@ -19,7 +19,9 @@ extension MacSync {
             do {
                 // A report that a model here made of the Mac's articles is the Mac's too, and has yet to get there.
                 if entry.origin == nil || entry.origin == PhoneCopy.origin && entry.sources != nil && contents.pairs[entry.id] == nil {
-                    guard isWanted(entry, states[entry.id]), let atServices, !atServices.contains(entry.id), session?.librarySync?.holds(entry.id) != true else { continue }
+                    guard isWanted(entry, states[entry.id]), session?.librarySync?.holds(entry.id) != true, atServices?.held.contains(entry.id) != true else { continue }
+                    // It may have reached a service or not, or nobody can say. It waits, and the person sees that it does.
+                    guard let atServices, !atServices.sending.contains(entry.id) else { away.append(.init(id: entry.id, title: entry.title, files: [])); continue }
                     if try await create(entry, client) { sent = true } else if contents.refused?[entry.id] == entry.rev { away.append(.init(id: entry.id, title: entry.title, files: [])) }
                     continue
                 }
@@ -36,6 +38,12 @@ extension MacSync {
                     contents.pairs[entry.id]?.content = nil
                     // Nothing else tells that it is to be sent.
                     contents.pairs[entry.id]?.rev = 0
+                    // What the Mac gets is new to it, so every mark and choice here is sent again, and none counts as taken away there.
+                    contents.pairs[entry.id]?.base = MacShare.State()
+                    contents.pairs[entry.id]?.marks = [:]
+                    contents.pairs[entry.id]?.state = ""
+                    contents.pairs[entry.id]?.absent = nil
+                    contents.pairs[entry.id]?.missed = nil
                 }
                 if try await change(entry, client) { sent = true }
                 if try await note(entry, store, client) { sent = true }

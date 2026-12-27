@@ -391,6 +391,11 @@ import SparkCore
         }
         guard entry.origin == PhoneCopy.origin else { return false }
         var pair = contents.pairs[row.id]
+        if !entry.archived, pair?.isBuried == true {
+            // Both sides brought it back, so there is nothing to send anew.
+            pair?.isBuried = nil
+            contents.pairs[row.id] = pair
+        }
         if entry.archived {
             // Only what this went through itself comes back by itself.
             guard pair?.isBuried == true else { return false }

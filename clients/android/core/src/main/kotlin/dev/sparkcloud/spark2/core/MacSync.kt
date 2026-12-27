@@ -390,6 +390,11 @@ class MacSync internal constructor(private val session: MobileSession, private v
             ?: return library.deleted(row.id) == null && !library.isBroken(row.id)
         if (entry.origin != LocalLibrary.MAC) return false
         var pair = contents.pairs[row.id]
+        if (!entry.archived && pair?.isBuried == true) {
+            // Both sides brought it back, so there is nothing to send anew.
+            pair = pair.copy(isBuried = false)
+            contents.pairs[row.id] = pair
+        }
         if (entry.archived) {
             // Only what this went through itself comes back by itself.
             if (pair?.isBuried != true) return false
@@ -620,7 +625,9 @@ class MacSync internal constructor(private val session: MobileSession, private v
             try {
                 // A report that a model here made of the Mac's articles is the Mac's too, and has yet to get there.
                 if (entry.origin == null || entry.origin == LocalLibrary.MAC && entry.sources != null && entry.id !in contents.pairs) {
-                    if (!isWanted(entry, states[entry.id]) || atServices == null || entry.id in atServices || session.librarySync.value?.holds(entry.id) == true) continue
+                    if (!isWanted(entry, states[entry.id]) || atServices?.held?.contains(entry.id) == true || session.librarySync.value?.holds(entry.id) == true) continue
+                    // It may have reached a service or not, or nobody can say. It waits, and the person sees that it does.
+                    if (atServices == null || entry.id in atServices.sending) { miss(); continue }
                     if (create(entry, client)) sent = true else if (contents.refused[entry.id] == entry.rev) miss()
                     continue
                 }
@@ -632,7 +639,9 @@ class MacSync internal constructor(private val session: MobileSession, private v
                 }
                 if (pair.isTrashed || pair.isBuried) {
                     // Taken out of the trash again here. The Mac gets it anew. Revision zero says that it is to be sent.
-                    contents.pairs[entry.id] = pair.copy(isTrashed = false, isBuried = false, text = "", content = null, rev = 0)
+                    contents.pairs[entry.id] = // What the Mac gets is new to it, so every mark and choice here is sent again, and none counts as taken away there.
+                        pair.copy(isTrashed = false, isBuried = false, text = "", content = null, rev = 0,
+                                  base = MacShare.State(), marks = emptyMap(), state = "", absent = emptyList(), missed = null)
                 }
                 if (change(entry, client)) sent = true
                 if (note(entry, store, client)) sent = true

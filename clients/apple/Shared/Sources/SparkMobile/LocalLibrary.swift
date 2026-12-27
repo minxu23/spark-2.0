@@ -954,17 +954,17 @@ public actor LocalLibrary {
 
     /// The articles that a service has, or is being sent, by the records on this phone. They count also while the
     /// service cannot be reached or is disconnected. Nil when a record cannot be read.
-    func heldByServices() -> Set<String>? {
+    func heldByServices() -> (held: Set<String>, sending: Set<String>)? {
         let folder = root.appending(path: "Sync")
-        guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
+        guard FileManager.default.fileExists(atPath: folder.path) else { return ([], []) }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return nil }
-        var held = Set<String>()
+        var held = Set<String>(), sending = Set<String>()
         for name in names where name.hasSuffix(".json") || name.hasSuffix(".sending") {
             guard let data = try? Data(contentsOf: folder.appending(path: name)),
                   let all = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-            if name.hasSuffix(".sending") { held.formUnion(all.keys) } else { held.formUnion((all["pairs"] as? [String: Any] ?? [:]).keys) }
+            if name.hasSuffix(".sending") { sending.formUnion(all.keys) } else { held.formUnion((all["pairs"] as? [String: Any] ?? [:]).keys) }
         }
-        return held
+        return (held, sending)
     }
 
     /// The Mac has it now, so it goes to no service. False when it belongs to one already.

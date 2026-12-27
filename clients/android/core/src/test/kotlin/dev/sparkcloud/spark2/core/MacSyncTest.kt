@@ -232,6 +232,28 @@ class MacSyncTest {
         assertEquals(true, mac.changes.last().isTrash)
     }
 
+    @Test fun marksStayOnAnArticleThatIsRestoredAfterTheMacDeletedIt() = runTest {
+        mac.articles["mac-a"] = FakeMac.Article("合成的一段重要的话。")
+        mac.states["mac-a"] = MacShare.State(listOf(MacShare.Mark("t:1", "重要", 0, 1, "批注")), "想法", listOf("标签"), starred = true)
+        val session = phone()
+        sync(session)
+        val library = session.library!!
+        val kept = mac.articles.remove("mac-a")!!
+        mac.states.remove("mac-a")
+        mac.gone += "mac-a"
+        sync(session)
+        mac.gone.clear()
+        library.setArchived("mac-a", false)
+        sync(session)
+        sync(session)
+        val record = session.store.record(key("mac-a"))
+        assertEquals(listOf("批注"), record.highlights.map { it.note })
+        assertEquals("想法", record.reflection)
+        assertEquals(listOf("标签"), record.tags)
+        assertEquals(true, record.starred?.value)
+        assertEquals(listOf("重要"), mac.notes.last().added.map { it.quote })
+    }
+
     @Test fun aLinkToAMacWithoutACertificateIsRefused() {
         fun link(more: String) = "spark2://pair?d=" + Base64.getUrlEncoder().withoutPadding().encodeToString(
             """{"spark":1,"service":"personal","at":["https://synthetic.example:443"],"code":"${"a".repeat(43)}"$more}""".toByteArray())
