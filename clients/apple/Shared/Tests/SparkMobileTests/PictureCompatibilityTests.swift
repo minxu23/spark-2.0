@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import ImageIO
 import SparkCapture
@@ -105,6 +106,122 @@ struct PictureCompatibilityTests {
         #expect(fallback.files.map(\.data) == [small] && fallback.missing == 1)
         #expect(fallback.text.components(separatedBy: "![small](<图片-1.png>)").count == 3)
         #expect(fallback.text.contains("![other](<https://pictures.example/other>)"))
+    }
+
+    /// Black words on white, as in a table or a formula, and one line as in a chart.
+    private static func drawing(_ words: [String], line: [CGFloat] = [], red: Bool = false, quality: Double? = nil,
+                                width: CGFloat = 1080, height: CGFloat = 720) -> Data {
+        let size = CGSize(width: width, height: height)
+        let canvas = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        canvas.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        canvas.fill(CGRect(origin: .zero, size: size))
+        for (i, text) in words.enumerated() {
+            let font = CTFontCreateWithName("Helvetica" as CFString, 24, nil)
+            let string = NSAttributedString(string: text, attributes: [.init(kCTFontAttributeName as String): font])
+            canvas.textPosition = CGPoint(x: 40, y: height - CGFloat(i + 1) * 48)
+            CTLineDraw(CTLineCreateWithAttributedString(string), canvas)
+        }
+        if !line.isEmpty {
+            canvas.setStrokeColor(red: red ? 0.8 : 0, green: red ? 0 : 0.2, blue: red ? 0 : 0.8, alpha: 1)
+            canvas.setLineWidth(3)
+            canvas.addLines(between: line.enumerated().map { CGPoint(x: 60 + CGFloat($0.offset) * 230, y: 40 + $0.element * 500) })
+            canvas.strokePath()
+        }
+        let data = NSMutableData()
+        let kind = quality == nil ? UTType.png : .jpeg
+        let output = CGImageDestinationCreateWithData(data, kind.identifier as CFString, 1, nil)!
+        let options = quality.map { [kCGImageDestinationLossyCompressionQuality: $0] as CFDictionary }
+        CGImageDestinationAddImage(output, canvas.makeImage()!, options)
+        precondition(CGImageDestinationFinalize(output))
+        return data as Data
+    }
+
+    /// A screenshot of a large screen, full of small print. One line of it may be read as `digit`.
+    private static func page(_ digit: String) -> Data {
+        var words = (0..<28).map { "Revenue 20\(10 + $0)   \(1234 * ($0 + 3))   \(17 + $0)%" }
+        words[7] = "Revenue 2017   1234\(digit)67   24%"
+        return drawing(words.map { Array(repeating: $0, count: 4).joined(separator: "      ") }, width: 2160, height: 1440)
+    }
+
+    /// A smaller file of the same picture, as a site makes it.
+    private static func resized(_ data: Data, _ scale: CGFloat, quality: Double) -> Data {
+        let source = CGImageSourceCreateWithData(data as CFData, nil)!
+        let image = CGImageSourceCreateImageAtIndex(source, 0, nil)!
+        let width = Int(CGFloat(image.width) * scale), height = Int(CGFloat(image.height) * scale)
+        let canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        canvas.interpolationQuality = .high
+        canvas.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let copy = NSMutableData()
+        let output = CGImageDestinationCreateWithData(copy, UTType.jpeg.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(output, canvas.makeImage()!, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+        precondition(CGImageDestinationFinalize(output))
+        return copy as Data
+    }
+
+    private static let table = (0..<8).map { "Revenue 20\(10 + $0)   \(1234 * ($0 + 3))   \(17 + $0)%" }
+
+    @Test func picturesThatOnlyLookAlikeStayApart() {
+        var digit = Self.table
+        digit[3] = digit[3].replacingOccurrences(of: "7404", with: "7464")
+        let line: [CGFloat] = [0.1, 0.3, 0.2, 0.6, 0.9]
+        let pairs: [(String, Data, Data)] = [
+            ("tables", Self.drawing(Self.table), Self.drawing((0..<8).map { "Gross margin \($0)   \(8765 * ($0 + 1))  \(61 - $0)%" })),
+            ("one digit", Self.drawing(Self.table), Self.drawing(digit)),
+            ("one digit in a smaller file", Self.drawing(Self.table), Self.resized(Self.drawing(digit), 0.6, quality: 0.8)),
+            ("one digit on a large page", Self.page("3"), Self.page("8")),
+            ("lines", Self.drawing(["Fig A"], line: line), Self.drawing(["Fig A"], line: line.reversed())),
+            ("captions", Self.drawing(["Fig A 2024"], line: line), Self.drawing(["Fig A 2025"], line: line)),
+            ("colors", Self.drawing(["Fig A"], line: line), Self.drawing(["Fig A"], line: line, red: true)),
+            ("formulas", Self.drawing(["E = mc2 + k"], height: 300), Self.drawing(["F = ma - 3b"], height: 300)),
+            ("long pictures", Self.drawing(Self.table, height: 12_000), Self.drawing(digit, height: 12_000))
+        ]
+        for (name, one, two) in pairs {
+            #expect(PagePictureSource.duplicates(keys: ["one", "two"], data: ["one": one, "two": two]).isEmpty, "\(name)")
+        }
+    }
+
+    @Test func aCompressedOrSmallerCopyStillSharesOneFile() {
+        let table = Self.drawing(Self.table), curve = Self.drawing([], line: [0.1, 0.9, 0.3, 0.7, 0.5])
+        let photo = Self.shading(1080)
+        for (name, original, copy) in [("compressed table", table, Self.resized(table, 1, quality: 0.8)),
+                                       ("compressed chart", curve, Self.resized(curve, 1, quality: 0.9)),
+                                       ("smaller photo", photo, Self.resized(photo, 0.6, quality: 0.8))] {
+            // The larger file stays, and of two with one size the first.
+            #expect(PagePictureSource.duplicates(keys: ["original", "copy"], data: ["copy": copy, "original": original])
+                    == ["copy": "original"], "\(name)")
+        }
+    }
+
+    /// Soft changes of light and color, as in a photograph.
+    private static func shading(_ side: Int) -> Data {
+        var pixels = [UInt8](repeating: 255, count: side * side * 4)
+        for y in 0..<side {
+            for x in 0..<side {
+                let at = (y * side + x) * 4, u = Double(x) / Double(side), v = Double(y) / Double(side)
+                pixels[at] = UInt8(128 + 100 * sin(u * 7) * cos(v * 5))
+                pixels[at + 1] = UInt8(128 + 100 * sin((u + v) * 4))
+                pixels[at + 2] = UInt8(40 + 180 * u * v)
+            }
+        }
+        let image = pixels.withUnsafeMutableBytes { buffer in
+            CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!.makeImage()!
+        }
+        let data = NSMutableData()
+        let output = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(output, image, nil)
+        precondition(CGImageDestinationFinalize(output))
+        return data as Data
+    }
+
+    @Test func aClipKeepsBothTablesAndTheirPlaces() async throws {
+        let one = Self.drawing(Self.table), two = Self.drawing(Self.table.reversed())
+        let pictures = PagePictures(load: { request in .init(request.url!.lastPathComponent == "one" ? one : two, request.url!) })
+        let taken = await pictures.take("![](<https://pictures.example/one>)\n\n![](<https://pictures.example/two>)", beside: [], isNew: true)
+        #expect(taken.files.map(\.data) == [one, two] && taken.missing == 0)
+        #expect(taken.text == "![](<图片-1.png>)\n\n![](<图片-2.png>)")
     }
 
     private static let html = """

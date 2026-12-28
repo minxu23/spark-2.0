@@ -358,12 +358,14 @@ public enum PagePictureSource {
             for copy in same.dropFirst() { aliases[copy] = key }
             if let look = PictureLook(item) { looks.append((key, look)) }
         }
-        var winners = [(key: String, look: PictureLook)]()
+        var winners = [(key: String, look: PictureLook)](), details = PictureDetails(data: data)
         for item in looks.enumerated().sorted(by: {
             let a = $0.element.look.area, b = $1.element.look.area
             return a == b ? $0.offset < $1.offset : a > b
         }).map(\.element) {
-            if let winner = winners.first(where: { $0.look.matches(item.look) }) { aliases[item.key] = winner.key }
+            if let winner = winners.first(where: {
+                $0.look.matches(item.look) && details.same($0.key, item.key, at: item.look)
+            }) { aliases[item.key] = winner.key }
             else { winners.append(item) }
         }
         for key in keys {
@@ -444,8 +446,11 @@ public enum PagePictureSource {
 }
 
 /// Compare a small oriented luminance image. Flat and animated pictures cannot be matched this way.
+/// Tables, charts and formulas on white look alike at this size, so a match is only a candidate for `PictureDetails`.
 private struct PictureLook {
     let area: Int
+    let width: Int
+    let height: Int
     let aspect: Double
     let pixels: [UInt8]
 
@@ -472,6 +477,9 @@ private struct PictureLook {
         guard variance >= 4 else { return nil }
         self.pixels = pixels
         area = width * height
+        // The facts describe the stored picture, the thumbnail the one that is shown.
+        let turned = (width > height) != (image.width > image.height) && image.width != image.height
+        (self.width, self.height) = turned ? (height, width) : (width, height)
         aspect = Double(image.width) / Double(image.height)
     }
 
@@ -479,5 +487,73 @@ private struct PictureLook {
         guard abs(aspect - other.aspect) / max(aspect, other.aspect) <= 0.01 else { return false }
         let distance = zip(pixels, other.pixels).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
         return distance < pixels.count * 3
+    }
+}
+
+/// Tells two scales of one picture from two pictures that differ only in a few words or a line.
+/// Merging drops the other address for good, so a doubt keeps both.
+private struct PictureDetails {
+    /// The mean difference of the colors in one window. The same picture after scaling and compression stays below,
+    /// one other digit in ordinary text goes above.
+    static let most = 11
+    /// The windows overlap by half, so a small change cannot hide on a border.
+    static let cell = 4
+    static let side = 384.0
+    /// Shrunk further, one digit of ordinary text no longer shows.
+    static let smallest = 0.5
+    static let mostPixels = 4_000_000
+
+    let data: [String: Data]
+    private var drawn = [String: [UInt8]]()
+
+    init(data: [String: Data]) { self.data = data }
+
+    mutating func same(_ winner: String, _ key: String, at look: PictureLook) -> Bool {
+        let scale = min(1, max(Self.smallest, Self.side / Double(min(look.width, look.height))))
+        let width = Int((Double(look.width) * scale).rounded()), height = Int((Double(look.height) * scale).rounded())
+        // A very large picture costs too much to compare, so it stays.
+        guard width * height <= Self.mostPixels,
+              let one = kept(winner, width, height), let two = pixels(key, width, height) else { return false }
+        let columns = (width + Self.cell - 1) / Self.cell, limit = Self.most * 4 * Self.cell * Self.cell
+        var above = [Int](repeating: 0, count: columns)
+        for top in stride(from: 0, to: height, by: Self.cell) {
+            var row = [Int](repeating: 0, count: columns)
+            for y in top..<min(height, top + Self.cell) {
+                for x in 0..<width {
+                    let at = (y * width + x) * 4
+                    var most = 0
+                    for color in at..<(at + 3) { most = max(most, abs(Int(one[color]) - Int(two[color]))) }
+                    row[x / Self.cell] += most
+                }
+            }
+            for x in 1..<columns where row[x - 1] + row[x] + above[x - 1] + above[x] > limit { return false }
+            above = row
+        }
+        return true
+    }
+
+    /// Only the pictures that stay are compared again, so only they are held.
+    private mutating func kept(_ key: String, _ width: Int, _ height: Int) -> [UInt8]? {
+        let name = "\(width)x\(height) \(key)"
+        if drawn[name] == nil { drawn[name] = pixels(key, width, height) }
+        return drawn[name]
+    }
+
+    private func pixels(_ key: String, _ width: Int, _ height: Int) -> [UInt8]? {
+        guard let data = data[key], let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 2 * max(width, height)
+              ] as CFDictionary),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+              let buffer = context.data else { return nil }
+        let place = CGRect(x: 0, y: 0, width: width, height: height)
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.fill(place)
+        context.interpolationQuality = .high
+        context.draw(image, in: place)
+        return Array(UnsafeRawBufferPointer(start: buffer, count: width * height * 4))
     }
 }
