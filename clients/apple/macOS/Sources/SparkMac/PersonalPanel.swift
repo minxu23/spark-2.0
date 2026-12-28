@@ -8,6 +8,7 @@ struct PersonalPanel: View {
     let current: LibraryLocation?
     @State private var removing: PersonalDevices.Device?
     @State private var deleting = false
+    @State private var confirmAndroid = false
 
     static func summary(_ share: PersonalShare) -> String {
         switch share.phase {
@@ -33,7 +34,7 @@ struct PersonalPanel: View {
                 if share.tally.held > 0 { deletions }
                 if share.tally.asked > 0 { trashing }
                 if let request = share.request { card(request) }
-                if share.phase == .on { pairing }
+                if share.phase == .on { android; pairing }
                 if !share.active.isEmpty { devices }
                 Text("Spark 开着才会同步，关掉窗口不影响。Mac 睡眠时手机连不上，醒来后会自己接着做。保险箱里的内容不会同步。")
                     .font(.callout).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
@@ -93,6 +94,36 @@ struct PersonalPanel: View {
             case .allow: share.answer(request, allow: true)
             default: share.answer(request, allow: false)
             }
+        }
+    }
+
+    private var android: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Android 数据线").font(.headline)
+                Spacer()
+                if share.androidState.running {
+                    Button("断开数据线同步", action: share.disconnectAndroid)
+                } else {
+                    Button("连接 Fold 7…") { confirmAndroid = true }
+                        .accessibilityIdentifier("profile.personal.android")
+                        .confirmationDialog("切换到 USB 配件模式？", isPresented: $confirmAndroid) {
+                            Button("连接", action: share.connectAndroid)
+                        } message: {
+                            Text("请只连接一部已解锁的 Fold 7。切换会中断文件传输，结束后可拔插恢复。首次连接仍需扫码配对。")
+                        }
+                }
+            }
+            Group {
+                switch share.androidState {
+                case .off: Text("用数据线连接 Fold 7，在手机上打开支持 USB 的 Spark。")
+                case .looking: Text("正在查找手机…")
+                case .waiting: Text("正在切换 USB 模式，请在手机上允许连接。")
+                case .ready: Text("USB 接口已就绪。请在手机上允许 Spark 访问配件，首次使用请添加手机。")
+                case .active: Text("已收到手机连接。同步结果请查看下方设备列表。")
+                case .failed(let reason): Text(reason)
+                }
+            }.font(.callout).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
         }
     }
 

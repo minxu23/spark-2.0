@@ -40,6 +40,32 @@ import SystemConfiguration
     @ObservationIgnored private let mux: (any CableMux)?
     /// Dials the devices that are plugged in, while the server answers.
     @ObservationIgnored private var cable: PersonalCable?
+    @ObservationIgnored private(set) var androidCable: AndroidCable?
+    @ObservationIgnored private var androidGeneration = 0
+    private(set) var androidState = AndroidCable.State.off
+
+    func connectAndroid() {
+        guard phase == .on, openPort != 0, androidCable == nil else { return }
+        androidGeneration += 1
+        let generation = androidGeneration
+        androidState = .looking
+        let connection = AndroidCable(port: openPort) { [weak self] state in
+            DispatchQueue.main.async {
+                guard let self, self.androidGeneration == generation else { return }
+                self.androidState = state
+                if !state.running { self.androidCable = nil }
+            }
+        }
+        androidCable = connection
+        connection.start()
+    }
+
+    func disconnectAndroid() {
+        androidGeneration += 1
+        androidCable?.stop()
+        androidCable = nil
+        androidState = .off
+    }
     @ObservationIgnored private(set) var catalog: PersonalCatalog?
     @ObservationIgnored private var identity: PersonalIdentity?
     /// How the last look through the library ended.
@@ -99,6 +125,7 @@ import SystemConfiguration
         resting?.cancel()
         retrying?.cancel()
         retrying = nil
+        disconnectAndroid()
         server?.stop()
         cable?.stop()
         cable = nil
@@ -160,6 +187,7 @@ import SystemConfiguration
                 rest(after: 600)
             }
         case .failed(let isTaken):
+            disconnectAndroid()
             cable?.stop()
             cable = nil
             server?.stop()
@@ -180,7 +208,10 @@ import SystemConfiguration
     func pair() {
         guard phase == .on, let identity else { return }
         do {
-            let addresses = Self.addresses(openPort)
+            var addresses = Self.addresses(openPort)
+            if addresses.isEmpty, androidState == .ready || androidState == .active {
+                addresses = [URL(string: "https://127.0.0.1:\(openPort)")!]
+            }
             guard !addresses.isEmpty else { return problem = "这台 Mac 现在没有连着局域网，手机找不到它。" }
             let code = try devices.issue(seconds)
             link = try PairingLink(service: .personal, route: ServiceRoute(addresses: addresses, certificate: identity.fingerprint), code: code.code)
