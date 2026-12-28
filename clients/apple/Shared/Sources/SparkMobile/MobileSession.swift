@@ -309,7 +309,7 @@ import SparkCore
 
     /// The text is newer than the list. Whatever is done with the article next names this revision.
     func learned(_ key: ShelfItem.Key, title: String, rev: Int, updated: Int) {
-        guard var item = known[key], rev > item.rev else { return }
+        guard var item = known[key], rev >= item.rev else { return }
         (item.title, item.rev, item.updated) = (title, rev, updated)
         known[key] = item
     }
@@ -317,7 +317,8 @@ import SparkCore
     /// The person saved this article here, which made it private.
     func rename(_ key: ShelfItem.Key, _ title: String, _ rev: Int) {
         guard var item = known[key] else { return }
-        (item.title, item.rev, item.updated, item.shared) = (title, rev, Int(Date().timeIntervalSince1970), false)
+        // The next document or list refresh supplies the stored timestamp.
+        (item.title, item.rev, item.shared) = (title, rev, false)
         known[key] = item
     }
 

@@ -19,6 +19,7 @@ struct ReaderView: View {
     @State private var anchor = UnitPoint.top
     /// The person opened the summary, or something inside of it was asked for.
     @State private var unfolded = false
+    @State private var showingDetails = false
     @State private var column = 0.0
     @State private var whereabouts = Whereabouts()
     @State private var kin = [Kin]()
@@ -418,6 +419,18 @@ struct ReaderView: View {
                     Color.tone(.rule).frame(height: 1).padding(.top, folds && !unfolded ? 22 : 4).padding(.bottom, textGap).modifier(measured(Mark.line)).id(Mark.line).accessibilityHidden(true)
                 }
                 if page.sections.isEmpty { Note(text: "这份资料没有可读的文字。") }
+                if let details = talkDetails {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !details.caption.isEmpty {
+                            Text(details.caption).font(.subheadline).foregroundStyle(Color.tone(.muted)).lineLimit(showingDetails ? nil : 2)
+                        }
+                        HStack {
+                            if let video = details.video { Link("播放原视频", destination: video) }
+                            Spacer()
+                            Button(showingDetails ? "收起资料" : "展开资料") { showingDetails.toggle() }
+                        }.font(.callout).frame(minHeight: 44)
+                    }
+                }
                 lines(asSummary: false)
                 Color.clear.frame(height: 1).id(Mark.last).onAppear { ending = true }.onDisappear { ending = false }.accessibilityHidden(true)
                     .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < ($0.bounds(of: .scrollView)?.height ?? 0) / 2 } action: { whereabouts.isAtEnd = $0 }
@@ -474,9 +487,24 @@ struct ReaderView: View {
         turns += 1
     }
 
+    private var talkDetails: TalkDetails? {
+        guard page.item.category == "会议",
+              let details = TalkDetails(page.shown(asSummary: false, in: language)),
+              !details.ids.contains(where: { !page.highlights(at: [$0], in: page.text).isEmpty }),
+              !details.ids.contains(start?.block ?? -1) else { return nil }
+        return details
+    }
+
     /// VoiceOver reads and marks one paragraph after the other, so there each stays a view of its own.
     private func rows(asSummary: Bool) -> [ReadingRow] {
-        let shown = page.shown(asSummary: asSummary, in: language), both = page.bilingual(in: section(asSummary))
+        let both = page.bilingual(in: section(asSummary))
+        var shown = page.shown(asSummary: asSummary, in: language)
+        if !asSummary {
+            if !showingDetails, let details = talkDetails { shown.removeAll { details.ids.contains($0.id) } }
+            if page.clipper?.states[page.item.id] != nil {
+                shown.removeAll { if case .paragraph(let text) = $0.kind { return text == LocalLibrary.placeholder }; return false }
+            }
+        }
         return spoken ? shown.map(ReadingRow.block) : ReadingRow.rows(shown, start: start?.section == section(asSummary) ? start?.block : nil) { language == .chinese ? both?.body(of: $0) : nil }
     }
 

@@ -364,36 +364,43 @@ struct Siblings<Value: Hashable>: View {
     let current: Value
     let open: (Value) -> Void
 
+    private var choices: some View {
+        HStack(spacing: 2) {
+            ForEach(pages, id: \.value) { page in
+                let isCurrent = page.value == current
+                Button { if !isCurrent { open(page.value) } } label: {
+                    Text(page.title).font(.system(size: 15.5, weight: isCurrent ? .semibold : .regular))
+                        .foregroundStyle(Color.tone(isCurrent ? .accent : .muted))
+                        .padding(.horizontal, 12).frame(height: 36)
+                        .background(isCurrent ? Color.chosen : .clear, in: Capsule())
+                        .frame(height: 44).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                .accessibilityShowsLargeContentViewer { Text(page.title) }
+                .id(page.value)
+            }
+        }
+        .padding(.horizontal, 14)
+    }
+
     var body: some View {
-        ScrollViewReader { scroll in
-            ScrollView(.horizontal) {
-                HStack(spacing: 2) {
-                    ForEach(pages, id: \.value) { page in
-                        let isCurrent = page.value == current
-                        Button { if !isCurrent { open(page.value) } } label: {
-                            Text(page.title).font(.system(size: 15.5, weight: isCurrent ? .semibold : .regular))
-                                .foregroundStyle(Color.tone(isCurrent ? .accent : .muted))
-                                .padding(.horizontal, 12).frame(height: 36)
-                                .background(isCurrent ? Color.chosen : .clear, in: Capsule())
-                                .frame(height: 44).contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isCurrent ? .isSelected : [])
-                        .accessibilityShowsLargeContentViewer { Text(page.title) }
-                        .id(page.value)
+        ViewThatFits(in: .horizontal) {
+            choices.fixedSize(horizontal: true, vertical: false)
+            ScrollViewReader { scroll in
+                ScrollView(.horizontal) {
+                    choices
+                }
+                .scrollIndicators(.hidden)
+                .mask {
+                    HStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 18)
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 18)
                     }
                 }
-                .padding(.horizontal, 14)
+                .onAppear { scroll.scrollTo(current, anchor: .center) }
             }
-            .scrollIndicators(.hidden)
-            .mask {
-                HStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 18)
-                    Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 18)
-                }
-            }
-            .onAppear { scroll.scrollTo(current, anchor: .center) }
         }
         .accessibilityElement(children: .contain).accessibilityLabel("同级页面")
     }

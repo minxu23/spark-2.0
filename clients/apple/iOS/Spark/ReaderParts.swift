@@ -139,8 +139,8 @@ struct ReaderTools: View {
             }
             Spacer(minLength: 0)
             round("星标", { page.set(.starred, !isStarred) }) {
-                Image(.star).foregroundStyle(Color.tone(isStarred ? .accent : .ink)).padding(5)
-                    .background(Color.tone(.mark).opacity(isStarred ? 1 : 0), in: Circle())
+                Image(systemName: isStarred ? "star.fill" : "star")
+                    .foregroundStyle(Color.tone(isStarred ? .accent : .ink))
             }
             .accessibilityAddTraits(isStarred ? .isSelected : [])
         }

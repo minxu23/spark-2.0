@@ -108,7 +108,7 @@ public actor LocalLibrary {
 
     static let member = "me"
     /// Stands where the text of a page belongs until it has been read.
-    static let placeholder = "这里只存了链接，没有抓取正文。"
+    public static let placeholder = "这里只存了链接，没有抓取正文。"
     /// The same for a PDF that the person collected.
     static let unread = "这里只存了 PDF，还没有取出文字。"
 
@@ -1172,7 +1172,12 @@ public actor LocalLibrary {
         if let known, known.request == request { return ["id": id, "rev": known.rev] }
         guard base == known?.rev ?? 0, known?.archived != true else { throw Refused(status: 409, reason: "revision_conflict") }
         if let known {
-            let new = try replace(known, title: title, body: body) { $0.request = request }
+            // A rename advances the sync revision, not the article's position in the shelf.
+            let sameBody = try SparkText.normalizeLineEndings(text(known)).utf8.elementsEqual(SparkText.normalizeLineEndings(body).utf8)
+            let new = try replace(known, title: title, body: body) {
+                $0.request = request
+                if sameBody { ($0.updated, $0.summary) = (known.updated, known.summary) }
+            }
             return ["id": id, "rev": new.rev]
         }
         var files = [Entry.File](), contents = [Data]()

@@ -59,7 +59,13 @@ import Testing
         try await add(library, "张三", published: 50, at: 300)
         try await add(library, "阿里", at: 200)
         try await add(library, "北京", published: 250, at: 100)
-        let list = try await opened(library).connection.shelf
+        let connection = try await opened(library).connection
+        // Opening the library schedules its own refresh. Do not let that supersede
+        // the request whose sort order this test is about to inspect.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while connection.revision == 0 && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(connection.revision > 0)
+        let list = connection.shelf
         await list.reload(order: .name)
         #expect(list.items.map(\.title) == ["阿里", "北京", "张三"] && !list.hasDays)
         await list.reload(order: .published)

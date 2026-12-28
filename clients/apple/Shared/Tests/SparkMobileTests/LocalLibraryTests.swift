@@ -32,6 +32,25 @@ import Testing
         return library
     }
 
+    @Test func renamingPreservesShelfDateAndStillChangesRevision() async throws {
+        let session = session(), connection = try await opened(session)
+        let store = try #require(session.library)
+        var entry = LocalLibrary.Entry(id: "rename", title: "原题", rev: 1, created: 100, updated: 200, category: "剪藏", source: "测试")
+        entry.published = 80
+        try await store.make(entry, "原文")
+        let editor = connection.editor(entry.id)
+        await editor.open()
+        editor.title = "新题"
+        await editor.save()
+        let renamed = try #require(try await store.entry(entry.id))
+        #expect(renamed.title == "新题" && renamed.rev == 2)
+        #expect(renamed.created == 100 && renamed.updated == 200 && renamed.published == 80)
+        editor.body = "修改正文"
+        await editor.save()
+        let changed = try #require(try await store.entry(entry.id))
+        #expect(changed.rev == 3 && changed.updated > 200 && changed.created == 100)
+    }
+
     @Test func notesAreKeptFoundAndReadWithoutAService() async throws {
         let session = session(), inbox = inbox, library = try await opened(session)
         #expect(library.isLocal && library.shelf.loaded && library.shelf.items.isEmpty)

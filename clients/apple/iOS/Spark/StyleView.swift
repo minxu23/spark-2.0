@@ -18,11 +18,14 @@ struct StyleView: View {
         Form {
             if sample {
                 Section {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: appearance.style.size * 0.85) {
                         let style = appearance.style
-                        Text("海边书房").font(Font(fonts.font(style.heading, size: 24 * style.headings.scale, weight: .semibold)))
+                        Text("海边书房").font(Font(fonts.font(style.heading, size: 24 * style.headings.scale, weight: .medium)))
                             .foregroundStyle(Color.tone(style.tinted ? .accent : .ink))
-                        Text("窗外是海，桌上是昨天没读完的那一页。风翻过几页，又翻回来。").font(Font(fonts.font(style.body, size: style.size, weight: .regular)))
+                        VStack(alignment: .leading, spacing: style.size * 1.2 * style.paragraphGap) {
+                            Text("窗外是海，桌上是昨天没读完的那一页。")
+                            Text("风翻过几页，又翻回来。")
+                        }.font(Font(fonts.font(style.body, size: style.size, weight: .regular)))
                             .lineSpacing(max(0, style.size * (style.line - 1.28))).foregroundStyle(Color.tone(.ink))
                     }
                     .padding(.vertical, 6)
@@ -55,7 +58,8 @@ struct StyleView: View {
                 slider("最大栏宽", $appearance.style.width, ReadingStyle.widths, step: 2) { "\(Int($0))点" }
                     .listRowSeparator(.hidden, edges: .bottom)
                 levels("标题大小", $appearance.style.headings)
-                levels("段落间距", $appearance.style.gaps)
+                slider("段落间距", Binding(get: { appearance.style.paragraphGap }, set: { appearance.style.customGap = $0 }),
+                       0.25...2, step: 0.05) { ($0 * 1.2).formatted(.number.precision(.fractionLength(2))) + " 字" }
                 Toggle("两端对齐", isOn: $appearance.style.justified).toggleStyle(.palette)
                 Toggle("标题用主题色", isOn: $appearance.style.tinted).toggleStyle(.palette)
             } header: {

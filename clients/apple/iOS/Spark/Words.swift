@@ -96,7 +96,7 @@ struct RunView: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        let gap = look.size * 1.2 * look.style.gaps.gap
+        let gap = look.size * 1.2 * look.style.paragraphGap
         let texts = pieces.map { piece in
             var text = RunText(path: piece.path, drawing: Drawing(piece.text, at: piece.path, of: page, in: section, role: .body, tone: piece.style == .quote ? .muted : .ink, look: look), gap: gap)
             switch piece.style {
@@ -208,7 +208,7 @@ struct Drawing: Equatable {
     }
 
     private var isHeading: Bool { if case .heading = role { true } else { false } }
-    private var weight: UIFont.Weight { isHeading || role == .cell(first: true) ? (look.bold ? .bold : .semibold) : look.bold ? .semibold : .regular }
+    private var weight: UIFont.Weight { isHeading ? (look.bold ? .semibold : .medium) : role == .cell(first: true) ? (look.bold ? .bold : .semibold) : look.bold ? .semibold : .regular }
 
     var font: UIFont {
         FontShelf.shared.font(isHeading ? look.style.heading : look.style.body, size: look.size * Self.scale(role, look), weight: weight)
@@ -306,7 +306,7 @@ struct Drawing: Equatable {
             }
             result.addAttributes([.backgroundColor: look.color(.mark), .foregroundColor: color], range: range)
             if mark.noted {
-                result.addAttributes([.underlineStyle: NSUnderlineStyle.thick.rawValue, .underlineColor: look.color(.warm)], range: range)
+                result.addAttributes([.underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: look.color(.warm)], range: range)
             }
             // A web address inside a highlight still opens.
             result.enumerateAttribute(.link, in: range) { link, part, _ in

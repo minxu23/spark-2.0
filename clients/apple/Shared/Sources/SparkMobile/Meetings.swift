@@ -67,10 +67,19 @@ public struct Gathering: Sendable, Identifiable {
         return words.isEmpty ? [] : talks.filter { [$0.title, $0.by, $0.track ?? ""].contains { $0.localizedCaseInsensitiveContains(words) } }
     }
 
+    /// Preserve access to older summaries without presenting them as topics.
+    public var previousOverviews: [Talk] {
+        guard overview != nil else { return [] }
+        return pages.filter { $0.role == .overview && $0.track == nil && $0.id != overview?.id }
+    }
+
     /// Pages about the whole meeting, among them those of a track that no talk has.
     public var general: [Talk] {
         let tracks = Set(talks.compactMap(\.track))
-        return pages.filter { $0.track.map { !tracks.contains($0) } ?? true }
+        return pages.filter { page in
+            if overview != nil, page.role == .overview, page.track == nil { return false }
+            return page.track.map { !tracks.contains($0) } ?? true
+        }
     }
 
     /// The episode that the card shows.
@@ -143,10 +152,18 @@ public enum Gatherings {
     /// The first sentence under 「大会概览」 or 「主题综述」. Nothing where neither heading is there.
     static func focus(_ body: String) -> String {
         let lines = body.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let start = lines.firstIndex(where: { heading($0) == "大会概览" }) ?? lines.firstIndex(where: { heading($0) == "主题综述" }),
-              let line = lines[(start + 1)...].first(where: { !$0.isEmpty && !$0.hasPrefix("#") && !$0.hasPrefix("<!--") }) else { return "" }
-        let words = opening(line, limit: 1)
-        return words.firstIndex(of: "。").map { String(words[...$0]) } ?? ""
+        for section in ["大会概览", "主题综述", "会议概览", "大会简介", "会议介绍", "大会介绍", "会议简介", "overview", "conference overview", "大会总结"] {
+            guard let start = lines.firstIndex(where: { heading($0)?.lowercased() == section }) else { continue }
+            for line in lines.dropFirst(start + 1) {
+                if line.hasPrefix("#") { break }
+                guard !line.hasPrefix("<!--"), !line.hasPrefix(">"), !line.hasPrefix("- ") else { continue }
+                let words = opening(line, limit: 1)
+                guard !words.isEmpty else { continue }
+                let end = words.firstMatch(of: /[。！？]|[.!?](?=\s|$)/)?.range.upperBound ?? words.endIndex
+                return String(words[..<end])
+            }
+        }
+        return ""
     }
 
     static func heading(_ line: some StringProtocol) -> String? {

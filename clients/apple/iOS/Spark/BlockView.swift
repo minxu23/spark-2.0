@@ -24,7 +24,11 @@ struct BlockView: View {
         switch block.kind {
         case .heading(let level, let text):
             words(text, .heading(level))
-                .padding(.top, size * (level <= 2 ? 1.5 : 1.1)).padding(.bottom, size * 0.5)
+                .padding(.top, size * (level <= 2 ? 1.5 : 1.1)).padding(.bottom, size * 0.85)
+            if level == 2, text.hasPrefix("第"), text.contains("章"), let map = readingMap {
+                Button("返回阅读地图") { page.go(to: section, block: map) }
+                    .font(.callout).frame(minHeight: 44)
+            }
         case .paragraph(let text):
             words(text).padding(.bottom, gap)
         case .item(let text, let marker, let depth):
@@ -77,7 +81,14 @@ struct BlockView: View {
         }
     }
 
-    private var gap: Double { last ? 0 : size * 1.2 * look.style.gaps.gap }
+    private var readingMap: Int? {
+        page.blocks[section]?.first {
+            guard $0.id < block.id, case .table(let header, _) = $0.kind else { return false }
+            return header == ["章", "主题", "核心张力"]
+        }?.id
+    }
+
+    private var gap: Double { last ? 0 : size * 1.2 * look.style.paragraphGap }
 
     private func words(_ text: String, _ role: Words.Role = .body) -> some View {
         Words(source: text, path: place, page: page, section: section, role: role, tone: quoted ? .muted : .ink)
@@ -112,7 +123,43 @@ private struct TableView: View {
     let section: ReadingSection
     @Environment(\.look) private var look
 
+    @State private var showTable = false
+
+    private var isMap: Bool {
+        header == ["章", "主题", "核心张力"] && !rows.isEmpty && rows.count <= 40 &&
+        rows.allSatisfy { $0.count == 3 } && !rows.indices.contains { index in
+            rows[index].indices.contains { column in !page.highlights(at: path + [index, column], in: section).isEmpty }
+        }
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if isMap {
+                Button(showTable ? "收起原表" : "查看原表与划线") { showTable.toggle() }
+                    .font(.callout).frame(minHeight: 44)
+            }
+            if isMap && !showTable {
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                    if index > 0 { Divider() }
+                    let target = ReportMap.destination(row[0], in: page.blocks[section] ?? [])
+                    VStack(alignment: .leading, spacing: 4) {
+                        Button {
+                            if let target { page.go(to: section, block: target) }
+                        } label: {
+                            HStack {
+                                Text(row[0] + "  " + ArticleText.plain(row[1])).multilineTextAlignment(.leading)
+                                Spacer()
+                                if target != nil { Image(systemName: "chevron.right").accessibilityHidden(true) }
+                            }.frame(minHeight: 44).contentShape(Rectangle())
+                        }.disabled(target == nil)
+                        Text(ArticleText.plain(row[2])).font(.subheadline).foregroundStyle(Color.tone(.muted))
+                    }.padding(.bottom, 12)
+                }
+            } else { original }
+        }
+    }
+
+    private var original: some View {
         Stack(isLazy: rows.count > 40) {
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                 VStack(alignment: .leading, spacing: look.size * 0.6) {

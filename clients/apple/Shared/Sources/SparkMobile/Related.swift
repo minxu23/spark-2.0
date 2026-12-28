@@ -1,5 +1,6 @@
 import Foundation
 import SparkCore
+import NaturalLanguage
 
 /// An article about the same thing, and the words that say so.
 public struct Kin: Identifiable, Equatable, Sendable {
@@ -9,7 +10,7 @@ public struct Kin: Identifiable, Equatable, Sendable {
 }
 
 /// Finds articles about the same things by the words they share. No model reads them.
-/// The rules are those of `related` in `packages/foundation/library.py` and of Android's `Related.kt`. Their tests use the same titles.
+/// Based on `related` in `packages/foundation/library.py` and of Android's `Related.kt`. Their tests use the same titles.
 enum Related {
     struct Text: Sendable { let id, title, opening: String }
 
@@ -18,13 +19,13 @@ enum Related {
     static let compared = 1000
 
     static func find(_ focus: Text, _ others: [Text], most: Int = most) -> [(id: String, words: [String])] {
-        let heading = focus.title.lowercased(), own = heading + "\n" + RX.sub(address, " ", focus.opening).lowercased()
+        let heading = cleaned(focus.title), own = heading + "\n" + cleaned(focus.opening)
         let ownLatin = latin(own), title = Set(terms(heading)), names = others.map(\.title).joined(separator: "\n").lowercased()
         let terms = terms(own).filter { (title.contains($0) || names.contains($0)) && !RX.sub(empty, "", $0).isEmpty }.prefix(300)
         let chinese = terms.filter(isChinese), known = Set(terms)
         var counts = [String: Int]()
         let compared = others.map { one in
-            let text = one.title.lowercased() + "\n" + RX.sub(address, " ", one.opening).lowercased(), words = latin(text)
+            let text = cleaned(one.title) + "\n" + cleaned(one.opening), words = latin(text)
             let hits = chinese.filter { text.contains($0) } + words.filter(known.contains)
             for term in hits { counts[term, default: 0] += 1 }
             return (one: one, text: text, latin: words, hits: hits)
@@ -34,11 +35,18 @@ enum Related {
         for (term, count) in counts where count <= max(8, others.count / (title.contains(term) ? 3 : 10)) {
             rare[term] = (title.contains(term) ? 2 : 1) * log(1 + Double(others.count) / Double(count))
         }
+        let original = NLTokenizer(unit: .word), candidate = NLTokenizer(unit: .word)
+        original.setLanguage(.simplifiedChinese)
+        candidate.setLanguage(.simplifiedChinese)
+        original.string = own
         let found = compared.compactMap { found -> (value: Double, id: String, words: [String])? in
             guard found.hits.contains(where: { rare[$0] != nil }) else { return nil }
-            let name = found.one.title.lowercased()
+            candidate.string = found.text
+            let name = cleaned(found.one.title)
             var weight = [(word: String, value: Double)]()
             for word in shared(heading, found.text, found.latin) + shared(name, own, ownLatin) where !weight.contains(where: { $0.word == word }) && tells(word, heading, name) {
+                // A common substring can start or end inside a word in either article.
+                if isChinese(word) && (!bounded(word, in: own, original) || !bounded(word, in: found.text, candidate)) { continue }
                 let value = rare.reduce(0) { $0 + ((isChinese(word) ? word.contains($1.key) : word == $1.key) ? $1.value : 0) }
                 if value > 0 { weight.append((word, value)) }
             }
@@ -46,7 +54,19 @@ enum Related {
             let words = weight.filter { one in !weight.contains { $0.word != one.word && $0.word.contains(one.word) } }
                 .enumerated().sorted { ($1.element.value, $0.offset) < ($0.element.value, $1.offset) }.map(\.element)
             guard !words.isEmpty else { return nil }
-            return (words.reduce(0) { $0 + $1.value }, found.one.id, words.prefix(2).map { $0.word.count <= 24 ? $0.word : $0.word.prefix(24) + "…" })
+            let reasons = words.prefix(2).map { hit -> String in
+                let term = hit.word
+                if !isChinese(term) {
+                    for suffix in [" labs", " research", " technologies"] where own.contains(term + suffix) && found.text.contains(term + suffix) {
+                        let phrase = term + suffix
+                        for title in [focus.title, found.one.title] {
+                            if let range = title.range(of: phrase, options: .caseInsensitive) { return String(title[range]) }
+                        }
+                    }
+                }
+                return term.count <= 24 ? term : term.prefix(24) + "…"
+            }
+            return (words.reduce(0) { $0 + $1.value }, found.one.id, reasons)
         }
         return found.enumerated().sorted { ($1.element.value, $0.offset) < ($0.element.value, $1.offset) }.prefix(most).map { ($0.element.id, $0.element.words) }
     }
@@ -79,9 +99,35 @@ enum Related {
         return found
     }
 
+    private static func bounded(_ term: String, in text: String, _ tokenizer: NLTokenizer) -> Bool {
+        var start = text.startIndex
+        while let range = text.range(of: term, range: start..<text.endIndex) {
+            if tokenizer.tokenRange(at: range.lowerBound).lowerBound == range.lowerBound,
+               tokenizer.tokenRange(at: text.index(before: range.upperBound)).upperBound == range.upperBound { return true }
+            start = range.upperBound
+        }
+        return false
+    }
+
+    // Both local matches and server suggestions are displayed as reasons.
+    static func useful(_ word: String) -> Bool {
+        let term = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !term.isEmpty, !term.contains("://"), !term.contains("/"),
+              !["lab", "labs", "inc", "ltd", "com", "www", "之父"].contains(term),
+              !term.hasSuffix("之"), !term.hasSuffix("最") else { return false }
+        return term.wholeMatch(of: /(?:[\d.,]+)?[千万亿]*(?:美元|人民币|元|欧元|港元|英镑|日元|%|％)/) == nil
+            && term.wholeMatch(of: /(?:[\w-]+\.)+(?:com|cn|net|org|io|ai|co)/) == nil
+    }
+
+    private static func cleaned(_ text: String) -> String {
+        let stripped = RX.sub(address, " ", text.lowercased())
+        guard stripped.contains(".") else { return stripped }
+        return stripped.replacing(/(?:[a-z0-9-]+\.)+(?:com|cn|net|org|io|ai|co)(?![a-z0-9-])(?:\/[^\s]*)?/, with: " ")
+    }
+
     /// Whether a word from one of the titles, which the other article has too, names a subject.
     private static func tells(_ word: String, _ heading: String, _ title: String) -> Bool {
-        guard !word.isEmpty else { return false }
+        guard useful(word) else { return false }
         guard isChinese(word) else { return true }
         let left = RX.sub(empty, "", word).count
         // A short word is often chance, unless both are named after it.

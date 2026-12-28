@@ -21,6 +21,20 @@ import Testing
         return Gatherings.Piece(item: item, link: link, seconds: seconds, published: moment, updated: moment, track: track, number: number, role: role)
     }
 
+    @Test func previousSummariesAreNotTopics() throws {
+        let group = try #require(Gatherings.make([
+            piece("old", "示例", of: "示例", role: "overview"),
+            piece("new", "大会总结", of: "示例", at: 2000, role: "overview"),
+            piece("topic", "示例", of: "示例", role: "theme")
+        ], category: "会议").first)
+        #expect(group.general.map(\.item.id) == ["topic"])
+        #expect(group.previousOverviews.map(\.item.id) == ["old"])
+        #expect(group.overview?.item.id == "new")
+        #expect(Gatherings.focus("## 大会简介\n集中讨论供电") == "集中讨论供电")
+        #expect(Gatherings.focus("## Overview\nGrid 2.0 is ready. More.") == "Grid 2.0 is ready.")
+        #expect(Gatherings.focus("## 主题综述\n## 议题\n不是简介。").isEmpty)
+    }
+
     @Test func meetingsKeepTheirListsAndPages() throws {
         let groups = Gatherings.make([
             piece("b", "Cooling the rack | Example Summit 2026", of: "示例大会", at: 2000, track: "Cooling", number: 9),

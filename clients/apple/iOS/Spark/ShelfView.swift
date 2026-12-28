@@ -226,7 +226,7 @@ struct ShelfView: View {
             all.append(tile(filter, Image(systemName: symbol), facets == nil ? nil : words(of: filter)))
         }
         // Two in a row on the blue with very large letters too, or they would reach the box.
-        return rows(all, columns: 2, spacing: 14) { tile in
+        return rows(all, columns: 2, spacing: 10) { tile in
             Button(action: tile.open) { BlueTileLabel(tile.title, image: tile.icon, words: tile.count.isEmpty ? nil : tile.count, keepsIcon: tile.state != nil) }
                 .buttonStyle(FixedTileStyle())
                 .overlay { if tile.isOpen { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.onBlue, lineWidth: 2) } }

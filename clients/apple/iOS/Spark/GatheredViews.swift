@@ -358,6 +358,11 @@ struct MeetingPage: View {
         List {
             if let group = model.group(name) {
                 HomeCard(gathering: group, words: group.meetingWords(), summary: "阅读大会总结", open: group.overview.map { overview in { open(overview) } }).cardRow()
+                if !group.previousOverviews.isEmpty {
+                    DisclosureGroup("往期大会总结") {
+                        ForEach(group.previousOverviews) { page in pageRow(page) }
+                    }
+                }
                 ForEach(group.general) { page in pageRow(page) }
                 field
                 if !words.trimmingCharacters(in: .whitespaces).isEmpty { results(group) } else { talks(group) }
