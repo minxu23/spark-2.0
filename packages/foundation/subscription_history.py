@@ -267,6 +267,16 @@ def check_targets(snapshot, data):
     return [by_id[key] for key in ids if not key.startswith("single-")]
 
 
+def same_entry(c, source, keys, guid, title):
+    """Pick the stored entry among those that share a page. Without this every check would add the item again."""
+    title = " ".join(title.split())[:500]
+    stored = [row for row in c.execute("SELECT id,guid,title FROM feed_items WHERE source=? AND video='' ORDER BY rowid", (source,))
+              if row["id"] in keys]
+    found = [row["id"] for row in stored if guid and row["guid"] == guid] or [
+        row["id"] for row in stored if row["title"] == title and not (guid and row["guid"])]
+    return set(found[:1])
+
+
 def ingest(c, target, rows, now):
     source = target["id"]
     # The state only applies to items this source has not listed before.
@@ -294,8 +304,12 @@ def ingest(c, target, rows, now):
             url = address({"url": item["url"].partition("#")[0]})
         except Problem:
             continue
+        own = item.get("identity")
+        if not own and item.get("audio") and len(links.get(url, ())) > 1:
+            # The show gave one page to several episodes before. A single one of them no longer shows that in the feed.
+            own = item["audio"]
         try:
-            key, video = identity(address({"url": item["identity"].partition("#")[0]}) if item.get("identity") else url)
+            key, video = identity(address({"url": own.partition("#")[0]}) if own else url)
         except Problem:
             continue
         guid = item.get("guid") or ""
@@ -306,7 +320,12 @@ def ingest(c, target, rows, now):
             videos.add(key)
         else:
             # Shared podcast pages use an explicit audio identity.
-            current = ({key} if key in occupied else set()) if item.get("identity") else links.get(url, set())
+            current = ({key} if key in occupied else set()) if own else links.get(url, set())
+            if own and not current and not item.get("identity"):
+                # Its sound moved. Look for it by its mark among the entries of this page.
+                current = same_entry(c, source, links.get(url, set()), guid, item["title"])
+            if len(current) > 1:
+                current = same_entry(c, source, current, guid, item["title"])
             reserved.update(current)
             if guid:
                 guid_links.setdefault(guid, set()).add((url, key))

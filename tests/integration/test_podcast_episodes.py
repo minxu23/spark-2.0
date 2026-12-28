@@ -70,6 +70,48 @@ class Podcasts(Server):
         self.assertEqual((len(done["documents"]), done["failed"]), (1, []))
         self.assertEqual(self.items()["y"]["state"], "backlog")
 
+    def listed(self):
+        # By id, because duplicates share their title.
+        return len(self.call(self.alice, "subscription_inbox")["items"])
+
+    def test_one_episode_left_on_a_shared_page_is_not_added_again(self):
+        page, audio = "https://show.example/", "https://cdn.example/{}.mp3".format
+        # As the fetcher reads it: the sound names the episode only while several of them share the page.
+        both = [dict(row(name, audio=audio(name), identity=audio(name)), url=page) for name in ("x", "y")]
+        alone = dict(row("y", audio=audio("y")), url=page)
+        renamed = dict(alone, audio=audio("y2"), title="Y again")
+        self.check(both)
+        before, count = {name: item["id"] for name, item in self.items().items()}, self.listed()
+        for rows in ([alone], [alone], [renamed]):
+            self.check(rows)
+            self.assertEqual({name: item["id"] for name, item in self.items().items() if name != "Y again"},
+                             {name: key for name, key in before.items() if name != "y"} if rows[0] is renamed else before)
+        self.assertEqual(self.listed(), count)
+
+    def test_old_duplicates_of_one_page_do_not_grow(self):
+        page = "https://show.example/"
+        old = dict(row("a"), url=page)
+        with self.space.transaction() as c:
+            source = c.execute("SELECT id FROM subscription_sources").fetchone()[0]
+            for key in ("url:one", "url:two"):
+                c.execute("INSERT INTO feed_items VALUES(?,?,?,?,?,?,?,?)", (source, key, "a", "a", page, old["published"], "", "new"))
+        count = self.listed()
+        for _ in range(3):
+            self.check([old])
+        self.assertEqual(self.listed(), count)
+
+    def test_old_duplicates_stay_two_while_the_sound_moves(self):
+        page = "https://show.example/"
+        old = dict(row("a"), url=page, guid="a")
+        with self.space.transaction() as c:
+            source = c.execute("SELECT id FROM subscription_sources").fetchone()[0]
+            for key in ("url:one", "url:two"):
+                c.execute("INSERT INTO feed_items VALUES(?,?,?,?,?,?,?,?)", (source, key, "a", "a", page, old["published"], "", "new"))
+        count = self.listed()
+        for number in range(3):
+            self.check([dict(old, audio=f"https://cdn.example/a{number}.mp3")])
+        self.assertEqual(self.listed(), count)
+
     def test_media_that_a_feed_withdraws_or_shares_with_another(self):
         self.check([row("spoken"), *ROWS[1:]])
         self.assertNotIn("audio", self.items()["spoken"])
