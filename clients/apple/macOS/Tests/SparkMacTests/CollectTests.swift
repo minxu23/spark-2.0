@@ -1,4 +1,5 @@
 import Foundation
+import SparkCapture
 import Testing
 @testable import SparkMac
 
@@ -8,6 +9,21 @@ struct CollectTests {
         let location = try LibraryLocation(WorkflowTests().root())
         try LibraryWriter.write(location, path: "Spark/剪藏/旧.md", text: LibraryWriter.document("旧", kind: "剪藏", source: "example.com", body: "正文", link: "https://example.com/old"))
         return Workspace(local: try await LocalLibrary.load(LocalLibrary.scan(location)), defaults: nil)
+    }
+
+    @Test func postKeepsAuthorUnlessExplicitlyFiled() async throws {
+        let workspace = try await workspace()
+        let jobs = try #require(workspace.jobs)
+        for (id, given) in [("20",""),("21","访谈")] {
+            var filing = LinkFiling()
+            filing.source = given
+            jobs.collect(LinkIntake("https://x.com/jack/status/" + id), filing, workspace: workspace, approval:nil, read: { url in
+                .init(title:"post" + id,markdown:"正文",url:url,author:"jack")
+            })
+            await jobs.waitUntilIdle()
+            let article = try #require(workspace.articles.first { $0.title == "post" + id })
+            #expect(article.source == (given.isEmpty ? "jack" : given))
+        }
     }
 
     @Test func linksAreSortedIntoPagesAndEpisodes() {
@@ -26,6 +42,36 @@ struct CollectTests {
         }
     }
 
+    @Test func weChatDeduplicatesWithinAndAcrossBatchesWithoutChangingSignedLinks() async throws {
+        let short = "https://mp.weixin.qq.com/s/fixture"
+        let signed = "https://mp.weixin.qq.com/s?__biz=A%2BB&mid=42&idx=2&signature=C%2fD%2bE"
+        let workspace = try await workspace()
+        let library = try #require(workspace.local)
+        try LibraryWriter.write(library.location, path: "Spark/剪藏/旧公众号.md",
+                                text: LibraryWriter.document("旧公众号", kind: "剪藏", source: "公众号", body: "旧正文", link: short + "，"))
+        workspace.reload(try await LocalLibrary.load(LocalLibrary.scan(library.location), replacing: library))
+        let jobs = try #require(workspace.jobs)
+        let mixed = LinkIntake([short + "，", short, signed, signed + "#top"].joined(separator: "\n"))
+        #expect(mixed.summary == "2 个网页")
+        #expect(mixed.pages.map(\.absoluteString) == [short, signed])
+        var read = [String]()
+        jobs.collect(mixed, LinkFiling(), workspace: workspace, approval: nil, read: { url in
+            read.append(url.absoluteString)
+            return .init(title: "签名文章", markdown: "合成正文。", url: url)
+        })
+        await jobs.waitUntilIdle()
+        #expect(read == [signed])
+        #expect(jobs.importSummary == "网页：已收录 1 · 原来就有 1 · 未完成 0")
+        #expect(workspace.articles.filter { $0.title == "签名文章" }.map { $0.meta.episodeURL?.absoluteString } == [signed])
+        jobs.collect(LinkIntake(short + "，\n" + signed), LinkFiling(), workspace: workspace, approval: nil, read: { url in
+            Issue.record("Already archived: \(url)")
+            throw URLError(.unsupportedURL)
+        })
+        await jobs.waitUntilIdle()
+        #expect(jobs.importSummary == "网页：已收录 0 · 原来就有 2 · 未完成 0")
+        #expect(workspace.articles.count == 3 && jobs.linkDraft.isEmpty)
+    }
+
     @Test func papersAreKnownByTheirAddress() throws {
         for (address, isPaper) in [("https://arxiv.org/pdf/2401.00001", true), ("https://example.com/a.PDF", true), ("https://arxiv.org/abs/2401.00001", false),
                                    ("https://notarxiv.org/pdf/1", false)] {
@@ -38,7 +84,7 @@ struct CollectTests {
         let jobs = try #require(workspace.jobs)
         let links = LinkIntake("https://example.com/old\nhttps://example.com/new\nhttps://example.com/broken")
         jobs.collect(links, LinkFiling(), workspace: workspace, approval: nil, read: { url in
-            if url.path == "/broken" { throw LibraryWriter.Failure("没有正文") }
+            if url.path == "/broken" { throw CapturePolicy.HTTPFailure(status: 404) }
             return .init(title: "新文章", markdown: "合成正文", url: url)
         })
         #expect(jobs.busy)
@@ -46,7 +92,8 @@ struct CollectTests {
         #expect(workspace.articles.filter { $0.title == "新文章" }.map(\.kind) == ["剪藏"])
         #expect(workspace.articles.count == 2)
         #expect(jobs.linkDraft == "https://example.com/broken")
-        #expect(jobs.importSummary == "网页：已收录 1 · 原来就有 1 · 未完成 1")
+        #expect(jobs.importSummary.hasPrefix("网页：已收录 1 · 原来就有 1 · 未完成 1\nexample.com · "))
+        #expect(jobs.importSummary.contains(CapturePolicy.HTTPFailure(status: 404).localizedDescription))
     }
 
     @Test func aNoteOutlastsTheAppWithoutItsFile() throws {

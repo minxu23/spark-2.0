@@ -56,12 +56,20 @@ import Testing
         let base=try await LocalLibrary.load(LocalLibrary.scan(loc))
         let prefs=try #require(UserDefaults(suiteName:testSuite("subscription."+UUID().uuidString)))
         let feed=Subscription(title:"研究",kind:"信息",url:URL(string:"https://example.org/feed")!)
-        let entries=(1...20).map { FeedParser.Entry(title:"文章 \($0)",key:"\($0)",published:"2026-01-01") }
+        let entries=(1...40).map { FeedParser.Entry(title:"文章 \($0)",key:"\($0)",published:"2026-01-01") }
         let initial=LibraryJobs(loc,defaults:prefs).informationBatch(entries,feed:feed,library:base)
         #expect(initial.count==10)
         let later=FeedParser.Entry(title:"同日更新",key:"later",published:"2026-01-01")
         let second=LibraryJobs(loc,defaults:prefs).informationBatch(entries+[later],feed:feed,library:base)
         #expect(second.count==11 && second.last?.key=="later")
+    }
+
+    @Test func futureBoundaryDoesNotHideToday() throws {
+        let future=(1...15).map { FeedParser.Entry(title:"Future",key:String($0),published:"2099-01-01") }
+        let now=try #require(Calendar(identifier:.gregorian).date(from:DateComponents(year:2026,month:1,day:1,hour:12)))
+        let boundary=try #require(FeedBoundary.initial(future,now:now))
+        #expect(boundary.day=="20260101" && boundary.skipped.isEmpty)
+        #expect(boundary.includes(.init(title:"Today",key:"today",published:"2026-01-01")))
     }
 
     @Test func duplicateAtFirstCheckBoundaryDoesNotHideKeptID() async throws {
@@ -178,6 +186,8 @@ import Testing
         #expect(ambiguous.allSatisfy{matches[$0.identity]==nil})
         let batch=LibraryJobs(loc,defaults:nil).informationBatch(entries,feed:feed,library:lib)
         #expect(batch.map(\.key)==[sameName.key,failed.key,queued.key])
+        let unchanged=try Data(contentsOf:loc.folder.appendingPathComponent("Spark/信息/研究/.manifest.json"))
+        #expect(unchanged==data)
         #expect(try LocalTasks.store(feed,library:lib,entries:entries)==5)
         #expect(try LibraryWriter.latest(loc,path:note)==original)
     }
@@ -187,7 +197,7 @@ import Testing
         let base=try await LocalLibrary.load(LocalLibrary.scan(loc))
         let feed=Subscription(title:"访谈",kind:"播客",url:URL(string:"https://www.youtube.com/@test")!,format:"youtube")
         let entries=(1...3).map { i in
-            FeedParser.Entry(title:"访谈 \(i)",link:"https://www.youtube.com/watch?v=abcdefghij\(i)",key:"yt:video:abcdefghij\(i)",published:"2026-01-0\(i)")
+            FeedParser.Entry(title:"访谈 \(i)",link:"https://www.youtube.com/watch?v=abcdefghij\(i)",key:"yt:video:abcdefghij\(i)",published:i==1 ? "2025-12-31":"2026-01-0\(i)")
         }
         let link=entries[1]
         let flat=link.flatPath(in:base,for:feed)

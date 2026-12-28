@@ -41,6 +41,9 @@ struct PodcastLeadTests {
         let listen = catalog.podcastLead(items, library: library, history: history, spots: [:])
         #expect(listen?.article.id == playable.id)
         #expect(listen?.heading == "接着听")
+        #expect(catalog.podcastLead([reading, playable], library: library, history: [], spots: [:])?.article.id == playable.id)
+        catalog.audio.duration = 42
+        #expect(catalog.podcastLead([reading, playable], library: library, history: [], spots: [:])?.article.id == reading.id)
         catalog.audio.active = nil
         #expect(catalog.podcastLead(items, library: library, history: [], spots: [:])?.heading == "开始收听")
         let latest = catalog.podcastLead(items, library: nil, history: [newest.id], spots: spots.filter { $0.key == newest.id })

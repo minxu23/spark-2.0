@@ -33,13 +33,14 @@ import Testing
 
     @Test func categoryNamesInSourceFoldersDoNotReclassifyDocuments() async throws {
         let root = try fixture()
+        try put("Spark/信息/论文/e.md", in: root, text: "# 戊")
         try put("Spark/信息/笔记/a.md", in: root, text: "# 甲")
         try put("Spark/会议/信息跟进/b.md", in: root, text: "# 乙")
         try put("Spark/信息跟进/简报/c.md", in: root, text: "# 丙")
         try put("Spark/笔记/d.md", in: root, text: "---\nkind: 论文\n---\n# 丁")
         let library = try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(root)))
         let kinds = Dictionary(uniqueKeysWithValues: library.articles.map { ($0.title, $0.kind) })
-        #expect(kinds == ["甲":"信息", "乙":"会议", "丙":"简报", "丁":"论文"])
+        #expect(kinds == ["甲":"信息", "乙":"会议", "丙":"简报", "丁":"论文", "戊":"信息"])
     }
 
     @Test func readsOnlyConfirmedMarkdown() async throws {

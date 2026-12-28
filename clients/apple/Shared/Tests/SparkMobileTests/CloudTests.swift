@@ -134,6 +134,75 @@ import Testing
         #expect(try await library.all().count == 3)
     }
 
+    @Test func briefDurationSurvivesDownload() async throws {
+        await service.set {
+            $0.articles["audio"] = .init(title: "短音频", body: "音频正文", category: "播客", source: "节目", isEpisode: true, page: "https://example.invalid/audio", seconds: 179, published: 75)
+            $0.articles["full"] = .init(title: "整三分钟", body: "视频正文", category: "播客", source: "节目", isEpisode: true, video: "abcdefghijk", seconds: 180)
+            $0.articles["old"] = .init(title: "未提供时长", body: "旧版正文", category: "播客", source: "节目", isEpisode: true)
+        }
+        let (local, sync, library) = try await connect()
+        func check(_ group: Gathering) {
+            #expect(group.shorts.map(\.title) == ["短音频"])
+            #expect(group.shorts.first?.seconds == 179)
+            #expect(group.talks.map(\.title).sorted() == ["整三分钟", "未提供时长"])
+            #expect(group.talks.first { $0.title == "整三分钟" }?.seconds == 180)
+        }
+        let rows = try await items(local)
+        check(try #require(MediaIndex.remoteGroups(rows, kind: .podcast).first))
+        check(try #require(try await local.gathered("播客")?.first))
+        sync.take(rows)
+        #expect(await until { sync.download?.isOver == true })
+        #expect(sync.download?.done == 3)
+        #expect(try await library.entry("episode-audio")?.seconds == 179)
+        #expect(try await library.entry("episode-full")?.seconds == 180)
+        #expect(try await library.entry("episode-audio")?.published == 75)
+        #expect(try await library.entry("episode-old")?.published == nil)
+        check(try #require(try await library.gathered("播客", [:], nil).first))
+        let original = try #require(try await library.entry("episode-old"))
+        await service.set {
+            $0.articles["old"]?.seconds = 117
+            $0.articles["old"]?.published = 98
+        }
+        sync.take(rows.filter { $0.id == "old" })
+        #expect(await until { sync.download?.isOver == true })
+        let filled = try #require(try await library.entry("episode-old"))
+        #expect(filled.seconds == 117 && filled.published == 98)
+        #expect(filled.rev == original.rev && filled.updated == original.updated)
+    }
+
+    @Test func measuredLengthReplacesFeedEstimateWithoutLosingPublishTime() async throws {
+        let (_, _, library) = try await connect()
+        let item = LocalLibrary.Brought(title: "节目", body: "正文", category: "播客", source: "节目",
+                                       updated: 300, link: nil, files: [], origin: nil, seconds: 200, published: 75)
+        let id = "episode-measured"
+        _ = try await library.bring(item, as: id, over: nil)
+        var words = Transcript(parts: [.init(at: 0, text: "试验")], language: "zh", origin: .published)
+        words.seconds = 170
+        _ = try await library.keep(words, of: id)
+        words.seconds = 0
+        _ = try await library.keep(words, of: id)
+        let entry = try #require(try await library.entry(id))
+        #expect(entry.seconds == 170)
+        #expect(entry.published == 75)
+    }
+
+    @Test func aLaterDurationFillsAnOlderDownloadWithoutChangingIt() async throws {
+        await service.set {
+            $0.articles["old"] = .init(title: "往期", body: "旧版正文", category: "播客", source: "节目", isEpisode: true)
+        }
+        let (local, sync, library) = try await connect()
+        sync.take(try await items(local))
+        #expect(await until { sync.download?.isOver == true })
+        let saved = try #require(try await library.entry("episode-old"))
+        #expect(saved.seconds == nil)
+        await service.set { $0.articles["old"]?.seconds = 125 }
+        await local.refreshGuests(anew: true)
+        let group = try #require(try await local.gathered("播客")?.first)
+        #expect(group.shorts.map(\.title) == ["往期"])
+        #expect(group.talks.isEmpty)
+        #expect(try await library.entry("episode-old") == saved)
+    }
+
     /// The service read the agenda of the meeting.
     @Test func someTracksOfAMeeting() async throws {
         await service.set {
@@ -144,6 +213,9 @@ import Testing
         }
         let (local, sync, library) = try await connect()
         func meeting() async throws -> Gathering { try #require(try await local.gathered("会议")?.first) }
+        let remote = try #require(MediaIndex.remoteGroups(try await items(local), kind: .meeting).first)
+        #expect(remote.tracks.map(\.name) == ["电网", "排水"])
+        #expect(remote.talks.map(\.number) == [1, 2, 3, 4])
         let before = try await meeting()
         #expect(before.tracks.map(\.name) == ["电网", "排水"] && before.talks.map(\.number) == [1, 2, 3, 4])
         #expect(try await local.cloud()?.earlier.first?.about == "排水、电网")

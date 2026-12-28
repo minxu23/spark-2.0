@@ -1008,11 +1008,16 @@ import SparkCore
         let (body, digest) = await Self.written(episode, link)
         guard episode.owner == nil || episode.owner == connection.info.member, !body.isEmpty else { return nil }
         let old = try await library.entry(id), own = try await library.whole(id)
-        if let old, !old.archived, own?.digest == digest { return id }
         let new = LocalLibrary.Brought(title: episode.title, body: body, category: row.category.flatMap { $0.isEmpty ? nil : $0 } ?? "播客", source: row.source ?? "",
                                        updated: episode.updated, link: link, files: [], origin: Self.episodes,
-                                       track: row.track.flatMap { $0.isEmpty ? nil : $0 }, number: row.number)
+                                       track: row.track.flatMap { $0.isEmpty ? nil : $0 }, number: row.number,
+                                       seconds: [episode.seconds, row.seconds].compactMap { $0 }.first { $0 > 0 },
+                                       published: episode.published ?? row.published)
         try check()
+        if let old, !old.archived, own?.digest == digest {
+            try await library.supplementEpisode(id, over: old.rev, origin: Self.episodes, published: new.published, seconds: new.seconds)
+            return id
+        }
         // Only the first text is surely the one of the service. What was written here since stays beside the new one.
         guard let rev = try await library.bring(new, as: id, over: old?.rev, copy: old.flatMap { $0.rev > 1 && !$0.archived ? Self.copied($0.title) : nil }, if: old?.archived) else { return nil }
         await show(id, episode.title, rev)

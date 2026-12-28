@@ -145,6 +145,26 @@ import Testing
         #expect(inside.highlight(0..<3, at: [7], in: .body) != nil && inside.highlights(at: [7], in: .body).count == 1)
     }
 
+    @Test func revisedSummaryAndBodyKeepNotesWithoutGuessing() throws {
+        let now = Date()
+        func mark(_ quote: String, _ section: ReadingSection, _ paragraph: Int) -> Highlight {
+            Highlight(id: UUID(), section: section, paragraph: paragraph, leaf: 0, start: 0,
+                      seal: PassageSeal(quote), quote: quote, note: "注：" + quote,
+                      created: now, updated: now, occurrenceCount: 1)
+        }
+        let marks = [mark("保留", .summary, 0), mark("移除", .summary, 1), mark("重复", .body, 0)]
+        let saved = try JSONEncoder().encode(marks)
+        let restored = try JSONDecoder().decode([Highlight].self, from: saved)
+        let spots = ReaderPage.locate(restored, in: [
+            .summary: ArticleBlock.parse("新开头。\n\n保留。"),
+            .body: ArticleBlock.parse("重复。\n\n重复。\n\n移除。")
+        ])
+        #expect(spots.count == 1)
+        #expect(spots[marks[0].id]?.quote == "保留")
+        #expect(restored.map(\.note) == ["注：保留", "注：移除", "注：重复"])
+        #expect(restored.compactMap(\.quote) == ["保留", "移除", "重复"])
+    }
+
     @Test func thePlaceFollowsBothDrafts() async throws {
         let page = try await open("一。\n\n二。\n\n三。", summary: "甲。\n\n乙。")
         page.stands(at: .init(.summary, 1))

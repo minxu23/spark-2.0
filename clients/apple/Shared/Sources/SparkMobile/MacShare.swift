@@ -79,9 +79,24 @@ public enum MacShare {
         public var items: [Row]?
         /// Articles that were deleted on the Mac.
         public var gone: [String]?
+        public var supportsReading: Bool?
 
-        public init(library: String, name: String, stamp: String, items: [Row]? = nil, gone: [String]? = nil) {
+        public init(library: String, name: String, stamp: String, items: [Row]? = nil, gone: [String]? = nil, supportsReading: Bool? = nil) {
+            self.supportsReading = supportsReading
             (self.library, self.name, self.stamp, self.items, self.gone) = (library, name, stamp, items, gone)
+        }
+    }
+
+    public struct Reading: Codable, Equatable, Sendable {
+        public let fraction: Double
+        /// Unix milliseconds.
+        public let updated: Int64
+        public init(fraction: Double, updated: Int64) {
+            self.fraction = fraction
+            self.updated = updated
+        }
+        public var isValid: Bool {
+            (0...1).contains(fraction) && updated > 0 && updated <= Int64(Date().timeIntervalSince1970 * 1000) + 300_000
         }
     }
 
@@ -113,12 +128,13 @@ public enum MacShare {
         public var reflection = ""
         public var tags = [String]()
         public var starred = false, later = false
+        public var reading: Reading?
         public var first: First?
         public init() {}
 
         /// Marks that stand in the file itself, as Spark 1.0 wrote them, and those that this Spark keeps beside it.
         public static let inline = "t:", own = "m:"
-        public var isEmpty: Bool { marks.isEmpty && reflection.isEmpty && tags.isEmpty && !starred && !later }
+        public var isEmpty: Bool { reading == nil && marks.isEmpty && reflection.isEmpty && tags.isEmpty && !starred && !later }
 
         public var token: String {
             guard !isEmpty || first != nil else { return "" }
@@ -193,7 +209,20 @@ public struct MarkedText: Sendable {
 
     public init(_ body: String, title: String) {
         passages = Passage.all(in: ArticleBlock.parse(body, title: title))
-        texts = passages.map { Array(ArticleText.plain($0.source).unicodeScalars) }
+        texts = passages.map { Self.scalars($0.source) }
+    }
+
+    /// Plain prose needs no Markdown renderer. Keep this allowlist narrow. In particular,
+    /// escapes, links, formulas, combining marks and line breaks take the regular path.
+    static func scalars(_ source: String) -> [UnicodeScalar] {
+        if source.utf8.count <= 4096, source.unicodeScalars.allSatisfy({ scalar in
+            switch scalar.value {
+            case 32, 48...57, 65...90, 97...122, 0x4E00...0x9FFF,
+                 0x3001, 0x3002, 0xFF0C, 0xFF1A, 0xFF1B, 0xFF01, 0xFF1F, 0xF5A0, 0xF5A1: true
+            default: false
+            }
+        }) { return Array(source.unicodeScalars) }
+        return Array(ArticleText.plain(source).unicodeScalars)
     }
 
     struct Place: Equatable { let passage, start: Int }
@@ -210,14 +239,44 @@ public struct MarkedText: Sendable {
         guard clean != marked else { return ([], []) }
         let text = MarkedText(clean, title: title)
         let (placed, lost) = PhoneCopy.highlights(marked, clean: clean, title: title, notes: notes, at: Date(timeIntervalSince1970: 0), in: text)
+        // Find each exact quote once. Keep only the requested offsets, not every hit in the
+        // document. A word that occurs unmarked still counts towards both nth and count.
+        struct Anchor: Hashable {
+            let paragraph, leaf, start: Int
+        }
+        // PhoneCopy has already sealed the exact displayed scalars. Reuse the seal so that
+        // grouping does not keep another copy of every quote in memory.
+        let byQuote = Dictionary(grouping: placed.indices) { placed[$0].seal.digest }
+        var positions = Array(repeating: (nth: 0, count: 0), count: placed.count)
+        for indices in byQuote.values {
+            guard let first = indices.first else { continue }
+            var wanted = [Anchor: Int]()
+            for i in indices {
+                let mark = placed[i]
+                wanted[Anchor(paragraph: mark.paragraph, leaf: mark.leaf, start: mark.start)] = -1
+            }
+            var count = 0
+            let seal = placed[first].seal
+            for (p, scalars) in text.texts.enumerated() {
+                let passage = text.passages[p]
+                for start in seal.places(in: scalars) {
+                    let anchor = Anchor(paragraph: passage.paragraph, leaf: passage.leaf, start: start)
+                    if wanted[anchor] == -1 { wanted[anchor] = count }
+                    count += 1
+                }
+            }
+            for i in indices {
+                let mark = placed[i]
+                let anchor = Anchor(paragraph: mark.paragraph, leaf: mark.leaf, start: mark.start)
+                positions[i] = (max(0, wanted[anchor] ?? 0), count)
+            }
+        }
         var same = [String: Int](), marks = [MacShare.State.Mark]()
-        for mark in placed {
+        for (i, mark) in placed.enumerated() {
             guard let quote = mark.quote else { continue }
-            let places = text.places(quote)
-            let nth = places.firstIndex { text.passages[$0.passage].paragraph == mark.paragraph && text.passages[$0.passage].leaf == mark.leaf && $0.start == mark.start }
             let order = same[quote, default: 0]
             same[quote] = order + 1
-            marks.append(.init(key: MacShare.State.inline + SparkTransport.fingerprint(Data(quote.utf8)).prefix(16) + ":\(order)", quote: quote, nth: nth ?? 0, count: places.count, note: mark.note))
+            marks.append(.init(key: MacShare.State.inline + mark.seal.digest.prefix(16) + ":\(order)", quote: quote, nth: positions[i].nth, count: positions[i].count, note: mark.note))
         }
         return (marks, lost)
     }
@@ -241,10 +300,10 @@ public struct MarkedText: Sendable {
     /// Nil when the words are gone, or when nobody can tell which of several places is meant.
     func highlight(_ mark: MacShare.State.Mark, at date: Date) -> Highlight? {
         let places = places(mark.quote)
-        guard places.count == 1 || places.count == mark.count, places.indices.contains(places.count == 1 ? 0 : mark.nth) else { return nil }
-        let place = places[places.count == 1 ? 0 : mark.nth], passage = passages[place.passage]
+        guard places.count == mark.count, places.indices.contains(mark.nth) else { return nil }
+        let place = places[mark.nth], passage = passages[place.passage]
         return Highlight(id: UUID(), section: .body, paragraph: passage.paragraph, leaf: passage.leaf, start: place.start,
-                         seal: PassageSeal(Array(mark.quote.unicodeScalars)), quote: mark.quote, note: mark.note, created: date, updated: date)
+                         seal: PassageSeal(Array(mark.quote.unicodeScalars)), quote: mark.quote, note: mark.note, created: date, updated: date, occurrenceCount: mark.count)
     }
 }
 
@@ -260,12 +319,40 @@ extension MacShare {
         public var id, request: String
         /// The token of the text that was changed. Empty for an article that the Mac does not have.
         public var base: String
+        public var reading: Reading?
         public var isTrash = false
         public var title = "", body = "", category = "", source = ""
         public var link, author: String?
         public var published, created, seconds: Int?
         public var summary: String?
         public var files = [Article.File]()
+        // A progress-only change deliberately omits required legacy article fields.
+        // An older receiver must reject it before reaching the article writer.
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            request = try c.decode(String.self, forKey: .request)
+            base = try c.decode(String.self, forKey: .base)
+            reading = try c.decodeIfPresent(Reading.self, forKey: .reading)
+            if let reading, !c.contains(.body) {
+                guard reading.isValid, !base.isEmpty, !c.contains(.isTrash), !c.contains(.title), !c.contains(.files) else {
+                    throw DecodingError.dataCorruptedError(forKey: .reading, in: c, debugDescription: "Invalid progress change")
+                }
+                return
+            }
+            isTrash = try c.decode(Bool.self, forKey: .isTrash)
+            title = try c.decode(String.self, forKey: .title)
+            body = try c.decode(String.self, forKey: .body)
+            category = try c.decode(String.self, forKey: .category)
+            source = try c.decode(String.self, forKey: .source)
+            files = try c.decode([Article.File].self, forKey: .files)
+            link = try c.decodeIfPresent(String.self, forKey: .link)
+            author = try c.decodeIfPresent(String.self, forKey: .author)
+            published = try c.decodeIfPresent(Int.self, forKey: .published)
+            created = try c.decodeIfPresent(Int.self, forKey: .created)
+            seconds = try c.decodeIfPresent(Int.self, forKey: .seconds)
+            summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        }
         public init(id: String, request: String, base: String) { (self.id, self.request, self.base) = (id, request, base) }
     }
 

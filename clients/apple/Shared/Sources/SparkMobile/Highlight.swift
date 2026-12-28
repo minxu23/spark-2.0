@@ -91,6 +91,8 @@ public struct Highlight: Codable, Sendable, Equatable, Identifiable {
 
     /// The account whose words the note has, in the library of this phone. They do not go on to another one.
     var origin: String?
+    /// Nil on older records. A different total invalidates even an unchanged offset.
+    var occurrenceCount: Int?
 
     var key: String { name ?? id.uuidString }
     public var waits: Bool { agreed != note }
@@ -100,7 +102,7 @@ public struct Highlight: Codable, Sendable, Equatable, Identifiable {
     /// A note of another device next to the one of this phone.
     func copy(note: String) -> Highlight {
         Highlight(id: UUID(), section: section, paragraph: paragraph, leaf: leaf, start: start, seal: seal, quote: quote, note: note,
-                  created: created, updated: updated, doubled: true)
+                  created: created, updated: updated, doubled: true, occurrenceCount: occurrenceCount)
     }
 }
 
@@ -176,7 +178,15 @@ extension Highlight {
             return Spot(path: passages[index].path, range: start..<(start + length), quote: String(words))
         }
         var result = [UUID: Spot]()
+        var totals = [String: Int]()
         for highlight in highlights where highlight.seal.length > 0 {
+            if let expected = highlight.occurrenceCount {
+                let seal = highlight.seal
+                if totals[seal.digest] == nil {
+                    totals[seal.digest] = passages.indices.reduce(0) { $0 + seal.places(in: scalars($1)).count }
+                }
+                guard totals[seal.digest] == expected else { continue }
+            }
             let near = passages.indices.filter { passages[$0].paragraph == highlight.paragraph }
             let end = highlight.start + highlight.seal.length
             if let index = near.first(where: { passages[$0].leaf == highlight.leaf }), highlight.start >= 0, end <= scalars(index).count,

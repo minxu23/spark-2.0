@@ -90,6 +90,7 @@ struct ShowCard: View {
 /// The card of the page of one meeting or one programme: its name, one paragraph, and the way to its summary.
 struct HomeCard: View {
     let gathering: Gathering
+    let kind: MediaIndex.Kind
     /// The paragraph with all its sentences, then with fewer.
     let words: [String]
     /// 「阅读节目总结」. Without a summary there is neither the line nor anything to tap.
@@ -129,15 +130,30 @@ struct HomeCard: View {
 
     private var card: some View {
         let isLong = gathering.title.count > 20
-        return Card(gathering: gathering, height: 212 * unit, pattern: 88, shift: 8) {
-            Spacer(minLength: 0)
-            Text(simplified: gathering.title).font(.system(size: (isLong ? 21 : 25) * unit, weight: .bold)).lineLimit(2).multilineTextAlignment(.leading)
-            if !words.isEmpty { paragraph.padding(.top, line) }
-            if open != nil {
-                HStack(spacing: 4) { Text(summary); Image(systemName: "chevron.right").imageScale(.small).accessibilityHidden(true) }
-                    .font(.system(size: 14 * unit, weight: .semibold)).padding(.top, 10)
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        return HStack(spacing: 16) {
+            MediaArtwork(source: .init(name: gathering.title, kind: kind), kind: kind, permanent: true)
+                .frame(width: isNarrowest ? 80 : tablet ? 146 : 104)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(simplified: gathering.title).font(.system(size: (isLong ? 21 : 25) * unit, weight: .bold))
+                    .lineLimit(unit > 1.4 ? nil : 2).multilineTextAlignment(.leading)
+                if tablet {
+                    if kind == .podcast {
+                        Text("\(gathering.talks.count + gathering.shorts.count) 期")
+                            .font(.subheadline).foregroundStyle(Color.tone(.muted))
+                    } else if !gathering.tracks.isEmpty {
+                        Text("\(gathering.tracks.count) 个分会")
+                            .font(.subheadline).foregroundStyle(Color.tone(.muted))
+                    }
+                }
+                if !words.isEmpty { paragraph.padding(.top, 4) }
+                if open != nil {
+                    HStack(spacing: 4) { Text(summary); Image(systemName: "chevron.right").imageScale(.small).accessibilityHidden(true) }
+                        .font(.system(size: 14 * unit, weight: .semibold)).foregroundStyle(Color.tone(.accent)).padding(.top, 6)
+                }
             }
-        }
+            .foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading)
+        }.contentShape(.rect).padding(.vertical, 10).padding(.top, tablet ? 7 : 0).accessibilityIdentifier("media.detail")
     }
 }
 

@@ -116,10 +116,24 @@ import Testing
         #expect(await episodes.words(of: id)?.origin == .published)
     }
 
-    private func podcast(_ session: MobileSession, audio: Bool = true, text: String = "节目简介。") async throws -> String {
-        var item = FeedItem(title: "只有声音的一期", link: "https://example.com/1", text: text, key: "1", audio: audio ? "https://example.com/1.mp3" : "", seconds: 1800)
+    private func podcast(_ session: MobileSession, audio: Bool = true, text: String = "节目简介。", seconds: Int = 1800) async throws -> String {
+        var item = FeedItem(title: "只有声音的一期", link: "https://example.com/1", text: text, key: "1", audio: audio ? "https://example.com/1.mp3" : "", seconds: seconds)
         item.published = .now
         return try #require(try await session.library!.take(item, of: Feed(title: "电台", kind: "播客", address: "https://example.com/feed", start: 1), at: .now))
+    }
+
+    @Test(arguments: [179, 180]) func aBriefGetsOnlyAnEditedTranscript(_ seconds: Int) async throws {
+        world.answers(Self.good)
+        let session = session(), episodes = try #require(session.episodes)
+        try choose(session)
+        let id = try await podcast(session, seconds: seconds)
+        episodes.start(id, title: "一期", listens: "zh")
+        await episodes.finished()
+        let text = try await body(session, id).body
+        #expect(text.contains("## 整理稿"))
+        #expect(text.contains("## 小结") == (seconds == 180))
+        let groups = try await session.local?.gathered("播客")
+        #expect(groups?.first?.shorts.count == (seconds < 180 ? 1 : 0))
     }
 
     @Test func audioIsOnlyHeardWhenThePersonAsks() async throws {

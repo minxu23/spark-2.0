@@ -125,3 +125,142 @@ extension SubscriptionPlanTests {
         #expect(refreshed.rows.first{$0.id=="ZZZZZZZZZZ3"}?.error != nil)
     }
 }
+
+extension SubscriptionPlanTests {
+    @MainActor @Test func rssLinkSurvivesCheckCollectRefreshAndReopen() async throws {
+        let location = try LibraryLocation(WorkflowTests().root())
+        let library = try await LocalLibrary.load(LocalLibrary.scan(location))
+        let defaults = UserDefaults(suiteName:testSuite("rss-link."+UUID().uuidString))
+        let workspace = Workspace(local:library,defaults:defaults)
+        let jobs = try #require(workspace.jobs)
+        let feed = Subscription(title:"Planet Money",kind:"播客",url:URL(string:"https://feeds.npr.org/510289/podcast.xml")!)
+        let entries = (0..<355).map { i in
+            FeedParser.Entry(title:i == 0 ? "The most economic holiday movie (Classic)" : "Episode \(i)",
+                             link:"https://example.invalid/\(i)",body:"节目简介",key:"episode-\(i)",
+                             enclosure:"https://media.invalid/\(i).mp3",published:"2026-12-25T21:00:00Z",duration:"1446")
+        }
+        jobs.subscriptions=[feed]
+        jobs.checkSubscriptions([feed],workspace:workspace,read:{_,_ in entries})
+        await jobs.task?.value
+        let first = try #require(jobs.results[feed.id]?.first)
+        let selection:Set<String> = [first.choice(feed)]
+        let plan = SubscriptionPlan(feeds:jobs.subscriptions,rows:jobs.results,selected:selection,scope:[],
+                                    mode:.link,target:jobs.episodeTarget)
+        #expect(!plan.includesYouTube && !plan.preview.contains("视频缺稿"))
+        #expect(SubscriptionResults.modes(for:[feed],rows:jobs.results) == [.link])
+        var withText = first
+        withText.vtt = "https://example.invalid/episode.vtt"
+        #expect(SubscriptionResults.modes(for:[feed],rows:[feed.id:[withText]]) == [.subtitles,.link])
+        let channel = Subscription(title:"频道",kind:"播客",url:URL(string:"https://www.youtube.com/@example")!,format:"youtube")
+        #expect(SubscriptionResults.modes(for:[channel],rows:[:]) == EpisodeMode.allCases)
+        jobs.collect(selection,mode:.link,workspace:workspace,plan:plan,read:{_,_ in entries})
+        await jobs.task?.value
+        let saved = try #require(jobs.results[feed.id]?.first)
+        #expect(saved.isLinkOnly && !saved.selectable && saved.resultLabel == "仅链接")
+        let original = try LibraryWriter.latest(location,path:saved.path)
+        #expect(original.contains("节目简介") && original.contains("[媒体](<https://media.invalid/0.mp3>)"))
+        #expect(!original.contains("audio_file:"))
+        jobs.checkSubscriptions(jobs.subscriptions,workspace:workspace,read:{_,_ in entries})
+        await jobs.task?.value
+        let refreshed = try #require(jobs.results[feed.id])
+        let reopened = try await LocalLibrary.load(LocalLibrary.scan(location))
+        let fresh = try FeedResult.checking(entries,feed:feed,library:reopened,previous:[],index:EpisodeIndex(reopened))
+        for rows in [refreshed,fresh] {
+            #expect(rows.count == 355 && rows.savedCount == 1)
+            #expect(rows.filter(\.isLinkOnly).map(\.path) == [saved.path])
+            #expect(rows.first?.resultLabel == "仅链接")
+        }
+        #expect(try LibraryWriter.latest(location,path:saved.path) == original)
+        let old = original.replacingOccurrences(of:"spark_rss_link: true\n",with:"")
+        #expect(old != original)
+        try LibraryWriter.write(location,path:saved.path,text:old,expected:original)
+        let legacy = try await LocalLibrary.load(LocalLibrary.scan(location))
+        let oldRows = try FeedResult.checking(entries,feed:feed,library:legacy,previous:[],index:EpisodeIndex(legacy))
+        #expect(oldRows.filter(\.isLinkOnly).map(\.path) == [saved.path])
+        #expect(try LibraryWriter.latest(location,path:saved.path) == old)
+        let youtube = FeedResult(entries[0],path:"video.md",video:"abcdefghijk",status:.link)
+        #expect(youtube.canCollect(.subtitles) && !youtube.canCollect(.link))
+        #expect(youtube.resultLabel == "仅链接 · 可补下载")
+    }
+
+    @Test func rssLegacyFooterDoesNotOverrideSavedAudioOrTranscript() {
+        let note = "---\nspark_subscription_key: old\n---\n# 节目\n简介\n\n[媒体](<https://example.invalid/a.mp3>)\n"
+        #expect(FeedResult.rssLinkOnly(note))
+        for field in ["audio_file: local.mp3", "spark_transcript: original.vtt", "spark_subtitles: true"] {
+            #expect(!FeedResult.rssLinkOnly(note.replacingOccurrences(of:"\n---\n",with:"\n"+field+"\n---\n")))
+        }
+        #expect(!FeedResult.rssLinkOnly(note+"## 整理稿\n全文"))
+    }
+}
+
+extension SubscriptionPlanTests {
+    @MainActor @Test func rssPublishedTranscriptEnablesOnlySubtitleUpgrade() async throws {
+        let location = try LibraryLocation(WorkflowTests().root())
+        let blank = try await LocalLibrary.load(LocalLibrary.scan(location))
+        let feed = Subscription(title:"节目",kind:"播客",url:URL(string:"https://feed.invalid/rss")!)
+        var entry = FeedParser.Entry(title:"访谈",link:"https://feed.invalid/show",body:"简介",key:"stable",enclosure:"https://feed.invalid/a.mp3")
+        let saved = try #require(LocalTasks.storeResults(feed,library:blank,entries:[entry],index:EpisodeIndex(blank),linkOnly:true).first)
+        let library = try await LocalLibrary.load(LocalLibrary.scan(location))
+        entry.vtt = "https://feed.invalid/new.vtt"
+        let rows = try FeedResult.checking([entry],feed:feed,library:library,previous:[saved],index:EpisodeIndex(library))
+        let row = try #require(rows.first)
+        #expect(row.path == saved.path && row.isLinkOnly)
+        #expect(row.canCollect(.subtitles))
+        #expect(!row.canCollect(.link) && !row.canCollect(.video) && !row.canCollect(.fallback))
+        #expect(SubscriptionResults.modes(for:[feed],rows:[feed.id:rows]) == [.subtitles,.link])
+    }
+}
+
+extension SubscriptionPlanTests {
+    @MainActor @Test func rssPublishedTranscriptUpdatesOriginalOnceAndRejectsStalePlan() async throws {
+        let location=try LibraryLocation(WorkflowTests().root())
+        let blank=try await LocalLibrary.load(LocalLibrary.scan(location))
+        let feed=Subscription(title:"节目",kind:"播客",url:URL(string:"https://feed.invalid/rss")!)
+        let entry=FeedParser.Entry(title:"访谈",link:"https://feed.invalid/show",body:"保留原简介",key:"episode",enclosure:"https://feed.invalid/a.mp3")
+        let saved=try #require(LocalTasks.storeResults(feed,library:blank,entries:[entry],index:EpisodeIndex(blank),linkOnly:true).first)
+        let original=try LibraryWriter.latest(location,path:saved.path)
+        let library=try await LocalLibrary.load(LocalLibrary.scan(location))
+        let workspace=Workspace(local:library,defaults:UserDefaults(suiteName:testSuite("rss."+UUID().uuidString)))
+        let jobs=try #require(workspace.jobs)
+        jobs.subscriptions=[feed]
+        let updated:FeedParser.Entry = {
+            var item=entry
+            item.vtt="https://feed.invalid/show.vtt"
+            return item
+        }()
+        jobs.checkSubscriptions([feed],workspace:workspace,read:{_,_ in [updated]})
+        await jobs.task?.value
+        let row=try #require(jobs.results[feed.id]?.first)
+        let selected:Set<String>=[row.choice(feed)]
+        let plan=SubscriptionPlan(feeds:jobs.subscriptions,rows:jobs.results,selected:selected,scope:[],
+                                  mode:.subtitles,target:jobs.episodeTarget)
+        let raw="WEBVTT\n\n00:00.000 --> 00:05.000\n新增的文字稿。\n"
+        let attachment=try EpisodeTranscript(.init(data:Data(raw.utf8),ext:"vtt",episodeTranscript:true))
+        let prepared=RSSPodcast(attachment:attachment,
+            fields:"spark_subtitles: true\nspark_text_source: rss\nspark_transcript: \"\(attachment.link)\"\n",
+            body:"## 整理稿\n新增的文字稿。")
+        actor Calls {
+            var count=0
+            func record() {count+=1}
+        }
+        let calls=Calls()
+        for _ in 0..<2 {
+            jobs.collect(selected,mode:.subtitles,workspace:workspace,plan:plan,prepareRSS:{_,_,_ in
+                await calls.record()
+                return prepared
+            },read:{_,_ in [updated]})
+            await jobs.task?.value
+        }
+        #expect(await calls.count == 1)
+        let reopened=try await LocalLibrary.load(LocalLibrary.scan(location))
+        #expect(reopened.articles.count == 1)
+        let article=try #require(reopened.records[saved.path]?.article)
+        let text=try LibraryWriter.latest(location,path:saved.path)
+        #expect(MarkdownIdentity(text).id == MarkdownIdentity(original).id)
+        #expect(text.contains("保留原简介") && text.contains("[媒体]") && !text.contains("spark_rss_link:"))
+        #expect(text.components(separatedBy:"新增的文字稿。").count == 2)
+        #expect(await TranscriptEvidence.read(article,in:reopened) == raw)
+        let rows=try FeedResult.checking([updated],feed:feed,library:reopened,previous:[],index:EpisodeIndex(reopened))
+        #expect(rows.count == 1 && rows.first?.status == .known && rows.first?.selectable == false)
+    }
+}

@@ -24,6 +24,22 @@ extension FeedResult {
         return output
     }
 
+    // RSS descriptions and remote enclosures are saved for reading. Only YouTube
+    // placeholders can be upgraded by EpisodeWriter in this selection dialog.
+    static func rssLinkOnly(_ original:String) -> Bool {
+        guard original.hasPrefix("---\n"), let end=original.range(of:"\n---\n") else {return false}
+        let fields=original[..<end.lowerBound].split(separator:"\n")
+        guard fields.contains(where:{$0.hasPrefix("spark_subscription_key: ")}),
+              !fields.contains(where:{ line in
+                  ["audio_file:", "video_file:", "media_file:", "spark_transcript:", "spark_subtitles:", "spark_text_source:"]
+                      .contains(where:{line.hasPrefix($0)})
+              }) else {return false}
+        if fields.contains("spark_rss_link: true") || fields.contains("spark_media: private") {return true}
+        // Beta 76 saved a generated media footer without a separate collection flag.
+        guard let last=original[end.upperBound...].split(separator:"\n").last else {return false}
+        return last.hasPrefix("[媒体](<") && last.hasSuffix(">)")
+    }
+
     static func discover(_ entries:[FeedParser.Entry],feed:Subscription,library:LocalLibrary,
                          previous:[FeedResult],index:EpisodeIndex)throws -> [FeedResult] {
         if feed.isYouTube {
@@ -43,6 +59,13 @@ extension FeedResult {
             let key=entry.identityHash(feed)
             let shown=feed.withoutKeys(entry)
             var row=FeedResult(shown,path:path ?? key,status:known ? .known:.pending)
+            if feed.kind=="播客",let path,let article=library.records[path]?.article,
+               article.legacyEntry == nil, article.meta.audio.isEmpty,
+               let original=article.originals[path],rssLinkOnly(original) {
+                row.status = .link
+                row.episodeSparkID = MarkdownIdentity(original).id
+                if (try? RSSPodcast.authorizedURL(entry,feed:feed)) == nil { row.vtt=nil }
+            }
             row.subscriptionKey=key
             row.link=shown.link
             let ids=entry.ids(for:feed).union([record?.id].compactMap{$0})
@@ -55,11 +78,11 @@ extension FeedResult {
             }
             rows.append(row)
         }
-        let hasHistory=history.records.values.contains{$0.ok} || rows.contains(where:{$0.status == .known})
-        let savedDays=rows.filter{$0.status == .known}.compactMap{FeedParser.Entry.day($0.published)}
+        let hasHistory=history.records.values.contains{$0.ok} || rows.contains(where:{$0.status != .pending})
+        let savedDays=rows.filter{$0.status != .pending}.compactMap{FeedParser.Entry.day($0.published)}
         let historyDays=history.records.values.filter{$0.ok && $0.usableDate}.compactMap{FeedParser.Entry.day($0.entry.published)}
         let anchor=(savedDays+historyDays).max()
-        for i in rows.indices where rows[i].selectable && rows[i].error==nil {
+        for i in rows.indices where rows[i].status == .pending && rows[i].selectable && rows[i].error==nil {
             if let anchor,let day=FeedParser.Entry.day(rows[i].published) {
                 rows[i].older=day<anchor
             } else if hasHistory {
@@ -104,6 +127,12 @@ struct SubscriptionPlan:Equatable {
         return updated
     }
 
+    var includesYouTube:Bool {
+        feeds.contains { feed in
+            feed.isYouTube && (rows[feed.id] ?? []).contains { selected.contains($0.choice(feed)) }
+        }
+    }
+
     var preview:String {
         feeds.compactMap { feed -> String? in
             let items=(rows[feed.id] ?? []).filter{selected.contains($0.choice(feed))}
@@ -115,6 +144,9 @@ struct SubscriptionPlan:Equatable {
                 let model=target.provider == .local ? target.model : "请切换到本机模型"
                 let hosts=([feed.url.host].compactMap{$0}+feed.mediaHosts).joined(separator:"、")
                 return "\(feed.title) · \(items.count) 篇 · 下载 \(captions) 份 VTT（仅 \(hosts)）· 本机分段小结 \(model) · 不下载音频 · 忽略 \(skipped.count) · 恢复 \(restored.count)"
+            }
+            if !feed.isYouTube, feed.kind=="播客" {
+                return "\(feed.title) · \(items.count) 期 · 保存节目简介和链接，不下载音频 · 忽略 \(skipped.count) · 恢复 \(restored.count)"
             }
             let missing=feed.isYouTube ? items.count:0
             if feed.isYouTube, !feed.usesEpisodeModel, mode != .link, let dailyTarget {

@@ -151,6 +151,15 @@ extension Workspace {
         return ReviewScope.history(from: turn, in: jobs.turns, allowed: Set(askSelection.map(\.id)))
     }
 
+    private func localAskHistory(from parent: UUID?, in turns: [ReviewTurn]) -> String? {
+        guard let parent else { return "" }
+        guard let turn = turns.first(where: { $0.id == parent }) else { return nil }
+        let allowed = Set(articles.filter {
+            ReviewPermission.forArticle($0, localLibrary: true) != .readOnly
+        }.map(\.id))
+        return ReviewScope.history(from: turn, in: turns, allowed: allowed)
+    }
+
     /// Why the question cannot go to the model as it stands.
     func askProblem(_ route: ReviewScope.Targets) -> String? {
         let chosen = askSelection
@@ -175,7 +184,10 @@ extension Workspace {
             review.failure = "资料或模型已变化，请核对后重新发送。"
             return
         }
-        let history = approved?.history ?? (parent == nil ? "" : earlier?.context(in: jobs.turns) ?? "")
+        guard let history = approved?.history ?? localAskHistory(from: parent, in: jobs.turns) else {
+            review.failure = "历史资料的权限已变化，请重新发起问答。"
+            return
+        }
         let prompt = question + (history.isEmpty ? "" : "\n历史对话（仅供理解问题）\n" + history)
         let reasons = ask.scope == .chosen ? [:] : ask.reasons.filter { ids.contains($0.key) }
         review.failure = ""
@@ -192,7 +204,9 @@ extension Workspace {
                             } request: { try await target.ask(question, context: context) }
                         }
                         try Task.checkCancellation()
-                        guard !route.usesCloud, route == .review(in: jobs, deepResearch: deepResearch), generation == self.local?.generation else { throw LibraryIssue.changed }
+                        guard !route.usesCloud, route == .review(in: jobs, deepResearch: deepResearch),
+                              generation == self.local?.generation,
+                              self.localAskHistory(from: parent, in: jobs.turns) == history else { throw LibraryIssue.changed }
                         return try await target.ask(question, context: context)
                     }
                     answer = try await ReviewAgent.answer(prompt, workspace: self, selection: chosen, discoverLocally: false,

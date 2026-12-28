@@ -9,6 +9,7 @@ import SparkCore
     public let base: ShelfFilter
     public private(set) var filter: ShelfFilter
     public private(set) var items = [ShelfItem]()
+    public private(set) var media: (groups: [Gathering], recent: [MediaIndex.Entry], generation: Int)?
     public private(set) var loading = false
     /// The first page has arrived, so an empty list means that there is nothing.
     public private(set) var loaded = false
@@ -38,12 +39,16 @@ import SparkCore
     private var cursors = Set<String>()
     private var round = 0
     private var loadingMore = false
+    private let mediaKind: MediaIndex.Kind?
+    private var mediaGeneration = 0
+    @ObservationIgnored private var removedWhileLoading = Set<ShelfItem.Key>()
     /// The midnight before the list was read.
     private var day = 0
 
-    init(onlyToday: Bool, base: ShelfFilter = ShelfFilter()) {
+    init(onlyToday: Bool, base: ShelfFilter = ShelfFilter(), mediaKind: MediaIndex.Kind? = nil) {
         self.onlyToday = onlyToday
         self.base = base
+        self.mediaKind = mediaKind
         filter = base
     }
 
@@ -54,6 +59,7 @@ import SparkCore
 
     /// Reads the first page. The current list stays until the new one arrives.
     public func reload(query: String? = nil, order: ShelfOrder? = nil, now: Date = Date()) async {
+        if mediaKind != nil { return await loadMedia(refresh: true) }
         round += 1
         wanted = (query ?? wanted.query, connection?.isLocal == true && !onlyToday ? order ?? wanted.order : .newest)
         await load(query: wanted.query, order: wanted.order, after: "", day: Self.midnight(now), round: round)
@@ -61,7 +67,7 @@ import SparkCore
 
     /// Rows of the earlier choice leave at once, so they never stand under the new one.
     public func choose(_ filter: ShelfFilter) async {
-        guard filter != self.filter else { return }
+        guard mediaKind == nil, filter != self.filter else { return }
         self.filter = filter
         (items, noted, next, loaded) = ([], [], nil, false)
         await reload()
@@ -93,7 +99,10 @@ import SparkCore
     }
 
     func remove(_ key: ShelfItem.Key) {
+        if mediaKind != nil, loading { removedWhileLoading.insert(key) }
+        let count = items.count
         items.removeAll { $0.key == key }
+        if items.count != count { regroupMedia() }
         hits[key] = nil
         noted.removeAll { $0.key == key }
     }
@@ -109,8 +118,73 @@ import SparkCore
             Task { await reload() }
             return
         }
+        let count = items.count
         items.removeAll { $0.away != nil }
+        if items.count != count { regroupMedia() }
         hits = hits.filter { !$0.key.isAway }
+    }
+
+    private func regroupMedia() {
+        guard let mediaKind else { return }
+        let groups = MediaIndex.remoteGroups(items, kind: mediaKind)
+        mediaGeneration &+= 1
+        media = (groups, MediaIndex.recent(groups, kind: mediaKind), mediaGeneration)
+    }
+
+    func clearMedia() {
+        round += 1
+        (items, media, loaded, loading, problem) = ([], nil, false, false, nil)
+        removedWhileLoading.removeAll()
+    }
+
+    /// Publish one complete directory per refresh, even when an intermediate page adds no rows.
+    public func loadMedia(refresh: Bool = false) async {
+        guard mediaKind != nil, let connection, !connection.ended, !Task.isCancelled,
+              refresh || !loaded || problem != nil else { return }
+        round += 1
+        let mine = round, asked = Date()
+        loading = true
+        problem = nil
+        removedWhileLoading.removeAll()
+        defer {
+            if mine == round {
+                loading = false
+                removedWhileLoading.removeAll()
+            }
+        }
+
+        var seen = Set<ShelfItem.Key>()
+        var cursors: Set<String> = [""]
+        var rows = [ShelfItem]()
+        var after = ""
+        do {
+            while true {
+                let page = try await connection.client.shelf(after: after, filter: base)
+                guard mine == round, !connection.ended else { return }
+                try Task.checkCancellation()
+                rows += page.items.filter { seen.insert($0.key).inserted }
+                guard rows.count <= 20_000 else { throw ReadingProblem.unreadable }
+                guard let next = page.next, !next.isEmpty else { break }
+                // Use the same limits as Guests, and never publish a partial directory.
+                guard cursors.count < 200, rows.count < 20_000,
+                      cursors.insert(next).inserted else { throw ReadingProblem.unreadable }
+                after = next
+            }
+            rows.removeAll { removedWhileLoading.contains($0.key) || !connection.stays($0) }
+            connection.remember(rows, asked: asked)
+            items = rows
+            loaded = true
+            regroupMedia()
+        } catch {
+            guard mine == round, !connection.ended else { return }
+            if let reading = error as? ReadingProblem, reading.hidesContent || reading.endsSession {
+                let expired = items.map(\.key)
+                clearMedia()
+                for key in expired { connection.forget(key) }
+            } else if error is CancellationError || Task.isCancelled { return }
+            problem = MobileSession.message(error)
+            await connection.session?.check(error, from: connection)
+        }
     }
 
     /// Whether the list is the answer to this search, and no other one is on its way.

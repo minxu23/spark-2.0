@@ -63,6 +63,15 @@ struct CaptionCoverageTests {
         #expect(timeline.coverageGap)
     }
 
+    @Test func commentedOutCuesCannotCompleteATruncatedVideo() throws {
+        let data = Data("WEBVTT\n\n00:00.000 --> 01:00.000\nNOTE spoken\n\nNOTE draft\n14:59.000 --> 15:00.000\nHidden\n".utf8)
+        var timeline = try #require(OfflineCapture.parseCaptionData(data, format: "vtt"))
+        timeline.duration = 900
+        #expect(timeline.lines == ["NOTE spoken"])
+        #expect(timeline.lastCueEnd == 60)
+        #expect(timeline.coverageGap)
+    }
+
     @Test func noCoverageGapWithoutCueEnd() {
         let timeline = CaptionTimeline(lines: ["First line"], seconds: [0], duration: 900)
         #expect(!timeline.coverageGap)

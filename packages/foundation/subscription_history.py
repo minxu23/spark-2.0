@@ -23,6 +23,21 @@ CREATE TABLE IF NOT EXISTS feed_audio(
     source TEXT, id TEXT, audio TEXT NOT NULL, captions TEXT NOT NULL, form TEXT NOT NULL,
     duration INTEGER NOT NULL, page TEXT NOT NULL, PRIMARY KEY(source,id));
 CREATE INDEX IF NOT EXISTS feed_guid ON feed_items(source,guid);
+CREATE TABLE IF NOT EXISTS feed_guid_aliases(
+    source TEXT, id TEXT, guid TEXT, PRIMARY KEY(source,id,guid));
+CREATE INDEX IF NOT EXISTS feed_alias_lookup ON feed_guid_aliases(source,guid);
+CREATE TRIGGER IF NOT EXISTS remember_feed_guid BEFORE UPDATE OF guid ON feed_items
+WHEN OLD.video='' AND OLD.guid<>'' AND OLD.guid<>NEW.guid BEGIN
+    INSERT INTO feed_guid_aliases VALUES(OLD.source,OLD.id,OLD.guid) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER IF NOT EXISTS forget_feed_guids AFTER DELETE ON feed_items BEGIN
+    DELETE FROM feed_guid_aliases WHERE source=OLD.source AND id=OLD.id;
+END;
+CREATE TABLE IF NOT EXISTS feed_reuploads(
+    source TEXT, id TEXT, first_id TEXT NOT NULL, PRIMARY KEY(source,id));
+CREATE TRIGGER IF NOT EXISTS forget_reupload AFTER DELETE ON feed_items BEGIN
+    DELETE FROM feed_reuploads WHERE source=OLD.source AND id=OLD.id;
+END;
 CREATE TABLE IF NOT EXISTS feed_history(
     owner TEXT, id TEXT, ignored INTEGER DEFAULT 0, document TEXT DEFAULT '', failed INTEGER DEFAULT 0,
     PRIMARY KEY(owner,id));
@@ -224,6 +239,18 @@ def inbox(c, owner, space):
                           title=row["title"], published=row["published"], state=state, job=job, document=doc)
         if key in sound and not row["video"]:
             items[key].update(audio=bool(sound[key]["audio"]) and space.listening, captions=bool(sound[key]["captions"]))
+    # Collapse only the presentation. History, receipts and in-flight jobs keep their video IDs.
+    groups = {}
+    for source, key, first in c.execute("""SELECT r.source,r.id,r.first_id FROM feed_reuploads r
+        JOIN subscription_sources s ON s.id=r.source WHERE s.owner=? AND s.active AND s.kind='podcast'""", (owner,)):
+        if key in items and items[key]["source"] == source:
+            groups.setdefault((source, first), []).append(key)
+    rank = {"collected": 0, "processing": 1, "ignored": 2, "failed": 3}
+    for (_, first), group in groups.items():
+        winner = min(group, key=lambda key: (rank.get(items[key]["state"], 4), key != first, key))
+        for key in group:
+            if key != winner and items[key]["state"] not in ("processing", "collected"):
+                del items[key]
     result = dict(sources=sources, items=sorted(items.values(), key=lambda item: item["published"], reverse=True), service=space.mode, episode=space.enabled)
     result["version"] = fingerprint(json.dumps([checks, result], sort_keys=True))
     # Progress is not part of the version: a plan stays valid until results are recorded.
@@ -249,7 +276,20 @@ def ingest(c, target, rows, now):
         if enabled:
             boundary = min(boundary, enabled)
     accepted = 0
-    for item in rows:
+    previous = None
+    first = None
+    # Reserve current links before resolving moves, independent of feed order.
+    links = {}
+    occupied = set()
+    for key, url in c.execute("SELECT id,url FROM feed_items WHERE source=? AND video=''", (source,)):
+        occupied.add(key)
+        links.setdefault(url, set()).add(key)
+    batch = []
+    guid_links = {}
+    reserved = set()
+    videos = set()
+    pairs = []
+    for position, item in enumerate(rows):
         try:
             url = address({"url": item["url"].partition("#")[0]})
         except Problem:
@@ -258,12 +298,47 @@ def ingest(c, target, rows, now):
             key, video = identity(address({"url": item["identity"].partition("#")[0]}) if item.get("identity") else url)
         except Problem:
             continue
-        guid = (item.get("guid") or "")[:2048]
-        if not video and guid:
-            prior = c.execute("SELECT id FROM feed_items WHERE source=? AND guid=? AND video=''",
-                              (source, guid)).fetchone()
-            if prior:
-                key = prior["id"]
+        guid = item.get("guid") or ""
+        if len(guid) > 2048:
+            guid = ""  # A shared prefix is not an identity.
+        current = set()
+        if video:
+            videos.add(key)
+        else:
+            # Shared podcast pages use an explicit audio identity.
+            current = ({key} if key in occupied else set()) if item.get("identity") else links.get(url, set())
+            reserved.update(current)
+            if guid:
+                guid_links.setdefault(guid, set()).add((url, key))
+        batch.append((position, item, url, key, video, guid, current))
+
+    last_position = -2
+    resolved = {}
+    for position, item, url, key, video, guid, current in batch:
+        prior_signature = previous if position == last_position + 1 else None
+        previous = None
+        last_position = position
+        if not video:
+            link = (url, key)
+            if link in resolved:
+                key = resolved[link]
+            elif len(current) == 1:
+                key = next(iter(current))
+            else:
+                matches = []
+                if not current and guid and len(guid_links[guid]) == 1:
+                    matches = c.execute("""SELECT id FROM feed_items WHERE source=? AND guid=? AND video=''
+                                           UNION SELECT id FROM feed_guid_aliases WHERE source=? AND guid=?
+                                           LIMIT 2""", (source, guid, source, guid)).fetchall()
+                if len(matches) == 1 and matches[0]["id"] not in reserved:
+                    key = matches[0]["id"]
+                else:
+                    # A moved item's original URL hash can still be occupied.
+                    while key in occupied:
+                        key = "url:" + fingerprint(key + url)
+            resolved[link] = key
+            occupied.add(key)
+            reserved.add(key)
         published = (item.get("published") or "")[:80]
         if "track" in item and not published:
             # An agenda does not say when the recording came. What it did not list before came since the last check.
@@ -279,7 +354,21 @@ def ingest(c, target, rows, now):
         title = " ".join(item["title"].split())[:500] or url[:500]
         c.execute("""INSERT INTO feed_items VALUES(?,?,?,?,?,?,?,?)
                      ON CONFLICT(source,id) DO UPDATE SET title=excluded.title,url=excluded.url,
+                     guid=CASE WHEN excluded.video='' AND excluded.guid<>'' THEN excluded.guid ELSE feed_items.guid END,
                      published=excluded.published""", (source, key, guid, title, url, published, video, initial))
+        seconds = item.get("duration")
+        if (video and dict(target).get("kind") == "podcast" and "track" not in item
+                and type(seconds) is int and seconds > 0 and 0 < len(item["title"].strip()) <= 500):
+            previous = (title.lower(), seconds)
+            if previous != prior_signature:
+                first = key
+            else:
+                pairs.append((first, key))
+        if not video and guid:
+            c.execute("DELETE FROM feed_guid_aliases WHERE source=? AND id=? AND guid=?", (source, key, guid))
+            c.execute("""DELETE FROM feed_guid_aliases WHERE rowid IN (
+                         SELECT rowid FROM feed_guid_aliases WHERE source=? AND id=?
+                         ORDER BY rowid DESC LIMIT -1 OFFSET 16)""", (source, key))
         if video and "track" in item:
             c.execute("INSERT OR REPLACE INTO meeting_talks VALUES(?,?,?,?)", (source, video, item["track"][:200], item["number"]))
         if not video and (item.get("audio") or item.get("captions")):
@@ -290,6 +379,17 @@ def ingest(c, target, rows, now):
         elif not video:
             c.execute("DELETE FROM feed_audio WHERE source=? AND id=?", (source, key))
         accepted += 1
+    if len(videos) > 1:
+        groups = {}
+        for member, leader in c.execute("SELECT id,first_id FROM feed_reuploads WHERE source=?", (source,)):
+            groups.setdefault(leader, set()).add(member)
+        # A partial feed with only one member gives no evidence of separation.
+        for leader, members in groups.items():
+            if len(members & videos) >= 2:
+                c.execute("DELETE FROM feed_reuploads WHERE source=? AND first_id=?", (source, leader))
+        for leader, member in pairs:
+            c.executemany("INSERT OR REPLACE INTO feed_reuploads VALUES(?,?,?)",
+                          [(source, key, leader) for key in (leader, member)])
     require(not rows or accepted, 400, "invalid_feed")
     c.execute("""DELETE FROM feed_items WHERE source=? AND rowid IN (
                  SELECT rowid FROM feed_items WHERE source=? ORDER BY rowid DESC LIMIT -1 OFFSET ?)""",

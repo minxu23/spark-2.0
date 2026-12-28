@@ -110,7 +110,7 @@ struct DiscussionView: View {
         // Who looks at something else for a moment should not lose an answer that is paid for.
         let app = UIApplication.shared
         var time = UIBackgroundTaskIdentifier.invalid
-        let end = { if time != .invalid { app.endBackgroundTask(time); time = .invalid } }
+        let end: @MainActor @Sendable () -> Void = { if time != .invalid { app.endBackgroundTask(time); time = .invalid } }
         time = app.beginBackgroundTask(expirationHandler: end)
         Task {
             let isAnswered = await discussion.ask(discussion.draft)

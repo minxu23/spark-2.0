@@ -462,7 +462,39 @@ class Edition(unittest.TestCase):
 
 class Captions(unittest.TestCase):
     def info(self, **changes):
-        return {**dict(subtitles={}, automatic_captions={}, formats=[1], live_status="not_live", availability="public", language="en"), **changes}
+        return {**dict(subtitles={}, automatic_captions={}, formats=[dict(url="https://media.invalid/a", acodec="opus")], live_status="not_live", availability="public", language="en"), **changes}
+
+    def test_relist_keeps_timing_but_requires_fresh_evidence(self):
+        first = self.info(upload_date="20260108", duration=600)
+        for second, reason in ((self.info(), "captions_pending"), (self.info(duration=180), "no_captions"),
+                               (self.info(formats="invalid"), "stage_failed"), (Failure("youtube_limited"), "youtube_limited")):
+            responses = [json.dumps(first), second if isinstance(second, Failure) else json.dumps(second)]
+            waits = []
+            with self.subTest(reason), patch.object(captions, "tool", side_effect=responses), self.assertRaises(Failure) as caught:
+                captions.listing("abcdefghijk", waits.append, lambda: 1767830400)
+            self.assertEqual((caught.exception.reason, waits), (reason, [10]))
+        found = self.info(subtitles={"en": [{"ext": "vtt"}]})
+        with patch.object(captions, "tool", side_effect=[json.dumps(first), json.dumps(found)]):
+            info, track = captions.listing("abcdefghijk", lambda _: None)
+        self.assertEqual((info["duration"], track), (600, ("en", True, "vtt")))
+
+    def test_malformed_formats_never_authorize_audio(self):
+        valid = self.info()["formats"][0]
+        for item in (1, {}, dict(valid, url="broken"), dict(valid, acodec="none"), dict(valid, acodec=None)):
+            bad = json.dumps(self.info(formats=[item]))
+            for responses in ([bad], [json.dumps(self.info()), bad]):
+                with self.subTest(item=item, count=len(responses)), patch.object(captions, "tool", side_effect=responses), self.assertRaises(Failure) as caught:
+                    captions.listing("abcdefghijk", lambda _: None)
+                self.assertEqual(caught.exception.reason, "stage_failed")
+        with self.assertRaises(Failure) as caught:
+            captions.select(self.info(formats=[1, valid]))
+        self.assertEqual(caught.exception.reason, "no_captions")
+
+    def test_strict_missing_tail_boundaries(self):
+        for end, duration, gap in [(180, 300, False), (179, 300, True), (800, 1000, False),
+                                   (799, 1000, True), (850, 1000, False), (1, 0, False)]:
+            with self.subTest(end, duration=duration):
+                self.assertEqual(captions.incomplete(end, duration), gap)
 
     def test_tracks(self):
         track = [{"ext": "vtt"}]
@@ -473,6 +505,12 @@ class Captions(unittest.TestCase):
             with self.subTest(changes), self.assertRaises(Failure) as caught:
                 captions.select(self.info(**changes))
             self.assertEqual(caught.exception.reason, reason)
+
+    def test_chinese_script_families(self):
+        track = [{"ext": "vtt"}]
+        for language, other, original in [("zh-Hans", "zh-TW", "zh-CN-orig"), ("zh-HK", "zh-CN", "zh-Hant-orig")]:
+            info = self.info(language=language, subtitles={other: track}, automatic_captions={original: track})
+            self.assertEqual(captions.select(info), (original, False, "vtt"))
 
     def test_original_voice_among_dubs(self):
         track = [{"ext": "vtt"}]

@@ -4,6 +4,7 @@ import Foundation
 /// Without an account and without cookies. A page that asks for one is reported as closed.
 enum RedNote {
     static let hosts = ["xhslink.com", "xiaohongshu.com", "rednote.com"]
+    static let mobileUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
     static let closed = "这条小红书笔记打不开：可能已删除、链接过期，或者需要登录、验证。"
 
     /// What the reader of pages takes out of one: the script, and then what the page says about itself.
@@ -28,7 +29,7 @@ enum RedNote {
         // The front page and the page of a person have a title as well.
         guard path.contains(/\/(?:explore|discovery\/item|item|notes?)\/[0-9a-f]{24}(?:\/|$)/), !found[1].isEmpty,
               !found[1].contains(/你的生活指南|生活兴趣社区|登录|验证|(?i:global lifestyle)/) else { throw SitePages.Failure(closed) }
-        return try page(title: found[1].replacing(/\s*[-|]\s*(?i:rednote|小红书)\s*$/, with: ""), text: found[2], pictures: Array(found[4...]), isFilm: found[3] == "video", facts: .init())
+        return try page(title: found[1].replacing(/\s*[-|]\s*(?i:rednote|小红书)\s*$/, with: ""), text: found[2], pictures: Array(found[4...]), isFilm: found[3].lowercased().hasPrefix("video"), facts: .init())
     }
 
     private static func page(title: String, text: String, pictures: [String], isFilm: Bool, facts: ArticleFacts) throws -> Clipper.Page {
@@ -51,7 +52,8 @@ enum RedNote {
         if let note = ((state["noteData"] as? [String: Any])?["data"] as? [String: Any])?["noteData"] as? [String: Any], !note.isEmpty { return note }
         let all = (state["note"] as? [String: Any])?["noteDetailMap"] as? [String: Any] ?? [:]
         // Others may lie beside the one that was asked for.
-        guard let one = name.flatMap({ all[$0] }) ?? (all.count == 1 ? all.values.first : nil), let note = (one as? [String: Any])?["note"] as? [String: Any] else { return nil }
+        let one = name.flatMap { all[$0] } ?? (name == nil && all.count == 1 ? all.values.first : nil)
+        guard let note = (one as? [String: Any])?["note"] as? [String: Any] else { return nil }
         return note.isEmpty ? nil : note
     }
 

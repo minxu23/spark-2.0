@@ -36,6 +36,114 @@ struct ModelRoutingTests {
         #expect(next.target(.translation) == next.target(.episode))
     }
 
+    @MainActor @Test func providerlessReviewModelsUseRouterAndExplicitProviderWins() async throws {
+        let suite = testSuite("legacy-review." + UUID().uuidString)
+        let prefs = try #require(UserDefaults(suiteName: suite))
+        let root = try WorkflowTests().root()
+        defer {
+            prefs.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let location = try LibraryLocation(root)
+        let prefix = "spark2.subscriptions." + LibraryWriter.hash(location.storageID)
+        let name = "anthropic/claude-sonnet-5.5"
+        prefs.set("", forKey: prefix + ".provider")
+        prefs.set(" " + name + " ", forKey: prefix + ".model.Ollama")
+        prefs.set(name, forKey: prefix + ".planner.Ollama")
+        prefs.set(["planner": ""], forKey: prefix + ".modelRoutes")
+
+        let jobs = LibraryJobs(location, defaults: prefs)
+        jobs.installModelDefaultsIfNeeded()
+        let inferred = ReviewScope.Targets.review(in: jobs, deepResearch: false)
+        #expect(inferred.response.provider == .router)
+        #expect(inferred.response.model == name)
+        #expect(inferred.planner == inferred.response)
+
+        jobs.setProvider(.local, for: .answer)
+        #expect(jobs.target(.answer).provider == .local)
+        #expect(jobs.target(.answer).model == name)
+        jobs.setProvider(.claude, for: .answer)
+        jobs.setModel(name, for: .answer)
+        jobs.setProvider(.claude, for: .planner)
+        jobs.setModel(name, for: .planner)
+        let reopened = LibraryJobs(location, defaults: prefs)
+        let explicit = ReviewScope.Targets.review(in: reopened, deepResearch: false)
+        #expect(explicit.response.provider == .claude)
+        #expect(explicit.planner == explicit.response)
+
+        for target in [inferred.response, explicit.response] {
+            let isRouter = target.provider == .router
+            let endpoint = isRouter ? "https://openrouter.ai/api/v1/chat/completions" : "https://api.anthropic.com/v1/messages"
+            try await target.test(send: { @Sendable request in
+                #expect(request.url?.absoluteString == endpoint)
+                let body = try #require(request.httpBody)
+                let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+                #expect(json["model"] as? String == name)
+                #expect(request.value(forHTTPHeaderField: "Authorization") == (isRouter ? "Bearer fixture-router" : nil))
+                #expect(request.value(forHTTPHeaderField: "x-api-key") == (isRouter ? nil : "fixture-anthropic"))
+                let reply = isRouter ? #"{"choices":[{"message":{"content":"OK"}}]}"# : #"{"content":[{"text":"OK"}]}"#
+                return (Data(reply.utf8), 200)
+            }, credentials: { @Sendable provider in
+                #expect(provider == target.provider)
+                return isRouter ? "fixture-router" : "fixture-anthropic"
+            })
+        }
+
+        reopened.setProvider(nil, for: .planner)
+        #expect(reopened.target(.planner) == explicit.response)
+    }
+
+    @MainActor @Test func legacyReviewRequiresKnownVendorAndNoExplicitProvider() throws {
+        let suite = testSuite("legacy-local." + UUID().uuidString)
+        let prefs = try #require(UserDefaults(suiteName: suite))
+        let root = try WorkflowTests().root()
+        defer {
+            prefs.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let location = try LibraryLocation(root)
+        let jobs = LibraryJobs(location, defaults: prefs)
+        for name in ["team/private", "library/qwen:8b", "qwen/local:7b", "openai/", "google/a/b", "anthropic/a b"] {
+            jobs.model = name
+            jobs.planner = name
+            let targets = ReviewScope.Targets.review(in: jobs, deepResearch: false)
+            #expect(targets.response.provider == .local)
+            #expect(targets.planner?.provider == .local)
+            #expect(targets.response.model == name && targets.planner?.model == name)
+        }
+        jobs.model = "openai/gpt-4o-mini"
+        jobs.planner = "google/gemini-3.8-flash"
+        #expect(jobs.target(.answer).provider == .router)
+        #expect(jobs.target(.planner).provider == .router)
+        jobs.setProvider(.local, for: .answer)
+        let reopened = LibraryJobs(location, defaults: prefs)
+        #expect(reopened.target(.answer).provider == .local)
+        #expect(reopened.target(.planner).provider == .local)
+    }
+
+    @MainActor @Test func confirmingInferredProviderPreservesBothLegacyModelsOnReopen() throws {
+        let suite = testSuite("legacy-inferred." + UUID().uuidString)
+        let prefs = try #require(UserDefaults(suiteName:suite))
+        defer { prefs.removePersistentDomain(forName:suite) }
+        let location = try LibraryLocation(WorkflowTests().root())
+        let key = "spark2.subscriptions." + LibraryWriter.hash(location.storageID)
+        prefs.set("openai/gpt-4o-mini",forKey:key+".model.Ollama")
+        prefs.set("google/gemini-3.8-flash",forKey:key+".planner.Ollama")
+        let jobs = LibraryJobs(location,defaults:prefs)
+        let inferred = ReviewScope.Targets.review(in:jobs,deepResearch:false)
+        #expect(inferred.response.provider == .router)
+        #expect(inferred.planner?.provider == .router)
+        jobs.setProvider(.router,for:.planner)
+        let reopened = LibraryJobs(location,defaults:prefs)
+        #expect(ReviewScope.Targets.review(in:reopened,deepResearch:false) == inferred)
+        reopened.setProvider(nil,for:.planner)
+        prefs.set([:],forKey:key+".modelRoutes")
+        let unconfirmed = LibraryJobs(location,defaults:prefs)
+        unconfirmed.setProvider(.router,for:.answer)
+        let explicit = LibraryJobs(location,defaults:prefs)
+        #expect(ReviewScope.Targets.review(in:explicit,deepResearch:false) == inferred)
+    }
+
     @Test func compatibleIsolationAndProtocol() async throws {
         let first = "https://example.org/v1"
         let second = "https://example.org/other"

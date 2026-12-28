@@ -10,7 +10,8 @@ struct GatheredListing: View {
     /// The article stands beside the list, so choosing one selects it there.
     let marks: Bool
     @Binding var selection: ShelfItem.Key?
-    @State private var model = GatheredModel()
+    let serviceArticles: () -> Void
+    @State private var localModel = GatheredModel()
     @Environment(Place.self) private var place
     @State private var shown = Gathered.page
     @AppStorage("shelf.meetings.order") private var byUpdate = false
@@ -18,32 +19,93 @@ struct GatheredListing: View {
     @State private var work = RowWork()
 
     private var isMeetings: Bool { category == "会议" }
+    private var catalog: ShelfList? { connection.isLocal ? nil : connection.mediaList(isMeetings ? .meeting : .podcast) }
+    private var model: GatheredModel { catalog.map { GatheredModel(catalog: $0) } ?? localModel }
 
     private var groups: [Gathering] {
         guard isMeetings, byUpdate else { return model.groups ?? [] }
         return (model.groups ?? []).sorted { ($0.name.isEmpty ? 1 : 0, -$0.updated, $0.name) < ($1.name.isEmpty ? 1 : 0, -$1.updated, $1.name) }
     }
 
+    @State private var archive = false
+    @State private var directory = false
+
     var body: some View {
+        Group {
+            if !archive, let groups = model.groups, !groups.isEmpty {
+                MediaShelf(kind: isMeetings ? .meeting : .podcast, connection: connection, list: catalog ?? list, groups: groups,
+                           recent: model.recent, generation: model.generation, work: work, selection: selection, open: open, archive: {
+                    if connection.isLocal { archive = true } else { serviceArticles() }
+                }, directory: $directory)
+            } else {
+                MediaPageLayout(fullPage: true) { _, _ in archiveList } aside: { _ in EmptyView() }
+            }
+        }
+        .refreshable {
+            if let catalog { return await catalog.loadMedia(refresh: true) }
+            await connection.refreshGuests()
+            await list.reload()
+            await localModel.load(category, of: connection)
+        }
+        .modifier(RowQuestions(connection: connection, work: work, items: []))
+        .gathers(localModel, category, of: connection, rows: list.items.count)
+        .task(id: catalog.map(ObjectIdentifier.init)) {
+            await catalog?.loadMedia()
+        }
+        .onChange(of: catalog?.items) { previous, current in
+            guard let previous else { return }
+            let allowed = Set((current ?? []).map(\.key))
+            func wasRemoved(_ key: ShelfItem.Key) -> Bool {
+                !allowed.contains(key) && previous.contains { $0.key == key }
+            }
+            if let article = place.steps.article, wasRemoved(article) { place.steps.article = nil }
+            if let picked = selection, wasRemoved(picked) { selection = nil }
+        }
+        .navigationDestination(item: Bindable(place).steps.meeting) { name in
+            detail(name) { MeetingPage(connection: connection, model: model, name: name, marks: marks, selection: $selection) }
+        }
+        .navigationDestination(item: Bindable(place).steps.show) { name in
+            detail(name) { ShowPage(connection: connection, model: model, name: name, marks: marks, selection: $selection) }
+        }
+        .opensTalks(at: .list, connection: connection, model: model)
+    }
+
+    @ViewBuilder private func detail(_ name: String, @ViewBuilder page: @escaping () -> some View) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            MediaPageLayout { _, _ in
+                page().id(name)
+            } aside: { narrow in
+                MediaSidebar(kind: isMeetings ? .meeting : .podcast, groups: groups, recent: model.recent,
+                             generation: model.generation, lead: model.group(name)?.talks.first?.id,
+                             current: name, narrow: narrow) {
+                    archive = false
+                    directory = true
+                    if isMeetings { place.steps.meeting = nil } else { place.steps.show = nil }
+                } open: { talk in
+                    place.open(talk, at: .page, of: connection, beside: marks ? $selection : nil)
+                }
+            }
+        } else { page() }
+    }
+
+    private var archiveList: some View {
         List {
-            if model.groups == nil, model.failed {
+            if archive {
+                Button("返回最近更新", systemImage: "chevron.left") { archive = false }
+                    .frame(minHeight: UIDevice.current.userInterfaceIdiom == .pad ? 44 : nil).plainRow()
+            }
+            if let catalog, let problem = catalog.problem {
+                Note(text: problem, action: ("重试", { Task { await catalog.loadMedia(refresh: true) } })).plainRow()
+            } else if let catalog, !catalog.loaded {
+                ProgressView("正在读取…").plainRow()
+            } else if model.groups == nil, model.failed {
                 Note(text: "这里的资料读不出来。", action: ("重试", { model.reload(category, of: connection) })).plainRow()
             } else if let groups = model.groups {
                 if groups.isEmpty { Note(text: "这里还没有资料。").plainRow() } else if isMeetings { meetings } else { podcasts }
             }
         }
         .pageList()
-        .overlay { if model.groups == nil, !model.failed { ProgressView("正在读取…") } }
-        .refreshable {
-            if connection.isLocal { await connection.refreshGuests() }
-            await list.reload()
-            await model.load(category, of: connection)
-        }
-        .modifier(RowQuestions(connection: connection, work: work, items: []))
-        .gathers(model, category, of: connection, rows: list.items.count)
-        .navigationDestination(item: Bindable(place).steps.meeting) { MeetingPage(connection: connection, model: model, name: $0, marks: marks, selection: $selection) }
-        .navigationDestination(item: Bindable(place).steps.show) { ShowPage(connection: connection, model: model, name: $0, marks: marks, selection: $selection) }
-        .opensTalks(at: .list, connection: connection, model: model)
+        .overlay { if connection.isLocal, model.groups == nil, !model.failed { ProgressView("正在读取…") } }
     }
 
     private func open(_ talk: Talk) { place.open(talk, at: .list, of: connection, beside: marks ? $selection : nil) }
@@ -110,13 +172,12 @@ struct GatheredListing: View {
 
     /// Every episode by itself, under its month.
     @ViewBuilder private func times(without card: ShelfItem.Key?) -> some View {
-        let all = groups.flatMap { group in group.talks.map { (talk: $0, show: group.title) } }
-            .filter { $0.talk.id != card }.sorted { ($0.talk.moment, $1.talk.item.id) > ($1.talk.moment, $0.talk.item.id) }
-        let names = Dictionary(all.map { ($0.talk.id, $0.show) }) { first, _ in first }
+        let all = MediaIndex.recent(groups, kind: .podcast, includingBriefs: true).filter { $0.id != card }
+        let names = Dictionary(all.prefix(shown).map { ($0.id, $0.source) }) { first, _ in first }
         ForEach(Gathered.months(all.prefix(shown).map(\.talk)), id: \.title) { month in
             Gathered.heading(month.title)
             ForEach(month.talks) { talk in
-                TalkRow(connection: connection, talk: talk, work: work, extra: [names[talk.id] ?? "", Gatherings.day(talk.moment)], isLast: talk.id == month.talks.last?.id,
+                TalkRow(connection: connection, talk: talk, work: work, extra: [names[talk.id] ?? "", talk.isShort ? "简讯" : "", Gatherings.day(talk.moment)], isLast: talk.id == month.talks.last?.id,
                         chosen: marks && selection == talk.id) { open(talk) }
             }
         }
@@ -143,15 +204,30 @@ struct GatheredListing: View {
 
 /// What both pages and the pages behind them read from. One for all, so that what was read shows on each.
 @MainActor @Observable final class GatheredModel {
-    private(set) var groups: [Gathering]?
+    private let catalog: ShelfList?
+    private var localGroups: [Gathering]?
+    private var localRecent = [MediaIndex.Entry]()
+    private var localGeneration = 0
+    var groups: [Gathering]? { catalog?.media?.groups ?? localGroups }
+    var recent: [MediaIndex.Entry] { catalog?.media?.recent ?? localRecent }
+    var generation: Int { catalog?.media?.generation ?? localGeneration }
     private(set) var failed = false
+
+    init(catalog: ShelfList? = nil) { self.catalog = catalog }
+
+    private func update(_ new: [Gathering], category: String) {
+        localGroups = new
+        localGeneration &+= 1
+        localRecent = MediaIndex.recent(new, kind: category == "会议" ? .meeting : .podcast)
+        failed = false
+    }
 
     @ObservationIgnored private var reading: Task<Void, Never>?
 
     func load(_ category: String, of connection: Connection) async {
         do {
             guard let new = try await connection.gathered(category), !Task.isCancelled else { return }
-            (groups, failed) = (new, false)
+            update(new, category: category)
         } catch {
             // What was read before stays.
             failed = true
@@ -234,7 +310,7 @@ private struct Gathers: ViewModifier {
 
     func body(content: Content) -> some View {
         content.onChange(of: Counted(stamp: connection.stamp, rows: rows, revision: connection.revision, total: connection.facets.value?.total), initial: true) {
-            model.reload(category, of: connection)
+            if connection.isLocal { model.reload(category, of: connection) }
         }
     }
 }
@@ -254,9 +330,15 @@ extension View {
     }
 
     /// A page behind one of the two, which names itself on its card.
-    fileprivate func gatheredPage(_ title: String) -> some View {
+    fileprivate func gatheredPage(_ title: String, tabletTitle: String? = nil) -> some View {
         navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) } }
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    if let tabletTitle, UIDevice.current.userInterfaceIdiom == .pad {
+                        Text(tabletTitle).font(.headline)
+                    } else { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+                }
+            }
             .subPage()
     }
 }
@@ -289,12 +371,13 @@ private enum Gathered {
 }
 
 /// One talk or episode: its number, its title, who presents it, and what is known of when and how long.
-private struct TalkRow: View {
+struct TalkRow: View {
     let connection: Connection
     let talk: Talk
     let work: RowWork
     var number: Int?
     var extra = [String]()
+    var trailingDay: String?
     var isLast = false
     var chosen = false
     /// Set while the person chooses what to download.
@@ -315,6 +398,9 @@ private struct TalkRow: View {
                     if !facts.isEmpty { Text(simplified: facts).lettered(.meta).foregroundStyle(Color.tone(.muted)) }
                 }
                 Spacer(minLength: 0)
+                if let trailingDay {
+                    Text(verbatim: trailingDay).font(.footnote).foregroundStyle(Color.tone(.muted)).fixedSize()
+                }
             }
             .contentShape(.rect)
         }
@@ -326,7 +412,7 @@ private struct TalkRow: View {
     }
 }
 
-private struct MoreRow: View {
+struct MoreRow: View {
     let left: Int
     let unit: String
     let more: () -> Void
@@ -357,14 +443,14 @@ struct MeetingPage: View {
     var body: some View {
         List {
             if let group = model.group(name) {
-                HomeCard(gathering: group, words: group.meetingWords(), summary: "阅读大会总结", open: group.overview.map { overview in { open(overview) } }).cardRow()
+                HomeCard(gathering: group, kind: .meeting, words: group.meetingWords(), summary: "阅读大会总结", open: group.overview.map { overview in { open(overview) } }).cardRow()
                 if !group.previousOverviews.isEmpty {
                     DisclosureGroup("往期大会总结") {
                         ForEach(group.previousOverviews) { page in pageRow(page) }
                     }
                 }
                 ForEach(group.general) { page in pageRow(page) }
-                field
+                MediaSearchField(title: "搜索这场会议", words: $words)
                 if !words.trimmingCharacters(in: .whitespaces).isEmpty { results(group) } else { talks(group) }
             } else if model.groups != nil {
                 Note(text: "这场会议已经不在资料库里。").plainRow()
@@ -376,7 +462,7 @@ struct MeetingPage: View {
         .modifier(RowQuestions(connection: connection, work: work, items: []))
         .modifier(Downloading(connection: connection, choice: choice, items: model.group(name)?.talks.map(\.item) ?? [], hint: model.group(name)?.tracks.isEmpty == false ? "可以选一个或几个分会" : "可以选一个或几个议题"))
         .opensTalks(at: .page, connection: connection, model: model)
-        .gatheredPage(model.group(name)?.title ?? "会议")
+        .gatheredPage(model.group(name)?.title ?? "会议", tabletTitle: "会议详情")
     }
 
     private func pageRow(_ page: Talk) -> some View {
@@ -389,17 +475,6 @@ struct MeetingPage: View {
             .frame(minHeight: 30).contentShape(.rect)
         }
         .buttonStyle(.plain).linedRow(top: 8, bottom: 8)
-    }
-
-    private var field: some View {
-        HStack(spacing: 8) {
-            Image(.search).accessibilityHidden(true).foregroundStyle(Color.tone(.muted))
-            TextField("搜索这场会议", text: $words).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search)
-            if !words.isEmpty { Button("清除", systemImage: "xmark.circle.fill") { words = "" }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.tone(.muted)) }
-        }
-        .padding(.horizontal, 16).frame(minHeight: 44)
-        .background(Color.tone(.side), in: Capsule())
-        .plainRow().listRowInsets(EdgeInsets(top: 14, leading: 21, bottom: 0, trailing: 21))
     }
 
     @ViewBuilder private func results(_ group: Gathering) -> some View {
@@ -423,7 +498,12 @@ struct MeetingPage: View {
             }
             if byDate { days(group) } else {
                 choosing(group)
-                ForEach(tracks, id: \.name) { one in trackRow(one.name, one.talks.map(\.item), isLast: one.name == tracks.last?.name) }
+                ForEach(tracks, id: \.name) { one in
+                    trackRow(one.name, one.talks.map(\.item), isLast: one.name == tracks.last?.name)
+                    if UIDevice.current.userInterfaceIdiom == .pad, choice.picked == nil {
+                        numbered(Array(one.talks.prefix(3)))
+                    }
+                }
                 // Talks of no track still stand somewhere.
                 let others = group.talks.filter { $0.track == nil }
                 if !others.isEmpty { Gathered.heading("未分会"); numbered(others) }
@@ -502,6 +582,7 @@ private struct TrackPage: View {
                 Text(simplified: track).font(.title2.weight(.bold)).foregroundStyle(Color.tone(.ink)).accessibilityAddTraits(.isHeader)
                 Text(simplified: "\(group?.title ?? "")，\(talks.count)个议题").lettered(.meta).foregroundStyle(Color.tone(.muted))
             }
+            .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 12 : 0)
             .plainRow()
             ForEach(group?.pages.filter { $0.track == track } ?? []) { page in
                 Button { open(page) } label: { HStack { Text(simplified: page.title).lettered(.summary).foregroundStyle(Color.tone(.ink)); Spacer(); Chevron() }.contentShape(.rect) }
@@ -512,6 +593,7 @@ private struct TrackPage: View {
             }
         }
         .pageList()
+        .centred(widest: UIDevice.current.userInterfaceIdiom == .pad ? BlueTopMeasure.widest : .infinity)
         .modifier(RowQuestions(connection: connection, work: work, items: []))
         .opensTalks(at: .track, connection: connection, model: model)
         .gatheredPage(track)
@@ -529,6 +611,7 @@ struct ShowPage: View {
     @Environment(Place.self) private var place
     @State private var work = RowWork()
     @State private var part = Part.all
+    @State private var words = ""
     @State private var shown = Gathered.page
 
     /// The kinds of what a programme holds. Only those that are there can be chosen.
@@ -539,7 +622,10 @@ struct ShowPage: View {
     var body: some View {
         List {
             if let group = model.group(name) {
-                HomeCard(gathering: group, words: group.showWords(), summary: "阅读节目总结", open: group.overview.map { overview in { open(overview) } }).cardRow()
+                HomeCard(gathering: group, kind: .podcast, words: group.showWords(), summary: "阅读节目总结", open: group.overview.map { overview in { open(overview) } }).cardRow()
+                if UIDevice.current.userInterfaceIdiom == .pad {
+                    MediaSearchField(title: "搜索节目内容", words: $words)
+                }
                 // A second summary, as of an earlier run, stays within reach.
                 ForEach(group.pages) { page in
                     Button { open(page) } label: { HStack { Text(simplified: page.title).lettered(.summary).foregroundStyle(Color.tone(.ink)); Spacer(); Chevron() }.contentShape(.rect) }
@@ -552,11 +638,14 @@ struct ShowPage: View {
                 if parts.count > 1 {
                     Chips(choices: [("全部", Part.all)] + parts.map { ($0.title, $0.value) }, chosen: [chosen?.value ?? .all]) { part = $0; shown = Gathered.page }.plainRow()
                 }
-                let talks = chosen?.talks ?? parts.flatMap(\.talks).sorted { ($0.moment, $1.item.id) > ($1.moment, $0.item.id) }
+                let selected = chosen?.talks ?? parts.flatMap(\.talks).sorted { ($0.moment, $1.item.id) > ($1.moment, $0.item.id) }
+                let query = words.trimmingCharacters(in: .whitespacesAndNewlines)
+                let talks = query.isEmpty ? selected : selected.filter { $0.title.localizedCaseInsensitiveContains(query) }
+                if !query.isEmpty && talks.isEmpty { Text("没有匹配的内容").plainRow() }
                 ForEach(Gathered.months(Array(talks.prefix(shown))), id: \.title) { month in
                     Gathered.heading(month.title)
                     ForEach(month.talks) { talk in
-                        TalkRow(connection: connection, talk: talk, work: work, extra: [talk.role == .theme ? "主题综述" : "", Gatherings.day(talk.moment)], isLast: talk.id == month.talks.last?.id,
+                        TalkRow(connection: connection, talk: talk, work: work, extra: [talk.role == .theme ? "主题综述" : talk.isShort ? "简讯" : "", Gatherings.day(talk.moment)], isLast: talk.id == month.talks.last?.id,
                                 chosen: marks && selection == talk.id) { open(talk) }
                     }
                 }
@@ -568,6 +657,6 @@ struct ShowPage: View {
         .pageList()
         .modifier(RowQuestions(connection: connection, work: work, items: []))
         .opensTalks(at: .page, connection: connection, model: model)
-        .gatheredPage(model.group(name)?.title ?? "节目")
+        .gatheredPage(model.group(name)?.title ?? "节目", tabletTitle: "播客详情")
     }
 }

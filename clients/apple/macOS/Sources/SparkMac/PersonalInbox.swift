@@ -72,7 +72,36 @@ extension PersonalCatalog {
     /// Trouble with one article is not trouble with the folder, which `current` has just read. The others go on.
     private struct Unwritten: Error {}
 
+    func takeReading(_ change: MacShare.Change, journal: @MainActor @Sendable () throws -> ReadingJournal) async throws -> MacShare.Done {
+        guard let reading = change.reading, reading.isValid, UUID(uuidString: change.request) != nil,
+              !change.isTrash, change.files.isEmpty, change.body.isEmpty, change.title.isEmpty,
+              !change.base.isEmpty else { throw Problem.unknown }
+        try await refresh(always: true)
+        if let outcome = ledger?.answer(to: change.request)?.outcome { return .init(outcome) }
+        guard let place = places[change.id], let library,
+              ledger?.rows[living[place].row].text == change.base else { return .init(.passed) }
+        let article = library.articles[living[place].article]
+        let accepted = try await MainActor.run {
+            var snapshot = try journal()
+            guard let id = snapshot.identity(of: article) else { throw Problem.unknown }
+            return try snapshot.accept(reading, for: id)
+        }
+        if accepted {
+            if let index = places[change.id].map({ living[$0].row }),
+               ledger?.rows[index].text == change.base,
+               (ledger?.rows[index].state.reading?.updated ?? 0) < reading.updated {
+                ledger?.rows[index].state.reading = reading
+                ledger?.rows[index].own = ""
+            }
+            wrote()
+        }
+        let outcome: MacShare.Outcome = accepted ? .written : .passed
+        try save(.init(request: change.request, outcome: outcome))
+        return .init(outcome)
+    }
+
     func take(_ change: MacShare.Change) async throws -> MacShare.Done {
+        guard change.reading == nil else { throw Problem.unknown }
         let library = try await current()
         do { return try await take(change, in: library) } catch is LibraryIssue { throw Unwritten() }
     }

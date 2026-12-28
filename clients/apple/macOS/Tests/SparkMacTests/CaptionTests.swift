@@ -23,7 +23,7 @@ struct CaptionTests {
         }
     }
     @Test func restrictedEmptyListIsNotAbsentCaptions() async throws {
-        let data = Data(#"{"subtitles":{},"automatic_captions":{},"formats":[{}],"live_status":"not_live","availability":"needs_auth"}"#.utf8)
+        let data = Data(#"{"subtitles":{},"automatic_captions":{},"formats":[{"url":"https://media.invalid/a","acodec":"opus"}],"live_status":"not_live","availability":"needs_auth"}"#.utf8)
         let input = EpisodeWorker.Input(version:1, video:"a429xyz403b", allowAudio:true, stage:"collect", transcript:nil)
         do {
             _ = try await EpisodeWorker.process(input,model:"",timedSubtitles:{ _ in
@@ -46,7 +46,7 @@ struct CaptionTests {
         #expect(try YouTubeCaptions.select(manual) == .init(code:"en-US",manual:true))
         let noLanguage=Data(#"{"subtitles":{},"automatic_captions":{"ja-orig":[{"ext":"vtt"}],"en":[{"ext":"vtt"}],"zh-Hans":[{"ext":"vtt"}]}}"#.utf8)
         #expect(try YouTubeCaptions.select(noLanguage) == .init(code:"ja-orig",manual:false))
-        #expect(throws:YouTubeCaptions.NoTracks.self) {try YouTubeCaptions.select(Data(#"{"subtitles":{},"automatic_captions":{},"formats":[{}],"live_status":"not_live","availability":"public"}"#.utf8))}
+        #expect(throws:YouTubeCaptions.NoTracks.self) {try YouTubeCaptions.select(Data(#"{"subtitles":{},"automatic_captions":{},"formats":[{"url":"https://media.invalid/a","acodec":"opus"}],"live_status":"not_live","availability":"public"}"#.utf8))}
         #expect(throws:LibraryWriter.Failure.self) {try YouTubeCaptions.select(Data("{}".utf8))}
         #expect(YouTubeCaptions.failure("下载字幕","HTTP Error 429").localizedDescription.contains("429"))
     }

@@ -322,13 +322,12 @@ extension CaptionRelay {
             }
             if task.want == "captions" {
                 let (track, info) = try await YouTubeCaptions.confirmedTrack(for: url, list: list)
-                try await Transcription.command(tools.program, common + ["--skip-download", track.manual ? "--write-subs" : "--write-auto-subs",
+                let cues = try await Transcription.downloadCaptions(tools.program, arguments: common + [
+                    "--skip-download", track.manual ? "--write-subs" : "--write-auto-subs",
                     "--sub-langs", track.code, "--sub-format", track.format, "-o", folder.appendingPathComponent("video.%(ext)s").path,
-                    "--", url.absoluteString], timeout: 270, youtube: .captions, search: tools.search)
-                var cues = try OfflineCapture.readTimeline(in: folder, languages: [track.code], format: track.format)
-                cues.duration = YouTubeCaptions.duration(info)
-                _ = try YouTubeCaptions.checked(cues)
-                let data = try Data(contentsOf: folder.appendingPathComponent("video.\(track.code).\(track.format)"))
+                    "--", url.absoluteString], timeout: 270, folder: folder, track: track,
+                    duration: YouTubeCaptions.duration(info), search: tools.search)
+                guard let data = cues.original?.data else { throw Finding(reason: "stage_failed") }
                 return .captions(data, format: track.format, duration: cues.duration ?? 0, title: Self.title(info))
             }
             do {

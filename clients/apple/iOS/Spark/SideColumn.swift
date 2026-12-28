@@ -13,6 +13,19 @@ extension View {
     func columnButton(_ isShown: Bool = true) -> some View { modifier(ColumnButton(isShown: isShown)) }
 }
 
+extension EnvironmentValues {
+    @Entry var padWindowWidth: CGFloat = 0
+}
+
+// The four columns start at different safe-area edges. Only their horizontal
+// position belongs to the column. The tab draws the rule below its toolbar.
+struct PadDividerKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
 enum SideColumn {
     /// The column of a window as wide as an iPad on its side is 284, as the design draws it.
     static func width(in window: Double) -> Double { window >= 1100 ? 284 : min(284, max(248, window * 0.22)) }
@@ -26,6 +39,7 @@ private struct BesideColumn<Column: View>: ViewModifier {
     let column: Column
     @Environment(\.colorScheme) private var scheme
     @Environment(Place.self) private var place
+    @Environment(\.padWindowWidth) private var padWindowWidth
     @State private var width = 0.0
     @State private var left = 0.0
     @Environment(\.blueWash) private var isWash
@@ -46,10 +60,15 @@ private struct BesideColumn<Column: View>: ViewModifier {
                 // Both sides would share the room alike, which ends the first one short of the fold.
                 .frame(minWidth: fold?.start, maxWidth: fold?.start ?? .infinity)
             if shows {
-                Color.tone(.rule).frame(width: 1).ignoresSafeArea()
+                if isPad {
+                    Color.clear.frame(width: 1).anchorPreference(key: PadDividerKey.self, value: .bounds) { $0 }
+                } else {
+                    Color.tone(.rule).frame(width: 1).ignoresSafeArea()
+                }
                 if let fold { Color.clear.frame(width: fold.end - fold.start - 1) }
                 column.environment(\.isAside, true).environment(\.blueWash, isWash || washed && scheme == .dark).safeAreaInset(edge: .top, spacing: 0) { if isPad, topped { Color.clear.frame(height: BlueTopMeasure.titleRow + BlueTopMeasure.cardGap + BlueTopMeasure.padGap) } }
-                    .frame(maxWidth: fold == nil ? SideColumn.width(in: width) : .infinity)
+                    .frame(width: isPad && fold == nil ? SideColumn.width(in: padWindowWidth) : nil)
+                    .frame(maxWidth: isPad ? nil : (fold == nil ? SideColumn.width(in: width) : .infinity))
                     .background {
                         if washed, scheme == .dark {
                             Color.tone(.paper).overlay(alignment: .top) { BlueWash() }.ignoresSafeArea(edges: [.top, .bottom, .trailing])

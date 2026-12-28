@@ -1,6 +1,6 @@
 import SwiftUI
 
-private extension FeedResult {
+extension FeedResult {
     var isAwaiting:Bool {awaitingTranscription == true}
     var isBacklog:Bool {older == true && status == .pending && !isAwaiting}
     var isRecorded:Bool {status != .pending && !isAwaiting}
@@ -13,14 +13,15 @@ private extension FeedResult {
         if isRecorded && needsCaptions == true {return "已收录视频"}
         switch status {
         case .pending: return isBacklog ? "往期":"待选"
-        case .link: return "仅链接 · 可补下载"
+        case .link: return video != nil ? "仅链接 · 可补下载" : (vtt == nil ? "仅链接":"仅链接 · 可补文字稿")
         case .known: return "库中已有"
         case .stored: return "已收录"
         }
     }
 
     func canCollect(_ mode:EpisodeMode)->Bool {
-        selectable && (status == .pending || mode != .link)
+        if status == .link && video == nil { return selectable && mode == .subtitles }
+        return selectable && (status == .pending || mode != .link)
     }
 }
 
@@ -80,8 +81,20 @@ struct SubscriptionResults:View {
             (scope=="待转写" && row.isAwaiting) || (scope=="仅链接" && row.isLinkOnly) || (scope=="已收录" && row.isRecorded)
         return group && (query.isEmpty || row.title.localizedCaseInsensitiveContains(query) || feed.title.localizedCaseInsensitiveContains(query))
     }
+    static func modes(for sources:[Subscription],rows:[UUID:[FeedResult]]) -> [EpisodeMode] {
+        guard !sources.isEmpty,sources.allSatisfy({!$0.isYouTube && $0.kind=="播客"}) else {
+            return EpisodeMode.allCases
+        }
+        let hasText = sources.contains { feed in
+            rows[feed.id]?.contains { $0.vtt != nil && $0.canCollect(.subtitles) } == true
+        }
+        return hasText ? [.subtitles,.link] : [.link]
+    }
+
     var body:some View {
         let sources=feeds
+        let modes=Self.modes(for:sources,rows:jobs.results)
+        let outputMode=modes.contains(mode) ? mode : EpisodeMode.link
         let unique=FeedResult.uniqueRows(sources,results:jobs.results)
         let list=sources.flatMap{unique[$0.id] ?? []}
         let visible=visibleResults(sources, unique)
@@ -184,11 +197,11 @@ struct SubscriptionResults:View {
                     if !changes.isEmpty { Text("待更改 \(changes.count)") }
                     Text("筛选外 \(selection.subtracting(choices).count)").foregroundStyle(Theme.muted)
                     Spacer()
-                    if mode != .link {
+                    if outputMode != .link {
                         Text(cloud?.provider.rawValue ?? "本机整理").font(.caption).foregroundStyle(Theme.muted)
                     }
-                    Picker("收录方式",selection:$mode) {
-                        ForEach(EpisodeMode.allCases,id:\.self){Text($0.rawValue).tag($0)}
+                    Picker("收录方式",selection:Binding(get:{outputMode},set:{mode=$0})) {
+                        ForEach(modes,id:\.self){Text($0.rawValue).tag($0)}
                     }.secondaryPicker().labelsHidden().frame(width:156)
                     Button("输出计划"){
                         consent=cloud
@@ -197,7 +210,7 @@ struct SubscriptionResults:View {
                             jobs.results[feed.id]?.contains { selection.contains($0.choice(feed)) } == true
                         }
                         plan=SubscriptionPlan(feeds:sources,rows:jobs.results,selected:selection,
-                            scope:changes.intersection(available),mode:mode,target:jobs.episodeTarget,
+                            scope:changes.intersection(available),mode:outputMode,target:jobs.episodeTarget,
                             dailyTarget:daily ? jobs.target(.summary) : nil)
                     }.buttonStyle(.borderedProminent).tint(prefs.control).disabled(selection.isEmpty && changes.isEmpty)
                 }.disabled(jobs.busy).frame(height:60)
@@ -240,15 +253,15 @@ struct SubscriptionResults:View {
         return VStack(alignment:.leading,spacing:16) {
             Text("输出计划 · "+snapshot.mode.rawValue).font(.title2)
             ScrollView {Text(snapshot.preview).frame(maxWidth:.infinity,alignment:.leading)}
-            Text("保存只应用明确标记的忽略和恢复，其他条目不变。确认任务只处理已选内容。普通订阅保存原文，不下载音频。")
+            Text("保存只应用明确标记的忽略和恢复，其他条目不变。确认任务只处理已选内容。普通 RSS 播客保存节目简介和链接，不下载音频。")
             if restore || !snapshot.scope.isEmpty {Text("请先保存更改，再确认任务。")}
             if let consent {
                 Text(consent.disclosure)
                 Text("本批已选 \(snapshot.selected.count) 项。每期云端整理可能发起多次请求，总价未知。")
                     .fixedSize(horizontal:false, vertical:true)
             }
-            if snapshot.mode == .fallback {Text("无字幕时下载音轨并在本机转写，每期最多 120 MiB。")}
-            if snapshot.mode == .video {Text("每期最多下载 120 MB，请确认有权保存视频。")}
+            if snapshot.includesYouTube && snapshot.mode == .fallback {Text("无字幕时下载音轨并在本机转写，每期最多 120 MiB。")}
+            if snapshot.includesYouTube && snapshot.mode == .video {Text("每期最多下载 120 MB，请确认有权保存视频。")}
             HStack {
                 Button("取消"){plan=nil}
                 Spacer()
@@ -256,7 +269,7 @@ struct SubscriptionResults:View {
                     if jobs.savePlan(snapshot,workspace:workspace) { selected.subtract(changes); changes.removeAll() }
                     plan=nil
                 }
-                Button(snapshot.mode == .fallback ? "确认任务及无字幕转写":"确认任务"){
+                Button(snapshot.includesYouTube && snapshot.mode == .fallback ? "确认任务及无字幕转写":"确认任务"){
                     if jobs.current(snapshot) {
                         jobs.collect(snapshot.selected,mode:snapshot.mode,workspace:workspace,approval:consent,plan:snapshot)
                     } else {jobs.importSummary="结果已变化，请重新确认。"}
@@ -312,7 +325,7 @@ struct SubscriptionResults:View {
                 }.disabled(jobs.busy).help("使用已保存的原稿继续整理，不重新下载")
             }
             if row.isRecorded && workspace.local?.records[row.path] != nil {
-                let openLabel = articleBody?.status == .linkOnly ? "打开链接记录" :
+                let openLabel = articleBody?.status == .linkOnly || row.isLinkOnly ? "打开链接记录" :
                     (information && articleBody?.status != .reviewed ? "打开已存内容" : "打开")
                 Button(openLabel){open(row)}.buttonStyle(.link)
                     .help(articleBody?.url != nil && articleBody?.status != .reviewed

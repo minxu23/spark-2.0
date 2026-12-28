@@ -74,6 +74,27 @@ def scan(root, visit):
     """Pin each directory and file, never follow a link encountered during traversal."""
     result = {}
 
+    def legacy_series(fd, folder):
+        # A folder name alone cannot distinguish a legacy show from unrelated data.
+        try:
+            info = os.stat(".manifest.json", dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or hidden(info) or info.st_size > 64 * 1024 * 1024:
+            return False
+        child = os.open(".manifest.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        with os.fdopen(child, "rb") as stream:
+            if signature(os.fstat(child)) != signature(info):
+                raise ValueError(f"清单已替换 {folder}")
+            manifest = json.load(stream)
+        if not isinstance(manifest, dict) or manifest.get("content_type") != "series":
+            return False
+        entries = manifest.get("entries")
+        return isinstance(entries, dict) and any(
+            isinstance(entry, dict) and any(isinstance(entry.get(field), str) and entry[field].lower().endswith(".md")
+                                           for field in ("relative_path", "note_relative_path"))
+            for entry in entries.values())
+
     def walk(fd, prefix):
         before = os.fstat(fd)
         if hidden(before):
@@ -90,10 +111,11 @@ def scan(root, visit):
                 if stat.S_ISREG(entry.st_mode) and entry.st_nlink == 1:
                     continue
                 raise ValueError("拒绝伪装为 Finder 元数据的链接或目录")
-            if prefix in ("", "Spark/") and name not in allowed:
-                raise ValueError(f"请提供隔离副本，根目录含未识别项目 {name}")
+            legacy = prefix in ("", "Spark/") and name not in allowed
             info = os.stat(name, dir_fd=fd, follow_symlinks=False)
             folder = stat.S_ISDIR(info.st_mode)
+            if legacy and ("Spark" in names or not folder):
+                raise ValueError(f"请提供隔离副本，根目录含未识别项目 {name}")
             if ("\\" in name or (sensitive(name) or hidden(info))
                     and (folder or name not in SIDECARS)):
                 raise ValueError("拒绝隐藏或受保护项目")
@@ -104,6 +126,8 @@ def scan(root, visit):
             try:
                 if signature(os.fstat(child)) != signature(info):
                     raise ValueError(f"源已替换 {path}")
+                if legacy and not legacy_series(child, path):
+                    raise ValueError(f"请提供隔离副本，根目录含未识别项目 {name}")
                 if folder:
                     walk(child, path + "/")
                 else:
@@ -140,6 +164,7 @@ def metadata(text):
         for field, raw in re.findall(r"^([\w-]+):[ \t]*(.*?)\r?$", header[1], re.M):
             if field in values:
                 raise ValueError(f"重复字段 {field}")
+            raw = raw.rstrip()
             if raw.startswith('"'):
                 raw = json.loads(raw)
             elif raw.startswith("'") and raw.endswith("'"):
@@ -150,7 +175,7 @@ def metadata(text):
 
 def component(value):
     clean = re.sub(r'[\x00-\x1f/\\:*?"<>|#\[\]]+', "-", value).strip(" .-")
-    clean = clean.encode()[:220].decode(errors="ignore").strip(" .")
+    clean = re.sub(r"[\s.-]+$", "", clean.encode()[:220].decode(errors="ignore"))
     if not clean or sensitive(clean):
         raise ValueError("缺失或不安全的来源或标题")
     return clean
@@ -224,6 +249,10 @@ def links(text):
                 continue
         if match[0].lower().startswith("spark_transcript:") and raw.startswith('"'):
             raw = json.loads(raw)
+        # Inline Markdown titles can also be enclosed in parentheses.
+        # Never trim a literal parenthesized suffix inside an angle destination.
+        if match[1] and not raw.startswith("<"):
+            raw = re.sub(r'\s+\([^()\n]*\)$', "", raw)
         raw = re.sub(r'''\s+["'][^"']*["']$''', "", raw).strip('<>"\' ')
         if re.match(r"^(?:[a-zA-Z][\w+.-]*:|/|#|\?)", raw):
             continue
@@ -316,9 +345,7 @@ def plan(root):
 
     snapshot = scan(root, inspect)
     prefix = "Spark/" if "Spark/" in snapshot else ""
-    if not any(p.removeprefix(prefix).split("/")[0] in CATEGORIES
-               for p in documents if p.startswith(prefix)):
-        raise ValueError("未识别到 Spark 资料")
+
     # Keep the manifest and all its targets at their original paths.
     indexed = {key(p): p for p in hashes}
     if len(indexed) != len(hashes):
@@ -340,6 +367,15 @@ def plan(root):
                     protected.add(found)
                 else:
                     missing_refs.append(dict(manifest=name, entry=entry_id, field=field, path=ref))
+    roots = {path[len(prefix):].split("/")[0] for path in snapshot
+             if path.startswith(prefix) and path != prefix and path.endswith("/")}
+    legacy_roots = roots - CATEGORIES - {"output"}
+    for folder in legacy_roots:
+        if not any(p.startswith(prefix + folder + "/") and p in documents for p in protected):
+            raise ValueError(f"旧节目没有可核对的清单稿件 {folder}")
+    if not any(p.removeprefix(prefix).split("/")[0] in CATEGORIES | legacy_roots
+               for p in documents if p.startswith(prefix)):
+        raise ValueError("未识别到 Spark 资料")
     mapping = {p: p for p in hashes}
     for path, text in documents.items():
         if path.startswith(prefix) and path not in protected:

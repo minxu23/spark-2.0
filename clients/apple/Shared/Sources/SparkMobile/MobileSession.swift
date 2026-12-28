@@ -52,6 +52,7 @@ import SparkCore
     @ObservationIgnored var pages = [ShelfItem.Key: ReaderPage]()
     @ObservationIgnored private var known = [ShelfItem.Key: ShelfItem]()
     @ObservationIgnored private var lists = [ShelfFilter: ShelfList]()
+    @ObservationIgnored private var mediaLists = [MediaIndex.Kind: ShelfList]()
     @ObservationIgnored private var searches = [Search: ShelfList]()
     private struct Search: Hashable { let filter: ShelfFilter, place: String }
     /// What a connected service adds to the lists of this phone.
@@ -136,7 +137,7 @@ import SparkCore
     public var hasTasks: Bool { info.taskExecution == true && info.parsedRole != .guest }
 
     /// All lists that stand on a screen now or did before.
-    var allLists: [ShelfList] { [today, shelf, reports] + lists.values + searches.values }
+    var allLists: [ShelfList] { [today, shelf, reports] + lists.values + searches.values + mediaLists.values }
 
     /// What is found within a part of the shelf. The list itself stays as it is, and so does the search of another place.
     public func search(_ filter: ShelfFilter, on place: String) -> ShelfList {
@@ -155,6 +156,15 @@ import SparkCore
         let list = ShelfList(onlyToday: false, base: base)
         list.connection = self
         lists[base] = list
+        return list
+    }
+
+    /// The service directory has its own cursor and stays independent of article search and filters.
+    public func mediaList(_ kind: MediaIndex.Kind) -> ShelfList {
+        if let list = mediaLists[kind] { return list }
+        let list = ShelfList(onlyToday: false, base: ShelfFilter(category: kind.rawValue), mediaKind: kind)
+        list.connection = self
+        mediaLists[kind] = list
         return list
     }
 
@@ -547,6 +557,8 @@ import SparkCore
 
     /// A page may still be on the screen, or one of its pictures or its notes. Nothing of it may stay readable.
     func hidePages() {
+        for list in mediaLists.values { list.clearMedia() }
+        mediaLists.removeAll()
         for page in pages.values { page.hide() }
         pages = [:]
         // What the projects of this service said goes too. Those of the phone are no part of it.
@@ -653,8 +665,8 @@ public extension ShelfItem {
     public let subscriptions: Subscriptions?
     /// The summaries that this phone writes, and the model that the person chose for them.
     public let episodes: Episodes?
-    let readPage: Clipper.Read
-    let loadFeed: Subscriptions.Load
+    let readPage: Clipper.Read?
+    let loadFeed: Subscriptions.Load?
     private let send: SparkTransport.Send
     let pause: @Sendable (Duration) async throws -> Void
     private var work: Task<Void, Never>?
@@ -663,8 +675,8 @@ public extension ShelfItem {
     /// The saved device that a pairing in progress would replace.
     private var replaced: SavedDevice?
 
-    public init(store: any DeviceStore, notes: URL? = nil, library: LocalLibrary? = nil, mac: (any DeviceStore)? = nil, cable: CableLink? = nil, readPage: @escaping Clipper.Read = Clipper.page,
-                loadFeed: @escaping Subscriptions.Load = Subscriptions.network,
+    public init(store: any DeviceStore, notes: URL? = nil, library: LocalLibrary? = nil, mac: (any DeviceStore)? = nil, cable: CableLink? = nil, readPage: Clipper.Read? = nil,
+                loadFeed: Subscriptions.Load? = nil,
                 keys: any KeyStore = KeychainKeys(service: "com.minxu.spark2.models"), askModel: @escaping Assistant.Load = Assistant.network,
                 hear: @escaping Listener.Hear = Listener.hear, send: @escaping SparkTransport.Send = SparkTransport.send,
                 pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
@@ -673,8 +685,9 @@ public extension ShelfItem {
         (self.library, self.readPage, self.loadFeed) = (library, readPage, loadFeed)
         self.send = send
         self.pause = pause
-        subscriptions = library.map { Subscriptions(library: $0, load: loadFeed) }
-        episodes = library.map { Episodes(library: $0, assistant: Assistant(folder: $0.root, keys: keys, load: askModel), load: loadFeed, hear: hear) }
+        let load = loadFeed ?? (readPage == nil ? Subscriptions.network : Clipper.noLoad)
+        subscriptions = library.map { Subscriptions(library: $0, load: load) }
+        episodes = library.map { Episodes(library: $0, assistant: Assistant(folder: $0.root, keys: keys, load: askModel), load: load, hear: hear) }
         self.mac = library.flatMap { library in mac.map { MacSync(library: library, device: $0, cable: cable, send: send, pause: pause) } }
         subscriptions?.session = self
         studies.session = self

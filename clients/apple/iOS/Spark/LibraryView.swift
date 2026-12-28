@@ -188,7 +188,7 @@ struct ShelfListing: View {
     /// 「会议」 and 「播客」 show meetings and programmes, not their texts one by one. A search and a filter list the texts.
     private var gathered: String? {
         let part = list.base
-        guard connection.isLocal, part.list == .all, part.source.isEmpty, ["会议", "播客"].contains(part.category),
+        guard part.list == .all, part.source.isEmpty, ["会议", "播客"].contains(part.category),
               list.filter == part, list.query.isEmpty, place.search.isEmpty else { return nil }
         return part.category
     }
@@ -197,10 +197,17 @@ struct ShelfListing: View {
     /// 「今天」 of the lists of this phone.
     private var isNews: Bool { list.onlyToday && search == nil && connection.isLocal && connection.hasFilters }
 
-    private var gathers: Bool { connection.isLocal && ["会议", "播客"].contains(list.base.category) }
+    @State private var serviceArticles = false
+    private var gathers: Bool { ShelfFilter.gathered.contains(list.base.category) }
 
     @ViewBuilder private var part: some View {
-        if let gathered { GatheredListing(connection: connection, list: list, category: gathered, marks: marks, selection: $selection) } else { rows }
+        if let gathered, !serviceArticles {
+            GatheredListing(connection: connection, list: list, category: gathered, marks: marks, selection: $selection) {
+                serviceArticles = true
+            }
+        } else {
+            rows
+        }
     }
 
     @ViewBuilder var body: some View {
@@ -221,7 +228,23 @@ struct ShelfListing: View {
         } else if gathers {
             // The pages of a meeting and of a programme open within this column. Without a stack of their own they would
             // make the split view of a phone update itself without end. One stack for both, so a narrowed window keeps it.
-            NavigationStack { if isPhone { onPhone } else { wide } }
+            NavigationStack {
+                if isPhone {
+                    onPhone
+                } else if gathered != nil, !serviceArticles, !place.searching, UIDevice.current.userInterfaceIdiom == .pad {
+                    // Keep one search field: the directory has its own, and the page searches articles by scope.
+                    part
+                        .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("搜索\(title)", image: .search) { place.finding = Finding(part: list.base) }
+                            }
+                        }
+                        .subPage()
+                } else {
+                    wide
+                }
+            }
         } else if isPhone {
             onPhone
         } else {
@@ -256,7 +279,7 @@ struct ShelfListing: View {
             .toolbar {
                 if marks { SmallTitle(title: title) }
                 // Meetings and programmes are sorted below their card.
-                if gathered == nil { ToolbarItem(placement: .topBarTrailing) { Menu("更多", systemImage: "ellipsis.circle") { arranging } } }
+                if gathered == nil || serviceArticles { ToolbarItem(placement: .topBarTrailing) { Menu("更多", systemImage: "ellipsis.circle") { arranging } } }
             }
             .subPage()
     }
@@ -323,6 +346,9 @@ struct ShelfListing: View {
         let kept = Set(lines.map(\.key)), noted = noted
         // While several are being chosen no row may open its article.
         return List(selection: work.picked == nil ? $selection : .constant(selection)) {
+            if serviceArticles && work.picked == nil {
+                Button("返回最近更新", systemImage: "chevron.left") { serviceArticles = false }.plainRow()
+            }
             if list.onlyToday {
                 if search == nil { todayTop } else if connection.isLocal { TodayStatus(connection: connection) { status = $0 }.plainRow() } else { header.plainRow() }
                 ExpiryNote()

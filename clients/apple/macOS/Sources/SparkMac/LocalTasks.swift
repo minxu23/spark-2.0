@@ -98,12 +98,19 @@ final class FeedParser:NSObject, XMLParserDelegate {
         var enclosureType = ""
         var shortHint:Bool?
         var vtt:String?
+        var paidPreview = false
     }
     var entries = [Entry]()
+    private(set) var showArtwork: String?
+    private var elements: [String] = []
     private var item: Entry?
     private var content = ""
     private var valid = false
-    func parse(_ bytes:Data,source:URL?=nil) throws -> [Entry] {
+    private var informationSource: URL?
+    private var informationHTML: (value: String, rank: Int)?
+
+    func parse(_ bytes:Data,source:URL?=nil,informationRSS:Bool=false) throws -> [Entry] {
+        informationSource = informationRSS ? source : nil
         guard bytes.count <= 5_000_000, let text = String(data:bytes,encoding:.utf8),
               !text.localizedCaseInsensitiveContains("<!DOCTYPE") else { throw LibraryWriter.Failure("订阅文件过大或不是 UTF-8 XML。") }
         let parser = XMLParser(data:bytes)
@@ -121,10 +128,19 @@ final class FeedParser:NSObject, XMLParserDelegate {
             return row
         }
     }
+
+    private static func plainFeedBody(_ html: String) -> String {
+        html.replacingOccurrences(of:"<[^>]*>",with:" ",options:.regularExpression)
+    }
+
     func parser(_ parser:XMLParser,didStartElement elementName:String,namespaceURI:String?,qualifiedName:String?,attributes attrs:[String:String]) {
         content = ""
+        if elements.last == "channel", elementName == "itunes:image", let url = attrs["href"], !url.isEmpty {
+            showArtwork = url
+        }
+        elements.append(elementName)
         if ["rss","feed","rdf:RDF"].contains(elementName) { valid = true }
-        if ["item","entry"].contains(elementName) { item = Entry() }
+        if ["item","entry"].contains(elementName) { item = Entry(); informationHTML = nil }
         if elementName == "link", let href = attrs["href"] {
             if attrs["rel"] == "enclosure" { item?.enclosure = href; item?.enclosureType = attrs["type"] ?? "" }
             else if attrs["rel"] == nil || attrs["rel"] == "alternate" { item?.link = href }
@@ -141,8 +157,14 @@ final class FeedParser:NSObject, XMLParserDelegate {
     func parser(_ parser:XMLParser,foundCharacters string:String) { content += string }
     func parser(_ parser:XMLParser,foundCDATA data:Data) { content += String(decoding:data,as:UTF8.self) }
     func parser(_ parser:XMLParser,didEndElement name:String,namespaceURI:String?,qualifiedName:String?) {
-        guard var row = item else { return }
+        defer { _ = elements.popLast() }
         let value = content.trimmingCharacters(in:.whitespacesAndNewlines)
+        if showArtwork == nil, !value.isEmpty,
+           elements.suffix(3).elementsEqual(["channel", "image", "url"]) ||
+           elements.suffix(2).elementsEqual(["feed", "logo"]) {
+            showArtwork = value
+        }
+        guard var row = item else { return }
         switch name {
         case "title": row.title = value.components(separatedBy:.newlines).joined(separator:" ")
         case "link": if !value.isEmpty { row.link = value }
@@ -157,10 +179,25 @@ final class FeedParser:NSObject, XMLParserDelegate {
         case "yt:videoId": row.key="yt:video:"+value
         case "guid","id": if !row.key.hasPrefix("yt:video:") {row.key=value}
         case "summary","description","content","content:encoded":
-            let plain = value.replacingOccurrences(of:"<[^>]*>",with:" ",options:.regularExpression)
+            let plain = Self.plainFeedBody(value)
             if plain.count > row.body.count { row.body = plain }
+            if informationSource != nil, !value.isEmpty {
+                let rank = name == "content:encoded" || name == "content" ? 1 : 0
+                if informationHTML.map({ (rank, value.count) > ($0.rank, $0.value.count) }) ?? true {
+                    informationHTML = (value, rank)
+                }
+            }
         case "item","entry":
-            if !row.title.isEmpty { entries.append(row) }
+            if !row.title.isEmpty {
+                if let feed = informationSource, !row.link.isEmpty,
+                   let article = URL(string:row.link,relativeTo:feed)?.absoluteURL, LocalTasks.valid(article),
+                   let body = informationHTML?.value,
+                   let lead = InformationBody.removingPaidTail(body,article:article,feed:feed) {
+                    row.body = Self.plainFeedBody(lead).trimmingCharacters(in:.whitespacesAndNewlines)
+                    row.paidPreview = true
+                }
+                entries.append(row)
+            }
             item = nil
             return
         default: break
@@ -240,7 +277,7 @@ enum LocalTasks {
     }
 
     static func sync(_ feed:Subscription,library:LocalLibrary,data:Data) throws -> Int {
-        try store(feed,library:library,entries:FeedParser().parse(data,source:feed.url))
+        try store(feed,library:library,entries:FeedParser().parse(data,source:feed.url,informationRSS:feed.readsInformationRSS))
     }
 
     static func store(_ feed:Subscription,library:LocalLibrary,entries:[FeedParser.Entry]) throws -> Int {
@@ -248,7 +285,7 @@ enum LocalTasks {
     }
 
     static func storeResults(_ feed:Subscription,library:LocalLibrary,entries:[FeedParser.Entry],index:EpisodeIndex,
-                             considering fullList:[FeedParser.Entry]?=nil,prepared:[String:RSSPodcast]=[:],checkAuthorization:() throws -> Void = {},
+                             considering fullList:[FeedParser.Entry]?=nil,prepared:[String:RSSPodcast]=[:],linkOnly:Bool=false,checkAuthorization:() throws -> Void = {},
                              checkpoint:([FeedResult])->Void = {_ in}) throws -> [FeedResult] {
         let candidates=FeedCandidates(fullList ?? entries,feed:feed,library:library,index:index)
         var saved=[FeedResult]()
@@ -260,6 +297,7 @@ enum LocalTasks {
             if entry.key.isEmpty,entry.enclosure.isEmpty,let address=EpisodeIndex.address(entry.link),
                !seenLinks.insert(address).inserted {continue}
             let shown=feed.withoutKeys(entry)
+            if feed.readsInformationRSS, shown.paidPreview, shown.body.isEmpty { continue }
             var body = shown.body
             for (name,address) in [("原文",shown.link),("媒体",shown.enclosure)] where !address.isEmpty {
                 if let url = URL(string:address,relativeTo:feed.url)?.absoluteURL, valid(url) {
@@ -268,6 +306,7 @@ enum LocalTasks {
             }
             let archiveKey=entry.identityHash(feed)
             var text = LibraryWriter.document(shown.title,kind:feed.archiveCategory,source:feed.title,body:body,link:shown.link,published:entry.published)
+            if feed.readsInformationRSS, shown.paidPreview {text="---\npaid: true\n"+text.dropFirst(4)}
             if feed.isPrivate, !entry.enclosure.isEmpty {text="---\nspark_media: private\n"+text.dropFirst(4)}
             text="---\n"+feed.groupField+entry.identityField(feed)+text.dropFirst(4)
             if let fingerprint=entry.fingerprint(feed) {
@@ -281,6 +320,9 @@ enum LocalTasks {
                 text="---\nseries: \(series)\n"+text.dropFirst(4)
             }
             let podcast=prepared[entry.identity]
+            let rssLink = feed.kind == "播客" && !feed.isYouTube && podcast == nil &&
+                (!entry.enclosure.isEmpty || (linkOnly && !shown.link.isEmpty))
+            if rssLink {text="---\nspark_rss_link: true\n"+text.dropFirst(4)}
             if let podcast {
                 text="---\n"+podcast.fields+text.dropFirst(4)+"\n\n"+podcast.body+"\n"
             }
@@ -301,7 +343,7 @@ enum LocalTasks {
                     continue
                 }
                 if published {
-                    var result=FeedResult(entry,path:path,status:.stored)
+                    var result=FeedResult(entry,path:path,status:rssLink ? .link:.stored)
                     result.link=EpisodeIndex.address(shown.link)
                     result.fingerprint=entry.fingerprint(feed)
                     result.subscriptionKey=archiveKey
@@ -394,6 +436,7 @@ enum LocalTasks {
                 try checkAuthorization()
                 try await OfflineCapture.attachAudio(audio, at: path, library: library, original: original,
                                                      authorized: authorized,write: writeAudio)
+                reported[row].status = .stored
                 try checkAuthorization()
             } catch {
                 try checkAuthorization()
@@ -635,9 +678,12 @@ enum LocalTasks {
     var summaryModel="" {didSet {defaults?.set(summaryModel,forKey:key+".episodeModel")}}
     var model="" {didSet {defaults?.set(model,forKey:key+".model."+provider.rawValue)}}
     var planner="" {didSet {defaults?.set(planner,forKey:key+".planner."+provider.rawValue)}}
+    private(set) var hasExplicitAnswerProvider = false
     var provider:ModelService = .local {
         didSet {
+            hasExplicitAnswerProvider = true
             defaults?.set(provider.rawValue,forKey:key+".provider")
+            guard provider != oldValue else { return }
             model=defaults?.string(forKey:key+".model."+provider.rawValue) ?? ""
             planner=defaults?.string(forKey:key+".planner."+provider.rawValue) ?? ""
         }
@@ -706,8 +752,10 @@ enum LocalTasks {
         self.defaults = defaults
         daily=defaults?.bool(forKey:key+".daily") ?? false
         weekly=defaults?.bool(forKey:key+".weekly") ?? false
-        let selected=ModelService(rawValue:defaults?.string(forKey:key+".provider") ?? "") ?? .local
-        provider=selected
+        let savedProvider = defaults?.string(forKey: key + ".provider") ?? ""
+        let selected = ModelService(rawValue: savedProvider) ?? .local
+        provider = selected
+        hasExplicitAnswerProvider = !savedProvider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         modelRoutes = defaults?.dictionary(forKey:key+".modelRoutes") as? [String:String] ?? [:]
         let savedEpisode = defaults?.string(forKey:key+".episodeModel") ?? ""
         summaryModel = savedEpisode

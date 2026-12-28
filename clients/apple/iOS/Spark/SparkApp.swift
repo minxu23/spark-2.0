@@ -180,6 +180,7 @@ private struct SceneView: View {
     var column = false
     /// The person has put it away.
     var columnHidden = false
+    var mediaReview = false
     /// The floating sidebar of an iPad.
     var sidebar = false
     /// The width the window last came to rest at.

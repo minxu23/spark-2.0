@@ -142,6 +142,7 @@ import SparkCore
                 var moved = Highlight(id: mark.id, section: mark.section, paragraph: place.paragraph, leaf: place.leaf, start: place.start, seal: mark.seal,
                                       quote: mark.quote, note: mark.note, created: mark.created, updated: mark.updated)
                 (moved.name, moved.agreed, moved.sent, moved.doubled, moved.origin) = (mark.name, mark.agreed, mark.sent, mark.doubled, mark.origin)
+                moved.occurrenceCount = mark.occurrenceCount ?? place.occurrenceCount
                 result[index] = moved
             }
         }
@@ -170,6 +171,9 @@ import SparkCore
     nonisolated static func highlights(_ marked: String, clean: String, title: String, notes: [String], at date: Date, in page: MarkedText? = nil) -> (placed: [Highlight], lost: [(quote: String, note: String)]) {
         guard marked.contains(opens) else { return ([], []) }
         let open = opens.unicodeScalars.first!, close = closes.unicodeScalars.first!
+        // Inline export builds its own occurrence index. Only persisted imports need totals here.
+        let importing = page == nil
+        var totals = [String: Int]()
         let page = page ?? MarkedText(clean, title: title), passages = page.passages, texts = page.texts
         func text(_ scalars: some Collection<UnicodeScalar>) -> String {
             var view = String.UnicodeScalarView()
@@ -180,7 +184,7 @@ import SparkCore
         var places = [Int: (passage: Int, start: Int, quote: [UnicodeScalar])]()
         // Reading a paragraph is slow, so only those with a mark are read once more.
         let known = Dictionary(zip(passages.map(\.source), texts), uniquingKeysWith: { first, _ in first })
-        let before = Passage.all(in: ArticleBlock.parse(marked, title: title)).map { known[$0.source] ?? Array(ArticleText.plain($0.source).unicodeScalars) }
+        let before = Passage.all(in: ArticleBlock.parse(marked, title: title)).map { known[$0.source] ?? MarkedText.scalars($0.source) }
         let count = marked.unicodeScalars.count { $0 == open }
         if before.count == passages.count, before.reduce(0, { $0 + $1.count { $0 == open } }) == count {
             var number = 0
@@ -202,17 +206,24 @@ import SparkCore
         }
         var placed = [Highlight](), lost = [(quote: String, note: String)]()
         for (number, part) in marked.split(separator: opens, omittingEmptySubsequences: false).dropFirst().enumerated() {
-            let quote = ArticleText.plain(String(part.prefix { $0 != closes })), note = notes.indices.contains(number) ? notes[number] : ""
-            var place = places[number]
-            if place == nil {
+            let note = notes.indices.contains(number) ? notes[number] : ""
+            let place: (passage: Int, start: Int, quote: [UnicodeScalar])
+            if let located = places[number] {
+                place = located
+            } else {
+                let quote = ArticleText.plain(String(part.prefix { $0 != closes }))
                 let words = Array(quote.unicodeScalars), seal = PassageSeal(words)
                 let found = words.isEmpty ? [] : texts.indices.flatMap { index in seal.places(in: texts[index]).map { (index, $0) } }
-                if found.count == 1 { place = (found[0].0, found[0].1, words) }
+                guard found.count == 1 else { lost.append((quote, note)); continue }
+                place = (found[0].0, found[0].1, words)
             }
-            guard let place else { lost.append((quote, note)); continue }
             let passage = passages[place.passage]
+            let seal = PassageSeal(place.quote)
+            if importing, totals[seal.digest] == nil {
+                totals[seal.digest] = texts.reduce(0) { $0 + seal.places(in: $1).count }
+            }
             placed.append(Highlight(id: UUID(), section: .body, paragraph: passage.paragraph, leaf: passage.leaf, start: place.start,
-                                    seal: PassageSeal(place.quote), quote: text(place.quote), note: note, created: date, updated: date))
+                                    seal: seal, quote: text(place.quote), note: note, created: date, updated: date, occurrenceCount: totals[seal.digest]))
         }
         return (placed, lost)
     }

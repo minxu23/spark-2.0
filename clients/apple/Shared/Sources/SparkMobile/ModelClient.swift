@@ -87,7 +87,12 @@ struct ModelClient: Sendable {
     let load: Load
 
     private struct Answer { let text: String; let isCut: Bool; var limit = 0 }
-    private struct Refused: Error { let status: Int; let reason: String; let detail: String }
+    private struct Refused: Error {
+        let status: Int
+        let reason: String
+        let detail: String
+        let isRegional: Bool
+    }
 
     static func hiding(_ key: String, in words: String) -> String { key.isEmpty ? words : words.replacingOccurrences(of: key, with: "…") }
 
@@ -108,6 +113,9 @@ struct ModelClient: Sendable {
             guard !clean.isEmpty else { throw Failure("模型没有返回正文，请重试或换一个模型。") }
             return clean
         } catch let refused as Refused {
+            if refused.isRegional {
+                throw Failure("\(choice.title) 在当前地区不可用。请在「助手与模型」中选择其他模型，点「测试一下」，成功后再保存。", isRefusal: true)
+            }
             throw Failure(Self.words(refused), isRefusal: [401, 402, 403, 404, 429].contains(refused.status))
         }
     }
@@ -134,8 +142,10 @@ struct ModelClient: Sendable {
         guard status == 200 else {
             let value = (try? ForeignJSON.object(data)) as? [String: Any]
             let said = (value?["error"] as? [String: Any])?["message"] as? String ?? value?["error"] as? String ?? value?["message"] as? String ?? ""
+            let isRegional = status == 403 && said.localizedCaseInsensitiveContains("not available in your region")
             // What is said is kept on the phone, and some services repeat the key.
-            throw Refused(status: status, reason: String(Self.hiding(key, in: said).prefix(200)), detail: String(decoding: data.prefix(2000), as: UTF8.self))
+            throw Refused(status: status, reason: String(Self.hiding(key, in: said).prefix(200)),
+                          detail: String(decoding: data.prefix(2000), as: UTF8.self), isRegional: isRegional)
         }
         return data
     }

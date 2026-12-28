@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SparkMobile
 
 /// A picture that a text shows but that Spark 1.0 had not stored yet. 1.0 writes the final name into the text, keeps the
 /// address in `.image-sources.json` beside it, and loads the picture when the article is opened. This does the same.
@@ -49,6 +50,7 @@ struct MissingPicture: Sendable {
     /// Smaller covers of the same video. The largest one does not exist for every video.
     /// The address can also sit inside the picture service of a web page (`/_next/image?url=…`).
     static func fallbacks(_ url: URL) -> [URL] {
+        if let thumbnail = PagePictureSource.weChatThumbnail(url) { return [thumbnail] }
         var url = url
         if url.path == "/_next/image", let inner = URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?.first(where: { $0.name == "url" })?.value.flatMap(allowed) { url = inner }
@@ -125,16 +127,53 @@ struct MissingPicture: Sendable {
         return try stored()
     }
 
-    /// The first answer. Only when the site says there is none are smaller ones asked for, so that a passing fault
-    /// does not leave the smaller picture for good.
+    /// Keep the legacy path even when a provider replaces the original address.
     private func fetch(_ load: Load) async throws -> Data {
-        do { return try await load(address) } catch let failure as URLError where failure.code == .badServerResponse {
-            for other in Self.fallbacks(address) {
-                try Task.checkCancellation()
-                if let data = try? await load(other) { return data }
-            }
-            throw failure
+        func checked(_ url: URL) async throws -> Data {
+            try Task.checkCancellation()
+            let data = try await load(url)
+            guard data.count <= Self.limit else { throw URLError(.dataLengthExceedsMaximum) }
+            guard LibraryAsset.pictureKind(data) != nil else { throw LibraryIssue.unavailable }
+            return data
         }
+        do { return try await checked(address) }
+        catch {
+            let first = error
+            try Task.checkCancellation()
+            let code = (first as? URLError)?.code
+            if code == .cancelled || first is CancellationError { throw first }
+            let weChat = PagePictureSource.weChatThumbnail(address) != nil
+            if code == .badServerResponse || weChat && (code == .dataLengthExceedsMaximum || first is LibraryIssue) {
+                for other in Self.fallbacks(address) {
+                    try Task.checkCancellation()
+                    if let data = try? await checked(other) { return data }
+                }
+            }
+            if let id = PagePictureSource.fileID(address), let page = originalRedNote() {
+                try Task.checkCancellation()
+                if let html = try? await load(page),
+                   let url = PagePictureSource.redNotePictures(html, at: page)["xhs/" + id],
+                   url != address, let fresh = Self.allowed(url.absoluteString) {
+                    return try await checked(fresh)
+                }
+            }
+            throw first
+        }
+    }
+
+    private func originalRedNote() -> URL? {
+        var pages = Set<URL>()
+        for article in library.articles {
+            guard let page = article.meta.episodeURL ?? URL(string: article.meta.feedSource),
+                  PagePictureSource.isRedNote(page), let page = Self.allowed(page.absoluteString) else { continue }
+            if article.documents.contains(where: { document in
+                ArticlePicture.references(in: document.markdown).contains {
+                    LibraryAsset.resolve($0.link, from: document.path) == path
+                }
+            }) { pages.insert(page) }
+            if pages.count > 1 { return nil }
+        }
+        return pages.first
     }
 
     private var note: String { (path as NSString).deletingLastPathComponent + "/picture.md" }
@@ -167,7 +206,10 @@ struct MissingPicture: Sendable {
     }
 
     /// Without cookies and without saying where the picture was seen.
-    static let load: Load = { address in
+    static let load: Load = { try await download($0, redirects: true) }
+    static let loadBrandAsset: Load = { try await download($0, redirects: false) }
+
+    private static func download(_ address: URL, redirects: Bool) async throws -> Data {
         let settings = URLSessionConfiguration.ephemeral
         settings.httpShouldSetCookies = false
         settings.urlCredentialStorage = nil
@@ -179,10 +221,11 @@ struct MissingPicture: Sendable {
         for _ in 0..<4 {
             guard let host = place.host, await !isInside(host) else { throw URLError(.badURL) }
             var request = URLRequest(url: place)
-            request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
+            request.setValue(PagePictureSource.isRedNote(place) ? PagePictureSource.mobileAgent : "Spark/1.0",
+                             forHTTPHeaderField: "User-Agent")
             let (stream, response) = try await session.bytes(for: request)
             guard let reply = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-            if [301, 302, 303, 307, 308].contains(reply.statusCode) {
+            if redirects && [301, 302, 303, 307, 308].contains(reply.statusCode) {
                 guard let next = reply.value(forHTTPHeaderField: "Location").flatMap({ URL(string: $0, relativeTo: place)?.absoluteString })
                     .flatMap(allowed) else { throw URLError(.badURL) }
                 place = next

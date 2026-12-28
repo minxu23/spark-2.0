@@ -550,6 +550,8 @@ import SparkCore
             // The words may have brought a title. With another one every question would be new after an interruption.
             return try await write(id, words, try await library.material(id) ?? material, client)
         }
+        // A published transcript needs neither transcription nor a generated summary.
+        if Gatherings.isBrief(category: material.category, seconds: material.seconds) { return "简讯已有正文，无需小结" }
         return try await sum(up: id, material, try chosen())
     }
 
@@ -727,9 +729,11 @@ import SparkCore
         let title = kept.title
         func keep() async throws { try await library.store(String(decoding: JSONEncoder().encode(kept), as: UTF8.self), as: place, for: .article(id)) }
         try await keep()
-        let seconds = material.seconds > 0 ? material.seconds : words.seconds
+        let seconds = words.seconds > 0 ? words.seconds : material.seconds
         // A short one is read as fast as its summary.
-        let isShort = material.isSubscribed && (1...180).contains(seconds)
+        let isShort = material.category == "播客"
+            ? Gatherings.isBrief(category: material.category, seconds: seconds)
+            : material.isSubscribed && (1...180).contains(seconds)
         var summary = EpisodePrompt.Summary()
         if !isShort {
             step(id, "正在写小结")
@@ -794,7 +798,10 @@ import SparkCore
         try await put(id, parts.joined(separator: "\n\n"), summary, client)
         // What was answered stays, so another try asks only for the rest.
         if let failure { throw ModelClient.Failure("已写好小结。整理稿没有写成：" + Self.message(failure)) }
-        if let problem = script?.problem { throw ModelClient.Failure("已写好小结和整理稿，译文没有写全：" + Self.message(problem) + "重试只补缺的部分。") }
+        if let problem = script?.problem {
+            let made = isShort ? "已写好整理稿" : "已写好小结和整理稿"
+            throw ModelClient.Failure(made + "，译文没有写全：" + Self.message(problem) + "重试只补缺的部分。")
+        }
         await library.forgetAnswers(for: .article(id))
         return isTooLong ? "文字太长，只写了小结" : isShort ? "已写好整理稿" : "已写好小结和整理稿"
     }

@@ -1,7 +1,7 @@
 import Foundation
 
 /// The HTML inside a feed as the Markdown that the reading page shows. After the converter of Spark 1.0 for the phone.
-/// Pictures are left out, as in the text of a web page.
+/// Remote pictures become Markdown image references.
 enum FeedText {
     private struct Open {
         enum Kind: Equatable { case text, link(String), quote, code, bold }
@@ -46,7 +46,10 @@ enum FeedText {
         /// Counted where an address is written, because a picture inside a link has it written once more.
         func pays(_ address: String) -> Bool { left -= address.utf8.count; return left > 0 }
         func address(_ name: String, _ attributes: String) -> URL? {
-            guard left > 0, let text = attribute(name, attributes), text.utf8.count <= FeedSource.longest,
+            resolve(attribute(name, attributes))
+        }
+        func resolve(_ raw: String?) -> URL? {
+            guard left > 0, let text = raw, text.utf8.count <= FeedSource.longest,
                   let url = URL(string: text, relativeTo: base)?.absoluteURL else { return nil }
             return url.absoluteString.utf8.count <= FeedSource.longest ? url : nil
         }
@@ -114,7 +117,10 @@ enum FeedText {
                 if !isEnd, !more.hasSuffix("/") { hidden = (name, 1) }
                 continue
             }
-            switch name {
+            let lazyPicture = !isEnd && name != "img" && attribute("data-src", more) != nil
+                && attribute("class", more)?.contains(/(?i:image|img|picture|photo)/) == true
+                && attribute("class", more)?.contains(/(?i:avatar|byline|author-info|author-card|news__source)/) != true
+            switch lazyPicture ? "img" : name {
             case "br": add("\n")
             case "h1", "h2", "h3", "h4", "h5", "h6":
                 endBlock()
@@ -124,8 +130,8 @@ enum FeedText {
                 let alt = (attribute("alt", more) ?? "").split { "[]".contains($0) || $0.isWhitespace }.joined(separator: " ")
                 // Faces stand in the text. What is as small as a point only counts readers.
                 if attribute("class", more)?.contains(/emoji|smiley/) == true { write(alt); continue }
-                guard code == 0, !["width", "height"].contains(where: { attribute($0, more).flatMap { Int($0) }.map { $0 < 40 } == true }),
-                      let address = address("src", more), address.scheme?.lowercased() == "https",
+                guard !isEnd, code == 0, !["width", "height"].contains(where: { attribute($0, more).flatMap { Int($0) }.map { $0 < 40 } == true }),
+                      let address = resolve(pictureSource(more)), address.scheme?.lowercased() == "https",
                       !address.absoluteString.contains(where: { "<>".contains($0) || $0.isWhitespace }), pays(address.absoluteString) else { continue }
                 let picture = "![\(alt)](<\(address.absoluteString)>)"
                 guard lists.isEmpty else { add(picture); continue }
@@ -170,8 +176,31 @@ enum FeedText {
         return PagePictures.apart(tidy(open[0].text))
     }
 
+    private static func pictureSource(_ attributes: String) -> String? {
+        let sources = [attribute("data-src", attributes), attribute("src", attributes)].compactMap { $0 }.filter { !$0.isEmpty }
+        if let source = sources.first(where: { !$0.lowercased().hasPrefix("data:") }) { return source }
+        return [attribute("srcset", attributes), attribute("data-srcset", attributes)].compactMap { $0 }.lazy.compactMap(bestSrcset).first
+    }
+
+    /// CDN transform paths may contain commas. Only comma followed by whitespace separates candidates.
+    private static func bestSrcset(_ text: String) -> String? {
+        var best: String?
+        var score = 0.0
+        for candidate in text.replacing(/,\s+/, with: "\u{1}").split(separator: "\u{1}") {
+            let fields = candidate.split(whereSeparator: \.isWhitespace)
+            guard let url = fields.first, !url.lowercased().hasPrefix("data:") else { continue }
+            let descriptor = fields.dropFirst().first
+            let size = descriptor.flatMap { field -> Double? in
+                guard let unit = field.last, unit == "w" || unit == "x" else { return nil }
+                return Double(field.dropLast())
+            } ?? 1
+            if size.isFinite, size > score { best = String(url); score = size }
+        }
+        return best
+    }
+
     /// Made once, because a page has many thousands of marks.
-    private static let attributes = Dictionary(uniqueKeysWithValues: ["href", "src", "alt", "class", "width", "height", "rel", "type", "title", "name", "content", "property"].map { ($0, pattern($0)) })
+    private static let attributes = Dictionary(uniqueKeysWithValues: ["href", "src", "data-src", "srcset", "data-srcset", "alt", "class", "width", "height", "rel", "type", "title", "name", "content", "property"].map { ($0, pattern($0)) })
     private static func pattern(_ name: String) -> NSRegularExpression {
         try! NSRegularExpression(pattern: "(?:^|\\s)" + NSRegularExpression.escapedPattern(for: name) + #"\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#, options: .caseInsensitive)
     }

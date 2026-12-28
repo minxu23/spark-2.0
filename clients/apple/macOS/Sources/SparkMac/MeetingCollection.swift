@@ -39,6 +39,7 @@ extension LibraryJobs {
     /// Collects the chosen sessions of one meeting. `approval` is the model the person agreed to send the texts to.
     func collectMeeting(_ topics: [MeetingTopic], name: String, year known: String = "", source: URL, mode: EpisodeMode, workspace: Workspace, approval: ModelConnection?,
                         feed given: Subscription? = nil, summarizes: Bool = true,
+                        brand: MeetingBrandSource? = nil,
                         done: @escaping @MainActor (_ failures: [String: String], _ collected: Set<String>) -> Void = { _, _ in },
                         subtitles: @escaping @Sendable (URL) async throws -> CaptionTimeline = OfflineCapture.timedSubtitles,
                         video: @escaping @Sendable (URL) async throws -> OfflineCapture.Asset = OfflineCapture.video) {
@@ -104,7 +105,17 @@ extension LibraryJobs {
                 saveStatus()
                 // Shows what was saved, also after stopping.
                 let latest = try await Task { try await LocalLibrary.load(LocalLibrary.scan(fresh.location), replacing: fresh) }.value
-                if workspace.jobs === self { workspace.reload(latest) }
+                if workspace.jobs === self, workspace.local?.location == latest.location {
+                    workspace.reload(latest)
+                    if let brand, !Task.isCancelled {
+                        let saved = Set(collected.compactMap { rows[$0]?.path })
+                        if let article = latest.articles.first(where: { item in
+                            item.kind == "会议" && item.documents.contains { saved.contains($0.path) }
+                        }) {
+                            workspace.catalog.registerMeetingBrand(brand, for: article.seriesName)
+                        }
+                    }
+                }
             } catch {
                 importSummary = (error as? LibraryWriter.Failure)?.errorDescription ?? (feed.kind + "没有收录完成，请刷新书架后重试。")
             }

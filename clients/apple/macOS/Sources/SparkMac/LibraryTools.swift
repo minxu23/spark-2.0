@@ -55,10 +55,21 @@ struct LibraryTools:View {
 
             mutating func applyPage(_ page: WebCapture.Page) {
                 body = page.markdown
+                if SitePages.articleURL(page.url) != nil, !page.author.isEmpty, sourceNames[kind, default: ""].isEmpty {
+                    sourceNames[kind] = page.author
+                }
                 address = page.url.absoluteString
                 (published, publishedAddress) = (page.published, address)
                 if title.isEmpty { title = page.title.isEmpty ? (DefaultTitle.link(address) ?? "") : page.title }
             }
+            mutating func applyArchivePage(_ found: WebCapture.ArchivePage) {
+                applyPage(found.page)
+                if found.isPaper {
+                    kind = "论文"
+                    pdf = found.pdf
+                }
+            }
+
         }
 
         var capture = Capture()
@@ -96,6 +107,7 @@ struct LibraryTools:View {
     @State private var conflictFile: String?
     @State private var confirming = false
     @State private var file = ""
+    @State private var signIn = false
     @State private var bodyPage:WebCapture.Page?
     @State private var reviewingBody=false
     @State private var discard = false
@@ -266,6 +278,19 @@ struct LibraryTools:View {
             .confirmationDialog("写回 \(file)？",isPresented:$confirming) {
                 Button("备份并写回") { save() }
             }
+            .sheet(isPresented: $signIn, onDismiss: {
+                if bodyPage != nil { reviewingBody = true }
+            }) {
+                if let original = articleBody?.url {
+                    ArticleSignIn(url: original) { page in
+                        guard let body = articleBody, body.url == page.url,
+                              workspace.local?.location == library.location else { throw LibraryIssue.changed }
+                        try body.check(page, before: draft)
+                        bodyPage = page
+                        error = ""
+                    }
+                }
+            }
             .sheet(isPresented:$reviewingBody,onDismiss:{bodyPage=nil}) {
                 if let bodyPage {bodyReview(bodyPage)}
             }
@@ -301,10 +326,11 @@ struct LibraryTools:View {
         case "添加订阅":
             FeedForm(jobs: jobs, manage: { previousTab = tab; tab = "订阅" }) { dismiss() }
         default:
-            CollectLinks(workspace: workspace, jobs: jobs, review: { url in
+            CollectLinks(workspace: workspace, jobs: jobs, review: { url, images in
                 guard drafts.capture.isEmpty else { error = "随手记里有草稿，请先保存或清空。"; return }
                 drafts.capture.kind = "剪藏"
                 drafts.capture.address = url.absoluteString
+                keepImages = images
                 more = true
                 tab = "随手记"
                 fetch()
@@ -428,7 +454,7 @@ struct LibraryTools:View {
                     Button("保存视频和可用字幕（最多 120 MiB）"){fetchAttachment(true,includeVideo:true)}
                 }.fixedSize()
             }.disabled(drafts.capture.address.isEmpty || isFilled)
-            Toggle("保存同站图片", isOn: $keepImages).disabled(drafts.capture.address.isEmpty)
+            Toggle("保存正文图片", isOn: $keepImages).disabled(drafts.capture.address.isEmpty)
             if drafts.capture.video != nil {
                 HStack { Text("已附视频").font(.callout); Button("移除视频附件") { drafts.capture.video = nil }.buttonStyle(.link) }
             }
@@ -467,6 +493,7 @@ struct LibraryTools:View {
                 Text(articleBody.label(for:draft)).foregroundStyle(.secondary)
                 Spacer()
                 if let url=articleBody.url, articleBody.canFetch(into:draft) {
+                    Button("登录后读取…") { signIn = true }.disabled(saving)
                     Button("补取网页正文…"){fetchBody(articleBody,from:url)}
                         .disabled(saving)
                 }
@@ -533,20 +560,22 @@ struct LibraryTools:View {
                     let asset=try await OfflineCapture.download(url,type:"application/pdf",limit:50000000)
                     let result=try await Task.detached { try OfflineCapture.paper(asset) }.value
                     drafts.capture.pdf=asset; draft=result.1; drafts.capture.kind="论文"
-                    if drafts.capture.title.isEmpty { drafts.capture.title=result.0 }
+                    if drafts.capture.title.isEmpty { drafts.capture.title=PaperTitle.choose(result.0, text:result.1, url:url) }
                 }
                 if drafts.capture.title.isEmpty {drafts.capture.title=url.deletingPathExtension().lastPathComponent}
             } catch {self.error=error.localizedDescription}
         }
     }
     private func fetch() {
-        guard let url = URL(string:drafts.capture.address), LocalTasks.valid(url) else { error = "请输入 HTTPS 地址。"; return }
+        var parts = URLComponents(string: drafts.capture.address.trimmingCharacters(in: .whitespacesAndNewlines))
+        if parts?.scheme?.lowercased() == "http" { parts?.scheme = "https" }
+        guard let url = parts?.url, LocalTasks.valid(url) else { error = "请输入 HTTPS 地址。"; return }
         saving = true; error = ""
         Task {
             defer { saving = false }
             do {
-                let page = try await WebCapture().read(url)
-                drafts.capture.applyPage(page)
+                let found = try await WebCapture().readForArchive(url)
+                drafts.capture.applyArchivePage(found)
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -602,8 +631,11 @@ struct LibraryTools:View {
                     let link = try OfflineCapture.storeAttachment(pdf, title:capture.name, at:path, library:library)
                     text="---\npdf: \(link)\n"+text.dropFirst(4)
                 }
+                var pictureNotice: String?
                 if !edit, !isFile, keepImages, let url=URL(string:capture.address) {
-                    text=try await OfflineCapture.images(in:text,origin:url,path:path,library:library)
+                    let pictures = try await OfflineCapture.images(in:text,origin:url,path:path,library:library)
+                    text = pictures.text
+                    pictureNotice = pictures.notice
                 }
                 try Task.checkCancellation()
                 guard canWrite, !edit || !jobs.holdsLibrary else { throw LibraryIssue.changed }
@@ -615,6 +647,10 @@ struct LibraryTools:View {
                     savedPath = path
                 } else {
                     savedPath = try destination.create(text)
+                }
+                if let pictureNotice {
+                    jobs.importSummary = pictureNotice
+                    jobs.log.insert(capture.name + " · " + pictureNotice, at: 0)
                 }
                 if !edit, jobs.holdsLibrary {
                     finishNote(isFile)

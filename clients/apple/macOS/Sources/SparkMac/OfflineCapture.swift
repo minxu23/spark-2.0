@@ -1,8 +1,10 @@
+import SparkMobile
 import AVFoundation
 import CryptoKit
 import Darwin
 import Dispatch
 import Foundation
+import ImageIO
 import os
 import PDFKit
 
@@ -262,44 +264,180 @@ enum OfflineCapture {
     return Asset(data: data, ext: ext)
   }
 
-  static func images(in text: String, origin: URL, path: String, library: LocalLibrary,
-                     fetch: @Sendable (URL,String,Int) async throws -> Asset = OfflineCapture.download) async throws
-    -> String
-  {
-    var result = ""
-    var remaining = 24 * 1024 * 1024
-    var requests = 0
-    var fence: Substring?
-    for (i,raw) in text.split(separator:"\n",omittingEmptySubsequences:false).enumerated() {
-      if i > 0 {result += "\n"}
-      let trimmed = raw.drop(while:{$0==" "})
-      if let marker=fence {
-        if trimmed.hasPrefix(marker), trimmed.dropFirst(marker.count).allSatisfy({$0 == marker.first || $0.isWhitespace}) {fence=nil}
-        result += raw
-        continue
-      }
-      if trimmed.hasPrefix("~~~") || trimmed.hasPrefix("```") {fence=trimmed.prefix(while:{$0==trimmed.first})}
-      guard fence == nil, !raw.hasPrefix("    "), !raw.hasPrefix("\t"), !raw.contains("`") else {
-        result += raw
-        continue
-      }
-      var cursor=raw.startIndex
-      for match in raw.matches(of: /!\[[^\]\n]*\]\(<(https:\/\/[^>\n]+)>\)/) where requests<12 {
-        try Task.checkCancellation()
-        guard let url=URL(string:String(match.1)), LocalTasks.valid(url), url.host==origin.host,
-              url.port==origin.port, remaining>0 else {continue}
-        requests+=1
-        guard let asset=try? await fetch(url,"image/",min(remaining,6_000_000)) else {continue}
-        remaining -= asset.data.count
-        do {try store(asset,at:path,library:library)} catch {try Task.checkCancellation();continue}
-        result += raw[cursor..<match.range.lowerBound]
-        result += String(match.0).replacingOccurrences(of:String(match.1),with:asset.name)
-        cursor=match.range.upperBound
-      }
-      result += raw[cursor...]
+  typealias PictureFetch = @Sendable (URL, String, Int) async throws -> Asset
+
+  struct SavedPictures {
+    let text: String
+    let missing: Int
+    var notice: String? {
+      missing > 0 ? "有 \(missing) 张正文图片没有保存到本地，已保留原地址。" : nil
     }
-    return result
   }
+
+  static func images(in text: String, origin: URL, path: String, library: LocalLibrary,
+                     refresh: MissingPicture.Load = MissingPicture.loadBrandAsset,
+                     fetch: PictureFetch = OfflineCapture.download) async throws -> SavedPictures {
+    let lines = text.split(separator:"\n", omittingEmptySubsequences:false)
+    let weChat = SitePages.articleURL(origin) != nil
+    let pictureLimit = weChat ? 64 : 12
+    let initialRequestLimit = weChat ? 96 : 12
+    var keys = [String](), variants = [String:[String]]()
+    var references = [Int:[(Range<String.Index>, String, String)]]()
+    var omitted = Set<String>()
+    for block in pictureTextBlocks(lines) {
+      let prose = text[lines[block.lowerBound].startIndex..<lines[block.upperBound - 1].endIndex]
+      var code = inlineCodeSpans(prose)[...]
+      for i in block {
+        let raw = lines[i]
+        for match in raw.matches(of: /!\[([^\]\n]*)\]\((?:<(https:\/\/[^>\n]+)>|(https:\/\/[^)\s]+))\)/) {
+          code = code.drop(while: { $0.upperBound <= match.range.lowerBound })
+          if let span = code.first, span.overlaps(match.range) { continue }
+          let address = String(match.2 ?? match.3 ?? "")
+          guard let url = URL(string:address), PagePictureSource.acceptsPicture(url, from:origin) else {continue}
+          let key = PagePictureSource.key(address)
+          if variants[key] == nil {
+            guard keys.count < pictureLimit else { omitted.insert(key); continue }
+            keys.append(key)
+          }
+          if variants[key, default:[]].count < 8, !variants[key, default:[]].contains(address) { variants[key, default:[]].append(address) }
+          references[i, default:[]].append((match.range,key,String(match.1)))
+        }
+      }
+    }
+    var remaining = 24 * 1024 * 1024, requests = 0
+    var assets = [String:Asset]()
+    func fetchPicture(_ address: String, maximumRequests: Int) async throws -> Asset? {
+      try Task.checkCancellation()
+      guard remaining > 0, requests < maximumRequests, let url = URL(string: address),
+            PagePictureSource.acceptsPicture(url, from: origin) else { return nil }
+      requests += 1
+      let limit = min(remaining, 6_000_000)
+      guard let asset = try? await fetch(url, "image/", limit), asset.data.count <= limit else { return nil }
+      remaining -= asset.data.count
+      guard let mime = LibraryAsset.pictureKind(asset.data), LibraryAsset.types[asset.ext] == mime,
+            let source = CGImageSourceCreateWithData(asset.data as CFData, nil),
+            CGImageSourceGetStatus(source) == .statusComplete,
+            CGImageSourceCreateThumbnailAtIndex(source, 0, [
+              kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 64
+            ] as CFDictionary) != nil else { return nil }
+      return asset
+    }
+
+    let candidates = keys.map { ($0, PagePictureSource.candidates(variants[$0] ?? [])) }
+    // Try every picture once before any fallback consumes the remaining request budget.
+    for round in 0..<(candidates.map { $0.1.count }.max() ?? 0) {
+      for (key, urls) in candidates where assets[key] == nil && round < urls.count {
+        assets[key] = try await fetchPicture(urls[round], maximumRequests: initialRequestLimit)
+      }
+    }
+
+    let expired = keys.filter { assets[$0] == nil && $0.hasPrefix("xhs/") }
+    try Task.checkCancellation()
+    if !expired.isEmpty, PagePictureSource.isRedNote(origin), remaining > 0,
+       let html = try? await refresh(origin), html.count < remaining {
+      remaining -= html.count
+      let refreshed = PagePictureSource.redNotePictures(html, at: origin)
+      // The first pass can use the entire initial request budget. Reserve one new
+      // request per missing ID, while sharing the original byte budget.
+      let maximumRequests = requests + expired.count
+      for key in expired {
+        guard let fresh = refreshed[key], variants[key]?.contains(fresh.absoluteString) == false else { continue }
+        assets[key] = try await fetchPicture(fresh.absoluteString, maximumRequests: maximumRequests)
+      }
+    }
+
+    try Task.checkCancellation()
+    let aliases = PagePictureSource.duplicates(keys: keys, data: assets.mapValues(\.data))
+    var names = [String:String]()
+    for key in keys where aliases[key] == nil {
+      try Task.checkCancellation()
+      guard let asset = assets[key] else {continue}
+      do {
+        if weChat, path.split(separator: "/").dropLast().last?.wholeMatch(of: /[0-9]{4}/) != nil {
+          guard let target = LibraryAsset.resolve("attachments/image.md", from: path) else { throw LibraryIssue.protected }
+          let filename = try store(asset, at: target, library: library, stem: "image",
+                                   create: .exclusive, createParents: true, write: writeBytes) { _ in }
+          names[key] = "attachments/" + filename
+        } else {
+          try store(asset, at: path, library: library)
+          names[key] = asset.name
+        }
+      }
+      catch { try Task.checkCancellation() }
+    }
+    var result = [String](), previous: String?
+    for (i, raw) in lines.enumerated() {
+      var line = "", standalone: String?, cursor = raw.startIndex
+      for (range,key,alt) in references[i] ?? [] {
+        guard let name = names[aliases[key] ?? key] else { continue }
+        if raw.trimmingCharacters(in:.whitespaces) == raw[range] { standalone = name }
+        let replacement = "![\(alt)](<\(name)>)"
+        line += raw[cursor..<range.lowerBound]
+        line += replacement
+        cursor = range.upperBound
+      }
+      line += raw[cursor...]
+      if let standalone, previous == standalone { continue }
+      if !line.trimmingCharacters(in:.whitespaces).isEmpty { previous = standalone }
+      result.append(line)
+    }
+    let missing = keys.filter { names[aliases[$0] ?? $0] == nil }.count + omitted.count
+    return .init(text: result.joined(separator: "\n"), missing: missing)
+  }
+
+  /// Contiguous prose can contain a multiline code span. Blank lines and code blocks end it.
+  private static func pictureTextBlocks(_ lines: [Substring]) -> [Range<Int>] {
+    var blocks = [Range<Int>](), start: Int?
+    var fence: Substring?
+    for (i, raw) in lines.enumerated() {
+      let trimmed = raw.drop(while: { $0 == " " })
+      let inFence = fence != nil
+      let indented = raw.hasPrefix("    ") || raw.hasPrefix("\t")
+      if let marker = fence {
+        if trimmed.hasPrefix(marker), trimmed.dropFirst(marker.count).allSatisfy({ $0 == marker.first || $0.isWhitespace }) {
+          fence = nil
+        }
+      } else if !indented {
+        let marker = trimmed.prefix(while: { $0 == trimmed.first })
+        if marker.count >= 3,
+           marker.first == "~" || marker.first == "`" && !trimmed.dropFirst(marker.count).contains("`") {
+          fence = marker
+        }
+      }
+      if inFence || fence != nil || trimmed.isEmpty || indented {
+        if let first = start { blocks.append(first..<i); start = nil }
+      } else if start == nil {
+        start = i
+      }
+    }
+    if let start { blocks.append(start..<lines.count) }
+    return blocks
+  }
+
+  /// An inline code delimiter closes only on a run with exactly the same number of backticks.
+  private static func inlineCodeSpans(_ prose: Substring) -> [Range<String.Index>] {
+    let runs = prose.ranges(of: /`+/)
+    var following = [Int: Int](), nearest = [Int: Int]()
+    for i in runs.indices.reversed() {
+      let run = runs[i]
+      let length = prose[run].utf8.count
+      let backslashes = prose[..<run.lowerBound].reversed().prefix(while: { $0 == "\\" }).count
+      let opener = length - backslashes % 2
+      following[i] = nearest[opener]
+      nearest[length] = i
+    }
+    var spans = [Range<String.Index>](), i = 0
+    while i < runs.count {
+      if let end = following[i] {
+        spans.append(runs[i].lowerBound..<runs[end].upperBound)
+        i = end + 1
+      } else {
+        i += 1
+      }
+    }
+    return spans
+  }
+
   static func paper(_ asset: Asset) throws -> (String, String) {
     guard let pdf = PDFDocument(data: asset.data), !pdf.isLocked else {
       throw LibraryWriter.Failure("无法打开 PDF 或文件已加密。")
@@ -320,8 +458,9 @@ enum OfflineCapture {
       if text.utf8.count + body.utf8.count > 4_000_000 { break }
       text += "## 第 \(page+1) 页\n\n" + body + "\n\n"
     }
-    let title = pdf.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String
-    return (title ?? "", abstract + (text.isEmpty ? "未识别到文本层，请阅读 PDF 原件。" : text))
+    let embedded = (pdf.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let title = embedded.isEmpty ? PaperTitle.cover(pdf.page(at: 0)) ?? "" : embedded
+    return (title, abstract + (text.isEmpty ? "未识别到文本层，请阅读 PDF 原件。" : text))
   }
   static func videoTask(_ url: URL) throws -> (String,URL) {
     guard LocalTasks.valid(url), ["www.youtube.com", "youtube.com", "youtu.be", "m.youtube.com"].contains(url.host ?? ""),
@@ -401,11 +540,18 @@ enum OfflineCapture {
       var start = -1
       var cueEnd: Int?
       var lastCueEnd: Int?
+      var comment = false
       for rawLine in raw.components(separatedBy:.newlines) {
         if rawLine.isEmpty {
           cueEnd = nil
+          comment = false
           continue
         }
+        if format == "vtt", cueEnd == nil,
+           rawLine == "NOTE" || rawLine.hasPrefix("NOTE ") || rawLine.hasPrefix("NOTE\t") {
+          comment = true
+        }
+        if comment {continue}
         let line=rawLine.trimmingCharacters(in:.whitespaces)
         if line.isEmpty {continue}
         if line.contains("-->") {

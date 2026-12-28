@@ -69,6 +69,11 @@ public struct CaptureFailure: LocalizedError, Sendable {
     public func webView(_ webView:WKWebView, decidePolicyFor response:WKNavigationResponse) async -> WKNavigationResponsePolicy {
         guard response.isForMainFrame else {return .cancel}
         if fixtureMode {return response.response.url?.absoluteString == "about:blank" ? .allow : .cancel}
+        if let response = response.response as? HTTPURLResponse, let origin, let url = response.url,
+           Self.allows(url, from: origin) {
+            do { try CapturePolicy.check(response.statusCode) }
+            catch { failure = error; return .cancel }
+        }
         guard let http=response.response as? HTTPURLResponse, let origin, let url=http.url,
               Self.allows(url,from:origin), (200..<300).contains(http.statusCode),
               ["text/html","application/xhtml+xml"].contains(http.mimeType?.lowercased() ?? "") else {
@@ -77,21 +82,21 @@ public struct CaptureFailure: LocalizedError, Sendable {
         }
         return .allow
     }
-    private var hops = 0
+    private var navigation = CapturePolicy()
     public func webView(_ webView:WKWebView, decidePolicyFor action:WKNavigationAction) async -> WKNavigationActionPolicy {
         if fixtureMode {
             return action.targetFrame?.isMainFrame == true && action.request.url?.absoluteString == "about:blank"
                 ? .allow : .cancel
         }
         guard action.targetFrame?.isMainFrame == true, let url = action.request.url, Self.valid(url),
-              action.request.httpMethod == "GET", hops < 8,
-              let origin, Self.allows(url,from:origin) else {
+              action.request.httpMethod == "GET",
+              let origin, navigation.visit(url, from: origin) else {
             if action.targetFrame?.isMainFrame == true {
                 failure = CaptureFailure("网页跳转到了其他网站，可能需要登录或验证。请打开原网页，或手动粘贴。")
             }
             return .cancel
         }
-        hops += 1
+        finished = false
         return .allow
     }
     /// Only the first answer counts.
@@ -104,7 +109,17 @@ public struct CaptureFailure: LocalizedError, Sendable {
     public func webView(_ view:WKWebView,didFailProvisionalNavigation navigation:WKNavigation!,withError error:Error) { if failure == nil {failure = error} }
     public func webView(_ view:WKWebView,didFail navigation:WKNavigation!,withError error:Error) { if failure == nil {failure = error} }
     public func capture(_ url:URL, requiresBody:Bool = false, fixture:String? = nil) async throws -> Page {
-        guard Self.valid(url) else { throw URLError(.badURL) }
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else { throw URLError(.badURL) }
+        if parts.scheme?.lowercased() == "http" {
+            parts.scheme = "https"
+            if parts.port == 80 { parts.port = nil }
+        }
+        guard let secure = parts.url, Self.valid(secure) else { throw URLError(.badURL) }
+        if let fixture { return try await load(secure, requiresBody: requiresBody, fixture: fixture) }
+        return try await CapturePolicy.retry { try await self.load(secure, requiresBody: requiresBody, fixture: nil) }
+    }
+
+    private func load(_ url: URL, requiresBody: Bool, fixture: String?) async throws -> Page {
         guard fixture != nil || ProcessInfo.processInfo.environment["SPARK_NO_BROWSER"] != "1" else {
             throw CaptureFailure("当前运行环境暂停了网页读取，可手动粘贴正文。")
         }
@@ -113,7 +128,7 @@ public struct CaptureFailure: LocalizedError, Sendable {
         let view = WKWebView(frame:CGRect(x:0,y:0,width:1280,height:900),configuration:config)
         origin = url
         fixtureMode = fixture != nil
-        hops=0; failure=nil; finished=false
+        navigation = CapturePolicy(); failure=nil; finished=false
         view.customUserAgent = "Spark/1.0"
         view.navigationDelegate = self
         defer { view.stopLoading(); view.navigationDelegate = nil }
@@ -133,15 +148,7 @@ public struct CaptureFailure: LocalizedError, Sendable {
             if let failure { throw failure }
             guard finished || i > 30 else { continue }
             guard let finalURL = fixtureMode ? url : view.url, Self.allows(finalURL,from:url) else {continue}
-            let values: [String] = try await withCheckedThrowingContinuation { completion in
-                let answer = Answer(completion)
-                // A page that keeps its scripts busy never answers.
-                Task { try? await Task.sleep(for:.seconds(20)); answer.give(.failure(URLError(.timedOut))) }
-                view.callAsyncJavaScript("const articleOf = "+Self.article+"\nreturn ("+Self.extract+")(pageURL,wantsArticle)",
-                    arguments:["pageURL":finalURL.absoluteString,"wantsArticle":requiresBody],in:nil,in:.defaultClient) { result in
-                    answer.give(result.map { $0 as? [String] ?? [] })
-                }
-            }
+            let values = try await Self.values(view, finalURL, requiresBody)
             try Task.checkCancellation()
             if let failure {throw failure}
             guard values.count >= 4, fixtureMode || view.url == finalURL else {continue}
@@ -149,12 +156,42 @@ public struct CaptureFailure: LocalizedError, Sendable {
             stable = last == snapshot ? stable+1 : 0
             last = snapshot
             guard stable >= 4 && i >= 10 else {continue}
+            if values[3] == "challenge" { throw CapturePolicy.Blocked(status: nil) }
             if !values[3].isEmpty {throw CaptureFailure(values[3])}
             if !values[1].isEmpty && (!requiresBody || values[2] == "body") {
                 return Page(title:values[0],markdown:values[1],url:finalURL,author:values.count > 4 ? values[4] : "",published:values.count > 5 ? values[5] : "")
             }
         }
         throw CaptureFailure("未提取到可读正文。请检查原网页，或手动粘贴。")
+    }
+
+    private static func values(_ view: WKWebView, _ finalURL: URL, _ requiresBody: Bool, privateSession: Bool = false) async throws -> [String] {
+            let values: [String] = try await withCheckedThrowingContinuation { completion in
+                let answer = Answer(completion)
+                // A page that keeps its scripts busy never answers.
+                Task { try? await Task.sleep(for:.seconds(20)); answer.give(.failure(URLError(.timedOut))) }
+                view.callAsyncJavaScript("const articleOf = "+Self.article+"\nreturn ("+Self.extract+")(pageURL,wantsArticle,privateSession)",
+                    arguments:["pageURL":finalURL.absoluteString,"wantsArticle":requiresBody,"privateSession":privateSession],in:nil,in:.defaultClient) { result in
+                    answer.give(result.map { $0 as? [String] ?? [] })
+                }
+            }
+            return values
+    }
+
+    /// The caller owns a temporary, site-isolated window. Never export its cookie store.
+    public static func readVisibleArticle(_ view: WKWebView, original: URL) async throws -> Page {
+        guard let address = view.url, !view.isLoading, valid(original),
+              address.absoluteString == original.absoluteString else {
+            throw CaptureFailure("请先回到原文链接，等待加载完成。")
+        }
+        let fields = try await values(view, address, true, privateSession: true)
+        try Task.checkCancellation()
+        guard address == view.url, !view.isLoading, fields.count >= 4, fields[3].isEmpty,
+              fields[2] == "body", !fields[1].isEmpty else {
+            throw CaptureFailure("没有读到完整正文，原稿已保留。")
+        }
+        return Page(title: fields[0], markdown: fields[1], url: original,
+                    author: fields.count > 4 ? fields[4] : "", published: fields.count > 5 ? fields[5] : "")
     }
 
     /// Removes advertising, sharing, comments and recommendations from a copy of the page and returns the
@@ -340,7 +377,7 @@ public struct CaptureFailure: LocalizedError, Sendable {
             """#
 
     private static let extract = #"""
-            (pageURL, wantsArticle) => {
+            (pageURL, wantsArticle, privateSession) => {
               if (!document.body) return []
               const candidates = 'article,main,[role="main"],.post-content,.entry-content,.article-body'
               const live = document.querySelector('article,.post-content,.entry-content,.article-body')
@@ -361,6 +398,11 @@ public struct CaptureFailure: LocalizedError, Sendable {
                         (word(article.datePublished) || meta(['article:published_time','datePublished','pubdate','publishdate','parsely-pub-date','dc.date'])).slice(0,40)]
               }
               const visible = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'
+              const shortText = clean(document.body.innerText || '')
+              const challenge = /just a moment|enable js|enable javascript and cookies|attention required|captcha|完成验证后即可继续访问|人机验证/i
+              if (shortText.length <= 1000 && challenge.test(titleText + ' ' + shortText)
+                  && ![...live.querySelectorAll('p')].some(p => clean(p.innerText || '').length > 100))
+                return ['', '', '', 'challenge']
               const gate = /(?:sign in|log in|login|subscribe|register)\s+(?:now\s+)?to\s+(?:continue|read|view|access)|(?:please\s+)?(?:sign in|log in)\s+to\s+your account|(?:请)?(?:登录|登陆|注册|订阅|付费)\s*后\s*(?:继续\s*)?(?:阅读|查看)|仅限(?:付费)?会员|请完成.{0,8}验证|完成验证后即可继续访问/i
               const blockedTitle = /^(?:403(?: forbidden)?|404(?: not found)?|access denied|forbidden|page not found|just a moment|verify (?:that )?you are human|sign in|log in|login|登录|请登录|访问受限|页面不存在)(?:\s*[.!…。]*\s*$|\s*[|:：–—-])/i
               const accountPath = /(?:^|\/)(?:login|log-in|signin|sign-in|auth)(?:\/|$)/i
@@ -397,7 +439,15 @@ public struct CaptureFailure: LocalizedError, Sendable {
               const teaser = /^(?:read more|continue reading(?: on .+)?|阅读原文|阅读全文|继续阅读|查看全文)[\s.。…»›!！]*$/i
               const teased = e => {
                 const tail = [...e.querySelectorAll('a[href]')].slice(-1)[0]
-                return !!tail && teaser.test(clean(tail.textContent)) && clean(e.textContent).endsWith(clean(tail.textContent))
+                if (!tail || !teaser.test(clean(tail.textContent)) || !clean(e.textContent).endsWith(clean(tail.textContent))) return false
+                // A different, identifiable post on the same publication is further reading.
+                // Keep ambiguous destinations, sign-in links and same-post tracking links gated.
+                try {
+                  const here = new URL(pageURL), next = new URL(tail.getAttribute('href'), here)
+                  const slug = u => /^\/p\/([a-z0-9_-]+)\/?$/i.exec(u.pathname)?.[1]?.toLowerCase()
+                  if (next.origin === here.origin && slug(here) && slug(next) && slug(here) !== slug(next)) return false
+                } catch {}
+                return true
               }
               // A heading that leads to the front page is the name of the site.
               const isSiteName = e => [...e.querySelectorAll('a[href]')].some(a => {
@@ -421,21 +471,40 @@ public struct CaptureFailure: LocalizedError, Sendable {
                 if (resolved && resolved.origin === new URL(pageURL).origin && !resolved.username && !resolved.password) base = resolved.href
               } catch {}
               const link = (s,plain) => {
+                // An authenticated document can embed temporary access in paths as well as query strings.
+                if (privateSession) return ''
                 if (!s || !s.trim()) return ''
                 try {
                   const u = new URL(s,base)
                   return (u.protocol === 'https:' || plain && u.protocol === 'http:') && !u.username && !u.password ? u.href : ''
                 } catch {return ''}
               }
-              // Some pages keep an address of their own in data-src and the real one in src.
+              const bestSrcset = value => {
+                let best = '', score = 0
+                // CDN transform paths can contain commas.
+                for (const candidate of value.split(/,\s+/)) {
+                  const [address, descriptor = ''] = candidate.trim().split(/\s+/)
+                  if (!address || /^data:/i.test(address) || !link(address)) continue
+                  const size = /^[0-9]+(?:\.[0-9]+)?[wx]$/.test(descriptor) ? Number(descriptor.slice(0,-1)) : 1
+                  if (Number.isFinite(size) && size > score) { best = address; score = size }
+                }
+                return best
+              }
+              const pictureSelector = 'img,[data-src][class]'
+              const picture = e => e.tagName === 'IMG' || e.matches('[data-src][class]') &&
+                /image|img|picture|photo/i.test(e.getAttribute('class') || '') &&
+                !/avatar|byline|author-info|author-card|news__source/i.test(e.getAttribute('class') || '') &&
+                !e.querySelector('img')
               const source = e => {
-                const late = e.dataset.src || '', now = e.getAttribute('src') || ''
-                return /^(?:https?:)?\/\//i.test(late) || !/^https:\/\//i.test(now) ? late || now : now
+                const late = (e.getAttribute('data-src') || '').trim(), now = (e.getAttribute('src') || '').trim()
+                const regular = /^(?:https?:)?\/\//i.test(late) || !/^https:\/\//i.test(now) ? [late,now] : [now,late]
+                return regular.find(s => s && !/^data:/i.test(s) && link(s)) ||
+                  bestSrcset(e.getAttribute('srcset') || '') || bestSrcset(e.getAttribute('data-srcset') || '')
               }
               const links = [...pick.querySelectorAll('a[href]')]
               const linkList = links.some(e => link(e.getAttribute('href')))
-              const image = widest.matches(candidates) && [...pick.querySelectorAll('img')].some(e =>
-                !placeholder.test(clean(e.alt || '')) && link(source(e)))
+              const image = widest.matches(candidates) && [...pick.querySelectorAll(pictureSelector)].some(e =>
+                picture(e) && !placeholder.test(clean(e.alt || '')) && link(source(e)))
               if (placeholder.test(prose) || blockedTitle.test(prose)) return [title, '', '', '']
               // A long article can end with previews of others.
               const endsInTeaser = (wasTeased || teased(pick)) && prose.length < 2000
@@ -467,12 +536,22 @@ public struct CaptureFailure: LocalizedError, Sendable {
               const render = n => {
                 if(n.nodeType===3) return n.textContent.replace(/\s+/g,' ')
                 if(n.nodeType!==1) return ''
-                const t=n.tagName, body=()=>Array.from(n.childNodes,render).join('').trim()
+                const t=n.tagName, body=()=>{
+                  const nodes = Array.from(n.childNodes), parts = nodes.map(render)
+                  // HTML indentation between an image and its neighbours is not a Markdown paragraph.
+                  const imageBlock = part => part?.startsWith('\n\n![')
+                  return parts.filter((part,i) => nodes[i].nodeType !== 3 ||
+                    part.trim() || !(imageBlock(parts[i-1]) || imageBlock(parts[i+1]))).join('').trim()
+                }
                 if(t==='math'&&wantsArticle)return formula(n)
                 if(t==='PRE')return '\n\n```\n'+n.textContent+'\n```\n\n'
                 if(t==='CODE')return '`'+body()+'`'
                 if(t==='BR')return '\n'
-                if(t==='IMG'){let src=link(source(n));return src?'\n\n!['+(n.alt||'').replace(/[\[\]\s]+/g,' ').trim()+'](<'+src+'>)\n\n':''}
+                if(picture(n)){
+                  const src=link(source(n)), alt=(n.getAttribute('alt')||'').replace(/[\[\]\s]+/g,' ').trim()
+                  if(src)return '\n\n!['+alt+'](<'+src+'>)\n\n'+(t==='IMG'?'':body())
+                  if(t==='IMG')return ''
+                }
                 if(t==='A'&&n.hasAttribute('href')&&link(n.getAttribute('href'),wantsArticle)) {
                   const text = body(), end = '](<'+link(n.getAttribute('href'),wantsArticle)+'>)'
                   if (!wantsArticle) return '['+text+end

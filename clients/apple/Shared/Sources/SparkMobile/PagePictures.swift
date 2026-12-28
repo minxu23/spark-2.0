@@ -54,30 +54,76 @@ struct PagePictures: Sendable {
         let original = text, plain = text.contains("![") ? text.replacing("\r\n", with: "\n") : text
         let text = isNew ? Self.apart(plain) : plain
         let references = Self.references(in: text).filter { isNew || $0.isAlone }
-        var addresses = [String](), known = Set<String>()
-        for reference in references where known.insert(reference.address).inserted { addresses.append(reference.address) }
-        let found = await load(Array(addresses.prefix(max(0, min(Self.most, InboxFolder.maxFiles - files.count)))), of: page)
+        var keys = [String](), variants = [String: [String]]()
+        for reference in references {
+            let key = PagePictureSource.key(reference.address)
+            if variants[key] == nil { keys.append(key) }
+            // Keep a bounded set of alternatives for each picture.
+            if variants[key, default: []].count < 8, !variants[key, default: []].contains(reference.address) {
+                variants[key, default: []].append(reference.address)
+            }
+        }
+        let chosen = keys.prefix(max(0, min(Self.most, InboxFolder.maxFiles - files.count)))
+        let found = await collect(chosen.map { ($0, variants[$0] ?? []) }, of: page)
+        let aliases = isNew ? PagePictureSource.duplicates(keys: Array(chosen), data: found.filter { $0.value.useful }.mapValues(\.original)) : [:]
+
+        var alternatives = [String: [String]]()
+        for key in chosen {
+            if let canonical = aliases[key] { alternatives[canonical, default: []].append(key) }
+        }
 
         var taken = Taken(text: text), names = [String: String?]()
         var used = Set(files.map { $0.name.lowercased() }), number = 0
         var room = min(Self.mostBytes, InboxFolder.maxBytes - files.reduce(0) { $0 + $1.size })
-        for address in addresses {
-            // One after the other, because an open picture is many times as large as its file.
-            switch found[address].map(Self.fitting) ?? .missing {
-            case .picture(let data, let ending) where data.count <= room:
+        var written = Set<String>()
+        for key in keys {
+            let canonical = aliases[key] ?? key
+            guard written.insert(canonical).inserted else { continue }
+            let answer = found[canonical]?.answer ?? .missing
+            let fitting = ([canonical] + (alternatives[canonical] ?? [])).lazy.compactMap { candidate -> (Data, String)? in
+                guard case .picture(let data, let ending) = found[candidate]?.answer ?? .missing,
+                      data.count <= room else { return nil }
+                return (data, ending)
+            }.first
+            if let (data, ending) = fitting {
                 repeat { number += 1 } while used.contains("图片-\(number).\(ending)")
                 let name = "图片-\(number).\(ending)"
                 used.insert(name)
-                names[address] = name
+                names[canonical] = name
                 taken.files.append((name, data))
                 room -= data.count
-            case .tiny: if isNew { names[address] = .some(nil) } else { taken.tiny += 1 }
-            default: taken.missing += 1
+            } else if case .tiny = answer {
+                if isNew { names[canonical] = .some(nil) } else { taken.tiny += 1 }
+            } else {
+                taken.missing += 1
             }
         }
-        if !isNew, names.isEmpty { taken.text = original }
+        guard !names.isEmpty else { taken.text = original; return taken }
+        var duplicateLines = Set<String.Index>()
+        var previous: (Reference, String)?
+        if isNew {
+            for reference in references {
+                let key = PagePictureSource.key(reference.address)
+                let canonical = aliases[key] ?? key
+                if let name = names[canonical] ?? nil, reference.isAlone {
+                    if let (last, lastName) = previous, lastName == name, last.quote == reference.quote,
+                       text[last.range.upperBound..<reference.range.lowerBound].allSatisfy({ $0.isWhitespace || $0 == ">" }) {
+                        duplicateLines.insert(reference.range.lowerBound)
+                    }
+                    previous = (reference, name)
+                } else { previous = nil }
+            }
+        }
         for reference in references.reversed() {
-            guard let name = names[reference.address] else { continue }
+            let key = PagePictureSource.key(reference.address)
+            guard let name = names[aliases[key] ?? key] else { continue }
+            if duplicateLines.contains(reference.range.lowerBound) {
+                let line = reference.range.lowerBound
+                let start = text[..<line].lastIndex(of: "\n").map { text.index(after: $0) } ?? text.startIndex
+                let end = text[reference.range.upperBound...].firstIndex(of: "\n").map { text.index(after: $0) } ?? text.endIndex
+                taken.text.removeSubrange(start..<end)
+                continue
+            }
             let picture = name.map { "![\(reference.alt)](<\($0)>)" }
             if let picture, !reference.isAlone {
                 // Below the paragraph, the list or the table, and in the same quote.
@@ -89,33 +135,81 @@ struct PagePictures: Sendable {
         return taken
     }
 
-    private func load(_ addresses: [String], of page: String?) async -> [String: Data] {
-        var found = [String: Data](), loaded = 0, rest = addresses[...]
+    private struct Loaded: Sendable {
+        let original: Data
+        let answer: Answer
+        var useful: Bool { if case .picture = answer { true } else { false } }
+    }
+
+    private func collect(_ groups: [(String, [String])], of page: String?) async -> [String: Loaded] {
+        var found = [String: Loaded](), loaded = 0
         let end = ContinuousClock.now + patience
+        let candidates = groups.map { key, urls in (key, PagePictureSource.candidates(urls)) }
+        for round in 0..<(candidates.map { $0.1.count }.max() ?? 0) {
+            let pending = candidates.compactMap { key, urls -> (String, String)? in
+                (found[key]?.useful != true && round < urls.count) ? (key, urls[round]) : nil
+            }
+            await loadRound(pending, page: page, end: end, found: &found, loaded: &loaded)
+        }
+        let expired = Set(groups.map(\.0).filter { $0.hasPrefix("xhs/") && found[$0]?.useful != true })
+        if !expired.isEmpty, let page, let url = URL(string: page), PagePictureSource.isRedNote(url),
+           let url = FeedSource.encrypted(url), Self.mostLoaded - loaded >= FeedSource.limit,
+           ContinuousClock.now < end, !Task.isCancelled {
+            var request = URLRequest(url: url, timeoutInterval: 15)
+            request.setValue(PagePictureSource.mobileAgent, forHTTPHeaderField: "User-Agent")
+            let fresh: Subscriptions.Answer? = await withTaskGroup(of: Subscriptions.Answer?.self) { group in
+                let request = request
+                group.addTask { try? await load(request) }
+                group.addTask { try? await Task.sleep(until: end); return nil }
+                let result = await group.next() ?? nil
+                group.cancelAll()
+                return result
+            }
+            if let fresh {
+                loaded += fresh.data.count
+                let urls = PagePictureSource.redNotePictures(fresh.data, at: fresh.address)
+                let pending = groups.compactMap { key, old -> (String, String)? in
+                    guard expired.contains(key), let url = urls[key], !old.contains(url.absoluteString) else { return nil }
+                    return (key, url.absoluteString)
+                }
+                await loadRound(pending, page: page, end: end, found: &found, loaded: &loaded)
+            }
+        }
+        return found
+    }
+
+    private func loadRound(_ pending: [(String, String)], page: String?, end: ContinuousClock.Instant,
+                           found: inout [String: Loaded], loaded: inout Int) async {
+        var rest = pending[...]
         while !rest.isEmpty, ContinuousClock.now < end, !Task.isCancelled {
-            // Each of them may be as large as the limit of one.
             let count = min(4, (Self.mostLoaded - loaded) / FeedSource.limit)
             guard count > 0 else { break }
+            let batch = rest.prefix(count)
             await withTaskGroup(of: (String, Data?, Int)?.self) { group in
-                for address in rest.prefix(count) {
+                for (key, address) in batch {
                     group.addTask {
                         do {
                             let data = try await fetch(address, of: page)
-                            return (address, data, data.count)
-                        } catch { return (address, nil, (error as? URLError)?.code == .dataLengthExceedsMaximum ? FeedSource.limit : 0) }
+                            return (key, data.count <= FeedSource.limit ? data : nil, data.count)
+                        } catch {
+                            let size = (error as? URLError)?.code == .dataLengthExceedsMaximum ? FeedSource.limit : 0
+                            return (key, nil, size)
+                        }
                     }
                 }
                 group.addTask { try? await Task.sleep(until: end); return nil }
-                for _ in rest.prefix(count) {
-                    guard let answer = await group.next(), let (address, data, size) = answer else { break }
-                    found[address] = data
+                for _ in batch {
+                    guard let next = await group.next(), let (key, data, size) = next else { break }
                     loaded += size
+                    guard let data else { continue }
+                    let answer = Self.fitting(data)
+                    if case .missing = answer { continue }
+                    found[key] = Loaded(original: data, answer: answer)
                 }
                 group.cancelAll()
             }
             rest = rest.dropFirst(count)
         }
-        return found
     }
 
     /// Where the lines end that belong together with this one.
@@ -180,6 +274,7 @@ struct PagePictures: Sendable {
     }
 
     private func fetch(_ address: String, of page: String?) async throws -> Data {
+        try Task.checkCancellation()
         guard let url = URL(string: address).flatMap(FeedSource.encrypted) else { throw URLError(.badURL) }
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
@@ -222,5 +317,167 @@ struct PagePictures: Sendable {
         guard let flat = page.makeImage(), let target = CGImageDestinationCreateWithData(result, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(target, flat, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
         return CGImageDestinationFinalize(target) ? result as Data : nil
+    }
+}
+
+/// URL policy shared by new Apple clips and Mac's Spark 1.0 backfill.
+public enum PagePictureSource {
+    private static func belongs(_ host: String, to domain: String) -> Bool {
+        host == domain || host.hasSuffix("." + domain)
+    }
+
+    public static func isRedNote(_ url: URL) -> Bool {
+        guard let host = url.host()?.lowercased() else { return false }
+        return RedNote.hosts.contains { belongs(host, to: $0) }
+    }
+
+    private static func weChat(_ url: URL) -> String? {
+        let host = url.host()?.lowercased() ?? ""
+        return ["qpic", "qlogo"].first { belongs(host, to: "mmbiz.\($0).cn") }
+    }
+
+    public static func fileID(_ url: URL) -> String? {
+        let host = url.host()?.lowercased() ?? ""
+        guard ["rednotecdn.com", "xhscdn.com"].contains(where: { belongs(host, to: $0) }),
+              let id = url.lastPathComponent.split(separator: "!", omittingEmptySubsequences: false).first,
+              id.wholeMatch(of: /[A-Za-z0-9_-]{20,}/) != nil else { return nil }
+        return String(id)
+    }
+
+    /// Only useful files participate. Tiny placeholders are filtered before grouping.
+    public static func duplicates(keys: [String], data: [String: Data]) -> [String: String] {
+        var byBytes = [Data: [String]]()
+        var looks = [(key: String, look: PictureLook)]()
+        for key in keys {
+            guard let item = data[key] else { continue }
+            byBytes[item, default: []].append(key)
+        }
+        var aliases = [String: String]()
+        for key in keys {
+            guard let item = data[key], let same = byBytes[item], same.first == key else { continue }
+            for copy in same.dropFirst() { aliases[copy] = key }
+            if let look = PictureLook(item) { looks.append((key, look)) }
+        }
+        var winners = [(key: String, look: PictureLook)]()
+        for item in looks.enumerated().sorted(by: {
+            let a = $0.element.look.area, b = $1.element.look.area
+            return a == b ? $0.offset < $1.offset : a > b
+        }).map(\.element) {
+            if let winner = winners.first(where: { $0.look.matches(item.look) }) { aliases[item.key] = winner.key }
+            else { winners.append(item) }
+        }
+        for key in keys {
+            if let parent = aliases[key], let winner = aliases[parent] { aliases[key] = winner }
+        }
+        return aliases
+    }
+
+    public static func acceptsPicture(_ url: URL, from origin: URL) -> Bool {
+        guard url.scheme == "https", url.user == nil, url.password == nil,
+              let host = url.host, let source = origin.host, origin.scheme == "https" else { return false }
+        if host.lowercased() == source.lowercased() { return url.port == origin.port }
+        guard (url.port ?? 443) == 443 else { return false }
+        if source.lowercased() == "mp.weixin.qq.com" { return weChat(url) != nil }
+        return isRedNote(origin) && fileID(url) != nil
+    }
+
+    public static func key(_ address: String) -> String {
+        guard let url = URL(string: address) else { return address }
+        if let id = fileID(url) { return "xhs/" + id }
+        let path = url.path().split(separator: "/")
+        if let kind = weChat(url), path.count >= 2 { return "\(kind)/\(path[0])/\(path[1])" }
+        return address
+    }
+
+    public static func weChatThumbnail(_ url: URL) -> URL? {
+        guard weChat(url) != nil, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        var path = parts.percentEncodedPath.split(separator: "/").map(String.init)
+        guard path.count >= 2 else { return nil }
+        if path.count == 2 { path.append("640") }
+        else if path[2] == "0" { path[2] = "640" }
+        else { return nil }
+        parts.percentEncodedPath = "/" + path.joined(separator: "/")
+        return parts.url
+    }
+
+    private static func preference(_ address: String) -> Int {
+        guard let url = URL(string: address) else { return 0 }
+        let size = url.path().split(separator: "/").dropFirst(2).first.flatMap { Int($0) }
+        let query = url.query()?.lowercased() ?? ""
+        let compressed = ["tp=webp", "wx_fmt=webp", "format/webp", "format=webp", "imageview2", "imagemogr2", "thumbnail"]
+        let format = compressed.contains(where: query.contains) ? 0 : 2
+        guard weChat(url) != nil else { return format }
+        // The original comes first, then the largest explicit version. Format breaks same-size ties.
+        return (size == nil || size == 0 ? 10_001 : max(0, min(10_000, size ?? 0))) * 4 + format
+    }
+
+    public static func candidates(_ urls: [String]) -> [String] {
+        let ordered = urls.enumerated().sorted {
+            let a = preference($0.element), b = preference($1.element)
+            return a == b ? $0.offset < $1.offset : a > b
+        }.map(\.element)
+        var seen = Set<String>()
+        return (ordered + ordered.compactMap { URL(string: $0).flatMap(weChatThumbnail)?.absoluteString }).filter { seen.insert($0).inserted }
+    }
+
+    public static let mobileAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+
+    /// Parse the same note state used for initial capture, without a browser or cookies.
+    public static func redNotePictures(_ data: Data, at page: URL) -> [String: URL] {
+        guard isRedNote(page), data.count <= FeedSource.limit else { return [:] }
+        let html = String(decoding: data, as: UTF8.self)
+        var addresses = [String]()
+        if let state = html.range(of: "window.__INITIAL_STATE__"),
+           let end = html.range(of: "</script", options: .caseInsensitive, range: state.upperBound..<html.endIndex),
+           let note = try? RedNote.page([String(html[state.lowerBound..<end.lowerBound]), "", "", ""], at: page) {
+            addresses = PagePictures.references(in: note.text).map(\.address)
+        }
+        addresses += PagePictures.references(in: FeedText.markdown(html, base: page)).map(\.address)
+        var result = [String: URL]()
+        for address in addresses {
+            guard let url = URL(string: address).flatMap(FeedSource.encrypted), let id = fileID(url) else { continue }
+            let key = "xhs/" + id
+            if result[key] == nil { result[key] = url }
+        }
+        return result
+    }
+}
+
+/// Compare a small oriented luminance image. Flat and animated pictures cannot be matched this way.
+private struct PictureLook {
+    let area: Int
+    let aspect: Double
+    let pixels: [UInt8]
+
+    init?(_ data: Data) {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) == 1,
+              let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = facts[kCGImagePropertyPixelWidth] as? Int, let height = facts[kCGImagePropertyPixelHeight] as? Int,
+              (40...30_000).contains(width), (40...30_000).contains(height), width * height <= 40_000_000,
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 256
+              ] as CFDictionary),
+              let context = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 64,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let buffer = context.data else { return nil }
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 64, height: 64))
+        let pixels = Array(UnsafeBufferPointer(start: buffer.assumingMemoryBound(to: UInt8.self), count: 4096))
+        let mean = Double(pixels.reduce(0) { $0 + Int($1) }) / Double(pixels.count)
+        let variance = pixels.reduce(0.0) { $0 + pow(Double($1) - mean, 2) } / Double(pixels.count)
+        guard variance >= 4 else { return nil }
+        self.pixels = pixels
+        area = width * height
+        aspect = Double(image.width) / Double(image.height)
+    }
+
+    func matches(_ other: Self) -> Bool {
+        guard abs(aspect - other.aspect) / max(aspect, other.aspect) <= 0.01 else { return false }
+        let distance = zip(pixels, other.pixels).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+        return distance < pixels.count * 3
     }
 }

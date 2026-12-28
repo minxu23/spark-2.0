@@ -32,6 +32,19 @@ enum Transcription {
         }
     }
 
+    /// Reset shared backoff only after the selected file is present and covers the episode.
+    static func downloadCaptions(_ path:String, arguments:[String], timeout:TimeInterval,
+                                 folder:URL, track:YouTubeCaptions.Track, duration:Int?,
+                                 search:String = programs, gate:YouTubeGate = .shared) async throws -> CaptionTimeline {
+        try await gate.perform(resetOnSuccess:true) {
+            _ = try await runCommand(path,pacing + arguments,timeout:timeout,
+                                     youtube:YouTubeStep.captions.rawValue,capture:false,search:search)
+            var cues = try OfflineCapture.readTimeline(in:folder,languages:[track.code],format:track.format)
+            cues.duration = duration
+            return try YouTubeCaptions.checked(cues)
+        }
+    }
+
     private static let pacing = ["--concurrent-fragments","1","--retries","0","--fragment-retries","0",
                                  "--extractor-retries","0","--sleep-requests","1"]
 

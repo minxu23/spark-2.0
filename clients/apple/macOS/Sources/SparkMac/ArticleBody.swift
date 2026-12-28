@@ -2,12 +2,13 @@ import Foundation
 
 struct ArticleBody {
     enum Status: Equatable {
-        case linkOnly, unverified, reviewed
+        case linkOnly, unverified, paidPreview, reviewed
 
         var label: String {
             switch self {
             case .linkOnly: "仅有链接"
             case .unverified: "已保存内容 · 正文未核实"
+            case .paidPreview: "付费文章 · 已保存公开导语"
             case .reviewed: "已补取正文"
             }
         }
@@ -27,6 +28,7 @@ struct ArticleBody {
         url = address.flatMap {LocalTasks.valid($0) ? $0 : nil}
         savedText = Self.plain(markdown)
         if Self.hasSupplement(markdown) {status = .reviewed}
+        else if Self.hasPaidFlag(article.originals[path] ?? "") {status = .paidPreview}
         else {status = savedText.isEmpty && !Self.hasImage(markdown) && url != nil ? .linkOnly : .unverified}
     }
 
@@ -44,7 +46,13 @@ struct ArticleBody {
             throw LibraryWriter.Failure("请核对稿件与原文来源后再补取。")
         }
         let text = Self.plain(page.markdown)
-        guard text.isEmpty ? Self.hasImage(page.markdown) : !savedText.contains(text) else {
+        let draftText = Self.plain(draft)
+        let savedLength = max(savedText.count,draftText.count)
+        let alreadySaved = !text.isEmpty && (savedText.contains(text) || draftText.contains(text))
+        // A substantially shorter page cannot be a fuller version of the saved text.
+        let shrank = savedLength >= 100 && text.count * 3 < savedLength * 2
+        guard !InformationBody.isExcerpt(page.markdown,article:page.url), !alreadySaved, !shrank,
+              !text.isEmpty || Self.hasImage(page.markdown) else {
             throw LibraryWriter.Failure("网页没有提供比已保存内容更多的可读正文，可能仍是导语。")
         }
     }
@@ -57,19 +65,38 @@ struct ArticleBody {
     }
 
     private static func hasSupplement(_ markdown: String) -> Bool {
+        supplementedText(markdown) != nil
+    }
+
+    static func supplementedText(_ markdown: String) -> String? {
         let text = markdown.replacingOccurrences(of:"\r\n",with:"\n")
         guard let marker = text.range(of:"\n\(heading)\n\n[正文来源](<https://"),
-              let start = text[marker.upperBound...].range(of:">)\n\n") else {return false}
+              let start = text[marker.upperBound...].range(of:">)\n\n") else {return nil}
         let body = String(text[start.upperBound...])
-        return !plain(body).isEmpty || hasImage(body)
+        return !plain(body).isEmpty || hasImage(body) ? body : nil
     }
 
     private static func hasImage(_ markdown: String) -> Bool {
-        markdown.firstMatch(of:#/!\[[^\]\n]*\]\(<https://[^>\n]+>\)/#) != nil
+        !ArticlePicture.references(in:markdown).isEmpty
+    }
+
+    private static func frontMatter(_ markdown: String) -> Range<String.Index>? {
+        guard markdown.hasPrefix("---\n"),
+              let end = markdown.range(of:"\n---\n",range:markdown.index(after:markdown.startIndex)..<markdown.endIndex)
+        else { return nil }
+        return markdown.startIndex..<end.upperBound
+    }
+
+    private static func hasPaidFlag(_ original: String) -> Bool {
+        let text = original.replacingOccurrences(of:"\r\n",with:"\n")
+        guard let header = frontMatter(text) else { return false }
+        return text[header].range(of:#"(?mi)^paid:[ \t]*true[ \t]*$"#,options:.regularExpression) != nil
     }
 
     private static func plain(_ markdown: String) -> String {
-        let lines = markdown.split(whereSeparator:\.isNewline).filter { line in
+        let text = markdown.replacingOccurrences(of:"\r\n",with:"\n")
+        let body = frontMatter(text).map { String(text[$0.upperBound...]) } ?? text
+        let lines = ArticlePicture.rewriting(body) { _ in "" }.split(whereSeparator:\.isNewline).filter { line in
             let text = line.trimmingCharacters(in:.whitespaces)
             return Article.localHeading(text) == nil &&
                 text.firstMatch(of:#/^- (?:来源|原文链接|正文取自|作者|发表时间|发布时间|收录时间|备注)[：:]/#) == nil &&

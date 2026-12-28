@@ -6,7 +6,7 @@ extension ShelfPage {
         let day = Calendar.current.startOfDay(for:catalog.now)
         let sorted = items.sorted { ($0.meta.published ?? $0.modified ?? .distantPast) > ($1.meta.published ?? $1.modified ?? .distantPast) }
         let dates = Dictionary(grouping:sorted.prefix(view.limit)) { Calendar.current.startOfDay(for:$0.meta.published ?? $0.modified ?? .distantPast) }
-        let remaining = all.filter { !catalog.seen.contains($0.id) }
+        let remaining = all.filter { ws.countsAsUnread($0) }
         let groups = Dictionary(grouping:remaining,by:\.shelfSubject)
         let names = orderedUnique(all.map(\.source))
         let pins = (catalog.feeds.isEmpty ? Array(names.prefix(5)) : catalog.feeds).filter { names.contains($0) }
@@ -22,7 +22,7 @@ extension ShelfPage {
             }
             ForEach(dates.keys.sorted(by:>),id:\.self) { date in
                 let entries = dates[date] ?? []
-                let unseen = entries.filter { !catalog.seen.contains($0.id) }
+                let unseen = entries.filter { ws.countsAsUnread($0) }
                 let yesterday = Calendar.current.date(byAdding:.day,value:-1,to:day)
                 let label = date == Calendar.current.startOfDay(for:.distantPast) ? "日期未知" : date == day ? "今天" : date == yesterday ? "昨天" : ""
                 let parts = Calendar.current.dateComponents([.year,.month,.day],from:date)

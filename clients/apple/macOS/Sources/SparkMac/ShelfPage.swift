@@ -7,7 +7,14 @@ struct ShelfPage:View {
     var catalog:ShelfCatalog { ws.catalog }
     var view:ShelfCatalog.Browse { catalog.view }
     var kind:String { ws.libraryScope }
-    var railWidth:CGFloat { min(302,max(224,(width+(width>=940 ? 212:176))*0.20)) }
+    var railWidth:CGFloat {
+        if kind == "播客" || kind == "会议" { return min(244, max(204, width * 0.2)) }
+        return min(302,max(224,(width+(width>=940 ? 212:176))*0.20))
+    }
+    @State var podcastTopicsExpanded = false
+    @State var meetingEditor: MeetingSelection?
+    @State var podcastFilters = false
+    @State var podcastBackfill = false
     var gap:CGFloat { min(68,max(32,railWidth*0.2)) }
     @State private var found:Set<String>?
     @State private var lookup:SearchKey?
@@ -20,10 +27,9 @@ struct ShelfPage:View {
         }
     }
     var body:some View {
-        @Bindable var state = catalog
         let all = ws.categoryItems
         let q = ws.shelfQuery.trimmingCharacters(in:.whitespacesAndNewlines)
-        let key=SearchKey(kind:kind,change:ws.jobs?.organization.history.first?.id,q:q,gen:ws.local?.generation,place:ws.place,owner:ws.ownership)
+        let key=SearchKey(kind:kind, names:kind == "会议" ? catalog.meetingNames : [:],change:ws.jobs?.organization.history.first?.id,q:q,gen:ws.local?.generation,place:ws.place,owner:ws.ownership)
         let items = all.filter { (q.isEmpty || found?.contains($0.id)==true) && catalog.accepts($0,workspace:ws) }
         Group {
             if !q.isEmpty && (lookup != key || found == nil) {
@@ -43,7 +49,7 @@ struct ShelfPage:View {
             guard !q.isEmpty else { found = nil; return }
             do {
                 try await Task.sleep(for:.milliseconds(110))
-                let ids = try await Self.search(all,q)
+                let ids = try await Self.search(all,q, names: key.names)
                 try Task.checkCancellation()
                 lookup = key; found = ids
             } catch {}
@@ -52,17 +58,37 @@ struct ShelfPage:View {
             if !catalog.restoring { catalog.view.limit = 24; catalog.view.anchor = nil }
             catalog.restoring = false
         }
-        .sheet(isPresented:$state.directory) {
+        .sheet(isPresented: Binding(get: { catalog.quickReadID != nil }, set: { if !$0 { catalog.quickReadID = nil } })) {
+            if let id = catalog.quickReadID, let article = ws.articles.first(where: { $0.id == id && ws.visibleMedia($0) }) {
+                MediaQuickRead(ws: ws, item: article).id(id)
+            } else {
+                Text("资料已不可用").padding(32).onAppear { catalog.quickReadID = nil }
+            }
+        }
+        .sheet(isPresented: Binding(get: { kind != "播客" && catalog.directory },
+                                    set: { if kind != "播客" { catalog.directory = $0 } })) {
             if kind == "论文" { ShelfFilters(ws:ws) }
             else { ShelfDirectory(ws:ws,items:all,podcast:kind=="播客") }
         }
     }
-    private struct SearchKey:Hashable { let kind:String; let change:UUID?; let q:String; let gen:UUID?; let place:String; let owner:String }
+    private struct SearchKey:Hashable { let kind:String; let names:[String:String]; let change:UUID?; let q:String; let gen:UUID?; let place:String; let owner:String }
     nonisolated static func search(_ items:[Article],_ q:String) async throws ->Set<String> {
+        try await search(items, q, names: [:])
+    }
+
+    nonisolated static func search(_ items:[Article],_ q:String, names: [String:String]) async throws ->Set<String> {
+        var aliases = [String: String]()
         var result = Set<String>()
         for x in items {
             try Task.checkCancellation()
-            if x.shelfMatch(q) { result.insert(x.id) }
+            if x.kind == "会议" {
+                let series = x.seriesName
+                let alias = aliases[series] ?? [names[series] ?? "", MeetingCoverName.automatic(series).singleLine].joined(separator: " ")
+                aliases[series] = alias
+                if x.shelfMatch(q, meetingAlias: alias) { result.insert(x.id) }
+            } else if x.shelfMatch(q) {
+                result.insert(x.id)
+            }
         }
         return result
     }

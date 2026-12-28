@@ -163,7 +163,11 @@ STAGES = dict(collect=collect, transcribe=transcribe, summarize=summarize, test=
 
 def main():
     # What yt-dlp and ffmpeg write must not mix with the answer, and a tired server serves readers first.
-    os.nice(10)
+    try:
+        os.nice(10)
+    except PermissionError:
+        # A restricted worker can still process the request at its inherited priority.
+        pass
     try:
         # When memory runs out, this process ends and not the service.
         with open("/proc/self/oom_score_adj", "w") as score:

@@ -44,8 +44,14 @@ final class AndroidCable: @unchecked Sendable {
         self.report = report
     }
 
+    // The interface belongs to one relay at a time. A new session must wait until
+    // the old reader has drained its writes and closed its USB interface.
+    private static let sessions = DispatchQueue(label: "spark.android.usb")
     func start() {
-        DispatchQueue(label: "spark.android.usb").async { self.run() }
+        Self.sessions.async {
+            guard !self.stopped else { return }
+            self.run()
+        }
     }
 
     func stop() { lock.withLock { cancelled = true } }
@@ -79,10 +85,10 @@ final class AndroidCable: @unchecked Sendable {
             guard !stopped else { return }
             if let opened = spark_open_phone(phone) {
                 report(.ready)
-                relay(USB(pipe: opened))
+                let failure = relay(USB(pipe: opened))
                 if stopped { _ = spark_write_phone(opened, [3, 0, 0, 0, 0, 0, 0], 7) }
                 spark_close_phone(opened)
-                report(.failed("数据线已断开，请重新连接。"))
+                report(.failed(failure ?? "数据线已断开，请重新连接。"))
                 return
             }
             Thread.sleep(forTimeInterval: 0.25)
@@ -124,7 +130,7 @@ final class AndroidCable: @unchecked Sendable {
         return fd
     }
 
-    func relay(_ opened: any Endpoint) {
+    @discardableResult func relay(_ opened: any Endpoint) -> String? {
         var input = [UInt8](repeating: 0, count: 16384)
         var channel = [UInt8]()
         var fd: Int32 = -1
@@ -140,14 +146,15 @@ final class AndroidCable: @unchecked Sendable {
         while !stopped {
             let count = opened.read(&input)
             if count == 0 { continue }
-            guard !stopped, Frame.valid(input, count) else { return }
+            guard count > 0, !stopped else { return nil }
+            guard Frame.valid(input, count) else { return "USB 数据格式不正确，请检查两端的 Spark 版本。" }
             let id = Array(input[1...4])
-            guard id.contains(where: { $0 != 0 }) else { return }
+            guard id.contains(where: { $0 != 0 }) else { return "USB 连接编号无效，请重新连接。" }
             if input[0] == 1 {
                 finish()
                 channel = id
                 fd = localSocket()
-                guard fd >= 0 else { return }
+                guard fd >= 0 else { return "无法连接本机同步服务，请检查共享状态。" }
                 if received == 0 { report(.active) }
                 downstream.async { [fd] in self.reply(fd, id, opened) }
             } else if fd >= 0 && id == channel {
@@ -162,6 +169,7 @@ final class AndroidCable: @unchecked Sendable {
                 }
             }
         }
+        return nil
     }
 
     private func reply(_ fd: Int32, _ id: [UInt8], _ opened: any Endpoint) {

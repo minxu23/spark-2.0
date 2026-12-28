@@ -490,6 +490,16 @@ struct SubscriptionHistory {
 }
 
 struct PodcastBacklog {
+    // Legacy manifests can record the same release on either side of UTC midnight.
+    static func earliestDay(for day:String)->String {
+        let parser=DateFormatter()
+        parser.locale=Locale(identifier:"en_US_POSIX")
+        parser.timeZone=TimeZone(secondsFromGMT:0)
+        parser.dateFormat="yyyyMMdd"
+        guard let date=parser.date(from:day) else {return day}
+        return parser.string(from:date.addingTimeInterval(-86400))
+    }
+
     private let position:Int
     private let instant:Date?
     private let earliestDay:String?
@@ -500,13 +510,16 @@ struct PodcastBacklog {
             processed(entry).map{(index:index, published:$0, day:FeedParser.Entry.day($0) ?? "")}
         }
         let dated=anchors.filter{!$0.day.isEmpty}
-        if let newest=dated.max(by:{ $0.day<$1.day || ($0.day==$1.day && $0.published<$1.published) }),
+        if let newest=dated.max(by:{ lhs,rhs in
+            if let a=FeedParser.Entry.publicationInstant(lhs.published),
+               let b=FeedParser.Entry.publicationInstant(rhs.published) {return a<b}
+            return lhs.day<rhs.day || (lhs.day==rhs.day && lhs.published<rhs.published)
+        }),
            let oldest=dated.min(by:{$0.day<$1.day}) {
             position=newest.index
             instant=FeedParser.Entry.publicationInstant(newest.published)
             direction=oldest.day==newest.day ? (newestFirst ? -1:0) : (newest.index<oldest.index ? -1:1)
-            // With dates alone, keep all unprocessed releases on the anchor's calendar day.
-            earliestDay=newest.day
+            earliestDay=Self.earliestDay(for:newest.day)
         } else if newestFirst,let anchor=anchors.first {
             position=anchor.index
             instant=nil

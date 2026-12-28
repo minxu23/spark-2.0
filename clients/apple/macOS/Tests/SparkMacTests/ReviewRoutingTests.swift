@@ -67,6 +67,38 @@ import Testing
         }
     }
 
+    @Test func structuredPlannerRepliesReachOneEvidencePass() async throws {
+        let workspace = try workspace()
+        var article = fixture()
+        article.sections = ["Alpha 段落", "Beta 段落", "Gamma 段落"]
+        let cases = [
+            (#"{"tools":[{"name":"search","args":{"query":"Alpha"}}]}"#, "Alpha"),
+            (#"{"reply":"我先去查 Gamma","tools":[{"name":"search","args":{"query":"Beta Beta"}}]}"#, "Beta"),
+            (#"{"tools":[{"name":"search","args":{"query":"Alpha"}}],"plans":[{"action":"query","query":"Gamma"}]}"#, "Gamma")
+        ]
+
+        for (reply, expected) in cases {
+            var requests = [String]()
+            var progress = [String]()
+            let result = try await ReviewAgent.answer("比较证据", workspace: workspace, selection: [article],
+                usesCloud: false, plan: { _, context in
+                    #expect(context.isEmpty)
+                    requests.append("规划")
+                    return reply
+                }, progress: { progress.append($0) }) { _, context in
+                    requests.append("综合")
+                    #expect(context.contains("[1] " + expected + " 段落"))
+                    for excluded in ["Alpha", "Beta", "Gamma"] where excluded != expected {
+                        #expect(!context.contains(excluded + " 段落"))
+                    }
+                    return "已核对 [1]"
+                }
+            #expect(requests == ["规划", "综合"])
+            #expect(progress.filter { $0.hasPrefix("2 / 4") }.count == 1)
+            #expect(result.0 == "已核对 [1]")
+        }
+    }
+
     @Test func providerChangeAfterPlanningBlocksEvidenceTransport() async throws {
         let workspace = try workspace()
         let jobs = try #require(workspace.jobs)

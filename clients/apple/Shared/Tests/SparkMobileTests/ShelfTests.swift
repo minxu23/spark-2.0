@@ -81,6 +81,154 @@ import Testing
         #expect(connection.shelf.order == .newest && bodies.count == 1 && !bodies[0].contains("order"))
     }
 
+    // MARK: Service media directories
+
+    nonisolated private static func mediaRow(_ id: String, category: String, source: String = "近期资料") -> [String: Any] {
+        ReadingTests.row(id).merging(["category": category, "source": source]) { $1 }
+    }
+
+    @Test(arguments: [MediaIndex.Kind.meeting, .podcast])
+    func mediaCatalogReadsThroughEmptyPagesAndKeepsSearchSeparate(_ kind: MediaIndex.Kind) async throws {
+        let service = FakeService()
+        let category = kind.rawValue
+        await service.set {
+            let recent = Self.mediaRow("recent", category: category)
+            $0.shelfPages["|"] = ["items": [recent], "next": "2"]
+            $0.shelfPages["|2"] = ["items": [recent], "next": "3"]
+            $0.shelfPages["|3"] = ["items": [], "next": "4"]
+            $0.shelfPages["|4"] = ["items": [Self.mediaRow("old", category: category, source: "早期资料")], "next": NSNull()]
+            $0.shelfPages["问|"] = ["items": [], "next": NSNull()]
+        }
+        let session = await connect(service)
+        let connection = try #require(session.connection)
+        let archive = connection.list(ShelfFilter(category: category))
+        await archive.choose(ShelfFilter(category: category, source: "近期资料"))
+        let search = connection.search(archive.base, on: "目录")
+        await search.reload(query: "问", order: .name)
+
+        let catalog = connection.mediaList(kind)
+        let before = await service.calls.count
+        await catalog.loadMedia()
+        #expect(catalog.items.map(\.id) == ["recent", "old"])
+        #expect(catalog.media?.groups.first(where: { $0.name == "早期资料" })?.all.first?.item.id == "old")
+        #expect(catalog.loaded && !catalog.hasMore && catalog.problem == nil)
+        #expect(archive.filter.source == "近期资料" && archive.items.map(\.id) == ["recent"] && archive.hasMore)
+        #expect(search.answers("问"))
+
+        let requests = try await service.calls.dropFirst(before).filter { $0.operation == "shelf" }.map {
+            try #require(JSONSerialization.jsonObject(with: $0.body) as? [String: Any])
+        }
+        #expect(requests.compactMap { $0["after"] as? String } == ["", "2", "3", "4"])
+        #expect(requests.allSatisfy {
+            $0["category"] as? String == category && $0["query"] as? String == "" && $0["source"] == nil && $0["order"] == nil
+        })
+    }
+
+    @Test func mediaCatalogRefreshReplacesEveryPageAndCanRetryACursorCycle() async throws {
+        let service = FakeService()
+        await service.set {
+            $0.shelfPages["|"] = ["items": [Self.mediaRow("a", category: "播客")], "next": "2"]
+            $0.shelfPages["|2"] = ["items": [Self.mediaRow("b", category: "播客")], "next": NSNull()]
+        }
+        let session = await connect(service)
+        let connection = try #require(session.connection)
+        let catalog = connection.mediaList(.podcast)
+        await catalog.loadMedia()
+        let generation = catalog.media?.generation
+        await service.set {
+            $0.shelfPages["|"] = ["items": [Self.mediaRow("new", category: "播客")], "next": "2"]
+            $0.shelfPages["|2"] = ["items": [], "next": "3"]
+            $0.shelfPages["|3"] = ["items": [], "next": "2"]
+        }
+        await catalog.loadMedia(refresh: true)
+        #expect(catalog.problem != nil && !catalog.loading)
+        #expect(catalog.items.map(\.id) == ["a", "b"] && catalog.media?.generation == generation)
+
+        await service.set {
+            $0.shelfPages["|2"] = ["items": [Self.mediaRow("older", category: "播客")], "next": NSNull()]
+        }
+        await connection.refreshLists()
+        #expect(catalog.items.map(\.id) == ["new", "older"])
+        #expect(catalog.media?.recent.map { $0.talk.item.id }.sorted() == ["new", "older"])
+        #expect(catalog.problem == nil && catalog.media?.generation != generation)
+    }
+
+    @Test func mediaCatalogDropsRevokedRowsAndClearsAfterSessionRevocation() async throws {
+        let service = FakeService()
+        await service.set {
+            $0.shelfPages["|"] = ["items": [Self.mediaRow("a", category: "会议")], "next": "2"]
+            $0.shelfPages["|2"] = ["items": [Self.mediaRow("b", category: "会议")], "next": NSNull()]
+        }
+        let session = await connect(service)
+        let connection = try #require(session.connection)
+        let catalog = connection.mediaList(.meeting)
+        await catalog.loadMedia()
+        let removed = try #require(catalog.items.last?.key)
+
+        await service.set { $0.slow.insert("shelf") }
+        let before = await service.calls.filter { $0.operation == "shelf" }.count
+        let refresh = Task { await catalog.loadMedia(refresh: true) }
+        let asked = await until { await service.calls.filter { $0.operation == "shelf" }.count > before }
+        #expect(asked && catalog.loading)
+        connection.forget(removed)
+        #expect(catalog.items.map(\.id) == ["a"] && catalog.media?.recent.map(\.id) == catalog.items.map(\.key))
+        await refresh.value
+        #expect(catalog.items.map(\.id) == ["a"])
+        #expect(catalog.media?.groups.flatMap(\.all).map(\.id) == catalog.items.map(\.key))
+        #expect(!connection.knows(removed))
+
+        await service.set {
+            $0.slow.remove("shelf")
+            $0.answering = { operation, input in
+                if operation == "pair_status" || (operation == "shelf" && input["after"] as? String == "2") {
+                    return .refusal(403, "access_denied")
+                }
+                return nil
+            }
+        }
+        await catalog.loadMedia(refresh: true)
+        #expect(session.connection == nil)
+        #expect(catalog.items.isEmpty && catalog.media == nil && !catalog.loaded && !catalog.loading)
+    }
+
+    @Test func deniedDirectoryForgetsTitlesEvenWhenPairingStaysValid() async throws {
+        let service = FakeService()
+        await service.set {
+            $0.shelfPages["|"] = ["items": [Self.mediaRow("a", category: "会议")], "next": NSNull()]
+        }
+        let session = await connect(service)
+        let connection = try #require(session.connection)
+        let catalog = connection.mediaList(.meeting)
+        await catalog.loadMedia()
+        let key = try #require(catalog.items.first?.key)
+        #expect(connection.knows(key))
+        await service.set {
+            $0.answering = { operation, _ in
+                operation == "shelf" ? .refusal(403, "access_denied") : nil
+            }
+        }
+        await catalog.loadMedia(refresh: true)
+        #expect(!connection.knows(key))
+        #expect(catalog.items.isEmpty && catalog.media == nil)
+        #expect(session.connection === connection)
+    }
+
+    @Test func endlessUniqueMediaCursorsStopWithoutPublishingPartialRows() async throws {
+        let service = FakeService()
+        await service.set {
+            for n in 0...200 {
+                let cursor = n == 0 ? "" : String(n)
+                $0.shelfPages["|" + cursor] = ["items": [Self.mediaRow("a", category: "会议")], "next": String(n + 1)]
+            }
+        }
+        let session = await connect(service)
+        let connection = try #require(session.connection)
+        let catalog = connection.mediaList(.meeting)
+        await catalog.loadMedia()
+        #expect(catalog.problem != nil && catalog.media == nil && catalog.items.isEmpty)
+        #expect(await service.calls.filter { $0.operation == "shelf" }.count == 200)
+    }
+
     // MARK: Days
 
     @Test func rowsStandUnderDaysAndThenMonths() throws {

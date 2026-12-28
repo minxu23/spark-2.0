@@ -54,6 +54,59 @@ class MigrationTests(unittest.TestCase):
         self.assertNotIn("--expect", str(error.exception))
         self.assertFalse(self.dst.exists())
 
+    def test_bom_crlf_quoted_metadata_and_notes_roundtrip(self):
+        raw = ("\ufeff---\r\ntitle: '甲''乙'  \r\ndate: 2025-03-01\r\n---\r\n"
+               "==引文==[^1]\r\n[^1]: 备注").encode()
+        put(self.src, "笔记/旧.md", raw)
+        self.copy()
+        data = (self.dst / "随手记/2025/20250301_甲'乙.md").read_bytes()
+        self.assertEqual(data, raw)
+        self.assertEqual(migration.metadata(data.decode())["title"], "甲'乙")
+
+    def test_long_unicode_title_retry_and_collision(self):
+        title = "文" * 71 + "😀-　" + "长" * 100
+        text = f"---\ntitle: {title}  \ndate: 2025-03-01\n---\n正文"
+        original = put(self.src, "笔记/原.md", text)
+        target = "随手记/2025/20250301_" + "文" * 71 + "😀.md"
+        for _ in range(2):
+            self.assertEqual(migration.destination("笔记/原.md", text), target)
+        put(self.src, "笔记/另.md", text + "另")
+        self.preview_blocked()
+        self.assertEqual(original.read_text(), text)
+
+    def test_moved_images_with_parenthesized_titles_and_spaces(self):
+        put(self.src, "剪藏/20260302_图.md",
+            '![图](attachments/a%20b.png (说明))\n![图](<attachments/中 文.png> "说明")')
+        for name in ["a b.png", "中 文.png"]:
+            put(self.src, "剪藏/attachments/" + name, name.encode())
+        report = self.copy()
+        self.assertEqual(report["unresolved_links"], [])
+        for name in ["a b.png", "中 文.png"]:
+            self.assertEqual((self.dst / "剪藏/2026/attachments" / name).read_bytes(), name.encode())
+
+    def test_moved_attachments_decode_once(self):
+        put(self.src, "论文/20250301_图.md",
+            "![](attachments/a%20b.png) ![](attachments/%25FF.png) ![](attachments/中文.png)")
+        files = {"a b.png": b"space", "%FF.png": b"literal", "中文.png": b"utf8"}
+        for name, data in files.items():
+            put(self.src, "论文/attachments/" + name, data)
+        self.copy()
+        for name, data in files.items():
+            self.assertEqual((self.dst / "论文/2025/attachments" / name).read_bytes(), data)
+
+    def test_four_drafts_then_missing_english(self):
+        fields = ["relative_path", "note_relative_path", "speech_relative_path", "speech_en_relative_path"]
+        entry = {field: f"{i}.md" for i, field in enumerate(fields)}
+        put(self.src, "播客/节目/.manifest.json", json.dumps({"entries": {"a": entry}}))
+        for field, path in entry.items():
+            put(self.src, "播客/节目/" + path, field)
+        self.copy()
+        for field, path in entry.items():
+            self.assertEqual((self.dst / "播客/节目" / path).read_text(), field)
+        (self.src / "播客/节目/3.md").rename(self.src / "播客/节目/移走.md")
+        missing = migration.migrate(self.src)["missing_manifest_refs"]
+        self.assertEqual([item["field"] for item in missing], ["speech_en_relative_path"])
+
     def test_expect_required_api_and_cli(self):
         for expect in (None, "", "xxx", 123):
             with self.subTest(expect=expect), self.assertRaisesRegex(ValueError, "--expect"):
@@ -298,6 +351,26 @@ class MigrationTests(unittest.TestCase):
                          [{"path": "Spark/随手记/2024/20241231_读书.md", "spots": {"a": 2}}])
         self.assertEqual(json.loads((history / "reading-log.jsonl").read_bytes())["path"],
                          "Spark/信息/来源/20241231_内容.md")
+
+    def test_mixed_layout_preserves_distinct_sources_and_ambiguous_alias(self):
+        put(self.src, "同名/.manifest.json", json.dumps({
+            "content_type": "series", "entries": {"a": {"relative_path": "稿.md"}}}))
+        names = ["同名/稿.md", "播客/同名/稿.md", "会议/同名/稿.md",
+                 "信息/论文/文章.md", "信息跟进/旧源/文章.md"]
+        for name in names:
+            put(self.src, name, name)
+        put(self.src, "reading-log.jsonl", '{"path":"同名/稿.md","at":1}')
+        report = self.copy()
+        self.assertEqual(report["unresolved_history"], ["同名/稿.md"])
+        for name in names:
+            self.assertEqual((self.dst / name).read_text(), name)
+
+    def test_unrecognized_folder_and_unverified_series_rejected(self):
+        put(self.src, "其他/无关.md", "无关")
+        self.preview_blocked()
+        put(self.src, "其他/.manifest.json", json.dumps({
+            "content_type": "series", "entries": {"a": {"relative_path": "缺失.md"}}}))
+        self.preview_blocked()
 
     def test_ambiguous_history_not_guessed(self):
         for folder in ("播客", "会议"):

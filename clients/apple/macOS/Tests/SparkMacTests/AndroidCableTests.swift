@@ -115,3 +115,23 @@ extension AndroidCableTests {
         #expect(cable.traffic.1 == 3)
     }
 }
+
+private struct InvalidUSBPacket: AndroidCable.Endpoint {
+    let input: [UInt8]
+    func read(_ bytes: inout [UInt8]) -> Int {
+        bytes.replaceSubrange(0..<input.count, with: input)
+        return input.count
+    }
+    func write(_ bytes: [UInt8], count: Int) -> Bool { false }
+}
+
+extension AndroidCableTests {
+    @Test func rejectsMalformedChannelBeforeOpeningListener() {
+        let cable = AndroidCable(port: 0) { _ in }
+        #expect(cable.relay(InvalidUSBPacket(input: [1,0,0,0,0,0,0]))?.contains("编号") == true)
+        #expect(cable.relay(InvalidUSBPacket(input: [2,0,0,0,1,0,7]))?.contains("格式") == true)
+        #expect(cable.traffic.0 == 0 && cable.traffic.1 == 0)
+        cable.stop()
+        #expect(cable.relay(InvalidUSBPacket(input: [1,0,0,0,1,0,0])) == nil)
+    }
+}

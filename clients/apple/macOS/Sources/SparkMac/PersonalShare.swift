@@ -354,6 +354,16 @@ import SystemConfiguration
             guard try await isCurrent(catalog) else { return .refusal(503, "preparing") }
             if operation == .change {
                 guard let change = try? JSONDecoder().decode(MacShare.Change.self, from: request.body) else { return .refusal(400, "invalid_request") }
+                if let reading = change.reading {
+                    guard reading.isValid, let location = folder, catalog.location == location else { return .refusal(400, "invalid_request") }
+                    let defaults = defaults
+                    let bearer = request.bearer
+                    return try .value(try await catalog.takeReading(change) {
+                        guard self.catalog === catalog, self.folder == location else { throw PersonalCatalog.Problem.unknown }
+                        _ = try self.admit(bearer, self.seconds)
+                        return ReadingJournal(location, defaults: defaults)
+                    })
+                }
                 let done = try await catalog.take(change)
                 tally = await catalog.tally
                 return try .value(done)

@@ -71,6 +71,38 @@ import Testing
         #expect(ReviewScope.history(from: child, in: turns, allowed: ["current", "older"]) == "旧轮\n\n当前轮")
     }
 
+    @Test func retryDropsOnlyAssistantRefusalAndRechecksAccess() async throws {
+        let question = "这个我做不了，请帮我查。"
+        let normal = ReviewTurn(text: "最初问题\n\n已有资料 [1]", sources: ["fixture"], question: "最初问题")
+        let refusal = ReviewTurn(text: question + "\n\n 这个我做不了。旧权限不足。",
+                                 sources: ["fixture"], parent: normal.id, question: question)
+        let turns = [refusal, normal]
+        let history = try #require(ReviewScope.history(from: refusal, in: turns, allowed: ["fixture"]))
+        #expect(history == "最初问题\n\n已有资料 [1]\n\n" + question)
+        #expect(refusal.text.contains("旧权限不足"))
+        #expect(ReviewScope.history(from: refusal, in: turns, allowed: []) == nil)
+
+        let generation = UUID()
+        let targets = ReviewScope.Targets(planner: nil, response: .init(provider: .router, model: "fixture/model"))
+        let approved = ReviewScope.Confirmation(generation: generation, selection: ["fixture"],
+            materials: [.init(article(), localLibrary: true)], targets: targets,
+            question: "权限恢复后再查一次", previous: refusal.id, history: history)
+        var sends = 0
+        do {
+            _ = try await ReviewScope.send(approved, current: { nil }) {
+                sends += 1
+            }
+            Issue.record("当前权限检查失败后仍发送历史")
+        } catch is LibraryWriter.Failure {}
+        let answer = try await ReviewScope.send(approved, current: { approved }) {
+            sends += 1
+            #expect(!approved.history.contains("旧权限不足"))
+            return "重新检索后的回答 [1]"
+        }
+        #expect(sends == 1)
+        #expect(answer == "重新检索后的回答 [1]")
+    }
+
     @Test func sampleReportKeepsAnswerSourcesWhenSelectionChanges() throws {
         let defaults = try #require(UserDefaults(suiteName: testSuite("ReviewSceneTests.\(UUID())")))
         let workspace = Workspace(defaults: defaults)

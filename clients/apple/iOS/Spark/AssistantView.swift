@@ -23,23 +23,38 @@ struct AssistantView: View {
 
     private var entry: ModelChoice { ModelChoice(provider: provider, model: model, base: base) }
 
+    private var modelInput: Binding<String> { Binding(get: { model }, set: changeModel) }
+
     var body: some View {
         Form {
             Section {
-                Picker("模型服务", selection: $provider) { ForEach(ModelChoice.Provider.allCases) { Text($0.title).tag($0) } }
+                Picker("模型服务", selection: Binding(get: { provider }, set: { selected in
+                    guard provider != selected else { return }
+                    provider = selected
+                    fill()
+                })) { ForEach(ModelChoice.Provider.allCases) { Text($0.title).tag($0) } }
                 if provider == .compatible {
-                    TextField("接口地址，如 https://api.deepseek.com/v1", text: $base).keyboardType(.URL).entersCode()
+                    TextField("接口地址，如 https://api.deepseek.com/v1", text: Binding(get: { base }, set: {
+                        guard base != $0 else { return }
+                        key = ""
+                        base = $0
+                        resetTest()
+                    })).keyboardType(.URL).entersCode()
                 }
-                SecureField(hasKey ? "密钥已保存，要换就重新填" : "密钥", text: $key).entersCode()
+                SecureField(hasKey ? "密钥已保存，要换就重新填" : "密钥", text: Binding(get: { key }, set: {
+                    guard key != $0 else { return }
+                    key = $0
+                    resetTest()
+                })).entersCode()
                 if hasKey { Button("删除密钥", role: .destructive) { removing = true } }
             } footer: {
                 FormWords("密钥只存在这台设备的钥匙串里，不会同步，也不会备份。费用由你在模型服务的账号支付。")
             }
             .listRowBackground(Color.tone(.soft))
             Section {
-                TextField("模型名", text: $model).entersCode()
+                TextField("模型名", text: modelInput).entersCode()
                 if !provider.suggestions.isEmpty {
-                    Chips(choices: provider.suggestions.map { (ModelChoice.short($0), $0) }, chosen: [model]) { model = $0 }
+                    Chips(choices: provider.suggestions.map { (ModelChoice.short($0), $0) }, chosen: [model]) { changeModel($0) }
                 }
             } header: {
                 FormWords("默认模型")
@@ -53,7 +68,7 @@ struct AssistantView: View {
                     Text(simplified: words).foregroundStyle(Color.tone(note?.works == true ? .ink : .warm)).textSelection(.enabled)
                 }
             } footer: {
-                FormWords("测试会发一句很短的话，不含你的资料。")
+                FormWords("候选模型可能有地区限制。保存前即可测试，只发送一句短消息，不含你的资料。")
             }
             .listRowBackground(Color.tone(.soft))
             Section {
@@ -101,9 +116,7 @@ struct AssistantView: View {
             provider = assistant.choice?.provider ?? .openRouter
             fill()
         }
-        .onChange(of: provider) { fill() }
-        .onChange(of: entry) { note = nil }
-        .onDisappear { test?.cancel() }
+        .onDisappear { resetTest() }
         .confirmationDialog("删除 \(provider.title) 的密钥？", isPresented: $removing, titleVisibility: .visible) {
             Button("删除", role: .destructive) { assistant.removeKey(provider); fill() }
         } message: { Text("以后要用这个服务，需要重新填写。") }
@@ -121,23 +134,37 @@ struct AssistantView: View {
     private var isSame: Bool { key.isEmpty && assistant.choice == entry && assistant.briefModel(provider) == briefModel.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func fill() {
+        resetTest()
         let known = assistant.entered(provider)
-        (model, base, key, note, hasKey) = (known.model, known.base, "", nil, assistant.hasKey(provider))
+        (model, base, key, hasKey) = (known.model, known.base, "", assistant.hasKey(provider))
         briefModel = assistant.briefModel(provider)
+    }
+
+    private func changeModel(_ name: String) {
+        guard model != name else { return }
+        model = name
+        resetTest()
+    }
+
+    private func resetTest() {
         test?.cancel()
         test = nil
+        note = nil
     }
 
     private func check() {
-        note = nil
+        resetTest()
+        let target = entry, token = key
         test = Task {
-            let answer = await assistant.test(entry, key: key)
+            guard !Task.isCancelled else { return }
+            let answer = await assistant.test(target, key: token)
             guard !Task.isCancelled else { return }
             (note, test) = (answer, nil)
         }
     }
 
     private func save() {
+        resetTest()
         if let problem = assistant.save(entry, key: key) { return note = (false, problem) }
         guard assistant.setBriefModel(briefModel, for: provider) else { return note = (false, assistant.problem ?? "设置没有存下。") }
         fill()

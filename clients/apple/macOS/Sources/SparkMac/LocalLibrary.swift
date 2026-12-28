@@ -63,6 +63,8 @@ struct LibraryPreview: Sendable {
         let date: Date
         let inode: UInt64
         var size = 0
+        var changeSeconds: Int = 0
+        var changeNanos: Int = 0
     }
     var sparkPrefix: String?
     var files: [Entry] = []
@@ -80,6 +82,8 @@ struct LibraryPreview: Sendable {
             hasher.combine(file.date)
             hasher.combine(file.inode)
             hasher.combine(file.size)
+            hasher.combine(file.changeSeconds)
+            hasher.combine(file.changeNanos)
         }
         hasher.combine(assets)
         return hasher.finalize()
@@ -194,7 +198,8 @@ struct LocalLibrary: Sendable {
                 continue
             }
             result.files.append(.init(relative: relative.joined(separator: "/"),
-                                      date: info.contentModificationDate ?? .distantPast, inode: UInt64(st.st_ino), size: Int(st.st_size)))
+                                      date: info.contentModificationDate ?? .distantPast, inode: UInt64(st.st_ino), size: Int(st.st_size),
+                                      changeSeconds: st.st_ctimespec.tv_sec, changeNanos: st.st_ctimespec.tv_nsec))
         }
         if errors > 0 && result.files.isEmpty { throw LibraryIssue.unavailable }
         result.skipped += errors
@@ -339,7 +344,19 @@ extension Article {
             for line in body[..<end.lowerBound].split(separator: "\n") {
                 let pair = line.split(separator: ":", maxSplits: 1)
                 if pair.count == 2 {
-                    meta[String(pair[0])] = pair[1].trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
+                    // Legacy migration preserves the original front matter byte for byte.
+                    let raw = pair[1].trimmingCharacters(in: .whitespaces)
+                    let value: String
+                    if pair[0] != "title" {
+                        value = pair[1].trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
+                    } else if raw.count >= 2, raw.first == "'", raw.last == "'" {
+                        value = raw.dropFirst().dropLast().replacingOccurrences(of: "''", with: "'")
+                    } else if raw.first == "\"", let decoded = try? JSONDecoder().decode(String.self, from: Data(raw.utf8)) {
+                        value = decoded
+                    } else {
+                        value = raw
+                    }
+                    meta[String(pair[0])] = value
                 }
             }
             body = String(body[end.upperBound...])

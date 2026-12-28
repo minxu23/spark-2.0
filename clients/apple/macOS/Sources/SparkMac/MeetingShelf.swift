@@ -33,7 +33,10 @@ struct Meeting: Identifiable {
             }
             let token = /(?:^|[ _·(（-])((?:19|20)[0-9]{2})年?(?![0-9])/
             let embedded = raw.firstMatch(of: token)
-            let clean = raw.replacing(token, with: " ").trimmingCharacters(in: CharacterSet(charactersIn: " ·-_/()（）"))
+            // Strip the year and empty delimiters, never the closing bracket of a real acronym.
+            let clean = raw.replacing(/[(（](?:19|20)[0-9]{2}年?[)）]/, with: " ")
+                .replacing(token, with: " ")
+                .trimmingCharacters(in: CharacterSet(charactersIn: " ·-_/"))
             year = embedded.map { String($0.1) } ?? (directoryYear.isEmpty ? article.meta.year : directoryYear)
             name = directoryYear.isEmpty || embedded != nil ? raw : raw + " " + directoryYear
             track = parts.first ?? ""
@@ -60,14 +63,9 @@ struct Meeting: Identifiable {
         let words = series.split(separator: " ", maxSplits: 2)
         return words.isEmpty ? series : words.joined(separator: "\n")
     }
-    var color:Color {
-        let colors:[UInt32] = [0x315867,0x814A3D,0x315F52,0x66638A,0x4A474B,0xA9582D,0x40506A,0x39625E,0x774962,0x665D3B]
-        let fixed = ["OCP":0,"All-In":1,"Agentic":2,"AI":3,"Frontier":4,"YC":5,"Mistral":6,"Open":7,"Design":8,"Future":9]
-        let title = series
-        let index = fixed[String(title.prefix { $0 != " " })] ?? title.utf8.reduce(0) { ($0*31 + Int($1)) % colors.count }
-        let hex = colors[index]
-        return Color(red:Double(hex>>16)/255,green:Double(hex>>8 & 255)/255,blue:Double(hex & 255)/255)
-    }
+    static let coverPalette = MeetingArtwork.coverPalette
+    static func approvedRGB(_ title: String) -> UInt32? { MeetingArtwork.approvedRGB(title) }
+    static func coverRGB(_ title: String) -> UInt32 { MeetingArtwork.coverRGB(title) }
 }
 
 struct MeetingShelf: View {
@@ -81,16 +79,9 @@ struct MeetingShelf: View {
                 ForEach(groups) { group in
                     Button { select(group.id) } label: {
                         VStack(alignment:.leading,spacing:10) {
-                            RoundedRectangle(cornerRadius:8).fill(group.color).aspectRatio(0.87,contentMode:.fit)
-                                .shadow(color:.black.opacity(0.08),radius:4,y:4)
-                                .overlay {
-                                    VStack(alignment:.leading) {
-                                        Text(group.lines).font(.latinSerif("Georgia-Bold",26))
-                                            .lineLimit(3).minimumScaleFactor(0.48).multilineTextAlignment(.leading)
-                                        Spacer(minLength:6)
-                                        Text(group.year).font(.custom("Georgia-Bold",size:13)).tracking(1)
-                                    }.frame(maxWidth:.infinity,alignment:.leading).padding(18).foregroundStyle(.white)
-                                }
+                            if let item = group.articles.first {
+                                MeetingCover(item: item, title: MeetingCoverName.automatic(item.seriesName))
+                            }
                             HStack(spacing:7) {
                                 Text("\(group.articles.count) 篇资料")
                                 Image(systemName:"chevron.right").imageScale(.small)

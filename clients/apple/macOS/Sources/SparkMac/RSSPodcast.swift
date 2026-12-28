@@ -43,3 +43,28 @@ struct RSSPodcast:Sendable {
         return RSSPodcast(attachment:attachment,fields:fields,body:notes.rendered(summary:summary))
     }
 }
+
+extension RSSPodcast {
+    static func linkOriginal(_ row:FeedResult,entry:FeedParser.Entry,feed:Subscription,
+                             library:LocalLibrary) throws -> String {
+        _ = try authorizedURL(entry,feed:feed)
+        let original = try LibraryWriter.latest(library.location,path:row.path)
+        let keys = Set(feed.subscriptionKeys(entry.identity).map{"spark_subscription_key: "+$0})
+        guard library.records[row.path]?.article.originals[row.path] == original,
+              Subscription.ownsArchive(original,keys:keys,video:nil),
+              FeedResult.rssLinkOnly(original),
+              MarkdownIdentity(original).id == row.episodeSparkID else { throw LibraryIssue.changed }
+        return original
+    }
+
+    func supplement(_ original:String,path:String,library:LocalLibrary) throws {
+        guard let end=original.range(of:"\n---\n"), FeedResult.rssLinkOnly(original) else {throw LibraryIssue.changed}
+        let header=original[..<end.lowerBound].split(separator:"\n",omittingEmptySubsequences:false)
+            .filter{$0 != "spark_rss_link: true"}.joined(separator:"\n")
+        let text=header+"\n"+fields+"---\n"+original[end.upperBound...]+"\n\n"+body+"\n"
+        try Task.checkCancellation()
+        try LibraryWriter.write(library.location,path:path,text:text,expected:original) {
+            try attachment.store(beside:path,in:library)
+        }
+    }
+}

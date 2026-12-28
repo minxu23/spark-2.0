@@ -164,15 +164,32 @@ struct ShelfView: View {
 
     // MARK: Covers, groups and services
 
+    static func categoryInset(_ width: CGFloat) -> CGFloat {
+        min(56, max(28, (width + 212) * 0.037))
+    }
+
     private var groups: some View {
         GeometryReader { size in
             VStack(alignment: .leading, spacing: 0) {
-                PageTitle(title)
-                if hasTabs { tabs }
-                PageStatus(text: Article.sidebarShelves.contains(scope) ? status(workspace.categoryItems) : "\(workspace.categoryItems.count) 篇") { tools }.padding(.bottom, 16)
+                if scope == "播客" || scope == "会议" {
+                    let podcasts = scope == "播客"
+                    let entries = workspace.categoryItems.filter { podcasts ? !$0.isRoundup && !$0.isShowSummary : MeetingIndex.isSession($0) }
+                    let count = Set(entries.map { podcasts ? $0.showName : $0.edition }).count
+                    HStack(spacing: 14) {
+                        Text(title).font(.system(size: 27, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                        Text(podcasts ? "\(count) 档  ·  \(entries.count) 期" : "\(count) 场  ·  \(entries.count) 篇演讲")
+                            .foregroundStyle(Theme.muted).lineLimit(1)
+                        Spacer(minLength: 4)
+                        tools
+                    }.font(.system(size: 14)).frame(minHeight: 40).padding(.bottom, 16)
+                } else {
+                    PageTitle(title)
+                    if hasTabs { tabs }
+                    PageStatus(text: Article.sidebarShelves.contains(scope) ? status(workspace.categoryItems) : "\(workspace.categoryItems.count) 篇") { tools }.padding(.bottom, 16)
+                }
                 ShelfPage(ws: workspace, width: size.size.width).id(scope)
             }
-            .padding(.horizontal, min(56, max(28, (size.size.width + 212) * 0.037))).padding(.top, 20)
+            .padding(.horizontal, Self.categoryInset(size.size.width)).padding(.top, 20)
         }
     }
 

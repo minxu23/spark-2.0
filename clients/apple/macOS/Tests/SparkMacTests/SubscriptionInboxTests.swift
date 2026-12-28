@@ -121,6 +121,22 @@ import Testing
         #expect(refresh.added==0 && refresh.rows.pendingIDs.isEmpty)
     }
 
+    @Test func archivedReuploadWinsAndZeroDurationStaysSeparate() async throws {
+        let loc=try LibraryLocation(WorkflowTests().root())
+        let base=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        func video(_ n:Int,_ duration:String)->FeedParser.Entry {
+            let id=String(format:"V%010d",n)
+            return .init(title:"节目",link:"https://youtu.be/"+id,key:"yt:video:"+id,duration:duration)
+        }
+        let archived=video(2,"600")
+        #expect(try LocalTasks.store(feed,library:base,entries:[archived])==1)
+        let saved=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        let refresh=try VideoRefresh(feed:feed,entries:[video(1,"600"),archived,video(3,"0"),video(4,"0")],
+                                     previous:[],library:saved,index:EpisodeIndex(saved))
+        #expect(Set(refresh.rows.map(\.id))==["V0000000002","V0000000003","V0000000004"])
+        #expect(refresh.existing==1)
+    }
+
     @Test func shortVideosSkipOrIncludeLocalExtractWithoutModel() async throws {
         let loc=try LibraryLocation(WorkflowTests().root())
         let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))
@@ -141,6 +157,22 @@ import Testing
         #expect(!text.contains("spark_summary:") && text.contains("## 内容摘要（原文摘录）"))
     }
 
+    @Test func undatedOrderAndMidnightAnchors() throws {
+        let old=FeedParser.Entry(title:"old",key:"a",published:"2026-02-26")
+        let recent=FeedParser.Entry(title:"recent",key:"b",published:"2026-03-01T00:30:00+08:00")
+        let unknown=FeedParser.Entry(title:"unknown",key:"c")
+        for entries in [[unknown,recent,old],[old,recent,unknown]] {
+            let cutoff=try #require(PodcastBacklog(entries,newestFirst:false,processed:{
+                $0.published.isEmpty ? nil:$0.published
+            }))
+            #expect(!cutoff.isOlder(unknown,position:entries.first?.key=="c" ? 0:2))
+            #expect(cutoff.isOlder(unknown,position:entries.first?.key=="c" ? 2:0))
+            #expect(!cutoff.isOlder(.init(title:"newer",published:"2026-02-28T17:00:00Z"),position:0))
+            #expect(cutoff.isOlder(.init(title:"earlier",published:"2026-02-28T16:00:00Z"),position:0))
+        }
+        #expect(PodcastBacklog.earliestDay(for:"20240301")=="20240229")
+    }
+
     @Test func sameDayBacklogUsesTimeOnlyWhenBothSidesHaveIt() async throws {
         let loc=try LibraryLocation(WorkflowTests().root())
         let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))
@@ -155,9 +187,15 @@ import Testing
         let equal=video(3,"2026-01-02T12:00:00.100Z")
         let dayOnly=video(4,"2026-01-02")
         let dayBefore=video(5,"2026-01-01")
-        let edited=try VideoRefresh(feed:feed,entries:[equal,processed,before,dayOnly,dayBefore],previous:[],library:saved,index:EpisodeIndex(saved))
-        #expect(edited.rows.pendingIDs==["V0000000003","V0000000004"])
-        #expect(Set(edited.rows.filter{$0.older==true && $0.selectable}.map(\.id))==["V0000000002","V0000000005"])
+        let older=video(6,"2025-12-31")
+        let failed=video(7,"2025-12-01")
+        var retry=FeedResult(failed,path:"retry.md",video:failed.videoID,status:.pending)
+        retry.error="连接超时"
+        let edited=try VideoRefresh(feed:feed,entries:[equal,processed,before,dayOnly,dayBefore,older,failed],previous:[retry],library:saved,index:EpisodeIndex(saved))
+        let recovered=try #require(edited.rows.first{$0.id==retry.id})
+        #expect(recovered.selectable && recovered.error==retry.error && recovered.older != true)
+        #expect(edited.rows.pendingIDs==["V0000000003","V0000000004","V0000000005"])
+        #expect(Set(edited.rows.filter{$0.older==true && $0.selectable}.map(\.id))==["V0000000002","V0000000006"])
     }
 }
 

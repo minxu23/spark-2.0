@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import SparkMobile
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -11,6 +12,7 @@ struct ReadingSpot: Codable, Sendable, Equatable {
     var imported = false
     var tab: String?
     var edition: String?
+    var remoteFraction: Double?
 }
 
 struct LocalMark: Codable, Sendable, Identifiable {
@@ -92,6 +94,36 @@ struct ReadingJournal {
         pages = defaults.dictionary(forKey:key+".pages") as? [String:Int] ?? [:]
         rows = (try? JSONDecoder().decode([Row].self,from:defaults.data(forKey:key) ?? Data())) ?? []
     }
+    // Use the journal only to order current, already enumerated files. Never bind a partial library.
+    struct OpeningOrder: Sendable {
+      let recent: Set<String>
+      let bindings: [String: String]
+      let flags: [String: Bool]
+
+      func ordered(_ preview: LibraryPreview) async -> LibraryPreview {
+        var page = preview
+        var resume = [LibraryPreview.Entry](), pinned = [LibraryPreview.Entry]()
+        for file in preview.files {
+            let id = bindings[file.relative] ?? "local:" + file.relative
+            let digest = ReadingJournal.digest(id)
+            if recent.contains(digest) { resume.append(file) }
+            else if pinned.count < 10 && (flags["star" + digest] == true || flags["later" + digest] == true) {
+                pinned.append(file)
+            }
+        }
+        var seen = Set<String>()
+        page.files = []
+        for entry in resume.prefix(10) + pinned + preview.files {
+            if seen.insert(entry.relative).inserted { page.files.append(entry) }
+        }
+        return page
+      }
+    }
+
+    var openingOrder: OpeningOrder {
+        OpeningOrder(recent: Set(rows.suffix(5).map(\.key)), bindings: bindings.mapValues(\.id), flags: flags)
+    }
+
     func saved(_ items: [Article]) -> [(Article, ReadingSpot?)] {
         var index = [String:Article]()
         for item in items { index[Self.digest(item.id)] = item }
@@ -204,16 +236,69 @@ struct ReadingJournal {
         pages[Self.digest(path)] = page
         defaults?.set(pages, forKey: key + ".pages")
     }
+    private static func progress(_ row: Row) -> MacShare.Reading? {
+        guard let spot = row.spot, let percent = spot.percent, (0...100).contains(percent),
+              row.date > 0, row.date < 1e12 else { return nil }
+        return .init(fraction: spot.remoteFraction ?? Double(percent) / 100,
+                     updated: Int64((row.date * 1000).rounded()))
+    }
+
+    // Only look up overflow for articles present in the authorized catalog.
+    private func overflow(_ hash: String) -> MacShare.Reading? {
+        guard let data = defaults?.data(forKey: key + ".progress." + hash) else { return nil }
+        return try? JSONDecoder().decode(MacShare.Reading.self, from: data)
+    }
+
+    func personalReadings() -> [String: MacShare.Reading] {
+        var result = [String: MacShare.Reading]()
+        for row in rows { result[row.key] = Self.progress(row) }
+        return result
+    }
+
+    func personalReading(_ id: String, recent: [String: MacShare.Reading]) -> MacShare.Reading? {
+        let hash = Self.digest(id)
+        guard let value = recent[hash] ?? overflow(hash), value.isValid else { return nil }
+        return value
+    }
+
+    static func personalKey(_ id: String) -> String { digest(id) }
+
+    mutating func accept(_ reading: MacShare.Reading, for id: String) throws -> Bool {
+        guard reading.isValid, let defaults else { throw PersonalCatalog.Problem.unknown }
+        if let data = defaults.data(forKey: key) { rows = try JSONDecoder().decode([Row].self, from: data) }
+        let hashed = Self.digest(id)
+        if let previous = personalReadings()[hashed] ?? overflow(hashed), previous.updated >= reading.updated {
+            return previous == reading
+        }
+        let spot = ReadingSpot(part: 0, block: 0, percent: Int((reading.fraction * 100).rounded()),
+                               remoteFraction: reading.fraction)
+        rows.removeAll { $0.key == hashed }
+        rows.append(Row(key: hashed, spot: spot, date: Double(reading.updated) / 1000,
+                        documentID: partsByArticle[id]?.first))
+        flush()
+        return true
+    }
+
     mutating func record(_ id: String, _ spot: ReadingSpot) {
         refreshSnapshot()
         let hashed = Self.digest(id)
+        // A locally observed scroll follows any accepted device clock skew.
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let previous = rows.last { $0.key == hashed }.flatMap(Self.progress) ?? overflow(hashed)
+        let date = Double(max(now, (previous?.updated ?? 0) + 1)) / 1000
         rows.removeAll { $0.key == hashed }
         let documents = partsByArticle[id] ?? []
         let documentID = documents.indices.contains(spot.part) ? documents[spot.part] : nil
-        rows.append(.init(key: hashed, spot: spot, date: Date().timeIntervalSince1970, documentID: documentID))
+        rows.append(.init(key: hashed, spot: spot, date: date, documentID: documentID))
         flush()
     }
     private mutating func flush() {
+        // Keep one compact value per evicted article, never a log of scroll events.
+        for row in rows.dropLast(300) {
+            if let reading = Self.progress(row), let data = try? JSONEncoder().encode(reading) {
+                defaults?.set(data, forKey: key + ".progress." + row.key)
+            }
+        }
         rows = Array(rows.suffix(300))
         if let data = try? JSONEncoder().encode(rows) { defaults?.set(data, forKey: key) }
     }

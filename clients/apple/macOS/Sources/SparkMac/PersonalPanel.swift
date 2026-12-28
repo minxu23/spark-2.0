@@ -20,7 +20,7 @@ struct PersonalPanel: View {
 
     var body: some View {
         ProfilePanelFrame(title: "同步到手机和平板", id: "profile.personal.title") {
-            Text("打开后，你的手机和平板连着同一个局域网、或 iPhone 和 iPad 插着数据线时，会从这台 Mac 取走资料库里的文章、划线和笔记。资料不经过任何服务器。手机上收录、修改和划线的，也会回到这台 Mac。")
+            Text("通过同一局域网或数据线，与手机和平板双向同步文章、划线和笔记。资料不经过云端。iPhone 和 iPad 插线后自动连接，Galaxy Z Fold 7 请在下方手动连接。")
                 .foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             Toggle("同步到手机和平板", isOn: Binding(get: { share.isOn }, set: { on in
                 if on { if let location = current ?? share.folder { share.turnOn(location) } } else { share.turnOff() }
@@ -110,7 +110,7 @@ struct PersonalPanel: View {
                         .confirmationDialog("切换到 USB 配件模式？", isPresented: $confirmAndroid) {
                             Button("连接", action: share.connectAndroid)
                         } message: {
-                            Text("请只连接一部已解锁的 Fold 7。切换会中断文件传输，结束后可拔插恢复。首次连接仍需扫码配对。")
+                            Text("请确认只连接了已解锁的 Fold 7。Mac 无法区分部分三星机型。切换会中断文件传输，拔插可恢复。首次连接仍需扫码配对。")
                         }
                 }
             }

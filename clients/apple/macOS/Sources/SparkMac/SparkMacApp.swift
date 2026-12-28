@@ -3,7 +3,7 @@ import SwiftUI
 
 struct SparkMacApp: App {
     @NSApplicationDelegateAdaptor(ServiceExit.self) private var serviceExit
-    @State private var prefs = ReaderPreferences(defaults: ReaderPreferences.preview ? nil : .standard, selection: .app)
+    @State private var prefs = ReaderPreferences(defaults: (ReaderPreferences.preview || MediaWindowCheck.requested) ? nil : .standard, selection: .app)
     var body: some Scene {
         WindowGroup("Spark 2.0") {
             Group {
@@ -12,7 +12,7 @@ struct SparkMacApp: App {
                 #elseif SPARK_WINDOW_AUDIT
                 WindowAudit()
                 #else
-                MacLibraryWindow()
+                MacLibraryWindow(defaults: MediaWindowCheck.requested ? nil : .standard)
                 #endif
             }
                 .environment(prefs)
@@ -20,7 +20,7 @@ struct SparkMacApp: App {
                 // 直接写在代码里的文字看应用包的语言，要靠 Info.plist 的 CFBundleDevelopmentRegion。
                 .typesettingLanguage(.init(languageCode: .chinese, script: .hanSimplified))
                 .frame(minWidth: 680, minHeight: 520)
-                .onChange(of: prefs.icon, initial: true) { _, icon in icon.apply() }
+                .onChange(of: prefs.icon, initial: true) { _, icon in if !MediaWindowCheck.requested { icon.apply() } }
         }
         .defaultSize(width: 1260, height: 820)
         .windowStyle(.hiddenTitleBar)
@@ -89,7 +89,7 @@ struct MacLibraryWindow: View {
                 .disabled(blocking || showWelcome)
                 .accessibilityHidden(blocking || showWelcome)
             }
-            if showWelcome {
+            if showWelcome && session.opening == nil {
                 WelcomeView(session: session, openExample: { browsingExample = true })
                     .disabled(blocking)
                     .accessibilityHidden(blocking)
@@ -102,7 +102,9 @@ struct MacLibraryWindow: View {
                     chooseOther: { session.choose() }
                 )
             }
-            if let phase = session.phase {
+            if let articles = session.opening, paused == nil {
+                OpeningShelf(articles: articles, selection: $session.openingSelection, paragraph: $session.openingParagraph, cancel: session.cancel)
+            } else if let phase = session.phase {
                 Color.black.opacity(0.24).ignoresSafeArea()
                 MacLibraryCheck(session: session, phase: phase, cancel: {
                     reconnectingOriginal = false
@@ -120,6 +122,10 @@ struct MacLibraryWindow: View {
         .environment(\.sparkReconnectOriginal, reconnectAction)
         .focusedSceneValue(\.librarySession, blocking || browsingExample || workspace.showTools ? nil : session)
         .onAppear {
+            if MediaWindowCheck.requested {
+                Task { await MediaWindowCheck.run(session, prefs: prefs) }
+                return
+            }
             #if DEBUG
             if InstalledWindowCheck.requested {
                 Task { await InstalledWindowCheck.run(session, prefs: prefs) }
