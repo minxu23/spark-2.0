@@ -402,7 +402,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
                             val category = item.category ?: item.kind.title
                             val origin = listOfNotNull(category.takeIf { !look.isCategorized }, "别人分享".takeIf { item.away == ShelfItem.Away.SHARED }, item.source, item.author).filter { it.isNotEmpty() }.distinct()
                             Text(origin.joinToString("，"), Modifier.weight(1f), Spark.colors.muted, style = Spark.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (item.starred == true) Icon(painterResource(R.drawable.star_on), "已加星标", Modifier.size(14.dp), Spark.colors.muted)
+                            if (item.starred == true) Icon(painterResource(R.drawable.star_on), "已加星标", Modifier.size(14.dp), Color.Unspecified)
                             if (item.later == true) Icon(painterResource(R.drawable.later_on), "稍后再读", Modifier.size(14.dp), Spark.colors.muted)
                             if ((item.notes ?: 0) > 0) Icon(painterResource(R.drawable.notes), "有笔记", Modifier.size(14.dp), Spark.colors.muted)
                             if (item.away == ShelfItem.Away.OWN) Icon(painterResource(R.drawable.cloud), "还没有下载", Modifier.size(14.dp), Spark.colors.muted)
