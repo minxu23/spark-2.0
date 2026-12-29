@@ -46,9 +46,53 @@ class InboxTest {
         assertEquals("附件.txt", reopened.draft(pending)?.files?.single()?.name)
         val confirmed = reopened.preview(connection, pending, episode = false)
         assertEquals(first.id, reopened.submit(connection, confirmed))
+        assertEquals(first.id, reopened.submit(connection, confirmed))
         assertEquals(2, requests.size)
         assertEquals(1, requests.distinct().size)
         assertTrue(reopened.rows.value.single().sent)
+    }
+
+    @Test fun staleDraftCannotExportNewerWords() = runTest {
+        val inbox = Inbox(makeSession(FakeService()), root)
+        inbox.collect(Clip("旧题", text = "第一稿"))
+        val first = inbox.rows.value.single()
+        inbox.edit(first, "新题", "第二稿")
+        assertNull(inbox.draft(first))
+        var opened = false
+        try {
+            inbox.export(first) { opened = true; java.io.ByteArrayOutputStream() }
+            fail("stale export")
+        } catch (_: IllegalStateException) { }
+        assertFalse(opened)
+        assertEquals("第二稿", inbox.draft(inbox.rows.value.single())?.body)
+    }
+
+    @Test fun unreadableReceiptCannotExposeAccountDraft() = runTest {
+        val inbox = Inbox(makeSession(FakeService()), root)
+        inbox.collect(Clip("此标题属于原账户", text = "原稿"))
+        val first = inbox.rows.value.single()
+        root.resolve("submission-${first.id}.json").writeText("{")
+        inbox.refresh()
+        assertNull(inbox.draft(first))
+        assertFalse(inbox.rows.value.any { it.title == first.title })
+    }
+
+    @Test fun previewDoesNotSurviveAccountChange() = runTest {
+        val service = FakeService().apply { state = "allowed" }
+        val session = makeSession(service)
+        session.pair()
+        until { session.connection.value != null }
+        val connection = session.connection.value!!
+        val inbox = Inbox(session, root)
+        inbox.collect(Clip("草稿", text = "正文"))
+        val preview = inbox.preview(connection, inbox.rows.value.single(), false)
+        service.abilities = mapOf("member" to "other")
+        try {
+            inbox.submit(connection, preview)
+            fail("submitted after account change")
+        } catch (_: IllegalStateException) { }
+        assertFalse(service.operations.contains("put"))
+        assertFalse(inbox.rows.value.single().pending)
     }
 
     @Test fun episodeOffersDoNotAllowPublicResultsOrAudioUpload() {

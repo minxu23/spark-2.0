@@ -187,9 +187,10 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
                     ?.groupValues?.get(1)?.let { it to index }
             }.groupBy({ it.first }, { it.second })
 
-            return table.rows.map { row ->
-                chapter.matchEntire(ArticleText.plain(row[0]).trim())?.groupValues?.get(1)
-                    ?.let { headings[it]?.singleOrNull() }
+            val numbers = table.rows.map { chapter.matchEntire(ArticleText.plain(it[0]).trim())?.groupValues?.get(1) }
+            val counts = numbers.groupingBy { it }.eachCount()
+            return numbers.map { number ->
+                if (number != null && counts[number] == 1) headings[number]?.singleOrNull() else null
             }
         }
 

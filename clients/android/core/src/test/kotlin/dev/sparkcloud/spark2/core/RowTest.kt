@@ -92,11 +92,17 @@ class RowTest {
         val at = blocks.indexOfFirst { it.kind is ArticleBlock.Kind.Table }
         val table = blocks[at].kind as ArticleBlock.Kind.Table
         assertEquals(listOf(1, null, null), state.reportChapters(listOf(at), table))
+        val repeated = table.copy(rows = listOf(table.rows.first(), table.rows.first()))
+        assertEquals(listOf<Int?>(null, null), state.reportChapters(listOf(at), repeated))
+        assertTrue(state.reportChapters(listOf(at), table.copy(rows = listOf(emptyList()))).isEmpty())
+        assertTrue(state.reportChapters(listOf(at), table.copy(rows = List(41) { table.rows.first() })).isEmpty())
         assertTrue(state.reportChapters(listOf(0, at), table).isEmpty())
     }
 
     @Test fun legacySpacingAndCustomSpacingBothRestore() {
         assertEquals(1.55, ReadingStyle.of("""{"gaps":"LARGE"}""").paragraphGap, 0.0)
+        assertEquals(0.25, ReadingStyle.of("""{"customGap":-100}""").paragraphGap, 0.0)
+        assertEquals(1.55, ReadingStyle.of("""{"customGap":"NaN","gaps":"LARGE"}""").paragraphGap, 0.0)
         val custom = ReadingStyle(customGap = 0.75)
         assertEquals(custom, ReadingStyle.of(custom.kept()))
         assertEquals(2.0, ReadingStyle.of("""{"customGap":9}""").paragraphGap, 0.0)

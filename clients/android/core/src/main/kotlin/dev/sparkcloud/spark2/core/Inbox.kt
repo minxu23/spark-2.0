@@ -57,8 +57,8 @@ class Inbox internal constructor(private val session: MobileSession, private val
         val current = session.connection.value?.let(::target)
         _rows.value = library.all().asReversed().filterNot { it.archived }.mapNotNull {
             val saved = try { submission(it.id) }
-                catch (_: IOException) { return@mapNotNull Row(it.id, it.title, it.link, it.rev, false, false, null, false) }
-                catch (_: IllegalArgumentException) { return@mapNotNull Row(it.id, it.title, it.link, it.rev, false, false, null, false) }
+                catch (_: IOException) { return@mapNotNull Row(it.id, "提交记录暂不可读", null, it.rev, false, false, null, false) }
+                catch (_: IllegalArgumentException) { return@mapNotNull Row(it.id, "提交记录暂不可读", null, it.rev, false, false, null, false) }
             if (saved != null && saved.target.service != "local" && saved.target != current) null
             else Row(it.id, it.title, it.link, it.rev, saved != null && saved.receipt == null, saved?.receipt != null, saved?.target?.service)
         }
@@ -71,9 +71,14 @@ class Inbox internal constructor(private val session: MobileSession, private val
     }
 
     suspend fun draft(row: Row): Draft? = gate.withLock {
-        val saved = try { submission(row.id) } catch (_: IOException) { null } catch (_: IllegalArgumentException) { null }
-        if (saved != null && saved.target.service != "local" && saved.target != session.connection.value?.let(::target)) return@withLock null
-        library.whole(row.id)?.let { Draft(it.title, it.body, it.files) }
+        if (!row.readable || library.entry(row.id)?.rev != row.revision) return@withLock null
+        val saved = try { submission(row.id) }
+            catch (_: IOException) { return@withLock null }
+            catch (_: IllegalArgumentException) { return@withLock null }
+        fun visible() = saved == null || saved.target.service == "local" || saved.target == session.connection.value?.let(::target)
+        if (!visible()) return@withLock null
+        val whole = library.whole(row.id) ?: return@withLock null
+        if (visible()) Draft(whole.title, whole.body, whole.files) else null
     }
 
     suspend fun edit(row: Row, title: String, body: String) = gate.withLock {

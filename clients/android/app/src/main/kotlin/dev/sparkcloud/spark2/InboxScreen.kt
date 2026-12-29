@@ -68,7 +68,7 @@ internal fun InboxScreen(session: MobileSession, place: Place) {
         catch (stopped: CancellationException) { throw stopped }
         catch (_: Exception) { problem = "收件箱暂时读不出来。" }
     }
-    LaunchedEffect(row?.id, row?.revision) {
+    LaunchedEffect(row, connection) {
         draft = null
         row?.let {
             try {
@@ -133,7 +133,7 @@ internal fun InboxScreen(session: MobileSession, place: Place) {
                             row.pending -> "待核对回执"
                             else -> "本机草稿"
                         })
-                        if (draft != null && !row.sent && !row.pending) {
+                        if (draft != null && row.readable && !row.sent && !row.pending) {
                             Field(title, { title = it }, "标题", hint = "标题")
                             Field(text, { text = it }, "正文", hint = "正文", lines = 5)
                             if (title != draft?.title || text != draft?.body) PlainButton("保存草稿") {
@@ -164,7 +164,7 @@ internal fun InboxScreen(session: MobileSession, place: Place) {
                     items(rows, key = { it.id }) { choice ->
                         Panel {
                             PlainButton(choice.title) { preview = null; problem = null; selected = choice.id }
-                            Meta(if (choice.sent) "已提交" else if (choice.pending) "待核对回执" else "本机草稿")
+                            Meta(if (!choice.readable) "请稍后重试" else if (choice.sent) "已提交" else if (choice.pending) "待核对回执" else "本机草稿")
                         }
                     }
                 }

@@ -61,6 +61,9 @@ class ServiceEditorTest {
         competing.saveCopy()
         val copy = checkNotNull(competing.state.value.saved)
         assertNotEquals(ID, copy)
+        competing.saveCopy()
+        assertEquals(copy, competing.state.value.saved)
+        assertEquals(1, local.all().size)
         assertEquals("本机草稿", local.content(copy).body)
     }
 
@@ -118,6 +121,26 @@ class ServiceEditorTest {
         assertNull(reopened.state.value.saved)
         reopened.saveCopy(textOnly = true)
         assertEquals("我修改的原文", local.content(checkNotNull(reopened.state.value.saved)).body)
+    }
+
+    @Test fun aMisfiledDraftCannotReplaceTheOpenDocument() = runTest {
+        val service = FakeService().apply { state = "allowed"; contents[ID] = content(1, "原文") }
+        val session = makeSession(service)
+        session.pair()
+        until { session.connection.value != null }
+        val connection = session.connection.value!!
+        val local = LocalLibrary(root, StandardTestDispatcher(testScheduler)) { NOW }
+        val first = DocumentEditor(ID, connection, local, remote = true)
+        first.open()
+        first.change(body = "其他文章的修改")
+        assertTrue(first.keep())
+        val file = root.walk().single { it.name == fingerprint(ID.toByteArray()) + ".json" }
+        file.writeText(file.readText().replace(ID, "other-document"))
+        val next = DocumentEditor(ID, connection, local, remote = true)
+        next.open()
+        assertFalse(next.state.value.ready)
+        assertTrue(file.exists())
+        assertFalse(service.operations.contains("put"))
     }
 
     private fun content(revision: Int, body: String, shared: Boolean = false) = mapOf(

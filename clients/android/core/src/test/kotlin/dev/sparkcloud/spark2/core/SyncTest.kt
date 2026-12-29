@@ -293,6 +293,34 @@ class SyncTest {
         assertFalse(File(directory, "Offline").exists())
     }
 
+    @Test fun offlineShelfRejectsDuplicateEntriesOnColdStart() = runTest {
+        val saved = MemoryStore()
+        val first = phone(store = saved, remember = true)
+        val shelf = first.session.offline
+        shelf.turn(first, true)
+        first.open()
+        val directory = File(root, "one")
+        val file = File(directory, "Offline/index.json")
+        val index = json.decodeFromString<OfflineShelf.Index>(file.readText())
+        file.writeText(json.encodeToString(OfflineShelf.Index.serializer(), index.copy(entries = index.entries + index.entries)))
+        assertNull(OfflineShelf(directory) { NOW }.resume(saved.load()!!))
+    }
+
+    @Test fun offlineShelfCannotRevertToAnOlderReplyOrRetainAnotherOwner() = runTest {
+        val first = phone(store = MemoryStore(), remember = true)
+        val shelf = first.session.offline
+        shelf.turn(first, true)
+        val page = first.open()
+        val original = page.state.value.document!!
+        val latest = original.copy(rev = original.rev + 1, title = "更新")
+        shelf.keep(first, latest)
+        shelf.keep(first, original)
+        assertEquals(latest, shelf.read(first, page.item.key))
+        shelf.keep(first, latest.copy(owner = "other"))
+        assertFalse(shelf.entries.value.any { it.id == original.id })
+        assertNull(shelf.read(first, page.item.key))
+    }
+
     @Test fun offlineCorruptionWithdrawalAndOptOutNeverReturnOldText() = runTest {
         val first = phone(store = MemoryStore(), remember = true)
         val shelf = first.session.offline

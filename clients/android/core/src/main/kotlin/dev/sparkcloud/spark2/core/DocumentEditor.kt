@@ -48,6 +48,9 @@ class DocumentEditor internal constructor(private val id: String, private val co
             return _state.update { it.copy(problem = "上次没有保存的修改暂时读不出来，内容还在。请稍后再试。") }
         }
         val draft = kept?.let { decodeOrNull<Draft>(String(it)) }
+        if (remote && draft != null && draft.document != id) {
+            return _state.update { it.copy(problem = "草稿与当前文章不匹配。草稿已保留，未载入。") }
+        }
         if (kept != null && draft == null) file.renameTo(File(file.path + ".kept"))
         try {
             if (remote) {
@@ -88,7 +91,7 @@ class DocumentEditor internal constructor(private val id: String, private val co
 
     fun change(title: String = state.value.title, body: String = state.value.body) {
         // What is typed while the words are on their way would be in neither.
-        if (!state.value.ready || state.value.saving) return
+        if (!state.value.ready || state.value.saving || state.value.saved != null) return
         _state.update { it.copy(title = title, body = body, problem = null) }
         // Not put off by further typing, so at most a second is ever missing.
         if (keeping?.isActive != true) keeping = connection.session.scope.launch {
@@ -200,7 +203,7 @@ class DocumentEditor internal constructor(private val id: String, private val co
 
     private suspend fun store(write: suspend () -> String?) = connection.whole {
         val now = state.value
-        if (!now.ready || now.saving) return@whole
+        if (!now.ready || now.saving || now.saved != null) return@whole
         val fault = when {
             now.title.isBlank() -> "请先写标题。"
             !SparkText.hasVisibleText(now.body) -> "正文不能为空。不要这篇的话，可以移到废纸篓。"
@@ -246,15 +249,17 @@ class DocumentEditor internal constructor(private val id: String, private val co
 
         suspend fun drafts(connection: Connection): List<ServiceDraft> {
             val library = connection.session.library ?: return emptyList()
-            if (connection.ended || connection.isLocal || connection.session.connection.value !== connection) return emptyList()
-            return kotlinx.coroutines.withContext(connection.session.background) {
+            fun available() = !connection.ended && !connection.isLocal && connection.info.mayWrite && connection.session.connection.value === connection
+            if (!available()) return emptyList()
+            val drafts = kotlinx.coroutines.withContext(connection.session.background) {
                 remoteDrafts(connection, library).listFiles().orEmpty().filter { it.extension == "json" && it.isFile }
                     .sortedByDescending(File::lastModified).mapNotNull { file ->
                         val entry = try { file.contents()?.let { decodeOrNull<Draft>(String(it)) } }
                             catch (_: IOException) { null }
-                        entry?.document?.let { ServiceDraft(it, entry.title) }
+                        entry?.document?.takeIf { fingerprint(it.toByteArray()) == file.nameWithoutExtension }?.let { ServiceDraft(it, entry.title) }
                     }
             }
+            return if (available()) drafts else emptyList()
         }
     }
 }

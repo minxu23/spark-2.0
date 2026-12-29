@@ -34,7 +34,8 @@ class OfflineShelf internal constructor(private val parent: File?, private val n
 
     internal fun resume(device: SavedDevice): Index? {
         val value = try { indexFile?.contents()?.let { decodeOrNull<Index>(String(it)) } } catch (_: IOException) { null }
-        if (value == null || value.entries.size > 200 || value.entries.any { it.size !in 1..LIMIT / 4 || !DIGEST.matches(it.digest) } ||
+        if (value == null || value.entries.size > 200 || value.entries.distinctBy { it.id }.size != value.entries.size ||
+            value.entries.any { it.id.isBlank() || it.size !in 1..LIMIT / 4 || !DIGEST.matches(it.digest) } ||
             value.entries.sumOf { it.size.toLong() } > LIMIT || value.info.member.isBlank() || !value.info.paired) {
             clear()
             return null
