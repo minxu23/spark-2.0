@@ -70,11 +70,14 @@ object Blue {
     const val BAR = 52
     const val FOOT = 20
     const val MARGIN = 21
-    val margin: Dp @Composable get() = if (LocalTop.current.isCard || LocalConfiguration.current.screenWidthDp >= 600) 36.dp else MARGIN.dp
+    val wide: Boolean @Composable get() = LocalTop.current.isCard || LocalConfiguration.current.screenWidthDp >= 600
+    val margin: Dp @Composable get() = if (wide) 36.dp else MARGIN.dp
     /** How far down the colour reaches. */
     const val WASH = 640
     /** The widest a page gets: 660 between its margins. */
     val widest = 702.dp
+    // Text above rounded surfaces starts slightly inside their outer tangent.
+    val opticalInset = 6.dp
     val cardInset = 14.dp
     val title = Spark.title.copy(fontWeight = FontWeight.SemiBold, fontSynthesis = FontSynthesis.None)
 }
@@ -131,7 +134,7 @@ fun BluePage(
                 // The large title of a wide window stands a little lower, as in [BlueTop].
                 val lower = if (isCard) 12.dp else 0.dp
                 Box(Modifier.fillMaxWidth().ground(bar).padding(top = lower), Alignment.TopCenter) {
-                    Row(Modifier.widthIn(max = Blue.widest).fillMaxWidth().heightIn(min = 51.dp).padding(horizontal = Blue.margin),
+                    Row(Modifier.widthIn(max = Blue.widest).fillMaxWidth().heightIn(min = 51.dp).padding(start = Blue.margin + Blue.opticalInset, end = Blue.margin),
                         Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                         Text(title, Modifier.weight(1f).semantics { heading() }, colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
                              style = if (isCard) Blue.title else Blue.title.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold))
@@ -161,7 +164,7 @@ private fun growth(scale: Float) = when { scale <= 1.3f -> 1f; scale <= 1.6f -> 
 fun BlueTop(
     title: String, buttons: @Composable RowScope.() -> Unit,
     open: (() -> Unit)? = null, openName: String = "",
-    bar: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
+    hasTiles: Boolean = false, bar: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     val room = LocalTop.current
     val isWide = maxWidth >= 600.dp || room.isCard
@@ -171,12 +174,12 @@ fun BlueTop(
     val height = if (isWide) top + 63.dp + (Blue.WIDE_BODY * grown).dp else (Blue.PHONE * grown).dp
     Column(Modifier.align(Alignment.TopCenter).widthIn(max = Blue.widest).fillMaxWidth().height(height)
         .padding(start = Blue.margin, end = Blue.margin, top = top, bottom = Blue.FOOT.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 51.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 51.dp).padding(start = Blue.opticalInset), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f).semantics { heading() }, Spark.colors.ink, style = Blue.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Buttons(buttons)
             room.button?.let { Buttons { it() } }
         }
-        Column(Modifier.weight(1f).fillMaxWidth().padding(top = if (isWide) 30.dp else 4.dp).clipToBounds()
+        Column(Modifier.weight(1f).fillMaxWidth().padding(start = if (hasTiles) 0.dp else Blue.opticalInset, top = if (isWide) 30.dp else 4.dp).clipToBounds()
             .then(if (open == null) Modifier else Modifier.clickable(onClickLabel = openName, role = Role.Button, onClick = open)), content = content)
         if (bar != null) bar() else Spacer(Modifier.height(Blue.BAR.dp))
     }

@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.LineBreak
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Arrival
 import dev.sparkcloud.spark2.core.Connection
@@ -83,7 +84,7 @@ private fun Modifier.row() = widthIn(max = Blue.widest).fillMaxWidth()
 
 @Composable
 private fun PartTitle(title: String, first: Boolean = false, end: @Composable () -> Unit = {}) =
-    Row(Modifier.row().padding(horizontal = Blue.margin).padding(top = if (first) 20.dp else 14.dp).heightIn(min = 40.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    Row(Modifier.row().padding(start = Blue.margin + Blue.opticalInset, end = Blue.margin).padding(top = if (first) 20.dp else 14.dp).heightIn(min = 40.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Text(title, Modifier.semantics { heading() }, style = Spark.heading)
         end()
     }
@@ -309,12 +310,10 @@ private fun BatchRow(batch: Arrival.Batch, open: () -> Unit) = Column(Modifier.r
 private fun Resumed(connection: Connection, item: ShelfItem, show: () -> Unit) {
     val part = (connection.part(item) * 100).toInt().let { if (connection.part(item) > 0) it.coerceIn(1, 100) else 0 }
     Column(Modifier.row().clickable(role = Role.Button, onClick = show).padding(horizontal = Blue.cardInset).semantics(mergeDescendants = true) {}) {
-        Column(Modifier.padding(top = 13.dp, bottom = 14.dp), Arrangement.spacedBy(6.dp)) {
-            Text(item.title, style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 4, overflow = TextOverflow.Ellipsis)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(listOfNotNull(item.category, item.source).filter { it.isNotEmpty() }.distinct().joinToString("，"), Modifier.weight(1f), Spark.colors.muted, style = Spark.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (part > 0) Meta("读到$part%")
-            }
+        Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(vertical = 10.dp),
+            Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Text(item.title, Modifier.weight(1f), style = Spark.row, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            if (part > 0) Meta("$part%")
         }
         RowDivider()
     }
@@ -348,7 +347,7 @@ fun ShelfOverview(connection: Connection, place: Place, covered: Boolean) {
         }, Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), place.shelfRows, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
                 item("top") {
-                    BlueTop("书架", buttons,
+                    BlueTop("书架", buttons, hasTiles = true,
                             bar = { BlueField("搜索", R.drawable.search) { place.search() } }) {
                         val tiles = buildList {
                             if (connection.hasLists) add(TileData("星标", R.drawable.star, lists?.starred?.toString().orEmpty()) { place.open(ShelfFilter(list = ShelfFilter.Collected.STARRED)) })
@@ -480,8 +479,13 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                             if (lead.isDue) Icon(painterResource(R.drawable.chevron), null, Modifier.size(12.dp), Spark.colors.ink)
                         }
                         val isLong = lead.words.length > 26
+                        val size = when {
+                            isLong -> 21
+                            Blue.wide -> 24
+                            else -> 22
+                        }
                         Text(lead.words, Modifier.padding(top = 6.dp), Spark.colors.ink,
-                             style = Blue.title.copy(fontSize = if (isLong) 21.sp else 25.sp, lineHeight = if (isLong) 28.sp else 34.sp),
+                             style = Blue.title.copy(fontSize = size.sp, lineHeight = (size + 8).sp, lineBreak = LineBreak.Heading),
                              maxLines = if (isLong) 3 else 2, overflow = TextOverflow.Ellipsis)
                         if (lead.isDue && counts.isNotEmpty()) Text(counts, Modifier.padding(top = 14.dp), Spark.colors.muted, style = Spark.meta)
                     }

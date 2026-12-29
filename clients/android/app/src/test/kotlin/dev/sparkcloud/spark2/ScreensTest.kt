@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -565,6 +566,9 @@ let x = 1
     @Test @Config(qualifiers = "zh-rCN-w750dp-h832dp-xhdpi")
     fun theDockAlsoCentresOnTheNarrowerInnerScreen() = verifyDockCentres()
 
+    private fun outerLeft(label: String) = screen.onAllNodesWithText(label).fetchSemanticsNodes()
+        .filter { it.config.getOrNull(SemanticsProperties.Role) != Role.Tab }.minOf { it.boundsInRoot.left }
+
     private fun verifyDockCentres() {
         start()
         waitFor("收藏")
@@ -588,9 +592,8 @@ let x = 1
         val left = leftOf("复盘")
         assertEquals(left, leftOf("还没有研究项目"), 1f)
         assertEquals(left, leftOf("写下一个判断"), 1f)
-        fun outer(label: String) = screen.onAllNodesWithText(label).fetchSemanticsNodes().minOf { it.boundsInRoot.left }
-        assertEquals(left, outer("向资料库提问"), 1f)
-        assertEquals(left, outer("读书笔记"), 1f)
+        assertEquals(left - 12f, outerLeft("向资料库提问"), 1f)
+        assertEquals(left - 12f, outerLeft("读书笔记"), 1f)
         assertTrue(leftOf("读书笔记") > left)
         screen.onNodeWithText("会议").performClick()
         screen.onNodeWithTag("overview-rail").assertDoesNotExist()
@@ -1021,9 +1024,10 @@ let x = 1
         // To the right for the star, to the left for the trash.
         val pick = connection.picks.value!!.first().item
         fun pull(by: Float) = screen.onAllNodesWithText(pick.title)[0].performTouchInput { down(center); repeat(8) { moveBy(androidx.compose.ui.geometry.Offset(by, 0f)); advanceEventTime(40) }; up() }
-        val middle = screen.onAllNodesWithText(pick.title)[0].fetchSemanticsNode().boundsInRoot.center.y
-        // The list does not begin at the left edge of a wide window.
-        val pane = screen.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction())[0].fetchSemanticsNode().boundsInRoot
+        // Swipe actions sit inside the card, which is inset from the viewport.
+        val pane = screen.onAllNodesWithText(pick.title)[0].fetchSemanticsNode().boundsInRoot
+        assertEquals(outerLeft("推荐") - 12f, pane.left, 1f)
+        val middle = pane.center.y
         fun press(x: Float) { screen.waitForIdle(); screen.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(if (x < 0) pane.right + x else pane.left + x, middle)) }; screen.waitForIdle() }
         pull(50f)
         shot("81-swiped")
@@ -1093,23 +1097,26 @@ let x = 1
     @Test fun phoneOverviewsShareTheShelfEdge() {
         start()
         val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
-        fun left(label: String) = screen.onAllNodesWithText(label).fetchSemanticsNodes().minOf { it.boundsInRoot.left }
         for (theme in listOf(DayNight.LIGHT, DayNight.DARK)) {
             screen.runOnUiThread { app.appearance.look = theme }
             screen.onNode(tab and hasText("书架")).performClick()
             waitFor("稍后再读")
-            val edge = left("书架")
-            assertEquals(edge, left("分类"), 1f)
-            assertEquals(edge, left("搜索"), 1f)
-            assertEquals(edge, left("星标"), 1f)
+            // At xhdpi the 6dp optical inset is 12 physical pixels.
+            val frame = outerLeft("搜索")
+            val edge = frame + 12f
+            assertEquals(edge, outerLeft("书架"), 1f)
+            assertEquals(edge, outerLeft("分类"), 1f)
+            assertEquals(frame, outerLeft("星标"), 1f)
             shot("shelf-$theme")
             screen.onNode(tab and hasText("今天")).performClick()
             waitFor("还没有资料")
-            for (label in listOf("今天", "开始", "还没有资料", "提问，或交代一件事")) assertEquals(label, edge, left(label), 1f)
+            assertEquals(frame, outerLeft("提问，或交代一件事"), 1f)
+            for (label in listOf("今天", "开始", "还没有资料")) assertEquals(label, edge, outerLeft(label), 1f)
             shot("today-$theme")
             screen.onNode(tab and hasText("复盘")).performClick()
             waitFor("还没有研究项目")
-            for (label in listOf("复盘", "还没有研究项目", "向资料库提问", "读书笔记")) assertEquals(label, edge, left(label), 1f)
+            for (label in listOf("向资料库提问", "读书笔记")) assertEquals(label, frame, outerLeft(label), 1f)
+            for (label in listOf("复盘", "还没有研究项目")) assertEquals(label, edge, outerLeft(label), 1f)
             shot("review-$theme")
         }
     }
