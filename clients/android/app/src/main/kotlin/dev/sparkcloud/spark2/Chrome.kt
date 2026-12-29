@@ -144,6 +144,7 @@ fun TabBar(place: Place, modifier: Modifier) {
             .pointerInput(Unit) { detectTapGestures {} }.heightIn(min = 62.dp).padding(4.dp).selectableGroup()) {
         // Large letters would push each other out. The picture and the place say the same.
         val small = LocalDensity.current.fontScale.coerceAtMost(1.3f) / LocalDensity.current.fontScale
+        val labelSize = if (Spark.colors.isCloudPalette) 10.sp else 10.5.sp
         Place.Tab.entries.forEach { tab ->
             val on = place.tab == tab
             Column(Modifier.weight(1f).clip(CircleShape).background(if (on) Spark.colors.chosen else Color.Transparent)
@@ -151,9 +152,9 @@ fun TabBar(place: Place, modifier: Modifier) {
                 val color = if (on) Spark.colors.accent else Spark.colors.ink
                 Box {
                     Icon(painterResource(if (on) tab.chosen else tab.icon), null, Modifier.size(24.dp), color)
-                    if (isDue && tab == Place.Tab.REVIEW) DueDot(Modifier.align(Alignment.TopEnd))
+                    if (isDue && tab == Place.Tab.REVIEW) DueDot(Modifier.align(Alignment.TopEnd).offset(x = 5.dp, y = 1.dp))
                 }
-                Text(tab.title, color = color, fontSize = 10.5.sp * small, lineHeight = 13.sp * small, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+                Text(tab.title, color = color, fontSize = labelSize * small, lineHeight = 13.sp * small, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
             }
         }
     }

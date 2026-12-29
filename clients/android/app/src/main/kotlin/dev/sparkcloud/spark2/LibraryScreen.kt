@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
@@ -221,7 +223,7 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
     }
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         val search: @Composable () -> Unit = { PictureButton(R.drawable.search, "搜索") { place.search(part) } }
-        if (archive) SubTop(if (gathered == "会议") "全部资料" else "全部单集", back, end = search)
+        if (archive) SubTop("全部资料", back, end = search)
         else if (connection.hasFacets) key(part.source.isEmpty()) { SubTop(part.title, { place.open(null) }, siblings(part, connection, place, (facets.value?.lists?.shared ?: 0) > 0), search) } else MainTop("书架", search)
         Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text(if (state.filter == part) facets.value?.let { count(part, it) }.orEmpty() else "", color = Spark.colors.muted, style = Spark.status)
@@ -315,13 +317,35 @@ fun SearchField(find: Place.Find, end: () -> Unit) {
     }
     val hint = if (find.isForTopics) "搜索主题" else "搜索" + if (find.scope == ShelfFilter(category = "报告")) "复盘报告" else if (find.scope == ShelfFilter()) "" else find.scope.title.let { if (it[0] < '\u0080') " $it" else it }
     Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp, vertical = 6.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) {
-            Field(find.words, { find.words = it }, hint, Modifier.focusRequester(focus), hint, ground = Spark.colors.side, shape = CircleShape,
-                  keyboard = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search), actions = KeyboardActions(onSearch = { keyboard?.hide() }),
-                  leading = { Icon(painterResource(R.drawable.search), null, Modifier.size(19.dp), Spark.colors.muted) },
-                  trailing = if (find.words.isEmpty()) null else ({ IconButton({ find.words = "" }) { Icon(painterResource(R.drawable.clear), "清空", Modifier.size(18.dp), Spark.colors.muted) } }))
-        }
+        SearchCapsule(find.words, { find.words = it }, hint, Modifier.weight(1f).focusRequester(focus))
         PlainLink("取消", end)
+    }
+}
+
+@Composable
+internal fun SearchCapsule(words: String, change: (String) -> Unit, hint: String, modifier: Modifier = Modifier) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    BasicTextField(
+        value = words, onValueChange = change,
+        modifier = modifier.semantics { contentDescription = hint },
+        singleLine = true, textStyle = Spark.body.copy(color = Spark.colors.ink),
+        cursorBrush = SolidColor(Spark.colors.accent),
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+    ) { input ->
+        val empty = words.isEmpty()
+        Row(Modifier.fillMaxWidth().clip(CircleShape).background(Spark.colors.side)
+            .heightIn(min = Blue.BAR.dp).padding(start = 16.dp, end = if (empty) 16.dp else 0.dp),
+            Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.search), null, Modifier.size(21.dp), Spark.colors.muted)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (empty) Text(hint, color = Spark.colors.muted, style = Spark.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                input()
+            }
+            if (!empty) IconButton({ change("") }) {
+                Icon(painterResource(R.drawable.clear), "清空", Modifier.size(18.dp), Spark.colors.muted)
+            }
+        }
     }
 }
 

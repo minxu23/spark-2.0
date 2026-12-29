@@ -23,6 +23,7 @@ class DocumentEditor internal constructor(private val id: String, private val co
         /** The article to show. */
         val saved: String? = null, val shared: Boolean = false,
         val latest: LocalLibrary.Content? = null, val baseRevision: Int? = null, val sourceMissing: Boolean = false, val copyNeedsTextOnly: Boolean = false,
+        val attachmentWarning: Boolean = false,
     )
 
     @Serializable
@@ -35,12 +36,56 @@ class DocumentEditor internal constructor(private val id: String, private val co
     private var base = 0
     private val file = if (!remote) library.draft(id) else File(remoteDrafts(connection, library),
         fingerprint(id.toByteArray()) + ".json")
+    private val snapshot = File(file.parentFile, file.nameWithoutExtension + ".attachments")
+    private var snapshotWritten = false
+
+    private fun removeDraft() {
+        file.delete()
+        if (remote) snapshot.delete()
+        snapshotWritten = false
+    }
+
+    // A bounded, optional copy. Missing or damaged bytes must never block saving text.
+    private fun keepAttachments() {
+        val files = attachmentsAtOpen ?: return
+        if (snapshotWritten || files.isEmpty()) return
+        if (files.sumOf { it.data.length.toLong() + it.name.length } > SNAPSHOT_LIMIT) {
+            _state.update { it.copy(attachmentWarning = true) }
+            return
+        }
+        try {
+            val bytes = json.encodeToString(files).toByteArray()
+            if (bytes.size <= SNAPSHOT_LIMIT) {
+                snapshot.replace(bytes)
+                snapshotWritten = true
+            }
+        } catch (_: IOException) { /* The draft still carries the original digests. */ }
+        _state.update { it.copy(attachmentWarning = !snapshotWritten) }
+    }
+
+    private fun readAttachments(): List<DocumentContent.Attachment>? {
+        val expected = attachmentDigests ?: return null
+        if (expected.isEmpty()) return emptyList()
+        return try {
+            if (snapshot.length() !in 1..SNAPSHOT_LIMIT) return null
+            val data = snapshot.contents() ?: return null
+            decodeOrNull<List<DocumentContent.Attachment>>(String(data))?.takeIf { files ->
+                files.size == expected.size && files.all { expected[it.name] == it.sha256 } &&
+                    files.distinctBy { it.name }.size == files.size
+            }
+        } catch (_: IOException) { null } catch (_: IllegalArgumentException) { null }
+    }
+
     private var shared = false
     private var attachmentDigests: Map<String, String>? = null
     private var attachmentsAtOpen: List<DocumentContent.Attachment>? = null
     private var keeping: Job? = null
 
     val isChanged get() = state.value.let { it.ready && it.saved == null && (it.title != original.title || it.body != original.body) }
+
+    private fun DocumentContent.matches(expected: Map<String, String>?) =
+        expected != null && attachments.orEmpty().size == expected.size &&
+            attachments.orEmpty().associate { it.name to it.sha256 } == expected
 
     suspend fun open() {
         if (state.value.ready) return
@@ -57,22 +102,21 @@ class DocumentEditor internal constructor(private val id: String, private val co
                 val current = readRemote()
                 original = LocalLibrary.Content(current.title, current.body.orEmpty(), current.rev)
                 shared = current.shared == true
-                if (draft == null || draft.base == current.rev ||
-                    (draft.title.trim() == current.title && draft.body == current.body)) {
+                if (draft == null || current.matches(draft.attachments) || (draft.attachments == null && draft.base == current.rev)) {
                     attachmentsAtOpen = current.attachments.orEmpty()
                     attachmentDigests = current.attachments.orEmpty().associate { it.name to it.sha256 }
                 } else attachmentDigests = draft.attachments
             } else original = library.content(id)
         } catch (problem: ReadingProblem) {
             connection.session.check(problem, connection)
-            if (draft != null && connection.session.connection.value === connection && !connection.ended &&
+            if (draft != null && connection.expires > connection.session.now() && connection.session.connection.value === connection && !connection.ended &&
                 (problem.kind == ReadingProblem.Kind.UNREACHABLE || problem.isLost || (remote && problem.isRefusal(404)))) {
                 base = draft.base
                 attachmentDigests = draft.attachments
                 original = LocalLibrary.Content("", "", base)
                 val missing = problem.isRefusal(404)
                 _state.value = State(draft.title, draft.body, ready = true,
-                    problem = if (missing) "服务原文已不在，可以把草稿正文另存到本机。" else "当前离线，可以继续写草稿。联网后才能保存到服务。",
+                    problem = if (missing) "服务原文已不在，可以把草稿另存到本机。" else "当前离线，可以继续写草稿。联网后才能保存到服务。",
                     resumed = true, baseRevision = base, sourceMissing = missing)
                 return
             }
@@ -80,11 +124,11 @@ class DocumentEditor internal constructor(private val id: String, private val co
         } catch (problem: LocalLibrary.Problem) {
             return _state.update { it.copy(problem = problem.words) }
         }
-        val recovered = remote && draft != null && draft.title.trim() == original.title && draft.body == original.body
-        if (recovered) file.delete()
+        val recovered = remote && draft != null && attachmentsAtOpen != null && draft.title.trim() == original.title && draft.body == original.body
+        if (recovered) removeDraft()
         val pending = draft.takeUnless { recovered }
         base = pending?.base ?: original.rev
-        val changed = pending != null && pending.base != original.rev
+        val changed = pending != null && (pending.base != original.rev || remote && attachmentsAtOpen == null)
         _state.value = State(pending?.title ?: original.title, pending?.body ?: original.body, ready = true, resumed = pending != null,
                              conflict = changed, shared = shared, latest = original.takeIf { changed }, baseRevision = base.takeIf { remote })
     }
@@ -106,10 +150,11 @@ class DocumentEditor internal constructor(private val id: String, private val co
         keeping = null
         val now = state.value
         if (!now.ready || now.saved != null) return true
-        if (!isChanged) { file.delete(); return true }
+        if (!isChanged && !now.conflict) { removeDraft(); return true }
         return try {
             file.parentFile.makeFolder()
             file.replace(json.encodeToString(Draft(base, now.title, now.body, id.takeIf { remote }, attachmentDigests)).toByteArray())
+            keepAttachments()
             true
         } catch (_: IOException) {
             _state.update { it.copy(problem = "没保存的修改没有存进这台手机，请先不要离开。") }
@@ -119,14 +164,14 @@ class DocumentEditor internal constructor(private val id: String, private val co
 
     fun discard() {
         keeping?.cancel()
-        file.delete()
+        removeDraft()
         attachmentDigests = null
         attachmentsAtOpen = null
         _state.value = State()
     }
 
     private suspend fun readRemote(): DocumentContent {
-        if (connection.ended || connection.session.connection.value !== connection || !connection.info.mayWrite) {
+        if (connection.expires <= connection.session.now() || connection.ended || connection.session.connection.value !== connection || !connection.info.mayWrite) {
             throw ReadingProblem(ReadingProblem.Kind.REFUSED, 403)
         }
         val current = connection.client.content(id)
@@ -147,6 +192,7 @@ class DocumentEditor internal constructor(private val id: String, private val co
         if (!remote) library.save(id, base, draft.title, draft.body)
         else {
             val current = readRemote()
+            if (attachmentDigests != null && !current.matches(attachmentDigests)) return@store conflict(current)
             if (current.title != draft.title.trim() || current.body != draft.body) {
                 if (current.rev != base) return@store conflict(current)
                 if (current.shared == true && !confirmUnshare) {
@@ -181,22 +227,29 @@ class DocumentEditor internal constructor(private val id: String, private val co
                 null
             }
             val attachments = when {
-                textOnly || draft.sourceMissing -> emptyList()
+                textOnly -> emptyList()
                 attachmentsAtOpen != null -> attachmentsAtOpen.orEmpty()
-                current != null && (current.rev == base ||
-                    current.attachments.orEmpty().associate { it.name to it.sha256 } == attachmentDigests) -> current.attachments.orEmpty()
-                else -> {
+                current != null && current.matches(attachmentDigests) -> current.attachments.orEmpty()
+                else -> kotlinx.coroutines.withContext(connection.session.background) { readAttachments() } ?: run {
                     _state.update { it.copy(copyNeedsTextOnly = true, problem = "服务当前附件与草稿基准无法核对，可选择只另存正文。") }
                     return@store null
                 }
             }
-            val files = attachments.map { file ->
-                val bytes = try { java.util.Base64.getDecoder().decode(file.data) } catch (_: IllegalArgumentException) {
-                    throw ReadingProblem(ReadingProblem.Kind.UNREADABLE)
+            if (connection.expires <= connection.session.now() || connection.ended || connection.session.connection.value !== connection || !connection.info.mayWrite)
+                throw ReadingProblem(ReadingProblem.Kind.REFUSED, 403)
+            val files = kotlinx.coroutines.withContext(connection.session.background) {
+                attachments.map { file ->
+                    val bytes = try { java.util.Base64.getDecoder().decode(file.data) }
+                        catch (_: IllegalArgumentException) { return@withContext null }
+                    if (fingerprint(bytes) != file.sha256) return@withContext null
+                    NamedFile(file.name, bytes)
                 }
-                if (fingerprint(bytes) != file.sha256) throw ReadingProblem(ReadingProblem.Kind.UNREADABLE)
-                NamedFile(file.name, bytes)
+            } ?: run {
+                _state.update { it.copy(copyNeedsTextOnly = true, problem = "附件校验失败，可选择只另存正文。") }
+                return@store null
             }
+            if (connection.expires <= connection.session.now() || connection.ended || connection.session.connection.value !== connection || !connection.info.mayWrite)
+                throw ReadingProblem(ReadingProblem.Kind.REFUSED, 403)
             library.collect(Clip(draft.title.trim(), text = draft.body, files = files), keepBody = true)
         }
     }
@@ -214,7 +267,7 @@ class DocumentEditor internal constructor(private val id: String, private val co
         try {
             val saved = write() ?: return@whole _state.update { it.copy(saving = false) }
             keeping?.cancel()
-            file.delete()
+            removeDraft()
             _state.update { it.copy(saving = false, saved = saved, conflict = false) }
             if (remote && saved != id) connection.session.openLibrary()?.changed(saved)
             else connection.changed(saved)
@@ -224,7 +277,7 @@ class DocumentEditor internal constructor(private val id: String, private val co
                 current?.let(::conflict)
                 _state.update { it.copy(saving = false, conflict = true, problem = "服务上的文章已变更。") }
             } else if (remote && problem.isRefusal(404)) {
-                _state.update { it.copy(saving = false, sourceMissing = true, problem = "服务原文已不在，可以把草稿正文另存到本机。") }
+                _state.update { it.copy(saving = false, sourceMissing = true, problem = "服务原文已不在，可以把草稿另存到本机。") }
             } else {
                 connection.session.check(problem, connection)
                 _state.update { it.copy(saving = false, problem = MobileSession.message(problem)) }
@@ -241,23 +294,39 @@ class DocumentEditor internal constructor(private val id: String, private val co
     data class ServiceDraft(val id: String, val title: String)
 
     companion object {
+        private const val SNAPSHOT_LIMIT = 2 * 1024 * 1024L
+
         private fun remoteDrafts(connection: Connection, library: LocalLibrary): File {
-            val identity = listOf(connection.service.key, connection.info.workspace, connection.info.member, connection.route.place)
+            return draftFolder(library, connection.service.key, connection.info, connection.route.place)
+        }
+
+        private fun draftFolder(library: LocalLibrary, service: String, info: Capabilities, place: String): File {
+            val identity = listOf(service, info.workspace, info.member, place)
             val folder = fingerprint(json.encodeToString(identity).toByteArray())
             return File(library.root, "ServiceDrafts/$folder")
         }
 
+        private fun summary(file: File): ServiceDraft? {
+            if (file.extension != "json" || !file.isFile) return null
+            val draft = try { file.contents()?.let { decodeOrNull<Draft>(String(it)) } }
+                catch (_: IOException) { null } ?: return null
+            val id = draft.document?.takeIf { it.isNotBlank() && fingerprint(it.toByteArray()) == file.nameWithoutExtension }
+            return id?.let { ServiceDraft(it, draft.title) }
+        }
+
+        internal fun hasDraft(library: LocalLibrary?, device: SavedDevice, info: Capabilities): Boolean {
+            if (library == null) return false
+            return draftFolder(library, device.service.key, info, device.route.place).listFiles().orEmpty()
+                .any { summary(it) != null }
+        }
+
         suspend fun drafts(connection: Connection): List<ServiceDraft> {
             val library = connection.session.library ?: return emptyList()
-            fun available() = !connection.ended && !connection.isLocal && connection.info.mayWrite && connection.session.connection.value === connection
+            fun available() = connection.expires > connection.session.now() && !connection.ended && !connection.isLocal && connection.info.mayWrite && connection.session.connection.value === connection
             if (!available()) return emptyList()
             val drafts = kotlinx.coroutines.withContext(connection.session.background) {
-                remoteDrafts(connection, library).listFiles().orEmpty().filter { it.extension == "json" && it.isFile }
-                    .sortedByDescending(File::lastModified).mapNotNull { file ->
-                        val entry = try { file.contents()?.let { decodeOrNull<Draft>(String(it)) } }
-                            catch (_: IOException) { null }
-                        entry?.document?.takeIf { fingerprint(it.toByteArray()) == file.nameWithoutExtension }?.let { ServiceDraft(it, entry.title) }
-                    }
+                remoteDrafts(connection, library).listFiles().orEmpty()
+                    .sortedByDescending(File::lastModified).mapNotNull(::summary)
             }
             return if (available()) drafts else emptyList()
         }

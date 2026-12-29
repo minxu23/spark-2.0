@@ -34,7 +34,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +41,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
+import dev.sparkcloud.spark2.core.MediaArchive
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.selection.toggleable
 import dev.sparkcloud.spark2.core.MediaIndex
 import dev.sparkcloud.spark2.core.LibrarySync
+import dev.sparkcloud.spark2.core.ShelfFilter
 import dev.sparkcloud.spark2.core.ShelfItem
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -60,6 +64,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -100,12 +105,21 @@ internal fun GatheredPages(connection: Connection, place: Place, category: Strin
         if (read != null) place.gathered[category] = read
     }
     val groups = place.gathered[category]
+    // Keep the shelf and its details on one index across group changes.
+    val index by key(connection, category) {
+        produceState<MediaIndex?>(null, groups) {
+            value = groups?.let { withContext(Dispatchers.Default) { MediaIndex(it, category == "会议") } }
+        }
+    }
     val name = place.gathering
     val track = place.track
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         when {
+            name == null && place.picks["media.collection"] == category && connection.isLocal -> {
+                MediaCollection(connection, place, category, groups, covered, failed)
+            }
             name == null -> {
-                MediaShelf(connection, place, category, groups, covered, failed, top)
+                MediaShelf(connection, place, category, index, covered, failed, top)
             }
             else -> {
                 val group = groups?.firstOrNull { it.name == name } ?: groups?.singleOrNull { name in it.aliases }
@@ -117,19 +131,19 @@ internal fun GatheredPages(connection: Connection, place: Place, category: Strin
                 if (group == null) Inset { if (groups == null) Working("正在读取…") else Note(if (category == "会议") "这场会议已经不在资料库里。" else "这个节目已经不在资料库里。") }
                 else if (category == "会议" && track != null) TrackPage(connection, place, group, track)
                 else key(group.name) {
-                    val index = remember(groups) { MediaIndex(groups.orEmpty()) }
+                    val directory = index
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                         val side = mediaSidebarWidth(maxWidth, LocalDensity.current.fontScale)
-                        val compactAside: (@Composable () -> Unit)? = if (side != null) null else ({
-                            MediaSidebar(connection, place, category, index, current = group, compact = true)
+                        val compactAside: (@Composable () -> Unit)? = if (side != null || directory == null) null else ({
+                            MediaSidebar(connection, place, category, directory, current = group, compact = true)
                         })
                         Row(Modifier.fillMaxSize()) {
                             Column(Modifier.weight(1f)) {
                                 if (category == "会议") MeetingPage(connection, place, group, compactAside)
                                 else ShowPage(connection, place, group, compactAside)
                             }
-                            if (side != null) Column(Modifier.width(side).verticalScroll(rememberScrollState())) {
-                                MediaSidebar(connection, place, category, index, current = group)
+                            if (side != null && directory != null) Column(Modifier.width(side).padding(top = 8.dp).verticalScroll(rememberScrollState())) {
+                                MediaSidebar(connection, place, category, directory, current = group)
                             }
                         }
                     }
@@ -170,6 +184,78 @@ internal fun openMedia(connection: Connection, place: Place, talk: Talk) {
 private fun Heading(title: String) = Text(title, Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 20.dp, bottom = 2.dp).semantics { heading() },
                                           Spark.colors.muted, style = Spark.meta, fontWeight = FontWeight.SemiBold)
 
+/** Local collections can sort complete groups. The cloud keeps its paged source list. */
+@Composable
+private fun ColumnScope.MediaCollection(
+    connection: Connection, place: Place, category: String, groups: List<Gathering>?, covered: Boolean, failed: Boolean,
+) {
+    val meeting = category == "会议"
+    val look = (LocalContext.current.applicationContext as SparkApp).look
+    val alternate = if (meeting) look.meetingsByUpdate else look.podcastsByTime
+    val back = { place.picks.remove("media.collection"); Unit }
+    BackHandler(!covered, onBack = back)
+    SubTop(if (meeting) "全部会议" else "全部单集", back) {
+        PictureButton(R.drawable.search, "搜索") { place.search(ShelfFilter(category = category)) }
+    }
+    if (groups.isNullOrEmpty()) {
+        Inset { when {
+            failed -> Note("这里的资料读不出来。")
+            groups == null -> Working("正在读取…")
+            else -> Note("暂无${category}资料")
+        } }
+        return
+    }
+    val data by key(connection, category) {
+        produceState<MediaArchive?>(null, groups) {
+            value = withContext(Dispatchers.Default) { MediaArchive(groups, meeting) }
+        }
+    }
+    val archive = data ?: return Inset { Working("正在读取…") }
+    val sorted = if (meeting && alternate) archive.byUpdate else archive.bySource
+    val total = if (meeting) "${groups.size}场，${archive.total}个议题" else "${groups.size}个节目，${archive.total}期"
+    val featured = if (meeting) sorted.firstOrNull() else archive.latestShow
+    val openGroup: (Gathering) -> Unit = { place.gathering = it.name; place.shown = PAGE }
+    val modes = if (meeting) listOf("按会议时间", "最近更新") else listOf("按节目", "按时间")
+    MediaListing(connection, place, "$category 合集") {
+        if (featured != null) item("featured") {
+            ArchiveCard(featured, meeting, { openGroup(featured) }) { openMedia(connection, place, it) }
+        }
+        item("figures") {
+            Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp),
+                Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text(total, Modifier.weight(1f), style = Spark.status, color = Spark.colors.muted)
+                PlainLink("全部资料") { place.picks["media.archive"] = category }
+            }
+        }
+        item("order") {
+            Segments(modes, if (alternate) 1 else 0) {
+                if (meeting) look.meetingsByUpdate = it == 1 else look.podcastsByTime = it == 1
+                place.shown = PAGE
+            }
+        }
+        if (!meeting && alternate) {
+            if (archive.total == 0) item { Inset { Meta("暂无单集") } }
+            months(connection, place, archive.timeline, "期") { talk ->
+                listOf(archive.sources[talk.key].orEmpty(), if (talk.isShort) "简讯" else "", Gatherings.day(talk.moment))
+            }
+        } else items(if (meeting) sorted.drop(1) else sorted, { "source ${it.name}" }) { group ->
+            val recent = group.latest ?: group.shorts.firstOrNull()
+            val info = if (meeting) listOf(group.whenAndWhere, "${group.talks.size}个议题")
+                else listOf("${group.talks.size + group.shorts.size}期", recent?.let { Gatherings.day(it.moment) }.orEmpty(),
+                    recent?.let { Gatherings.length(it.seconds) }.orEmpty())
+            Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().clickable(role = Role.Button) { openGroup(group) }
+                .padding(horizontal = 21.dp, vertical = 12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                MediaCover(group.media, meeting, Modifier.size(58.dp))
+                Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+                    Text(group.media.title, style = Spark.row, fontWeight = FontWeight.SemiBold)
+                    if (!meeting && recent != null) Text(recent.title, style = Spark.note, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Meta(info.filter(String::isNotBlank).joinToString(" · "))
+                }
+            }
+        }
+    }
+}
+
 /** A list under its months, [PAGE] at a time. */
 private fun LazyListScope.months(connection: Connection, place: Place, all: List<Talk>, unit: String, choice: DownloadChoice? = null, facts: (Talk) -> List<String>) {
     val shown = all.take(place.shown)
@@ -195,6 +281,7 @@ internal fun TalkRow(connection: Connection, place: Place, talk: Talk, extra: Li
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
     val item = remember(talk.item, stamp) { connection.merged(talk.item) }
     val isRead = item.read == true
+    val day = if (recentSource == null) null else Gatherings.day(if (item.category == "会议") talk.updated else talk.moment)
     var menu by remember { mutableStateOf(false) }
     var finger by remember { mutableStateOf(DpOffset.Zero) }
     val picks = choice?.picked != null
@@ -211,10 +298,10 @@ internal fun TalkRow(connection: Connection, place: Place, talk: Talk, extra: Li
                 if (picks) PickMark(choice!!.has(listOf(talk.item)))
                 if (number != null) Text("$number", Modifier.widthIn(min = 22.dp).padding(top = 3.dp), Spark.colors.muted, style = Spark.status)
                 Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-                    Text(if (recentSource == null) talk.title else item.title, style = Spark.row, fontWeight = if (isRead) FontWeight.Normal else FontWeight.SemiBold, color = if (isRead) Spark.colors.muted else Spark.colors.ink,
+                    Text(talk.title, style = Spark.row, fontWeight = if (isRead) FontWeight.Normal else FontWeight.SemiBold, color = if (isRead) Spark.colors.muted else Spark.colors.ink,
                          maxLines = if (LocalDensity.current.fontScale >= 1.3f) Int.MAX_VALUE else if (recentSource == null) 3 else 2, overflow = TextOverflow.Ellipsis)
-                    if (recentSource == null && talk.by.isNotEmpty()) Text(talk.by, color = Spark.colors.muted, style = Spark.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (recentSource != null) Meta(listOfNotNull(recentSource, Gatherings.day(talk.moment),
+                    if (talk.by.isNotEmpty()) Text(talk.by, color = Spark.colors.muted, style = Spark.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (recentSource != null) Meta(listOfNotNull(recentSource, talk.track, day, facts.takeIf { it.isNotBlank() },
                         "已星标".takeIf { item.starred == true }, "稍后再读".takeIf { item.later == true }).joinToString(" · "))
                     else if (facts.isNotEmpty()) Meta(facts)
                 }
@@ -301,9 +388,7 @@ private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group:
         items(group.general, { "page ${it.key}" }) { PageRow(it.title) { openMedia(connection, place, it) } }
         item("search") {
             Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 14.dp)) {
-                Field(words, type, "搜索这场会议", hint = "搜索这场会议", ground = Spark.colors.side, shape = CircleShape,
-                      leading = { Icon(painterResource(R.drawable.search), null, Modifier.size(19.dp), Spark.colors.muted) },
-                      trailing = if (words.isEmpty()) null else ({ IconButton({ type("") }) { Icon(painterResource(R.drawable.clear), "清空", Modifier.size(18.dp), Spark.colors.muted) } }))
+                SearchCapsule(words, type, "搜索这场会议")
             }
         }
         when {
@@ -375,10 +460,28 @@ private fun ColumnScope.ShowPage(connection: Connection, place: Place, group: Ga
     val parts = listOf("播客" to group.talks, "简讯" to group.shorts, "综述" to group.roundups).filter { it.second.isNotEmpty() }
     // What was chosen may be gone, such as after the last short was deleted.
     val part = parts.firstOrNull { it.first == chosen }
-    val talks = part?.second ?: parts.flatMap { it.second }.sortedWith(compareByDescending<Talk> { it.moment }.thenBy { it.item.id })
+    val wordsKey = "show.words " + group.name
+    val words = place.picks[wordsKey].orEmpty()
+    val selected = remember(group, chosen) {
+        part?.second ?: parts.flatMap { it.second }.sortedWith(MediaArchive.newestFirst)
+    }
+    val talks = remember(selected, words) {
+        val query = words.trim()
+        if (query.isEmpty()) selected else selected.filter { it.title.contains(query, ignoreCase = true) }
+    }
+    val summaries = remember(talks) { talks.count { it.role == MeetingRole.THEME } }
+    val count = listOfNotNull(
+        "${talks.size - summaries}期".takeIf { summaries == 0 || summaries < talks.size },
+        "${summaries}篇综述".takeIf { summaries > 0 },
+    ).joinToString(" · ")
     MediaListing(connection, place, "节目 " + group.name) {
         item("card") { MediaHeader(group, false) { openMedia(connection, place, it) } }
         if (aside != null) item("sidebar") { aside() }
+        item("search") {
+            Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp, vertical = 8.dp)) {
+                SearchCapsule(words, { place.picks[wordsKey] = it; place.shown = PAGE }, "搜索节目内容")
+            }
+        }
         val details = listOf(group.introduction.about, group.introduction.topics).filter(String::isNotBlank)
         if (details.isNotEmpty()) item("introduction") { IntroductionDetails("节目", details) }
         // A second summary, as of an earlier run, stays within reach.
@@ -387,8 +490,9 @@ private fun ColumnScope.ShowPage(connection: Connection, place: Place, group: Ga
             val titles = listOf("全部") + parts.map { it.first }
             Choices(titles, titles.indexOf(part?.first ?: "全部")) { place.picks["kind " + group.name] = titles[it]; place.shown = PAGE }
         }
-        item("how many") { ChoosingLine(place.choice, "${talks.size}期", talks.count { place.choice.has(listOf(it.item)) }, talks.map { it.item }) }
-        months(connection, place, talks, "期", place.choice) { talk -> listOf(if (talk.role == MeetingRole.THEME) "主题综述" else "", Gatherings.day(talk.moment)) }
+        if (words.isNotBlank() && talks.isEmpty()) item("empty search") { Inset { Meta("没有匹配的内容") } }
+        else item("how many") { ChoosingLine(place.choice, count, talks.count { place.choice.has(listOf(it.item)) }, talks.map { it.item }) }
+        months(connection, place, talks, if (summaries > 0) "条" else "期", place.choice) { talk -> listOf(when { talk.isShort -> "简讯"; talk.role == MeetingRole.THEME -> "主题综述"; else -> "" }, Gatherings.day(talk.moment)) }
     }
 }
 

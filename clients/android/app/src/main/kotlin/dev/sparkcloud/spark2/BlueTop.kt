@@ -20,15 +20,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -82,76 +87,127 @@ object Blue {
     @Composable
     fun titleTop(isWide: Boolean): Dp {
         val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-        return if (isWide) status + 12.dp else maxOf(status + 8.dp, 54.dp)
+        val base = if (isWide) status + 12.dp else maxOf(status + 8.dp, 54.dp)
+        return base + if (Spark.colors.isCloudPalette) 12.dp else 0.dp
     }
 
     val cardInset = 14.dp
-    val title = Spark.title.copy(fontWeight = FontWeight.SemiBold, fontSynthesis = FontSynthesis.None)
+    private val originalTitle = Spark.title.copy(fontWeight = FontWeight.SemiBold, fontSynthesis = FontSynthesis.None)
+    val title @Composable get() = if (Spark.colors.isCloudPalette) originalTitle.copy(fontSize = 28.sp, lineHeight = 38.sp) else originalTitle
 }
 
 private val blueField: Color @Composable get() = if (Spark.colors.isDark) Spark.colors.bar else Spark.colors.soft
 
 private fun wash(colors: SparkColors): Array<Pair<Float, Color>> {
-    val stops = if (colors.isDark) listOf(0xFF2C4274, 0xFF283557, 0xFF232A3C)
-                else listOf(0xFFDBE8FD, 0xFFEAF1FC, 0xFFF2F5FA)
+    val stops = when {
+        colors.isCloudPalette && colors.isDark -> listOf(0xFF2C4274, 0xFF222D47, 0xFF1B202E)
+        colors.isCloudPalette -> listOf(0xFFDBE8FD, 0xFFE4ECF9, 0xFFE8EEF6)
+        colors.isDark -> listOf(0xFF2C4274, 0xFF283557, 0xFF232A3C)
+        else -> listOf(0xFFDBE8FD, 0xFFEAF1FC, 0xFFF2F5FA)
+    }
     return arrayOf(0f to Color(stops[0]), 0.45f to Color(stops[1]), 0.75f to Color(stops[2]), 1f to colors.paper)
 }
 
-/**
- * The ground of one of the three pages, around its list. By night the colour starts at the upper edge of the screen and goes with
- * the list. While the top passes under the words of the system, its colour keeps them apart from what moves below. Once it has
- * left, the title with its buttons stays on the page colour, smaller, and the rows pass below. In a wide window the large title
- * itself stays where it stands.
- */
+// Height already reserved outside the list, including status bars and scaled text.
+internal val LocalPinnedHeader = compositionLocalOf { 0.dp }
+private fun pinnedGap(isWide: Boolean) = if (isWide) 6.dp else 4.dp
+
+/** LazyListState reports the offset within a row. Keep the measured starts of
+ * just the rows under the wash so it scrolls continuously past the first row.
+ * The cache lives with the list, including while another tab is open. */
+class WashOffsets {
+    private val starts = mutableListOf(0)
+
+    fun pixels(rows: LazyListState, height: Float): Float {
+        val first = rows.firstVisibleItemIndex
+        val start = starts.getOrNull(first) ?: return height
+        val offset = start + rows.firstVisibleItemScrollOffset
+        for (item in rows.layoutInfo.visibleItemsInfo) {
+            val next = offset + item.offset + item.size
+            if (next >= height) {
+                while (starts.size > item.index + 1) starts.removeAt(starts.lastIndex)
+                break
+            }
+            if (item.index + 1 == starts.size) starts.add(next)
+            else if (item.index + 1 < starts.size) starts[item.index + 1] = next
+        }
+        return offset.toFloat()
+    }
+}
+
 @Composable
 fun BluePage(
     rows: LazyListState, covered: Boolean, title: String, buttons: @Composable RowScope.() -> Unit, modifier: Modifier = Modifier,
+    washOffsets: WashOffsets = remember(rows) { WashOffsets() },
     content: @Composable BoxScope.() -> Unit,
 ) = BoxWithConstraints(modifier.fillMaxSize()) {
-    val colors = Spark.colors
+    val colors = Spark.colors.overview
     val density = LocalDensity.current
     val bar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val room = LocalTop.current
-    // As [BlueTop] decides it.
-    val isCard = maxWidth >= 600.dp || room.isCard
-    // How far the list moves until the whole blue of a phone has left. A wide window has its title stay from the first.
-    val away = if (isCard) 0.dp else (Blue.PHONE * growth(density.fontScale)).dp - bar - 4.dp
+    val isWide = maxWidth >= 600.dp || room.isCard
+    val pageHeight = maxHeight
+    val pinned = colors.isCloudPalette
+    val fixedLarge = !colors.isCloudPalette && isWide
+    val titleTop = Blue.titleTop(isWide)
+    val threshold = when {
+        fixedLarge -> 0.dp
+        else -> headerHeight(isWide, titleTop, density.fontScale) - bar - 4.dp
+    }
+    val thresholdPx = maxOf(1f, with(density) { threshold.toPx() })
     val passing by remember(rows) { derivedStateOf { rows.firstVisibleItemIndex > 0 || rows.firstVisibleItemScrollOffset > 1 } }
-    val gone by remember(rows, density, away) {
-        derivedStateOf { rows.firstVisibleItemIndex > 0 || rows.firstVisibleItemScrollOffset > maxOf(1f, with(density) { away.toPx() }) }
+    val showTools by remember(rows, thresholdPx) {
+        derivedStateOf {
+            rows.firstVisibleItemIndex > 0 || rows.firstVisibleItemScrollOffset > thresholdPx
+        }
     }
     // What stands at [from] below the upper edge of the screen. By night the colour there may not have left yet.
     fun Modifier.ground(from: Dp) = background(colors.paper).clipToBounds().drawBehind {
-        if (rows.firstVisibleItemIndex > 0) return@drawBehind
-        val top = -rows.firstVisibleItemScrollOffset - from.toPx()
         val height = Blue.WASH.dp.toPx()
+        if (rows.firstVisibleItemIndex > 0) return@drawBehind
+        val offset = rows.firstVisibleItemScrollOffset.toFloat()
+        val top = -offset - from.toPx()
+        if (top + height <= 0f) return@drawBehind
         drawRect(Brush.verticalGradient(*wash(colors), startY = top, endY = top + height), Offset(0f, top), Size(size.width, height))
     }
-    Box(Modifier.fillMaxSize().background(colors.paper).clipToBounds()) {
-        Box(Modifier.fillMaxSize().drawBehind {
-            val offset = if (rows.firstVisibleItemIndex > 0) return@drawBehind else rows.firstVisibleItemScrollOffset.toFloat()
-            val height = Blue.WASH.dp.toPx()
-            drawRect(Brush.verticalGradient(*wash(colors), startY = -offset, endY = height - offset), Offset(0f, -offset), Size(size.width, height))
-        })
-        content()
-        if (gone) Column(Modifier.fillMaxWidth()) {
-            // A touch on this row does not reach the row of the list that lies under it.
+    val backdrop = if (pinned) Modifier.background(colors.paper).clipToBounds() else Modifier.ground(0.dp)
+    Box(Modifier.fillMaxSize().then(backdrop)) {
+        if (pinned) OverviewColors {
+            // One full-height layer behind both the title and the list. Only its
+            // translation changes, even in a window shorter than the gradient.
+            val brush = remember(colors) { Brush.verticalGradient(*wash(colors)) }
+            Box(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true)
+                .height(Blue.WASH.dp)
+                .graphicsLayer { translationY = -washOffsets.pixels(rows, size.height) }
+                .testTag("overview-wash")
+                .background(brush))
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.widthIn(max = Blue.widest).fillMaxWidth()
+                    .padding(start = Blue.margin, end = Blue.margin, top = titleTop, bottom = pinnedGap(isWide))) {
+                    OverviewTitle(title, buttons)
+                }
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+                    CompositionLocalProvider(LocalPinnedHeader provides (pageHeight - maxHeight)) { content() }
+                }
+            }
+        } else Box(Modifier.fillMaxSize(), content = content)
+        if (!pinned && showTools) Column(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures {} }) {
                 Box(Modifier.fillMaxWidth().height(bar).ground(0.dp))
                 // The large title of a wide window stands a little lower, as in [BlueTop].
-                val lower = if (isCard) 12.dp else 0.dp
+                val lower = if (fixedLarge) 12.dp else 0.dp
                 Box(Modifier.fillMaxWidth().ground(bar).padding(top = lower), Alignment.TopCenter) {
-                    Row(Modifier.widthIn(max = Blue.widest).fillMaxWidth().heightIn(min = 51.dp).padding(start = Blue.margin + Blue.opticalInset, end = Blue.margin),
+                    Row(Modifier.testTag("compact-title-bar").widthIn(max = Blue.widest).fillMaxWidth().heightIn(min = 51.dp).padding(start = Blue.margin + Blue.opticalInset, end = Blue.margin),
                         Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                         Text(title, Modifier.weight(1f).semantics { heading() }, colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                             style = if (isCard) Blue.title else Blue.title.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold))
+                             style = if (fixedLarge) Blue.title else Blue.title.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold))
                         Buttons(buttons)
                         room.button?.let { Buttons { it() } }
                     }
                 }
             }
             if (!colors.isDark) Box(Modifier.fillMaxWidth().height(12.dp).background(Brush.verticalGradient(listOf(colors.paper, colors.paper.copy(alpha = 0f)))))
-        } else if (passing) Box(Modifier.fillMaxWidth().height(bar).ground(0.dp))
+        } else if (!pinned && passing) Box(Modifier.fillMaxWidth().height(bar).ground(0.dp))
     }
     // Words of the system must be read on the blue as well as on the page. A page over this one sets its own.
     val view = LocalView.current
@@ -166,27 +222,52 @@ fun BluePage(
 /** How much taller the top grows with very large letters. It depends on their size alone, so that the three pages stay alike. */
 private fun growth(scale: Float) = when { scale <= 1.3f -> 1f; scale <= 1.6f -> 1.15f; scale <= 2f -> 1.3f; else -> 1.5f }
 
+private fun headerHeight(isWide: Boolean, top: Dp, fontScale: Float): Dp {
+    val grown = growth(fontScale)
+    if (isWide) return top + 63.dp + (Blue.WIDE_BODY * grown).dp
+    // Keep the space for the shelf summary and tiles when the title moves down.
+    return (Blue.PHONE * grown).dp + (top - 54.dp)
+}
+
+@Composable
+private fun OverviewTitle(title: String, buttons: @Composable RowScope.() -> Unit) {
+    val room = LocalTop.current
+    Row(Modifier.fillMaxWidth().heightIn(min = 51.dp).padding(start = Blue.opticalInset), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f).semantics { heading() }, Spark.colors.ink, style = Blue.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Buttons(buttons)
+        room.button?.let { Buttons { it() } }
+    }
+}
+
 /** A shared header for the three main pages, on the page's continuous wash. */
 @Composable
 fun BlueTop(
     title: String, buttons: @Composable RowScope.() -> Unit,
     open: (() -> Unit)? = null, openName: String = "",
-    hasTiles: Boolean = false, bar: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
+    tileSummary: (@Composable () -> Unit)? = null, bar: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     val room = LocalTop.current
     val isWide = maxWidth >= 600.dp || room.isCard
-    val grown = growth(LocalDensity.current.fontScale)
     val top = Blue.titleTop(isWide)
-    val height = if (isWide) top + 63.dp + (Blue.WIDE_BODY * grown).dp else (Blue.PHONE * grown).dp
+    val reserved = LocalPinnedHeader.current
+    val height = (headerHeight(isWide, top, LocalDensity.current.fontScale) - reserved).coerceAtLeast(0.dp)
     Column(Modifier.align(Alignment.TopCenter).widthIn(max = Blue.widest).fillMaxWidth().height(height)
-        .padding(start = Blue.margin, end = Blue.margin, top = top, bottom = Blue.FOOT.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 51.dp).padding(start = Blue.opticalInset), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f).semantics { heading() }, Spark.colors.ink, style = Blue.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Buttons(buttons)
-            room.button?.let { Buttons { it() } }
+        .padding(start = Blue.margin, end = Blue.margin, top = if (reserved == 0.dp) top else 0.dp, bottom = Blue.FOOT.dp)) {
+        if (reserved == 0.dp) OverviewTitle(title, buttons)
+        val taken = if (reserved > 0.dp) pinnedGap(isWide) else 0.dp
+        val gap = (if (isWide) 30.dp else 4.dp) - taken
+        val inset = if (tileSummary == null) Modifier.padding(start = Blue.opticalInset, top = gap) else Modifier
+        Column(Modifier.weight(1f).fillMaxWidth().then(inset).clipToBounds()
+            .then(if (open == null) Modifier else Modifier.clickable(onClickLabel = openName, role = Role.Button, onClick = open))) {
+            if (tileSummary != null) {
+                // Leave extra room below the stats without moving the search field.
+                val extra = if (Spark.colors.isCloudPalette) 8.dp else 0.dp
+                val space = gap + 30.dp + if (isWide) 0.dp else extra
+                Box(Modifier.fillMaxWidth().heightIn(min = space).padding(start = Blue.opticalInset, bottom = extra + taken),
+                    Alignment.CenterStart) { tileSummary() }
+            }
+            content()
         }
-        Column(Modifier.weight(1f).fillMaxWidth().padding(start = if (hasTiles) 0.dp else Blue.opticalInset, top = if (isWide) 30.dp else 4.dp).clipToBounds()
-            .then(if (open == null) Modifier else Modifier.clickable(onClickLabel = openName, role = Role.Button, onClick = open)), content = content)
         if (bar != null) bar() else Spacer(Modifier.height(Blue.BAR.dp))
     }
 }

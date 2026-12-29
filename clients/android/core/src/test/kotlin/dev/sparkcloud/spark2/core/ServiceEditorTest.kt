@@ -13,6 +13,42 @@ class ServiceEditorTest {
     private val root = Files.createTempDirectory("spark-service-editor").toFile()
     @After fun clean() { root.deleteRecursively() }
 
+    @Test fun aDraftAloneCanResumeWithAnAuthorizedOfflineIdentity() = runTest {
+        val service = FakeService().apply { state = "allowed"; contents[ID] = content(1, "原文") }
+        val store = MemoryStore()
+        val here = StandardTestDispatcher(testScheduler)
+        fun start() = MobileSession(store, service, backgroundScope, here, root.resolve("Reading"),
+            Standalone(LocalLibrary(root.resolve("Local"), here) { NOW }, { throw PageReader.Offline() },
+                { _, _ -> throw PageReader.Offline() }, { PictureFitter.Answer.Missing }, { _, _, _ -> throw PageReader.Offline() })) { NOW }
+        val first = start()
+        first.pair(remember = true)
+        until { first.connection.value != null }
+        val connection = first.connection.value!!
+        first.offline.turn(connection, true)
+        val editor = DocumentEditor(ID, connection, first.library!!, remote = true)
+        editor.open()
+        editor.change(body = "草稿正文")
+        assertTrue(editor.keep())
+        assertTrue(first.offline.entries.value.isEmpty())
+        service.down = true
+        val next = start()
+        next.restore()
+        until { !next.restoring.value }
+        val restored = checkNotNull(next.connection.value)
+        assertEquals(ID, DocumentEditor.drafts(restored).single().id)
+        val draft = checkNotNull(restored.serviceDraftEditor(ID))
+        draft.open()
+        assertEquals("草稿正文", draft.state.value.body)
+        assertTrue(draft.state.value.resumed)
+        val path = root.walk().single { it.name == fingerprint(ID.toByteArray()) + ".json" }
+        draft.discard()
+        path.writeText("broken")
+        val empty = start()
+        empty.restore()
+        until { !empty.restoring.value }
+        assertNull(empty.connection.value)
+    }
+
     @Test fun serverRevisionAndSharingAreCheckedBeforeEditing() = runTest {
         val service = FakeService().apply {
             state = "allowed"
@@ -91,7 +127,10 @@ class ServiceEditorTest {
         assertFalse(service.operations.contains("put"))
     }
 
-    @Test fun aReopenedConflictDoesNotCopyAttachmentsFromAnotherRevision() = runTest {
+    @Test fun aReopenedConflictKeepsItsOriginalAttachment() = checkRecovery(false)
+    @Test fun aDamagedSnapshotNeedsExplicitTextOnlyConsent() = checkRecovery(true)
+
+    private fun checkRecovery(damage: Boolean) = runTest {
         fun withAttachment(revision: Int, body: String, data: String): Map<String, Any> {
             val bytes = data.toByteArray()
             return content(revision, body) + ("attachments" to listOf(mapOf(
@@ -112,15 +151,53 @@ class ServiceEditorTest {
         first.open()
         first.change(body = "我修改的原文")
         assertTrue(first.keep())
-        service.contents[ID] = withAttachment(2, "服务上的新正文", "新附件")
+        val snapshot = root.walk().single { it.extension == "attachments" }
+        if (damage) snapshot.writeText("bad")
+        service.contents[ID] = withAttachment(2, "我修改的原文", "新附件")
+        first.save()
+        assertTrue(first.state.value.conflict)
+        assertNull(first.state.value.saved)
 
         val reopened = DocumentEditor(ID, connection, local, remote = true)
         reopened.open()
+        assertTrue(reopened.state.value.conflict)
+        assertTrue(reopened.keep())
+        assertTrue(snapshot.exists())
         reopened.saveCopy()
-        assertTrue(reopened.state.value.copyNeedsTextOnly)
-        assertNull(reopened.state.value.saved)
-        reopened.saveCopy(textOnly = true)
+        if (damage) {
+            assertTrue(reopened.state.value.copyNeedsTextOnly)
+            assertNull(reopened.state.value.saved)
+            reopened.saveCopy(textOnly = true)
+        }
+        assertFalse(snapshot.exists())
+        val bytes = local.file(checkNotNull(reopened.state.value.saved), "attachment.txt")
+        if (damage) assertNull(bytes) else assertEquals("旧附件", String(checkNotNull(bytes)))
         assertEquals("我修改的原文", local.content(checkNotNull(reopened.state.value.saved)).body)
+    }
+
+    @Test fun anOversizedAttachmentDoesNotPreventKeepingTheText() = runTest {
+        val service = FakeService().apply {
+            state = "allowed"
+            contents[ID] = content(1, "原文") + ("attachments" to listOf(mapOf(
+                "name" to "large.txt", "data" to "A".repeat(2 * 1024 * 1024), "sha256" to fingerprint(ByteArray(1572864)),
+            )))
+        }
+        val session = connect(service)
+        val connection = session.connection.value!!
+        val local = LocalLibrary(root, StandardTestDispatcher(testScheduler)) { NOW }
+        val editor = DocumentEditor(ID, connection, local, remote = true)
+        editor.open()
+        editor.change(body = "待恢复")
+        assertTrue(editor.keep())
+        assertTrue(editor.state.value.attachmentWarning)
+        assertTrue(root.walk().none { it.extension == "attachments" })
+        service.contents[ID] = content(2, "新正文")
+        val next = DocumentEditor(ID, connection, local, remote = true)
+        next.open()
+        assertEquals("待恢复", next.state.value.body)
+        next.saveCopy()
+        assertTrue(next.state.value.copyNeedsTextOnly)
+        assertNull(next.state.value.saved)
     }
 
     @Test fun aMisfiledDraftCannotReplaceTheOpenDocument() = runTest {

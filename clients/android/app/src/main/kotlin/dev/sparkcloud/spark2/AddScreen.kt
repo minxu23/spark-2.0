@@ -155,8 +155,13 @@ fun EditorScreen(connection: Connection, id: String, saved: (String) -> Unit, pa
     })) {
         state.problem?.let { Note(it) }
         if (!state.ready) { if (state.problem == null) Working("正在读取…"); return@Sheet }
+        if (state.attachmentWarning) Note("草稿未备份附件。若服务原文被删除或附件改变，重启后可能只能恢复正文。")
         if (state.resumed) Note("这是上次没有保存的修改。", "放弃，重新读取") { editor.discard(); scope.launch { editor.open() } }
-        if (state.sourceMissing) PlainButton("将草稿正文另存到本机") { scope.launch { editor.saveCopy() } }
+        if (state.sourceMissing) {
+            PlainButton(if (state.copyNeedsTextOnly) "只另存正文到本机" else "将草稿另存到本机") {
+                scope.launch { editor.saveCopy(textOnly = state.copyNeedsTextOnly) }
+            }
+        }
         if (state.conflict && !state.sourceMissing) Panel {
             Text("这篇在你编辑时有了新内容，没有直接覆盖。可以把你的修改另存一篇，或放弃修改看最新内容。")
             state.baseRevision?.let { Meta("草稿基于服务版本 $it") }

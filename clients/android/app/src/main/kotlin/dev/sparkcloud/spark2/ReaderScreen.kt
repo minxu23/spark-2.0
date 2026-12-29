@@ -347,14 +347,14 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
             if (page.canTag) entry("标签") { place.over = Place.Over.Tags(page) }
             if (page.item.kind == ResourceKind.DOC) entry("附件") { place.over = Place.Over.Files(page) }
             // A video plays in the app or the browser that the person has for it.
-            state.original?.let { if (WebAddress.video(it) != null) entry("打开原视频") { context.browse(it) } else {
+            state.original?.let { if (WebAddress.video(it) != null) entry("在浏览器打开视频") { context.browse(it) } else {
                 // A page of the home network is for the browser alone.
                 val inside = WebAddress.encrypted(it)
-                if (inside == null) entry("打开原网页") { context.browse(it) } else entry("原网页") { place.over = Place.Over.Web(page, inside) }
+                if (inside == null) entry("在浏览器打开原网页") { context.browse(it) } else entry("原网页") { place.over = Place.Over.Web(page, inside) }
             } }
             if (clipper != null) {
-                if (page.hasWebPictures) entry("把图片存到手机") { session.work { clipper.fetchPictures(page.item.id); page.open() } }
-                entry("编辑") { place.over = Place.Over.Edit(page.item.id) }
+                if (page.hasWebPictures) entry("存下网页里的图片") { session.work { clipper.fetchPictures(page.item.id); page.open() } }
+                entry("编辑标题和正文") { place.over = Place.Over.Edit(page.item.id) }
             }
             if (page.canEditServiceArticle) entry("编辑服务文章") { place.over = Place.Over.Edit(page.item.id, page) }
             if (clipper != null && session.episodes != null && state.current.isNotEmpty()) entry("追问…") { place.over = Place.Over.Ask(page.item.id) }
@@ -373,7 +373,7 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
             }
             // What others own is not handed on from here.
             if (host.isLocal) {
-                entry("分享文章") { state.document?.let { context.share(it.title, state.original?.let { link -> "${it.title}\n$link" } ?: "${it.title}\n\n${it.body}") } }
+                entry(if (state.original == null) "分享文章" else "分享原网页") { state.document?.let { context.share(it.title, state.original?.let { link -> "${it.title}\n$link" } ?: "${it.title}\n\n${it.body}") } }
                 if (state.notesText.isNotEmpty()) entry("分享笔记") { context.share(state.document?.title.orEmpty(), state.notesText) }
                 HorizontalDivider(color = Spark.colors.rule)
                 ItemActions(connection, connection.merged(page.item), place, archived = back) { menu = false }

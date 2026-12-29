@@ -45,8 +45,8 @@ import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.MobileSession
 
 @Composable
-fun MineScreen(session: MobileSession, connection: Connection, place: Place, add: () -> Unit) {
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+fun MineScreen(session: MobileSession, connection: Connection, place: Place, add: () -> Unit) = OverviewColors {
+    Column(Modifier.fillMaxSize().background(Spark.colors.paper), horizontalAlignment = Alignment.CenterHorizontally) {
         val frame = Modifier.widthIn(max = Blue.widest).fillMaxWidth().padding(horizontal = Blue.margin)
         Row(frame.padding(start = Blue.opticalInset, top = Blue.titleTop(Blue.wide)).heightIn(min = 51.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -170,8 +170,8 @@ private fun ServicePanel(session: MobileSession, service: Connection, add: () ->
         Fact("工作空间", service.info.workspace.take(8))
         Fact("身份", service.info.roleTitle)
         Fact("授权到期", expiry)
-        Meta(if (service.sync.isPossible) "服务上的文章可以在这里划线、写笔记。要改正文，请先打开资料库同步。" else "这个身份或这个版本的服务只能阅读。")
-        Toggle("在这台设备上保持连接", "打开后，凭据加密存在这台设备上，不会备份或转移到其他手机。没有打开资料库同步时，服务上的文章不会保存在手机上。", remembers, change = session::setRemember)
+        Meta(if (service.info.mayWrite) "打开自己可编辑的文章，在「更多操作」里选择「编辑服务文章」。未保存的修改可在「服务草稿」里继续写。" else "这个身份或这个版本的服务只能阅读。")
+        Toggle("在这台设备上保持连接", "打开后，凭据加密存在这台设备上，不会备份或转移到其他手机。离线文章和编辑草稿会保存在本机。", remembers, change = session::setRemember)
         PlainButton("连接其他服务", run = add)
         PlainButton("断开连接", Spark.colors.warm) { leaving = true }
     }

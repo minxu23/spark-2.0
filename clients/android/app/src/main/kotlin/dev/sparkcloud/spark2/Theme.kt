@@ -123,6 +123,22 @@ private val forestNight = SparkColors(
     ink = Color(0xFFE5EEEB), muted = Color(0xFFA6B9B4), rule = Color(0xFF30443F), accent = Color(0xFF74DEB1), control = Color(0xFF4FAE88),
     track = Color(0xFF465C56), hit = Color(0xFF285043), swipe = Color(0xFF2C6650), segment = Color(0xFF3B534D), isDark = true)
 
+// Separate grouped surfaces from the page without changing the reader or sheets.
+private val cloudOverview = cloud.copy(paper = Color(0xFFEBEFF5), soft = Color.White)
+private val nightOverview = cloudNight.copy(paper = Color(0xFF171A20), soft = Color(0xFF30343C), rule = Color(0xFF484E58))
+internal val SparkColors.overview: SparkColors get() = when (this) {
+    cloud -> cloudOverview
+    cloudNight -> nightOverview
+    else -> this
+}
+
+internal val SparkColors.isCloudPalette: Boolean get() =
+    this === cloud || this === cloudNight || this === cloudOverview || this === nightOverview
+
+@Composable
+internal fun OverviewColors(content: @Composable () -> Unit) =
+    CompositionLocalProvider(LocalColors provides Spark.colors.overview, content = content)
+
 /** The values stand in the tables of 手机版新界面.md, for the iPhone and for Android. */
 fun colors(palette: Palette, isDark: Boolean): SparkColors = when (palette) {
     Palette.CLOUD -> if (isDark) cloudNight else cloud

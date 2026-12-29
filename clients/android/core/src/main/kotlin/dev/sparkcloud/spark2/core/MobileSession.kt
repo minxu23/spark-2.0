@@ -945,7 +945,10 @@ class MobileSession(
                     _notice.value = ENDED
                 } else {
                     val cached = if (problem.kind == ReadingProblem.Kind.UNREACHABLE || problem.isLost) offline.resume(saved) else null
-                    if (cached != null && cached.entries.isNotEmpty() && store.load() == saved && _connection.value == null) {
+                    if (cached != null && (cached.entries.isNotEmpty() || withContext(background) {
+                            DocumentEditor.hasDraft(library, saved, cached.info)
+                        }) &&
+                        cached.expires > now() && offline.on.value && store.load() == saved && _connection.value == null) {
                         val info = cached.info
                         val identity = ReadingStore.Identity(saved.service.key, info.workspace, info.member)
                         val offlineConnection = Connection(client, saved.token, info, saved.service, cached.expires, this@MobileSession,
@@ -956,7 +959,7 @@ class MobileSession(
                         offlineConnection.sync.start()
                         startLibrarySync(offlineConnection)
                         welcome(offlineConnection)
-                        _notice.value = "当前离线，可在「我的」里打开已保存的文章。"
+                        _notice.value = if (cached.entries.isEmpty()) "当前离线，可在「我的」里继续写服务草稿。" else "当前离线，可在「我的」里打开已保存的文章。"
                     } else _restoreProblem.value = message(problem)
                 }
             }

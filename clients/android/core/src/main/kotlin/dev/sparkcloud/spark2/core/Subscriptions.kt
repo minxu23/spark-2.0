@@ -63,7 +63,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         }
     }
 
-    enum class Order(val title: String) { NEWEST("最近更新"), NAME("名称"), UNREAD("未读多的在前") }
+    enum class Order(val title: String) { NEWEST("按最近更新"), NAME("按名称"), UNREAD("未读多的在前") }
 
     /** What was found at an address, before the person adds it. */
     class Offer internal constructor(val title: String, val kind: String, val recent: List<String>, internal val address: String, internal val found: FeedSource.Found)

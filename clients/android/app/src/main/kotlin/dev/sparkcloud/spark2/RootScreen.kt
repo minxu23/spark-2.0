@@ -249,6 +249,8 @@ class Place {
     val wish = PlanWish()
     val todayRows = LazyListState()
     val shelfRows = LazyListState()
+    val todayWash = WashOffsets()
+    val shelfWash = WashOffsets()
     internal var topicOrder by mutableStateOf(TopicOrder.OVERVIEW)
     internal var topicLimit by mutableIntStateOf(40)
     internal var topicRows = LazyListState()
@@ -524,7 +526,9 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
                             }
                         }
                         if (hasBar) {
-                            val paper = Spark.colors.paper
+                            val overview = place.tab == Place.Tab.MINE || (place.find == null && place.look == null &&
+                                (place.tab != Place.Tab.SHELF || (place.part == null && connection.hasFacets)))
+                            val paper = if (overview) Spark.colors.overview.paper else Spark.colors.paper
                             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(end = railWidth), Alignment.BottomCenter) {
                                 Box(Modifier.fillMaxWidth().height(foot + 62.dp + 28.dp)
                                     .background(Brush.verticalGradient(0f to paper.copy(alpha = 0f), 0.4f to paper)))

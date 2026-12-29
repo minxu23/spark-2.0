@@ -23,7 +23,7 @@ class MediaIndexTest {
         val groups = Gatherings.make(listOf(piece("a", "OCP 2025", 10), piece("b", "2025 OCP", 20),
             piece("c", "OCP 2026", 30)), "会议")
         assertEquals(2, groups.size)
-        val data = MediaIndex(groups + groups)
+        val data = MediaIndex(groups + groups, meeting = true)
         assertEquals(listOf("c","b","a"), data.rows.map { it.talk.item.id })
         assertEquals(listOf("2026","2025"), data.sources.map { it.media.year })
         assertFalse(data.lead { null }!!.resumed)
@@ -32,16 +32,65 @@ class MediaIndexTest {
         val lead = data.lead { if (it.id == "b") old else old.copy(moved = 5L, read = LocalFlag(true)) }!!
         assertEquals("b", lead.row.talk.item.id)
         assertNull(lead.percent)
+        // Timestamps are in whole seconds. Restoring the store may reverse its iteration order.
+        val reversed = data.rows.asReversed().asSequence().map { it.talk.key }
+        assertEquals("c", data.lead(reversed) { old }!!.row.talk.item.id)
         assertEquals(39, data.lead { old.copy(part = .39f) }!!.percent)
         assertFalse(data.lead { old.copy(places = emptyMap()) }!!.resumed)
     }
 
     @Test fun aLargeShelfRetainsTheUnlabelledSourceAndTheLastRow() {
         val rows = (0..200).map { piece("id$it", if (it < 200) "NeurIPS 2026" else "", 1000L - it) }
-        val data = MediaIndex(Gatherings.make(rows, "会议"))
+        val data = MediaIndex(Gatherings.make(rows, "会议"), meeting = true)
         assertEquals(201, data.rows.size)
         assertEquals(listOf("NeurIPS 2026", "未标注会议"), data.sources.map { it.media.title })
-        assertNull(MediaIndex(emptyList()).lead { null })
+        assertNull(MediaIndex(emptyList(), meeting = true).lead { null })
+    }
+
+    @Test fun onlyRegularEpisodesLeadButReadingABriefCanResume() {
+        fun talk(id: String, date: Long, edit: Long) = Talk(piece(id, "show", date).item, id, moment = date, updated = edit)
+        val brief = talk("brief", 20, 30).copy(isShort = true)
+        val show = Gathering("show", listOf(talk("old", 1, 12), talk("new", 2, 5)),
+            shorts = listOf(brief), overview = talk("summary", 25, 40), roundups = listOf(talk("roundup", 31, 41)))
+        val data = MediaIndex(listOf(show), meeting = false)
+        assertEquals(listOf("new", "old"), data.rows.map { it.talk.title })
+        assertEquals("new", data.lead { null }!!.row.talk.title)
+        assertEquals("old", MediaIndex(listOf(show), meeting = true).rows.first().talk.title)
+        val briefsOnly = MediaIndex(listOf(show.copy(talks = emptyList())), meeting = false)
+        assertEquals(1, briefsOnly.sources.size)
+        assertNull(briefsOnly.lead { null })
+        val section = ReadingSection.BODY
+        val progress = ReadingRecord(moved = 5L, section = section, places = mapOf(section to ReadingPlace(1, PassageSeal.of("正文"))))
+        assertEquals(brief, briefsOnly.lead { progress }!!.row.talk)
+    }
+
+    @Test fun archiveSeparatesTheLeadAndKeepsBriefsInTimeOrder() {
+        fun talk(id: String, date: Long, edit: Long) = Talk(piece(id, "show", date).item, id, moment = date, updated = edit)
+        val a = Gathering("A", listOf(talk("first", 8, 9)), shorts = listOf(talk("brief", 9, 10).copy(isShort = true)))
+        val b = Gathering("B", listOf(talk("other", 5, 11)), roundups = listOf(talk("theme", 20, 21)))
+        val archive = MediaArchive(listOf(a, b), meeting = false)
+        assertEquals(3, archive.total)
+        assertEquals(a, archive.latestShow)
+        assertEquals(listOf(b), archive.bySource)
+        assertEquals(listOf("brief", "other"), archive.timeline.map { it.title })
+        val meetings = MediaArchive(listOf(a, b), meeting = true)
+        assertEquals(listOf(a, b), meetings.bySource)
+        assertEquals(listOf(b, a), meetings.byUpdate)
+    }
+
+    @Test fun sparseHistoryOnALargeShelfOnlyChecksVisitedRows() {
+        val pieces = (1..10000).map { piece("id$it", "会议", it.toLong()) }
+        val index = MediaIndex(Gatherings.make(pieces, "会议"), true)
+        val last = index.rows.last().talk
+        val body = ReadingSection.BODY
+        var checks = 0
+        val lead = index.lead(sequenceOf(last.key)) {
+            checks++
+            ReadingRecord(moved = 12, section = body, places = mapOf(body to ReadingPlace(1, PassageSeal.of("正文"))))
+        }
+        assertEquals(1, checks)
+        assertEquals(last, lead?.row?.talk)
+        assertEquals(24, index.recommendations(last.key, null).size)
     }
 
     @Test fun pastOverviewsAreNotTalks() {
