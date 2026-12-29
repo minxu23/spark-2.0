@@ -89,7 +89,7 @@ class DailyBriefTest {
         assertEquals(listOf("b", "a"), brief.sources)
         val edition = session.card()!!
         assertEquals(Edition.Kind.BRIEF, edition.kind)
-        assertEquals("电网排队变长[1]。储能在补位[2][1]。", edition.words)
+        assertEquals("电网排队变长[1]。储能在补位[2]。", edition.words)
         session.add("c", "丙", hoursAgo = 0)
         write(session)
         assertEquals(1, asked.size)
@@ -102,6 +102,15 @@ class DailyBriefTest {
         val next = session(null)
         write(next)
         assertEquals(1, asked.size)
+    }
+
+    @Test fun cardOnlyKeepsTwoDistinctSourcedSentences() {
+        val lead = "接入延期[1][2]。接入延期[2]。新规发布[3]。第三件事[4]。无来源。"
+        val (card, rest) = PhoneBrief.cardLead(lead, setOf(1, 2, 3, 4))
+        assertEquals("接入延期[1]。新规发布[3]。", card)
+        assertTrue("第三件事[4]" in rest && "无来源" in rest)
+        assertEquals("", PhoneBrief.cardLead("标错数字[9]。不完整[1]", setOf(1)).first)
+        assertEquals("", PhoneBrief.cardLead("长".repeat(59) + "[1]。", setOf(1)).first)
     }
 
     @Test fun nothingNewCostsNothing() = runTest {

@@ -71,4 +71,13 @@ class DigestTest {
         assertTrue(Related.find(text("a", "今天的文章"), others).isEmpty())
         assertTrue(Related.find(text("a", "港口潮汐计怎样校准"), listOf(text("b", "怎样过早晨"), text("c", "晚饭吃什么"))).isEmpty())
     }
+    @Test fun relatedReasonsKeepNamesAndDropServiceNoise() {
+        val focus = Related.Text("a", "Acme Labs 研发", "example.com")
+        val other = Related.Text("b", "Acme Labs 新方案", "www.example.com")
+        assertTrue("Acme Labs" in Related.find(focus, listOf(other)).single().second)
+        val row = Related.Row(ResourceKind.DOC, "a", "标题", 1, 1,
+            words = listOf("  公司网站.cn ", "12亿美元", "行业之", " www ", " Acme Labs "))
+        assertEquals(listOf("Acme Labs"), row.kin.words)
+    }
+
 }

@@ -827,15 +827,16 @@ class Episodes internal constructor(
                 library.forgetAnswer(question(prompt, client), desk)
                 throw ModelClient.Failure("模型写的简报没有标明出处，没有存下。请重试，或换一个模型。")
             }
-            var (card, others) = PhoneBrief.fit(read.lead)
-            if (!SOURCED.containsMatchIn(card) || others.isNotEmpty() && PhoneBrief.width(card) < PhoneBrief.SPARSE) {
+            val allowed = SOURCES.findAll(read.lead).mapNotNull { it.value.trim().trim('[', ']').toIntOrNull() }.toSet()
+            var (card, others) = PhoneBrief.cardLead(read.lead, allowed)
+            if (!SOURCED.containsMatchIn(card) || PhoneBrief.fit(read.lead).second.isNotEmpty() && PhoneBrief.width(card) < PhoneBrief.SPARSE) {
                 step(id, "正在把开头改短")
                 // The brief itself is there and paid for, so nothing that goes wrong here may keep it away.
                 val short = try { ask(desk, client).ask(PhoneBrief.shorter(read.lead), 500, 300) } catch (problem: Exception) {
                     if (problem is CancellationException) throw problem
                     ""
                 }
-                val (again, rest) = PhoneBrief.fit(PhoneBrief.cited(PhoneBrief.tight(short).replace("\n", ""), read.used.size))
+                val (again, rest) = PhoneBrief.cardLead(PhoneBrief.cited(PhoneBrief.tight(short).replace("\n", ""), read.used.size), allowed)
                 if (rest.isEmpty() && SOURCED.containsMatchIn(again)) {
                     card = again
                     others = ""
