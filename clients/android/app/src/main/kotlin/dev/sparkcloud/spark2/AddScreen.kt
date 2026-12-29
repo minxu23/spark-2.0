@@ -164,7 +164,11 @@ fun EditorScreen(connection: Connection, id: String, saved: (String) -> Unit, pa
                 Meta("服务当前版本 ${latest.rev} · ${latest.title}")
                 Text(latest.body)
             }
-            PlainButton("另存为新的一篇") { scope.launch { editor.saveCopy() } }
+            if (state.copyNeedsTextOnly) {
+                PlainButton("只另存正文到本机") { scope.launch { editor.saveCopy(textOnly = true) } }
+            } else {
+                PlainButton("另存为新的一篇") { scope.launch { editor.saveCopy() } }
+            }
             PlainButton("放弃我的修改", Spark.colors.warm) { editor.discard(); scope.launch { editor.open() } }
         }
         Field(state.title, { editor.change(title = it) }, "标题", hint = "标题", locked = state.saving)

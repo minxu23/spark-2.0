@@ -79,7 +79,7 @@ private fun Modifier.row() = widthIn(max = 708.dp).fillMaxWidth()
 
 @Composable
 private fun PartTitle(title: String, first: Boolean = false, end: @Composable () -> Unit = {}) =
-    Row(Modifier.row().padding(horizontal = Blue.MARGIN.dp).padding(top = if (first) 20.dp else 14.dp).heightIn(min = 40.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    Row(Modifier.widthIn(max = Blue.widest).fillMaxWidth().padding(horizontal = Blue.MARGIN.dp).padding(top = if (first) 20.dp else 14.dp).heightIn(min = 40.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Text(title, Modifier.semantics { heading() }, style = Spark.heading)
         end()
     }

@@ -222,7 +222,9 @@ fun BlueTop(
     if (!isCard) Face(Modifier.fillMaxWidth().height((Blue.PHONE * grown).dp), Blue.MARGIN.dp, top, true)
     else Column(Modifier.align(Alignment.TopCenter).widthIn(max = Blue.widest).fillMaxWidth().padding(top = status + 12.dp, start = Blue.MARGIN.dp, end = Blue.MARGIN.dp, bottom = 8.dp)) {
         Box(Modifier.padding(bottom = 12.dp)) { Heading(colors.ink) }
-        Face(Modifier.fillMaxWidth().height((Blue.CARD * grown).dp).clip(RoundedCornerShape(26.dp)), 22.dp, 20.dp, false)
+        // The dark wash belongs to the whole page, so its content uses the title's margin.
+        val inset = if (colors.isDark) 0.dp else 22.dp
+        Face(Modifier.fillMaxWidth().height((Blue.CARD * grown).dp).clip(RoundedCornerShape(26.dp)), inset, 20.dp, false)
     }
 }
 

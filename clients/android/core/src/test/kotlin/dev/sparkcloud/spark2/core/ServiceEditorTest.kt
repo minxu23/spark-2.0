@@ -88,6 +88,38 @@ class ServiceEditorTest {
         assertFalse(service.operations.contains("put"))
     }
 
+    @Test fun aReopenedConflictDoesNotCopyAttachmentsFromAnotherRevision() = runTest {
+        fun withAttachment(revision: Int, body: String, data: String): Map<String, Any> {
+            val bytes = data.toByteArray()
+            return content(revision, body) + ("attachments" to listOf(mapOf(
+                "name" to "attachment.txt", "data" to java.util.Base64.getEncoder().encodeToString(bytes),
+                "sha256" to fingerprint(bytes),
+            )))
+        }
+        val service = FakeService().apply {
+            state = "allowed"
+            contents[ID] = withAttachment(1, "原文", "旧附件")
+        }
+        val session = makeSession(service)
+        session.pair()
+        until { session.connection.value != null }
+        val connection = session.connection.value!!
+        val local = LocalLibrary(root, StandardTestDispatcher(testScheduler)) { NOW }
+        val first = DocumentEditor(ID, connection, local, remote = true)
+        first.open()
+        first.change(body = "我修改的原文")
+        assertTrue(first.keep())
+        service.contents[ID] = withAttachment(2, "服务上的新正文", "新附件")
+
+        val reopened = DocumentEditor(ID, connection, local, remote = true)
+        reopened.open()
+        reopened.saveCopy()
+        assertTrue(reopened.state.value.copyNeedsTextOnly)
+        assertNull(reopened.state.value.saved)
+        reopened.saveCopy(textOnly = true)
+        assertEquals("我修改的原文", local.content(checkNotNull(reopened.state.value.saved)).body)
+    }
+
     private fun content(revision: Int, body: String, shared: Boolean = false) = mapOf(
         "id" to ID, "rev" to revision, "archived" to false, "title" to "文章",
         "owner" to "owner", "body" to body, "shared" to shared,

@@ -22,11 +22,12 @@ class DocumentEditor internal constructor(private val id: String, private val co
         val resumed: Boolean = false,
         /** The article to show. */
         val saved: String? = null, val shared: Boolean = false,
-        val latest: LocalLibrary.Content? = null, val baseRevision: Int? = null, val sourceMissing: Boolean = false,
+        val latest: LocalLibrary.Content? = null, val baseRevision: Int? = null, val sourceMissing: Boolean = false, val copyNeedsTextOnly: Boolean = false,
     )
 
     @Serializable
-    private data class Draft(val base: Int, val title: String, val body: String, val document: String? = null)
+    private data class Draft(val base: Int, val title: String, val body: String, val document: String? = null,
+                             val attachments: Map<String, String>? = null)
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
@@ -35,6 +36,8 @@ class DocumentEditor internal constructor(private val id: String, private val co
     private val file = if (!remote) library.draft(id) else File(remoteDrafts(connection, library),
         fingerprint(id.toByteArray()) + ".json")
     private var shared = false
+    private var attachmentDigests: Map<String, String>? = null
+    private var attachmentsAtOpen: List<DocumentContent.Attachment>? = null
     private var keeping: Job? = null
 
     val isChanged get() = state.value.let { it.ready && it.saved == null && (it.title != original.title || it.body != original.body) }
@@ -51,12 +54,18 @@ class DocumentEditor internal constructor(private val id: String, private val co
                 val current = readRemote()
                 original = LocalLibrary.Content(current.title, current.body.orEmpty(), current.rev)
                 shared = current.shared == true
+                if (draft == null || draft.base == current.rev ||
+                    (draft.title.trim() == current.title && draft.body == current.body)) {
+                    attachmentsAtOpen = current.attachments.orEmpty()
+                    attachmentDigests = current.attachments.orEmpty().associate { it.name to it.sha256 }
+                } else attachmentDigests = draft.attachments
             } else original = library.content(id)
         } catch (problem: ReadingProblem) {
             connection.session.check(problem, connection)
             if (draft != null && connection.session.connection.value === connection && !connection.ended &&
                 (problem.kind == ReadingProblem.Kind.UNREACHABLE || problem.isLost || (remote && problem.isRefusal(404)))) {
                 base = draft.base
+                attachmentDigests = draft.attachments
                 original = LocalLibrary.Content("", "", base)
                 val missing = problem.isRefusal(404)
                 _state.value = State(draft.title, draft.body, ready = true,
@@ -97,7 +106,7 @@ class DocumentEditor internal constructor(private val id: String, private val co
         if (!isChanged) { file.delete(); return true }
         return try {
             file.parentFile.makeFolder()
-            file.replace(json.encodeToString(Draft(base, now.title, now.body, id.takeIf { remote })).toByteArray())
+            file.replace(json.encodeToString(Draft(base, now.title, now.body, id.takeIf { remote }, attachmentDigests)).toByteArray())
             true
         } catch (_: IOException) {
             _state.update { it.copy(problem = "没保存的修改没有存进这台手机，请先不要离开。") }
@@ -108,6 +117,8 @@ class DocumentEditor internal constructor(private val id: String, private val co
     fun discard() {
         keeping?.cancel()
         file.delete()
+        attachmentDigests = null
+        attachmentsAtOpen = null
         _state.value = State()
     }
 
@@ -158,7 +169,7 @@ class DocumentEditor internal constructor(private val id: String, private val co
     }
 
     /** Leaves the article alone, and stores these words as an article of their own. */
-    suspend fun saveCopy() = store {
+    suspend fun saveCopy(textOnly: Boolean = false) = store {
         val draft = state.value
         if (!remote) library.duplicate(id, draft.title, draft.body)
         else {
@@ -166,7 +177,17 @@ class DocumentEditor internal constructor(private val id: String, private val co
                 if (!draft.sourceMissing || !problem.isRefusal(404)) throw problem
                 null
             }
-            val files = current?.attachments.orEmpty().map { file ->
+            val attachments = when {
+                textOnly || draft.sourceMissing -> emptyList()
+                attachmentsAtOpen != null -> attachmentsAtOpen.orEmpty()
+                current != null && (current.rev == base ||
+                    current.attachments.orEmpty().associate { it.name to it.sha256 } == attachmentDigests) -> current.attachments.orEmpty()
+                else -> {
+                    _state.update { it.copy(copyNeedsTextOnly = true, problem = "服务当前附件与草稿基准无法核对，可选择只另存正文。") }
+                    return@store null
+                }
+            }
+            val files = attachments.map { file ->
                 val bytes = try { java.util.Base64.getDecoder().decode(file.data) } catch (_: IllegalArgumentException) {
                     throw ReadingProblem(ReadingProblem.Kind.UNREADABLE)
                 }
@@ -207,7 +228,8 @@ class DocumentEditor internal constructor(private val id: String, private val co
             }
             keep()
         } catch (problem: LocalLibrary.Problem) {
-            _state.update { it.copy(saving = false, conflict = problem.kind == LocalLibrary.Problem.Kind.CHANGED,
+            _state.update { it.copy(saving = false, conflict = it.conflict || problem.kind == LocalLibrary.Problem.Kind.CHANGED,
+                                    copyNeedsTextOnly = it.copyNeedsTextOnly || remote && problem.kind in setOf(LocalLibrary.Problem.Kind.TOO_LARGE, LocalLibrary.Problem.Kind.TOO_MANY),
                                     problem = problem.words.takeIf { problem.kind != LocalLibrary.Problem.Kind.CHANGED }) }
             keep()
         }

@@ -12,6 +12,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
@@ -1014,6 +1015,16 @@ let x = 1
         shot("89-large-mine")
     }
 
+    @Test @Config(qualifiers = "zh-rCN-w850dp-h900dp-night-xhdpi")
+    fun theWideDarkTodayUsesOneLeftMargin() {
+        start()
+        waitFor("还没有资料")
+        fun left(text: String) = screen.onAllNodesWithText(text).fetchSemanticsNodes().first().boundsInRoot.left
+        assertEquals(left("今天"), left("选一个模型，才能写今日简报"), 1f)
+        assertEquals(left("今天"), left("开始"), 1f)
+        shot("wide-dark-today-aligned")
+    }
+
     @Test fun theNightCanBeChosenWhateverTheSystemShows() {
         shared("夜里读的文章", long, "news.example.com")
         start()
@@ -1867,11 +1878,12 @@ let x = 1
         screen.onNodeWithText("主题").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("4个")
         screen.onNodeWithText("近期新增").performClick()
-        waitFor("新增")
+        screen.onNodeWithText("近期新增").assertIsSelected()
         screen.onNodeWithText("具身智能", substring = false).performClick()
         waitFor("机器人进工厂")
         screen.onNodeWithContentDescription("返回").performClick()
-        waitFor("新增")
+        waitFor("近期新增")
+        screen.onNodeWithText("近期新增").assertIsSelected()
         screen.onNodeWithText("概览").performClick()
         shot("104-topics")
         screen.onNodeWithText("相近主题").performClick()
