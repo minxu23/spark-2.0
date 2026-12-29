@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -437,20 +438,23 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
     // How much speaks for and against the judgement that waits.
     val counts = study?.reviews?.firstOrNull()?.let { (project, due) -> research?.let { evidenceLine(it, project.id, due.id) } }.orEmpty()
     val buttons: @Composable RowScope.() -> Unit = { PictureButton(R.drawable.search, "搜索") { place.search() } }
-    BluePage(rows, covered, "复盘", buttons) {
+    BluePage(rows, covered, "复盘", buttons, titleInset = reviewInset) {
         LazyColumn(Modifier.fillMaxSize(), rows, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
             item("top") {
-                BlueTop("复盘", buttons, open = lead.open, openName = "打开${lead.name}",
+                BlueTop("复盘", buttons, open = lead.open, openName = "打开${lead.name}", titleInset = reviewInset,
                         bar = if (session.episodes != null) ({ BlueField(total?.takeIf { it > 0 }?.let { "向${it}篇资料提问" } ?: "向资料库提问", send = true, startInset = reviewInset) { place.talk() } }) else null) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = reviewInset)) {
                         Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                            Text(lead.name, Modifier.weight(1f), Spark.colors.ink, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(lead.name, Modifier.weight(1f), Spark.colors.ink, fontWeight = FontWeight.Medium,
+                                style = Spark.status.copy(fontSynthesis = FontSynthesis.None), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (lead.isDue) Box(Modifier.size(7.dp).background(dueDot, CircleShape))
                             Text(lead.note, color = Spark.colors.ink, style = Spark.status, maxLines = 1)
                             if (lead.isDue) Icon(painterResource(R.drawable.chevron), null, Modifier.size(12.dp), Spark.colors.ink)
                         }
-                        Text(lead.words, Modifier.padding(top = 6.dp), Spark.colors.ink, fontSize = if (lead.words.length > 26) 21.sp else 25.sp, lineHeight = if (lead.words.length > 26) 28.sp else 34.sp,
-                             fontWeight = FontWeight.Bold, maxLines = if (lead.words.length > 26) 3 else 2, overflow = TextOverflow.Ellipsis)
+                        val isLong = lead.words.length > 26
+                        Text(lead.words, Modifier.padding(top = 6.dp), Spark.colors.ink,
+                             style = Blue.title.copy(fontSize = if (isLong) 21.sp else 25.sp, lineHeight = if (isLong) 28.sp else 34.sp),
+                             maxLines = if (isLong) 3 else 2, overflow = TextOverflow.Ellipsis)
                         if (lead.isDue && counts.isNotEmpty()) Text(counts, Modifier.padding(top = 14.dp), Spark.colors.muted, style = Spark.meta)
                     }
                 }

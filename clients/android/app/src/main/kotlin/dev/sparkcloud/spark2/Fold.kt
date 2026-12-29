@@ -46,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -139,9 +140,7 @@ internal fun Place.canShowOverviewRail(connection: Connection): Boolean {
     val page = look
     if (page != null) return page == Side.Notes || page == Side.RecentReads || page == Side.Reports || page == Side.Topics
     // The local media directory uses the full width and places its cover rail itself.
-    return tab != Place.Tab.SHELF || !connection.isLocal || part?.let {
-        it.category in GATHERED && it == ShelfFilter(category = it.category)
-    } != true
+    return tab != Place.Tab.SHELF || !connection.isLocal || part?.mediaDirectory == null
 }
 
 internal fun Place.overviewRailWidth(connection: Connection, whole: Dp): Dp =
@@ -168,7 +167,7 @@ internal fun Beside(connection: Connection, place: Place, isShelf: Boolean, page
                     Box(Modifier.weight(1f)) {
                         CompositionLocalProvider(LocalTop provides TopRoom(wide, if (hasAside) ({ PictureButton(R.drawable.aside, if (shown) "收起右栏" else "显示右栏") { place.aside = !shown } }) else null, isCard = true), content = page)
                     }
-                    if (shown) Row(Modifier.width(wide).background(Spark.colors.paper)) {
+                    if (shown) Row(Modifier.width(wide).background(Spark.colors.paper).testTag("overview-rail")) {
                         VerticalDivider(color = Spark.colors.rule)
                         OverviewRail(connection, place, Modifier.padding(horizontal = 24.dp).padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + TOP), low)
                     }

@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -139,7 +140,7 @@ fun DueDot(modifier: Modifier) = Box(modifier.size(7.dp).background(Spark.colors
 @Composable
 fun TabBar(place: Place, modifier: Modifier) {
     val isDue = hasDueReview()
-    Row(modifier.widthIn(max = 460.dp).fillMaxWidth().floating(9.dp)
+    Row(modifier.widthIn(max = 460.dp).fillMaxWidth().testTag("main-dock").floating(9.dp)
             .pointerInput(Unit) { detectTapGestures {} }.heightIn(min = 62.dp).padding(4.dp).selectableGroup()) {
         // Large letters would push each other out. The picture and the place say the same.
         val small = LocalDensity.current.fontScale.coerceAtMost(1.3f) / LocalDensity.current.fontScale

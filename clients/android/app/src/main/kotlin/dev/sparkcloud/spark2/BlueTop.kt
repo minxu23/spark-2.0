@@ -54,6 +54,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -74,6 +75,7 @@ object Blue {
     const val WASH = 640
     /** The widest a page gets: 660 between its margins. */
     val widest = 702.dp
+    val title = Spark.title.copy(fontWeight = FontWeight.SemiBold, fontSynthesis = FontSynthesis.None)
 }
 
 private val blueField: Color @Composable get() = if (Spark.colors.isDark) Spark.colors.bar else Spark.colors.soft
@@ -93,7 +95,7 @@ private fun wash(colors: SparkColors): Array<Pair<Float, Color>> {
 @Composable
 fun BluePage(
     rows: LazyListState, covered: Boolean, title: String, buttons: @Composable RowScope.() -> Unit, modifier: Modifier = Modifier,
-    content: @Composable BoxScope.() -> Unit,
+    titleInset: Dp = 0.dp, content: @Composable BoxScope.() -> Unit,
 ) = BoxWithConstraints(modifier.fillMaxSize()) {
     val colors = Spark.colors
     val density = LocalDensity.current
@@ -128,10 +130,10 @@ fun BluePage(
                 // The large title of a wide window stands a little lower, as in [BlueTop].
                 val lower = if (isCard) 12.dp else 0.dp
                 Box(Modifier.fillMaxWidth().ground(bar).padding(top = lower), Alignment.TopCenter) {
-                    Row(Modifier.widthIn(max = Blue.widest).fillMaxWidth().heightIn(min = 51.dp).padding(horizontal = Blue.margin),
+                    Row(Modifier.widthIn(max = Blue.widest).fillMaxWidth().heightIn(min = 51.dp).padding(horizontal = Blue.margin + titleInset),
                         Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                         Text(title, Modifier.weight(1f).semantics { heading() }, colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                             style = if (isCard) Spark.title else Spark.title.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold))
+                             style = if (isCard) Blue.title else Blue.title.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold))
                         Buttons(buttons)
                         room.button?.let { Buttons { it() } }
                     }
@@ -158,7 +160,7 @@ private fun growth(scale: Float) = when { scale <= 1.3f -> 1f; scale <= 1.6f -> 
 fun BlueTop(
     title: String, buttons: @Composable RowScope.() -> Unit,
     open: (() -> Unit)? = null, openName: String = "",
-    bar: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
+    bar: (@Composable () -> Unit)? = null, titleInset: Dp = 0.dp, content: @Composable ColumnScope.() -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     val room = LocalTop.current
     val isWide = maxWidth >= 600.dp || room.isCard
@@ -168,8 +170,8 @@ fun BlueTop(
     val height = if (isWide) top + 63.dp + (Blue.WIDE_BODY * grown).dp else (Blue.PHONE * grown).dp
     Column(Modifier.align(Alignment.TopCenter).widthIn(max = Blue.widest).fillMaxWidth().height(height)
         .padding(start = Blue.margin, end = Blue.margin, top = top, bottom = Blue.FOOT.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 51.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f).semantics { heading() }, Spark.colors.ink, style = Spark.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.fillMaxWidth().heightIn(min = 51.dp).padding(horizontal = titleInset), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f).semantics { heading() }, Spark.colors.ink, style = Blue.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Buttons(buttons)
             room.button?.let { Buttons { it() } }
         }

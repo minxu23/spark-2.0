@@ -170,6 +170,8 @@ fun Entry(title: String, icon: Int? = null, detail: String = "", /** What it is,
 
 /** The categories that stand as buttons on the shelf: what they hold is gathered by event or programme. */
 internal val GATHERED = listOf("会议", "播客")
+internal val ShelfFilter.mediaDirectory: String?
+    get() = category.takeIf { it in GATHERED && this == ShelfFilter(category = it) }
 /** The categories as the card of the shelf lists them, under 「稍后再读」. */
 internal val LISTED = listOf("随手记", "剪藏", "论文", "信息", "报告", "简报")
 
@@ -201,7 +203,7 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
     val work = remember(list) { RowWork() }
     if (part.list == ShelfFilter.Collected.CLOUD) return CloudPage(connection, place, covered, siblings(part, connection, place, (facets.value?.lists?.shared ?: 0) > 0))
     // Meetings and programmes stand as such, not every text by itself. Only the library of this phone has all of them at once.
-    val gathered = part.category.takeIf { (it == "会议" || it == "播客") && part == ShelfFilter(category = it) && connection.isLocal }
+    val gathered = part.mediaDirectory.takeIf { connection.isLocal }
     val archive = gathered != null && place.picks["media.archive"] == gathered
     val back = { if (archive) place.picks.remove("media.archive") else place.open(null); Unit }
     if (gathered != null && !archive) return GatheredPages(connection, place, gathered, covered) {
