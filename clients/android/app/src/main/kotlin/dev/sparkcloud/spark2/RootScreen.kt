@@ -286,12 +286,13 @@ class Place {
             Over.Trash -> box.putString("over", "trash")
             Over.Feeds -> box.putString("over", "feeds")
             Over.Jobs -> box.putString("over", "jobs")
+            Over.Inbox -> box.putString("over", "inbox")
             is Over.Assistant -> box.putString("over", "assistant")
             Over.Style -> box.putString("over", "style")
             Over.Licenses -> box.putString("over", "licenses")
             is Over.Ask -> { box.putString("over", "ask"); box.putString("id", now.id) }
             is Over.Edit -> { box.putString("over", "edit"); box.putString("id", now.id) }
-            is Over.Tasks, Over.Inbox, is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, Over.Spending, Over.FocusSettings, Over.Orgs, is Over.OfResearch, null -> Unit
+            is Over.Tasks, is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, Over.Spending, Over.FocusSettings, Over.Orgs, is Over.OfResearch, null -> Unit
         }
     }
 
@@ -314,7 +315,7 @@ class Place {
         box.getStringArray("gathering")?.let { (name, of) -> gathering = name; track = of.ifEmpty { null } }
         cloudCategory = box.getString("cloud category").orEmpty()
         for (tab in Tab.entries) box.getStringArray("find ${tab.name}")?.let { (category, source, list, words) -> finds[tab] = Find(ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)), words) }
-        over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "style" -> Over.Style; "licenses" -> Over.Licenses; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); "ask" -> box.getString("id")?.let(Over::Ask); else -> null }
+        over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "inbox" -> Over.Inbox; "style" -> Over.Style; "licenses" -> Over.Licenses; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); "ask" -> box.getString("id")?.let(Over::Ask); else -> null }
     }
 
     /** The first row of each list when it was last shown. */

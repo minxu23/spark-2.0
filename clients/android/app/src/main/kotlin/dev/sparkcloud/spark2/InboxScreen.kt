@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -18,12 +19,8 @@ import dev.sparkcloud.spark2.core.Clip
 import dev.sparkcloud.spark2.core.Inbox
 import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.WebAddress
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 internal fun InboxScreen(session: MobileSession, place: Place) {
@@ -32,20 +29,21 @@ internal fun InboxScreen(session: MobileSession, place: Place) {
     val rows by inbox.rows.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var selected by remember { mutableStateOf<String?>(null) }
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val row = rows.firstOrNull { it.id == selected }
-    var adding by remember { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var loadedDraft by rememberSaveable { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf<Inbox.Draft?>(null) }
-    var title by remember { mutableStateOf("") }
-    var text by remember { mutableStateOf("") }
-    var address by remember { mutableStateOf("") }
+    var title by rememberSaveable { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf("") }
+    var address by rememberSaveable { mutableStateOf("") }
     var preview by remember(connection, selected) { mutableStateOf<Inbox.Preview?>(null) }
     var working by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     val back = {
         when {
             adding -> adding = false
-            selected != null -> selected = null
+            selected != null -> { selected = null; loadedDraft = null }
             else -> place.over = null
         }
         problem = null
@@ -65,35 +63,36 @@ internal fun InboxScreen(session: MobileSession, place: Place) {
         }
     }
 
-    LaunchedEffect(inbox) { act { inbox.refresh() } }
+    LaunchedEffect(inbox, connection) {
+        try { inbox.refresh() }
+        catch (stopped: CancellationException) { throw stopped }
+        catch (_: Exception) { problem = "收件箱暂时读不出来。" }
+    }
     LaunchedEffect(row?.id, row?.revision) {
         draft = null
         row?.let {
             try {
                 draft = inbox.draft(it)
-                title = draft?.title.orEmpty()
-                text = draft?.body.orEmpty()
+                val version = "${it.id}:${it.revision}"
+                if (loadedDraft != version) {
+                    title = draft?.title.orEmpty()
+                    text = draft?.body.orEmpty()
+                    loadedDraft = version
+                }
             } catch (stopped: CancellationException) { throw stopped }
             catch (_: Exception) { problem = "草稿或附件暂时读不出来。" }
         }
     }
+    var exportId by rememberSaveable { mutableStateOf<String?>(null) }
+    var exportRevision by rememberSaveable { mutableIntStateOf(0) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        val value = draft
-        if (uri != null && value != null) act {
-            withContext(Dispatchers.IO) {
-                val output = checkNotNull(context.contentResolver.openOutputStream(uri))
-                ZipOutputStream(output).use { zip ->
-                    zip.putNextEntry(ZipEntry("article.md"))
-                    zip.write(("# " + value.title + "\n\n" + value.body).toByteArray())
-                    zip.closeEntry()
-                    value.files.forEachIndexed { index, file ->
-                        val name = file.name.substringAfterLast('/').substringAfterLast('\\').ifBlank { "file" }
-                        zip.putNextEntry(ZipEntry("attachments/${index + 1}-$name"))
-                        zip.write(file.data)
-                        zip.closeEntry()
-                    }
-                }
-            }
+        val id = exportId
+        val revision = exportRevision
+        exportId = null
+        if (uri != null && id != null) act {
+            inbox.refresh()
+            val value = checkNotNull(inbox.rows.value.firstOrNull { it.id == id && it.revision == revision })
+            inbox.export(value) { checkNotNull(context.contentResolver.openOutputStream(uri)) }
         }
     }
 
@@ -128,6 +127,8 @@ internal fun InboxScreen(session: MobileSession, place: Place) {
                         Text(row.title)
                         row.address?.let { Meta(it) }
                         Meta(when {
+                            !row.readable -> "提交记录暂不可读"
+                            row.target == "local" -> "已收录到本机"
                             row.sent -> "已提交"
                             row.pending -> "待核对回执"
                             else -> "本机草稿"
@@ -141,11 +142,14 @@ internal fun InboxScreen(session: MobileSession, place: Place) {
                         }
                         draft?.let { item ->
                             if (item.files.isNotEmpty()) Meta(item.files.joinToString("、") { it.name })
-                            PlainButton("导出正文和附件") { export.launch("Spark-inbox.zip") }
+                            PlainButton("导出正文和附件") { exportId = row.id; exportRevision = row.revision; export.launch("Spark-inbox.zip") }
+                            if (!working && row.readable && !row.sent && !row.pending) PlainButton("存进本机资料库") {
+                                act { inbox.keepLocally(row) }
+                            }
                         }
                         val service = connection
                         val unchanged = row.pending || (title == draft?.title && text == draft?.body)
-                        if (service != null && !row.sent && unchanged && !working) {
+                        if (service != null && row.readable && !row.sent && unchanged && !working) {
                             PlainButton(if (row.pending) "核对回执" else "预览提交为资料") {
                                 act { preview = inbox.preview(service, row, episode = false) }
                             }
@@ -179,9 +183,10 @@ internal fun InboxScreen(session: MobileSession, place: Place) {
         }, { PlainButton("返回") { preview = null } }, { Text(offer.label) }, {
             Text(when {
                 terms == null -> "新建一篇只有你能看的资料。"
+                terms.remaining <= 0 -> "今天的任务次数已用完。"
                 !allowed -> "当前服务条件不支持手机提交。"
                 else -> "只取字幕，结果仅自己可见。剩余 ${terms.remaining} 次。" +
-                    (terms.ownModel?.let { "使用 $it，费用由模型服务商向你收取。" } ?: "无需付费模型。")
+                    (terms.ownModel?.let { "使用 ${listOfNotNull(terms.provider, it).joinToString(" / ")}，费用由模型服务商向你收取。" } ?: "无需付费模型。")
             })
         })
     }

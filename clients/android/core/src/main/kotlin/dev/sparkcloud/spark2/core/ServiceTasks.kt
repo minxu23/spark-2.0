@@ -20,15 +20,22 @@ data class ServiceJob(val id: String, val state: String, val stage: String, val 
     val readable get() = state == "done" && execution?.actions?.contains("reader") == true
     val label get() = when (state) {
         "queued" -> if (execution?.waitReason == "worker_disabled") "排队中，服务尚未开启处理" else "排队中"
-        "running" -> if (stage == "summarize") "正在写小结" else "正在取得文稿"
+        "running" -> when (execution?.waitReason) {
+            "captions_pending" -> "字幕生成中"
+            "youtube_limited" -> "视频站点暂时限流"
+            else -> if (stage == "summarize") "正在写小结" else "正在取得文稿"
+        }
         "pausing" -> "正在暂停"
         "paused" -> "已暂停"
         "cancelling" -> "正在取消"
         "cancelled" -> "已取消"
-        "done" -> "已完成"
+        "done" -> if (execution?.waitReason == "captions_incomplete") "已完成，文稿不完整" else "已完成"
         "failed" -> when (execution?.waitReason) {
             "quota_exhausted" -> "失败，今天的次数已用完"
             "no_captions" -> "失败，未找到字幕"
+            "captions_pending" -> "字幕生成中，稍后再试"
+            "youtube_limited" -> "视频站点暂时限流"
+            "captions_incomplete" -> "现有文稿不完整"
             "model_unavailable" -> "模型不可用，文稿已保留"
             else -> "处理失败"
         }

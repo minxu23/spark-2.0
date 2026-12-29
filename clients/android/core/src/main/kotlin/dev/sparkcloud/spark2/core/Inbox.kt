@@ -2,6 +2,9 @@ package dev.sparkcloud.spark2.core
 
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,14 +20,14 @@ class Inbox internal constructor(private val session: MobileSession, private val
     @Serializable
     data class EpisodeOffer(val video: String, val result: String, val allowAudio: Boolean, val paidModel: Boolean,
                             val modelCost: Long, val audioUploadBytes: Long, val remaining: Int,
-                            val payer: String? = null, val model: String? = null) {
+                            val payer: String? = null, val model: String? = null, val provider: String? = null) {
         val ownModel get() = model?.takeIf { paidModel && payer == "member" && it.isNotBlank() }
         val acceptable get() = result == "private" && !allowAudio && modelCost == 0L && audioUploadBytes == 0L &&
             remaining > 0 && (!paidModel || ownModel != null)
     }
 
     data class Row(val id: String, val title: String, val address: String?, val revision: Int,
-                   val pending: Boolean, val sent: Boolean, val target: String?) {
+                   val pending: Boolean, val sent: Boolean, val target: String?, val readable: Boolean = true) {
         val video get() = address?.let(WebAddress::video)
     }
 
@@ -51,9 +54,13 @@ class Inbox internal constructor(private val session: MobileSession, private val
     suspend fun refresh() = gate.withLock { refreshRows() }
 
     private suspend fun refreshRows() {
-        _rows.value = library.all().asReversed().filterNot { it.archived }.map {
-            val sent = submission(it.id)
-            Row(it.id, it.title, it.link, it.rev, sent != null && sent.receipt == null, sent?.receipt != null, sent?.target?.service)
+        val current = session.connection.value?.let(::target)
+        _rows.value = library.all().asReversed().filterNot { it.archived }.mapNotNull {
+            val saved = try { submission(it.id) }
+                catch (_: IOException) { return@mapNotNull Row(it.id, it.title, it.link, it.rev, false, false, null, false) }
+                catch (_: IllegalArgumentException) { return@mapNotNull Row(it.id, it.title, it.link, it.rev, false, false, null, false) }
+            if (saved != null && saved.target.service != "local" && saved.target != current) null
+            else Row(it.id, it.title, it.link, it.rev, saved != null && saved.receipt == null, saved?.receipt != null, saved?.target?.service)
         }
     }
 
@@ -64,6 +71,8 @@ class Inbox internal constructor(private val session: MobileSession, private val
     }
 
     suspend fun draft(row: Row): Draft? = gate.withLock {
+        val saved = try { submission(row.id) } catch (_: IOException) { null } catch (_: IllegalArgumentException) { null }
+        if (saved != null && saved.target.service != "local" && saved.target != session.connection.value?.let(::target)) return@withLock null
         library.whole(row.id)?.let { Draft(it.title, it.body, it.files) }
     }
 
@@ -72,6 +81,38 @@ class Inbox internal constructor(private val session: MobileSession, private val
         check(submission(row.id) == null)
         library.save(row.id, row.revision, title, body)
         refreshRows()
+    }
+
+    suspend fun export(row: Row, open: () -> OutputStream) {
+        val draft = checkNotNull(draft(row))
+        withContext(session.background) {
+            val names = draft.files.map { it.name }
+            require(names.all { it.isNotBlank() && it !in listOf(".", "..") && '/' !in it && '\\' !in it && ':' !in it } &&
+                names.map(String::lowercase).distinct().size == names.size)
+            val article = generateSequence("article.md") { "inbox-$it" }.first { name -> names.none { it.equals(name, true) } }
+            ZipOutputStream(open()).use { zip ->
+                zip.putNextEntry(ZipEntry(article))
+                zip.write(("# " + draft.title + "\n\n" + draft.body).toByteArray())
+                zip.closeEntry()
+                draft.files.forEach { file ->
+                    zip.putNextEntry(ZipEntry(file.name))
+                    zip.write(file.data)
+                    zip.closeEntry()
+                }
+            }
+        }
+    }
+
+    suspend fun keepLocally(row: Row): String = gate.withLock {
+        check(submission(row.id) == null)
+        val entry = checkNotNull(library.entry(row.id))
+        check(entry.rev == row.revision)
+        val whole = checkNotNull(library.whole(row.id))
+        val local = checkNotNull(session.openLibrary())
+        val id = local.collect(Clip(whole.title, text = whole.body, files = whole.files, id = row.id), keepBody = true)
+        record(row.id, Submission(Target("local", "", "", ""), row.id, null, entry.rev, id))
+        refreshRows()
+        id
     }
 
     private fun target(connection: Connection) = Target(connection.service.key, connection.info.workspace,
@@ -123,12 +164,21 @@ class Inbox internal constructor(private val session: MobileSession, private val
         if (saved == null) record(id, asked)
         refreshRows()
         check(session.connection.value === connection && !connection.ended)
-        val result = if (whole == null) connection.writer.submitEpisode(asked.request, checkNotNull(asked.episode))
+        val result = try {
+            if (whole == null) connection.writer.submitEpisode(asked.request, checkNotNull(asked.episode))
         else {
             val label = if (entry.link == null) "随手记" else "剪藏"
             connection.writer.create(id, whole.title, whole.body, label, entry.link?.let(WebAddress::host).orEmpty(),
                 whole.files, asked.request)
             id
+        }
+        } catch (problem: ReadingProblem) {
+            if (saved == null && (problem.kind == ReadingProblem.Kind.UNREACHABLE ||
+                    problem.isRefusal(409) || problem.isRefusal(413) || problem.isRefusal(429))) {
+                withContext(session.background) { receipt(id).delete() }
+                refreshRows()
+            }
+            throw problem
         }
         record(id, asked.copy(receipt = result))
         refreshRows()

@@ -300,7 +300,10 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     internal suspend fun item(id: String, state: State? = null): ShelfItem? = work { entries[id]?.takeIf { !it.archived }?.let { row(it, state) } }
 
     /** Takes in something that was collected on this phone. The same item again is there already. */
-    suspend fun collect(clip: Clip): String {
+    suspend fun collect(clip: Clip): String = collect(clip, keepBody = false)
+
+    /** Restores a complete article whose body already describes its attachments. */
+    internal suspend fun collect(clip: Clip, keepBody: Boolean): String {
         if (clip.files.size > MOST_FILES) throw Problem(Problem.Kind.TOO_MANY)
         if (clip.files.sumOf { it.data.size.toLong() } + clip.text.length > MOST_BYTES) throw Problem(Problem.Kind.TOO_LARGE)
         if (clip.address == null && clip.files.isEmpty() && !SparkText.hasVisibleText(clip.text)) throw Problem(Problem.Kind.EMPTY)
@@ -310,8 +313,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             // A PDF alone is a paper, as in Spark 1.0. Beside words or other files it belongs to a note.
             val paper = names.singleOrNull()?.takeIf { clip.address == null && clip.text.isEmpty() && it.endsWith(".pdf", ignoreCase = true) }
             val title = clip.title.trim().firstPoints(TITLE_LIMIT)
-            val mark = digest(title, named.body)
-            val body = if (paper == null) named.body else named.body + "\n\n" + UNREAD
+            val words = if (keepBody && names == clip.files.map { it.name }) clip.text else named.body
+            val mark = digest(title, words)
+            val body = if (paper == null) words else words + "\n\n" + UNREAD
             var id = clip.id
             entries[id]?.let { known ->
                 if (known.collected == mark) return@work id
