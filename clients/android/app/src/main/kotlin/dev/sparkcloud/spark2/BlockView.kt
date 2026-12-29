@@ -105,7 +105,7 @@ fun BlockView(block: ArticleBlock, path: List<Int>, page: ReaderPage, state: Rea
             val back by page.reportReturn.collectAsStateWithLifecycle()
             Column {
                 back?.takeIf { it.section == state.section && path == listOf(it.chapter) }?.let { target ->
-                    PlainButton("返回阅读地图") { page.go(target.section, target.table) }
+                    PlainButton("返回阅读地图") { page.reopenReport(target) }
                 }
                 words(kind.text, path, Modifier.padding(top = gap * if (kind.level <= 2) 1.2f else 0.9f, bottom = gap * 0.4f), look.heading(kind.level))
             }
@@ -128,10 +128,12 @@ fun BlockView(block: ArticleBlock, path: List<Int>, page: ReaderPage, state: Rea
         // A row becomes a card, because the cells of a report are often whole paragraphs.
         is Kind.Table -> {
             val chapters = state.reportChapters(path, kind)
-            // Keep the raw table as the default for resumed positions and search jumps.
-            var preview by remember(page, state.section, state.jump, path, kind) { mutableStateOf(false) }
+            val opened by page.openedReport.collectAsStateWithLifecycle()
+            val preview = opened == (state.section to path.first())
             if (chapters.isNotEmpty()) {
-                PlainButton(if (preview) "查看原表与划线" else "阅读地图") { preview = !preview }
+                PlainButton(if (preview) "查看原表与划线" else "阅读地图") {
+                    page.showReport(state.section, path.single(), !preview)
+                }
             }
             if (preview && chapters.isNotEmpty()) {
                 Column(Modifier.padding(bottom = below), Arrangement.spacedBy(6.dp)) {

@@ -221,7 +221,9 @@ private fun facts(batch: CloudBatch): String {
 internal fun CloudPage(connection: Connection, place: Place, covered: Boolean, siblings: List<Sibling>) {
     val part = ShelfFilter(list = ShelfFilter.Collected.CLOUD)
     // A meeting or a programme opens within this page, and the way back leads here.
-    if (place.gathering != null && place.cloudCategory.isNotEmpty()) return GatheredPages(connection, place, place.cloudCategory, covered) {}
+    if (place.cloudCategory.isNotEmpty() &&
+        (place.gathering != null || place.picks["media.directory"] == place.cloudCategory)
+    ) return GatheredPages(connection, place, place.cloudCategory, covered) {}
     val changes by connection.changes.collectAsStateWithLifecycle()
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
     val guests = remember(connection, changes) { connection.guests }

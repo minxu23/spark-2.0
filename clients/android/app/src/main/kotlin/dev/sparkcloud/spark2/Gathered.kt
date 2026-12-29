@@ -119,9 +119,8 @@ internal fun GatheredPages(connection: Connection, place: Place, category: Strin
                 else key(group.name) {
                     val index = remember(groups) { MediaIndex(groups.orEmpty()) }
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                        val wide = maxWidth >= 700.dp && LocalDensity.current.fontScale < 1.3f
-                        val side = minOf(maxWidth * .32f, 295.dp)
-                        val compactAside: (@Composable () -> Unit)? = if (wide) null else ({
+                        val side = mediaSidebarWidth(maxWidth, LocalDensity.current.fontScale)
+                        val compactAside: (@Composable () -> Unit)? = if (side != null) null else ({
                             MediaSidebar(connection, place, category, index, current = group, compact = true)
                         })
                         Row(Modifier.fillMaxSize()) {
@@ -129,7 +128,7 @@ internal fun GatheredPages(connection: Connection, place: Place, category: Strin
                                 if (category == "会议") MeetingPage(connection, place, group, compactAside)
                                 else ShowPage(connection, place, group, compactAside)
                             }
-                            if (wide) Column(Modifier.width(side).verticalScroll(rememberScrollState())) {
+                            if (side != null) Column(Modifier.width(side).verticalScroll(rememberScrollState())) {
                                 MediaSidebar(connection, place, category, index, current = group)
                             }
                         }

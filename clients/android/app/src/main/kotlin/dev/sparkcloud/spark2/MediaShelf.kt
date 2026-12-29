@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.sparkcloud.spark2.core.*
@@ -161,6 +162,9 @@ private fun Tiles(groups: List<Gathering>, columns: Int, meeting: Boolean, capti
     }
 }
 
+internal fun mediaSidebarWidth(width: Dp, fontScale: Float): Dp? =
+    if (width >= 700.dp && fontScale < 1.3f) minOf(width * .32f, 295.dp) else null
+
 @Composable
 internal fun MediaSidebar(connection: Connection, place: Place, category: String, index: MediaIndex,
                           current: Gathering? = null, lead: ShelfItem.Key? = null, compact: Boolean = false) {
@@ -177,6 +181,12 @@ internal fun MediaSidebar(connection: Connection, place: Place, category: String
         place.picks["media.directory"] = category
         place.track = null
         place.gathering = null
+    }
+
+    val openGroup: (Gathering) -> Unit = { group ->
+        place.track = null
+        place.gathering = group.name
+        place.shown = PAGE
     }
 
     @Composable
@@ -218,19 +228,11 @@ internal fun MediaSidebar(connection: Connection, place: Place, category: String
                 PlainButton("全部 ›", run = ::directory)
             }
             if (compact && current == null) {
-                Tiles(others.take(4), 4, meeting, caption = false) { group ->
-                    place.track = null
-                    place.gathering = group.name
-                    place.shown = PAGE
-                }
+                Tiles(others.take(4), 4, meeting, caption = false, open = openGroup)
             } else others.take(if (compact) 4 else 6).forEach { group ->
                 val count = if (meeting) "${group.talks.size}个议题" else "${group.talks.size + group.shorts.size}期"
                 Row(Modifier.fillMaxWidth().semantics { contentDescription = "${group.media.title}，$count" }
-                    .clickable(role = Role.Button) {
-                    place.track = null
-                    place.gathering = group.name
-                    place.shown = PAGE
-                }.padding(vertical = 7.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                    .clickable(role = Role.Button) { openGroup(group) }.padding(vertical = 7.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                     MediaCover(group.media, meeting, Modifier.size(42.dp))
                     Column(Modifier.weight(1f)) {
                         Text(group.media.title, style = Spark.row)
@@ -271,8 +273,8 @@ internal fun ColumnScope.MediaShelf(connection: Connection, place: Place, catego
         return
     }
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-        val side = minOf(maxWidth * .32f, 295.dp)
-        val wide = maxWidth >= 700.dp && LocalDensity.current.fontScale < 1.3f
+        val side = mediaSidebarWidth(maxWidth, LocalDensity.current.fontScale)
+        val wide = side != null
         if (directory) {
             val query = place.picks["media.query"].orEmpty()
             val found = remember(data, query) { data.sources.filter { it.media.title.contains(query.trim(), true) || it.name.contains(query.trim(), true) } }
@@ -306,7 +308,7 @@ internal fun ColumnScope.MediaShelf(connection: Connection, place: Place, catego
                         items(data.rows, key = { "media ${it.talk.key}" }) { row -> TalkRow(connection, place, row.talk, recentSource = row.group.media.title) }
                     }
                 }
-                if (wide) Column(Modifier.width(side).verticalScroll(rememberScrollState())) {
+                if (side != null) Column(Modifier.width(side).verticalScroll(rememberScrollState())) {
                     MediaSidebar(connection, place, category, data, lead = lead?.row?.talk?.key)
                 }
             }

@@ -154,20 +154,17 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         fun meetingDetails(): Map<Int, String> {
             val field = Regex("""(视频链接|链接|时长|播出时间|发言人|演讲者|说明)[：:]\s*(.+)""")
             val details = linkedMapOf<Int, String>()
-            var caption = false
             for ((index, block) in current.take(10).withIndex()) {
                 val kind = block.kind
-                if (index == 0 && kind is ArticleBlock.Kind.Heading && kind.text == "整理") {
-                    details[index] = ""
-                    continue
-                }
+                if (index == 0 && kind is ArticleBlock.Kind.Heading && kind.text == "整理") continue
                 if (kind !is ArticleBlock.Kind.Item || kind.depth != 0) break
                 val match = field.matchEntire(ArticleText.plain(kind.text)) ?: break
-                val label = match.groupValues[1]
-                if (label in listOf("时长", "发言人", "演讲者", "视频链接")) caption = true
-                details[index] = match.groupValues[2].takeIf { label in listOf("发言人", "演讲者", "时长") }.orEmpty()
+                if (match.groupValues[1] in listOf("发言人", "演讲者", "时长")) {
+                    details[index] = match.groupValues[2]
+                }
             }
-            return details.takeIf { caption && it.size in 2 until current.size } ?: emptyMap()
+            // Keep dates, links and other original facts visible. Only these repeated facts collapse.
+            return details.takeIf { it.isNotEmpty() && it.size < current.size } ?: emptyMap()
         }
 
         fun containsMarks(block: Int): Boolean = record.highlights.any { mark ->
@@ -383,6 +380,18 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     private val _reportReturn = MutableStateFlow<ReportReturn?>(null)
     val reportReturn = _reportReturn.asStateFlow()
 
+    private val _openedReport = MutableStateFlow<Pair<ReadingSection, Int>?>(null)
+    val openedReport = _openedReport.asStateFlow()
+
+    fun reopenReport(target: ReportReturn) {
+        go(target.section, target.table)
+        _openedReport.value = target.section to target.table
+    }
+
+    fun showReport(section: ReadingSection, block: Int, show: Boolean) {
+        _openedReport.value = if (show) section to block else null
+    }
+
     fun goFromReport(section: ReadingSection, table: Int, chapter: Int) {
         go(section, chapter)
         _reportReturn.value = ReportReturn(section, table, chapter)
@@ -391,6 +400,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     fun go(section: ReadingSection, block: Int, offset: Int = 0) {
         if (state.value.blocks[section]?.indices?.contains(block) != true) return
         _reportReturn.value = null
+        _openedReport.value = null
         val row = state.value.row(section, block, offset)
         places[section] = row
         _state.update { it.copy(section = section, jump = Jump(section, row, isAsked = true)) }
