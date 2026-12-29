@@ -537,6 +537,8 @@ class MobileSession(
     // The library of this phone
 
     val library: LocalLibrary? get() = standalone?.library
+    val inbox: Inbox? by lazy { library?.let { Inbox(this, File(it.root, "Inbox")) } }
+
     private var local: Connection? = null
     /** The subscriptions of this phone. */
     val subscriptions: Subscriptions? = standalone?.let { Subscriptions(it.library, it.feeds, this) }

@@ -90,6 +90,7 @@ class Place {
         data object Trash : Over
         data object Feeds : Over
         data object Jobs : Over
+        data object Inbox : Over
         class Tasks(val service: Connection) : Over
         /** [then] is what the person wanted to do when the model was missing, on the page [back]. */
         class Assistant(val then: (() -> Unit)? = null, val back: Over? = null) : Over
@@ -290,7 +291,7 @@ class Place {
             Over.Licenses -> box.putString("over", "licenses")
             is Over.Ask -> { box.putString("over", "ask"); box.putString("id", now.id) }
             is Over.Edit -> { box.putString("over", "edit"); box.putString("id", now.id) }
-            is Over.Tasks, is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, Over.Spending, Over.FocusSettings, Over.Orgs, is Over.OfResearch, null -> Unit
+            is Over.Tasks, Over.Inbox, is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, Over.Spending, Over.FocusSettings, Over.Orgs, is Over.OfResearch, null -> Unit
         }
     }
 
@@ -520,6 +521,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
         }
         if (connection != null) LeavingQuestion(connection, place)
         if (connection != null) when (val over = place.over) {
+            Place.Over.Inbox -> InboxScreen(session, place)
             Place.Over.Add -> AddScreen(connection, place, note)
             Place.Over.Trash -> TrashScreen(connection, place)
             Place.Over.Feeds -> session.subscriptions?.let { SubscriptionsScreen(session, it, place) }

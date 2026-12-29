@@ -74,6 +74,7 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
     // Changes to what the service has, which go there when it answers again.
     val waiting = service?.let { now -> now.store.stamp.collectAsStateWithLifecycle().value; now.sync.waiting }
     Group("内容") {
+        if (session.inbox != null) Line("收件箱") { place.over = Place.Over.Inbox }
         Line("订阅", feeds?.let { "${it}个" }.orEmpty()) { place.over = Place.Over.Feeds }
         Line("整理任务", jobs?.let { if (it == 0) "无" else "${it}个" }.orEmpty()) { place.over = Place.Over.Jobs }
         if (waiting != null) Line("待提交", if (waiting == 0) "无" else "${waiting}篇")
