@@ -78,6 +78,13 @@ object Blue {
     val widest = 702.dp
     // Text above rounded surfaces starts slightly inside their outer tangent.
     val opticalInset = 6.dp
+
+    @Composable
+    fun titleTop(isWide: Boolean): Dp {
+        val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        return if (isWide) status + 12.dp else maxOf(status + 8.dp, 54.dp)
+    }
+
     val cardInset = 14.dp
     val title = Spark.title.copy(fontWeight = FontWeight.SemiBold, fontSynthesis = FontSynthesis.None)
 }
@@ -168,9 +175,8 @@ fun BlueTop(
 ) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     val room = LocalTop.current
     val isWide = maxWidth >= 600.dp || room.isCard
-    val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val grown = growth(LocalDensity.current.fontScale)
-    val top = if (isWide) status + 12.dp else maxOf(status + 8.dp, 54.dp)
+    val top = Blue.titleTop(isWide)
     val height = if (isWide) top + 63.dp + (Blue.WIDE_BODY * grown).dp else (Blue.PHONE * grown).dp
     Column(Modifier.align(Alignment.TopCenter).widthIn(max = Blue.widest).fillMaxWidth().height(height)
         .padding(start = Blue.margin, end = Blue.margin, top = top, bottom = Blue.FOOT.dp)) {

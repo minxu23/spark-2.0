@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -44,9 +46,15 @@ import dev.sparkcloud.spark2.core.MobileSession
 
 @Composable
 fun MineScreen(session: MobileSession, connection: Connection, place: Place, add: () -> Unit) {
-    Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        MainTop("我的")
-        Page(Modifier.weight(1f)) { Panels(session, connection, place, add) }
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        val frame = Modifier.widthIn(max = Blue.widest).fillMaxWidth().padding(horizontal = Blue.margin)
+        Row(frame.padding(start = Blue.opticalInset, top = Blue.titleTop(Blue.wide)).heightIn(min = 51.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("我的", Modifier.weight(1f).semantics { heading() }, style = Blue.title)
+            LocalTop.current.button?.let { Buttons { it() } }
+        }
+        Column(frame.weight(1f).verticalScroll(rememberScrollState()).padding(top = 21.dp, bottom = 21.dp + LocalRoom.current),
+            Arrangement.spacedBy(20.dp)) { Panels(session, connection, place, add) }
     }
 }
 
@@ -60,7 +68,7 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
     val sync = session.librarySync.collectAsStateWithLifecycle().value?.state?.collectAsStateWithLifecycle()?.value
     LaunchedEffect(connection) { if (connection.hasFacets) connection.facets.load() }
     Text(listOfNotNull("本机资料库", total?.let { "${it}篇" }, service?.service?.title?.let { if (sync?.isOn == true && sync.problem == null && sync.last != null) "已与 $it 同步" else "已连接 $it" },
-                    session.mac?.state?.collectAsStateWithLifecycle()?.value?.takeIf { it.isPaired && it.last != null && it.problem == null }?.let { "已与 Mac 同步" }).joinToString("，"), color = Spark.colors.muted, style = Spark.status)
+                    session.mac?.state?.collectAsStateWithLifecycle()?.value?.takeIf { it.isPaired && it.last != null && it.problem == null }?.let { "已与 Mac 同步" }).joinToString("，"), Modifier.padding(start = Blue.opticalInset), color = Spark.colors.muted, style = Spark.status)
     notice?.let { Note(it) }
     LibrarySyncQuestion(session)
     service?.let { NoteSyncQuestion(it) }
@@ -123,18 +131,18 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
     }
     MacPanel(session, add)
     Group("关于") {
-        Line("版本", BuildConfig.VERSION_NAME)
+        Line("版本", "${BuildConfig.VERSION_NAME} Beta ${BuildConfig.VERSION_CODE}")
         Line("占用空间", size?.let { bytesText(it.bytes) }.orEmpty())
         if (connection.isLocal) Line("清理没有用到的文件") { place.over = Place.Over.Cleanup }
         Line("开源许可") { place.over = Place.Over.Licenses }
     }
-    Meta("本机资料库存在这台手机上，不会随手机备份。卸载 Spark 会一起删除，已经同步到服务的仍在服务上。")
+    Meta("本机资料库存在这台手机上，不会随手机备份。卸载 Spark 会一起删除，已经同步到服务的仍在服务上。", Modifier.padding(start = Blue.opticalInset))
 }
 
 /** Lines that belong together, under a small title. */
 @Composable
 private fun Group(title: String, content: @Composable () -> Unit) = Column {
-    Text(title, Modifier.padding(start = 14.dp, bottom = 7.dp).semantics { heading() }, color = Spark.colors.muted, style = Spark.note)
+    Text(title, Modifier.padding(start = Blue.opticalInset, bottom = 7.dp).semantics { heading() }, color = Spark.colors.muted, style = Spark.note)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Spark.colors.soft)) { content() }
 }
 

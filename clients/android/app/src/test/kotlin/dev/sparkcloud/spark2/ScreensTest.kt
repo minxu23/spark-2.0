@@ -569,6 +569,15 @@ let x = 1
     private fun outerLeft(label: String) = screen.onAllNodesWithText(label).fetchSemanticsNodes()
         .filter { it.config.getOrNull(SemanticsProperties.Role) != Role.Tab }.minOf { it.boundsInRoot.left }
 
+    private fun verifyMineEdge(edge: Float) {
+        waitFor("本机资料库")
+        for (label in listOf("我的", "内容", "设置")) assertEquals(label, edge, outerLeft(label), 1f)
+        val status = screen.onAllNodesWithText("本机资料库", substring = true).fetchSemanticsNodes()
+            .filter { it.boundsInRoot.width > 0f }.minBy { it.boundsInRoot.top }
+        assertEquals(edge, status.boundsInRoot.left, 1f)
+        assertEquals(edge - 12f, outerLeft("订阅"), 1f)
+    }
+
     private fun verifyDockCentres() {
         start()
         waitFor("收藏")
@@ -599,6 +608,7 @@ let x = 1
         screen.onNodeWithTag("overview-rail").assertDoesNotExist()
         assertEquals(root.center.x, dockCentre(), 2f)
         screen.onNode(dockTab and hasText("我的")).performClick()
+        verifyMineEdge((root.width - 702f * 2f).coerceAtLeast(0f) / 2f + 84f)
         assertEquals(root.center.x, dockCentre(), 2f)
     }
 
@@ -1094,7 +1104,17 @@ let x = 1
         shot("wide-dark-today-aligned")
     }
 
-    @Test fun phoneOverviewsShareTheShelfEdge() {
+    @Test fun phoneOverviewsShareTheShelfEdge() = checkOverviews(false)
+
+    @Test @Config(qualifiers = "zh-rCN-w411dp-h960dp-xhdpi")
+    fun foldCoverOverviewsShareTheShelfEdge() = checkOverviews(false, "fold-cover")
+
+    @Test @Config(qualifiers = "zh-rCN-w750dp-h832dp-xhdpi")
+    fun unfoldedOverviewsShareTheShelfEdge() = checkOverviews(true)
+
+    private fun checkOverviews(unfolded: Boolean, mode: String = if (unfolded) "inner" else "cover") {
+        fun titleTop(label: String) = screen.onAllNodesWithText(label).fetchSemanticsNodes()
+            .filter { it.config.getOrNull(SemanticsProperties.Role) != Role.Tab }.minBy { it.boundsInRoot.left }.boundsInRoot.top
         start()
         val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
         for (theme in listOf(DayNight.LIGHT, DayNight.DARK)) {
@@ -1104,20 +1124,28 @@ let x = 1
             // At xhdpi the 6dp optical inset is 12 physical pixels.
             val frame = outerLeft("搜索")
             val edge = frame + 12f
+            val top = titleTop("书架")
             assertEquals(edge, outerLeft("书架"), 1f)
             assertEquals(edge, outerLeft("分类"), 1f)
             assertEquals(frame, outerLeft("星标"), 1f)
-            shot("shelf-$theme")
+            shot("$mode-shelf-$theme")
             screen.onNode(tab and hasText("今天")).performClick()
             waitFor("还没有资料")
             assertEquals(frame, outerLeft("提问，或交代一件事"), 1f)
             for (label in listOf("今天", "开始", "还没有资料")) assertEquals(label, edge, outerLeft(label), 1f)
-            shot("today-$theme")
+            assertEquals("今天", top, titleTop("今天"), 1f)
+            shot("$mode-today-$theme")
             screen.onNode(tab and hasText("复盘")).performClick()
             waitFor("还没有研究项目")
             for (label in listOf("向资料库提问", "读书笔记")) assertEquals(label, frame, outerLeft(label), 1f)
             for (label in listOf("复盘", "还没有研究项目")) assertEquals(label, edge, outerLeft(label), 1f)
-            shot("review-$theme")
+            assertEquals("复盘", top, titleTop("复盘"), 1f)
+            shot("$mode-review-$theme")
+            screen.onNode(tab and hasText("我的")).performClick()
+            val width = screen.onRoot().fetchSemanticsNode().boundsInRoot.width
+            verifyMineEdge(if (unfolded) (width - 702f * 2f).coerceAtLeast(0f) / 2f + 84f else edge)
+            assertEquals("我的", top, titleTop("我的"), 1f)
+            shot("$mode-mine-$theme")
         }
     }
 
