@@ -130,18 +130,19 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
     var begun by remember(connection) { mutableStateOf<List<ShelfItem>>(emptyList()) }
     var arrived by remember(connection) { mutableStateOf(connection.lately) }
     var edition by remember(connection) { mutableStateOf<Edition?>(null) }
+    val hasInlinePicks = place.isRoomy || place.shape == Shape.OPEN
     // It may have been read to its end or moved to the trash.
-    LaunchedEffect(connection, stamp, changes, shown.items, place.today, place.isRoomy, names, rules) {
+    LaunchedEffect(connection, stamp, changes, shown.items, place.today, hasInlinePicks, names, rules) {
         begun = connection.begun().ifEmpty { listOfNotNull(connection.resumed()) }
         arrived = connection.arrivals()
         edition = connection.edition()
-        if (place.isRoomy) connection.pick()
+        if (hasInlinePicks) connection.pick()
     }
     LaunchedEffect(connection, stamp) { if (connection.hasFacets) connection.facets.load() }
     LaunchedEffect(list) { if (!list.state.value.loaded) list.reload() }
     val unread = facets.value?.lists?.unread
-    // The room of a wide window keeps the three to begin with.
-    val chosen = if (place.isRoomy) picks.orEmpty() else emptyList()
+    // The unfolded menu leaves room for recommendations in the main list.
+    val chosen = if (hasInlinePicks) picks.orEmpty() else emptyList()
     val isDone = unread == 0 && (facets.value?.total ?: 0) > 0
     LaunchedEffect(isDone, stamp) { if (isDone) connection.list(LATER).let { if (!it.state.value.loaded || it.isStale) it.reload() } }
     val isEmpty = shown.loaded && shown.items.isEmpty()
@@ -171,8 +172,8 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
                         Status(connection, place, if (isEmpty) "暂无资料" else unread?.let { if (it > 0) "${it}篇未读" else "全部已读" }, hasBrief = edition?.kind == Edition.Kind.BRIEF)
                         Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp, bottom = 8.dp).clipToBounds()) {
                             if (isEmpty) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("还没有资料", color = onBlue, style = Spark.heading)
-                                Text("点＋添加订阅、链接或随手记，也可以在别的应用里点「分享」收录。", color = onBlueFaint, style = Spark.status)
+                                Text("还没有资料", color = Spark.colors.ink, style = Spark.heading)
+                                Text("点＋添加订阅、链接或随手记，也可以在别的应用里点「分享」收录。", color = Spark.colors.muted, style = Spark.status)
                             } else edition?.let { found ->
                                 val kind = when (found.kind) {
                                     Edition.Kind.BRIEF -> "今日简报"
@@ -251,12 +252,12 @@ private fun CardWords(words: String, hasSources: Boolean, modifier: Modifier) {
     val size = if (small) 15.sp else 17.sp
     val discs = marks.map { it.groupValues[1] }.distinct().associateWith { number ->
         InlineTextContent(Placeholder(1.25.em, 1.em, PlaceholderVerticalAlign.TextCenter)) {
-            Box(Modifier.padding(horizontal = 1.dp).fillMaxSize().background(onBlue.copy(alpha = 0.22f), CircleShape), Alignment.Center) {
-                Text(number, color = onBlue, fontSize = 10.sp, lineHeight = 10.sp, fontWeight = FontWeight.SemiBold)
+            Box(Modifier.padding(horizontal = 1.dp).fillMaxSize().background(Spark.colors.ink.copy(alpha = 0.22f), CircleShape), Alignment.Center) {
+                Text(number, color = Spark.colors.ink, fontSize = 10.sp, lineHeight = 10.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
-    Text(text, modifier, onBlue, fontSize = size, lineHeight = if (small) 22.sp else 25.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, inlineContent = discs,
+    Text(text, modifier, Spark.colors.ink, fontSize = size, lineHeight = if (small) 22.sp else 25.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, inlineContent = discs,
          onTextLayout = { if (it.hasVisualOverflow) small = true })
 }
 
@@ -438,16 +439,16 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
         LazyColumn(Modifier.fillMaxSize(), rows, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
             item("top") {
                 BlueTop("复盘", buttons, open = lead.open, openName = "打开${lead.name}",
-                        bar = if (session.episodes != null) ({ BlueField(total?.let { "向${it}篇资料提问" } ?: "提问", R.drawable.review_discuss, send = true) { place.talk() } }) else null) {
+                        bar = if (session.episodes != null) ({ BlueField(total?.takeIf { it > 0 }?.let { "向${it}篇资料提问" } ?: "向资料库提问", R.drawable.review_discuss, send = true) { place.talk() } }) else null) {
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                        Text(lead.name, Modifier.weight(1f), onBlue, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(lead.name, Modifier.weight(1f), Spark.colors.ink, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (lead.isDue) Box(Modifier.size(7.dp).background(dueDot, CircleShape))
-                        Text(lead.note, color = onBlue, style = Spark.status, maxLines = 1)
-                        if (lead.isDue) Icon(painterResource(R.drawable.chevron), null, Modifier.size(12.dp), onBlue)
+                        Text(lead.note, color = Spark.colors.ink, style = Spark.status, maxLines = 1)
+                        if (lead.isDue) Icon(painterResource(R.drawable.chevron), null, Modifier.size(12.dp), Spark.colors.ink)
                     }
-                    Text(lead.words, Modifier.padding(top = 6.dp), onBlue, fontSize = if (lead.words.length > 26) 21.sp else 25.sp, lineHeight = if (lead.words.length > 26) 28.sp else 34.sp,
+                    Text(lead.words, Modifier.padding(top = 6.dp), Spark.colors.ink, fontSize = if (lead.words.length > 26) 21.sp else 25.sp, lineHeight = if (lead.words.length > 26) 28.sp else 34.sp,
                          fontWeight = FontWeight.Bold, maxLines = if (lead.words.length > 26) 3 else 2, overflow = TextOverflow.Ellipsis)
-                    if (lead.isDue && counts.isNotEmpty()) Text(counts, Modifier.padding(top = 14.dp), onBlueFaint, style = Spark.meta)
+                    if (lead.isDue && counts.isNotEmpty()) Text(counts, Modifier.padding(top = 14.dp), Spark.colors.muted, style = Spark.meta)
                 }
             }
             item("doors") {
@@ -463,11 +464,11 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                 val projects = study?.projects
                 Recent("最近的研究", research?.let { "新建研究项目" }, { place.over = Place.Over.NewProject() }) {
                     if (research == null) RecentNone(if (service == null) "连接 Spark 服务后可以使用" else "当前服务还不支持研究项目")
-                    else if (study?.problem != null) RecentNone(study.problem.orEmpty()) else if (projects?.isEmpty() == true) RecentNone("还没有研究项目")
+                    else if (study?.problem != null) RecentNone(study.problem.orEmpty())
                     // The judgement on the blue is not said again below.
-                    val onBlueNow = study?.reviews?.firstOrNull()
+                    val leadReview = study?.reviews?.firstOrNull()
                     if (research != null) projects?.take(2)?.forEach { one ->
-                        key(one.id) { ProjectRow(research, one, onBlueNow?.takeIf { it.first.id == one.id }?.second?.id) { place.look(Side.Project(one.id)) } }
+                        key(one.id) { ProjectRow(research, one, leadReview?.takeIf { it.first.id == one.id }?.second?.id) { place.look(Side.Project(one.id)) } }
                     }
                     AllRow("全部研究项目", projects?.size) { place.look(Side.Projects) }
                 }

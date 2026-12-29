@@ -78,7 +78,7 @@ fun Listing(connection: Connection, place: Place, covered: Boolean, other: (@Com
             val media = shelf && connection.isLocal && place.part?.let {
                 it.category in listOf("会议", "播客") && it == ShelfFilter(category = it.category)
             } == true
-            Beside(connection, place, !media && (look == null || look == Side.Notes || look == Side.RecentReads || look == Side.Reports || look == Side.Topics), list)
+            Beside(connection, place, shelf, !media && (look == null || look == Side.Notes || look == Side.RecentReads || look == Side.Reports || look == Side.Topics), list)
         } else key(find) { if (find.isForTopics) TopicSearch(connection, place, find, covered) else SearchScreen(connection, place, find, covered) }
     }
 
@@ -121,15 +121,15 @@ fun Status(connection: Connection, place: Place, count: String?, hasBrief: Boole
         feed?.progress != null -> Triple("正在检查订阅，${feed.progress!!.done}/${feed.progress!!.total}", Spark.colors.accent, news)
         programmes.isNotEmpty() -> Triple("${programmes.size}篇等待整理", Spark.colors.accent, jobs)
         brief == Episodes.BriefStatus.Writing -> Triple("正在写今日简报", Spark.colors.accent, jobs)
-        brief is Episodes.BriefStatus.Waiting -> Triple("简报稍后再写，${brief.why}", onBlueFaint, jobs)
+        brief is Episodes.BriefStatus.Waiting -> Triple("简报稍后再写，${brief.why}", Spark.colors.muted, jobs)
         brief is Episodes.BriefStatus.Failed -> Triple("简报没写成，${brief.why}", Spark.colors.warm, jobs)
-        brief == Episodes.BriefStatus.NeedsModel -> Triple("选一个模型，才能写今日简报", onBlueFaint, { place.over = Place.Over.Assistant() })
-        else -> Triple("${now.monthValue}月${now.dayOfMonth}日，${now.format(WEEKDAY)}" + (count?.let { " | $it" } ?: ""), onBlueFaint, null)
+        brief == Episodes.BriefStatus.NeedsModel -> Triple("选一个模型，才能写今日简报", Spark.colors.muted, { place.over = Place.Over.Assistant() })
+        else -> Triple("${now.monthValue}月${now.dayOfMonth}日，${now.format(WEEKDAY)}" + (count?.let { " | $it" } ?: ""), Spark.colors.muted, null)
     }
     val (words, color, open) = line
     // On the blue all words are white. One that tells of trouble has a sign before it.
     val isTrouble = color == Spark.colors.warm
-    val shown = if (isTrouble) color else onBlueFaint
+    val shown = if (isTrouble) color else Spark.colors.muted
     Row(Modifier.fillMaxWidth().then(if (open == null) Modifier else Modifier.clickable(role = Role.Button, onClick = open)).heightIn(min = 30.dp),
         Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
         Text((if (isTrouble) "⚠ " else "") + words, Modifier.weight(1f, fill = false), shown, style = Spark.status, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -519,7 +519,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
                                 Place.Tab.TODAY -> TodayScreen(connection, place, covered)
                                 Place.Tab.SHELF -> ShelfScreen(connection, place, covered)
                                 Place.Tab.REVIEW -> ReviewScreen(connection, place, covered)
-                                Place.Tab.MINE -> Beside(connection, place, hasAside = false) { MineScreen(session, connection, place) { adding = true } }
+                                Place.Tab.MINE -> Beside(connection, place, isShelf = false, hasAside = false) { MineScreen(session, connection, place) { adding = true } }
                             }
                         }
                         if (hasBar) {

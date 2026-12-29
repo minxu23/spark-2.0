@@ -1,6 +1,10 @@
 package dev.sparkcloud.spark2
 
 import androidx.activity.compose.LocalActivity
+import kotlinx.coroutines.launch
+import dev.sparkcloud.spark2.core.ShelfItem
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -134,7 +138,7 @@ private val TOP = 64.dp
 
 /** A page with what is recommended and the categories beside it, on the inner screen of a phone that folds. */
 @Composable
-internal fun Beside(connection: Connection, place: Place, /** Whether the page has such a column while the screen lies flat. */ hasAside: Boolean, page: @Composable () -> Unit) {
+internal fun Beside(connection: Connection, place: Place, isShelf: Boolean, /** Whether the page has such a column while the screen lies flat. */ hasAside: Boolean, page: @Composable () -> Unit) {
     val shape = place.shape
     if (!shape.isInner) return page()
     val low = LocalRoom.current
@@ -160,15 +164,15 @@ internal fun Beside(connection: Connection, place: Place, /** Whether the page h
                 Row(Modifier.fillMaxSize()) {
                     Box(Modifier.width(left)) { CompositionLocalProvider(LocalTop provides TopRoom(whole - left, null, isCard = true), content = page) }
                     CreaseLine(isUpright = true)
-                    if (hasAside) OverviewRail(connection, place, Modifier.weight(1f).padding(start = 8.dp, end = 26.dp)
-                        .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + TOP), low)
-                    else Box(Modifier.weight(1f))
+                    Column(Modifier.weight(1f).padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + TOP)) {
+                        HalfFoldSuggestions(connection, place, isShelf, Modifier.padding(start = 8.dp, end = 26.dp), low)
+                    }
                 }
             }
             else -> Column(Modifier.fillMaxSize()) {
                 Box(Modifier.height(high * place.crease - GAP / 2)) { CompositionLocalProvider(LocalRoom provides 21.dp, LocalTop provides TopRoom(0.dp, null, isCard = true), content = page) }
                 CreaseLine(isUpright = false)
-                if (hasAside) OverviewRail(connection, place, Modifier.padding(horizontal = 28.dp), low, twoColumns = true)
+                HalfFoldSuggestions(connection, place, isShelf, Modifier.padding(horizontal = 28.dp), low, isApart = true)
             }
         }
     }
@@ -185,7 +189,7 @@ private val shelfEntries = listOf(
 )
 
 @Composable
-private fun OverviewRail(connection: Connection, place: Place, modifier: Modifier, bottom: Dp, twoColumns: Boolean = false) {
+private fun OverviewRail(connection: Connection, place: Place, modifier: Modifier, bottom: Dp) {
     fun openReview(side: Side) {
         place.tab = Place.Tab.REVIEW
         place.open = null
@@ -194,42 +198,70 @@ private fun OverviewRail(connection: Connection, place: Place, modifier: Modifie
         place.look(side)
     }
 
-    val collection: @Composable () -> Unit = {
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = bottom)) {
         RailHeading("收藏")
-        if (connection.hasLists) {
-            for ((list, icon) in listOf(ShelfFilter.Collected.STARRED to R.drawable.star, ShelfFilter.Collected.LATER to R.drawable.later)) {
-                val filter = ShelfFilter(list = list)
-                SideLine(filter.title, icon = icon, isNow = place.tab == Place.Tab.SHELF && place.part == filter && place.look == null) { place.open(filter) }
-            }
-        }
+        ShelfRailLink(place, ShelfFilter(list = ShelfFilter.Collected.STARRED), R.drawable.star, connection.hasLists)
+        ShelfRailLink(place, ShelfFilter(list = ShelfFilter.Collected.LATER), R.drawable.later, connection.hasLists)
         val onReview = place.tab == Place.Tab.REVIEW
         SideLine("读书笔记", icon = R.drawable.notes, isNow = onReview && place.look == Side.Notes) { openReview(Side.Notes) }
         SideLine("最近阅读", icon = R.drawable.review_reading, isNow = onReview && place.look == Side.RecentReads) { openReview(Side.RecentReads) }
+        HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Spark.colors.rule)
+        RailHeading("书架")
+        shelfEntries.forEach { (name, icon) -> ShelfRailLink(place, ShelfFilter(category = name), icon, connection.hasFacets) }
     }
-    val shelves: @Composable () -> Unit = {
-        if (connection.hasFacets) {
-            RailHeading("书架")
-            shelfEntries.forEach { (name, icon) ->
-                val filter = ShelfFilter(category = name)
-                SideLine(name, icon = icon, isNow = place.tab == Place.Tab.SHELF && place.part == filter && place.look == null) { place.open(filter) }
-            }
-        }
-    }
+}
 
-    if (twoColumns) Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = bottom)) { collection() }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = bottom)) { shelves() }
-    } else Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = bottom)) {
-        collection()
-        if (connection.hasFacets) HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Spark.colors.rule)
-        shelves()
-    }
+@Composable
+private fun ShelfRailLink(place: Place, filter: ShelfFilter, icon: Int, enabled: Boolean) {
+    val selected = place.tab == Place.Tab.SHELF && place.part == filter && place.look == null
+    SideLine(filter.title, icon = icon, isNow = selected, enabled = enabled) { place.open(filter) }
 }
 
 @Composable
 private fun RailHeading(title: String) {
     Text(title, Modifier.padding(start = 10.dp, top = 5.dp, bottom = 6.dp).semantics { heading() },
         color = Spark.colors.muted, style = Spark.sub)
+}
+
+/** What to read next, and where else there is something. */
+@Composable
+private fun HalfFoldSuggestions(connection: Connection, place: Place, isShelf: Boolean, modifier: Modifier, low: Dp, /** Both parts beside each other. */ isApart: Boolean = false) {
+    val scope = rememberCoroutineScope()
+    val stamp by connection.store.stamp.collectAsStateWithLifecycle()
+    val changes by connection.changes.collectAsStateWithLifecycle()
+    val picks by connection.picks.collectAsStateWithLifecycle()
+    val facets by connection.facets.state.collectAsStateWithLifecycle()
+    val opened by produceState(emptyList<ShelfItem>(), connection, isShelf, stamp, changes) { if (isShelf) value = connection.opened() }
+    LaunchedEffect(connection, stamp, changes) {
+        connection.pick()
+        if (connection.hasFacets) connection.facets.load()
+    }
+    val chosen: @Composable () -> Unit = {
+        val all = picks.orEmpty()
+        if (all.isNotEmpty()) {
+            SideTitle("推荐") { if ((facets.value?.lists?.unread ?: 0) > 3) PlainLink("换一批") { scope.launch { connection.pick(others = true) } } }
+            all.forEach { SideItem(it.item, place) }
+        }
+    }
+    val other: @Composable () -> Unit = {
+        if (isShelf) {
+            if (opened.isNotEmpty()) { SideTitle("最近打开"); opened.forEach { SideItem(it, place) } }
+        } else if (connection.hasFacets) {
+            SideTitle("分类")
+            val counts = facets.value?.categories.orEmpty().associateBy { it.name }
+            // The lower half of the screen is wide and not high.
+            (GATHERED + LISTED).chunked(if (isApart) 2 else 1).forEach { names -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) { names.forEach { name -> Box(Modifier.weight(1f)) {
+                SideLine(name, counts[name]?.unread?.takeIf { it > 0 }?.toString()) { place.tab = Place.Tab.SHELF; place.open = null; place.endSearch(); place.leaveLooks(); place.open(ShelfFilter(category = name)) }
+            } }; if (isApart && names.size == 1) Box(Modifier.weight(1f)) } }
+        }
+    }
+    if (isApart) Row(modifier.fillMaxWidth(), Arrangement.spacedBy(48.dp)) {
+        for (part in if (isShelf) listOf(other, chosen) else listOf(chosen, other)) Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = low)) { part() }
+    } else Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = low)) {
+        if (isShelf) other()
+        chosen()
+        if (!isShelf) other()
+    }
 }
 
 @Composable
@@ -239,11 +271,19 @@ internal fun SideTitle(title: String, end: @Composable () -> Unit = {}) = Row(Mo
 }
 
 @Composable
-internal fun SideLine(title: String, detail: String? = null, isNow: Boolean = false, indent: Int = 0, icon: Int? = null, run: () -> Unit) =
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(if (isNow) Spark.colors.chosen else Color.Transparent).clickable(role = Role.Button, onClick = run).semantics { selected = isNow }.heightIn(min = 44.dp).padding(horizontal = 10.dp, vertical = 6.dp).padding(start = 10.dp * indent),
+private fun SideItem(item: ShelfItem, place: Place) = Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { place.show(item.key) }.padding(vertical = 9.dp), Arrangement.spacedBy(3.dp)) {
+    Text(item.title, style = Spark.note, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+    Meta(listOfNotNull(item.category?.ifEmpty { null }, item.source?.ifEmpty { null }).distinct().joinToString("，"))
+}
+
+@Composable
+internal fun SideLine(title: String, detail: String? = null, isNow: Boolean = false, indent: Int = 0, icon: Int? = null, enabled: Boolean = true, run: () -> Unit) =
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(if (isNow) Spark.colors.chosen else Color.Transparent).clickable(enabled = enabled, role = Role.Button, onClick = run).semantics { selected = isNow }.heightIn(min = 44.dp).padding(horizontal = 10.dp, vertical = 6.dp).padding(start = 10.dp * indent),
         Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         if (icon != null) Icon(painterResource(icon), null, Modifier.size(17.dp), if (isNow) Spark.colors.accent else Spark.colors.muted)
-        Text(title, Modifier.weight(1f), if (isNow) Spark.colors.accent else Spark.colors.ink, style = Spark.note, fontWeight = if (isNow) FontWeight.SemiBold else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        val color = if (!enabled) Spark.colors.muted else if (isNow) Spark.colors.accent else Spark.colors.ink
+        Text(title, Modifier.weight(1f), color, style = if (icon == null) Spark.note else Spark.body,
+            fontWeight = if (isNow) FontWeight.SemiBold else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         detail?.let { Meta(it) }
     }
 

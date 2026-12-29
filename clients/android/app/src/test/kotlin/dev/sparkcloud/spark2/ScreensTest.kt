@@ -1205,9 +1205,9 @@ let x = 1
         start()
         pair()
         screen.runOnUiThread { app.session.librarySync.value!!.turn(false) }
-        screen.onNodeWithText("书架").performClick()
+        click("书架")
         waitFor("全部资料")
-        screen.onNodeWithText("会议").performScrollTo().performClick()
+        click("会议")
         waitFor("我的会议")
         screen.onNodeWithContentDescription("合成大会 2026，3个议题").performClick()
         waitFor("选择")

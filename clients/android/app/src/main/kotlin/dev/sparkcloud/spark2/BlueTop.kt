@@ -76,8 +76,6 @@ object Blue {
     val widest = 702.dp
 }
 
-val onBlue: Color @Composable get() = Spark.colors.ink
-val onBlueFaint: Color @Composable get() = Spark.colors.muted
 private val blueField: Color @Composable get() = if (Spark.colors.isDark) Spark.colors.bar else Spark.colors.soft
 
 private fun wash(colors: SparkColors): Array<Pair<Float, Color>> {
