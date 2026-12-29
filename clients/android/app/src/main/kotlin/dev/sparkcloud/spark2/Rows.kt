@@ -387,7 +387,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
             Column(Modifier.background(if (isOpen) Spark.colors.side else Color.Transparent)
                        .combinedClickable(role = if (picked == null) Role.Button else Role.Checkbox, onLongClickLabel = if (canAct) "更多操作" else null, onLongClick = if (canAct) ({ menu = true }) else null,
                                           onClick = { if (picked == null) show() else work.toggle(item.key) })
-                       .semantics { if (picked != null) selected = isPicked }.padding(horizontal = 21.dp)) {
+                       .semantics { if (picked != null) selected = isPicked }.padding(horizontal = LocalRowSurface.current.inset)) {
                 Row(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 14.dp), Arrangement.spacedBy(12.dp)) {
                     if (picked != null) Icon(painterResource(if (isPicked) R.drawable.picked else R.drawable.unpicked), null, Modifier.size(24.dp), if (isPicked) Spark.colors.accent else Spark.colors.muted)
                     Column(Modifier.weight(1f)) {
@@ -410,7 +410,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
                         }
                     }
                 }
-                HorizontalDivider(color = Spark.colors.rule)
+                RowDivider()
             }
         }
         FingerMenu(menu, finger, { menu = false }) {
@@ -498,13 +498,13 @@ internal fun FoldedRow(connection: Connection, item: ShelfItem, rule: FoldRule?,
     var menu by remember { mutableStateOf(false) }
     var finger by remember { mutableStateOf(DpOffset.Zero) }
     Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().background(if (place.isRoomy && place.open == item.key) Spark.colors.side else Color.Transparent).finger { finger = it }) {
-        Column(Modifier.combinedClickable(role = Role.Button, onClickLabel = "打开其中的全部文章", onLongClickLabel = "更多操作", onLongClick = { menu = true }, onClick = open).padding(horizontal = 21.dp)) {
+        Column(Modifier.combinedClickable(role = Role.Button, onClickLabel = "打开其中的全部文章", onLongClickLabel = "更多操作", onLongClick = { menu = true }, onClick = open).padding(horizontal = LocalRowSurface.current.inset)) {
             Column(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 14.dp)) {
                 Text(rule?.name ?: source, style = Spark.row, fontWeight = if ((tally?.unread ?: 1) > 0) FontWeight.SemiBold else FontWeight.Normal)
                 Text(item.title, Modifier.padding(top = 3.dp), color = Spark.colors.muted, style = Spark.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 tally?.let { Meta("${it.count}篇" + if ((it.unread ?: 0) > 0) "，${it.unread}篇未读" else "", Modifier.padding(top = 6.dp)) }
             }
-            HorizontalDivider(color = Spark.colors.rule)
+            RowDivider()
         }
         FingerMenu(menu, finger, { menu = false }) { DropdownMenuItem({ Text("不再折成一行") }, { menu = false; connection.folded?.let { if (rule != null) it.remove(rule.id) else it.set(source, false) } }) }
     }

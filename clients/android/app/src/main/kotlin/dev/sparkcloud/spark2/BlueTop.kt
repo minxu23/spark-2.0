@@ -75,6 +75,7 @@ object Blue {
     const val WASH = 640
     /** The widest a page gets: 660 between its margins. */
     val widest = 702.dp
+    val cardInset = 14.dp
     val title = Spark.title.copy(fontWeight = FontWeight.SemiBold, fontSynthesis = FontSynthesis.None)
 }
 
@@ -95,7 +96,7 @@ private fun wash(colors: SparkColors): Array<Pair<Float, Color>> {
 @Composable
 fun BluePage(
     rows: LazyListState, covered: Boolean, title: String, buttons: @Composable RowScope.() -> Unit, modifier: Modifier = Modifier,
-    titleInset: Dp = 0.dp, content: @Composable BoxScope.() -> Unit,
+    content: @Composable BoxScope.() -> Unit,
 ) = BoxWithConstraints(modifier.fillMaxSize()) {
     val colors = Spark.colors
     val density = LocalDensity.current
@@ -130,7 +131,7 @@ fun BluePage(
                 // The large title of a wide window stands a little lower, as in [BlueTop].
                 val lower = if (isCard) 12.dp else 0.dp
                 Box(Modifier.fillMaxWidth().ground(bar).padding(top = lower), Alignment.TopCenter) {
-                    Row(Modifier.widthIn(max = Blue.widest).fillMaxWidth().heightIn(min = 51.dp).padding(horizontal = Blue.margin + titleInset),
+                    Row(Modifier.widthIn(max = Blue.widest).fillMaxWidth().heightIn(min = 51.dp).padding(horizontal = Blue.margin),
                         Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                         Text(title, Modifier.weight(1f).semantics { heading() }, colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
                              style = if (isCard) Blue.title else Blue.title.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold))
@@ -160,7 +161,7 @@ private fun growth(scale: Float) = when { scale <= 1.3f -> 1f; scale <= 1.6f -> 
 fun BlueTop(
     title: String, buttons: @Composable RowScope.() -> Unit,
     open: (() -> Unit)? = null, openName: String = "",
-    bar: (@Composable () -> Unit)? = null, titleInset: Dp = 0.dp, content: @Composable ColumnScope.() -> Unit,
+    bar: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     val room = LocalTop.current
     val isWide = maxWidth >= 600.dp || room.isCard
@@ -170,7 +171,7 @@ fun BlueTop(
     val height = if (isWide) top + 63.dp + (Blue.WIDE_BODY * grown).dp else (Blue.PHONE * grown).dp
     Column(Modifier.align(Alignment.TopCenter).widthIn(max = Blue.widest).fillMaxWidth().height(height)
         .padding(start = Blue.margin, end = Blue.margin, top = top, bottom = Blue.FOOT.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 51.dp).padding(horizontal = titleInset), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 51.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f).semantics { heading() }, Spark.colors.ink, style = Blue.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Buttons(buttons)
             room.button?.let { Buttons { it() } }
@@ -185,7 +186,7 @@ fun BlueTop(
 @Composable
 fun PaperTile(title: String, icon: Int, words: String, modifier: Modifier, isOffline: Boolean = false, run: () -> Unit) {
     val colors = Spark.colors
-    Row(modifier.clip(RoundedCornerShape(16.dp)).background(colors.soft).clickable(role = Role.Button, onClick = run).heightIn(min = 50.dp).padding(horizontal = 14.dp),
+    Row(modifier.clip(RoundedCornerShape(16.dp)).background(colors.soft).clickable(role = Role.Button, onClick = run).heightIn(min = 50.dp).padding(horizontal = Blue.cardInset),
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Icon(painterResource(icon), null, Modifier.size(21.dp), if (isOffline) colors.muted else colors.accent)
         Text(title, Modifier.weight(1f), style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -195,8 +196,8 @@ fun PaperTile(title: String, icon: Int, words: String, modifier: Modifier, isOff
 
 /** The long box of a page, which opens where the words are written. [send] is what stands at its end. */
 @Composable
-fun BlueField(words: String, icon: Int? = null, send: Boolean = false, startInset: Dp = 17.dp, run: () -> Unit) = Row(
-    Modifier.fillMaxWidth().clip(CircleShape).background(blueField).border(1.dp, Spark.colors.rule, CircleShape).clickable(role = Role.Button, onClick = run).heightIn(min = Blue.BAR.dp).padding(start = startInset, end = if (send) 7.dp else 16.dp),
+fun BlueField(words: String, icon: Int? = null, send: Boolean = false, run: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clip(CircleShape).background(blueField).border(1.dp, Spark.colors.rule, CircleShape).clickable(role = Role.Button, onClick = run).heightIn(min = Blue.BAR.dp).padding(start = 16.dp, end = if (send) 7.dp else 16.dp),
     Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
     if (icon != null) Icon(painterResource(icon), null, Modifier.size(21.dp), Spark.colors.muted)
     Text(words, Modifier.weight(1f), Spark.colors.muted, style = Spark.body, maxLines = 1, overflow = TextOverflow.Ellipsis)

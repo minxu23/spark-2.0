@@ -154,8 +154,8 @@ fun SearchButton(title: String = "搜索", icon: Int = R.drawable.search, open: 
 
 /** One line that leads to another page. */
 @Composable
-fun Entry(title: String, icon: Int? = null, detail: String = "", /** What it is, below its name. */ about: String = "", margin: androidx.compose.ui.unit.Dp = 21.dp, open: () -> Unit) =
-    Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(horizontal = margin)) {
+fun Entry(title: String, icon: Int? = null, detail: String = "", /** What it is, below its name. */ about: String = "", overview: Boolean = false, open: () -> Unit) =
+    Column(Modifier.widthIn(max = if (overview) Blue.widest else 708.dp).fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(horizontal = if (overview) Blue.margin else 21.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
             if (icon != null) Icon(painterResource(icon), null, Modifier.size(20.dp), Spark.colors.accent)
             Column(Modifier.weight(1f).padding(vertical = if (about.isEmpty()) 0.dp else 9.dp), Arrangement.spacedBy(2.dp)) {

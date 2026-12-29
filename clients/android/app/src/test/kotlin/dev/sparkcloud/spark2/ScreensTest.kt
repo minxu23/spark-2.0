@@ -588,8 +588,10 @@ let x = 1
         val left = leftOf("复盘")
         assertEquals(left, leftOf("还没有研究项目"), 1f)
         assertEquals(left, leftOf("写下一个判断"), 1f)
-        assertEquals(left, leftOf("向资料库提问"), 1f)
-        assertEquals(left, leftOf("读书笔记"), 1f)
+        fun outer(label: String) = screen.onAllNodesWithText(label).fetchSemanticsNodes().minOf { it.boundsInRoot.left }
+        assertEquals(left, outer("向资料库提问"), 1f)
+        assertEquals(left, outer("读书笔记"), 1f)
+        assertTrue(leftOf("读书笔记") > left)
         screen.onNodeWithText("会议").performClick()
         screen.onNodeWithTag("overview-rail").assertDoesNotExist()
         assertEquals(root.center.x, dockCentre(), 2f)
@@ -1086,6 +1088,30 @@ let x = 1
         assertEquals(left("今天"), left("选一个模型，才能写今日简报"), 1f)
         assertEquals(left("今天"), left("开始"), 1f)
         shot("wide-dark-today-aligned")
+    }
+
+    @Test fun phoneOverviewsShareTheShelfEdge() {
+        start()
+        val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        fun left(label: String) = screen.onAllNodesWithText(label).fetchSemanticsNodes().minOf { it.boundsInRoot.left }
+        for (theme in listOf(DayNight.LIGHT, DayNight.DARK)) {
+            screen.runOnUiThread { app.appearance.look = theme }
+            screen.onNode(tab and hasText("书架")).performClick()
+            waitFor("稍后再读")
+            val edge = left("书架")
+            assertEquals(edge, left("分类"), 1f)
+            assertEquals(edge, left("搜索"), 1f)
+            assertEquals(edge, left("星标"), 1f)
+            shot("shelf-$theme")
+            screen.onNode(tab and hasText("今天")).performClick()
+            waitFor("还没有资料")
+            for (label in listOf("今天", "开始", "还没有资料", "提问，或交代一件事")) assertEquals(label, edge, left(label), 1f)
+            shot("today-$theme")
+            screen.onNode(tab and hasText("复盘")).performClick()
+            waitFor("还没有研究项目")
+            for (label in listOf("复盘", "还没有研究项目", "向资料库提问", "读书笔记")) assertEquals(label, edge, left(label), 1f)
+            shot("review-$theme")
+        }
     }
 
     @Test fun theNightCanBeChosenWhateverTheSystemShows() {
