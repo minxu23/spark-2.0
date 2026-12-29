@@ -72,6 +72,7 @@ struct RootView: View {
         .environment(\.isPhone, isPhone)
         .environment(\.hasRail, hasRail)
         .environment(\.tabs, tabs)
+        .environment(\.padWindowWidth, windowWidth)
         .environment(\.tabRoom, isPhone && !hasRail ? TabStrip.room(hasHomeLine: hasHomeLine) : 0)
         .background(Color.tone(.paper))
         .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.bottom > 0 } action: { hasHomeLine = $0 }

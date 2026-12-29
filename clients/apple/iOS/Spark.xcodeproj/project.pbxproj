@@ -5,6 +5,16 @@
 	};
 	objectVersion = 77;
 	objects = {
+		5A20A0000000000000000088 /* MeetingArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../macOS/Sources/SparkMac/MeetingArtwork.swift; sourceTree = SOURCE_ROOT; };
+		5A20A0000000000000000089 /* MeetingArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A20A0000000000000000088; };
+		5A20A0000000000000000086 /* PodcastCoverColor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../macOS/Sources/SparkMac/PodcastCoverColor.swift; sourceTree = SOURCE_ROOT; };
+		5A20A0000000000000000087 /* PodcastCoverColor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A20A0000000000000000086; };
+		5A20A0000000000000000084 /* MeetingCoverName.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../macOS/Sources/SparkMac/MeetingCoverName.swift; sourceTree = SOURCE_ROOT; };
+		5A20A0000000000000000085 /* MeetingCoverName.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A20A0000000000000000084; };
+		5A20A0000000000000000082 /* SquareCover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../macOS/Sources/SparkMac/SquareCover.swift; sourceTree = SOURCE_ROOT; };
+		5A20A0000000000000000083 /* SquareCover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A20A0000000000000000082; };
+		5A20A0000000000000000080 /* PodcastPattern.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../macOS/Sources/SparkMac/PodcastPattern.swift; sourceTree = SOURCE_ROOT; };
+		5A20A0000000000000000081 /* PodcastPattern.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A20A0000000000000000080; };
 		5A20A0000000000000000001 /* SparkMobile in Frameworks */ = {isa = PBXBuildFile; productRef = 5A20A0000000000000000002 /* SparkMobile */; };
 		5A20A0000000000000000021 /* math.js in Resources */ = {isa = PBXBuildFile; fileRef = 5A20A0000000000000000020 /* math.js */; };
 		5A20A0000000000000000023 /* math.css in Resources */ = {isa = PBXBuildFile; fileRef = 5A20A0000000000000000022 /* math.css */; };
@@ -49,6 +59,11 @@
 		5A20A0000000000000000026 /* Shared with the Mac */ = {
 			isa = PBXGroup;
 			children = (
+				5A20A0000000000000000080 /* PodcastPattern.swift */,
+				5A20A0000000000000000082 /* SquareCover.swift */,
+				5A20A0000000000000000084 /* MeetingCoverName.swift */,
+				5A20A0000000000000000086 /* PodcastCoverColor.swift */,
+				5A20A0000000000000000088 /* MeetingArtwork.swift */,
 				5A20A0000000000000000020 /* math.js */,
 				5A20A0000000000000000022 /* math.css */,
 				5A20A0000000000000000024 /* LICENSES.txt */,
@@ -207,6 +222,11 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5A20A0000000000000000089 /* MeetingArtwork.swift in Sources */,
+				5A20A0000000000000000087 /* PodcastCoverColor.swift in Sources */,
+				5A20A0000000000000000085 /* MeetingCoverName.swift in Sources */,
+				5A20A0000000000000000083 /* SquareCover.swift in Sources */,
+				5A20A0000000000000000081 /* PodcastPattern.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

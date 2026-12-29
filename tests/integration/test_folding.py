@@ -111,6 +111,21 @@ class FoldingCases:
         found = self.shelf()
         self.assertEqual({key for key in jobs if found[key]}, {"brief", "linked"})
 
+    def test_episode_length_on_the_shelf(self):
+        import sqlite3
+        from contextlib import closing
+        me = self.member("capabilities")["member"]
+        with closing(sqlite3.connect(self.path)) as db, db:
+            for key, media, feed in (("measured", 179, 200), ("edge", 180, None), ("feed", 0, 156), ("unknown", 0, 0)):
+                db.execute("INSERT INTO jobs(id,owner,state,created,payload,transcript,summary) VALUES(?,?,'done',1,'{}','正文','')",
+                           (key, me))
+                db.execute("INSERT INTO job_media VALUES(?,?,'[]')", (key, media))
+                if feed is not None:
+                    db.execute("INSERT INTO job_podcast VALUES(?,'','','',?,'')", (key, feed))
+        rows = {item["id"]: item for item in self.member("shelf")["items"]}
+        self.assertEqual({key: item.get("seconds") for key, item in rows.items()},
+                         {"measured": 179, "edge": 180, "feed": 156, "unknown": None})
+
     def test_most_of_a_source_is_not_hidden(self):
         keys = [self.put(f"Devlog {n:03}", "乙") for n in (1, 2, 3, 4)]
         self.assertFalse(any(self.shelf()[key] for key in keys))

@@ -7,7 +7,7 @@ import SparkCore
 /// before the first meeting is never named to the Mac.
 extension MacSync {
     /// True when the Mac has something new, so that its list is worth another look.
-    func upload(_ client: MacClient) async throws -> Bool {
+    func upload(_ client: MacClient, supportsReading: Bool) async throws -> Bool {
         guard let store = session?.local?.store else { return false }
         var sent = false, away = [Kept]()
         let states = store.states
@@ -47,6 +47,7 @@ extension MacSync {
                 }
                 if try await change(entry, client) { sent = true }
                 if try await note(entry, store, client) { sent = true }
+                if supportsReading, try await sendReading(entry, store, client) { sent = true }
                 if contents.pairs[entry.id]?.refused != nil || contents.pairs[entry.id]?.missed != nil { away.append(.init(id: entry.id, title: entry.title, files: [])) }
             } catch ReadingProblem.refused(503, "preparing") {
                 // The Mac looks through its library again. The rest goes with the next round.
@@ -171,6 +172,27 @@ extension MacSync {
     }
 
     // MARK: Marks, notes and choices
+
+    private func sendReading(_ entry: LocalLibrary.Entry, _ store: ReadingStore, _ client: MacClient) async throws -> Bool {
+        guard let pair = contents.pairs[entry.id], !pair.text.isEmpty, pair.rev == entry.rev,
+              pair.isHeld != true, let base = pair.base, pair.state != "?",
+              let reading = store.record(.init(kind: .doc, id: entry.id)).readingForMac,
+              reading.updated > (base.reading?.updated ?? 0) else { return false }
+        let value: [String: any Sendable] = ["fraction": reading.fraction, "updated": reading.updated]
+        let digest = "reading:\(pair.text):\(reading.updated):\(reading.fraction)"
+        let request = pair.readingRequest?.digest == digest ? pair.readingRequest! : Request(id: UUID().uuidString, digest: digest)
+        contents.pairs[entry.id]?.readingRequest = request
+        try save()
+        let done: MacShare.Done = try await client.call(MacShare.Operation.change.rawValue,
+            ["id": entry.id, "base": pair.text, "request": request.id, "reading": value])
+        contents.pairs[entry.id]?.readingRequest = nil
+        if done.outcome == .written {
+            store.change(.init(kind: .doc, id: entry.id), shows: false, tells: false) {
+                if $0.personalReading == reading { $0.pendingReading = nil }
+            }
+        }
+        return done.outcome == .written
+    }
 
     private func note(_ entry: LocalLibrary.Entry, _ store: ReadingStore, _ client: MacClient) async throws -> Bool {
         // Without a common beginning everything here would look new, and everything missing would look taken away.

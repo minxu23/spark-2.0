@@ -13,7 +13,7 @@ import SwiftUI
         var rewrite = false
 
         var disclosure: String {
-            if rewrite { return "将该文件的完整 Markdown 正文（含链接和正文中的备注，不含文件头和附件）分批发送至 \(target.description) 重写摘要，可能产生费用。" }
+            if rewrite { return "将正文和已保存在资料库中的图片识别文字分批发送至 \(target.description) 重写摘要，可能产生费用。" }
             let input = switch action {
             case .summary: "本集字幕或转写正文"
             case .translate: "本集待翻译的原文字幕或转写正文"
@@ -29,7 +29,10 @@ import SwiftUI
 
     func actions(for article: Article, in workspace: Workspace) -> [EpisodeSupplement] {
         guard workspace.isLocal, workspace.jobs != nil else { return [] }
-        if article.kind != "播客" { return (try? ContentProcessing.Document(article)) == nil ? [] : [.summary] }
+        if article.kind != "播客" {
+            guard let doc = try? ContentProcessing.Document(article), doc.summaryInput(kind:article.kind) != nil else { return [] }
+            return [.summary]
+        }
         return EpisodeSupplement.available(article)
     }
 

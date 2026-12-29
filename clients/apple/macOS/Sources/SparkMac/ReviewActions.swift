@@ -34,10 +34,15 @@ struct ReviewTurn: Codable, Identifiable {
     var seen = Set<UUID>()
     var parts = [String]()
     while let turn = node, parts.count < 6, seen.insert(turn.id).inserted {
-      parts.append(String(turn.text.prefix(1500)))
+      let dialogue = turn.dialogue
+      if dialogue.answer.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("这个我做不了") {
+        parts.append(String((dialogue.question ?? turn.question ?? "").prefix(1500)))
+      } else {
+        parts.append(String(turn.text.prefix(1500)))
+      }
       node = turns.first { $0.id == turn.parent }
     }
-    return parts.reversed().joined(separator: "\n\n")
+    return parts.reversed().filter { !$0.isEmpty }.joined(separator: "\n\n")
   }
 }
 
@@ -72,6 +77,7 @@ struct Organization: Codable {
     var action: String
     var before: [String: Entry]
     var previousStars: [String: Bool]
+    var aliasEdits: [AliasEdit]?
   }
   var entries = [String: Entry]()
   var history = [Change]()
@@ -80,15 +86,14 @@ struct Organization: Codable {
 
   mutating func merge(_ name: String, into other: String) {
     guard name != other, !name.isEmpty, !other.isEmpty else { return }
-    var all = merged ?? [:]
-    let target = all[other] ?? other
-    guard target != name else { return }
-    for (old, now) in all where now == name { all[old] = target }
-    all[name] = target
-    merged = all
+    try? combine([name], into: other)
   }
 
   mutating func separate(_ name: String) {
+    guard let target = merged?[name] else { return }
+    let edit = AliasEdit(name: name, before: target, after: nil)
+    let change = Change(action: "分开主题 · " + name, before: [:], previousStars: [:], aliasEdits: [edit])
+    history = Array(([change] + history).prefix(30))
     merged?[name] = nil
     if merged?.isEmpty == true { merged = nil }
   }
@@ -132,6 +137,7 @@ extension Workspace {
       jobs.organization=state
       return
     }
+    if let edits = change.aliasEdits, !state.restoreAliases(edits) { return }
     for (id, entry) in change.before { state.entries[id] = entry }
     for a in articles where change.previousStars[a.id] != nil && stars.contains(a.id) {
       toggleFlag(a, star: true, manual:false)
@@ -188,7 +194,8 @@ struct OrganizationSheet: View {
       if let last = jobs.organization.history.first {
         DisclosureGroup("最近操作 · \(last.action)") {
           ForEach(jobs.organization.history.prefix(4)) { c in
-            Text(c.date.formatted() + "　" + c.action + "　\(c.before.count+c.previousStars.count) 篇")
+            let count = c.aliasEdits.map { "\($0.count) 个别名" } ?? "\(c.before.count+c.previousStars.count) 篇"
+            Text(c.date.formatted() + "　" + c.action + "　" + count)
           }
         }
       }

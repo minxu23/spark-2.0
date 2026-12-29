@@ -10,9 +10,11 @@ let package = Package(
         .package(path: "../Shared")
     ],
     targets: [
+        .target(name: "SparkUSB", linkerSettings: [.linkedFramework("IOKit")]),
         .executableTarget(
             name: "SparkMac",
             dependencies: [
+                "SparkUSB",
                 .product(name: "SparkIngestion", package: "ingestion"),
                 .product(name: "SparkCore", package: "Shared"),
                 .product(name: "SparkMobile", package: "Shared"),

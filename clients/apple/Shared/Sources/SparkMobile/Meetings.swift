@@ -36,7 +36,7 @@ public struct Gathering: Sendable, Identifiable {
     public let name: String
     /// A meeting by the number in its list, then by date. A programme the newest first.
     public let talks: [Talk]
-    /// Short videos, which a programme keeps apart.
+    /// Short audio or video episodes kept as transcripts without an episode summary.
     public let shorts: [Talk]
     /// The summary of a meeting or a programme, which is none of its talks.
     public let overview: Talk?
@@ -67,10 +67,19 @@ public struct Gathering: Sendable, Identifiable {
         return words.isEmpty ? [] : talks.filter { [$0.title, $0.by, $0.track ?? ""].contains { $0.localizedCaseInsensitiveContains(words) } }
     }
 
+    /// Preserve access to older summaries without presenting them as topics.
+    public var previousOverviews: [Talk] {
+        guard overview != nil else { return [] }
+        return pages.filter { $0.role == .overview && $0.track == nil && $0.id != overview?.id }
+    }
+
     /// Pages about the whole meeting, among them those of a track that no talk has.
     public var general: [Talk] {
         let tracks = Set(talks.compactMap(\.track))
-        return pages.filter { $0.track.map { !tracks.contains($0) } ?? true }
+        return pages.filter { page in
+            if overview != nil, page.role == .overview, page.track == nil { return false }
+            return page.track.map { !tracks.contains($0) } ?? true
+        }
     }
 
     /// The episode that the card shows.
@@ -100,7 +109,7 @@ public enum Gatherings {
                 let (title, by) = meetings && role == nil ? said(piece.item.title) : (piece.item.title, "")
                 let talk = Talk(item: piece.item, title: title, by: by, track: piece.track.flatMap { $0.isEmpty ? nil : $0 }, number: piece.number, role: role,
                                 seconds: max(0, piece.seconds), moment: piece.published ?? piece.updated, updated: piece.updated,
-                                isShort: !meetings && !name.isEmpty && isShort(piece.link, seconds: piece.seconds))
+                                isShort: role == nil && isBrief(category: category, seconds: piece.seconds))
                 if role == .overview, talk.track == nil { overviews.append((talk, piece.about)) }
                 else if role == .theme, !meetings { roundups.append(talk) }
                 else if role != nil { pages.append(talk) }
@@ -123,10 +132,10 @@ public enum Gatherings {
         .sorted { ($0.name.isEmpty ? 1 : 0, -$0.last, $0.name) < ($1.name.isEmpty ? 1 : 0, -$1.last, $1.name) }
     }
 
-    /// The rule of the web: a YouTube Short, or a video of three minutes at most.
-    static func isShort(_ link: String?, seconds: Int) -> Bool {
-        guard let link, InboxItem.video(in: link) != nil else { return false }
-        return link.contains("youtube.com/shorts/") || (1...180).contains(seconds)
+    /// The same duration rule drives both the 简讯 tab and episode processing.
+    /// Zero means unknown. Neither a URL nor the absence of a summary proves the duration.
+    static func isBrief(category: String, seconds: Int) -> Bool {
+        category == "播客" && (1..<180).contains(seconds)
     }
 
     /// The title without the name of the event at its end, and apart from it who presents it.
@@ -143,10 +152,18 @@ public enum Gatherings {
     /// The first sentence under 「大会概览」 or 「主题综述」. Nothing where neither heading is there.
     static func focus(_ body: String) -> String {
         let lines = body.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let start = lines.firstIndex(where: { heading($0) == "大会概览" }) ?? lines.firstIndex(where: { heading($0) == "主题综述" }),
-              let line = lines[(start + 1)...].first(where: { !$0.isEmpty && !$0.hasPrefix("#") && !$0.hasPrefix("<!--") }) else { return "" }
-        let words = opening(line, limit: 1)
-        return words.firstIndex(of: "。").map { String(words[...$0]) } ?? ""
+        for section in ["大会概览", "主题综述", "会议概览", "大会简介", "会议介绍", "大会介绍", "会议简介", "overview", "conference overview", "大会总结"] {
+            guard let start = lines.firstIndex(where: { heading($0)?.lowercased() == section }) else { continue }
+            for line in lines.dropFirst(start + 1) {
+                if line.hasPrefix("#") { break }
+                guard !line.hasPrefix("<!--"), !line.hasPrefix(">"), !line.hasPrefix("- ") else { continue }
+                let words = opening(line, limit: 1)
+                guard !words.isEmpty else { continue }
+                let end = words.firstMatch(of: /[。！？]|[.!?](?=\s|$)/)?.range.upperBound ?? words.endIndex
+                return String(words[..<end])
+            }
+        }
+        return ""
     }
 
     static func heading(_ line: some StringProtocol) -> String? {
@@ -197,7 +214,10 @@ public enum Gatherings {
 
     /// Nothing where nobody says how long it is.
     public static func length(_ seconds: Int) -> String {
-        seconds <= 0 ? "" : seconds < 60 ? "\(seconds)秒" : "\(Int((Double(seconds) / 60).rounded()))分钟"
+        if seconds <= 0 { return "" }
+        if seconds < 60 { return "\(seconds)秒" }
+        if seconds < 180, seconds % 60 != 0 { return "\(seconds / 60)分\(seconds % 60)秒" }
+        return "\(Int((Double(seconds) / 60).rounded()))分钟"
     }
 
     /// Which of the twelve patterns a meeting or a programme has, by what it is about: first by its name, then by the titles

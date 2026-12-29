@@ -81,9 +81,9 @@ struct MeetingSheet: View {
             Text("YouTube 播放列表或视频链接，可以粘贴带链接的整段记录").font(.callout)
             TextEditor(text: $text).font(.body).scrollContentBackground(.hidden).padding(6)
                 .overlay { RoundedRectangle(cornerRadius: 6).stroke(Theme.field) }.accessibilityIdentifier("meeting.links")
-            TextField("会议官网的议程地址（选填，用来排序和补上时间、讲者）", text: $agenda).textFieldStyle(.roundedBorder)
+            TextField("大会官网或议程地址（选填，可补充议程和封面颜色）", text: $agenda).textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("meeting.agenda")
-            Text("这一步只读取公开的视频列表和议程页面，不下载视频，也不使用模型。").font(.caption).foregroundStyle(Theme.muted)
+            Text("预览只读取公开列表和网页。收录后可从官网或大会总结中标明的官网提取系列配色。").font(.caption).foregroundStyle(Theme.muted)
         }
     }
 
@@ -191,7 +191,7 @@ struct MeetingSheet: View {
         guard let source, let origin else { return }
         failures = [:]
         jobs.collectMeeting(source.topics.filter { chosen.contains($0.id) }, name: title, year: year, source: origin, mode: mode, workspace: workspace,
-                            approval: target) { problems, collected in
+                            approval: target, brand: source.brand) { problems, collected in
             failures = problems
             chosen.subtract(collected)
             update()

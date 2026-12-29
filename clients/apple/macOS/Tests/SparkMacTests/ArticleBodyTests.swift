@@ -135,6 +135,21 @@ import WebKit
         }
     }
 
+    @Test func shortFullArticleMayLinkToAnotherPost() async throws {
+        _ = NSApplication.shared
+        let address = try #require(URL(string:"https://sample.substack.com/p/story"))
+        let prose = String(repeating:"We compared two cities and found differences in load. ",count:6)
+        for slug in ["other","story/?utm_source=feed"] {
+            let html = "<article><h1>Results</h1><p>\(prose)</p><p><a href='/p/\(slug)'>Read more</a></p></article>"
+            do {
+                let page = try await WebCapture().capture(address,requiresBody:true,fixture:html)
+                #expect(slug == "other" && page.markdown.contains("compared two cities"))
+            } catch is LibraryWriter.Failure {
+                #expect(slug != "other")
+            }
+        }
+    }
+
     @Test func keepsArticleWithoutAdvertisingOrComments() async throws {
         _ = NSApplication.shared
         let html = """

@@ -48,6 +48,34 @@ import Foundation
         return result
     }
 
+    /// A planner may use the keyword form or request the same read-only retrieval in JSON.
+    private static func searchTerms(_ response: String) -> [Substring] {
+        let text = ModelConnection.unwrapJSON(response)
+        let keywords: String
+        if text.hasPrefix("{") {
+            guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+            else { return [] }
+            if let plans = object["plans"] as? [Any], !plans.isEmpty {
+                keywords = plans.compactMap { entry -> String? in
+                    guard let plan = entry as? [String: Any], plan["action"] as? String == "query" else { return nil }
+                    return plan["query"] as? String
+                }.joined(separator: " ")
+            } else {
+                let tools = object["tools"] as? [Any] ?? []
+                keywords = tools.compactMap { entry -> String? in
+                    guard let tool = entry as? [String: Any], tool["name"] as? String == "search",
+                          let args = tool["args"] as? [String: Any] else { return nil }
+                    return args["query"] as? String
+                }.joined(separator: " ")
+            }
+        } else {
+            keywords = text
+        }
+        var seen = Set<String>()
+        return Array(keywords.prefix(160).split { $0.isWhitespace || "，,；;".contains($0) }
+            .filter { seen.insert($0.lowercased()).inserted }.prefix(4))
+    }
+
     static func answer(_ question:String, workspace:Workspace, selection:[Article]? = nil,
                        discoverLocally: Bool? = nil,
                        relationIndex: ContentRelationIndex = ContentRelationIndex(),
@@ -67,12 +95,15 @@ import Foundation
         }
         let discover = (discoverLocally ?? (selection == nil)) && !remote
         progress("1 / 4　拆解问题")
-        let planningPrompt = "请为下面的问题提取最多四个检索词，空格分隔，只输出关键词。\n" + question
+        let planningPrompt = """
+        请为问题提取最多四个检索词，空格分隔。也可用只读检索格式 {"tools":[{"name":"search","args":{"query":"检索词"}}]}，
+        或用检索方案 {"plans":[{"action":"query","query":"检索词"}]}。
+        """ + "\n" + question
         let keywords: String
         if let plan { keywords = try await plan(planningPrompt, "") }
         else { keywords = try await ask(planningPrompt, "") }
         try Task.checkCancellation()
-        let terms = keywords.prefix(160).split(whereSeparator:{ $0.isWhitespace || "，,；;".contains($0) }).prefix(4)
+        let terms = searchTerms(keywords)
         progress("2 / 4　检索资料和批注")
         guard workspace.local?.generation == generation else { throw LibraryIssue.changed }
         let materials = try await retrieve(question+" "+terms.joined(separator:" "), workspace: workspace,

@@ -161,6 +161,8 @@ public struct ShelfItem: Codable, Sendable, Equatable, Identifiable {
     public private(set) var textRev: Int?
     /// About how many bytes this phone would keep of it, without any audio. Older services leave it out.
     public private(set) var size: Int?
+    /// Duration of a podcast episode, when known. Older services omit it.
+    public private(set) var seconds: Int?
     /// Of a talk at a meeting: its track, and its place in the agenda. Older services leave them out.
     public private(set) var track: String?
     public private(set) var number: Int?

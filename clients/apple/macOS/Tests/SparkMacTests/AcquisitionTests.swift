@@ -171,19 +171,19 @@ import Testing
         let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))
         let path="Spark/信息/插图.md"
         let png=try Data(contentsOf:URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/SparkMac/海边书房.png"))
-        let text=try await OfflineCapture.images(in:"![a](<https://example.org/a>) ![b](<https://example.org/b>)",origin:url,path:path,library:lib) { link,_,_ in
+        let text=try await OfflineCapture.images(in:"![a](<https://example.org/a>) ![b](<https://example.org/b>)",origin:url,path:path,library:lib, fetch: { link,_,_ in
             if link.lastPathComponent=="b" {throw URLError(.notConnectedToInternet)}
             return OfflineCapture.Asset(data:png,ext:"png")
-        }
-        #expect(!text.contains("https://example.org/a") && text.contains("https://example.org/b"))
+        })
+        #expect(!text.text.contains("https://example.org/a") && text.text.contains("https://example.org/b") && text.missing == 1)
         let name=OfflineCapture.Asset(data:png,ext:"png").name
         #expect(try Data(contentsOf:root.appendingPathComponent("Spark/信息/"+name))==png)
         let example="~~~\n![a](<https://example.org/a>)\n~~~"
-        let unchanged=try await OfflineCapture.images(in:example,origin:url,path:path,library:lib) {_,_,_ in
+        let unchanged=try await OfflineCapture.images(in:example,origin:url,path:path,library:lib, fetch: {_,_,_ in
             Issue.record("不应下载代码中的链接")
             throw URLError(.badURL)
-        }
-        #expect(unchanged==example)
+        })
+        #expect(unchanged.text == example && unchanged.notice == nil)
         let file=root.appendingPathComponent("video.zh-Hans.vtt")
         #expect(throws:(any Error).self) {try OfflineCapture.readCaptions(in:root)}
         try "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n你好\n你好\n".write(to:file,atomically:true,encoding:.utf8)

@@ -83,9 +83,14 @@ extension Gathering {
     public func meetingWords(now: Date = Date(), calendar: Calendar = .current) -> [String] {
         let count = "收录\(talks.count)个议题。", when = held(now: now, calendar: calendar)
         let lead = introduction.about.isEmpty ? "" : "\(introduction.about)，\(count)"
-        let focus = talks.count > 1 ? introduction.focus.isEmpty ? about : introduction.focus : ""
+        let focus = talks.count > 1 ? introduction.focus.isEmpty ? about : introduction.focus : about
         let date = when.isEmpty ? "" : "\(when)。"
-        if lead.isEmpty { return Self.shorter([(count, 0), (focus, 2), (date, 0)]) }
+        if lead.isEmpty {
+            guard !focus.isEmpty else { return [count + date] }
+            let short = PhoneBrief.cut(focus, to: 26)
+            var seen = Set<String>()
+            return [count + focus + date, count + short + date, short, count + date].filter { seen.insert($0).inserted }
+        }
         // Without the words about it, how many and when still stand.
         return Self.shorter([(lead, 1), (focus, 2), (date, 0)]).dropLast() + [count + date]
     }

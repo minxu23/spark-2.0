@@ -107,8 +107,8 @@ struct ReadingIntegrityTests {
 
         try FileManager.default.moveItem(at: root.appendingPathComponent(transcript), to: root.appendingPathComponent(renamed))
         try put("# 同名文字稿\n\n无关新稿", at: transcript, in: root)
-        try put("# 中文整理稿", at: folder + "speech/a.md", in: root)
-        try put("# English", at: folder + "speech/a-en.md", in: root)
+        try put("# 中文整理稿\n\n中文整理稿的独立内容", at: folder + "speech/a.md", in: root)
+        try put("# English\n\nEnglish edition body", at: folder + "speech/a-en.md", in: root)
         try put(#"{"content_type":"series","entries":{"a":{"ok":true,"note_relative_path":"notes/a.md","speech_relative_path":"speech/a.md","speech_en_relative_path":"speech/a-en.md","relative_path":"transcripts/renamed.md"}}}"#,
                 at: manifest, in: root)
         let refreshed = try await load(root, replacing: first).bound(prefs)
@@ -116,6 +116,10 @@ struct ReadingIntegrityTests {
         let journal = ReadingJournal(refreshed.location, defaults: prefs)
         #expect(episode.id == item.id)
         #expect(episode.documents.map(\.tab) == ["note", "speech", "speech_en", "transcript"])
+        let markers = ["小结内容", "中文整理稿的独立内容", "English edition body", "旧稿内容"]
+        for (draft, marker) in zip(episode.documents, markers) {
+            #expect(draft.markdown.contains(marker))
+        }
         #expect(journal.saved(refreshed.articles).first?.1 == .init(part: 3, block: 3, offset: 0.25, percent: 56))
         #expect(journal.flag("star", episode.id) == true)
         #expect(journal.marks(renamed).first?.block == 1)

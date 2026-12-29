@@ -256,7 +256,7 @@ struct ResearchProjects: View {
     @Environment(MobileSession.self) private var session
     @Environment(\.scenePhase) private var phase
 
-    private static let column: CGFloat = 440, gap: CGFloat = 20
+    private nonisolated static let column: CGFloat = 440, gap: CGFloat = 20
 
     var body: some View {
         let research = session.research

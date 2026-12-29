@@ -45,6 +45,7 @@ import Testing
         #expect(job.state == .done && job.isBrief && !job.isReview, "\(job.words)")
         #expect(episodes.briefStatus == nil && world.asked.count == 1)
         #expect(world.asked[0].contains("《甲》") && world.asked[0].contains("《乙》") && !world.asked[0].contains("旧的") && !world.asked[0].contains("《报告》"))
+        #expect(world.asked[0].contains("一件事一句话"))
         let brief = try #require(try await briefs(session).first)
         // Not the model for everything else.
         #expect(brief.writer?.hasSuffix("anthropic/claude-sonnet-5.6") == true && brief.source == PhoneBrief.source && brief.origin == "one" && brief.sources == ["b", "a"])

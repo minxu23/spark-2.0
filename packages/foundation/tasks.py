@@ -71,6 +71,11 @@ def reuse_asr(db, job):
     payload = json.loads(job["payload"])
     if payload.get("allowAudio") is not True or describe(payload) != payload:
         return False
+    # RSS enclosures are mutable even when their URL, GUID and duration match.
+    # No audio digest is available at claim time. Keep same-job checkpoints,
+    # but never borrow another job's transcript for an unverified enclosure.
+    if "episode" in payload:
+        return False
     rows = db.execute("""
         SELECT j.id,j.transcript,j.highlights,c.body,c.digest
         FROM jobs j JOIN job_captions c ON c.job=j.id
@@ -142,6 +147,9 @@ def remember_podcast(space, db, member, key, payload):
         db.execute("INSERT OR REPLACE INTO job_podcast VALUES(?,?,?,?,?,?)", (key, *found.values()))
         if payload["allowAudio"] and found["audio"] and not found["captions"]:
             db.execute("INSERT OR IGNORE INTO job_audio VALUES(?)", (key,))
+        else:
+            # A retry may now have a published transcript. Drop the previous attempt's lane.
+            db.execute("DELETE FROM job_audio WHERE job=?", (key,))
         entitle(db, key, title_of(db, member, payload["episode"]))
     require(db.execute("SELECT 1 FROM job_podcast WHERE job=?", (key,)).fetchone(), 404, "item_not_found")
 

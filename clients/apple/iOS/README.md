@@ -15,3 +15,20 @@ swift test --package-path clients/apple/Shared
 免费账号安装的版本 7 天后失效，重新运行一次即可。最多 3 台设备，每台最多 3 个这样安装的 App，Spark 1.0 也占一个。
 
 怎样连接 Team 见[使用说明](../../../docs/使用与迁移/基线版使用说明.md#用手机连接-team)。没有真机时，`tools/pairing-live.py` 可以启动一个只含合成资料的临时 Team，用来在模拟器里走完整个流程，里面有分类、简报、讨论、报告、任务和研究项目的样例。
+
+## 打包到登记的真机
+
+用 Xcode 的付费团队为主应用和分享扩展签名。保留上一版已签名的 `.app`，用它核对 Bundle ID、团队、App Group 和钥匙串组。签名包从本目录生成：
+
+```bash
+python3 signing/package-device.py /path/to/new/Spark.app \
+  --reference /path/to/previous/Spark.app --output /path/to/Spark.ipa
+```
+
+省略 `--output` 可只验签。两份描述文件都必须在有效期内，并授权相应的应用标识、App Group 和签名证书。脚本拒绝 `LocalProvision` 和颁发周期为 7 天或更短的描述文件，并报告两份描述文件共同覆盖的登记设备数。覆盖指定真机前，还要核对该设备同时出现在两份描述文件中。
+
+运行签名策略回归测试：
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s signing -p 'test_*.py'
+```

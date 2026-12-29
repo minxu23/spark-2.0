@@ -12,17 +12,18 @@ struct LinkIntake: Equatable {
         var seen = Set<String>()
         for line in text.split(whereSeparator: \.isNewline).map({ $0.trimmingCharacters(in: .whitespaces) }) where !line.isEmpty {
             let short = line.count > 28 ? line.prefix(28) + "…" : line[...]
-            guard let url = URL(string: line), LocalTasks.valid(url) else {
+            guard let parsed = URL(string: line), LocalTasks.valid(parsed) else {
                 if problem.isEmpty { problem = "「\(short)」不是网页链接，地址以 https:// 开头" }
                 continue
             }
+            let url = SitePages.articleURL(parsed) ?? parsed
             if YouTubeGate.handles(url) {
                 guard let episode = MeetingSource.links(line).first else {
                     if problem.isEmpty { problem = "「\(short)」不是视频或播放列表" }
                     continue
                 }
                 if seen.insert(episode.absoluteString).inserted { episodes.append(episode) }
-            } else if seen.insert(EpisodeIndex.address(line) ?? line).inserted { pages.append(url) }
+            } else if seen.insert(Self.pageKey(url)).inserted { pages.append(url) }
         }
     }
 
@@ -35,6 +36,17 @@ struct LinkIntake: Equatable {
         return isReady ? parts.filter { !$0.isEmpty }.joined(separator: "，") : "每行一个链接"
     }
 
+    /// The same key for a submitted link and one that was saved by an older version.
+    static func pageKey(_ url: URL) -> String {
+        if let article = SitePages.articleURL(url), var parts = URLComponents(url: article, resolvingAgainstBaseURL: false) {
+            parts.host = "mp.weixin.qq.com"
+            if parts.port == 443 { parts.port = nil }
+            parts.fragment = nil
+            return parts.string ?? article.absoluteString
+        }
+        return EpisodeIndex.address(url.absoluteString) ?? url.absoluteString
+    }
+
     /// A PDF is kept as a paper, with the file beside the text.
     static func isPaper(_ url: URL) -> Bool {
         let host = url.host?.lowercased() ?? ""
@@ -44,7 +56,11 @@ struct LinkIntake: Equatable {
 
 /// How the links of one submission are kept.
 struct LinkFiling {
-    var kind = "剪藏", source = "", keepsPictures = false
+    var kind = "剪藏", source = "", keepsPictures = false, weChatPictures = true
+
+    func savesPictures(_ url: URL) -> Bool {
+        SitePages.articleURL(url) != nil ? weChatPictures : keepsPictures
+    }
     var episodeKind = "播客", show = "", mode = EpisodeMode.subtitles, summarizes = true
 
     /// The model that gets the words of the episodes, when it is not on this Mac.
@@ -56,7 +72,8 @@ struct LinkFiling {
 extension LibraryJobs {
     /// Collects pages one after the other, then the episodes. What could not be read goes back into the draft of links.
     func collect(_ links: LinkIntake, _ filing: LinkFiling, workspace: Workspace, approval: ModelConnection?,
-                 read: @escaping @MainActor (URL) async throws -> WebCapture.Page = { try await WebCapture().read($0) },
+                 read: @escaping @MainActor (URL) async throws -> WebCapture.ArchivePage = { try await WebCapture().readForArchive($0) },
+                 pictureFetch: @escaping OfflineCapture.PictureFetch = OfflineCapture.download,
                  videos: @escaping MeetingSource.List = MeetingSource.list) {
         guard let library = workspace.local, accepts(library.location), links.isReady else { return }
         guard links.episodes.isEmpty || filing.approval(self) == approval else { importSummary = "模型已变化，请重新确认。"; return }
@@ -66,7 +83,7 @@ extension LibraryJobs {
         importSummary = ""
         importProgress = "正在读取链接"
         task = Task {
-            let unread = await collectPages(links.pages, filing, library: library, read: read)
+            let unread = await collectPages(links.pages, filing, library: library, read: read, pictureFetch: pictureFetch)
             var found: MeetingSource?, kept = false
             if let first = links.episodes.first, !Task.isCancelled {
                 importProgress = "正在读取节目"
@@ -114,34 +131,43 @@ extension LibraryJobs {
 
     /// Returns the links that were not saved.
     private func collectPages(_ pages: [URL], _ filing: LinkFiling, library: LocalLibrary,
-                              read: @MainActor (URL) async throws -> WebCapture.Page) async -> [URL] {
-        let known = Set(library.articles.compactMap { $0.meta.episodeURL.flatMap { EpisodeIndex.address($0.absoluteString) } })
-        var unread = [URL](), saved = 0, old = 0
+                              read: @MainActor (URL) async throws -> WebCapture.ArchivePage,
+                              pictureFetch: @escaping OfflineCapture.PictureFetch) async -> [URL] {
+        let known = Set(library.articles.compactMap { $0.meta.episodeURL.map(LinkIntake.pageKey) })
+        var unread = [URL](), saved = 0, old = 0, missing = 0
+        var firstFailure: String?
         for (number, url) in pages.enumerated() {
             if Task.isCancelled || !service.permits(library.location) { unread += pages[number...]; break }
             importProgress = "正在收录 \(number + 1) / \(pages.count)　" + (url.host ?? "")
-            if let address = EpisodeIndex.address(url.absoluteString), known.contains(address) { old += 1; continue }
+            if known.contains(LinkIntake.pageKey(url)) { old += 1; continue }
             do {
-                try await collectPage(url, filing, library: library, read: read)
+                missing += try await collectPage(url, filing, library: library, read: read, pictureFetch: pictureFetch)
                 saved += 1
             } catch {
                 unread.append(url)
-                if !Task.isCancelled { log.insert((url.host ?? "") + " · 没有收录：" + error.localizedDescription, at: 0) }
+                if !Task.isCancelled {
+                    let reason = (url.host ?? "") + " · " + error.localizedDescription
+                    if firstFailure == nil { firstFailure = reason }
+                    log.insert("没有收录 " + reason, at: 0)
+                }
             }
         }
         if !pages.isEmpty {
             importSummary = (Task.isCancelled ? "已停止 · " : "") + "网页：已收录 \(saved) · 原来就有 \(old) · 未完成 \(unread.count)"
+            if missing > 0 { importSummary += " · \(missing) 张图片未存到本地" }
+            if let firstFailure { importSummary += "\n" + firstFailure }
             log.insert(importSummary, at: 0)
         }
         return unread
     }
 
     private func collectPage(_ url: URL, _ filing: LinkFiling, library: LocalLibrary,
-                             read: @MainActor (URL) async throws -> WebCapture.Page) async throws {
+                             read: @MainActor (URL) async throws -> WebCapture.ArchivePage,
+                             pictureFetch: @escaping OfflineCapture.PictureFetch) async throws -> Int {
         let isPaper = LinkIntake.isPaper(url)
-        let kind = isPaper ? "论文" : filing.kind
-        let given = filing.source.trimmingCharacters(in: .whitespacesAndNewlines), source = given.isEmpty ? url.host ?? "" : given
-        func place(_ title: String, published: String = "") -> LibraryWriter.ArchiveDestination {
+        let given = filing.source.trimmingCharacters(in: .whitespacesAndNewlines)
+        var source = given.isEmpty ? url.host ?? "" : given
+        func place(_ title: String, kind: String, published: String = "") -> LibraryWriter.ArchiveDestination {
             LibraryWriter.archiveDestination(library, kind: kind, title: title, source: source, date: LibraryWriter.contentDay(published))
         }
         if isPaper {
@@ -153,23 +179,35 @@ extension LibraryJobs {
             }
             guard let file else { throw LibraryWriter.Failure("地址跳转次数太多。") }
             let paper = try await Task.detached { try OfflineCapture.paper(file) }.value
-            let title = paper.0.isEmpty ? url.deletingPathExtension().lastPathComponent : paper.0
-            let destination = place(title)
+            let title = PaperTitle.choose(paper.0, text: paper.1, url: url)
+            let kind = "论文"
+            let destination = place(title, kind: kind)
             try Task.checkCancellation()
             let link = try OfflineCapture.storeAttachment(file, title: title, at: destination.path, library: library)
             let text = LibraryWriter.document(title, kind: kind, source: source, body: paper.1, link: url.absoluteString)
             _ = try destination.create("---\npdf: \(link)\n" + text.dropFirst(4))
-            return
+            return 0
         }
-        let page = try await read(url)
+        let found = try await read(url)
+        let page = found.page, kind = found.isPaper ? "论文" : filing.kind
+        if given.isEmpty, SitePages.articleURL(url) != nil || SitePages.isPost(url), !page.author.isEmpty { source = page.author }
         let title = page.title.isEmpty ? DefaultTitle.link(url.absoluteString) ?? "网页" : page.title
-        let destination = place(title, published: page.published)
-        var text = LibraryWriter.document(title, kind: kind, source: source, body: page.markdown, link: page.url.absoluteString,
+        let destination = place(title, kind: kind, published: page.published)
+        var text = LibraryWriter.document(title, kind: kind, source: source, body: page.markdown, link: (SitePages.articleURL(url) ?? page.url).absoluteString,
                                           published: page.published)
-        if filing.keepsPictures { text = try await OfflineCapture.images(in: text, origin: page.url, path: destination.path, library: library) }
+        let pictures = filing.savesPictures(url)
+            ? try await OfflineCapture.images(in: text, origin: page.url, path: destination.path, library: library, fetch: pictureFetch)
+            : OfflineCapture.SavedPictures(text: text, missing: 0)
+        text = pictures.text
         try Task.checkCancellation()
         guard service.permits(library.location) else { throw LibraryIssue.changed }
+        if let pdf = found.pdf {
+            let link = try OfflineCapture.storeAttachment(pdf, title: title, at: destination.path, library: library)
+            text = "---\npdf: \(link)\n" + text.dropFirst(4)
+        }
         _ = try destination.create(text)
+        if let notice = pictures.notice { log.insert(title + " · " + notice, at: 0) }
+        return pictures.missing
     }
 }
 
@@ -215,7 +253,7 @@ struct CollectLinks: View {
     let workspace: Workspace
     @Bindable var jobs: LibraryJobs
     /// Reads one page into the note, to be checked and changed before it is saved.
-    let review: (URL) -> Void
+    let review: (URL, Bool) -> Void
     let done: () -> Void
     @State private var filing = LinkFiling()
     @State private var more = false
@@ -294,13 +332,18 @@ struct CollectLinks: View {
                         .secondaryPicker().labelsHidden().fixedSize()
                 }
                 InvestmentLabelled("来源名称") {
-                    TextField("来源名称", text: $filing.source, prompt: Text("默认为网站地址")).textFieldStyle(.roundedBorder).labelsHidden()
+                    TextField("来源名称", text: $filing.source, prompt: Text("公众号名称或网站地址")).textFieldStyle(.roundedBorder).labelsHidden()
                 }
             }
-            Toggle("保存同站图片", isOn: $filing.keepsPictures)
+            if links.pages.contains(where: { SitePages.articleURL($0) != nil }) {
+                Toggle("保存公众号正文图片", isOn: $filing.weChatPictures)
+            }
+            if links.pages.isEmpty || links.pages.contains(where: { SitePages.articleURL($0) == nil }) {
+                Toggle("保存其他网页的同站图片", isOn: $filing.keepsPictures)
+            }
             Text("论文的 PDF 链接会连同原件一起保存。").font(.caption).foregroundStyle(Theme.muted)
             if let url = links.pages.first, links.pages.count == 1, links.episodes.isEmpty, links.problem.isEmpty, !LinkIntake.isPaper(url) {
-                Button("读取正文，核对后再保存") { review(url) }.buttonStyle(.link)
+                Button("读取正文，核对后再保存") { review(url, filing.savesPictures(url)) }.buttonStyle(.link)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }

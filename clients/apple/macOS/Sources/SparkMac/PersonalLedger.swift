@@ -178,6 +178,7 @@ struct PersonalNotes: Codable, Equatable, Sendable {
     struct Mark: Codable, Equatable, Sendable { let id, quote, before, after, comment: String }
     var starred: Bool?, later: Bool?
     var marks = [Mark]()
+    var reading: MacShare.Reading?
 
     var digest: String {
         let encoder = JSONEncoder()
@@ -187,9 +188,11 @@ struct PersonalNotes: Codable, Equatable, Sendable {
 
     /// Nil for an article that the open library has not read yet.
     static func all(_ articles: [Article], in journal: ReadingJournal) -> [String: Self] {
-        articles.reduce(into: [:]) { result, article in
+        let readings = journal.personalReadings()
+        return articles.reduce(into: [:]) { result, article in
             guard let id = journal.identity(of: article) else { return }
             var notes = Self(starred: journal.flag("star", id), later: journal.flag("later", id))
+            notes.reading = journal.personalReading(id, recent: readings)
             for document in article.documents where journal.annotated(document.path) {
                 notes.marks += journal.marks(document.path).map { .init(id: $0.id, quote: $0.quote, before: $0.before, after: $0.after, comment: $0.comment) }
             }
@@ -226,6 +229,7 @@ struct PersonalLook: Sendable {
         inline.reflection = ([copy.reflection] + written(lost)).filter { !$0.isEmpty }.joined(separator: "\n\n")
         self.inline = inline
         var state = inline
+        state.reading = notes.reading
         (state.starred, state.later) = (notes.starred ?? inline.starred, notes.later ?? inline.later)
         if !notes.marks.isEmpty {
             let page = MarkedText(clean, title: title)

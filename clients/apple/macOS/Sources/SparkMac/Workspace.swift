@@ -219,8 +219,9 @@ final class Workspace {
     var pendingCitation: ReviewExtract?
     init(quietDay: Bool = CommandLine.arguments.contains("--quiet-day"), local: LocalLibrary? = nil, defaults: UserDefaults? = nil) {
         receipts = SyncReceipts(defaults)
-        languageDefaults = defaults ?? .standard
-        if let value = (defaults ?? .standard).string(forKey: "spark2.reader.language"),
+        let languageStore: UserDefaults? = MediaWindowCheck.requested ? nil : (defaults ?? .standard)
+        languageDefaults = languageStore
+        if let value = languageStore?.string(forKey: "spark2.reader.language"),
            ["zh","en","both"].contains(value) { readingLanguage = value }
         self.quietDay = quietDay
         if let defaults { research.defaults = defaults }
@@ -234,7 +235,7 @@ final class Workspace {
             catalog.configure(local,defaults:defaults)
             jobs = LibraryJobs(local.location,defaults:defaults)
             vault = VaultSession(near: local.location.folder,
-                                 memory: (defaults ?? .standard, "spark2.vault." + local.location.storageID))
+                                 memory: MediaWindowCheck.requested ? nil : (defaults ?? .standard, "spark2.vault." + local.location.storageID))
             restoreReading()
             research.attach(local)
             research.subscriptions = { [weak self] in self?.jobs }
@@ -317,12 +318,15 @@ final class Workspace {
     @ObservationIgnored private var indexing: Task<Void, Never>?
 
     /// Makes the search index of a library that opened without one. Until then a search reads all texts.
-    func indexText(previous: TextIndex? = nil) {
+    func indexText(previous: TextIndex? = nil, root: URL? = nil) {
         guard let local, local.index == nil else { return }
         let articles = local.articles, generation = local.generation
+        let cacheRoot = journal?.preferences === UserDefaults.standard
+            ? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first : nil
+        let snapshot = (root ?? cacheRoot).map { SearchSnapshot(location: local.location, root: $0) }
         indexing?.cancel()
         indexing = Task { [weak self] in
-            let work = Task.detached(priority: .utility) { try? TextIndex(articles, previous: previous) }
+            let work = Task.detached(priority: .utility) { try? TextIndex(articles, previous: previous, snapshot: snapshot) }
             let index = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             guard !Task.isCancelled, let self, self.local?.generation == generation else { return }
             self.local?.index = index

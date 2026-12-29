@@ -144,6 +144,92 @@ class SubscriptionFlowCases:
                          ["legacy"])
         self.article.assert_not_called()
 
+    def test_rotated_guid_then_moved_link_preserves_item(self):
+        source = self.source("rotate")
+        for guid, url in [("first", ARTICLE), ("second", ARTICLE), ("", ARTICLE), ("second", ARTICLE + "/moved")]:
+            self.feeds[source["url"]] = [entry(url, guid=guid)]
+            items = self.check(source)["items"]
+            if guid == "first":
+                original = items[0]["id"]
+            self.assertEqual([(item["id"], item["url"]) for item in items], [(original, url)])
+
+    def test_old_guid_survives_rotation_and_link_changes(self):
+        source = self.source("aliases")
+        for index, (guid, suffix) in enumerate([("a", ""), ("b", ""), ("a", "/one"), ("b", "/two"), ("a", "/three")]):
+            self.feeds[source["url"]] = [entry(ARTICLE + suffix, guid=guid)]
+            items = self.check(source)["items"]
+            if index == 0:
+                original = items[0]["id"]
+            self.assertEqual([(i["id"], i["url"]) for i in items], [(original, ARTICLE + suffix)])
+
+    def test_current_link_after_move_and_bounded_guid_rotation(self):
+        source = self.source("move")
+        moved = ARTICLE + "/moved"
+        for index, url in enumerate([ARTICLE, moved] + [moved] * 20):
+            self.feeds[source["url"]] = [entry(url, guid=str(max(1, index)))]
+            items = self.check(source)["items"]
+            if not index:
+                original = items[0]["id"]
+            self.assertEqual([(i["id"], i["url"]) for i in items], [(original, url)])
+        with self.space.transaction() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM feed_guid_aliases WHERE id=?", (original,)).fetchone()[0], 16)
+
+    def test_reused_guid_does_not_claim_history_in_either_order(self):
+        source = self.source("reuse")
+        old, left, right = [entry(ARTICLE + suffix, guid="shared") for suffix in ("", "/left", "/right")]
+        self.feeds[source["url"]] = [old]
+        initial = self.check(source)
+        self.confirm(self.plan(initial, ignore=[initial["items"][0]["id"]]))
+        for rows in ([left, right], [right, left]):
+            self.feeds[source["url"]] = rows
+            items = self.check(source)["items"]
+            self.assertEqual({i["url"] for i in items}, {old["url"], left["url"], right["url"]})
+            self.assertEqual([i["url"] for i in items if i["state"] == "ignored"], [old["url"]])
+
+    def test_ambiguous_guid_does_not_merge_known_links(self):
+        source = self.source("collision")
+        for suffix, guid in [("", "a"), ("", "b"), ("/other", "c"), ("/other", "a"), ("/third", "a")]:
+            self.feeds[source["url"]] = [entry(ARTICLE + suffix, guid=guid)]
+            items = self.check(source)["items"]
+        self.assertEqual({i["url"] for i in items}, {ARTICLE, ARTICLE + "/other", ARTICLE + "/third"})
+
+    def test_distinct_videos_and_unrelated_documents_stay_separate(self):
+        other = self.join("member")
+        other("put", id="elsewhere", request="other-import", base=0, title="另一人", body=LEGACY_BODY)
+        self.member("put", id="mention", request="text-import", base=0, title="提及", body="正文\nurl: " + ARTICLE)
+        show, articles = self.source("show", "podcast"), self.source("mentions")
+        self.feeds[show["url"]] = [dict(entry(WATCH), duration=600), dict(entry("https://youtu.be/abcdefghijk"), duration=601)]
+        self.feeds[articles["url"]] = [entry(ARTICLE)]
+        items = self.check(show, articles)["items"]
+        self.assertEqual({item["video"] for item in items}, {"", VIDEO, "abcdefghijk"})
+        self.assertTrue(all(not item["document"] for item in items))
+
+    def test_reuploads_preserve_history_and_respect_boundaries(self):
+        source = self.source("repeat", "podcast")
+        first = dict(entry(WATCH, title="My  show"), duration=600)
+        second = dict(entry("https://youtu.be/abcdefghijk", title="my show"), duration=600)
+        third = dict(entry("https://youtu.be/12345678901", title="other"), duration=100)
+        def listing(*rows):
+            self.feeds[source["url"]] = list(rows)
+            return self.check(source)
+        initial = listing(first)
+        key = initial["items"][0]["id"]
+        self.confirm(self.plan(initial, ignore=[key]))
+        folded = listing(second, first)
+        self.assertEqual([(row["id"], row["state"]) for row in folded["items"]], [(key, "ignored")])
+        for row in (first, second):
+            self.assertEqual([i["id"] for i in listing(row)["items"]], [key])
+        for changed in (dict(second, duration=601), dict(second, title="changed")):
+            self.assertEqual(len(listing(first, changed)["items"]), 2)
+            self.assertEqual(len(listing(second, first)["items"]), 1)
+        self.assertEqual(len(listing(second, third, first)["items"]), 3)
+        self.assertEqual(len(listing(dict(second, duration=0), dict(first, duration=0))["items"]), 3)
+        self.member("put", id="old-video", request="import-video", base=0, title="old",
+                    body="---\nurl: " + second["url"] + "\n---\n\nold")
+        collapsed = listing(first, second)["items"]
+        self.assertEqual([row["video"] for row in collapsed if row["state"] == "collected"], ["abcdefghijk"])
+        self.assertNotIn(key, {row["id"] for row in collapsed})
+
     def test_slow_refresh_cannot_overwrite_a_same_second_result(self):
         source = self.source("race")
         self.feeds[source["url"]] = [entry(ARTICLE)]

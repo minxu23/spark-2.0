@@ -87,6 +87,10 @@ extension Article {
         if let i = path.firstIndex(of:"播客"), i+1 < path.count { return String(path[i+1]) }
         return source
     }
+    var podcastDate: Date? { meta.published ?? modified }
+    var podcastDateLabel: String {
+        podcastDate?.formatted(.dateTime.month().day().locale(Locale(identifier: "zh_CN"))) ?? dateLabel
+    }
     var seriesName:String { Meeting.Classification(self).series }
     var eventYear:String { Meeting.Classification(self).year }
     var edition:String {
@@ -94,10 +98,13 @@ extension Article {
         return [meeting.series,meeting.year].filter { !$0.isEmpty }.joined(separator:" · ")
     }
     func shelfMatch(_ q:String) -> Bool {
+        shelfMatch(q, meetingAlias: "")
+    }
+    func shelfMatch(_ q:String, meetingAlias:String) -> Bool {
         var fields = [title,source,summary,meta.author,meta.venue,meta.year,meta.speaker,meta.series,meta.subject,meta.format,remark]+tags+tagAliases
         if kind == "会议" {
             let meeting = Meeting.Classification(self)
-            fields += [meeting.name, meeting.series, meeting.year, meeting.track]
+            fields += [meeting.name, meeting.series, meeting.year, meeting.track, meetingAlias]
         }
         let text = fields.joined(separator:" ").lowercased()
         let query = q.lowercased()
@@ -124,7 +131,10 @@ private extension Character {
     struct Browse {
         var reportState = "", mode = "首页", group = "", year = "", venue = "", status = "", family = "", source = ""
         var limit = 24
+        var meetingFormat = ""
         var orderByName = false, orderByYear = false
+        var hidePodcastSummary = false
+        var oldestPodcastFirst = false
         var anchor:String?
         var filtered:Bool { ![reportState,group,year,venue,status,family,source].allSatisfy(\.isEmpty) }
     }
@@ -142,6 +152,20 @@ private extension Character {
     /// Meetings and podcasts open on their covers, so for them it is the plain list that is remembered.
     private(set) var listed = Set<String>()
     private static let coverFirst:Set<String> = ["会议","播客"]
+    var quickReadID: String? {
+        didSet { if quickReadID == nil { previewOrder = [] } }
+    }
+    private var previewOrder: [String] = []
+    func preview(_ article: Article, in items: [Article]) {
+        previewOrder = items.map(\.id)
+        quickReadID = article.id
+    }
+    func nextPreview(in workspace: Workspace) -> Article? {
+        guard let id = quickReadID, let index = previewOrder.firstIndex(of: id),
+              previewOrder.indices.contains(index + 1) else { return nil }
+        let next = previewOrder[index + 1]
+        return workspace.articles.first { $0.id == next && workspace.visibleMedia($0) }
+    }
     var directory = false
     var restoring = false
     var order:[String:Int] = [:]
@@ -153,13 +177,82 @@ private extension Character {
     var audio = ShelfAudio()
     private var defaults:UserDefaults?
     private var key = ""
+    private(set) var meetingNames: [String: String] = [:]
+    private(set) var meetingColors: [String: UInt32] = [:]
+    private(set) var summarySites: [String: MeetingBrandSource] = [:]
+    @ObservationIgnored private var brandLoads: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var brandFailures: [URL: Date] = [:]
+
+    @discardableResult
+    func registerMeetingBrand(_ source: MeetingBrandSource, for series: String,
+                              load: @escaping MissingPicture.Load = MissingPicture.loadBrandAsset) -> Task<Void, Never>? {
+        guard !MediaWindowCheck.requested, !key.isEmpty, !series.isEmpty, Meeting.approvedRGB(series) == nil,
+              meetingColors[series] == nil else { return nil }
+        if let existing = brandLoads[series] { return existing }
+        let library = key
+        let task = Task { [weak self] in
+            let color = await source.resolve(load: load)
+            guard let self, !Task.isCancelled, key == library else { return }
+            brandLoads[series] = nil
+            guard let color else { brandFailures[source.site] = .now.addingTimeInterval(3600); return }
+            meetingColors[series] = color
+            defaults?.set(meetingColors, forKey: key + ".meetingColors")
+        }
+        brandLoads[series] = task
+        return task
+    }
+
+    func resolveSummaryBrand(_ series: String) {
+        guard let source = summarySites[series], (brandFailures[source.site] ?? .distantPast) < .now else { return }
+        registerMeetingBrand(source, for: series)
+    }
+
+    func meetingTitle(_ series: String) -> MeetingCoverName {
+        if let title = meetingNames[series], let layout = MeetingCoverName.fit(title) { return layout }
+        return MeetingCoverName.automatic(series)
+    }
+
+    func setMeetingName(_ value: String, for series: String) {
+        let name = MeetingCoverName.clean(value)
+        guard name.isEmpty || MeetingCoverName.fit(name) != nil else { return }
+        meetingNames[series] = name.isEmpty ? nil : name
+        defaults?.set(meetingNames, forKey: key + ".meetingNames")
+    }
+
+    @ObservationIgnored private var artworkCache: [String: (UInt32?, Date)] = [:]
+
+    func remoteColor(_ source: PodcastArtworkSource) async -> UInt32? {
+        guard !MediaWindowCheck.requested else { return nil }
+        let libraryKey = key
+        let id = source.cacheKey
+        let storage = key + ".podcastColor." + id
+        if let (color, expiry) = artworkCache[id], expiry > .now { return color }
+        if let cache = defaults?.dictionary(forKey: storage), let date = cache["until"] as? Date, date > .now {
+            return (cache["rgb"] as? NSNumber)?.uint32Value
+        }
+        let color = await source.resolve()
+        guard !Task.isCancelled, key == libraryKey else { return nil }
+        let expiry = Date.now.addingTimeInterval(color == nil ? 3600 : 30 * 86400)
+        artworkCache[id] = (color, expiry)
+        var entry: [String: Any] = ["until": expiry]
+        if let color { entry["rgb"] = NSNumber(value: color) }
+        defaults?.set(entry, forKey: storage)
+        return color
+    }
+
     private var savedRead = Set<String>()
     private var keys = [String:String]()
 
 
     func configure(_ local:LocalLibrary, defaults:UserDefaults?) {
         self.defaults = defaults
+        artworkCache.removeAll()
+        brandLoads.values.forEach { $0.cancel() }
+        brandLoads.removeAll()
+        brandFailures.removeAll()
         key = "spark2.shelf."+LibraryWriter.hash(local.location.storageID)
+        meetingColors = defaults?.dictionary(forKey: key + ".meetingColors") as? [String: UInt32] ?? [:]
+        meetingNames = defaults?.dictionary(forKey: key + ".meetingNames") as? [String: String] ?? [:]
         dense = defaults?.bool(forKey:key+".dense") ?? false
         grouped = Set(defaults?.stringArray(forKey:key+".grouped") ?? [])
         listed = Set(defaults?.stringArray(forKey:key+".listed") ?? [])
@@ -204,6 +297,10 @@ private extension Character {
         if let item = items.first(where: { spots[$0.id]?.canResume == true }) {
             return .reading(item)
         }
+        if let id = audio.active, audio.position > 0, audio.duration <= 0 || audio.position < audio.duration,
+           let paused = items.first(where: { $0.id == id }), paused.track(library) != nil {
+            return .listen(paused, resuming: true)
+        }
         if let item = items.first(where: { $0.track(library) != nil }) {
             return .listen(item, resuming: audio.elapsed(item) > 0)
         }
@@ -218,13 +315,21 @@ private extension Character {
         order = [:]
         let sessions = items.filter { $0.kind == "会议" }.enumerated()
             .sorted { ($0.element.meta.agendaOrder ?? .max, $0.offset) < ($1.element.meta.agendaOrder ?? .max, $1.offset) }.map(\.element)
+        var sites = [String: MeetingBrandSource]()
+        var conflicting = Set<String>()
         for item in sessions {
+            if let source = MeetingBrandSource.summary(item) {
+                let series = item.seriesName
+                if let other = sites[series], other.site.host != source.site.host { conflicting.insert(series) }
+                else if sites[series] == nil { sites[series] = source }
+            }
             // The summary is not one of the sessions.
             if item.meta.agendaOrder == 0 || item.isMeetingSummary { continue }
             counters[item.edition,default:0] += 1
             order[item.id] = counters[item.edition]
         }
-        keys = Dictionary(uniqueKeysWithValues:items.filter { ["信息","论文"].contains($0.kind) }.map { ($0.id,LibraryWriter.hash($0.id)) })
+        summarySites = sites.filter { !conflicting.contains($0.key) }
+        keys = Dictionary(uniqueKeysWithValues:items.filter { ["信息","论文","会议"].contains($0.kind) }.map { ($0.id,LibraryWriter.hash($0.id)) })
         seen = Set(keys.compactMap { savedRead.contains($0.value) ? $0.key : nil })
         let podcasts = items.filter { $0.kind == "播客" }
         let names = orderedUnique(podcasts.map(\.showName))
@@ -236,7 +341,9 @@ private extension Character {
         if let id = audio.active, !podcasts.contains(where:{$0.id==id}) { audio.close() }
     }
     func mark(_ articles:[Article]) {
-        let ids = articles.filter { ["信息","论文"].contains($0.kind) }.map(\.id)
+        // The journal restores podcast visits on reload. Reflect them immediately in this window.
+        seen.formUnion(articles.lazy.filter { $0.kind == "播客" }.map(\.id))
+        let ids = articles.filter { ["信息","论文","会议"].contains($0.kind) }.map(\.id)
         guard !ids.isEmpty else { return }
         seen.formUnion(ids)
         savedRead.formUnion(defaults?.stringArray(forKey:key+".read") ?? [])
@@ -262,7 +369,7 @@ private extension Character {
         reset()
     }
     func toggleDensity() { dense.toggle(); defaults?.set(dense,forKey:key+".dense") }
-    func reset() { view = Browse(); parent = nil; directory = false; restoring = false }
+    func reset() { view = Browse(); parent = nil; quickReadID = nil; directory = false; restoring = false }
     func drill(_ name:String,workspace:Workspace) {
         if parent == nil {
             var saved=view
@@ -311,6 +418,10 @@ extension Workspace {
     }
     /// The meetings that have sessions. Only there do summaries stand apart, so that no meeting loses its cover.
     var meetingsWithSessions:Set<String> { Set(articles.lazy.filter { $0.kind == "会议" && !$0.isMeetingSummary }.map(\.edition)) }
+    func visibleMedia(_ item: Article) -> Bool {
+        item.kind == libraryScope && (item.kind == "播客" || item.kind == "会议") && !isFolded(item) &&
+            (place == "全部" || item.place == place) && (ownership == "全部" || item.ownership == ownership)
+    }
     var categoryItems:[Article] {
         let sessions = libraryScope == "会议" && shelfQuery.isEmpty ? meetingsWithSessions : []
         let filtered=articles.filter { jobs?.organization.entries[$0.id]?.folded != true && (!($0.isShowSummary || $0.isRoundup) || !shelfQuery.isEmpty) && !(!sessions.isEmpty && $0.isMeetingSummary && sessions.contains($0.edition)) && $0.kind == libraryScope && (place=="全部" || $0.place==place) && (ownership=="全部" || $0.ownership==ownership) }

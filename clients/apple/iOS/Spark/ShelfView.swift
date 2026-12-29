@@ -32,6 +32,9 @@ struct ShelfView: View {
     @ViewBuilder private var shelfColumns: some View {
         @Bindable var place = place
         let base = place.base ?? ShelfFilter(), list = connection.list(base)
+        let mediaPage = isPad && !isPhone && base.list == .all && base.source.isEmpty
+            && ShelfFilter.gathered.contains(base.category) && place.steps.deepest != .track
+            && place.search.isEmpty && !place.searching && !place.topics && !place.vault
         NavigationSplitView(columnVisibility: $columns) {
             overview
                 .navigationDestination(item: $place.visit) { key in
@@ -77,7 +80,7 @@ struct ShelfView: View {
         }
         .animation(.default, value: place.topics && width == .compact)
         // Beside the bar as well, whose search field would run across it. An article has a column of its own.
-        .besideColumn(!place.isFull, washed: place.base == nil && !place.topics && !place.vault) { ShelfColumn(connection: connection).edgeButtons { AddMenu(adding: $adding) } }
+        .besideColumn(!place.isFull && (!mediaPage || place.mediaReview), washed: place.base == nil && !place.topics && !place.vault) { ShelfColumn(connection: connection).edgeButtons { AddMenu(adding: $adding) } }
         // A phone keeps the list ready behind the overview. It reads only what was opened.
         .reads(place.base == nil && width == .compact || base.list == .recent ? nil : list, of: connection)
         .task(id: base) { if base.list == .recent { await connection.loadOpened() } }
@@ -226,7 +229,7 @@ struct ShelfView: View {
             all.append(tile(filter, Image(systemName: symbol), facets == nil ? nil : words(of: filter)))
         }
         // Two in a row on the blue with very large letters too, or they would reach the box.
-        return rows(all, columns: 2, spacing: 14) { tile in
+        return rows(all, columns: 2, spacing: 10) { tile in
             Button(action: tile.open) { BlueTileLabel(tile.title, image: tile.icon, words: tile.count.isEmpty ? nil : tile.count, keepsIcon: tile.state != nil) }
                 .buttonStyle(FixedTileStyle())
                 .overlay { if tile.isOpen { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.onBlue, lineWidth: 2) } }
@@ -295,6 +298,14 @@ struct ShelfView: View {
 extension ShelfFilter {
     /// The categories that stand as buttons: what they hold is gathered by event or programme.
     static let gathered = ["会议", "播客"]
+    static let categories = ["随手记", "剪藏", "论文", "信息", "报告", "简报"]
+    static func tabletShortcuts(personal: Bool) -> [ShelfFilter] {
+        var shortcuts = [ShelfFilter(), ShelfFilter(list: .recent)]
+        if personal { shortcuts += [ShelfFilter(list: .starred), ShelfFilter(list: .later)] }
+        return shortcuts + gathered.map { ShelfFilter(category: $0) }
+    }
+
+    var sidebarTitle: String { list == .recent ? "最近阅读" : title }
 
     /// The name of a part of the shelf.
     var title: String {
@@ -451,7 +462,7 @@ extension ShelfDays {
 extension Connection {
     /// The categories as they are listed, after them those that have no place of their own, and at the end what has none. All of the first stand there, also empty.
     var shelves: [ShelfFilter] {
-        let order = ["随手记", "剪藏", "论文", "信息", "报告", "简报"], names = facets.value?.categories.map(\.name) ?? []
+        let order = ShelfFilter.categories, names = facets.value?.categories.map(\.name) ?? []
         return (order + names.filter { !order.contains($0) && !ShelfFilter.gathered.contains($0) && !$0.isEmpty }).map { ShelfFilter(category: $0) }
             + (names.contains("") ? [ShelfFilter(category: ShelfFilter.uncategorized)] : [])
     }

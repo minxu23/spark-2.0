@@ -51,6 +51,14 @@ struct ContentProcessing {
         let original: String
         let body: String
         private let fields: [String]
+        var paidPreview: Bool { fields.contains(where: { $0.range(of:#"^paid:\s*true\s*$"#,options:[.regularExpression,.caseInsensitive]) != nil }) }
+
+        func summaryInput(kind: String) -> ArticleSummaryInput? {
+            if kind == "信息", paidPreview, let supplement = ArticleBody.supplementedText(body) {
+                return ArticleSummaryInput(markdown:supplement,kind:kind)
+            }
+            return ArticleSummaryInput(markdown:body,kind:kind,paid:paidPreview)
+        }
 
         init(path: String, original: String) throws {
             guard path.hasSuffix(".md"), !original.contains("\r"), !original.hasPrefix("\u{FEFF}"), !original.contains("%%"),
@@ -123,8 +131,12 @@ extension LibraryJobs {
                     try checkPodcastWrite(workspace,location:library.location,path:doc.path)
                 }
                 try check()
-                let summary = try await ContentProcessing.summarize(EpisodeNotes(doc.body),target:selected,
-                    approval:approval,progress:{ [self] in importProgress = $0 },check:check)
+                guard let input = doc.summaryInput(kind:article.kind) else {
+                    importSummary = "正文不足或只有订阅导语，已跳过摘要。"
+                    return
+                }
+                let summary = try await ContentProcessing.articleSummary(input, doc: doc, library: library,
+                    selected: selected, approval: approval, check: check) { [self] in importProgress = $0 }
                 try check()
                 try LibraryWriter.write(library.location,path:doc.path,text:doc.updated(summary),expected:doc.original)
                 importSummary = "已重写摘要"
@@ -132,5 +144,33 @@ extension LibraryJobs {
                 if workspace.jobs === self, workspace.local?.generation == library.generation { workspace.reload(fresh) }
             } catch { importSummary = Task.isCancelled ? "已取消" : "重写摘要失败，请检查模型、资料或批注是否变化。" }
         }
+    }
+}
+
+extension ContentProcessing {
+    static func articleSummary(_ input: ArticleSummaryInput, doc: Document, library: LocalLibrary,
+                               selected: ModelConnection, approval: ModelConnection?,
+                               check: @MainActor @Sendable () throws -> Void,
+                               progress: @MainActor @Sendable (String) -> Void) async throws -> String {
+        let notes = try await input.material { link in
+            try await check()
+            return try await ArticleSummaryInput.recognize(link,from:doc.path,library:library)
+        }
+        let summary: String
+        if selected.provider == .local {
+            guard approval == nil else { throw LibraryIssue.changed }
+            try await check()
+            summary = try await notes.processLocal(model:selected.model) { generate in
+                try await input.summarize(notes,progress:progress) { instruction, part in
+                    try await check()
+                    return try await generate(instruction,part)
+                }
+            }
+        } else {
+            summary = try await input.summarize(notes,progress:progress) { instruction, part in
+                try await ContentProcessing.cloudText(selected,approval:approval,instruction:instruction,part:part,check:check)
+            }
+        }
+        return summary
     }
 }

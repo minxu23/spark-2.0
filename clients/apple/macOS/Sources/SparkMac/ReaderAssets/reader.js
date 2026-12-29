@@ -344,6 +344,19 @@ function spot() {
 }
 function restore(pos, withinEdition=false) {
   if(!pos || !parts[pos.part]) return
+  // Personal devices share a fraction of the text, not a Mac DOM block.
+  if(Number.isFinite(pos.remoteFraction)) {
+    const target=readingLength*pos.remoteFraction
+    if(target<=0) { scrollTo(0,0); return }
+    for(const [part,p] of parts.entries()) {
+      const block=p.positions.findIndex(r=>r && r.length>0 && r.start+r.length>=target)
+      if(block<0) continue
+      const r=p.positions[block]
+      return restore({part,block,offset:Math.max(0,(target-r.start)/r.length)},withinEdition)
+    }
+    scrollTo(0,(document.documentElement.scrollHeight-innerHeight)*pos.remoteFraction)
+    return
+  }
   if(pos.block<0) { if(episode) scrollTo(0,0); else if(pos.part>0) parts[pos.part].root.scrollIntoView(); return }
   let nodes = parts[pos.part].blocks
   if(pos.imported) {
@@ -469,10 +482,13 @@ async function showArticle(model) {
     else header.append(make('div','原文位置已变化，请核对笔记。','message'))
     }
   } else if(!scrollY) restore(model.saved)
+  // The programmatic restore may deliver its scroll event after installation.
+  let restoredY=Number.isFinite(model.saved?.remoteFraction) && !model.citation ? scrollY : null
   let lastSent=0, pending=0
   const send=()=>{pending=0;lastSent=Date.now();bridge(spot())}
   window.addEventListener('scroll',()=>{
-    if (!ready) return
+    if (!ready || scrollY===restoredY) return
+    restoredY=null
     clearTimeout(pending)
     if (Date.now()-lastSent>300) send()
     else pending=setTimeout(send,120)

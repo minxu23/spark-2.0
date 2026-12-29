@@ -1,6 +1,12 @@
 import enum SparkMobile.ForeignJSON
 import Foundation
 
+extension Subscription {
+    var readsInformationRSS: Bool {
+        kind == "信息" && ["rss", "substack"].contains(format ?? "rss")
+    }
+}
+
 enum FeedSource {
     struct IncompleteArticles: Error {
         let entries:[FeedParser.Entry]
@@ -178,6 +184,6 @@ enum FeedSource {
         default:throw LibraryWriter.Failure("请改用 RSS 或 Atom 地址。")
         }
         let bytes=try await LocalTasks.fetch(url)
-        return try FeedParser().parse(bytes,source:url)
+        return try FeedParser().parse(bytes,source:url,informationRSS:feed.readsInformationRSS)
     }
 }

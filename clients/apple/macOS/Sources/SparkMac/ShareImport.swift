@@ -9,7 +9,7 @@ import SwiftUI
 
     static var inbox: InboxFolder? {
         // A copy that runs for a check or without a bundle must not take what was shared.
-        guard !ReaderPreferences.preview, Bundle.main.bundleIdentifier?.hasPrefix("local.spark2.macos") == true else { return nil }
+        guard !MediaWindowCheck.requested, !ReaderPreferences.preview, Bundle.main.bundleIdentifier?.hasPrefix("local.spark2.macos") == true else { return nil }
         return ShareFolder.inbox()
     }
 
@@ -21,7 +21,8 @@ import SwiftUI
     }
 
     static func run(_ workspace: Workspace, from folder: InboxFolder? = ShareImport.inbox,
-                    read: @escaping @MainActor (URL) async throws -> WebCapture.Page = { try await WebCapture().read($0) }) async {
+                    pictureFetch: @escaping OfflineCapture.PictureFetch = OfflineCapture.download,
+                    read: @escaping @MainActor (URL) async throws -> WebCapture.ArchivePage = { try await WebCapture().readForArchive($0) }) async {
         guard !running, let inbox = folder else { return }
         running = true
         defer { running = false }
@@ -32,7 +33,14 @@ import SwiftUI
             let id = item.id.uuidString.lowercased()
             do {
                 if !library.articles.contains(where: { $0.sparkID == id }) {
-                    try await keep(item, from: inbox, library: library, read: read)
+                    let notice = try await keep(item, from: inbox, library: library, read: read,
+                                                pictureFetch: pictureFetch, current: {
+                        workspace.jobs === jobs && jobs.service.permits(library.location) && !Task.isCancelled
+                    })
+                    if let notice {
+                        jobs.log.insert(item.title + " · " + notice, at: 0)
+                        jobs.importSummary = notice
+                    }
                 }
                 // It is in the library now, also when that one was closed meanwhile.
                 try inbox.remove(item.id)
@@ -49,16 +57,18 @@ import SwiftUI
     }
 
     private static func keep(_ item: InboxItem, from inbox: InboxFolder, library: LocalLibrary,
-                             read: @MainActor (URL) async throws -> WebCapture.Page) async throws {
+                             read: @MainActor (URL) async throws -> WebCapture.ArchivePage,
+                             pictureFetch: OfflineCapture.PictureFetch, current: () -> Bool) async throws -> String? {
         let url = item.address.flatMap(URL.init(string:))
-        let host = url?.host() ?? ""
+        var host = url?.host() ?? ""
+        var notice: String?
         var files = [(file: InboxItem.File, asset: OfflineCapture.Asset)]()
         for file in item.files {
             guard let data = inbox.data(file, of: item.id) else { throw LibraryWriter.Failure("「\(file.name)」读不出来。") }
             files.append((file, OfflineCapture.Asset(data: data, ext: URL(filePath: file.name).pathExtension.lowercased())))
         }
         // A PDF alone, or the address of one, is a paper.
-        let isPaper = item.address == nil && item.text.isEmpty && files.count == 1 && files[0].asset.ext == "pdf"
+        var isPaper = item.address == nil && item.text.isEmpty && files.count == 1 && files[0].asset.ext == "pdf"
             || item.text.isEmpty && files.isEmpty && url.map(LinkIntake.isPaper) == true
 
         var parts = [String](), title = item.title, pdf = files.first?.asset
@@ -72,7 +82,7 @@ import SwiftUI
                 catch { break }
             }
             pdf = file
-            if file == nil { parts.append("原网页：\(link)\n\n没有取到 PDF。") }
+            if file == nil { notice = "已保留链接，未取到 PDF。"; parts.append("原网页：\(link)\n\n没有取到 PDF。") }
         }
         if isPaper, let asset = pdf {
             // The file is kept also when no words come out of it.
@@ -81,17 +91,23 @@ import SwiftUI
             if let found = paper?.0, !found.isEmpty, DefaultTitle.standsFor(link, title) || title == item.files.first?.name || title == "未命名" { title = found }
             parts.append(paper?.1 ?? "没有从这个 PDF 取出文字，请看原文件。")
         }
-        let kind = isPaper ? "论文" : "剪藏"
 
         var page: WebCapture.Page?
         if !isPaper, let url, item.text.isEmpty, files.isEmpty {
             // A page that cannot be read is still kept as its address, so nothing that was shared is lost.
-            page = try? await read(url)
+            let archived = try? await read(url)
+            guard current() else { throw CancellationError() }
+            page = archived?.page
             if let page {
+                if archived?.isPaper == true {
+                    isPaper = true
+                    pdf = archived?.pdf
+                }
                 if DefaultTitle.standsFor(link, title) || title == "未命名", !page.title.isEmpty { title = page.title }
                 link = page.url.absoluteString
                 parts.append(page.markdown)
             } else {
+                notice = "已保留链接，未读到正文。"
                 parts.append("原网页：\(link)\n\n没有读到正文。")
             }
         }
@@ -99,6 +115,10 @@ import SwiftUI
             parts.append(item.address == nil ? item.text : item.text.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n"))
         }
 
+        guard current() else { throw CancellationError() }
+        let weChat = !isPaper && url.flatMap(SitePages.articleURL) != nil
+        if weChat, let page, !page.author.isEmpty { host = page.author }
+        let kind = isPaper ? "论文" : "剪藏"
         let destination = LibraryWriter.archiveDestination(library, kind: kind, title: title, source: host,
                                                            date: LibraryWriter.contentDay(page?.published ?? ""))
         var front = ["spark_id: \(item.id.uuidString.lowercased())"]
@@ -119,9 +139,17 @@ import SwiftUI
         }
         var text = LibraryWriter.document(title, kind: kind, source: host, body: parts.joined(separator: "\n\n"), link: link,
                                           published: page?.published ?? "")
+        if weChat, let page, SitePages.articleURL(page.url) != nil {
+            let pictures = try await OfflineCapture.images(in: text, origin: page.url, path: destination.path,
+                                                         library: library, fetch: pictureFetch)
+            text = pictures.text
+            notice = pictures.notice
+        }
+        guard current() else { throw CancellationError() }
         // The same name every time, so the same thing is never kept twice.
         if let line = text.range(of: #"spark_id: [0-9a-f-]+"#, options: .regularExpression) { text.replaceSubrange(line, with: front.joined(separator: "\n")) }
         _ = try destination.create(text)
+        return notice
     }
 }
 
@@ -133,19 +161,21 @@ struct ShareWatch: ViewModifier {
     @State private var watcher: DispatchSourceFileSystemObject?
 
     func body(content: Content) -> some View {
-        content
-            .onAppear {
-                prepare()
-                watch()
-            }
-            .onDisappear {
-                watcher?.cancel()
-                watcher = nil
-            }
-            .onChange(of: prefs.palette) { prepare() }
-            .onChange(of: phase) { if phase == .active { take() } }
-            .onChange(of: session.workspace.local?.location) { take() }
-            .onChange(of: session.workspace.jobs?.busy) { take() }
+        if MediaWindowCheck.requested { content } else {
+            content
+                .onAppear {
+                    prepare()
+                    watch()
+                }
+                .onDisappear {
+                    watcher?.cancel()
+                    watcher = nil
+                }
+                .onChange(of: prefs.palette) { prepare() }
+                .onChange(of: phase) { if phase == .active { take() } }
+                .onChange(of: session.workspace.local?.location) { take() }
+                .onChange(of: session.workspace.jobs?.busy) { take() }
+        }
     }
 
     private func prepare() {

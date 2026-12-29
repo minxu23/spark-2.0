@@ -88,6 +88,30 @@ import Testing
         #expect(Related.find(text("a", "港口潮汐计怎样校准"), [text("b", "怎样过早晨"), text("c", "晚饭吃什么")]).isEmpty)
     }
 
+    @Test func feedbackExamples() throws {
+        for term in ["labs", "亿美元", "时代最", "之父", "mp.weixin.qq.com"] { #expect(!Related.useful(term)) }
+        let urls = Related.find(.init(id: "a", title: "mp.weixin.qq.com/s/abcd", opening: ""),
+                                [.init(id: "b", title: "mp.weixin.qq.com/s/efgh", opening: "")])
+        #expect(urls.isEmpty)
+        let firms = Related.find(.init(id: "a", title: "Majestic Labs 新订单", opening: ""), [
+            .init(id: "b", title: "Majestic Labs 融资", opening: ""),
+            .init(id: "c", title: "Example Labs 新产品", opening: "")])
+        #expect(firms.map(\.id) == ["b"] && firms.first?.words == ["Majestic Labs"])
+        let fragments = Related.find(.init(id: "a", title: "光伏电池", opening: ""),
+                                     [.init(id: "b", title: "伏电故障", opening: "")])
+        #expect(fragments.isEmpty)
+        let blocks = ArticleBlock.parse("## 整理\n\n- 视频链接：https://example.org/talk\n- 时长：18:58\n- 发言人：甲\n- 说明：整理稿\n\n## 议题小结\n\n正文")
+        let details = try #require(TalkDetails(blocks))
+        #expect(details.caption == "甲 · 18:58" && details.ids.count == 5 && details.video?.host == "example.org")
+        #expect(TalkDetails(ArticleBlock.parse("- 说明：普通项目\n\n正文")) == nil)
+        let chapters = ArticleBlock.parse("## 第1章 电力\n\n## 第10章 设备")
+        #expect(ReportMap.destination("第1章", in: chapters) == chapters.first?.id)
+        #expect(ReportMap.destination("第1章", in: chapters + chapters) == nil)
+        #expect(ReportMap.destination("第2章", in: chapters) == nil)
+        let style = try JSONDecoder().decode(ReadingStyle.self, from: Data(#"{"gaps":"large"}"#.utf8))
+        #expect(style.paragraphGap == 1.55)
+    }
+
     // MARK: On the page
 
     private func open(_ body: String, summary: String = "", section: String = "body", paragraph: Int = 0) async throws -> ReaderPage {
@@ -119,6 +143,26 @@ import Testing
         #expect(own.spots[mark]?.quote == "小结")
         let inside = try await open(Self.episode)
         #expect(inside.highlight(0..<3, at: [7], in: .body) != nil && inside.highlights(at: [7], in: .body).count == 1)
+    }
+
+    @Test func revisedSummaryAndBodyKeepNotesWithoutGuessing() throws {
+        let now = Date()
+        func mark(_ quote: String, _ section: ReadingSection, _ paragraph: Int) -> Highlight {
+            Highlight(id: UUID(), section: section, paragraph: paragraph, leaf: 0, start: 0,
+                      seal: PassageSeal(quote), quote: quote, note: "注：" + quote,
+                      created: now, updated: now, occurrenceCount: 1)
+        }
+        let marks = [mark("保留", .summary, 0), mark("移除", .summary, 1), mark("重复", .body, 0)]
+        let saved = try JSONEncoder().encode(marks)
+        let restored = try JSONDecoder().decode([Highlight].self, from: saved)
+        let spots = ReaderPage.locate(restored, in: [
+            .summary: ArticleBlock.parse("新开头。\n\n保留。"),
+            .body: ArticleBlock.parse("重复。\n\n重复。\n\n移除。")
+        ])
+        #expect(spots.count == 1)
+        #expect(spots[marks[0].id]?.quote == "保留")
+        #expect(restored.map(\.note) == ["注：保留", "注：移除", "注：重复"])
+        #expect(restored.compactMap(\.quote) == ["保留", "移除", "重复"])
     }
 
     @Test func thePlaceFollowsBothDrafts() async throws {

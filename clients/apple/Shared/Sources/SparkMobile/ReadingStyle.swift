@@ -43,6 +43,8 @@ public struct ReadingStyle: Codable, Sendable, Equatable {
     public var margin = 21.0
     public var headings = Level.normal
     public var gaps = Level.normal
+    public var customGap: Double?
+    public var paragraphGap: Double { customGap ?? gaps.gap }
     public var justified = false
     /// Headings in the colour of the theme.
     public var tinted = false
@@ -51,7 +53,7 @@ public struct ReadingStyle: Codable, Sendable, Equatable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case body, heading, size, line, width, margin, headings, gaps, justified, tinted, sheet
+        case body, heading, size, line, width, margin, headings, gaps, customGap, justified, tinted, sheet
     }
 
     /// A value that is missing or out of range falls back on its own.
@@ -69,6 +71,7 @@ public struct ReadingStyle: Codable, Sendable, Equatable {
         margin = number(.margin, Self.margins, margin)
         headings = read(.headings, headings)
         gaps = read(.gaps, gaps)
+        if fields.contains(.customGap) { customGap = number(.customGap, 0.25...2, gaps.gap) }
         justified = read(.justified, justified)
         tinted = read(.tinted, tinted)
         sheet = read(.sheet, sheet)

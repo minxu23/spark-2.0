@@ -5,6 +5,8 @@ import SparkCore
 /// Where one draft was left.
 struct ReadingPlace: Codable, Sendable, Equatable {
     let paragraph: Int
+    // Older positions have no reliable denominator.
+    var paragraphCount: Int? = nil
     /// Finds the paragraph again after an edit.
     let seal: PassageSeal
 }
@@ -35,6 +37,16 @@ public enum ReadingFlag: Sendable { case read, starred, later }
 
 /// What this phone knows about one article.
 public struct ReadingRecord: Codable, Sendable, Equatable {
+    // Preserve exact milliseconds across disk round trips.
+    var personalReading: MacShare.Reading?
+    var pendingReading: Bool?
+    var readingForMac: MacShare.Reading? {
+        if let personalReading, personalReading.isValid { return personalReading }
+        guard let part, let moved, moved.timeIntervalSince1970 > 0,
+              moved.timeIntervalSinceNow <= 300 else { return nil }
+        let legacy = MacShare.Reading(fraction: part, updated: Int64((moved.timeIntervalSince1970 * 1000).rounded()))
+        return legacy.isValid ? legacy : nil
+    }
     var places = [String: ReadingPlace]()
     public internal(set) var section: ReadingSection?
     /// The number of the service's own reading state when this phone last moved. A higher one means that another device moved later.

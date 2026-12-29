@@ -72,7 +72,7 @@ private struct MainPage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
                 }
             }
             .ignoresSafeArea(.container, edges: isOpen ? .top : [])
-            .overlay(alignment: .top) { if isPad { PadTop(title: title, isScrolled: isScrolled, hasColumn: hasColumn) { buttons } } }
+            .overlay(alignment: .top) { if isPad { PadTop(isScrolled: isScrolled, hasColumn: hasColumn) { buttons } } }
             .aboveTabs()
     }
 }
@@ -150,7 +150,7 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
         }
         .frame(maxWidth: widest).frame(maxWidth: .infinity)
         .overlay(alignment: .top) {
-            if isPad { PadTop(title: title, isScrolled: moved > 1, isWash: isWash, hasColumn: hasColumn, hasOuterColumn: hasOuterColumn) { buttons } }
+            if isPad { PadTop(isScrolled: moved > 1, isWash: isWash, hasColumn: hasColumn, hasOuterColumn: hasOuterColumn) { buttons } }
         }
         .background {
             ZStack {
@@ -239,34 +239,56 @@ private struct PageGround: View {
     }
 }
 
-/// The one row at the top of a main page of an iPad: the sidebar, the title, the tabs in the middle and the buttons of the page.
+// A split view can narrow the page, but the main toolbar belongs to the whole tab.
+// Only pages that actually have a PadTop contribute a toolbar.
+struct PadToolbarKey: PreferenceKey {
+    static var defaultValue: AnyView? { nil }
+    static func reduce(value: inout AnyView?, nextValue: () -> AnyView?) {
+        let next = nextValue()
+        if let next { value = next }
+    }
+}
+
 private struct PadTop<Buttons: View>: View {
-    let title: String
     let isScrolled: Bool
     /// Whether the colour of the dark stands behind the page.
     var isWash = false
     var hasColumn = false
     var hasOuterColumn = false
     @ViewBuilder let buttons: Buttons
-    @Environment(Place.self) private var place
-    @State private var width = 0.0
+
+    @State private var visible = true
 
     /// From the safe edge to where a page may begin.
     static var height: CGFloat { BlueTopMeasure.titleRow + BlueTopMeasure.cardGap + BlueTopMeasure.padGap }
 
     var body: some View {
-        // The title keeps to the left edge of what stands below it, and clear of the button before it.
-        let under = hasColumn && place.showsColumn ? width - SideColumn.width(in: width) : width
-        let title = max(70, (under - BlueTopMeasure.widest) / 2 + BlueTopMeasure.margin)
+        Color.clear.frame(height: 0)
+            .preference(key: PadToolbarKey.self, value: visible ? AnyView(bar) : nil)
+            .onAppear { visible = true }
+            .onDisappear { visible = false }
+    }
+
+    private var bar: some View {
+        PadToolbar(isScrolled: isScrolled, isWash: isWash,
+                   hasColumn: hasColumn || hasOuterColumn, buttons: buttons)
+    }
+}
+
+private struct PadToolbar<Buttons: View>: View {
+    let isScrolled: Bool
+    let isWash: Bool
+    let hasColumn: Bool
+    let buttons: Buttons
+    @Environment(Place.self) private var place
+
+    var body: some View {
         ZStack(alignment: .top) {
-            Text(self.title).lettered(.page).foregroundStyle(Color.tone(.ink)).lineLimit(1).accessibilityAddTraits(.isHeader)
-                .dynamicTypeSize(...DynamicTypeSize.accessibility1).accessibilityShowsLargeContentViewer()
-                .padding(.top, 11).padding(.leading, title).frame(maxWidth: .infinity, alignment: .leading)
             HStack(alignment: .top, spacing: 0) {
                 Button("侧栏", systemImage: "sidebar.left") { place.sidebar = true }.buttonStyle(RoundButton()).floating()
                 Spacer(minLength: 8)
                 HStack(spacing: 0) { buttons }.buttonStyle(RoundButton()).floating().fixedSize()
-                if hasColumn || hasOuterColumn, place.column {
+                if hasColumn, place.column {
                     Button(place.columnHidden ? "显示右栏" : "收起右栏", systemImage: "sidebar.right") { place.columnHidden.toggle() }
                         .buttonStyle(RoundButton()).floating().padding(.leading, 8)
                 }
@@ -275,7 +297,6 @@ private struct PadTop<Buttons: View>: View {
             TopTabs().padding(.top, 6)
         }
         .frame(maxWidth: .infinity)
-        .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
         // Clear over the colour. Once the list moves under the row, what stands behind the page at this height.
         .background {
             if isScrolled, isWash {
@@ -364,36 +385,43 @@ struct Siblings<Value: Hashable>: View {
     let current: Value
     let open: (Value) -> Void
 
+    private var choices: some View {
+        HStack(spacing: 2) {
+            ForEach(pages, id: \.value) { page in
+                let isCurrent = page.value == current
+                Button { if !isCurrent { open(page.value) } } label: {
+                    Text(page.title).font(.system(size: 15.5, weight: isCurrent ? .semibold : .regular))
+                        .foregroundStyle(Color.tone(isCurrent ? .accent : .muted))
+                        .padding(.horizontal, 12).frame(height: 36)
+                        .background(isCurrent ? Color.chosen : .clear, in: Capsule())
+                        .frame(height: 44).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                .accessibilityShowsLargeContentViewer { Text(page.title) }
+                .id(page.value)
+            }
+        }
+        .padding(.horizontal, 14)
+    }
+
     var body: some View {
-        ScrollViewReader { scroll in
-            ScrollView(.horizontal) {
-                HStack(spacing: 2) {
-                    ForEach(pages, id: \.value) { page in
-                        let isCurrent = page.value == current
-                        Button { if !isCurrent { open(page.value) } } label: {
-                            Text(page.title).font(.system(size: 15.5, weight: isCurrent ? .semibold : .regular))
-                                .foregroundStyle(Color.tone(isCurrent ? .accent : .muted))
-                                .padding(.horizontal, 12).frame(height: 36)
-                                .background(isCurrent ? Color.chosen : .clear, in: Capsule())
-                                .frame(height: 44).contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isCurrent ? .isSelected : [])
-                        .accessibilityShowsLargeContentViewer { Text(page.title) }
-                        .id(page.value)
+        ViewThatFits(in: .horizontal) {
+            choices.fixedSize(horizontal: true, vertical: false)
+            ScrollViewReader { scroll in
+                ScrollView(.horizontal) {
+                    choices
+                }
+                .scrollIndicators(.hidden)
+                .mask {
+                    HStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 18)
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 18)
                     }
                 }
-                .padding(.horizontal, 14)
+                .onAppear { scroll.scrollTo(current, anchor: .center) }
             }
-            .scrollIndicators(.hidden)
-            .mask {
-                HStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 18)
-                    Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 18)
-                }
-            }
-            .onAppear { scroll.scrollTo(current, anchor: .center) }
         }
         .accessibilityElement(children: .contain).accessibilityLabel("同级页面")
     }

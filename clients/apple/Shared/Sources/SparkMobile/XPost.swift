@@ -8,16 +8,20 @@ enum XPost {
         return url.path().firstMatch(of: /\/status(?:es)?\/([0-9]{1,25})(?:\/|$)/).map { String($0.1) }
     }
 
+    private static let gone = "没有取到这条帖子：可能已经删除，或者只给关注的人看。"
+
     static func read(_ id: String, load: Subscriptions.Load) async throws -> Clipper.Page {
         var request = URLRequest(url: URL(string: "https://api.fxtwitter.com/i/status/\(id)")!)
         request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
         do { return try page(try await load(request).data, id: id) } catch let refused as FeedSource.Refused {
-            throw SitePages.Failure([401, 404].contains(refused.status) ? "没有取到这条帖子：可能已经删除，或者只给关注的人看。" : "FxTwitter 暂时没有给出这条帖子（\(refused.status)），过一会儿再试。")
+            throw SitePages.Failure([401, 404].contains(refused.status) ? gone : "FxTwitter 暂时没有给出这条帖子（\(refused.status)），过一会儿再试。")
         }
     }
 
     static func page(_ data: Data, id: String) throws -> Clipper.Page {
-        guard let post = (try? ForeignJSON.object(data) as? [String: Any])?["tweet"] as? [String: Any] else { throw SitePages.Failure("FxTwitter 给出的内容读不出来。") }
+        let reply = try? ForeignJSON.object(data) as? [String: Any]
+        if let code = reply?["code"] as? Int, [401, 404].contains(code) { throw SitePages.Failure(gone) }
+        guard let post = reply?["tweet"] as? [String: Any] else { throw SitePages.Failure("FxTwitter 给出的内容读不出来。") }
         let author = ArticleFacts.name((post["author"] as? [String: Any])?["name"] as? String ?? "")
         let facts = ArticleFacts(author: author, published: SitePages.moment(post["created_timestamp"]))
         if let article = post["article"] as? [String: Any], let text = markdown(of: article), !text.isEmpty {

@@ -8,7 +8,7 @@ struct YouTubeCaptionConfirmationTests {
 
     private func empty(_ uploaded: String, duration: Double = 600, page: String? = nil) throws -> Data {
         var info: [String: Any] = [
-            "subtitles": [:], "automatic_captions": [:], "formats": [[:]],
+            "subtitles": [:], "automatic_captions": [:], "formats": [["url": "https://media.invalid/a", "acodec": "opus"]],
             "live_status": "not_live", "availability": "public",
             "upload_date": uploaded, "duration": duration
         ]
@@ -30,7 +30,7 @@ struct YouTubeCaptionConfirmationTests {
             return lists == 1 ? first : available
         }, wait: { waits.append($0) })
         #expect(result.track == .init(code: "en", manual: true, format: "srt"))
-        #expect(result.info == available)
+        #expect(try YouTubeCaptions.select(result.info) == result.track)
         #expect(lists == (initiallyEmpty ? 2 : 1))
         #expect(waits == (initiallyEmpty ? [.seconds(10)] : []))
     }
@@ -105,6 +105,43 @@ struct YouTubeCaptionConfirmationTests {
         }
         #expect(lists == (initiallyEmpty ? 2 : 1))
         #expect(waits == (initiallyEmpty ? [.seconds(10)] : []))
+    }
+
+    @Test func relistKeepsDurationAndPendingWindow() async throws {
+        let first=try empty("20260108")
+        let missing=Data(#"{"subtitles":{},"automatic_captions":{},"formats":[{"url":"https://media.invalid/a","acodec":"opus"}],"availability":"public","live_status":"not_live"}"#.utf8)
+        for second in [available,missing] {
+            var calls=0
+            do {
+                let result=try await YouTubeCaptions.confirmedTrack(for:url,now:now,list:{
+                    calls+=1
+                    return calls==1 ? first:second
+                },wait:{ _ in })
+                #expect(second==available)
+                #expect(YouTubeCaptions.duration(result.info)==600)
+            } catch let failure as LibraryWriter.Failure {
+                #expect(second==missing && failure.sourceIssue == .pending)
+            }
+            #expect(calls==2)
+        }
+    }
+
+    @Test func malformedFormatsNeverAuthorizeAudio() async throws {
+        let valid = try empty("20251201")
+        for formats in ["[1]", "[{}]", #"[{"url":"broken","acodec":"opus"}]"#,
+                        #"[{"url":"https://media.invalid/a","acodec":"none"}]"#] {
+            let bad = Data(#"{"subtitles":{},"automatic_captions":{},"formats":\#(formats),"availability":"public","live_status":"not_live"}"#.utf8)
+            for first in [bad, valid] {
+                var calls = 0
+                await #expect(throws: LibraryWriter.Failure.self) {
+                    try await YouTubeCaptions.confirmedTrack(for: url, now: now, list: {
+                        calls += 1
+                        return calls == 1 ? first : bad
+                    }, wait: { _ in })
+                }
+                #expect(calls == (first == bad ? 1 : 2))
+            }
+        }
     }
 
     @Test func relistErrorIsPreserved() async throws {

@@ -115,6 +115,7 @@ struct PageFrame<Content: View, Column: View>: View {
                     .padding(.horizontal, shape.margin).padding(.top, 20).padding(.bottom, 90)
                     .frame(maxWidth: .infinity)
                     .padding(.trailing, shape.column)
+                    .background(ScrollBoundary())
             }
             .scrollPosition($scroll)
             .environment(\.pageSeen, seen)
@@ -159,7 +160,9 @@ extension PageFrame {
         guard let spot else { return }
         seen.recording = nil
         seen.touched = false
-        let offset = spot.offset, row = spot.row, below = spot.below
+        // Within the first screen all preceding rows are already measured. Seeking by
+        // row here can leave a lazy stack pinned to a header after a scroll back to zero.
+        let offset = spot.offset, row = spot.offset < max(seen.height, 500) ? nil : spot.row, below = spot.below
         var moved = false, sought = 0
         // What the scroll view is asked for is not always what it shows, so each step makes up what the last one missed.
         var asked: CGFloat?
@@ -386,4 +389,43 @@ struct FlowRow: Layout {
             view.place(at: CGPoint(x: bounds.minX + place.x, y: bounds.minY + place.y), proposal: .unspecified)
         }
     }
+}
+
+/// A lazy stack may adjust its estimated height as the user reaches the first row.
+/// Keep the explicit top position through that layout pass, unless a new gesture starts.
+private struct ScrollBoundary: NSViewRepresentable {
+    final class Probe: NSView {
+        private var correction: Task<Void, Never>?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            correction?.cancel()
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: NSScrollView.willStartLiveScrollNotification, object: nil)
+            center.removeObserver(self, name: NSScrollView.didEndLiveScrollNotification, object: nil)
+            guard window != nil else { return }
+            center.addObserver(self, selector: #selector(began), name: NSScrollView.willStartLiveScrollNotification, object: nil)
+            center.addObserver(self, selector: #selector(ended), name: NSScrollView.didEndLiveScrollNotification, object: nil)
+        }
+
+        @objc private func began(_ notice: Notification) {
+            if notice.object as? NSScrollView === enclosingScrollView { correction?.cancel() }
+        }
+
+        @objc private func ended(_ notice: Notification) {
+            guard let scroll = notice.object as? NSScrollView, scroll === enclosingScrollView else { return }
+            correction?.cancel()
+            let clip = scroll.contentView
+            guard abs(clip.bounds.minY) < 1 else { return }
+            correction = Task { @MainActor [weak self, weak scroll] in
+                do { try await Task.sleep(for: .milliseconds(65)) } catch { return }
+                guard let self, let scroll, self.window != nil, scroll === self.enclosingScrollView,
+                      scroll.contentView.bounds.minY > 1 else { return }
+                scroll.contentView.scroll(to: .zero)
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+        }
+    }
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) {}
 }

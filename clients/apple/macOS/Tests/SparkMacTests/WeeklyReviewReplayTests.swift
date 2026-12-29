@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import SparkMac
 
-private final class WeeklyReplayPreferences: UserDefaults, @unchecked Sendable {
+private final class WeeklyReplayPreferences: UserDefaults {
     private var values: [String: Any] = [:]
 
     override func data(forKey key: String) -> Data? { values[key] as? Data }
@@ -16,7 +16,7 @@ private final class WeeklyReplayPreferences: UserDefaults, @unchecked Sendable {
 }
 
 @MainActor struct WeeklyReviewReplayTests {
-    private struct Fixture {
+    @MainActor private struct Fixture {
         let location: LibraryLocation
         let calendar = Calendar.current
         let start: Date
@@ -64,7 +64,7 @@ private final class WeeklyReplayPreferences: UserDefaults, @unchecked Sendable {
                 published: (date ?? start.addingTimeInterval(3600)).ISO8601Format()))
         }
 
-        @MainActor func firstWake() async throws {
+        func firstWake() async throws {
             defaults.set(true, forKey: "spark2.subscriptions." + LibraryWriter.hash(location.storageID) + ".weekly")
             try await BackgroundRefresh.configure(true, library: location, defaults: defaults) { _ in }
             await run(at: start.addingTimeInterval(7200))

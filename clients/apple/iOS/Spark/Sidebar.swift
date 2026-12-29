@@ -14,15 +14,21 @@ struct Sidebar: View {
                 Section {
                     ForEach(tabs, id: \.self) { tab in row(tab.name, image: tab.symbol, isChosen: place.tab == tab && (tab != .shelf || place.base == nil)) { (place.tab, place.base, place.shelf, place.today, place.topics) = (tab, nil, nil, nil, false) } }
                 }
-                // As on the shelf: its buttons, then its categories.
                 Section {
-                    if connection.hasLists { part(.starred, image: "star") }
-                    ForEach(ShelfFilter.gathered, id: \.self) { category(ShelfFilter(category: $0)) }
+                    ForEach(ShelfFilter.tabletShortcuts(personal: connection.hasLists), id: \.self) { category($0) }
                 }
                 TitledSection {
-                    if connection.hasLists { part(.later, image: "clock") }
-                    ForEach(connection.shelves, id: \.self) { category($0) }
+                    ForEach(ShelfFilter.categories, id: \.self) { category(ShelfFilter(category: $0)) }
                 } header: { SectionTitle("分类") }
+                if place.column, place.tab == .shelf, ShelfFilter.gathered.contains(place.base?.category ?? "") {
+                    Section {
+                        Button(place.mediaReview ? "收起复盘栏" : "显示复盘栏") {
+                            place.mediaReview.toggle()
+                            place.columnHidden = false
+                            place.sidebar = false
+                        }.plainRow()
+                    }
+                }
                 if let shared = connection.facets.value?.lists?.shared, shared > 0, connection.hasLists {
                     Section { part(.shared, image: "person.2") }
                 }
@@ -42,7 +48,7 @@ struct Sidebar: View {
 
     private func category(_ filter: ShelfFilter) -> some View {
         let unread = connection.unread(of: filter) ?? 0
-        return row(filter.title, detail: unread > 0 ? unread.words : "", isChosen: isOpen(filter)) { place.open(filter) }
+        return row(filter.sidebarTitle, detail: unread > 0 ? unread.words : "", isChosen: isOpen(filter)) { place.open(filter) }
     }
 
     private func part(_ list: ShelfFilter.Collected, image: String) -> some View {

@@ -7,7 +7,7 @@ struct EpisodeReuseTests {
     @Test func relistedDurationReachesASR() async throws {
         let source = EpisodeCaptionSource()
         let url = URL(string:"https://youtu.be/abcdefghijk")!
-        let info = Data(#"{"availability":"public","live_status":"not_live","formats":[{}],"subtitles":{},"automatic_captions":{},"duration":900.1}"#.utf8)
+        let info = Data(#"{"availability":"public","live_status":"not_live","formats":[{"url":"https://media.invalid/a","acodec":"opus"}],"subtitles":{},"automatic_captions":{},"duration":900.1}"#.utf8)
         await #expect(throws: NoCaptionTracks.self) {
             try await source.download(url,using:{ link in
                 _ = try await YouTubeCaptions.confirmedTrack(for:link,list:{info},wait:{ _ in })

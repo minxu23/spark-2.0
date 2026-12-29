@@ -13,6 +13,16 @@ final class LibrarySession {
     private(set) var choosing = false
     private(set) var welcome = !ReaderPreferences.preview
     private var started = false
+    @ObservationIgnored var searchRoot: URL?
+    private(set) var opening: [Article]?
+    var openingSelection: String? {
+        didSet { if openingSelection != oldValue { openingParagraph = nil } }
+    }
+    var openingParagraph: Int?
+    private func clearOpening() {
+        opening = nil
+        openingSelection = nil
+    }
     /// Asked before a workspace closes whose drafts exist only in memory.
     @ObservationIgnored var confirmLoss: @MainActor ([String]) -> Bool = ServiceExit.confirmLoss
     private var task: Task<Void, Never>?
@@ -65,6 +75,7 @@ final class LibrarySession {
     func inspect(_ folder: URL, expected: LibraryLocation? = nil) {
         guard !stopping else { return }
         cancel()
+        if expected != nil, welcome, workspace.local == nil { opening = [] }
         phase = .scanning
         task = Task {
             do {
@@ -97,8 +108,45 @@ final class LibrarySession {
         try Task.checkCancellation()
         phase = .loading
         let index = workspace.local?.location == preview.location ? workspace.local?.index : nil
-        let library = try await LocalLibrary.load(preview, replacing: workspace.local, indexing: false)
+        var prior = workspace.local
+        if welcome, prior == nil {
+            opening = []
+            if preview.files.count > 40 {
+                let journal = ReadingJournal(preview.location, defaults: defaults)
+                let ordered = await journal.openingOrder.ordered(preview)
+                for limit in [40, 80, 160] {
+                    try Task.checkCancellation()
+                    var page = ordered
+                    page.files = Array(ordered.files.prefix(limit))
+                    do {
+                        let first = try await LocalLibrary.load(page, replacing: prior, indexing: false)
+                        try Task.checkCancellation()
+                        guard try LibraryLocation(preview.location.folder) == preview.location else { throw LibraryIssue.changed }
+                        if openingSelection == nil { opening = Array(first.articles.prefix(40)) }
+                        prior = first
+                        if first.articles.count >= 40 || limit >= ordered.files.count || openingSelection != nil { break }
+                    } catch LibraryIssue.noReadableFiles {
+                        if limit >= ordered.files.count { break }
+                    }
+                }
+            }
+        }
         try Task.checkCancellation()
+        var listing = preview
+        var library = try await LocalLibrary.load(listing, replacing: prior, indexing: false)
+        if opening != nil {
+            for attempt in 0...2 {
+                let current = try await LocalLibrary.scan(preview.location)
+                if current.stamp == listing.stamp { break }
+                guard attempt < 2 else { throw LibraryIssue.changed }
+                listing = current
+                library = try await LocalLibrary.load(listing, replacing: library, indexing: false)
+            }
+        }
+        try Task.checkCancellation()
+        guard try LibraryLocation(preview.location.folder) == preview.location else { throw LibraryIssue.changed }
+        let selected = opening?.first { $0.id == openingSelection }
+        let picked = selected?.documents.first?.path
         guard !ServiceExit.isQuitting else { return }
         let saved = try JSONEncoder().encode(library.location)
         if workspace.local?.location == library.location {
@@ -122,14 +170,21 @@ final class LibrarySession {
             }
             workspace.services = []
             workspace = Workspace(local: library, defaults: defaults)
-            workspace.jobs?.installModelDefaultsIfNeeded()
+            if !MediaWindowCheck.requested { workspace.jobs?.installModelDefaultsIfNeeded() }
         }
         watchFolder(library.location.folder)
         if welcome { workspace.go(.today) }
+        if let picked, let original = prior?.records[picked],
+           let current = library.records[picked], original.digest == current.digest, original.inode == current.inode,
+           let item = workspace.local?.articles.first(where: { $0.documents.contains { $0.path == picked } }) {
+            let paragraph = selected?.sections == item.sections ? openingParagraph : nil
+            workspace.open(item, paragraph: paragraph)
+        }
+        clearOpening()
         welcome = false
         defaults?.set(saved, forKey: Self.key)
         phase = nil
-        workspace.indexText(previous: index)
+        workspace.indexText(previous: index, root: searchRoot)
         if defaults === UserDefaults.standard, !ReaderPreferences.preview { Self.removeOldCache() }
     }
 
@@ -188,6 +243,7 @@ final class LibrarySession {
         guard !stopping else { return }
         task?.cancel()
         task = nil
+        clearOpening()
         phase = nil
     }
 
@@ -228,7 +284,10 @@ final class LibrarySession {
     }
 
     private func fail(_ error: Error) {
-        if !Task.isCancelled { phase = .failure(error.localizedDescription) }
+        if !Task.isCancelled {
+            clearOpening()
+            phase = .failure(error.localizedDescription)
+        }
     }
 }
 

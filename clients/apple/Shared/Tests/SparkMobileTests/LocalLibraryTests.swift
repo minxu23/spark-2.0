@@ -14,13 +14,14 @@ import Testing
 
     private var inbox: Inbox { Inbox(folder: InboxFolder(root.appending(path: "Inbox"))) }
 
-    private func session(_ service: FakeService = FakeService(), store: any DeviceStore = MemoryStore()) -> MobileSession {
+    private func session(_ service: FakeService = FakeService(), store: any DeviceStore = MemoryStore(),
+                         loadFeed: Subscriptions.Load? = nil) -> MobileSession {
         let session = MobileSession(store: store, notes: root.appending(path: "Reading"), library: LocalLibrary(root.appending(path: "Local")),
                                     readPage: { [weak self] in
                                         guard let page = self?.pages[$0.absoluteString] else { throw URLError(.notConnectedToInternet) }
                                         let (title, text) = try page.get()
                                         return .init(title: title, text: text)
-                                    }, send: service.send, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
+                                    }, loadFeed: loadFeed, send: service.send, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
         held.append(session)
         return session
     }
@@ -30,6 +31,25 @@ import Testing
         let library = try #require(session.current)
         await library.shelf.reload()
         return library
+    }
+
+    @Test func renamingPreservesShelfDateAndStillChangesRevision() async throws {
+        let session = session(), connection = try await opened(session)
+        let store = try #require(session.library)
+        var entry = LocalLibrary.Entry(id: "rename", title: "原题", rev: 1, created: 100, updated: 200, category: "剪藏", source: "测试")
+        entry.published = 80
+        try await store.make(entry, "原文")
+        let editor = connection.editor(entry.id)
+        await editor.open()
+        editor.title = "新题"
+        await editor.save()
+        let renamed = try #require(try await store.entry(entry.id))
+        #expect(renamed.title == "新题" && renamed.rev == 2)
+        #expect(renamed.created == 100 && renamed.updated == 200 && renamed.published == 80)
+        editor.body = "修改正文"
+        await editor.save()
+        let changed = try #require(try await store.entry(entry.id))
+        #expect(changed.rev == 3 && changed.updated > 200 && changed.created == 100)
     }
 
     @Test func notesAreKeptFoundAndReadWithoutAService() async throws {
@@ -209,6 +229,25 @@ import Testing
         #expect(await until { clipper.states[name] == nil })
         await library.shelf.reload()
         #expect(library.shelf.items.first?.title == "我的标题" && library.shelf.items.first?.rev == 2)
+    }
+
+    @Test func aShortInjectedPageDoesNotAskTheFeedLoader() async throws {
+        let session = session(loadFeed: { _ in
+            Issue.record("Injected article must not trigger a paper request")
+            throw URLError(.unsupportedURL)
+        })
+        let library = try await opened(session), inbox = inbox, address = "https://example.org/short"
+        let id = try #require(inbox.store(title: "example.org", address: address))
+        #expect(await session.collect(id, from: inbox))
+        let page = library.page(kind: .doc, id: id.uuidString.lowercased(), title: "", updated: 0)
+        let clipper = try #require(library.clipper)
+        #expect(await until { clipper.states[id.uuidString.lowercased()] == .waiting })
+        await page.open()
+        pages[address] = .success(("短篇", "短正文。"))
+        await clipper.run()
+        #expect(page.document?.body.contains("短正文。") == true)
+        let saved = try await session.library?.whole(id.uuidString.lowercased())
+        #expect(saved?.body.contains("短正文。") == true)
     }
 
     /// Such as a file that uses up the memory.

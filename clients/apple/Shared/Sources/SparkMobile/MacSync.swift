@@ -32,6 +32,7 @@ import SparkCore
         var content: String?
         /// A request that may have arrived without an answer, by the digest of what it says.
         var request: Request?
+        var readingRequest: Request?
         /// What the Mac could not take, by the digest of what was tried.
         var refused: String?
         var missed: [String]?
@@ -303,7 +304,7 @@ import SparkCore
         isWaiting = false
         try await merge(list, client)
         // What was sent comes back in the form of the Mac, which is then the same on both sides.
-        if try await upload(client) {
+        if try await upload(client, supportsReading: list.supportsReading == true) {
             contents.stamp = nil
             try await merge(self.list(client), client)
         }
@@ -342,14 +343,17 @@ import SparkCore
         for id in gone { if try await bury(id) { changed = true } }
 
         // First what costs nothing, so that the number of the others is known.
-        var wanted = [MacShare.Row]()
-        for (index, row) in items.enumerated() where LocalLibrary.isName(row.id) {
+        var wanted = [(row: MacShare.Row, revision: Int?)]()
+        for (index, row) in items.enumerated() {
+            guard LocalLibrary.isName(row.id) else { isWhole = false; failed += 1; continue }
             if index % 50 == 0 { try Task.checkCancellation(); await Task.yield() }
-            if try await needs(row) { wanted.append(row) }
+            // Keep the revision inspected here across the queue and the network wait.
+            let entry = try await library.entry(row.id)
+            if try await needs(row, entry: entry) { wanted.append((row, entry?.rev)) }
         }
         if !wanted.isEmpty { progress = (0, wanted.count) }
-        for (index, row) in wanted.enumerated() {
-            do { if try await fetch(row, client) { changed = true } else { isWhole = false } } catch ReadingProblem.refused(404, _) {
+        for (index, pending) in wanted.enumerated() {
+            do { if try await fetch(pending.row, over: pending.revision, client) { changed = true } else { isWhole = false } } catch ReadingProblem.refused(404, _) {
                 // Changed or deleted on the Mac in the meantime.
                 isWhole = false
             } catch let problem as ReadingProblem where Self.isOfOne(problem) {
@@ -390,8 +394,8 @@ import SparkCore
     // MARK: Texts
 
     /// Whether the article has to be asked for. What can be settled without the Mac is settled here.
-    private func needs(_ row: MacShare.Row) async throws -> Bool {
-        guard let entry = try await library.entry(row.id) else {
+    private func needs(_ row: MacShare.Row, entry: LocalLibrary.Entry?) async throws -> Bool {
+        guard let entry else {
             // Deleted here for good, or written by a newer Spark.
             if try await library.deleted(row.id) != nil { return false }
             return try await !library.isBroken(row.id)
@@ -408,8 +412,7 @@ import SparkCore
             guard pair?.isBuried == true else { return false }
             try await library.setArchived(row.id, false)
             pair?.isBuried = nil
-            // Its revision went on with the way back.
-            if let now = try await library.entry(row.id)?.rev, entry.rev == pair?.rev { pair?.rev = now }
+            // Archiving does not revise text. A concurrent rewrite must not become our baseline.
             contents.pairs[row.id] = pair
         }
         if let pair {
@@ -419,7 +422,7 @@ import SparkCore
                 // The article may be the Mac's text already: Spark ended after writing it and before noting that.
                 if let known = row.known, known.isCurrent, let own = try await digests(row.id), own == (known.content, known.files) {
                     contents.pairs[row.id]?.text = row.text
-                    contents.pairs[row.id]?.rev = try await library.entry(row.id)?.rev ?? entry.rev
+                    contents.pairs[row.id]?.rev = entry.rev
                     contents.pairs[row.id]?.isHeld = nil
                     contents.pairs[row.id]?.content = own.content + own.files
                 } else {
@@ -449,11 +452,13 @@ import SparkCore
     }
 
     /// False when the article here changed meanwhile.
-    private func fetch(_ row: MacShare.Row, _ client: MacClient) async throws -> Bool {
+    private func fetch(_ row: MacShare.Row, over revision: Int?, _ client: MacClient) async throws -> Bool {
         let new: MacShare.Article = try await client.call(MacShare.Operation.article.rawValue, ["id": row.id, "large": contents.takesLarge])
         // The names become names of files here.
-        guard new.id == row.id, new.files.allSatisfy({ $0.digest.wholeMatch(of: /[0-9a-f]{64}/) != nil && (1...Int(MacShare.largestThere)).contains($0.size) }) else { throw ReadingProblem.unreadable }
+        guard new.id == row.id, Set(new.files.map(\.name)).count == new.files.count,
+              new.files.allSatisfy({ $0.digest.wholeMatch(of: /[0-9a-f]{64}/) != nil && (1...Int(MacShare.largestThere)).contains($0.size) }) else { throw ReadingProblem.unreadable }
         let entry = try await library.entry(row.id), known = new.known
+        guard entry?.rev == revision, entry?.archived != true else { return false }
         var pair = contents.pairs[row.id] ?? Pair(text: "", rev: 0)
         let isNew = contents.pairs[row.id] == nil
         if isNew, contents.beganEmpty == true { pair.base = MacShare.State() }
@@ -522,8 +527,8 @@ import SparkCore
 
     /// Deleted on the Mac. It lies in the trash here with its notes, unless its text was changed here.
     private func bury(_ id: String) async throws -> Bool {
-        guard let pair = contents.pairs[id], pair.isBuried != true, let entry = try await library.entry(id), !entry.archived, entry.rev == pair.rev else { return false }
-        try await library.setArchived(id, true)
+        guard let pair = contents.pairs[id], pair.isBuried != true,
+              try await library.archivePairedArticle(id, revision: pair.rev) else { return false }
         contents.pairs[id]?.isBuried = true
         contents.pairs[id]?.isHeld = nil
         return true
@@ -553,6 +558,23 @@ import SparkCore
         let old = base ?? MacShare.State(), before = Dictionary(old.marks.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         var linked = pair.marks, misses = false, absent = pair.absent ?? []
         let isKept = store.change(key, tells: false) { record in
+            if pair.text == row.text, pair.rev == entry.rev, pair.isHeld != true,
+               let reading = state.reading, reading.isValid {
+                if record.personalReading == reading {
+                    record.pendingReading = nil
+                } else if record.pendingReading == true, let local = record.personalReading {
+                    // Pull precedes upload. Preserve the offline move even with a slow phone clock.
+                    if local.updated <= reading.updated {
+                        record.personalReading = .init(fraction: local.fraction, updated: reading.updated + 1)
+                    }
+                } else if reading.updated > (record.readingForMac?.updated ?? 0) {
+                    record.personalReading = reading
+                    record.part = reading.fraction
+                    record.moved = Date(timeIntervalSince1970: Double(reading.updated) / 1000)
+                    record.section = nil
+                    record.places[ReadingSection.body.rawValue] = nil
+                }
+            }
             var used = Set(linked.values)
             for mark in state.marks {
                 if let id = linked[mark.key] {
@@ -561,24 +583,30 @@ import SparkCore
                     continue
                 }
                 // The cable brought it, or the person marked the same words here.
-                let place = places[mark.key]
+                // A changed occurrence count cannot establish a local deletion.
+                guard let place = places[mark.key] else {
+                    misses = true
+                    continue
+                }
                 let same = record.highlights.firstIndex { have in
                     guard !used.contains(have.id), have.quote == mark.quote else { return false }
-                    return before[mark.key] != nil || place.map { ($0.paragraph, $0.leaf, $0.start) == (have.paragraph, have.leaf, have.start) } ?? true
+                    return (place.paragraph, place.leaf, place.start) == (have.paragraph, have.leaf, have.start)
                 }
                 if let same {
                     linked[mark.key] = record.highlights[same].id
                     used.insert(record.highlights[same].id)
                     Self.note(&record.highlights[same], mark.note, before[mark.key]?.note ?? "")
-                } else if before[mark.key] != nil {
+                } else if pair.base == nil, before[mark.key] != nil {
+                    // Only the initial cable snapshot implies prior delivery.
+                    // An unmatched mark in a saved remote state still needs a retry.
                     // It was here once, so it was taken away here.
                     linked[mark.key] = UUID()
-                    if pair.base == nil { absent.append(mark.key) }
-                } else if let place {
+                    absent.append(mark.key)
+                } else {
                     linked[mark.key] = place.id
                     used.insert(place.id)
                     record.highlights.append(place)
-                } else { misses = true }
+                }
             }
             let now = Set(state.marks.map(\.key))
             for (key, id) in linked where !now.contains(key) {
@@ -598,6 +626,7 @@ import SparkCore
         // The phone may have been locked meanwhile.
         guard isKept else { throw LocalLibrary.Problem.closed }
         var kept = state
+        if kept.reading?.isValid != true { kept.reading = nil }
         kept.first = nil
         (pair.state, pair.base, pair.marks, pair.misses) = (one.token, kept, linked, misses ? true : nil)
         pair.absent = absent.isEmpty ? nil : absent
@@ -632,5 +661,15 @@ import SparkCore
             if let files = pair.left { large.append(.init(id: id, title: entry.title, files: files.map(\.name))) }
         }
         (held, left) = (both.sorted { $0.title < $1.title }, large.sorted { $0.title < $1.title })
+    }
+}
+
+extension LocalLibrary {
+    // A phone edit cannot interleave between the revision check and archiving.
+    func archivePairedArticle(_ id: String, revision: Int) throws -> Bool {
+        guard let item = try entry(id), item.origin == PhoneCopy.origin,
+              !item.archived, item.rev == revision else { return false }
+        try setArchived(id, true)
+        return true
     }
 }

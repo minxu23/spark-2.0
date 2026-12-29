@@ -108,7 +108,7 @@ public actor LocalLibrary {
 
     static let member = "me"
     /// Stands where the text of a page belongs until it has been read.
-    static let placeholder = "这里只存了链接，没有抓取正文。"
+    public static let placeholder = "这里只存了链接，没有抓取正文。"
     /// The same for a PDF that the person collected.
     static let unread = "这里只存了 PDF，还没有取出文字。"
 
@@ -741,7 +741,7 @@ public actor LocalLibrary {
             if !words.show.isEmpty { entry.source = String(words.show.prefix(200)) }
             if entry.category == "剪藏", entry.link.flatMap(InboxItem.video) != nil { entry.category = "播客" }
         }
-        if entry.seconds == nil, words.seconds > 0 { entry.seconds = words.seconds }
+        if words.seconds > 0 { entry.seconds = words.seconds }
         entry.hasWords = true
         try save(entry)
         return (entry.title, entry.rev)
@@ -847,7 +847,7 @@ public actor LocalLibrary {
         let link: String?
         let files: [File]
         let origin: String?
-        var track: String? = nil, number: Int? = nil
+        var track: String? = nil, number: Int? = nil, seconds: Int? = nil, published: Int? = nil
     }
 
     struct Whole: Sendable {
@@ -913,6 +913,15 @@ public actor LocalLibrary {
                      digest: Self.digest(entry.title, body), fileDigest: Self.digest(of: entry.files.map { ($0.name, $0.digest) }))
     }
 
+    // Catalog facts can arrive after the transcript. Never rewrite the body or advance its revision.
+    func supplementEpisode(_ id: String, over rev: Int, origin: String, published: Int?, seconds: Int?) throws {
+        guard var row = try entry(id), row.rev == rev, row.origin == origin, !row.archived else { return }
+        let before = (row.published, row.seconds)
+        if row.published == nil { row.published = published }
+        if (row.seconds ?? 0) <= 0, let seconds, seconds > 0 { row.seconds = seconds }
+        if before != (row.published, row.seconds) { try save(row) }
+    }
+
     /// Takes in the text of the service. Nil when the article here is no longer the one it was compared with.
     /// With `copy`, the present text stays beside it under that title.
     func bring(_ new: Brought, as id: String, over rev: Int?, copy title: String? = nil, if wasArchived: Bool? = nil) throws -> Int? {
@@ -924,7 +933,7 @@ public actor LocalLibrary {
         let category = Self.categories.contains(new.category) ? new.category : ""
         guard let old = entries[id] else {
             try create(Entry(id: id, title: new.title, rev: 1, created: Self.now, updated: new.updated ?? Self.now, category: category, source: new.source,
-                             summary: Self.excerpt(new.body), files: files, link: new.link, origin: new.origin, track: new.track, number: new.number), body: new.body, files: new.files.map(\.data))
+                             summary: Self.excerpt(new.body), files: files, link: new.link, published: new.published, seconds: new.seconds, origin: new.origin, track: new.track, number: new.number), body: new.body, files: new.files.map(\.data))
             return 1
         }
         let place = folder(id).appending(path: "files")
@@ -939,7 +948,10 @@ public actor LocalLibrary {
             if !new.category.isEmpty { $0.category = category }
             if !new.source.isEmpty { $0.source = new.source }
             if $0.link == nil { $0.link = new.link }
+            if let published = new.published { $0.published = published }
+            if let seconds = new.seconds, seconds > 0 { $0.seconds = seconds }
             if let track = new.track { ($0.track, $0.number) = (track, new.number) }
+            else if let number = new.number { $0.number = number }
             // From now on it is a text of that account.
             $0.origin = new.origin
         }
@@ -1172,7 +1184,12 @@ public actor LocalLibrary {
         if let known, known.request == request { return ["id": id, "rev": known.rev] }
         guard base == known?.rev ?? 0, known?.archived != true else { throw Refused(status: 409, reason: "revision_conflict") }
         if let known {
-            let new = try replace(known, title: title, body: body) { $0.request = request }
+            // A rename advances the sync revision, not the article's position in the shelf.
+            let sameBody = try SparkText.normalizeLineEndings(text(known)).utf8.elementsEqual(SparkText.normalizeLineEndings(body).utf8)
+            let new = try replace(known, title: title, body: body) {
+                $0.request = request
+                if sameBody { ($0.updated, $0.summary) = (known.updated, known.summary) }
+            }
             return ["id": id, "rev": new.rev]
         }
         var files = [Entry.File](), contents = [Data]()
@@ -1198,7 +1215,8 @@ public actor LocalLibrary {
         let choices: [String: Any] = ["read": state.read, "starred": state.starred, "later": state.later, "notes": state.notes]
         if let there {
             let facts: [String: Any?] = ["owner": there.owner, "shared": there.shared, "category": there.category, "source": there.source, "summary": there.summary,
-                                         "author": there.author, "published": there.published, "link": there.link, "away": there.away?.rawValue, "size": there.size, "track": there.track, "number": there.number]
+                                         "author": there.author, "published": there.published, "link": there.link, "away": there.away?.rawValue, "size": there.size,
+                                         "track": there.track, "number": there.number, "seconds": there.seconds]
             return ["kind": there.kind.rawValue, "id": there.id, "title": there.title, "rev": there.rev, "updated": there.updated]
                 .merging(facts.compactMapValues { $0 }) { $1 }.merging(choices) { $1 }
         }
@@ -1208,7 +1226,8 @@ public actor LocalLibrary {
         case .waiting: "正文还没有取到"
         case nil: entry.summary
         }
-        let facts: [String: Any?] = ["author": entry.author, "published": entry.published, "link": entry.link]
+        let facts: [String: Any?] = ["author": entry.author, "published": entry.published, "link": entry.link,
+                                     "track": entry.track, "number": entry.number, "seconds": entry.seconds]
         return ["kind": "doc", "id": entry.id, "title": entry.title, "rev": entry.rev, "updated": entry.updated, "owner": member, "shared": false,
                 "category": entry.category, "source": entry.source, "summary": summary].merging(choices) { $1 }.merging(facts.compactMapValues { $0 }) { $1 }
     }

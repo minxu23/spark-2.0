@@ -109,27 +109,15 @@ struct ResearchTop: View {
     }
 }
 
-/// The judgement on the blue: two lines of 25, and where it takes more, three of 21 with the rest cut off.
+/// Match the brief on Today while retaining the full statement for VoiceOver.
 private struct Verdict: View {
     let statement: String
-    @ScaledMetric(relativeTo: .title) private var large: CGFloat = 25
-    @ScaledMetric(relativeTo: .title3) private var small: CGFloat = 21
-    @State private var width: CGFloat = 0
 
     var body: some View {
-        let (isLong, lines) = set
-        // A point to spare: the label measures a little differently.
-        Text(simplified: lines.isEmpty ? statement : lines.joined(separator: "\n")).lettered(isLong ? .longVerdict : .verdict)
-            .lineLimit(max(lines.count, 1)).minimumScaleFactor(0.9).multilineTextAlignment(.leading)
+        Text(simplified: statement).lettered(.brief)
+            .lineLimit(4).multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .accessibilityLabel(Text(simplified: statement))
-    }
-
-    private var set: (isLong: Bool, lines: [String]) {
-        func lines(_ size: CGFloat) -> [String] { VerdictLines.balanced(statement, font: UIFont.systemFont(ofSize: size, weight: .bold), width: width - 1) }
-        let two = lines(large)
-        return two.count <= 2 ? (false, two) : (true, VerdictLines.cut(lines(small), to: 3))
     }
 }
 

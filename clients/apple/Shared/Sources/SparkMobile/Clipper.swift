@@ -23,11 +23,59 @@ import WebKit
         case failed(String)
     }
 
+    public typealias WebRead = @MainActor (URL) async throws -> WebCapture.Page
+
+    nonisolated static let noLoad: Subscriptions.Load = { _ in throw URLError(.notConnectedToInternet) }
+
+    private nonisolated static let noWeb: WebRead = { _ in throw URLError(.notConnectedToInternet) }
+    private nonisolated static let noLook: SitePages.Look = { _, _, _ in throw URLError(.notConnectedToInternet) }
+    private nonisolated static let web: WebRead = { try await WebCapture().capture($0, requiresBody: true) }
+
+    nonisolated static func fromWeb(_ page: WebCapture.Page) -> Page {
+        Page(title: page.title, text: page.markdown, facts: ArticleFacts(author: ArticleFacts.name(page.author), published: ArticleFacts.moment(page.published)))
+    }
+
     public nonisolated static let page: Read = { url in
-        if let page = try await SitePages.read(url, load: FeedSource.network) { return page }
-        if let page = try await Paper.read(url, load: FeedSource.network, large: FeedSource.large, look: { try await WebCapture().capture($0, requiresBody: true).markdown }) { return page }
-        let page = try await WebCapture().capture(url, requiresBody: true)
-        return Page(title: page.title, text: page.markdown, facts: ArticleFacts(author: ArticleFacts.name(page.author), published: ArticleFacts.moment(page.published)))
+        if let page = try await SitePages.read(url, load: FeedSource.network, capture: web) { return page }
+        if let page = try await Paper.read(url, load: FeedSource.network, large: FeedSource.large, look: { try await web($0).markdown }) { return page }
+        return fromWeb(try await web(url))
+    }
+
+    /// Mac collection shares the special readers and paper fallback with mobile.
+    public static func captureForMac(_ url: URL, load injectedLoad: Subscriptions.Load? = nil, large injectedLarge: Subscriptions.Load? = nil,
+                                     capture injectedCapture: WebRead? = nil, look injectedLook: SitePages.Look? = nil) async throws
+        -> (page: WebCapture.Page, isPaper: Bool, pdf: Data?) {
+        let injected = injectedLoad != nil || injectedLarge != nil || injectedCapture != nil || injectedLook != nil
+        let load = injectedLoad ?? (injected ? noLoad : FeedSource.network)
+        let large = injectedLarge ?? injectedLoad ?? (injected ? noLoad : FeedSource.large)
+        let capture: WebRead
+        if let injectedCapture { capture = injectedCapture }
+        else if injected { capture = noWeb }
+        else { capture = web }
+        let look: SitePages.Look
+        if let injectedLook { look = injectedLook }
+        else if injected { look = noLook }
+        else { look = PageLook.look }
+        func paperResult(_ paper: Page) -> (page: WebCapture.Page, isPaper: Bool, pdf: Data?) {
+            (SitePages.captured(paper, at: url), true, paper.files.first?.data)
+        }
+        if let page = try await SitePages.read(url, load: load, capture: capture, look: look) {
+            return (SitePages.captured(page, at: SitePages.articleURL(url) ?? url), false, nil)
+        }
+        if let paper = try await Paper.read(url, load: load, large: large, keepLargePDF: true, look: { try await capture($0).markdown }) {
+            return paperResult(paper)
+        }
+
+        let cover: WebCapture.Page
+        do { cover = try await capture(url) } catch let failure as CaptureFailure {
+            // HTTP failures and verification errors have their own types and stop here.
+            guard let paper = try await Paper.follow(url, cover: nil, load: load, large: large, keepLargePDF: true, capture: capture) else { throw failure }
+            return paperResult(paper)
+        }
+        if let paper = try await Paper.expand(cover, from: url, load: load, large: large, keepLargePDF: true, capture: capture) {
+            return paperResult(paper)
+        }
+        return (cover, false, nil)
     }
 
     /// The original page as it reads now, for the screen alone. No service of others is asked for it, and nothing of it is stored.
@@ -47,6 +95,8 @@ import WebKit
     @ObservationIgnored private let library: LocalLibrary
     @ObservationIgnored private let read: Read
     @ObservationIgnored private let load: Subscriptions.Load
+    @ObservationIgnored private let large: Subscriptions.Load
+    private let discoversPapers: Bool
     @ObservationIgnored private var running = false
     @ObservationIgnored private var again = false
     /// How often a page did not answer since Spark was opened.
@@ -63,7 +113,15 @@ import WebKit
     /// The articles that the person opened or asked for. The last one goes before the others.
     @ObservationIgnored private var wanted = [String]()
 
-    init(library: LocalLibrary, read: @escaping Read, load: @escaping Subscriptions.Load) { (self.library, self.read, self.load, pictures) = (library, read, load, PagePictures(load: load)) }
+    init(library: LocalLibrary, read: Read?, load: Subscriptions.Load?) {
+        let defaultLoad = read == nil ? FeedSource.network : Self.noLoad
+        self.library = library
+        self.read = read ?? Self.page
+        self.load = load ?? defaultLoad
+        large = load ?? (read == nil ? FeedSource.large : Self.noLoad)
+        pictures = PagePictures(load: load ?? defaultLoad)
+        discoversPapers = read == nil
+    }
 
     /// Stores the pictures that an article still names on the web. Only the person asks for this,
     /// such as for an article of a subscription, whose pictures are not fetched on their own.
@@ -213,11 +271,22 @@ import WebKit
             } else {
                 // Nor does a feed send Spark into the network at home.
                 guard let url = URL(string: address).flatMap(FeedSource.encrypted) else { throw URLError(.badURL) }
-                do { page = try await read(url) } catch let refused as CaptureFailure {
-                    // It may be a PDF that does not say so. A subscription alone is no reason to load a large file.
-                    let isFed = try await library.entry(id)?.feed != nil, isAsked = !isFed || wanted.contains(id)
-                    guard isAsked, let paper = try await Paper.hidden(at: url, load: load, large: FeedSource.large) else { throw refused }
-                    page = paper
+                var canProbe = false
+                if discoversPapers, !SitePages.isAskedFor(url) {
+                    let isFed = try await library.entry(id)?.feed != nil
+                    canProbe = !isFed || wanted.contains(id)
+                }
+                let cover: Page
+                do { cover = try await read(url) } catch let refused as CaptureFailure {
+                    // Only an explicitly opened page may lead to an unmarked PDF or a linked paper.
+                    guard canProbe, let paper = try await Paper.follow(url, cover: nil, load: load, large: large, capture: Self.web) else { throw refused }
+                    try await store(paper, in: id, from: address)
+                    return true
+                }
+                if canProbe, cover.category == nil {
+                    page = try await Paper.expand(SitePages.captured(cover, at: url), from: url, load: load, large: large, capture: Self.web) ?? cover
+                } else {
+                    page = cover
                 }
             }
             try await store(page, in: id, from: address)
@@ -245,7 +314,7 @@ import WebKit
                 states[id] = .waiting
                 return true
             }
-            let reason = (error as? Paper.Refused)?.localizedDescription ?? (error as? CaptureFailure)?.localizedDescription ?? (error as? SitePages.Failure)?.localizedDescription ?? "网页没有打开，请检查网络和地址后重试。"
+            let reason = (error as? CapturePolicy.HTTPFailure)?.localizedDescription ?? (error as? CapturePolicy.Blocked)?.localizedDescription ?? (error as? Paper.Refused)?.localizedDescription ?? (error as? CaptureFailure)?.localizedDescription ?? (error as? SitePages.Failure)?.localizedDescription ?? "网页没有打开，请检查网络和地址后重试。"
             await fail(id, reason)
         }
         return true

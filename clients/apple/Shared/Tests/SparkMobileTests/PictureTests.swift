@@ -31,12 +31,12 @@ import UniformTypeIdentifiers
 
     deinit { try? FileManager.default.removeItem(at: root) }
 
-    private nonisolated static func picture(_ width: Int, _ height: Int, noisy: Bool = false) -> Data {
+    private nonisolated static func picture(_ width: Int, _ height: Int, noisy: Bool = false, seed: UInt32 = 7) -> Data {
         let page = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         if noisy {
             let bytes = page.data!.assumingMemoryBound(to: UInt8.self)
-            var value: UInt32 = 7
+            var value = seed
             for index in 0..<(width * height * 4) { value = value &* 1_664_525 &+ 1_013_904_223; bytes[index] = index % 4 == 3 ? 255 : UInt8(value >> 24) }
         } else { page.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)); page.fill(CGRect(x: 0, y: 0, width: width, height: height)) }
         let data = NSMutableData(), target = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)!
@@ -60,7 +60,9 @@ import UniformTypeIdentifiers
         let pictures = PagePictures(load: web.load)
         #expect(await pictures.take("![](\(address))", of: "https://site.example/post/7?a=b", beside: [], isNew: true).files.count == 1)
         #expect(await web.asked.map { $0.value(forHTTPHeaderField: "Referer") } == [nil, "https://site.example/"])
-        #expect(await pictures.take("![](\(address))", beside: [], isNew: true).missing == 1)
+        let original = "开头\r\n- ![](\(address))\r\n结尾"
+        let missing = await pictures.take(original, beside: [], isNew: true)
+        #expect(missing.missing == 1 && missing.text == original && missing.files.isEmpty)
     }
 
     /// Two places that lay over each other ended the app, and again at every start.
@@ -90,7 +92,9 @@ import UniformTypeIdentifiers
 
     @Test func aSavedPageKeepsItsPictures() async throws {
         let small = Self.picture(80, 60)
-        await web.set(["https://a.example/1.png": small, "https://a.example/big.png": Self.picture(2400, 1200, noisy: true), "https://a.example/dot.png": Self.picture(1, 1)])
+        let big = Self.picture(2400, 800, noisy: true)
+        try #require(big.count > PagePictures.plain && big.count <= FeedSource.limit)
+        await web.set(["https://a.example/1.png": small, "https://a.example/big.png": big, "https://a.example/dot.png": Self.picture(1, 1)])
         text = """
         开头
 
@@ -115,7 +119,9 @@ import UniformTypeIdentifiers
         #expect(whole.body.components(separatedBy: "![甲](<图片-1.png>)").count == 3)
         #expect(whole.body.contains("![大](<图片-2.jpg>)") && whole.body.contains("![没有](<https://a.example/gone.png>)") && !whole.body.contains("dot.png"))
         #expect(whole.files.first { $0.name == "图片-1.png" }?.data == small && whole.files.count == 2)
-        let source = try #require(CGImageSourceCreateWithData(whole.files.first { $0.name == "图片-2.jpg" }!.data as CFData, nil))
+        #expect(whole.files.map(\.name) == ["图片-1.png", "图片-2.jpg"])
+        let largeFile = try #require(whole.files.first { $0.name == "图片-2.jpg" })
+        let source = try #require(CGImageSourceCreateWithData(largeFile.data as CFData, nil))
         #expect(CGImageSourceCreateImageAtIndex(source, 0, nil)?.width == 2400)
         #expect(clipper.notes[name]?.contains("2张") == true)
         let asked = await web.asked
@@ -136,7 +142,7 @@ import UniformTypeIdentifiers
     @Test func picturesTogetherStayBelowTheLimit() async throws {
         var files = [String: Data](), text = ""
         for number in 0..<30 {
-            files["https://a.example/\(number).png"] = Self.picture(500, 280, noisy: true)
+            files["https://a.example/\(number).png"] = Self.picture(500, 280, noisy: true, seed: UInt32(number + 1))
             text += "![](<https://a.example/\(number).png>)\n\n"
         }
         await web.set(files)

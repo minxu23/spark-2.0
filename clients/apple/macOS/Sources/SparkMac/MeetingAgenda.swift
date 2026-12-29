@@ -294,6 +294,7 @@ struct MeetingPage {
 struct MeetingSource: Sendable {
     var topics = [MeetingTopic]()
     var title = ""
+    var brand: MeetingBrandSource?
     /// What could not be listed, in words for the person.
     var problems = [String]()
 
@@ -377,6 +378,7 @@ struct MeetingSource: Sendable {
 
     /// Adds order, time and speakers. Videos that only the page links to are added as well.
     mutating func arrange(_ url: URL, fetch: @Sendable (URL) async throws -> Data = LocalTasks.fetch) async throws {
+        brand = nil
         guard LocalTasks.valid(url) else { throw LibraryWriter.Failure("议程地址须以 https:// 开头。") }
         func text(_ url: URL) async throws -> String {
             do { return String(decoding: try await fetch(url), as: UTF8.self) } catch {
@@ -385,6 +387,7 @@ struct MeetingSource: Sendable {
             }
         }
         let page = try await text(url)
+        brand = MeetingBrandSource(url: url, page: page)
         var agenda = MeetingAgenda(page: page)
         if let script = MeetingAgenda.script(of: page, at: url) { agenda = try MeetingAgenda(script: await text(script)) }
         for (id, place) in agenda.places.sorted(by: { $0.value.order < $1.value.order }) where !topics.contains(where: { $0.id == id }) {

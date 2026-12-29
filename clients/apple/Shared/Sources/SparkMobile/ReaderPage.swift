@@ -15,7 +15,7 @@ import SparkCore
     public private(set) var problem: String?
     /// The draft in which the person reads. Nothing observes it, because it changes while the page scrolls from the summary into the text.
     @ObservationIgnored public private(set) var section = ReadingSection.body
-    public private(set) var blocks = [ReadingSection: [ArticleBlock]]() { didSet { (bilinguals, showing) = (blocks.compactMapValues { Bilingual($0) }, [:]) } }
+    public private(set) var blocks = [ReadingSection: [ArticleBlock]]() { didSet { readingEnds = nil; (bilinguals, showing) = (blocks.compactMapValues { Bilingual($0) }, [:]) } }
     private var bilinguals = [ReadingSection: Bilingual]()
     /// Where translations stand below their paragraphs.
     public var bilingual: Bilingual? { bilinguals[section] }
@@ -210,6 +210,32 @@ import SparkCore
     var store: ReadingStore? { connection.flatMap { $0.ended ? nil : $0.store } }
 
     /// The service hears of it once the text rests.
+    @ObservationIgnored private var readingEnds: [Double]?
+
+    private func progressEnds() -> [Double] {
+        if let readingEnds { return readingEnds }
+        func words(_ block: ArticleBlock) -> String {
+            switch block.kind {
+            case .heading(_, let s), .paragraph(let s), .item(let s, _, _), .footnote(_, let s): ArticleText.plain(s)
+            case .code(let s), .formula(let s): s
+            case .quote(let inner): inner.map(words).joined(separator: "\n")
+            case .table(let header, let rows): (header + rows.flatMap { $0 }).map(ArticleText.plain).joined()
+            case .rule, .image: ""
+            }
+        }
+        // reader.js indexPositions counts each original once, in UTF-16 units.
+        var total = 0
+        let ends = (blocks[text] ?? []).map { block in
+            if bilinguals[text]?.shows(block.id, in: .original) != false {
+                total += max(24, words(block).trimmingCharacters(in: .whitespacesAndNewlines).utf16.count)
+            }
+            return total
+        }
+        let result = ends.map { Double($0) / Double(max(1, total)) }
+        readingEnds = result
+        return result
+    }
+
     private func keepPlace() {
         guard let document, let store, let index = places[section], current.indices.contains(index) else { return }
         guard let kept = reading(current[index].paragraph, in: section) else { return }
@@ -220,13 +246,21 @@ import SparkCore
             // The end of a summary is still the beginning of its text.
             $0.part = section == text ? Double(index + 1) / Double(current.count) : 0
             if canSync { $0.unsent = true }
+            if connection?.isLocal == true, let part = $0.part, let moved = $0.moved {
+                let prior = $0.personalReading.flatMap { $0.isValid ? $0.updated : nil } ?? 0
+                let updated = max(Int64(moved.timeIntervalSince1970 * 1000), prior + 1)
+                let fraction = section == text ? progressEnds()[index] : part
+                $0.part = fraction
+                $0.personalReading = .init(fraction: fraction, updated: updated)
+                $0.pendingReading = true
+            }
         }
         reportSoon()
     }
 
     func reading(_ paragraph: Int, in section: ReadingSection) -> ReadingPlace? {
         guard let texts = paragraphs[section], texts.indices.contains(paragraph) else { return nil }
-        return ReadingPlace(paragraph: paragraph, seal: PassageSeal(texts[paragraph]))
+        return ReadingPlace(paragraph: paragraph, paragraphCount: texts.count, seal: PassageSeal(texts[paragraph]))
     }
 
     /// The block of a place that may have been kept for an earlier text.
@@ -447,6 +481,17 @@ import SparkCore
 
     @ObservationIgnored private var arriving: Task<Void, Never>?
 
+    @ObservationIgnored private var restoredReading: MacShare.Reading?
+
+    private func restoreReading(_ record: ReadingRecord) {
+        guard record.section == nil, let reading = record.personalReading, reading.isValid,
+              restoredReading != reading, !(blocks[text] ?? []).isEmpty else { return }
+        restoredReading = reading
+        section = text
+        places[section] = progressEnds().firstIndex { $0 >= reading.fraction } ?? current.count - 1
+        jumps += 1
+    }
+
     private func fetch(_ connection: Connection) async {
         let round = hidings
         do {
@@ -461,7 +506,10 @@ import SparkCore
             }
             // Another answer took the access away while this one was on its way.
             guard round == hidings, !connection.ended else { return }
-            guard following || new != saved ?? document else { return followWanted() }
+            guard following || new != saved ?? document else {
+                restoreReading(connection.store.record(item.key))
+                return followWanted()
+            }
             let texts = [ReadingSection.summary: new.summary, .body: new.body]
             let highlights = connection.store.record(item.key).highlights
             let (parsed, outlines, split, spots, digest, facts, summary, said, behind) = await Task.detached { [item] in
@@ -517,6 +565,10 @@ import SparkCore
                 }
             } else if !sections.contains(section) {
                 section = sections.first ?? .body
+            }
+            if !follows {
+                if first || changed { restoredReading = nil }
+                restoreReading(record)
             }
             followWanted()
         } catch {
@@ -714,6 +766,7 @@ import SparkCore
         guard let store, let document, let connection else { return [] }
         let own = keepsWords(document, connection), now = Date(), passages = Dictionary(Passage.all(in: blocks[section] ?? []).map { ($0.path, $0) }) { first, _ in first }
         var ids = [UUID](), new = [Highlight]()
+        lazy var texts = passages.values.map { MarkedText.scalars($0.source) }
         for part in parts {
             if let same = highlights(at: part.path, in: section).first(where: { $0.range == part.range }) { ids.append(same.highlight.id); continue }
             guard let passage = passages[part.path] else { continue }
@@ -723,8 +776,12 @@ import SparkCore
             words.append(contentsOf: scalars[range])
             let quote = String(words)
             guard SparkText.hasVisibleText(quote) else { continue }
-            let made = Highlight(id: UUID(), section: section, paragraph: passage.paragraph, leaf: passage.leaf, start: range.lowerBound,
+            var made = Highlight(id: UUID(), section: section, paragraph: passage.paragraph, leaf: passage.leaf, start: range.lowerBound,
                                  seal: PassageSeal(scalars[range]), quote: own ? quote : nil, note: "", created: now, updated: now)
+            if own {
+                let seal = made.seal
+                made.occurrenceCount = texts.reduce(0) { $0 + seal.places(in: $1).count }
+            }
             spots[made.id] = Spot(path: part.path, range: range, quote: quote)
             new.append(made)
             ids.append(made.id)

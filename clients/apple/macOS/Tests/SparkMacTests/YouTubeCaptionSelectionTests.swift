@@ -11,7 +11,7 @@ struct YouTubeCaptionSelectionTests {
         var info: [String: Any] = [
             "subtitles": manual.mapValues { [["ext": $0]] },
             "automatic_captions": automatic.mapValues { [["ext": $0]] },
-            "formats": [[:]], "live_status": "not_live", "availability": "public"
+            "formats": [["url": "https://media.invalid/a", "acodec": "opus"]], "live_status": "not_live", "availability": "public"
         ]
         info["language"] = language
         return try JSONSerialization.data(withJSONObject: info)
@@ -19,6 +19,8 @@ struct YouTubeCaptionSelectionTests {
 
     @Test func copiesOfUploadedCaptionsAreNoRecognition() throws {
         let both = ["en-GB": "vtt", "zh-CN": "vtt"]
+        let alternate = try listing(manual: both, automatic: ["en-gb": "vtt", "zh_cn": "vtt"])
+        #expect(try YouTubeCaptions.select(alternate) == .init(code: "zh-CN", manual: true))
         let copied = try listing(manual: both, automatic: both)
         #expect(try YouTubeCaptions.select(copied) == .init(code: "zh-CN", manual: true))
         let recognized = try listing(manual: both, automatic: ["en": "vtt", "zh-Hans": "vtt"])
@@ -89,5 +91,12 @@ struct YouTubeCaptionSelectionTests {
         let data = try listing(language: "en", manual: ["en": "json3", "fr": "vtt"],
                                automatic: ["ja-orig": "vtt"])
         #expect(throws: LibraryWriter.Failure.self) { try YouTubeCaptions.select(data) }
+    }
+}
+
+extension YouTubeCaptionSelectionTests {
+    @Test func uniqueChineseOriginalBeatsDefaultDubAndEnglishTranslation() throws {
+        let data = try listing(language:"en",manual:["en":"vtt"],automatic:["zh-orig":"vtt","en":"vtt"])
+        #expect(try YouTubeCaptions.select(data) == .init(code:"zh-orig",manual:false))
     }
 }

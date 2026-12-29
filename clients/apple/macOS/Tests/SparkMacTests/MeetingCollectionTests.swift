@@ -71,6 +71,26 @@ struct MeetingCollectionTests {
         return (workspace, try #require(workspace.jobs), location)
     }
 
+    @Test func agendaColorSurvivesCollection() async throws {
+        let (workspace, jobs, location) = try await workspace()
+        defer { try? FileManager.default.removeItem(at: location.folder) }
+        var source = MeetingSource(topics: [MeetingTopic(id: "aaaaaaaaaa1", title: "Alpha")])
+        let site = try #require(URL(string: "https://exampleconf.org/agenda"))
+        try await source.arrange(site) { _ in
+            Data("<style>:root { --primary: #1A73E8; }</style>".utf8)
+        }
+        let brand = try #require(source.brand)
+        jobs.collectMeeting(source.topics, name: "示例大会 2026", source: source.topics[0].url, mode: .link,
+                            workspace: workspace, approval: nil, brand: brand)
+        await jobs.task?.value
+        let note = try #require(workspace.articles.first { $0.kind == "会议" })
+        #expect(note.seriesName == "示例大会")
+        for _ in 0..<100 where workspace.catalog.meetingColors[note.seriesName] == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(workspace.catalog.meetingColors[note.seriesName] == 0x1F72DE)
+    }
+
     @Test func onlyChosenSessionsAreCollectedInTheOrderOfTheProgram() async throws {
         let (workspace, jobs, location) = try await workspace()
         let source = try #require(URL(string: "https://www.youtube.com/playlist?list=PL0123456789"))

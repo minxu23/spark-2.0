@@ -16,7 +16,7 @@ actor ArticleService {
         /// What only the library of a phone may say.
         var away: String?
         /// It is an episode of that video, or of a page.
-        var isEpisode = false, video: String?, page: String?, notes = "", size: Int?, track: String?, number: Int?
+        var isEpisode = false, video: String?, page: String?, notes = "", size: Int?, track: String?, number: Int?, seconds: Int?, published: Int?
     }
 
     let base = FakeService()
@@ -84,7 +84,7 @@ actor ArticleService {
                 (["kind": article.isEpisode ? "job" : "doc", "id": id, "title": article.title, "rev": article.rev, "updated": article.updated, "owner": article.owner ?? owner, "shared": article.shared, "category": article.category,
                  "source": article.source, "summary": article.summary, "read": article.read, "starred": article.starred, "later": false, "notes": 0] as [String: Any])
                     .merging(tellsNumbers ? ["personal": article.version] : [:]) { $1 }
-                    .merging((["link": article.link, "textRev": article.textRev, "away": article.away, "size": article.size, "track": article.track, "number": article.number] as [String: Any?]).compactMapValues { $0 }) { $1 }
+                    .merging((["link": article.link, "textRev": article.textRev, "away": article.away, "size": article.size, "track": article.track, "number": article.number, "seconds": article.seconds, "published": article.published] as [String: Any?]).compactMapValues { $0 }) { $1 }
             }])
         case "visit": return try reply(200, ["since": since as Any? ?? NSNull(), "count": 0])
         case "versions":
@@ -106,7 +106,7 @@ actor ArticleService {
             guard let article, !article.archived else { return try reply(404, ["error": "not_found"]) }
             if article.isEpisode {
                 return try reply(200, (["kind": "job", "id": id, "title": article.title, "rev": article.rev, "updated": article.updated, "body": article.body, "summary": article.notes,
-                                        "section": "body", "paragraph": 0, "marks": [Any](), "version": 0, "owner": owner, "video": article.video, "page": article.page] as [String: Any?]).compactMapValues { $0 })
+                                        "section": "body", "paragraph": 0, "marks": [Any](), "version": 0, "owner": owner, "video": article.video, "page": article.page, "published": article.published, "seconds": article.seconds] as [String: Any?]).compactMapValues { $0 })
             }
             return try reply(200, ["kind": "doc", "id": id, "title": article.title, "rev": article.rev, "updated": 100, "body": article.body, "summary": "", "section": "body",
                                    "paragraph": 0, "marks": [Any](), "version": 0, "owner": article.owner ?? "owner", "shared": article.shared])

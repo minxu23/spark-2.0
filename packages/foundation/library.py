@@ -274,10 +274,14 @@ def _finish(db, args, rows, marks=None):
                                         FROM docs WHERE id=?""", (item["id"],)).fetchone()
             item.update(link=_link(text), textRev=since, size=size)
         else:
-            text, video, item["size"] = db.execute("""SELECT substr(CASE WHEN has_text(summary) THEN summary ELSE transcript END,1,6000),
+            text, video, item["size"], seconds = db.execute("""SELECT substr(CASE WHEN has_text(summary) THEN summary ELSE transcript END,1,6000),
                                         CASE WHEN json_valid(payload) THEN json_extract(payload,'$.video') END,
-                                        COALESCE(length(CAST(transcript AS BLOB)),0)+COALESCE(length(CAST(summary AS BLOB)),0)
+                                        COALESCE(length(CAST(transcript AS BLOB)),0)+COALESCE(length(CAST(summary AS BLOB)),0),
+                                        COALESCE((SELECT duration FROM job_media WHERE job=jobs.id AND duration>0),
+                                                 (SELECT duration FROM job_podcast WHERE job=jobs.id AND duration>0))
                                         FROM jobs WHERE id=?""", (item["id"],)).fetchone()
+            if item["category"] == "播客" and seconds:
+                item["seconds"] = seconds
             item["link"] = f"https://www.youtube.com/watch?v={video}" if re.fullmatch(r"[A-Za-z0-9_-]{11}", str(video or "")) else ""
             place = db.execute("""SELECT t.track,t.number FROM meeting_talks t JOIN subscription_sources s ON s.id=t.source
                                   WHERE t.video=? AND s.owner=? ORDER BY s.name<>?,s.active DESC,s.rowid DESC LIMIT 1""",

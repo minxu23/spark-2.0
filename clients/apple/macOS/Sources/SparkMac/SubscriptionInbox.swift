@@ -162,7 +162,7 @@ struct FeedResult:Equatable,Codable,Sendable,Identifiable {
         guard let video,EpisodeIndex.video(video)==video else {return nil}
         return URL(string:"https://www.youtube.com/watch?v="+video)
     }
-    var selectable:Bool {awaitingTranscription != true && (status == .pending || status == .link)}
+    var selectable:Bool {awaitingTranscription != true && (status == .pending || (status == .link && (video != nil || vtt != nil)))}
     init(_ entry:FeedParser.Entry,path:String,video:String?=nil,status:Status) {
         title=String(entry.title.prefix(500))
         published=String(entry.published.prefix(64))
@@ -214,7 +214,7 @@ struct VideoRefresh {
         let matched=history.matching(incoming+retained,feed:feed)
         let hasAnchor=history.records.values.contains(where:{$0.ok})
         let historicalDay=history.records.values.filter{$0.ok && $0.usableDate}
-            .compactMap{FeedParser.Entry.day($0.entry.published)}.max()
+            .compactMap{FeedParser.Entry.day($0.entry.published)}.max().map { PodcastBacklog.earliestDay(for:$0) }
         func archivedPath(_ entry:FeedParser.Entry)->String? {
             entry.videoID.flatMap{index.videos[$0]} ?? index.savedPath(entry,feed:feed,library:library)
         }
@@ -457,6 +457,7 @@ enum EpisodeWriter {
 
 extension LibraryJobs {
     func collect(_ selection:Set<String>,mode:EpisodeMode,workspace:Workspace,approval:ModelConnection?=nil,plan:SubscriptionPlan?=nil,
+                 prepareRSS:@escaping @Sendable (FeedParser.Entry,Subscription,String) async throws -> RSSPodcast = RSSPodcast.prepare,
                  timedSubtitles:@escaping @Sendable (URL) async throws -> CaptionTimeline = OfflineCapture.timedSubtitles,
                  video:@escaping @Sendable (URL) async throws -> OfflineCapture.Asset = OfflineCapture.video,
                  read:@escaping @Sendable (Subscription,LocalLibrary) async throws -> [FeedParser.Entry] = FeedSource.entries) {
@@ -495,6 +496,7 @@ extension LibraryJobs {
                     for feed in plan.feeds {
                         let prior=plan.rows[feed.id] ?? []
                         let selected=prior.filter{chosen($0,feed)}
+                        guard selected.allSatisfy({$0.canCollect(mode)}) else {throw LibraryIssue.changed}
                         guard !selected.isEmpty else {continue}
                         guard !Task.isCancelled,service.permits(fresh.location),workspace.jobs === self else {throw LibraryIssue.changed}
                         let entries=try await read(feed,fresh)
@@ -502,6 +504,7 @@ extension LibraryJobs {
                         guard selected.allSatisfy({ old in checked.contains{newRow in
                             old.id==newRow.id && old.status==newRow.status && newRow.selectable && newRow.ignored != true &&
                             old.older==newRow.older && old.uncertain==newRow.uncertain && old.error==newRow.error &&
+                            (old.status != .link || feed.isYouTube || (old.path==newRow.path && old.episodeSparkID==newRow.episodeSparkID)) &&
                             old.vtt==newRow.vtt && old.title==newRow.title && old.published==newRow.published
                         }}) else {throw LibraryIssue.changed}
                         if !feed.isYouTube {batches[feed.id]=entries}
@@ -512,25 +515,48 @@ extension LibraryJobs {
                 outer: for feed in subscriptions where sources.contains(feed.id) {
                     if let entries=batches[feed.id] {
                         var seenEntries=Set<String>()
-                        let subset=entries.filter{seenEntries.insert($0.identity).inserted && selection.contains(feed.id.uuidString+"/"+$0.identityHash(feed))}
+                        let requested=Set((plan?.rows[feed.id] ?? []).filter{chosen($0,feed)}.compactMap(\.subscriptionKey))
+                        var subset=entries.filter{seenEntries.insert($0.identity).inserted && requested.contains($0.identityHash(feed))}
                         var prepared=[String:RSSPodcast]()
                         if feed.kind=="播客", mode == .subtitles, let plan {
+                            var expectedRows=plan.rows[feed.id] ?? []
                             // Earlier feeds in this plan may already have published their results.
                             @MainActor func stillAuthorized() -> Bool {
                                 subscriptions.contains(feed) && plan.feeds.contains(feed) &&
-                                results[feed.id]==plan.rows[feed.id] && episodeTarget==plan.target &&
+                                results[feed.id]==expectedRows && episodeTarget==plan.target &&
                                 service.permits(fresh.location) && workspace.jobs === self && !Task.isCancelled
                             }
+                            var upgraded=Set<String>()
                             for entry in subset where entry.vtt != nil {
                                 guard stillAuthorized(),plan.target.provider == .local else {
                                     throw LibraryWriter.Failure("RSS 字幕整理请确认使用本机模型。")
                                 }
                                 importProgress="正在整理字幕 · "+entry.title
-                                prepared[entry.identity]=try await RSSPodcast.prepare(entry,feed:feed,model:plan.target.model)
-                                guard stillAuthorized() else {throw LibraryIssue.changed}
+                                let key=entry.identityHash(feed)
+                                guard let i=expectedRows.firstIndex(where:{$0.subscriptionKey==key}) else {throw LibraryIssue.changed}
+                                let row=expectedRows[i]
+                                if row.status == .link {
+                                    guard mode == .subtitles, row.video == nil, row.vtt == entry.vtt else {throw LibraryIssue.changed}
+                                    try checkPodcastWrite(workspace,location:fresh.location,path:row.path)
+                                    let original=try RSSPodcast.linkOriginal(row,entry:entry,feed:feed,library:fresh)
+                                    let podcast=try await prepareRSS(entry,feed,plan.target.model)
+                                    guard stillAuthorized() else {throw LibraryIssue.changed}
+                                    try checkPodcastWrite(workspace,location:fresh.location,path:row.path)
+                                    try podcast.supplement(original,path:row.path,library:fresh)
+                                    expectedRows[i].status = .stored
+                                    results[feed.id]=expectedRows
+                                    upgraded.insert(entry.identity)
+                                    done+=1
+                                    saveStatus()
+                                } else {
+                                    prepared[entry.identity]=try await prepareRSS(entry,feed,plan.target.model)
+                                    guard stillAuthorized() else {throw LibraryIssue.changed}
+                                }
                             }
+                            subset.removeAll{upgraded.contains($0.identity)}
+                            if subset.isEmpty {updateSummary(feed);continue}
                         }
-                        let saved=try LocalTasks.storeResults(feed,library:fresh,entries:subset,index:index,considering:entries,prepared:prepared,
+                        let saved=try LocalTasks.storeResults(feed,library:fresh,entries:subset,index:index,considering:entries,prepared:prepared,linkOnly:mode == .link,
                             checkAuthorization:{
                                 guard self.service.permits(fresh.location),workspace.jobs === self else {throw LibraryIssue.changed}
                                 try Task.checkCancellation()

@@ -474,11 +474,57 @@ struct PersonalServerTests {
         #expect(try Data(contentsOf: store.folder.appendingPathComponent("devices.json")) == broken)
     }
 
+    private func writeScaleLibrary() throws {
+        let words = String(repeating: "这是一段合成的正文，用来量时间。==重点==在这里。\n\n", count: 120)
+        for index in 0..<3400 { try put("剪藏/\(index).md", "---\ntitle: \"第\(index)篇\"\n---\n\n# 第\(index)篇\n\n" + words) }
+    }
+
+    // Measure the work on the opening path separately from the optional phone service.
+    // Use the same corpus, with no previously saved library and no real user preferences.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_OPEN_SCALE"] != nil))
+    func largeLibraryOpeningStages() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeScaleLibrary()
+        let location = try LibraryLocation(folder)
+        let start = ContinuousClock.now
+        let preview = try await LocalLibrary.scan(location)
+        let scanned = ContinuousClock.now
+        let library = try await LocalLibrary.load(preview, indexing: false)
+        let ready = ContinuousClock.now
+        #expect(library.articles.count == 3400)
+        #expect(library.index == nil)
+        let articles = library.articles
+        let index = try await Task.detached(priority: .utility) { try TextIndex(articles) }.value
+        let indexed = ContinuousClock.now
+        #expect(index.reused == 0)
+        print("OPEN scan", scanned - start, "load", ready - scanned, "search", indexed - ready)
+    }
+
+    // This partial preview is for flat synthetic clips only. Never publish it to sync.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_OPEN_SCALE"] != nil))
+    func largeLibraryFirstPage() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeScaleLibrary()
+        let location = try LibraryLocation(folder)
+        let start = ContinuousClock.now
+        let preview = try await LocalLibrary.scan(location)
+        let scanned = ContinuousClock.now
+        var page = preview
+        page.files = Array(preview.files.prefix(40))
+        let first = try await LocalLibrary.load(page, indexing: false)
+        let readable = ContinuousClock.now
+        #expect(first.articles.count == 40)
+        let all = try await LocalLibrary.load(preview, replacing: first, indexing: false)
+        let ready = ContinuousClock.now
+        #expect(all.reused == 40)
+        #expect(all.articles.count == 3400)
+        print("PAGE scan", scanned - start, "first", readable - scanned, "rest", ready - readable)
+    }
+
     /// Only when asked for: how long a library of the usual size takes.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_PERSONAL_SCALE"] != nil)) func aLargeLibraryIsLookedThrough() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        let words = String(repeating: "这是一段合成的正文，用来量时间。==重点==在这里。\n\n", count: 120)
-        for index in 0..<3400 { try put("剪藏/\(index).md", "---\ntitle: \"第\(index)篇\"\n---\n\n# 第\(index)篇\n\n" + words) }
+        try writeScaleLibrary()
         let catalog = PersonalCatalog(try LibraryLocation(folder), store: store, caches: root.appendingPathComponent("Caches"), load: Self.offline) { PersonalNotes.all($0, in: ReadingJournal(try! LibraryLocation(self.folder), defaults: nil)) }
         for name in ["第一次", "没有变化"] {
             let begun = ContinuousClock.now

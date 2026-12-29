@@ -83,13 +83,15 @@ extension Connection {
         let lists = host.joint
         var seen = Set((lists?.guests?.others(page.item.key.away) ?? []) + [page.item.key, page.item.key.away])
         return Array(found.compactMap { one -> Kin? in
-            guard let lists, let guests = lists.guests else { return Kin(item: one.item, words: one.words) }
+            let reasons = one.words.filter(Related.useful)
+            guard !reasons.isEmpty else { return nil }
+            guard let lists, let guests = lists.guests else { return Kin(item: one.item, words: reasons) }
             // As the lists of this phone have it. What they don't show stays away here too.
             let key = one.item.key.away
             if let own = guests.others(key).first(where: { !$0.isAway }), !guests.isGone {
-                return Kin(item: ShelfItem(kind: own.kind, id: own.id, title: one.item.title, rev: 0, updated: one.item.updated, category: one.item.category, source: one.item.source), words: one.words)
+                return Kin(item: ShelfItem(kind: own.kind, id: own.id, title: one.item.title, rev: 0, updated: one.item.updated, category: one.item.category, source: one.item.source), words: reasons)
             }
-            return guests.row(key).map { Kin(item: $0, words: one.words) }
+            return guests.row(key).map { Kin(item: $0, words: reasons) }
         }.filter { seen.insert($0.item.key).inserted }.prefix(Related.most))
     }
 

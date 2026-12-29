@@ -321,6 +321,13 @@ extension LocalLibrary {
             for (id, twin) in meld.twins where all[id] != nil {
                 for row in twin.rows { names[row.key.name] = id }
                 if twin.rows.contains(where: { $0.away == .shared }) { shared.insert(id) }
+                // Older downloads may predate shelf durations. Use only the matching job
+                // while connected, without changing the saved article or its revision.
+                if all[id]?.origin == LibrarySync.episodes, (all[id]?.seconds ?? 0) <= 0,
+                   let job = twin.rows.first(where: { $0.kind == .job && LibrarySync.name(ofEpisode: $0.id) == id }),
+                   let seconds = job.seconds, seconds > 0 {
+                    all[id]?.seconds = seconds
+                }
                 guard var later = twin.later else { continue }
                 later.away = .version
                 rows[id] = later
@@ -329,7 +336,7 @@ extension LocalLibrary {
             for (name, one) in meld.guests {
                 let row = one.row
                 all[name] = Entry(id: name, title: row.title, rev: row.rev, created: row.updated, updated: row.updated, category: row.category ?? "", source: row.source ?? "",
-                                  summary: row.summary ?? "", link: row.link, published: row.published, author: row.author)
+                                  summary: row.summary ?? "", link: row.link, published: row.published, author: row.author, seconds: row.seconds)
                 (all[name]!.track, all[name]!.number) = (row.track.flatMap { $0.isEmpty ? nil : $0 }, row.number)
                 for each in [row] + one.others { names[each.key.name] = name }
                 if ([row] + one.others).contains(where: { $0.away == .shared }) { shared.insert(name) }

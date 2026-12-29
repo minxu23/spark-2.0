@@ -8,6 +8,7 @@ struct WorkspaceView: View {
     @State private var workspace: Workspace
     @State private var relationIndex = ContentRelationIndex()
     @State private var episodeMenu = EpisodeSupplementMenu()
+    @State private var inlinePodcastPlayerID: String?
     @Environment(\.openURL) private var openURL
 
     let session: LibrarySession?
@@ -64,13 +65,17 @@ struct WorkspaceView: View {
     private var workspaceContent: some View {
         GeometryReader { geometry in
             let width = geometry.size.width
+            let showDirectory = workspace.catalog.directory && workspace.libraryScope == "播客"
+                && workspace.route.space == .library && workspace.selected == nil && workspace.showsGroups
             let formatting = editingLayout && workspace.selected != nil
             let sidebarVisible = showSidebar && !workspace.focus && !formatting && width >= 960
+            let compactMedia = width < 1171 && workspace.selected == nil && ["播客","会议"].contains(workspace.libraryScope)
+            let sidebarWidth: CGFloat = compactMedia ? 176 : 212
             let split = prefs.layout.split && workspace.route.inspector == nil && !workspace.focus
-                && width - (formatting ? 325 : sidebarVisible ? 212 : 0) >= 666
+                && width - (formatting ? 325 : sidebarVisible ? sidebarWidth : 0) >= 666
             HStack(spacing: 0) {
                 if sidebarVisible {
-                    sidebar.frame(width: 211)
+                    sidebar.frame(width: sidebarWidth - 1)
                     Rectangle().fill(Theme.rule).frame(width: 1)
                 }
                 VStack(spacing: 0) {
@@ -108,6 +113,18 @@ struct WorkspaceView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .disabled(showDirectory)
+            .accessibilityHidden(showDirectory)
+            .overlay(alignment: .trailing) {
+                if showDirectory {
+                    ZStack(alignment: .trailing) {
+                        Color.black.opacity(0.12).onTapGesture { workspace.catalog.directory = false }
+                        PodcastDirectoryDrawer(ws: workspace).frame(width: 340)
+                            .frame(maxHeight: .infinity).background(Theme.paper)
+                            .contentShape(Rectangle())
+                    }
+                }
+            }
             .sheet(item: $profilePanel, onDismiss: profilePanelDidDismiss) { panel in
                 // Derive presentation size from the host, including on the first frame.
                 profilePresentation(panel, hostSize: geometry.size)
@@ -126,11 +143,12 @@ struct WorkspaceView: View {
         workspaceContent
         .environment(episodeMenu)
         .ignoresSafeArea(.container, edges: .top)
+        .onPreferenceChange(InlinePodcastPlayerID.self) { inlinePodcastPlayerID = $0 }
         .safeAreaInset(edge: .bottom, spacing: 0) { episodeSupplementStatus }
         .safeAreaInset(edge:.bottom) {
             let audio = workspace.catalog.audio
-            if workspace.selected?.kind != "播客", let id = audio.active, let item = workspace.articles.first(where:{$0.id==id}),
-               workspace.selected != nil || workspace.libraryScope != "播客" || workspace.route.space != .library || !workspace.showsGroups || workspace.catalog.view.filtered || workspace.catalog.view.mode != "首页" || !workspace.shelfQuery.isEmpty {
+            if workspace.selected?.kind != "播客", let id = audio.active, id != inlinePodcastPlayerID,
+               let item = workspace.articles.first(where: { $0.id == id }) {
                 HStack(spacing:18) {
                     Text(item.title).lineLimit(1)
                     Spacer()
@@ -215,6 +233,7 @@ struct WorkspaceView: View {
             }
             ForEach(Array(Space.allCases.enumerated()), id: \.element) { index, space in
                 Button(space.rawValue) {
+                    if workspace.libraryScope == "播客" { workspace.catalog.directory = false }
                     editingLayout = false
                     if space == .library { workspace.libraryScope = "全部"; workspace.resetFilters() }
                     if space == .profile || space == .library { clearManagement() }
@@ -251,7 +270,8 @@ struct WorkspaceView: View {
             if !editing { profileTrial = false }
         }
         .onExitCommand {
-            if editingLayout { finishLayout() }
+            if workspace.libraryScope == "播客", workspace.catalog.directory { workspace.catalog.directory = false }
+            else if editingLayout { finishLayout() }
             else if workspace.focus { workspace.focus = false }
             else if let inspector = workspace.route.inspector { workspace.toggleInspector(inspector) }
             else { goBack() }

@@ -12,9 +12,12 @@ extension UIColor {
     static func tone(_ tone: Tone, dark other: Tone? = nil, raised: Tone? = nil, of palette: Palette) -> UIColor {
         let dark = other ?? tone, raised = raised ?? dark.raised
         // UIKit may ask for the colour away from the main thread.
+        let lightInk = tone.color(palette, dark: false)
+        let darkInk = dark.color(palette, dark: true)
+        let raisedInk = raised.color(palette, dark: true)
         return UIColor { @Sendable traits in
-            guard traits.userInterfaceStyle == .dark else { return tone.color(palette, dark: false) }
-            return (traits.userInterfaceLevel == .elevated ? raised : dark).color(palette, dark: true)
+            guard traits.userInterfaceStyle == .dark else { return lightInk }
+            return traits.userInterfaceLevel == .elevated ? raisedInk : darkInk
         }
     }
 }

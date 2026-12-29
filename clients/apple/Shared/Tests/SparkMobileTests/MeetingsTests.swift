@@ -21,6 +21,35 @@ import Testing
         return Gatherings.Piece(item: item, link: link, seconds: seconds, published: moment, updated: moment, track: track, number: number, role: role)
     }
 
+    @Test func previousSummariesAreNotTopics() throws {
+        let group = try #require(Gatherings.make([
+            piece("old", "示例", of: "示例", role: "overview"),
+            piece("new", "大会总结", of: "示例", at: 2000, role: "overview"),
+            piece("topic", "示例", of: "示例", role: "theme")
+        ], category: "会议").first)
+        #expect(group.general.map(\.item.id) == ["topic"])
+        #expect(group.previousOverviews.map(\.item.id) == ["old"])
+        #expect(group.overview?.item.id == "new")
+        #expect(Gatherings.focus("## 大会简介\n集中讨论供电") == "集中讨论供电")
+        #expect(Gatherings.focus("## Overview\nGrid 2.0 is ready. More.") == "Grid 2.0 is ready.")
+        #expect(Gatherings.focus("## 主题综述\n## 议题\n不是简介。").isEmpty)
+    }
+
+    @Test func recentFeedKeepsAgendaOrderInTheDetailOnly() throws {
+        let groups = Gatherings.make([
+            piece("open", "开场", of: "示例大会", at: 1000, number: 1),
+            piece("close", "闭幕", of: "示例大会", at: 3000, number: 2),
+            piece("summary", "大会总结", of: "示例大会", at: 4000, role: "overview"),
+            piece("middle", "演讲", of: "另一场", at: 2000)
+        ], category: "会议")
+        let feed = MediaIndex.recent(groups, kind: .meeting)
+        #expect(feed.map(\.talk.item.id) == ["close", "middle", "open"])
+        #expect(feed.map(\.source) == ["示例大会", "另一场", "示例大会"])
+        let detail = try #require(groups.first { $0.name == "示例大会" })
+        #expect(detail.talks.map(\.item.id) == ["open", "close"])
+        #expect(detail.overview?.item.id == "summary")
+    }
+
     @Test func meetingsKeepTheirListsAndPages() throws {
         let groups = Gatherings.make([
             piece("b", "Cooling the rack | Example Summit 2026", of: "示例大会", at: 2000, track: "Cooling", number: 9),
@@ -67,18 +96,28 @@ import Testing
         #expect(show.talks.isEmpty && show.pages.isEmpty && show.roundups.map(\.item.id) == ["e"])
     }
 
-    @Test func shortVideosStandApartInAProgramme() throws {
+    @Test func briefsRequireKnownDurationUnderThreeMinutes() throws {
         let watch = "https://www.youtube.com/watch?v=abcdefghijk"
         let groups = Gatherings.make([
             piece("long", "一期", of: "节目", at: 3000, seconds: 2400, link: watch),
             piece("brief", "短的", of: "节目", at: 4000, seconds: 90, link: watch),
-            piece("short", "更短", of: "节目", at: 2000, link: "https://www.youtube.com/shorts/abcdefghijk"),
+            piece("edge", "三分钟", of: "节目", at: 2500, seconds: 180),
+            piece("under", "两分五十九秒", of: "节目", at: 1500, seconds: 179),
+            piece("digest", "综述", of: "节目", seconds: 45, role: "theme"),
+            piece("short", "时长未知", of: "节目", at: 2000, link: "https://www.youtube.com/shorts/abcdefghijk"),
             piece("audio", "只有声音", of: "节目", at: 1000, seconds: 90, link: "https://example.org/episode"),
         ], category: "播客")
         let show = try #require(groups.first)
-        #expect(show.talks.map(\.item.id) == ["long", "audio"])
-        #expect(show.shorts.map(\.item.id) == ["brief", "short"])
+        #expect(show.talks.map(\.item.id) == ["long", "edge", "short"])
+        #expect(show.shorts.map(\.item.id) == ["brief", "under", "audio"])
+        #expect(show.roundups.map(\.item.id) == ["digest"])
+        #expect(!Gatherings.isBrief(category: "会议", seconds: 90))
+        #expect(!Gatherings.isBrief(category: "播客", seconds: -1))
+        #expect(Gatherings.length(179) == "2分59秒")
         #expect(show.latest?.item.id == "long")
+        #expect(MediaIndex.recent(groups, kind: .podcast).map(\.talk.item.id) == ["long", "edge", "short"])
+        let archive = MediaIndex.recent(groups, kind: .podcast, includingBriefs: true)
+        #expect(archive.map(\.talk.item.id) == ["brief", "long", "edge", "short", "under", "audio"])
     }
 
     @Test func datesAndLengthsAreSaidShortly() {

@@ -1,6 +1,7 @@
 import Foundation
 import os
 import PDFKit
+import SparkCapture
 
 /// Papers: what arXiv says about one, and the words of a PDF. The rules are those of Spark 1.0 (`Paper.swift`).
 /// Everything is read on this phone, one request after the other.
@@ -107,29 +108,132 @@ enum Paper {
     typealias Look = @MainActor (URL) async throws -> String
 
     /// Nil when the address names no paper.
-    @MainActor static func read(_ url: URL, load: Subscriptions.Load, large: Subscriptions.Load, look: Look) async throws -> Clipper.Page? {
-        if let id = arxiv(url) { return try await read(id, load: load, large: large, look: look) }
+    @MainActor static func read(_ url: URL, load: Subscriptions.Load, large: Subscriptions.Load, keepLargePDF: Bool = false, look: Look) async throws -> Clipper.Page? {
+        if let id = arxiv(url) { return try await read(id, load: load, large: large, keepLargePDF: keepLargePDF, look: look) }
         guard isPDF(url) else { return nil }
-        return try await page(of: file(url, large), at: url, load: load)
+        return try await page(of: file(url, large), at: url, keepLargePDF: keepLargePDF, load: load)
     }
 
     /// What lies at an address that turned out to hold a PDF.
-    static func page(of data: Data, at url: URL, load: Subscriptions.Load) async throws -> Clipper.Page {
-        let words = try await words(of: data)
+    static func page(of data: Data, at url: URL, keepLargePDF: Bool = false, load: Subscriptions.Load) async throws -> Clipper.Page {
         let name = title(file: url.lastPathComponent)
-        var page = Clipper.Page(title: words.title.isEmpty ? name : words.title, text: words.text + unkept(data), facts: await stamped(words, load: load))
+        let words: Words
+        do { words = try await Self.words(of: data) }
+        catch let failure as SitePages.Failure where keepLargePDF && failure.errorDescription == scanned {
+            words = Words(title: "", text: scanned, stamp: nil)
+        }
+        var page = Clipper.Page(title: words.title.isEmpty ? name : words.title, text: words.text + unkept(data, keepLargePDF: keepLargePDF), facts: await stamped(words, load: load))
         page.category = category
-        page.files = kept(data, name: page.title)
+        page.files = kept(data, name: page.title, keepLargePDF: keepLargePDF)
         return page
     }
 
     /// For a page that is no text of the web: the PDF that lies there without saying so in its address.
-    static func hidden(at url: URL, load: Subscriptions.Load, large: Subscriptions.Load) async throws -> Clipper.Page? {
+    static func hidden(at url: URL, load: Subscriptions.Load, large: Subscriptions.Load, keepLargePDF: Bool = false) async throws -> Clipper.Page? {
         var request = URLRequest(url: url, timeoutInterval: 30)
         request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
         request.setValue(beginning, forHTTPHeaderField: "Range")
-        guard let start = try? await load(request).data, isPDF(start) else { return nil }
-        return try await page(of: file(url, large), at: url, load: load)
+        guard let start = try await probe(request, load: load)?.data, isPDF(start) else { return nil }
+        return try await page(of: file(url, large), at: url, keepLargePDF: keepLargePDF, load: load)
+    }
+
+    /// One hop from a short cover to its uniquely labelled paper. The cover remains the source.
+    @MainActor static func follow(_ url: URL, cover: WebCapture.Page?, load: Subscriptions.Load,
+                                  large: Subscriptions.Load, keepLargePDF: Bool = false, capture: Clipper.WebRead) async throws -> Clipper.Page? {
+        if let cover, hasBody(cover.markdown) { return nil }
+        if cover == nil, let pdf = try await hidden(at: url, load: load, large: large, keepLargePDF: keepLargePDF) { return pdf }
+
+        let origin = cover?.url ?? url
+        var request = URLRequest(url: origin, timeoutInterval: 30)
+        request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
+        guard let answer = try await probe(request, load: load) else { return nil }
+        if cover == nil, isPDF(answer.data) {
+            return try await page(of: answer.data, at: answer.address, keepLargePDF: keepLargePDF, load: load)
+        }
+        let html = String(decoding: answer.data, as: UTF8.self)
+        guard let link = paperLink(in: html, at: answer.address), link != url, link != origin, link != answer.address else { return nil }
+
+        var paper: Clipper.Page
+        if let known = try await read(link, load: load, large: large, keepLargePDF: keepLargePDF, look: { try await capture($0).markdown }) {
+            paper = known
+        } else if let hidden = try await hidden(at: link, load: load, large: large, keepLargePDF: keepLargePDF) {
+            paper = hidden
+        } else {
+            let found = try await capture(link)
+            guard hasBody(found.markdown) else { return nil }
+            paper = Clipper.fromWeb(found)
+            paper.category = category
+        }
+        let title = cover?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !title.isEmpty {
+            paper = Clipper.Page(title: title, text: paper.text, facts: cover.map(Clipper.fromWeb)?.facts ?? paper.facts,
+                                category: paper.category, files: paper.files)
+        } else if let title = coverTitle(in: html) {
+            paper = Clipper.Page(title: title, text: paper.text, facts: paper.facts, category: paper.category, files: paper.files)
+        }
+        return paper
+    }
+
+    /// A usable page survives a failed attempt to add the full paper.
+    @MainActor static func expand(_ cover: WebCapture.Page, from url: URL, load: Subscriptions.Load,
+                                   large: Subscriptions.Load, keepLargePDF: Bool = false,
+                                   capture: Clipper.WebRead) async throws -> Clipper.Page? {
+        do {
+            return try await follow(url, cover: cover, load: load, large: large, keepLargePDF: keepLargePDF, capture: capture)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            if let cancelled = error as? URLError, cancelled.code == .cancelled { throw cancelled }
+            return nil
+        }
+    }
+
+    private static func probe(_ request: URLRequest, load: Subscriptions.Load) async throws -> Subscriptions.Answer? {
+        do { return try await load(request) }
+        catch let refused as FeedSource.Refused {
+            // A server may reject a Range request even though it serves the full HTML document.
+            if refused.status == 416, request.value(forHTTPHeaderField: "Range") != nil { return nil }
+            throw Refused(status: refused.status)
+        } catch let failure as CapturePolicy.HTTPFailure { throw failure }
+        catch let blocked as CapturePolicy.Blocked { throw blocked }
+        catch {
+            try Task.checkCancellation()
+            if let cancelled = error as? URLError, cancelled.code == .cancelled { throw cancelled }
+            return nil
+        }
+    }
+
+    static func hasBody(_ markdown: String) -> Bool {
+        markdown.replacing(/!?\[([^\]\n]*)\]\(<[^<>]*>\)/) { $0.0.hasPrefix("!") ? "" : String($0.1) }
+            .count(where: { !$0.isWhitespace }) >= 120
+    }
+
+    private static func paperLink(in html: String, at base: URL) -> URL? {
+        let inert = html.replacing(/<!--[\s\S]*?-->|<(?:script|style|template)\b[^>]*>[\s\S]*?<\/(?:script|style|template)\s*>/.ignoresCase(), with: "")
+        let labels: Set<String> = ["read the paper", "read the full paper", "read paper", "阅读论文", "查看论文"]
+        let trim = CharacterSet(charactersIn: " →›»>↗.:：")
+        var links = Set<URL>()
+        for match in inert.matches(of: /<a\s([^>]{1,8192})>([\s\S]{0,4096}?)<\/a\s*>/.ignoresCase()) {
+            let words = squash(FeedText.markdown(String(match.2), base: nil)).trimmingCharacters(in: trim).lowercased()
+            guard labels.contains(words), let href = FeedText.attribute("href", String(match.1)),
+                  !href.isEmpty, !href.hasPrefix("#"),
+                  let url = URL(string: href, relativeTo: base)?.absoluteURL, let safe = FeedSource.encrypted(url),
+                  var parts = URLComponents(url: safe, resolvingAgainstBaseURL: false) else { continue }
+            parts.fragment = nil
+            if let link = parts.url { links.insert(link) }
+        }
+        return links.count == 1 ? links.first : nil
+    }
+
+    private static func coverTitle(in html: String) -> String? {
+        for pattern in [/<h1\b[^>]*>([\s\S]{0,4096}?)<\/h1\s*>/.ignoresCase(), /<title\b[^>]*>([\s\S]{0,4096}?)<\/title\s*>/.ignoresCase()] {
+            if let match = html.firstMatch(of: pattern) {
+                let title = squash(FeedText.markdown(String(match.1), base: nil))
+                if !title.isEmpty { return title }
+            }
+        }
+        return nil
     }
 
     /// The date and the authors of a PDF that carries the stamp of arXiv.
@@ -163,7 +267,7 @@ enum Paper {
         return await ask("https://arxiv.org/abs/\(id)").flatMap { meta(page: String(decoding: $0, as: UTF8.self)) }
     }
 
-    @MainActor private static func read(_ id: String, load: Subscriptions.Load, large: Subscriptions.Load, look: Look) async throws -> Clipper.Page {
+    @MainActor private static func read(_ id: String, load: Subscriptions.Load, large: Subscriptions.Load, keepLargePDF: Bool, look: Look) async throws -> Clipper.Page {
         let meta = await meta(id, load: load)
         try Task.checkCancellation()
         var text = "", problem: (any Error)?
@@ -191,19 +295,19 @@ enum Paper {
             guard let summary = meta?.summary, !summary.isEmpty else { throw problem ?? SitePages.Failure("没有取到这篇论文的正文。") }
             (text, note) = (summary, "正文没有取到，只存了 arXiv 上的摘要。")
         }
-        var page = Clipper.Page(title: title.isEmpty ? "arXiv \(id)" : title, text: (note.isEmpty ? "" : "> " + note + "\n\n") + text + (data.map(unkept) ?? ""), facts: meta?.facts ?? ArticleFacts())
+        var page = Clipper.Page(title: title.isEmpty ? "arXiv \(id)" : title, text: (note.isEmpty ? "" : "> " + note + "\n\n") + text + (data.map { unkept($0, keepLargePDF: keepLargePDF) } ?? ""), facts: meta?.facts ?? ArticleFacts())
         page.category = category
-        if let data { page.files = kept(data, name: page.title) }
+        if let data { page.files = kept(data, name: page.title, keepLargePDF: keepLargePDF) }
         return page
     }
 
     private static let mostKept = 8 * 1024 * 1024
     /// The same words as on Android.
-    private static func unkept(_ data: Data) -> String { isPDF(data) && data.count > mostKept ? "\n\n> PDF 超过 8 MB，没有存为附件。" : "" }
+    private static func unkept(_ data: Data, keepLargePDF: Bool) -> String { !keepLargePDF && isPDF(data) && data.count > mostKept ? "\n\n> PDF 超过 8 MB，没有存为附件。" : "" }
 
     /// The file itself stays beside its text when a service would take it as well.
-    private static func kept(_ data: Data, name: String) -> [(name: String, data: Data)] {
-        isPDF(data) && data.count <= mostKept ? [(InboxFolder.names([String(name.prefix(80)) + ".pdf"])[0], data)] : []
+    private static func kept(_ data: Data, name: String, keepLargePDF: Bool) -> [(name: String, data: Data)] {
+        isPDF(data) && data.count <= (keepLargePDF ? maxBytes : mostKept) ? [(InboxFolder.names([String(name.prefix(80)) + ".pdf"])[0], data)] : []
     }
 
     // MARK: PDF

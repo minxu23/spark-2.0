@@ -42,6 +42,17 @@ enum YouTubeCaptions {
         let manual:Bool
         var format = "vtt"
     }
+    private static func audioFormat(_ value: Any) -> Bool {
+        guard let item = value as? [String: Any],
+              let codec = item["acodec"] as? String,
+              !["", "none", "unknown"].contains(codec.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()),
+              let raw = item["url"] as? String, !raw.contains(where: { $0.isWhitespace }),
+              let url = URLComponents(string: raw),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              url.host?.isEmpty == false else { return false }
+        return (1...65535).contains(url.port ?? 443)
+    }
+
     static func select(_ data:Data) throws -> Track {
         guard let info=try? ForeignJSON.object(data) as? [String:Any],
               let manual=info["subtitles"] as? [String:Any],
@@ -91,16 +102,22 @@ enum YouTubeCaptions {
             guard !track.manual, code.hasSuffix("-orig") else { return nil }
             return family(code)
         })
-        // An unlabeled listing can identify the source only when its recognition tracks agree.
+        // A manual track in the default dub's language may be an uploader translation.
+        // A unique recognition family beats that hint, but never an explicit original voice.
+        let defaultHasManual = candidates.contains { $0.manual && family(normalize($0.code)) == reported.map(family) }
+        let inferred = originalFamilies.count == 1 ? originalFamilies.first : nil
         let source = reported.flatMap { code in
             code.wholeMatch(of: /[a-z][a-z0-9]*(?:-[a-z0-9]+)*/) != nil && code != "und" ? code : nil
-        } ?? (originalFamilies.count == 1 ? originalFamilies.first : nil)
+        }.map { code in
+            if marked == nil, defaultHasManual, let inferred, inferred != family(code) { return inferred }
+            return code
+        } ?? inferred
         let sourceFamily = source.map(family)
         var preferences = source.map { [$0] } ?? []
         // With no mark and no recognition at all, what an uploader wrote is mostly beside a voice that is Chinese:
         // YouTube recognizes English nearly always, and often not a Chinese talk of several hours.
         // yt-dlp lists under automatic captions also the streamed copies of what the uploader wrote. They recognize nothing.
-        if source == nil, Set(automatic.keys).isSubset(of: manual.keys) { preferences += ["zh-hans", "zh-hant", "en"] }
+        if source == nil, Set(automatic.keys.map(normalize)).isSubset(of: manual.keys.map(normalize)) { preferences += ["zh-hans", "zh-hant", "en"] }
         if sourceFamily != "en", !preferences.contains("en") { preferences.append("en") }
         if sourceFamily != "zh-hans", sourceFamily != "zh-hant", !preferences.contains("zh-hans") { preferences.append("zh-hans") }
         let preferredFamilies = preferences.map(family)
@@ -125,7 +142,7 @@ enum YouTubeCaptions {
         }
         if let best = ranked.min(by: { $0.1 < $1.1 }) { return best.0 }
         if manual.keys.allSatisfy({$0=="live_chat"}) && automatic.isEmpty,
-           let formats=info["formats"] as? [Any],!formats.isEmpty,
+           let formats=info["formats"] as? [Any],formats.contains(where: audioFormat),
            ["not_live","was_live"].contains(info["live_status"] as? String ?? ""),
            ["public","unlisted"].contains(info["availability"] as? String ?? "") {throw NoTracks()}
         throw LibraryWriter.Failure("无法确认可用字幕格式，请稍后重试。")
@@ -145,8 +162,24 @@ enum YouTubeCaptions {
         }
 
         try Task.checkCancellation()
-        let second = try await list()
+        var second = try await list()
         try Task.checkCancellation()
+        // A relist may omit metadata. Never copy track lists, formats or access flags.
+        if let initial=try? ForeignJSON.object(first) as? [String:Any],
+           var current=try? ForeignJSON.object(second) as? [String:Any] {
+            var changed=false
+            if duration(second)==nil,let seconds=duration(first) {
+                current["duration"]=seconds
+                changed=true
+            }
+            for key in ["upload_date","webpage_url"] where (current[key] as? String ?? "").isEmpty {
+                if let value=initial[key] as? String {
+                    current[key]=value
+                    changed=true
+                }
+            }
+            if changed {second=try JSONSerialization.data(withJSONObject:current)}
+        }
         do {
             return (try select(second), second)
         } catch is NoTracks {
@@ -201,10 +234,8 @@ enum YouTubeCaptions {
         })
         let flags=[track.manual ? "--write-subs":"--write-auto-subs","--sub-langs",track.code,
                    "--sub-format",track.format,"-o",folder.appendingPathComponent("video.%(ext)s").path]
-        try await Transcription.command(binary,common+flags+source,timeout:90,youtube:.captions)
-        var cues = try OfflineCapture.readTimeline(in:folder,languages:[track.code],format:track.format)
-        cues.duration = duration(info)
-        return try checked(cues)
+        return try await Transcription.downloadCaptions(binary,arguments:common+flags+source,timeout:90,
+                                                        folder:folder,track:track,duration:duration(info))
     }
 
     static func audioTranscript(_ url:URL, videoDuration:Int?) async throws -> String {

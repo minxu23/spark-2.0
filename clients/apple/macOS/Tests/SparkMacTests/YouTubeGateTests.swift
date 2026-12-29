@@ -66,6 +66,19 @@ struct YouTubeGateTests {
         #expect(finalInode == originalInode)
     }
 
+    @Test func successfulExitWithoutAFileKeepsBackoff() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        try fixture.seed("0 2\n")
+        do {
+            _ = try await Transcription.downloadCaptions("/usr/bin/true", arguments: [], timeout: 3,
+                folder: fixture.home, track: .init(code: "en", manual: true), duration: 900, gate: fixture.gate)
+            Issue.record("Accepted a missing subtitle file")
+        } catch is LibraryWriter.Failure {}
+        let state = try String(contentsOf: fixture.lock, encoding: .utf8)
+        #expect(state.hasSuffix(" 2\n"))
+    }
+
     @Test func successfulExitCannotHideThrottleWarning() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }

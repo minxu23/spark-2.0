@@ -48,6 +48,22 @@ private struct TabPage: ViewModifier {
             // The article, what is open and the place in the text are kept above and are found again.
             // Only an iPad does this. A folding phone follows by itself and keeps all of the page.
             .id(UIDevice.current.userInterfaceIdiom == .pad ? place.relaid : 0)
+            .overlayPreferenceValue(PadDividerKey.self) { anchor in
+                if let anchor {
+                    GeometryReader { area in
+                        Color.tone(.rule)
+                            .frame(width: 1)
+                            .padding(.top, BlueTopMeasure.titleRow + BlueTopMeasure.cardGap + BlueTopMeasure.padGap)
+                            .offset(x: area[anchor].minX)
+                    }
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .overlayPreferenceValue(PadToolbarKey.self, alignment: .top) { toolbar in
+                if (!isPhone || hasRail), UIDevice.current.userInterfaceIdiom == .pad, !place.isFull,
+                   !(place.tab == .shelf && (place.topics || place.vault || place.base != nil)),
+                   !(place.tab == .review && place.review != nil) { toolbar }
+            }
             .environment(\.horizontalSizeClass, .compact)
             .background { SolidTabBar(fill: .tone(.bar), names: .tone(.muted)) }
             // Nothing but the text while somebody reads.
@@ -149,19 +165,19 @@ struct TopTabs: View {
                 Button { place.tab = tab } label: {
                     Text(tab.name).font(.system(size: 15, weight: isChosen ? .semibold : .medium)).lineLimit(1)
                         .foregroundStyle(Color.tone(isChosen ? .accent : .ink))
-                        .padding(.horizontal, 18).frame(height: 36)
+                        .frame(width: 66, height: 36)
                         .background(isChosen ? Color.chosenOnBar : .clear, in: Capsule())
                         .overlay(alignment: .topTrailing) {
                             if tab == .review, (session.research?.dueCount ?? 0) > 0 { Circle().fill(.red).frame(width: 7, height: 7).offset(x: -9, y: 7) }
                         }
-                        .contentShape(.rect)
+                        .padding(.vertical, 4).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
                 .accessibilityShowsLargeContentViewer { Label(tab.name, systemImage: tab.symbol) }
             }
         }
-        .padding(4).floating().fixedSize()
+        .padding(.horizontal, 4).floating().fixedSize()
         .accessibilityElement(children: .contain).accessibilityAddTraits(.isTabBar)
     }
 }

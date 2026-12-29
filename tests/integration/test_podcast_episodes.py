@@ -70,6 +70,48 @@ class Podcasts(Server):
         self.assertEqual((len(done["documents"]), done["failed"]), (1, []))
         self.assertEqual(self.items()["y"]["state"], "backlog")
 
+    def listed(self):
+        # By id, because duplicates share their title.
+        return len(self.call(self.alice, "subscription_inbox")["items"])
+
+    def test_one_episode_left_on_a_shared_page_is_not_added_again(self):
+        page, audio = "https://show.example/", "https://cdn.example/{}.mp3".format
+        # As the fetcher reads it: the sound names the episode only while several of them share the page.
+        both = [dict(row(name, audio=audio(name), identity=audio(name)), url=page) for name in ("x", "y")]
+        alone = dict(row("y", audio=audio("y")), url=page)
+        renamed = dict(alone, audio=audio("y2"), title="Y again")
+        self.check(both)
+        before, count = {name: item["id"] for name, item in self.items().items()}, self.listed()
+        for rows in ([alone], [alone], [renamed]):
+            self.check(rows)
+            self.assertEqual({name: item["id"] for name, item in self.items().items() if name != "Y again"},
+                             {name: key for name, key in before.items() if name != "y"} if rows[0] is renamed else before)
+        self.assertEqual(self.listed(), count)
+
+    def test_old_duplicates_of_one_page_do_not_grow(self):
+        page = "https://show.example/"
+        old = dict(row("a"), url=page)
+        with self.space.transaction() as c:
+            source = c.execute("SELECT id FROM subscription_sources").fetchone()[0]
+            for key in ("url:one", "url:two"):
+                c.execute("INSERT INTO feed_items VALUES(?,?,?,?,?,?,?,?)", (source, key, "a", "a", page, old["published"], "", "new"))
+        count = self.listed()
+        for _ in range(3):
+            self.check([old])
+        self.assertEqual(self.listed(), count)
+
+    def test_old_duplicates_stay_two_while_the_sound_moves(self):
+        page = "https://show.example/"
+        old = dict(row("a"), url=page, guid="a")
+        with self.space.transaction() as c:
+            source = c.execute("SELECT id FROM subscription_sources").fetchone()[0]
+            for key in ("url:one", "url:two"):
+                c.execute("INSERT INTO feed_items VALUES(?,?,?,?,?,?,?,?)", (source, key, "a", "a", page, old["published"], "", "new"))
+        count = self.listed()
+        for number in range(3):
+            self.check([dict(old, audio=f"https://cdn.example/a{number}.mp3")])
+        self.assertEqual(self.listed(), count)
+
     def test_media_that_a_feed_withdraws_or_shares_with_another(self):
         self.check([row("spoken"), *ROWS[1:]])
         self.assertNotIn("audio", self.items()["spoken"])
@@ -176,6 +218,61 @@ class Podcasts(Server):
                 self.call(self.alice, "submit", allowAudio=True, request="r", **wrong)
         self.assertEqual(self.call(self.bob, "jobs")["items"], [])
 
+    def test_retry_after_audio_failure_reads_newly_published_transcript(self):
+        job = self.call(self.alice, "submit", episode=self.items()["spoken"]["id"],
+                        allowAudio=True, request="audio-first")["id"]
+        self.work(Worker(transcribe=dict(error="audio_unavailable")))
+        self.assertEqual(self.call(self.alice, "status", id=job)["state"], "failed")
+        self.check([dict(ROWS[0], captions="https://cdn.example/new.vtt", form="vtt")])
+        self.call(self.alice, "retry", id=job)
+        executor = Worker(collect=collected("podcast"), transcribe=dict(error="audio_unavailable"))
+        self.work(executor)
+        self.assertEqual([t["stage"] for t in executor.seen], ["collect"])
+        self.assertEqual(self.call(self.alice, "status", id=job)["source"], "podcast")
+
+    def test_reuse_checks_the_current_feed_media_before_skipping_collection(self):
+        episode = self.items()["spoken"]["id"]
+
+        def submit(request):
+            return self.call(self.alice, "submit", episode=episode, allowAudio=True, request=request)["id"]
+
+        verified = dict(collected("local_asr", raw=WORDS.encode(), form="txt"), asrVerified="1")
+        first = submit("original")
+        self.work(Worker(transcribe=verified))
+        self.assertEqual(self.call(self.alice, "status", id=first)["state"], "done")
+        same = submit("same")
+        # The same URL may now serve different bytes without a duration change.
+        fresh = Worker(transcribe=verified)
+        self.work(fresh)
+        self.assertEqual([t["stage"] for t in fresh.seen], ["transcribe"])
+        self.assertEqual(self.call(self.alice, "status", id=same)["source"], "local_asr")
+
+        for request, updated, stage in [
+            ("added", dict(ROWS[0], captions="https://cdn.example/new.vtt", form="vtt"), "collect"),
+            ("replaced", dict(ROWS[0], audio="https://cdn.example/revised.mp3"), "transcribe"),
+        ]:
+            with self.subTest(request):
+                self.check([updated])
+                new = submit(request)
+                executor = Worker(collect=collected("podcast"), transcribe=verified)
+                self.work(executor)
+                self.assertEqual([t["stage"] for t in executor.seen], [stage])
+                self.assertEqual(self.call(self.alice, "status", id=new)["state"], "done")
+
+    def test_automatic_audio_backlog_cannot_displace_a_transcript_or_trigger_asr(self):
+        self.check([row(f"audio-{n}", audio=f"https://cdn.example/{n}.mp3") for n in range(60)] + [ROWS[1]])
+        with self.space.transaction() as c:
+            source, owner = c.execute("SELECT id,owner FROM subscription_sources").fetchone()
+            c.execute("UPDATE feed_items SET initial='new'")
+            rule = dict(owner=owner, source=source, enabled_at=1)
+            self.assertEqual(automation.enqueue(self.space, c, rule, 1800000000, set()), ("queued", 1))
+        executor = Worker(collect=dict(error="no_captions"))
+        self.work(executor)
+        self.assertEqual([(t["stage"], t["allowAudio"]) for t in executor.seen], [("collect", False)])
+        self.assertEqual(self.items()["written"]["state"], "failed")
+        with self.space.transaction() as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM job_audio").fetchone()[0], 0)
+
     def test_automatic_episodes_are_read_but_not_listened_to(self):
         with self.space.transaction() as c:
             source, owner = c.execute("SELECT id,owner FROM subscription_sources").fetchone()
@@ -187,7 +284,9 @@ class Podcasts(Server):
 
 class Reading(Server):
     def test_transcript_and_sound(self):
+        downloads = []
         def save(url, path, most, seconds):
+            downloads.append(url)
             Path(path).write_bytes(CAPTION if url.endswith("vtt") else b"sound")
         podcast = dict(audio="https://cdn.example/a.mp3", captions="https://cdn.example/a.vtt", form="vtt", duration=9)
         heard = ([WORDS], [1], 9)
@@ -195,6 +294,7 @@ class Reading(Server):
                 patch.object(speech, "installed", return_value=True), patch.object(speech, "recognize", return_value=heard):
             found = worker.collect(dict(podcast=podcast, video="", allowAudio=True))
             self.assertEqual((found["source"], found["transcript"]), ("podcast", WORDS))
+            self.assertEqual(downloads, [podcast["captions"]])
             self.assertEqual(worker.transcribe(dict(podcast=podcast, video="", allowAudio=True))["source"], "local_asr")
         for broken in (OSError(), Failure("stage_failed")):
             with patch.object(worker.subscription_fetch, "save", side_effect=broken), patch.object(worker, "progress"), \

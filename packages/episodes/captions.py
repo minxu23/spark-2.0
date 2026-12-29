@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 import re
 import signal
 import subprocess
@@ -69,11 +70,11 @@ def _run(arguments, timeout):
                 done.kill()
     reason, refused = classify(errors[:65536].decode("utf-8", "replace"))
     # yt-dlp can end well although YouTube answered with a check instead of the page.
-    refused = refused and bool(done.returncode or reason == "youtube_access")
-    return output, reason if done.returncode or refused else "", refused
+    failed = done.returncode or refused or reason == "youtube_access"
+    return output, reason if failed else "", refused
 
 
-def tool(arguments, timeout, final=False):
+def tool(arguments, timeout, verify=None):
     """Run yt-dlp inside the cooldown that all YouTube requests on this computer share."""
     try:
         with channel_gate() as gate:
@@ -82,7 +83,8 @@ def tool(arguments, timeout, final=False):
                 raise RateLimited(reason)
             if reason:
                 raise Failure(reason)
-            if final:
+            if verify is not None:
+                output = verify()
                 gate.calm()
             return output
     except RateLimited as refusal:
@@ -105,7 +107,10 @@ def _family(code):
 def _spoken(info):
     """The language that YouTube marks as the original among several voices, or None."""
     marked = {}
-    for item in info.get("formats") or []:
+    formats = info.get("formats")
+    if not isinstance(formats, list):
+        return None
+    for item in formats:
         if not isinstance(item, dict) or not isinstance(item.get("language"), str) or item.get("acodec") == "none":
             continue
         preference = item.get("language_preference")
@@ -113,6 +118,21 @@ def _spoken(info):
             code = _normal(item["language"])
             marked.setdefault(_family(code), code)
     return next(iter(marked.values())) if len(marked) == 1 else None
+
+
+def _audio_format(item):
+    if not isinstance(item, dict):
+        return False
+    codec, url = item.get("acodec"), item.get("url")
+    if not isinstance(codec, str) or codec.strip().lower() in ("", "none", "unknown"):
+        return False
+    if not isinstance(url, str) or any(c.isspace() for c in url):
+        return False
+    try:
+        parts = urlsplit(url)
+        return parts.scheme in ("http", "https") and bool(parts.hostname) and parts.port != 0
+    except ValueError:
+        return False
 
 
 def select(info):
@@ -145,7 +165,7 @@ def select(info):
     # With no mark and no recognition at all, what an uploader wrote is mostly beside a voice that is Chinese:
     # YouTube recognizes English nearly always, and often not a Chinese talk of several hours.
     # yt-dlp lists under automatic captions also the streamed copies of what the uploader wrote. They recognize nothing.
-    if not source and set(automatic) <= set(manual):
+    if not source and set(map(_normal, automatic)) <= set(map(_normal, manual)):
         wanted += ["zh-hans", "zh-hant", "en"]
     if family != "en" and "en" not in wanted:
         wanted.append("en")
@@ -177,7 +197,8 @@ def select(info):
         ranked.append((*rank, code, (code, written, form)))
     if ranked:
         return min(ranked)[-1]
-    if (set(manual) <= {"live_chat"} and not automatic and info.get("formats")
+    if (set(manual) <= {"live_chat"} and not automatic and isinstance(info.get("formats"), list)
+            and any(map(_audio_format, info["formats"]))
             and info.get("live_status") in ("not_live", "was_live") and info.get("availability") in ("public", "unlisted")):
         raise Failure("no_captions")
     raise Failure("stage_failed")
@@ -223,7 +244,13 @@ def listing(video, wait=time.sleep, now=time.time):
         if absent.reason != "no_captions":
             raise
     wait(10)
-    info = ask()
+    first, info = info, ask()
+    # Preserve timing evidence only. The new listing must establish access and tracks itself.
+    if not length(info) and length(first):
+        info["duration"] = first["duration"]
+    for key in ("upload_date", "webpage_url"):
+        if not info.get(key) and isinstance(first.get(key), str):
+            info[key] = first[key]
     try:
         return info, select(info)
     except Failure as absent:
@@ -258,9 +285,15 @@ def parse(data, form):
         raise Failure("stage_failed")
     lines, starts, last = [], [], None
     start = end = None
+    comment = False
     for line in raw.split("\n"):
         if not line:
             end = None
+            comment = False
+            continue
+        if form == "vtt" and end is None and (line == "NOTE" or line.startswith(("NOTE ", "NOTE\t"))):
+            comment = True
+        if comment:
             continue
         line = line.strip()
         if not line:
@@ -296,13 +329,15 @@ def fetch(video):
     """Captions of one video as (bytes, format, lines, starts, duration, title)."""
     info, (code, written, form) = listing(video)
     with tempfile.TemporaryDirectory(prefix="spark-captions-") as folder:
-        tool(["--skip-download", "--write-subs" if written else "--write-auto-subs", "--sub-langs", code, "--sub-format", form,
-              "-o", folder + "/video.%(ext)s", "--", "https://www.youtube.com/watch?v=" + video], 90, final=True)
-        path = Path(folder, f"video.{code}.{form}")
-        if not path.is_file() or path.stat().st_size >= MOST:
-            raise Failure("stage_failed")
-        data = path.read_bytes()
-    return *read(data, form, length(info)), title(info)
+        def verified():
+            path = Path(folder, f"video.{code}.{form}")
+            if path.is_symlink() or not path.is_file() or path.stat().st_size >= MOST:
+                raise Failure("stage_failed")
+            return *read(path.read_bytes(), form, length(info)), title(info)
+
+        return tool(["--skip-download", "--write-subs" if written else "--write-auto-subs", "--sub-langs", code,
+                     "--sub-format", form, "-o", folder + "/video.%(ext)s", "--",
+                     "https://www.youtube.com/watch?v=" + video], 90, verify=verified)
 
 
 def read(data, form, duration):

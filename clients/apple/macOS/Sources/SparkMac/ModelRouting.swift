@@ -59,21 +59,47 @@ extension ModelService {
 }
 
 extension LibraryJobs {
+    private func legacyReviewProvider(_ name: String) -> ModelService {
+        guard !hasExplicitAnswerProvider else { return provider }
+        let model = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = model.split(separator: "/", omittingEmptySubsequences: false)
+        // Ollama also accepts namespace/model and tagged names.
+        let vendors: Set<String> = ["anthropic", "openai", "google", "deepseek", "qwen", "z-ai", "moonshotai"]
+        guard parts.count == 2, vendors.contains(String(parts[0])), !parts[1].isEmpty,
+              parts[1].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) }),
+              parts[1].first?.isLetter == true || parts[1].first?.isNumber == true else { return .local }
+        return .router
+    }
+
     func chosenProvider(_ role: ModelRole) -> ModelService? {
         switch role {
-        case .answer: return provider
+        case .answer: return hasExplicitAnswerProvider ? provider : legacyReviewProvider(model)
         case .episode: return episodeProvider
         default:
-            if let raw = modelRoutes[role.rawValue] { return ModelService(rawValue: raw) }
-            return role == .planner && !planner.isEmpty ? provider : nil
+            if let raw = modelRoutes[role.rawValue], role != .planner || !raw.isEmpty {
+                return ModelService(rawValue: raw)
+            }
+            return role == .planner && !planner.isEmpty ? legacyReviewProvider(planner) : nil
         }
     }
 
     func setProvider(_ value: ModelService?, for role: ModelRole) {
         switch role {
         case .answer:
-            if let value, value != provider { provider = value }
+            guard let value, value != provider || !hasExplicitAnswerProvider else { return }
+            let legacyModel = !hasExplicitAnswerProvider && chosenProvider(.answer) == value ? model : ""
+            let legacyPlanner = (modelRoutes[ModelRole.planner.rawValue] ?? "").isEmpty &&
+                !hasExplicitAnswerProvider && chosenProvider(.planner) == value ? planner : ""
+            provider = value
+            if model.isEmpty, !legacyModel.isEmpty { model = legacyModel }
+            if planner.isEmpty, !legacyPlanner.isEmpty { planner = legacyPlanner }
         case .episode: episodeProvider = value
+        case .planner:
+            if let value, chosenProvider(.planner) == value, (modelRoutes[role.rawValue] ?? "").isEmpty,
+               modelRoutes[role.rawValue + "." + value.rawValue] == nil, !planner.isEmpty {
+                modelRoutes[role.rawValue + "." + value.rawValue] = planner
+            }
+            modelRoutes[role.rawValue] = value?.rawValue ?? "follow"
         default: modelRoutes[role.rawValue] = value?.rawValue ?? "follow"
         }
     }
@@ -106,7 +132,7 @@ extension LibraryJobs {
         let name: String
         if role == .answer { name = model }
         else {
-            let legacy = role == .planner && service == provider ? planner : ""
+            let legacy = role == .planner && (modelRoutes[role.rawValue] ?? "").isEmpty ? planner : ""
             name = modelRoutes[role.rawValue + "." + service.rawValue] ?? legacy
         }
         return .init(provider:service, model:name.trimmingCharacters(in:.whitespacesAndNewlines), podcast:content)

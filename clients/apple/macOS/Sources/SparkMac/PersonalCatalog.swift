@@ -193,8 +193,10 @@ actor PersonalCatalog {
             row.known = nil
             return row
         }, gone: gone)))
-        guard stamp != since else { return .init(library: ledger.library, name: name, stamp: stamp) }
-        return .init(library: ledger.library, name: name, stamp: stamp, items: rows, gone: gone)
+        var list = MacShare.Library(library: ledger.library, name: name, stamp: stamp,
+                                    items: stamp == since ? nil : rows, gone: stamp == since ? nil : gone)
+        list.supportsReading = true
+        return list
     }
 
     func states(_ ids: [String]) throws -> MacShare.States {

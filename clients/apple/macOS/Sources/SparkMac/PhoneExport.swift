@@ -275,7 +275,6 @@ enum PhoneExport {
         }
         for document in article.documents {
             for path in [document.pdf, document.video].compactMap({ $0 }) where files.attach(path, from: document.path) == nil { files.leftOut(path, from: document.path) }
-            let isMarked = !ReviewExtract.parse(document.markdown).isEmpty
             switch document.label {
             case "小结":
                 copy.isSummarized = true
@@ -287,7 +286,7 @@ enum PhoneExport {
                 } else { parts.append("## 整理稿\n\n" + text) }
             // Long, and nobody reads it beside the script. With marks in it, it stays in the text.
             case "英文整理稿", "文字记录":
-                if hasScript, !isMarked { files.add(document.label + ".txt", Data(document.markdown.utf8)); continue }
+                if hasScript, ReviewExtract.parse(document.markdown).isEmpty { files.add(document.label + ".txt", Data(document.markdown.utf8)); continue }
                 parts.append((hasScript ? "## " + document.label : "## 原文") + "\n\n" + take(document))
             default:
                 var text = take(document)
@@ -426,7 +425,7 @@ struct PhoneText {
             if let open = fence {
                 isCode.append(true)
                 if line.trimmingCharacters(in: .whitespaces).hasPrefix(open) { fence = nil }
-            } else if let start = line.prefixMatch(of: /\ {0,3}(`{3,}|~{3,})/) {
+            } else if (line.contains("`") || line.contains("~")), let start = line.prefixMatch(of: /\ {0,3}(`{3,}|~{3,})/) {
                 fence = String(start.1)
                 isCode.append(true)
             } else { isCode.append(false) }
@@ -443,7 +442,7 @@ struct PhoneText {
         }
         var definitions = [String: String]()
         for index in lines.indices where !isCode[index] {
-            guard let found = lines[index].wholeMatch(of: /\[\^note-(\d+)\]:[ \t]?(.*)/) else { continue }
+            guard lines[index].hasPrefix("[^note-"), let found = lines[index].wholeMatch(of: /\[\^note-(\d+)\]:[ \t]?(.*)/) else { continue }
             definitions[String(found.1)] = String(found.2)
             dropped.insert(index)
         }
@@ -471,14 +470,20 @@ struct PhoneText {
             }
         }
 
+        // Compile once per document, and only if the source contains a possible mark.
+        let marks = source.contains("==") ? Self.marks : nil
         var used = Set<String>(), made = [String]()
         for index in lines.indices where !isCode[index] && !dropped.contains(index) {
             // What stands between ticks is code and no mark.
             let line = AddressSigns.hidden(lines[index])
+            guard let marks, line.contains("==") else {
+                lines[index] = Self.linked(AddressSigns.shown(line), file)
+                continue
+            }
             let code = line.contains("`") ? line.ranges(of: /(`+)[^\n]*?\1/) : []
-            lines[index] = line.replacing(Self.marks) { match in
+            lines[index] = line.replacing(marks) { match in
                 guard match.1.isEmpty, !code.contains(where: { $0.overlaps(match.range) }) else { return String(match.0) }
-                let numbers = match.3.matches(of: /note-(\d+)/).map { String($0.1) }
+                let numbers = match.3.isEmpty ? [] : match.3.matches(of: /note-(\d+)/).map { String($0.1) }
                 used.formUnion(numbers)
                 made.append(numbers.compactMap { definitions[$0] }.joined(separator: "\n"))
                 return "\(PhoneCopy.opens)\(match.2)\(PhoneCopy.closes)"

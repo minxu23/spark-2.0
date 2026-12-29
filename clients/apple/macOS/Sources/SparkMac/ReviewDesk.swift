@@ -261,6 +261,9 @@ private struct ReviewPages: View {
     }
 
     @ViewBuilder private var alike: some View {
+        if let jobs = workspace.jobs {
+            TopicMerge(jobs: jobs, names: facts.topics.map(\.name))
+        }
         ColumnHeading("相近主题")
         ForEach(facts.alike.prefix(12), id: \.other) { pair in
             HStack(spacing: 8) {
