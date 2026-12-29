@@ -27,7 +27,7 @@ internal object MacShare {
 
     @Serializable class Known(val content: String, val files: String, val isCurrent: Boolean)
     @Serializable class Row(val id: String, val text: String, val state: String, val known: Known? = null)
-    @Serializable class Library(val library: String, val name: String, val stamp: String, val items: List<Row>? = null, val gone: List<String>? = null)
+    @Serializable class Library(val library: String, val name: String, val stamp: String, val items: List<Row>? = null, val gone: List<String>? = null, val downloadOnly: Boolean = false)
 
     @Serializable class Mark(val key: String, val quote: String, val nth: Int, val count: Int, val note: String)
     /** What a cable brought along with the article. */

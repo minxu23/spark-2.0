@@ -1002,6 +1002,12 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         } catch (_: Problem) { false }
     }
 
+    /** Validate before replacing the last good local file. No article or service data is edited. */
+    suspend fun importIntroductions(open: () -> java.io.InputStream) {
+        val bytes = withContext(context) { open().use(Introductions::bytes).also { Introductions.parse(it) } }
+        work { File(root, Introductions.FILE).replace(bytes) }
+    }
+
     /** The meetings or the programmes of one category, with those of a service. */
     internal suspend fun gathered(category: String, own: Map<String, State>, guests: Guests.Snapshot?): List<Gathering> = work {
         val (lists, states) = lists(own, guests)
@@ -1015,7 +1021,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                              entry.track ?: twins.firstNotNullOfOrNull { it.track?.ifEmpty { null } }, entry.number ?: twins.firstNotNullOfOrNull { it.number },
                              isSummary, !isSummary && isRoundup(entry), about)
         }
-        Gatherings.make(pieces, category)
+        Gatherings.make(pieces, category, Introductions.read(root))
     }
 
     /** The latest 随手记, with the first words of it. */

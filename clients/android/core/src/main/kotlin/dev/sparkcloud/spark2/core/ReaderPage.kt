@@ -254,6 +254,19 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         private set
     internal var reporting: Job? = null
     internal var isReporting = false
+    val paragraphNotes = ParagraphNotes(this, connection)
+    internal fun savedMarks(new: ReaderDocument) {
+        saved = null
+        _state.update { it.copy(document = new) }
+        store.change(item.key, shows = false) { it.of(digest).copy(seen = new.version) }
+    }
+    internal fun clearReading() {
+        reporting?.cancel()
+        places.clear()
+        gone.clear()
+        confirming.clear()
+        _state.update { it.copy(record = store.record(item.key), spots = emptyMap(), moved = emptySet(), stuck = emptySet()) }
+    }
     /** Whether it is on the screen. */
     var isOpen = false
     /** How many screens show words of this article that somebody may be writing. */
@@ -270,6 +283,8 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         private set
     /** Null until the service said it. What others wrote stands in a report too. */
     private var isReport: Boolean? = null
+    var history = Remote(connection) { it.history(item.id) }
+        private set
     /** Highlights that another device took away while this page was open. Somebody may be writing on one of them. */
     private val gone = mutableMapOf<String, Highlight>()
     /** The last paragraph that was recognized, because a long one takes a while. */
@@ -292,7 +307,12 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         for ((section, place) in taken) block(place, now.paragraphs[section], now.blocks[section])?.let { places[section] = now.row(section, it, place.offset) }
     }
 
-    fun keepPlace(section: ReadingSection, row: Int) {
+    // A whole table is one paragraph. Only this live reader remembers how far into it we got.
+    var tableFraction: Float = 0f
+        private set
+
+    fun keepPlace(section: ReadingSection, row: Int, fraction: Float = 0f) {
+        tableFraction = fraction.coerceIn(0f, 1f)
         val now = state.value
         if (now.document == null || places[section] == row) return
         places[section] = row
@@ -335,7 +355,10 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         if (highlight.section != ReadingSection.BODY || highlight.id !in state.value.spots) null else state.value.paragraphs[ReadingSection.BODY]?.getOrNull(highlight.paragraph)
 
     /** The screen went there. Coming back to the page must not lead there again. */
-    fun followed(jump: Jump) = _state.update { if (it.jump === jump) it.copy(jump = null) else it }
+    fun followed(jump: Jump) {
+        if (state.value.jump === jump) tableFraction = 0f
+        _state.update { if (it.jump === jump) it.copy(jump = null) else it }
+    }
 
     private var sought: Pair<SearchWords, ShelfHit?>? = null
 
@@ -389,11 +412,18 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         read()
         val document = state.value.document ?: return
         if (connection.isLocal || state.value.problem != null) return
-        if (isReport == null && item.kind == ResourceKind.DOC && document.owner == connection.info.member) isReport = try {
+        if ((isReport == null || connection.session.offline.on.value) && item.kind == ResourceKind.DOC && document.owner == connection.info.member) isReport = try {
             connection.info.reports.version == 1 && connection.client.isReport(item.id)
         } catch (_: ReadingProblem) { null }
         // Some of its words may belong to others, who can take them back.
-        if (isReport == true) store.dropQuotes(item.key)
+        if (isReport == true) {
+            store.dropQuotes(item.key)
+            history.load()
+        }
+        if (!connection.ended && state.value.document === document && item.kind == ResourceKind.DOC) {
+            if (isReport == false) connection.session.offline.keep(connection, document)
+            else connection.session.offline.remove(item.id)
+        }
         connection.session.opened(this, document, isReport == true)
         connection.sync.settle(item.key, this)
     }
@@ -416,7 +446,21 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         _state.update { it.copy(loading = true, problem = null) }
         failure = null
         try {
-            val new = connection.client.reader(item.key)
+            val snapshot = saved ?: state.value.document
+            var offline = false
+            val new = try { connection.client.reader(item.key) } catch (problem: ReadingProblem) {
+                if (connection.isLocal || !(problem.kind == ReadingProblem.Kind.UNREACHABLE || problem.isLost)) throw problem
+                val cached = connection.session.offline.read(connection, item.key) ?: throw problem
+                // A failed cache refresh must never roll an already open document back.
+                if (snapshot != null && snapshot.rev > cached.rev) {
+                    _state.update { it.copy(problem = "网络不可用，保留当前正文。") }
+                    return
+                }
+                offline = true
+                cached
+            }
+            if (offline) _state.update { it.copy(problem = "正在阅读离线副本。") }
+            if ((saved ?: state.value.document) !== snapshot) return
             val old = state.value.document
             if (new == (saved ?: old)) return
             val record = store.record(item.key)
@@ -424,6 +468,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
             // The place of another device counts when it read later.
             val follows = !connection.isLocal && isLaterElsewhere(new, digest, record)
             if (connection.ended) return
+            if ((saved ?: state.value.document) !== snapshot) return
             val changed = old != null && old.rev != new.rev
             val now = state.value
             // Where the person is in the earlier text, or was the last time.
@@ -439,7 +484,11 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
             }
             saved = null
             this.digest = digest
-            if (changed) confirming.clear()
+            if (changed) {
+                confirming.clear()
+                isReport = null
+                history = Remote(connection) { it.history(item.id) }
+            }
             _state.value = next.copy(section = section, loading = true, pictures = if (changed) Pictures.NONE else now.pictures, files = if (changed) emptyMap() else now.files,
                                      jump = if (changed || follows && old != null) Jump(section, places[section] ?: 0).takeIf { follows || section in places } else null,
                                      // What the service said about a place holds as long as the text does.
@@ -447,6 +496,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
                                      moved = if (changed) emptySet() else now.moved, stuck = if (changed) emptySet() else now.stuck)
             // Something may have been marked while the new text was read.
             refresh()
+            if (offline) _state.update { it.copy(problem = "正在阅读离线副本。") }
             followSought()
         } catch (problem: ReadingProblem) {
             failure = problem
@@ -518,6 +568,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
 
     /** Nothing of it stays readable, as the service does not list it any more. */
     internal fun hide() {
+        history = Remote(connection) { it.history(item.id) }
         reporting?.cancel()
         places.clear()
         confirming.clear()
@@ -532,6 +583,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         if (connection.ended) return
         val words = MobileSession.message(problem)
         if (problem.hidesContent) {
+            history = Remote(connection) { it.history(item.id) }
             // Nothing of it may stay readable.
             reporting?.cancel()
             places.clear()
@@ -540,6 +592,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
             saved = null
             isReport = null
             // Thirty days are over, but the access to the article is not.
+            if (!connection.isLocal && item.kind == ResourceKind.DOC) connection.session.offline.remove(item.id)
             if (!connection.isLocal && !problem.isExpiry) store.dropQuotes(item.key)
             _state.value = State(problem = words, record = store.record(item.key))
             connection.forget(item.key)

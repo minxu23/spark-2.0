@@ -1,5 +1,7 @@
 package dev.sparkcloud.spark2
 
+import dev.sparkcloud.spark2.core.hasDiscussions
+
 import androidx.compose.runtime.DisposableEffect
 import androidx.activity.compose.BackHandler
 import dev.sparkcloud.spark2.core.Research
@@ -103,6 +105,7 @@ private fun CardRow(title: String, detail: String = "", isLast: Boolean = false,
 @Composable
 fun Today(connection: Connection, place: Place, covered: Boolean) {
     val session = session
+    val taskService by session.connection.collectAsStateWithLifecycle()
     val list = connection.today
     val scope = rememberCoroutineScope()
     val work = remember(connection) { RowWork() }
@@ -183,6 +186,7 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
                         }
                     }
                 }
+                taskService?.takeIf { it.tasks.available }?.let { remote -> item("serviceJobs") { TaskProgress(remote, place, covered) } }
                 shown.problem?.let { item("problem") { Inset { Note(it, "重新读取") { scope.launch { list.reload() } } } } }
                 if (asksLibrary) item("sync") { Inset { LibrarySyncQuestion(session) } }
                 if (isEmpty) {
@@ -450,6 +454,9 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                     Door("读书笔记", R.drawable.notes, back?.noted?.toString().orEmpty(), Modifier.weight(1f)) { place.look(Side.Notes) }
                     Door("复盘报告", R.drawable.report, back?.reports?.toString().orEmpty(), Modifier.weight(1f)) { place.look(Side.Reports) }
                 }
+            }
+            service?.takeIf { it.hasDiscussions }?.let { remote ->
+                item("syncedReviews") { SyncedDiscussions(remote, place) }
             }
             item("research") {
                 val projects = study?.projects

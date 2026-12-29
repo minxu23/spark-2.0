@@ -20,6 +20,51 @@ class MeetingsTest {
     private suspend fun LocalLibrary.put(id: String, title: String, body: String, category: String, source: String, updated: Long, track: String? = null, number: Int? = null) =
         bring(LocalLibrary.Brought(title, body, category, source, updated, emptyList(), "me", track, number), id, null)
 
+    @Test fun introductionsAreLocalAndAliasesPreserveAnnotatedCopies() = runTest {
+        val lib = library()
+        lib.put("a", "A", "正文", "会议", "别名", 100)
+        lib.put("b", "A", "正文", "会议", "大会", 150)
+        lib.put("c", "C", "正文", "会议", "2024年会", 300)
+        lib.put("d", "D", "正文", "会议", "未知", 400)
+        lib.put("e", "E", "正文", "播客", "别名", 500)
+        lib.importIntroductions { """{"会议":{"大会":{"开始":"2025-02-01","会期":"2月1日","地点":"北京","重点":"演讲"},"2024年会":{"会期":"3月"}},
+            "合并":{"别名":"中间","中间":"大会"},"节目":{"别名":{"介绍":"访谈。","近期话题":"科学。"}}}""".byteInputStream() }
+        val own = mapOf("a" to LocalLibrary.State(reflection = "批注"), "b" to LocalLibrary.State(starred = true))
+        val groups = lib.gathered("会议", own, null)
+        assertEquals(listOf("大会","2024年会","未知"), groups.map { it.name })
+        val group = groups.first()
+        assertEquals("北京", group.introduction.place)
+        assertEquals("2025年2月1日", group.introduction.date(group.name, 2026))
+        assertEquals(setOf("中间","别名"), group.aliases)
+        assertEquals("a", group.talks.single().item.id)
+        assertEquals(true, group.talks.single().item.starred)
+        val both = own + ("b" to LocalLibrary.State(more = 2))
+        assertEquals(2, lib.gathered("会议", both, null).first().talks.size)
+        val show = lib.gathered("播客", emptyMap(), null).single()
+        assertEquals("别名", show.name)
+        assertEquals(true, show.showDescriptions(NOW).first().startsWith("访谈。科学。"))
+        lib.put("another", "A", "不同正文", "会议", "别名", 500)
+        assertEquals(3, lib.gathered("会议", own, null).first().talks.size)
+    }
+
+    @Test fun badInputDoesNotReplaceGoodIntroductions() = runTest {
+        val lib = library()
+        lib.put("a", "标题", "正文", "会议", "大会", 100)
+        val good = """{"会议":{"大会":{"介绍":"保留"}}}"""
+        lib.importIntroductions { good.byteInputStream() }
+        for (bytes in listOf("{}".toByteArray(), "{".toByteArray(), byteArrayOf(-1), ByteArray(1024 * 1024 + 1),
+                """{"合并":{"A":"B","B":"A"}}""".toByteArray(), """{"会议":{"大会":{"介绍":3}}}""".toByteArray())) {
+            try {
+                lib.importIntroductions { bytes.inputStream() }
+                org.junit.Assert.fail()
+            } catch (_: IllegalArgumentException) {
+            } catch (_: java.io.IOException) {}
+            assertEquals(good, File(root, Introductions.FILE).readText())
+        }
+        File(root, Introductions.FILE).writeText("{")
+        assertEquals(Introduction(), lib.gathered("会议", emptyMap(), null).single().introduction)
+    }
+
     @Test fun aMeetingKeepsItsSummaryApartAndListsItsTalksByNumber() = runTest {
         val library = library()
         library.put("a", "Cooling at scale | 2026 OCP Summit", "正文", "会议", "2026 OCP Summit", 300, track = "散热", number = 2)

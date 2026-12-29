@@ -465,6 +465,28 @@ let x = 1
 
     private val towers = "# 从机柜到电网\n\n" + (1..12).joinToString("\n\n") { "## 第 $it 章\n\n" + "自建燃气电站可以在一年内供电，但发电成本高出约三成。长期购电合同更便宜，前提是当地电网还有余量。".repeat(4) + "\n\n储能不能增加总量，只能把夜里的电挪到白天用。" }
 
+    @Test @Config(qualifiers = "zh-rCN-w750dp-h832dp-xhdpi") fun aNoteAcrossParagraphsSurvivesFoldingWhileTyping() {
+        start()
+        collect("合成笔记", "第一段讲海，也讲一本书。\n\n第二段讲山，也讲一幅画。")
+        waitFor("合成笔记")
+        screen.onAllNodesWithText("合成笔记")[0].performClick()
+        wait { texts().any { it.text.startsWith("第一段讲海") && "第二段" in it.text } }
+        val words = texts().first { it.text.startsWith("第一段讲海") }
+        select(words, 6, words.text.indexOf("第二段") + 3, 1)
+        waitFor("删除划线")
+        screen.onNode(hasSetTextAction() and hasText("写下想法")).performTextInput("折叠前的批注")
+        fold(isUpright = true)
+        screen.onNode(hasSetTextAction() and hasText("折叠前的批注")).assertExists()
+        folds.overrideWindowLayoutInfo(androidx.window.testing.layout.TestWindowLayoutInfo(emptyList()))
+        screen.waitForIdle()
+        screen.onNode(hasSetTextAction() and hasText("折叠前的批注")).assertExists()
+        screen.onNodeWithText("完成").performClick()
+        screen.waitForIdle()
+        val local = app.session.openLibrary()!!
+        val marks = local.page(local.today.state.value.items.first().key)!!.state.value.highlights
+        assertEquals(listOf("", "折叠前的批注"), marks.sortedBy { it.paragraph }.map { it.note })
+    }
+
     @Test @Config(qualifiers = "zh-rCN-w750dp-h832dp-xhdpi") fun theInnerScreenHasAColumnAndTwoPages() {
         start()
         collect("从机柜到电网", towers)
@@ -478,6 +500,7 @@ let x = 1
         shot("f2-today-book")
         click("书架"); waitFor("全部资料"); shot("f3-shelf-book")
         screen.onNodeWithText("今天").performClick(); screen.waitForIdle()
+        waitFor("从机柜到电网")
         screen.onAllNodesWithText("从机柜到电网")[0].performClick()
         wait { screen.onAllNodesWithContentDescription("下一页").fetchSemanticsNodes().isNotEmpty() }
         screen.waitForIdle()
@@ -515,6 +538,8 @@ let x = 1
         collect("从机柜到电网", towers)
         waitFor("分类")
         fold(isUpright = false)
+        // The categories can be ready before the new article appears.
+        waitFor("从机柜到电网")
         shot("g1-today")
         screen.onAllNodesWithText("从机柜到电网")[0].performClick()
         wait { screen.onAllNodesWithContentDescription("下一屏").fetchSemanticsNodes().isNotEmpty() }
@@ -1129,8 +1154,8 @@ let x = 1
         waitFor("全部资料")
         screen.onNodeWithText("会议").performScrollTo().performClick()
         waitFor("阅读大会总结", gone = true)
-        waitFor("3个议题")
-        click("2026合成大会")
+        waitFor("我的会议")
+        screen.onNodeWithContentDescription("合成大会 2026，3个议题").performClick()
         waitFor("选择")
         shot("94-meeting")
         click("选择")
@@ -1149,8 +1174,8 @@ let x = 1
         screen.onNodeWithText("书架").performClick()
         waitFor("全部资料")
         screen.onNodeWithText("会议").performScrollTo().performClick()
-        waitFor("3个议题")
-        click("2026合成大会")
+        waitFor("我的会议")
+        screen.onNodeWithContentDescription("合成大会 2026，3个议题").performClick()
         waitFor("选择")
         click("选择")
         click("全选")
@@ -1943,9 +1968,17 @@ let x = 1
         start()
         screen.onNodeWithText("书架").performClick()
         screen.onNodeWithText("会议").performSemanticsAction(SemanticsActions.OnClick)
-        waitFor("2场，4个议题")
+        waitFor("我的会议")
+        waitFor("最近更新")
+        val recentLeft = screen.onNodeWithText("最近更新").fetchSemanticsNode().positionInRoot.x
+        val rowLeft = screen.onAllNodesWithText("大会总结 $meeting", useUnmergedTree = true).onLast().fetchSemanticsNode().positionInRoot.x
+        assertTrue("recent=$recentLeft, title=$rowLeft", kotlin.math.abs(rowLeft - recentLeft) < 8f)
         shot("120-meetings")
-        screen.onNodeWithText(meeting).performClick()
+        screen.onNodeWithText("全部 ›").performClick()
+        waitFor("会议名称或年份")
+        screen.onNode(hasSetTextAction()).performTextInput("OCP")
+        waitFor("Ascent 2026", gone = true)
+        screen.onNodeWithContentDescription("OCP APAC Summit 2026，3个议题").performClick()
         waitFor("阅读大会总结")
         shot("121-meeting")
         screen.onNodeWithText("散热").performClick()
@@ -1962,16 +1995,19 @@ let x = 1
         screen.onNodeWithContentDescription("返回").performClick()
         waitFor("1个结果")
         screen.onNodeWithContentDescription("返回").performClick()
-        waitFor("2场，4个议题")
+        waitFor("OCP")
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("我的会议")
         screen.onNodeWithContentDescription("返回").performClick()
         screen.onNodeWithText("播客").performSemanticsAction(SemanticsActions.OnClick)
-        waitFor("2个节目，4期")
+        waitFor("我的节目")
         shot("124-podcasts")
-        screen.onNodeWithText("按节目").performClick()
-        screen.onNodeWithText("按时间").performClick()
+        screen.onNodeWithText("全部单集").performScrollTo().performClick()
         waitFor("数据库的下一个十年")
         shot("125-by-time")
-        screen.onNodeWithText("All-In").performClick()
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("我的节目")
+        screen.onNodeWithContentDescription("All-In，3期").performClick()
         waitFor("阅读节目总结")
         waitFor("简讯")
         shot("126-show")

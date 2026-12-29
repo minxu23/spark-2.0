@@ -1,0 +1,240 @@
+package dev.sparkcloud.spark2
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.sparkcloud.spark2.core.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private val podcastColors = listOf(0x224967, 0xCC4500, 0x27564D, 0x554D79, 0x96590C, 0x323437, 0x0B294B, 0x0078D4, 0x1F1F1F)
+private val podcastNames = listOf("声东击西", "硅谷101", "知行小酒馆", "科技早知道", "忽左忽右", "无人知晓", "semianalysis", "hubermanlab", "thediaryofaceo")
+private val fallbackColors = listOf(0x224967,0x27564D,0x554D79,0x96590C,0x323437,0xA75432,0x844560,0x1D6471,0x2F4A70,0x465E93,0x2C655E,0x9E504B)
+private val meetingColors = listOf(0x167BA3,0xC34E35,0x158264,0x7965C8,0x586F95,0xC15213,0x3470C9,0x087F85,0xB74D7C,0x7C7530)
+
+private fun artwork(name: String, meeting: Boolean): Pair<Int, Color> {
+    val key = name.lowercase().filterNot(Char::isWhitespace)
+    val hash = key.toByteArray().fold(0u) { value, byte -> value * 31u + byte.toUByte() }
+    val known = when (key) {
+        "semianalysisweekly" -> 6
+        "hubermanlabpodcast" -> 7
+        "thediaryofaceowithstevenbartlett" -> 8
+        else -> podcastNames.indexOf(key)
+    }
+    val motif = name.toByteArray().fold(0) { n, b -> (n * 31 + b.toUByte().toInt()) % if (meeting) 9 else 60 }
+    val pattern = if (!meeting) known.takeIf { it >= 0 } ?: (9 + motif) else when (name.substringBefore(' ')) {
+        "OCP" -> 6
+        "All-In" -> 1
+        "Agentic" -> 7
+        "AI" -> 3
+        else -> motif
+    }
+    val rgb = if (!meeting) podcastColors.getOrNull(known) ?: fallbackColors[(hash % fallbackColors.size.toUInt()).toInt()]
+    else when (key.filter(Char::isLetterOrDigit)) {
+        "ocp", "ocpglobalsummit", "ocpapac", "ocpapacsummit", "ocpregionalsummit" -> 0x588021
+        "allinliquidity", "allinliquiditysummit" -> 0x946E0F
+        "agenticaisummit", "berkeleyagenticaisummit", "berkeleyrdiagenticaisummit" -> 0x1F72DE
+        "aiascent", "sequoiaaiascent", "sequoiacapitalaiascent" -> 0x0D8561
+        "ycstartupschool", "ycombinatorstartupschool" -> 0xBD5713
+        "neurips" -> 0x915CC4
+        "wwdc", "applewwdc" -> 0x646FB7
+        else -> meetingColors[(hash % meetingColors.size.toUInt()).toInt()]
+    }
+    return pattern % 12 to Color(rgb or 0xff000000.toInt())
+}
+
+@Composable
+private fun Motif(number: Int, ink: Color, modifier: Modifier) {
+    Canvas(modifier) { scale(size.width / 240f, size.height / 240f, Offset.Zero) { pattern(number, ink) } }
+}
+
+@Composable
+internal fun MediaCover(source: MediaSource, meeting: Boolean, modifier: Modifier, revealed: Boolean = false) {
+    val (number, color) = remember(source, meeting) { artwork(source.series, meeting) }
+    val c = Spark.colors
+    val shape = RoundedCornerShape(8.dp)
+    BoxWithConstraints(modifier.aspectRatio(1f).clip(shape).background(if (revealed) color else c.side).border(1.dp, c.rule, shape)) {
+        val name = if (source.series.lowercase().startsWith("the diary of a ceo")) "The Diary\nOf A CEO"
+            else source.series.removeSuffix(" Podcast")
+        val ink = if (revealed) Color.White else c.ink
+        val factor = maxWidth.value / 150f / LocalDensity.current.fontScale
+        Motif(number, ink.copy(alpha = 0.6f), Modifier.align(Alignment.BottomEnd).offset(y = maxWidth * 0.12f)
+            .size(maxWidth * 0.72f))
+        Column(Modifier.padding(maxWidth * 0.08f)) {
+            val size = (if (name.length > 12) 18 else if (name.length > 7) 20 else 24) * factor
+            Text(name, color = ink, fontWeight = FontWeight.Bold, fontSize = size.sp, lineHeight = (size * 1.1f).sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (meeting) Text(if (source.year.isEmpty()) "年份未知" else "${source.year} 年", color = ink,
+                fontSize = (15 * factor).sp, lineHeight = (18 * factor).sp)
+        }
+    }
+}
+
+@Composable
+internal fun MediaHeader(group: Gathering, meeting: Boolean, open: (Talk) -> Unit) {
+    Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp, vertical = 12.dp),
+        Arrangement.spacedBy(18.dp), Alignment.CenterVertically) {
+        MediaCover(group.media, meeting, Modifier.size(if (LocalDensity.current.fontScale > 1.25f) 82.dp else 104.dp), true)
+        Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
+            Text(group.media.series, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            val count = if (meeting) "${group.talks.size}个议题" else "${group.talks.size + group.shorts.size}期"
+            Meta(listOf(group.media.year, count, if (meeting) group.whenAndWhere else group.showWords(System.currentTimeMillis()/1000))
+                .filter(String::isNotBlank).joinToString(" · "))
+            group.overview?.let { PlainButton(if (meeting) "阅读大会总结" else "阅读节目总结") { open(it) } }
+        }
+    }
+    if (meeting && group.introduction.focus.isBlank() && group.about.isNotBlank()) Inset { Meta(group.about) }
+}
+
+@Composable
+private fun LeadCard(lead: MediaIndex.Lead, meeting: Boolean, wide: Boolean, open: () -> Unit) {
+    val colors = Spark.colors
+    val large = LocalDensity.current.fontScale >= 1.3f
+    val source = lead.row.group.media
+    val gradient = Brush.horizontalGradient(listOf(colors.control.copy(alpha = if (colors.isDark) .5f else .27f),
+        colors.accent.copy(alpha = if (colors.isDark) .32f else .11f)))
+    Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp).clip(RoundedCornerShape(16.dp))
+        .background(gradient).clickable(role = Role.Button, onClick = open)) {
+        if (!large) Motif(artwork(source.series, meeting).first, colors.accent.copy(alpha = .32f),
+            Modifier.align(Alignment.CenterEnd).offset(x = if (wide) 32.dp else 50.dp).size(if (wide) 182.dp else 128.dp))
+        Column(Modifier.fillMaxWidth().heightIn(min = 142.dp).padding(if (wide) 22.dp else 17.dp)
+            .padding(end = if (large) 0.dp else if (wide) 100.dp else 48.dp), Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
+            Text((if (lead.resumed) "接着读" else "最新发布") + "  |  " + source.title, color = colors.ink, style = Spark.meta,
+                maxLines = if (large) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
+            Text(lead.row.talk.item.title, fontSize = if (wide) 21.sp else 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = if (large) Int.MAX_VALUE else if (wide) 2 else 3, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(if (lead.resumed) "继续阅读" else "开始阅读", color = colors.accent, style = Spark.meta, fontWeight = FontWeight.Bold)
+                lead.percent?.let {
+                    Box(Modifier.width(if (wide) 90.dp else 60.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(colors.rule)) {
+                        Spacer(Modifier.fillMaxWidth(it / 100f).fillMaxHeight().background(colors.control))
+                    }
+                    Text("$it%", style = Spark.meta, color = colors.accent)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tiles(groups: List<Gathering>, columns: Int, meeting: Boolean, caption: Boolean, open: (Gathering) -> Unit) {
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(if (caption) 15.dp else 10.dp)) {
+        repeat(columns) { n ->
+            val group = groups.getOrNull(n)
+            if (group == null) Spacer(Modifier.weight(1f)) else {
+                val source = remember(group.name) { MutableInteractionSource() }
+                val pressed by source.collectIsPressedAsState()
+                val hovered by source.collectIsHoveredAsState()
+                val count = if (meeting) "${group.talks.size}个议题" else "${group.talks.size + group.shorts.size}期"
+                Column(Modifier.weight(1f).semantics { contentDescription = "${group.media.title}，$count" }
+                    .hoverable(source).clickable(source, null, role = Role.Button) { open(group) }) {
+                    MediaCover(group.media, meeting, Modifier.fillMaxWidth(), pressed || hovered)
+                    if (caption) {
+                        Text(group.media.title, Modifier.padding(top = 6.dp), style = Spark.body, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Meta(count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ColumnScope.MediaShelf(connection: Connection, place: Place, category: String, groups: List<Gathering>?,
+                                    covered: Boolean, failed: Boolean, top: @Composable () -> Unit) {
+    val meeting = category == "会议"
+    val title = if (meeting) "我的会议" else "我的节目"
+    val directory = place.picks["media.directory"] == category
+    val back = { if (directory) place.picks.remove("media.directory") else place.open(null); Unit }
+    BackHandler(!covered, onBack = back)
+    if (directory) SubTop(title, back) else top()
+    val index by key(category) {
+        produceState<MediaIndex?>(null, groups) {
+            value = groups?.let { withContext(Dispatchers.Default) { MediaIndex(it) } }
+        }
+    }
+    val data = if (groups == null) null else index
+    val open: (Gathering) -> Unit = { place.gathering = it.name; place.shown = PAGE }
+    if (data == null || data.rows.isEmpty()) {
+        MediaListing(connection, place, category) {
+            item { Inset { when {
+                failed -> Note("这里的资料读不出来。")
+                data == null -> Working("正在读取…")
+                else -> Note("暂无${category}资料")
+            } } }
+        }
+        return
+    }
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        val side = minOf(maxWidth * .32f, 295.dp)
+        val wide = maxWidth >= 700.dp && LocalDensity.current.fontScale < 1.3f
+        if (directory) {
+            val query = place.picks["media.query"].orEmpty()
+            val found = remember(data, query) { data.sources.filter { it.media.title.contains(query.trim(), true) || it.name.contains(query.trim(), true) } }
+            val columns = ((maxWidth.value - 25) / 113).toInt().coerceIn(2, 8)
+            Column {
+                Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    val hint = if (meeting) "会议名称或年份" else "节目名称"
+                    Field(query, { place.picks["media.query"] = it }, hint, hint = hint)
+                }
+                MediaListing(connection, place, "$category 目录") {
+                    if (found.isEmpty()) item { Inset { Meta("没有匹配的内容") } }
+                    items(found.chunked(columns)) { row ->
+                        Box(Modifier.padding(horizontal = 20.dp, vertical = 11.dp)) { Tiles(row, columns, meeting, true, open) }
+                    }
+                }
+            }
+        } else {
+            val lead = remember(data, covered) { connection.mediaLead(data) }
+            val covers: @Composable () -> Unit = {
+                Column(Modifier.padding(horizontal = 20.dp)) {
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        Text(title, style = Spark.row, fontWeight = FontWeight.Bold)
+                        PlainButton("全部 ›") { place.picks["media.query"] = ""; place.picks["media.directory"] = category }
+                    }
+                    if (wide) data.sources.take(6).chunked(2).forEach { row ->
+                        Box(Modifier.padding(bottom = 16.dp)) { Tiles(row, 2, meeting, true, open) }
+                    } else Tiles(data.sources.take(4), 4, meeting, false, open)
+                }
+            }
+            Row {
+                Column(Modifier.weight(1f)) {
+                    MediaListing(connection, place, category) {
+                        if (lead != null) item("lead") { LeadCard(lead, meeting, wide) { openMedia(connection, place, lead.row.talk) } }
+                        if (!wide) item("covers") { covers() }
+                        item("recent") {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                Text("最近更新", style = Spark.row, fontWeight = FontWeight.Bold)
+                                PlainButton(if (meeting) "全部资料" else "全部单集") { place.picks["media.archive"] = category }
+                            }
+                        }
+                        items(data.rows, key = { "media ${it.talk.key}" }) { row -> TalkRow(connection, place, row.talk, recentSource = row.group.media.title) }
+                    }
+                }
+                if (wide) Column(Modifier.width(side).verticalScroll(rememberScrollState())) { covers() }
+            }
+        }
+    }
+}

@@ -1,4 +1,4 @@
-(pageURL, wantsArticle) => {
+(pageURL, wantsArticle, privateSession) => {
   if (!document.body) return []
   const candidates = 'article,main,[role="main"],.post-content,.entry-content,.article-body'
   const live = document.querySelector('article,.post-content,.entry-content,.article-body')
@@ -19,6 +19,11 @@
             (word(article.datePublished) || meta(['article:published_time','datePublished','pubdate','publishdate','parsely-pub-date','dc.date'])).slice(0,40)]
   }
   const visible = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'
+  const shortText = clean(document.body.innerText || '')
+  const challenge = /just a moment|enable js|enable javascript and cookies|attention required|captcha|完成验证后即可继续访问|人机验证/i
+  if (shortText.length <= 1000 && challenge.test(titleText + ' ' + shortText)
+      && ![...live.querySelectorAll('p')].some(p => clean(p.innerText || '').length > 100))
+    return ['', '', '', 'challenge']
   const gate = /(?:sign in|log in|login|subscribe|register)\s+(?:now\s+)?to\s+(?:continue|read|view|access)|(?:please\s+)?(?:sign in|log in)\s+to\s+your account|(?:请)?(?:登录|登陆|注册|订阅|付费)\s*后\s*(?:继续\s*)?(?:阅读|查看)|仅限(?:付费)?会员|请完成.{0,8}验证|完成验证后即可继续访问/i
   const blockedTitle = /^(?:403(?: forbidden)?|404(?: not found)?|access denied|forbidden|page not found|just a moment|verify (?:that )?you are human|sign in|log in|login|登录|请登录|访问受限|页面不存在)(?:\s*[.!…。]*\s*$|\s*[|:：–—-])/i
   const accountPath = /(?:^|\/)(?:login|log-in|signin|sign-in|auth)(?:\/|$)/i
@@ -55,7 +60,15 @@
   const teaser = /^(?:read more|continue reading(?: on .+)?|阅读原文|阅读全文|继续阅读|查看全文)[\s.。…»›!！]*$/i
   const teased = e => {
     const tail = [...e.querySelectorAll('a[href]')].slice(-1)[0]
-    return !!tail && teaser.test(clean(tail.textContent)) && clean(e.textContent).endsWith(clean(tail.textContent))
+    if (!tail || !teaser.test(clean(tail.textContent)) || !clean(e.textContent).endsWith(clean(tail.textContent))) return false
+    // A different, identifiable post on the same publication is further reading.
+    // Keep ambiguous destinations, sign-in links and same-post tracking links gated.
+    try {
+      const here = new URL(pageURL), next = new URL(tail.getAttribute('href'), here)
+      const slug = u => /^\/p\/([a-z0-9_-]+)\/?$/i.exec(u.pathname)?.[1]?.toLowerCase()
+      if (next.origin === here.origin && slug(here) && slug(next) && slug(here) !== slug(next)) return false
+    } catch {}
+    return true
   }
   // A heading that leads to the front page is the name of the site.
   const isSiteName = e => [...e.querySelectorAll('a[href]')].some(a => {
@@ -79,21 +92,40 @@
     if (resolved && resolved.origin === new URL(pageURL).origin && !resolved.username && !resolved.password) base = resolved.href
   } catch {}
   const link = (s,plain) => {
+    // An authenticated document can embed temporary access in paths as well as query strings.
+    if (privateSession) return ''
     if (!s || !s.trim()) return ''
     try {
       const u = new URL(s,base)
       return (u.protocol === 'https:' || plain && u.protocol === 'http:') && !u.username && !u.password ? u.href : ''
     } catch {return ''}
   }
-  // Some pages keep an address of their own in data-src and the real one in src.
+  const bestSrcset = value => {
+    let best = '', score = 0
+    // CDN transform paths can contain commas.
+    for (const candidate of value.split(/,\s+/)) {
+      const [address, descriptor = ''] = candidate.trim().split(/\s+/)
+      if (!address || /^data:/i.test(address) || !link(address)) continue
+      const size = /^[0-9]+(?:\.[0-9]+)?[wx]$/.test(descriptor) ? Number(descriptor.slice(0,-1)) : 1
+      if (Number.isFinite(size) && size > score) { best = address; score = size }
+    }
+    return best
+  }
+  const pictureSelector = 'img,[data-src][class]'
+  const picture = e => e.tagName === 'IMG' || e.matches('[data-src][class]') &&
+    /image|img|picture|photo/i.test(e.getAttribute('class') || '') &&
+    !/avatar|byline|author-info|author-card|news__source/i.test(e.getAttribute('class') || '') &&
+    !e.querySelector('img')
   const source = e => {
-    const late = e.dataset.src || '', now = e.getAttribute('src') || ''
-    return /^(?:https?:)?\/\//i.test(late) || !/^https:\/\//i.test(now) ? late || now : now
+    const late = (e.getAttribute('data-src') || '').trim(), now = (e.getAttribute('src') || '').trim()
+    const regular = /^(?:https?:)?\/\//i.test(late) || !/^https:\/\//i.test(now) ? [late,now] : [now,late]
+    return regular.find(s => s && !/^data:/i.test(s) && link(s)) ||
+      bestSrcset(e.getAttribute('srcset') || '') || bestSrcset(e.getAttribute('data-srcset') || '')
   }
   const links = [...pick.querySelectorAll('a[href]')]
   const linkList = links.some(e => link(e.getAttribute('href')))
-  const image = widest.matches(candidates) && [...pick.querySelectorAll('img')].some(e =>
-    !placeholder.test(clean(e.alt || '')) && link(source(e)))
+  const image = widest.matches(candidates) && [...pick.querySelectorAll(pictureSelector)].some(e =>
+    picture(e) && !placeholder.test(clean(e.alt || '')) && link(source(e)))
   if (placeholder.test(prose) || blockedTitle.test(prose)) return [title, '', '', '']
   // A long article can end with previews of others.
   const endsInTeaser = (wasTeased || teased(pick)) && prose.length < 2000
@@ -125,12 +157,22 @@
   const render = n => {
     if(n.nodeType===3) return n.textContent.replace(/\s+/g,' ')
     if(n.nodeType!==1) return ''
-    const t=n.tagName, body=()=>Array.from(n.childNodes,render).join('').trim()
+    const t=n.tagName, body=()=>{
+      const nodes = Array.from(n.childNodes), parts = nodes.map(render)
+      // HTML indentation between an image and its neighbours is not a Markdown paragraph.
+      const imageBlock = part => part?.startsWith('\n\n![')
+      return parts.filter((part,i) => nodes[i].nodeType !== 3 ||
+        part.trim() || !(imageBlock(parts[i-1]) || imageBlock(parts[i+1]))).join('').trim()
+    }
     if(t==='math'&&wantsArticle)return formula(n)
     if(t==='PRE')return '\n\n```\n'+n.textContent+'\n```\n\n'
     if(t==='CODE')return '`'+body()+'`'
     if(t==='BR')return '\n'
-    if(t==='IMG'){let src=link(source(n));return src?'\n\n!['+(n.alt||'').replace(/[\[\]\s]+/g,' ').trim()+'](<'+src+'>)\n\n':''}
+    if(picture(n)){
+      const src=link(source(n)), alt=(n.getAttribute('alt')||'').replace(/[\[\]\s]+/g,' ').trim()
+      if(src)return '\n\n!['+alt+'](<'+src+'>)\n\n'+(t==='IMG'?'':body())
+      if(t==='IMG')return ''
+    }
     if(t==='A'&&n.hasAttribute('href')&&link(n.getAttribute('href'),wantsArticle)) {
       const text = body(), end = '](<'+link(n.getAttribute('href'),wantsArticle)+'>)'
       if (!wantsArticle) return '['+text+end

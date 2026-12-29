@@ -137,6 +137,7 @@ class HttpsTransport : Transport {
             .readTimeout(message.limits.idle, TimeUnit.SECONDS)
             .eventListener(listener)
             // The service may just have closed an idle connection. Other requests are then repeated, this one cannot be.
+            .apply { if (message.url.startsWith("https://127.0.0.1:")) proxy(java.net.Proxy.NO_PROXY) }
             .apply { if (message.once) connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS)) }
             .build()
             .newCall(Request.Builder().url(message.url)

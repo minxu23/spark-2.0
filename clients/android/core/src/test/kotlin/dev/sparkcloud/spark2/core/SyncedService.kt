@@ -68,6 +68,7 @@ class SyncedService : Transport {
     /** Reading these fails. */
     var corrupt = setOf<String>()
     /** Replies of these operations get lost once. */
+    var earlier = emptyList<Map<String, Any>>()
     val losing = mutableSetOf<String>()
     /** After such a loss nothing answers any more. */
     var breaksOff = false
@@ -129,8 +130,11 @@ class SyncedService : Transport {
             "reader" -> if (article == null || article.archived) refusal(404, "not_found") else
                 reply(mapOf("kind" to article.kind, "id" to id, "title" to article.title, "rev" to article.rev, "updated" to article.updated, "video" to article.video, "body" to article.body, "summary" to summary, "section" to "body",
                             "paragraph" to article.paragraph, "marks" to article.notes, "version" to article.readingVersion, "owner" to article.owner, "shared" to article.shared))
+            "reading_earlier" -> reply(mapOf("items" to earlier, "rev" to article!!.rev, "version" to article.readingVersion, "more" to false))
             "reading_save" -> {
+                val settled = input["settled"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
                 if (number("version") != article!!.readingVersion || number("rev") != article.rev) return conflict()
+                earlier = earlier.filterNot { it["id"] in settled }
                 article.readingVersion += 1
                 article.paragraph = number("paragraph")
                 article.notes = input.getValue("marks").jsonArray

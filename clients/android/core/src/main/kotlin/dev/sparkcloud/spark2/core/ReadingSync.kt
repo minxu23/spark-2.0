@@ -32,6 +32,7 @@ class ReadingSync internal constructor(private val connection: Connection) {
     /** Gone, or refused for a reason that asking again does not change. They wait until the app comes back to the front. */
     private val skipped = mutableSetOf<ShelfItem.Key>()
     private var retry: Job? = null
+    internal val busy get() = isDraining || running.isNotEmpty()
     private var isDraining = false
     private var drainsAgain = false
     /** The service did not answer the last time. */
@@ -172,8 +173,10 @@ class ReadingSync internal constructor(private val connection: Connection) {
         // Words on the way go through [settle], which reads the other side as well.
         if (isBusy()) return
         val known = store.record(key)
+        val generation = store.mark
         try {
             val state = connection.client.personal(key)
+            if (generation != store.mark) return
             // [settle] may have come and gone meanwhile. Then this answer is older than what is known, and would bring back what the person changed.
             val now = store.record(key)
             if (isBusy() || now.version != known.version || now.restored != known.restored || state.version == known.version && state.restored == known.restored ||

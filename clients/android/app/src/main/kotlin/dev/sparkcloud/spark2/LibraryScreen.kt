@@ -73,7 +73,12 @@ fun Listing(connection: Connection, place: Place, covered: Boolean, other: (@Com
         val find = place.find
         if (find == null) {
             val look = place.look
-            Beside(connection, place, place.tab == Place.Tab.SHELF && look == null, look == null || look == Side.Notes || look == Side.Reports || look == Side.Topics, list)
+            val shelf = place.tab == Place.Tab.SHELF && look == null
+            // The open Fold uses the full width for the media directory, including its own cover rail.
+            val media = shelf && connection.isLocal && place.part?.let {
+                it.category in listOf("会议", "播客") && it == ShelfFilter(category = it.category)
+            } == true
+            Beside(connection, place, shelf, !media && (look == null || look == Side.Notes || look == Side.Reports || look == Side.Topics), list)
         } else key(find) { if (find.isForTopics) TopicSearch(connection, place, find, covered) else SearchScreen(connection, place, find, covered) }
     }
 
@@ -201,10 +206,12 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
     if (part.list == ShelfFilter.Collected.CLOUD) return CloudPage(connection, place, covered, siblings(part, connection, place, (facets.value?.lists?.shared ?: 0) > 0))
     // Meetings and programmes stand as such, not every text by itself. Only the library of this phone has all of them at once.
     val gathered = part.category.takeIf { (it == "会议" || it == "播客") && part == ShelfFilter(category = it) && connection.isLocal }
-    if (gathered != null) return GatheredPages(connection, place, gathered, covered) {
+    val archive = gathered != null && place.picks["media.archive"] == gathered
+    val back = { if (archive) place.picks.remove("media.archive") else place.open(null); Unit }
+    if (gathered != null && !archive) return GatheredPages(connection, place, gathered, covered) {
         SubTop(part.title, { place.open(null) }, siblings(part, connection, place, (facets.value?.lists?.shared ?: 0) > 0)) { PictureButton(R.drawable.search, "搜索") { place.search(part) } }
     }
-    BackHandler(!covered && connection.hasFacets) { place.open(null) }
+    BackHandler(!covered && connection.hasFacets, onBack = back)
     LaunchedEffect(connection, stamp) { if (connection.hasFacets) connection.facets.load() }
     LaunchedEffect(list, order) {
         if (list.answers("", order)) {
@@ -216,7 +223,8 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
     }
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         val search: @Composable () -> Unit = { PictureButton(R.drawable.search, "搜索") { place.search(part) } }
-        if (connection.hasFacets) key(part.source.isEmpty()) { SubTop(part.title, { place.open(null) }, siblings(part, connection, place, (facets.value?.lists?.shared ?: 0) > 0), search) } else MainTop("书架", search)
+        if (archive) SubTop(if (gathered == "会议") "全部资料" else "全部单集", back, end = search)
+        else if (connection.hasFacets) key(part.source.isEmpty()) { SubTop(part.title, { place.open(null) }, siblings(part, connection, place, (facets.value?.lists?.shared ?: 0) > 0), search) } else MainTop("书架", search)
         Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text(if (state.filter == part) facets.value?.let { count(part, it) }.orEmpty() else "", color = Spark.colors.muted, style = Spark.status)
             ListMenu(connection, list, place, work)

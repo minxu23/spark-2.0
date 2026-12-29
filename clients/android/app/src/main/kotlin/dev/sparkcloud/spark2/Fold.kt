@@ -266,14 +266,7 @@ internal fun NotesBeside(page: ReaderPage, state: ReaderPage.State, write: () ->
             if (open == last.id || asks) PlainLink(if (last.note.isEmpty()) "写批注" else "改批注") { edit(last.id) }
         }
     }
-    val marks = state.document?.marks.orEmpty()
-    if (marks.isNotEmpty()) SideTitle("段落批注")
-    marks.forEach { mark ->
-        Column(Modifier.padding(vertical = 9.dp), Arrangement.spacedBy(4.dp)) {
-            Text(mark.note, style = Spark.row)
-            state.quote(mark)?.let { Text(it, color = Spark.colors.muted, style = Spark.note, maxLines = 4, overflow = TextOverflow.Ellipsis) }
-        }
-    }
+    ParagraphPanel(page, state)
     SideTitle("读后感") { PlainLink(if (state.record.reflection.isEmpty()) "写读后感" else "修改", write) }
     if (state.record.reflection.isNotEmpty()) Text(state.record.reflection, style = Spark.row)
 }

@@ -32,6 +32,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.MobileSession
@@ -72,6 +77,8 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
         Line("订阅", feeds?.let { "${it}个" }.orEmpty()) { place.over = Place.Over.Feeds }
         Line("整理任务", jobs?.let { if (it == 0) "无" else "${it}个" }.orEmpty()) { place.over = Place.Over.Jobs }
         if (waiting != null) Line("待提交", if (waiting == 0) "无" else "${waiting}篇")
+        service?.takeIf { it.tasks.available }?.let { remote -> Line("任务中心", remote.service.title) { place.over = Place.Over.Tasks(remote) } }
+        if (connection.isLocal) session.library?.let { IntroductionPicker(it, place) }
         Line("保险箱") { place.over = Place.Over.Vault }
         Line("废纸篓") { place.over = Place.Over.Trash }
     }
@@ -80,11 +87,14 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
         Line("助手与模型") { place.over = Place.Over.Assistant() }
         Line("联网与花费") { place.over = Place.Over.Spending }
     }
+    session.openLibrary()?.let { NoteManagement(it) }
     LibrarySyncPanel(session)
     val now = service
     when {
         now != null -> {
             NoteSyncPanel(now)
+            NoteManagement(now)
+            OfflinePanel(session, now, place)
             ServicePanel(session, now, add)
         }
         restoring -> Panel { Working("正在连接上次的服务…") }
@@ -184,4 +194,34 @@ fun LicensesScreen(close: () -> Unit) {
             Text(remember(part) { (part.license?.let(context.resources::openRawResource) ?: context.assets.open(part.asset)).bufferedReader().use { it.readText() } }, style = Spark.meta)
         }
     }
+}
+
+@Composable
+private fun IntroductionPicker(library: LocalLibrary, place: Place) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var message by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && uri.scheme == "content" && !busy) {
+            busy = true
+            scope.launch {
+                try {
+                    library.importIntroductions { requireNotNull(context.contentResolver.openInputStream(uri)) }
+                    place.gathered.clear()
+                    message = "已更新本机介绍。"
+                } catch (stop: CancellationException) {
+                    throw stop
+                } catch (_: Exception) {
+                    message = "导入失败，原介绍已保留。请选择不超过 1 MB 的 UTF-8 介绍文件。"
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+    Line("播客和会议介绍", if (busy) "导入中…" else "导入 JSON") {
+        if (!busy) picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+    }
+    if (message.isNotEmpty()) Meta(message)
 }

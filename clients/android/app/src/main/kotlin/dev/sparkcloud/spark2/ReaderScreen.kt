@@ -117,6 +117,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import dev.sparkcloud.spark2.core.ArticleBlock
 import dev.sparkcloud.spark2.core.ArticleFacts
 import dev.sparkcloud.spark2.core.ArticleText
 import dev.sparkcloud.spark2.core.Bilingual
@@ -439,7 +440,8 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     // The list can only go to the beginning of a row, so one begins where the person was.
     val start = remember(layout) {
         val here = if (state.section == text.section) text else front ?: text
-        page.place(here.section)?.let { here.visible(it, language) }?.let { line -> Spot(here.isFront(line), line) }
+        page.place(here.section)?.let { here.visible(it, language) }?.let { line -> val table = here.lines.getOrNull(line)?.let { here.current.getOrNull(it.block) }?.kind is ArticleBlock.Kind.Table
+            Spot(here.isFront(line), line, if (table && state.jump == null) page.tableFraction else 0f) }
     }
     val shownText = remember(layout, text.lines) { text.shown(language, start?.takeIf { !it.inDigest }?.line, spoken) }
     val shownDigest = remember(layout, front?.lines, isUnfolded) { if (isUnfolded) front?.shown(language, start?.takeIf { it.inDigest }?.line, spoken, inDigest = true).orEmpty() else emptyList() }
@@ -461,8 +463,16 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     // The line that folds the summary stays at the top for as long as the summary goes on, and nothing may hide below it.
     val holds by remember(entries, isShort, paging == null) { derivedStateOf { paging == null && unfolded && !isShort && digest != null && rows.firstVisibleItemIndex.let { it in 1 until entries.indexOf(Entry.Line) && (it > 1 || rows.firstVisibleItemScrollOffset > 0) } } }
     val bar = with(density) { BAR.roundToPx() }
-    suspend fun show(spot: Spot?) = rowOf(spot).let { rows.scrollToItem(it, if (spot?.inDigest == true && it > 1 && !isShort && paging == null) -bar else 0) }
-    LaunchedEffect(Unit) { if (start?.inDigest == true) show(start) }
+    suspend fun show(spot: Spot?) {
+        val index = rowOf(spot)
+        val inset = if (spot?.inDigest == true && index > 1 && !isShort && paging == null) bar else 0
+        rows.scrollToItem(index, -inset)
+        if (spot != null && spot.fraction > 0f) {
+            val size = rows.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.size ?: return
+            rows.scrollToItem(index, (size * spot.fraction).toInt() - inset)
+        }
+    }
+    LaunchedEffect(Unit) { if (start?.inDigest == true || (start?.fraction ?: 0f) > 0f) show(start) }
     var settled by remember { mutableStateOf(layout) }
     val focus = LocalFocusManager.current
     LaunchedEffect(layout) {
@@ -487,9 +497,10 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
             val edge = if (holds) line + bar else line
             // The first text that can still be read.
             val item = info.visibleItemsInfo.lastOrNull { it.offset <= edge } ?: return@snapshotFlow null
-            if (isSettled.value) Triple(item.index, item.offset, edge) else null
+            if (isSettled.value) Triple(item.index, item.offset, edge to item.size) else null
         }.collect { found ->
-            val (index, offset, edge) = found ?: return@collect
+            val (index, offset, bounds) = found ?: return@collect
+            val (edge, size) = bounds
             val entry = now.value.getOrNull(index)
             val (whole, summary) = drafts.value
             if (entry == null || entry == Entry.End || entry == Entry.Related || entry == Entry.Line) return@collect
@@ -502,7 +513,11 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
                 else -> pieces[(tops[index]?.find()?.indexOfLast { it + offset <= edge } ?: 0).coerceIn(pieces.indices)].line
             }
             reading = if (inDigest) null else whole.lines.getOrNull(at)?.block
-            page.keepPlace(if (inDigest) summary!!.section else whole.section, at)
+            val draft = if (inDigest) summary!! else whole
+            val block = draft.lines.getOrNull(at)?.block?.let { draft.current.getOrNull(it) }
+            val fraction = if (block?.kind is ArticleBlock.Kind.Table && size > 0)
+                (edge - line - offset).toFloat() / size else 0f
+            page.keepPlace(draft.section, at, fraction)
         }
     }
     // The contents lead to the notes at the end, and whoever goes there did not read the article.
@@ -599,8 +614,9 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
                         if (connection.isLocal && page.item.kind == ResourceKind.DOC) {
                             Clipping(connection, page, place)
                             session.episodes?.let { EpisodeBar(page, it, place) }
-                            ReportSources(page, place)
+                            if (page.host.isLocal) ReportSources(page, place)
                         }
+                        if (!page.host.isLocal) ServiceSources(page, place)
                         if (text.current.isEmpty()) Note("这份资料没有可读的文字。")
                         HorizontalDivider(Modifier.padding(top = 8.dp, bottom = if (digest == null) 20.dp else 0.dp), color = Spark.colors.rule)
                     }
@@ -797,7 +813,7 @@ private sealed interface Entry {
 internal val BAR = 52.dp
 
 /** A line of the text or of the summary. */
-private class Spot(val inDigest: Boolean, val line: Int)
+private class Spot(val inDigest: Boolean, val line: Int, val fraction: Float = 0f)
 
 /** Why notes are not being kept at the moment. */
 @Composable
@@ -950,15 +966,7 @@ fun NotesScreen(page: ReaderPage, place: Place, isBeside: Boolean = false, close
                 }
             }
         }
-        val marks = state.document?.marks.orEmpty()
-        if (marks.isNotEmpty()) SectionTitle("段落批注")
-        marks.forEach { mark ->
-            Panel {
-                state.quote(mark)?.let { Text(it.take(300), color = Spark.colors.muted, maxLines = 4, overflow = TextOverflow.Ellipsis) }
-                Text(mark.note)
-            }
-        }
-        if (marks.isNotEmpty()) Meta("段落批注在 Mac 或网页版写下，这里只能看。")
+        ParagraphPanel(page, state)
         if (state.notesText.isNotEmpty()) PlainButton("分享全部笔记") { context.share(state.document?.title.orEmpty(), state.notesText) }
     }
 }

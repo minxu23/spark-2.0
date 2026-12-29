@@ -28,12 +28,17 @@ private inline fun <reified T> reply(value: T) = Transport.Reply(200, MacShare.f
 private class FakeMac : Transport {
     class Article(var body: String, var title: String = "合成文章", val files: MutableMap<String, ByteArray> = linkedMapOf())
 
+    var downloadOnly = false
     var library = "one"
     val gone = mutableListOf<String>()
     val articles = linkedMapOf<String, Article>()
     val states = mutableMapOf<String, MacShare.State>()
     val known = mutableMapOf<String, MacShare.Known>()
+    var preparingOnChange = false
+    var missingState: String? = null
+    var loseNextChangeReply = false
     var down = false
+    var awaitingApproval = false
     var ended = false
     var preparing = 0
     val asked = mutableListOf<String>()
@@ -64,15 +69,18 @@ private class FakeMac : Transport {
         if (ended) return refuse(403, "access_denied")
         return when (operation) {
             "redeem" -> plain("""{"id":"phone","token":"${text("next")}","expires":4000000000,"state":"waiting","digits":"4821","service":"personal"}""")
-            "pair_status" -> plain("""{"id":"phone","state":"allowed","expires":4000000000,"service":"personal"}""")
+            "pair_status" -> if (awaitingApproval)
+                plain("""{"id":"phone","state":"waiting","digits":"4821","expires":4000000000,"service":"personal"}""")
+            else plain("""{"id":"phone","state":"allowed","expires":4000000000,"service":"personal"}""")
             "pair_leave" -> plain("""{"revoked":true}""")
+            "download_done" -> plain("{}")
             "library" -> {
                 if (preparing > 0) { preparing -= 1; return refuse(503, "preparing") }
                 val rows = articles.keys.sorted().map { MacShare.Row(it, made(it)!!.text, token(states[it]), known[it]) }
                 val stamp = fingerprint((rows.joinToString { it.id + it.text + it.state } + library + gone).toByteArray())
-                reply(MacShare.Library(library, "合成 Mac", stamp, rows.takeIf { maybe("since") != stamp }, gone.toList().takeIf { maybe("since") != stamp }))
+                reply(MacShare.Library(library, "合成 Mac", stamp, rows.takeIf { maybe("since") != stamp }, gone.toList().takeIf { maybe("since") != stamp }, downloadOnly))
             }
-            "states" -> reply(MacShare.States(input.getValue("ids").jsonArray.map { it.jsonPrimitive.content }.associateWith { id -> MacShare.One(token(states[id]), states[id] ?: MacShare.State()) }))
+            "states" -> reply(MacShare.States(input.getValue("ids").jsonArray.map { it.jsonPrimitive.content }.filterNot { it == missingState }.associateWith { id -> MacShare.One(token(states[id]), states[id] ?: MacShare.State()) }))
             "article" -> made(text("id"))?.let { reply(it) } ?: refuse(404, "not_found")
             "file" -> {
                 val data = articles.getValue(text("id")).files.values.first { fingerprint(it) == text("digest") }
@@ -87,9 +95,14 @@ private class FakeMac : Transport {
                 plain("""{"size":${all.size}}""")
             }
             "change" -> {
+                if (preparingOnChange) return refuse(503, "preparing")
                 val change = MacShare.format.decodeFromString<MacShare.Change>(message.body)
                 changes += change
                 if (change.isTrash) articles.remove(change.id) else articles[change.id] = Article(change.body, change.title)
+                if (loseNextChangeReply) {
+                    loseNextChangeReply = false
+                    throw ReadingProblem(Kind.LOST)
+                }
                 plain("""{"outcome":"written"}""")
             }
             "note" -> {
@@ -151,6 +164,23 @@ class MacSyncTest {
     private val MobileSession.store get() = openLibrary()!!.store
     private fun key(id: String) = ShelfItem.Key(ResourceKind.DOC, id)
 
+    @Test fun downloadOnlySkipsUploadsDeletionsAndResearch() = runTest {
+        val session = phone()
+        mac.articles["mac-a"] = FakeMac.Article("keep")
+        sync(session)
+        mac.downloadOnly = true
+        mac.articles.clear()
+        mac.gone += "mac-a"
+        mac.articles["mac-b"] = FakeMac.Article("receive")
+        session.library!!.collect(Clip("phone", text = "local only"))
+        mac.asked.clear()
+        repeat(2) { sync(session) }
+        assertTrue(session.library!!.entry("mac-a")?.archived == false)
+        assertTrue(session.library!!.entry("mac-b") != null)
+        assertEquals(2, mac.asked.count { it == "download_done" })
+        assertTrue(mac.asked.none { it in listOf("research", "change", "put", "note") })
+    }
+
     @Test fun aLibraryArrivesWithItsMarksAndIsAskedForOnlyOnce() = runTest {
         val picture = "一张合成的图片".toByteArray()
         mac.articles["mac-a"] = FakeMac.Article("一段重要的话。\n\n又一次提到。").also { it.files["图.png"] = picture }
@@ -176,6 +206,173 @@ class MacSyncTest {
         sync(session)
         assertEquals(listOf("pair_status", "library", "research"), mac.asked)
         assertTrue(mac.changes.isEmpty() && mac.notes.isEmpty())
+    }
+
+    @Test fun clearingThisPhoneOnlyPreservesMacNotesAndFlagsAcrossRestart() = runTest {
+        val session = phone()
+        for (id in listOf("mac-a", "mac-b")) {
+            mac.articles[id] = FakeMac.Article("这里很重要。", id)
+            mac.states[id] = MacShare.State(listOf(MacShare.Mark("t:1", "重要", 0, 1, "批注")), "想法", listOf("标签"), starred = true, later = true)
+        }
+        sync(session)
+        val local = session.openLibrary()!!
+        val text = local.exportNotes()
+        assertTrue(text.contains("# mac-a") && text.contains("# mac-b") && text.contains("批注"))
+        assertEquals(null, local.clearLocalReading())
+        assertEquals(0, local.store.noted)
+        val after = phone()
+        assertEquals(0, after.store.noted)
+        assertEquals(true, after.store.record(key("mac-a")).starred?.value)
+        repeat(2) { sync(after) }
+        assertTrue(mac.notes.isEmpty())
+        assertEquals(2, after.store.noted)
+    }
+
+    @Test fun failedClearPreservesNotesOnDiskAndInMemory() = runTest {
+        val session = phone()
+        val local = session.openLibrary()!!
+        val key = key("mac-x")
+        local.store.change(key) { it.copy(reflection = "保留") }
+        local.store.flush()
+        val blocked = File(session.library!!.notes, "." + local.store.identity.file + ".new")
+        assertTrue(blocked.mkdirs())
+        File(blocked, "keep").writeText("busy")
+        assertTrue(local.clearLocalReading() != null)
+        assertEquals("保留", local.store.record(key).reflection)
+        assertEquals("保留", phone().store.record(key).reflection)
+    }
+
+    @Test fun damagedLedgerIsKeptAndNeverInterpretedAsAnEmptyLibrary() = runTest {
+        val file = File(root, "Local/Mac/pairs.json")
+        file.parentFile.mkdirs()
+        file.writeText("{")
+        val session = phone()
+        sync(session)
+        assertEquals("{", file.readText())
+        assertTrue(mac.asked.isEmpty())
+        assertTrue(session.mac!!.state.value.problem != null)
+        assertEquals(null, session.mac!!.state.value.last)
+    }
+
+    @Test fun leavingWhileTheMacPreparesClearsProgressAndAllowsAnImmediateRetry() = runTest {
+        mac.preparing = 1
+        val session = phone()
+        val transfer = session.mac!!
+        transfer.resume()
+        until("waiting") { transfer.state.value.isWaiting }
+        transfer.rest()
+        until("stopped") { !transfer.state.value.isWorking && !transfer.state.value.isWaiting }
+        assertEquals(null, transfer.state.value.last)
+        sync(session)
+        assertEquals(time, transfer.state.value.last)
+    }
+
+    @Test fun localMarkMustBeSavedBeforeItIsAcknowledgedOnTheMac() = runTest {
+        val session = phone()
+        val id = "mac-out"
+        mac.articles[id] = FakeMac.Article("正文。")
+        sync(session)
+        val first = session.mac!!.state.value.last
+        time += 60
+        val store = session.store
+        val blocked = File(session.library!!.notes, "." + store.identity.file + ".new")
+        assertTrue(blocked.mkdirs())
+        File(blocked, "keep").writeText("busy")
+        store.change(key(id)) { it.copy(starred = LocalFlag(true), later = LocalFlag(true), reflection = "不能丢") }
+        sync(session)
+        assertTrue(mac.notes.isEmpty())
+        assertTrue(session.mac!!.state.value.problem != null)
+        assertEquals(first, session.mac!!.state.value.last)
+        assertTrue(blocked.deleteRecursively())
+        sync(session)
+        assertEquals("不能丢", mac.notes.single().reflection!!.new)
+        val after = phone()
+        sync(after)
+        assertEquals(1, mac.notes.size)
+        assertEquals("不能丢", after.store.record(key(id)).reflection)
+    }
+
+    @Test fun aMacPreparingDuringUploadDoesNotCountAsACompletedRound() = runTest {
+        val session = phone()
+        val id = session.library!!.collect(Clip("手机文章", text = "还没传到 Mac。"))
+        mac.preparingOnChange = true
+        sync(session)
+        assertEquals(null, session.mac!!.state.value.last)
+        assertTrue(session.mac!!.state.value.problem != null)
+        assertTrue(mac.changes.isEmpty())
+        mac.preparingOnChange = false
+        val after = phone()
+        repeat(2) { sync(after) }
+        assertEquals(id, mac.changes.single().id)
+        assertEquals(null, after.mac!!.state.value.problem)
+        assertEquals(time, after.mac!!.state.value.last)
+    }
+
+    @Test fun missingStateDelaysOnlyItsOwnChangesUntilTheNextRound() = runTest {
+        val session = phone()
+        val id = "mac-late"
+        mac.articles[id] = FakeMac.Article("一段正文。")
+        mac.articles["mac-ready"] = FakeMac.Article("另一篇正文。")
+        sync(session)
+        val last = session.mac!!.state.value.last
+        time += 60
+        mac.states[id] = MacShare.State(starred = true)
+        mac.missingState = id
+        for (article in mac.articles.keys) session.store.change(key(article)) { it.copy(reflection = "想法") }
+        sync(session)
+        assertEquals(listOf("mac-ready"), mac.notes.map { it.id })
+        assertEquals(last, session.mac!!.state.value.last)
+        assertTrue(session.mac!!.state.value.problem != null)
+        mac.missingState = null
+        sync(session)
+        assertEquals(listOf("mac-ready", id), mac.notes.map { it.id })
+        assertEquals(true, session.store.record(key(id)).starred?.value)
+        assertEquals(time, session.mac!!.state.value.last)
+    }
+
+    @Test fun failedReadingWriteDoesNotTurnMissingNotesIntoMacDeletions() = runTest {
+        val session = phone()
+        val id = "mac-disk"
+        val store = session.store
+        mac.articles[id] = FakeMac.Article("一段重要的话。")
+        mac.states[id] = MacShare.State(listOf(MacShare.Mark("t:1", "重要", 0, 1, "批注")), "想法", listOf("标签"), starred = true, later = true)
+        // Prevent the atomic rename without disturbing the library or the Mac ledger.
+        assertTrue(store.isReadable())
+        val blocked = File(session.library!!.notes, store.identity.file)
+        assertTrue(blocked.mkdirs())
+        sync(session)
+        assertTrue(store.problem.value != null)
+        assertTrue(session.mac!!.state.value.problem != null)
+        assertEquals(null, session.mac!!.state.value.last)
+        assertTrue(blocked.delete())
+        val after = phone()
+        repeat(2) { sync(after) }
+        val kept = after.store.record(key(id))
+        assertTrue(mac.notes.isEmpty())
+        assertEquals("批注", kept.highlights.single().note)
+        assertEquals("想法", kept.reflection)
+        assertEquals(listOf("标签"), kept.tags)
+        assertEquals(listOf(true, true), listOf(kept.starred?.value, kept.later?.value))
+    }
+
+    @Test fun nonemptyPhoneRetriesAnUnacknowledgedUploadWithTheSameRequest() = runTest {
+        val session = phone()
+        val own = session.library!!.collect(Clip("本机", text = "手机原文。"))
+        mac.articles["mac-a"] = FakeMac.Article("另一篇。")
+        mac.states["mac-a"] = MacShare.State(starred = true, later = true)
+        mac.loseNextChangeReply = true
+        sync(session)
+        assertTrue(session.mac!!.state.value.isAway)
+        assertEquals(null, session.mac!!.state.value.last)
+        val after = phone()
+        repeat(3) { sync(after) }
+        assertEquals(2, mac.changes.size)
+        assertEquals(1, mac.changes.map { it.request }.distinct().size)
+        assertEquals(setOf(own, "mac-a"), mac.articles.keys)
+        assertEquals(listOf(own, "mac-a").sorted(), after.library!!.all().map { it.id }.sorted())
+        assertTrue(mac.notes.isEmpty())
+        assertEquals(true, after.store.record(key("mac-a")).later?.value)
+        assertEquals(true, after.store.record(key("mac-a")).starred?.value)
     }
 
     /** An empty phone, with a Mac that once filled another one by cable. Spark ends before it noted what had arrived. */
@@ -362,6 +559,22 @@ class MacSyncTest {
         assertEquals(null, service.device)
         assertEquals(null, session.connection.value)
         assertEquals("正文。", session.library!!.whole("mac-a")!!.body)
+    }
+
+    @Test fun unreachableMacStopsWaitingWhenPairingExpires() = runTest {
+        mac.awaitingApproval = true
+        val session = phone(paired = false)
+        val route = ServiceRoute(listOf("https://synthetic.local:18764"), "0f".repeat(32))
+        val link = jsonOf(mapOf("spark" to 1, "service" to "personal", "at" to route.addresses,
+            "cert" to route.certificate, "code" to "c".repeat(43))).toString()
+        session.open("spark2://pair?d=" + Base64.getUrlEncoder().withoutPadding().encodeToString(link.toByteArray()))
+        session.confirmPairing("合成手机", false)
+        until("waiting for Mac approval") { session.pairing.value is MobileSession.Pairing.Waiting }
+        mac.down = true
+        time = 4_000_000_000L
+        until("pairing expires") { session.pairing.value is MobileSession.Pairing.Failed }
+        assertTrue((session.pairing.value as MobileSession.Pairing.Failed).message.contains("超过五分钟"))
+        assertTrue(!session.mac!!.isPaired)
     }
 
     // Research

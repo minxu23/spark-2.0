@@ -18,6 +18,19 @@ import kotlinx.coroutines.launch
 internal fun MacPanel(session: MobileSession, add: () -> Unit) {
     val mac = session.mac ?: return
     val state by mac.state.collectAsStateWithLifecycle()
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as SparkApp
+    val usb by app.usb.state.collectAsStateWithLifecycle()
+    if (usb != MacAccessory.State.ABSENT) Panel {
+        Text("USB 数据线", fontWeight = FontWeight.SemiBold)
+        when (usb) {
+            MacAccessory.State.CONNECTED -> {
+                Meta("USB 配件已授权。请在 Mac 的「同步到手机和平板」中连接 Fold 7。")
+                PlainButton("断开数据线同步") { app.usb.pause() }
+            }
+            MacAccessory.State.ASKING -> Meta("请在系统提示中允许 Spark 使用 USB 配件。")
+            else -> PlainButton("连接数据线") { app.usb.connect() }
+        }
+    }
     val scope = rememberCoroutineScope()
     var leaving by remember { mutableStateOf(false) }
     var unheard by remember { mutableStateOf(false) }
@@ -25,7 +38,7 @@ internal fun MacPanel(session: MobileSession, add: () -> Unit) {
     if (unheard) Question({ unheard = false }, { PlainButton("知道了") { unheard = false } }, title = { Text("Mac 没有收到") }, text = { Text("手机这边已经断开。请在 Mac 上的设备列表里移除这部手机。") })
     if (!state.isPaired) return Panel {
         Text("我的 Mac", fontWeight = FontWeight.SemiBold)
-        Meta("在 Mac 上的 Spark 打开「与手机和平板同步」，扫那里的二维码。资料库、划线笔记和研究项目会在两边保持一致。要在同一个局域网。")
+        Meta("在 Mac 上的 Spark 打开「与手机和平板同步」，扫那里的二维码。资料库、划线笔记和研究项目会在两边保持一致。" + if (usb == MacAccessory.State.CONNECTED) "可以通过已授权的数据线同步。" else "请连接同一局域网。")
         state.problem?.let { Note(it) }
         PlainButton("扫码连接 Mac", run = add)
     }
@@ -40,7 +53,7 @@ internal fun MacPanel(session: MobileSession, add: () -> Unit) {
             state.isWorking -> Working("正在同步…")
         }
         state.problem?.let { Note(it) }
-        if (state.isAway) Meta("现在连不上 Mac。它开着 Spark、和手机在同一个局域网时会自动继续。")
+        if (state.isAway) Meta("现在连不上 Mac。请确认 Mac 上的 Spark 已开启同步，并检查连接。")
         if (state.isAsked) Note("手机上删掉的文章比较多，请到 Mac 上确认。")
         Listed("两边都改过", "手机上的版本保留着，没有被覆盖。", state.held)
         Listed("留在 Mac 上的大文件", "", state.left)

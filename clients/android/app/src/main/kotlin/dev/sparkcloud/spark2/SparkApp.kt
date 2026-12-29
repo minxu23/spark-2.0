@@ -25,6 +25,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -43,9 +46,11 @@ open class SparkApp : Application() {
     protected open val keys: ModelKeys by lazy { KeystoreKeys(this) }
 
     /** Belongs to the process, so that turning the phone or closing the window does not end a pairing or the reading of a page. */
+    val usb by lazy { MacAccessory(this) }
     val session by lazy {
         MobileSession(devices, transport, scope, notes = File(filesDir, "Reading"),
-                      standalone = PageCapture(this).let { capture -> Standalone(LocalLibrary(root), capture, Pictures, keys, listener(this, { capture.isOffline }) { isInFront }, SiteBrowser(this) { capture.isOffline }) { capture.isOffline } }, macStore = macDevices)
+                      standalone = PageCapture(this).let { capture -> Standalone(LocalLibrary(root), capture, Pictures, keys, listener(this, { capture.isOffline }) { isInFront }, SiteBrowser(this) { capture.isOffline }) { capture.isOffline } }, macStore = macDevices,
+                      personalTransport = dev.sparkcloud.spark2.core.PersonalTransport(transport) { usb.port })
             .also { WorkService.follow(this, it); tidy(it) }
     }
 
@@ -108,6 +113,16 @@ class SparkActivity : ComponentActivity() {
         dress()
         session.restore()
         roomy()
+        session.mac?.let { mac ->
+            lifecycleScope.launch {
+                combine(app.usb.state, mac.state) { usb, state ->
+                    usb == MacAccessory.State.CONNECTED && state.isWorking
+                }.distinctUntilChanged().collect { transferring ->
+                    val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    if (transferring) window.addFlags(flag) else window.clearFlags(flag)
+                }
+            }
+        }
         // An activity that comes back still carries the link of its first start.
         if (savedInstanceState == null) read(intent) else forgetLink()
         setContent { Dressed(::dress) { RootScreen(session, app.note) } }
@@ -127,6 +142,7 @@ class SparkActivity : ComponentActivity() {
         super.onStart()
         asked = false
         app.shown(true)
+        app.usb.inspect()
         app.vault.back()
         session.resume()
         // Today's brief, when it is time for one. Without a network it waits for one.
@@ -155,6 +171,7 @@ class SparkActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        app.usb.inspect()
         read(intent)
     }
 

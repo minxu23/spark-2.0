@@ -15,6 +15,7 @@ import kotlinx.serialization.json.encodeToJsonElement
 /** What a phone may change on the service: what is synchronized while the person has that on, and what the person makes public there. */
 internal class WritingClient(private val route: ServiceRoute, private val token: String, private val transport: Transport, private val background: CoroutineContext) {
     private enum class Operation(val key: String) {
+        PAUSE("pause"), RESUME("resume"), CANCEL("cancel"), RETRY("retry"),
         PUT("put"), ARCHIVE("archive"), RESTORE("restore"), PERSONAL("personal_patch"), READING("reading_save"),
         FOLLOW("public_follow"), SUGGEST("public_suggest"), PUBLISH("publication_publish"), WITHDRAW("publication_withdraw"), COUNT("public_count"),
         RESEARCH_NEW("investment_create"), RESEARCH("investment_write"), VISIT("visit")
@@ -50,6 +51,19 @@ internal class WritingClient(private val route: ServiceRoute, private val token:
 
     @Serializable
     private class Visit(val since: Long? = null)
+
+    @Serializable private class JobReceipt(val id: String)
+    suspend fun act(id: String, action: JobAction, model: String?) {
+        val operation = when (action) {
+            JobAction.PAUSE -> Operation.PAUSE
+            JobAction.RESUME -> Operation.RESUME
+            JobAction.CANCEL -> Operation.CANCEL
+            JobAction.RETRY -> Operation.RETRY
+        }
+        val payload = mutableMapOf<String, JsonElement>("id" to JsonPrimitive(id))
+        if (model != null && action == JobAction.RETRY) payload["model"] = JsonPrimitive(model)
+        if (call<JobReceipt>(operation, payload).id != id) throw ReadingProblem(Kind.UNREADABLE)
+    }
 
     /** Tells the service that the person looks now, and returns when this device came before. Null the first time. */
     suspend fun visit(): Long? = call<Visit>(Operation.VISIT, emptyMap()).since
@@ -166,10 +180,11 @@ internal class WritingClient(private val route: ServiceRoute, private val token:
             .also { if (it.counting != on) throw ReadingProblem(Kind.UNREADABLE) }
 
     /** Saves the place together with every paragraph note, because the service replaces the whole list. */
-    suspend fun reading(document: ReaderDocument, section: ReadingSection, paragraph: Int): ReaderDocument {
+    suspend fun reading(document: ReaderDocument, section: ReadingSection, paragraph: Int, settled: List<String> = emptyList()): ReaderDocument {
         val receipt = call<Receipt>(Operation.READING, mapOf(
             "kind" to JsonPrimitive(document.kind.key), "id" to JsonPrimitive(document.id), "rev" to JsonPrimitive(document.rev), "version" to JsonPrimitive(document.version),
-            "section" to json.encodeToJsonElement(section), "paragraph" to JsonPrimitive(paragraph), "marks" to json.encodeToJsonElement(document.marks)))
+            "section" to json.encodeToJsonElement(section), "paragraph" to JsonPrimitive(paragraph), "marks" to json.encodeToJsonElement(document.marks)) +
+            if (settled.isEmpty()) emptyMap() else mapOf("settled" to json.encodeToJsonElement(settled)))
         return document.copy(version = receipt.version, section = section, paragraph = paragraph)
     }
 }

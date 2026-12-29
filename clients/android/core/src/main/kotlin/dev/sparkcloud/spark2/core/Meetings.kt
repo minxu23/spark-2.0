@@ -45,7 +45,12 @@ data class Gathering(
     val pages: List<Talk> = emptyList(),
     /** What several episodes of a programme say about one theme, which is no episode of it. */
     val roundups: List<Talk> = emptyList(),
+    val introduction: Introduction = Introduction(),
+    val aliases: Set<String> = emptySet(),
+    val media: MediaSource = MediaSource(name),
 ) {
+    val heldOrder = introduction.order(name)
+    val whenAndWhere get() = listOf(introduction.date(name), introduction.place).filter(String::isNotBlank).joinToString(" · ")
     val title get() = name.ifEmpty { "未归类" }
     val all get() = talks + shorts + roundups + pages + listOfNotNull(overview)
     val first get() = talks.ifEmpty { all }.minOfOrNull { it.moment } ?: 0
@@ -65,7 +70,8 @@ data class Gathering(
     }
 
     /** Pages about the whole meeting, among them those of a track that no talk has. */
-    val general: List<Talk> get() = talks.mapNotNullTo(HashSet()) { it.track }.let { used -> pages.filter { it.track == null || it.track !in used } }
+    val previousOverviews get() = pages.filter { it.role == MeetingRole.OVERVIEW && it.track == null }
+    val general: List<Talk> get() = talks.mapNotNullTo(HashSet()) { it.track }.let { used -> pages.filter { (it.track == null && it.role != MeetingRole.OVERVIEW) || (it.track != null && it.track !in used) } }
 
     private fun date(moment: Long, zone: ZoneId) = Instant.ofEpochSecond(moment).atZone(zone).toLocalDate()
 
@@ -79,22 +85,57 @@ data class Gathering(
     /** How many talks a meeting has and what it was about, the longer paragraph first. The card takes the first that stands in two lines. */
     fun meetingWords(): List<String> {
         val count = "收录${talks.size}个议题。"
-        return listOf(if (talks.size > 1) count + about else count, count).distinct()
+        val date = introduction.date(name).let { if (it.isBlank()) "" else "$it。" }
+        val lead = introduction.about.let { if (it.isBlank()) "" else "$it，" }
+        val focus = if (talks.size > 1) introduction.focus.ifBlank { about } else ""
+        return listOf(lead + count + focus + date, lead + count + date, count + date).distinct()
+    }
+
+    fun showDescriptions(now: Long): List<String> {
+        val date = showWords(now)
+        val lead = introduction.about
+        return listOf(lead + introduction.topics + date, lead + date, date).filter(String::isNotBlank).distinct()
     }
 }
 
 object Gatherings {
     /** What one article brings. */
-    internal class Piece(
+    internal data class Piece(
         val item: ShelfItem, val link: String?, val seconds: Int, val published: Long?, val updated: Long, val track: String?, val number: Int?,
         /** The summary of a meeting or a programme. */ val isSummary: Boolean,
         /** What Spark 1.0 wrote about one theme of several episodes. */ val isRoundup: Boolean = false,
         val about: String = "",
     )
 
-    internal fun make(pieces: List<Piece>, category: String): List<Gathering> {
+    // Collapse cross-source copies in the presentation only. Every annotated copy stays reachable.
+    private fun mergeCopies(group: List<Piece>, name: String): List<Piece> {
+        if (group.map { it.item.source }.distinct().size < 2) return group
+        return group.groupBy { said(it.item.title).first }.values.flatMap { copies ->
+            // Multiple talks under one name make the cross-source match ambiguous.
+            if (copies.size < 2 || copies.map { it.item.source }.distinct().size != copies.size) return@flatMap copies
+            val ordered = copies.sortedWith(compareByDescending<Piece> { it.item.notes ?: 0 }
+                .thenBy { it.item.source != name }.thenBy { it.item.id })
+            val first = ordered.first()
+            val row = first.item.copy(read = copies.any { it.item.read == true },
+                starred = copies.any { it.item.starred == true }, later = copies.any { it.item.later == true })
+            listOf(first.copy(item = row)) + ordered.drop(1).filter { (it.item.notes ?: 0) > 0 }
+        }
+    }
+
+    internal fun make(pieces: List<Piece>, category: String, written: Introductions = Introductions()): List<Gathering> {
         val meetings = category == "会议"
-        return pieces.groupBy { it.item.source.orEmpty() }.map { (name, group) ->
+        val merged = if (meetings) written.merged else emptyMap()
+        val aliases = merged.keys.groupBy { merged.getValue(it) }
+        val introductions = if (meetings) written.meetings else written.shows
+        return pieces.groupBy { piece ->
+            val raw = piece.item.source.orEmpty()
+            val alias = merged[raw]
+            MediaSource.of(alias ?: raw, meetings, if (alias != null || raw in aliases) "" else piece.item.id)
+        }.map { (media, original) ->
+            val names = original.map { it.item.source.orEmpty().let { source -> merged[source] ?: source } }.distinct().sorted()
+            val name = names.singleOrNull()?.takeIf { it.isNotEmpty() && '/' !in it && MediaSource.of(it, meetings) == media } ?: media.title
+            val otherNames = (names + names.flatMap { aliases[it].orEmpty() }).filter(String::isNotBlank).toSet() - name
+            val group = if (names.any { it in aliases }) mergeCopies(original, name) else original
             val talks = mutableListOf<Talk>()
             val shorts = mutableListOf<Talk>()
             val pages = mutableListOf<Talk>()
@@ -123,10 +164,12 @@ object Gatherings {
             // A second overview is one more page about the meeting.
             pages += summaries.drop(1).map { it.first }
             Gathering(name, talks.sortedWith(if (meetings) listed else newest), shorts.sortedWith(newest), summaries.firstOrNull()?.first,
-                      summaries.firstOrNull()?.second.orEmpty(), pages.sortedWith(listed), roundups.sortedWith(newest))
+                      summaries.firstOrNull()?.second.orEmpty(), pages.sortedWith(listed), roundups.sortedWith(newest),
+                      introductions[name] ?: names.firstNotNullOfOrNull { introductions[it] } ?: Introduction(), otherNames, media)
         }
             // What names none stands at the end.
-            .sortedWith(compareBy<Gathering> { it.name.isEmpty() }.thenByDescending { it.last }.thenBy { it.name })
+            .sortedWith(compareBy<Gathering> { it.name.isEmpty() }.thenByDescending { if (meetings) it.heldOrder else 0 }
+                .thenByDescending { if (meetings && it.heldOrder != 0) 0L else it.last }.thenBy { it.name })
     }
 
     /** The rule of the web: a YouTube Short, or a video of three minutes at most. */
@@ -144,14 +187,20 @@ object Gatherings {
         return PRESENTER.find(result)?.let { it.groupValues[1] to it.groupValues[2] } ?: (result to "")
     }
 
-    /** The first sentence under 「大会概览」 or 「主题综述」. Nothing where neither heading is there. */
+    /** Ignore front matter and stop at the next section. */
     internal fun focus(body: String): String {
         val lines = body.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-        val start = lines.indexOfFirst { heading(it) == "大会概览" }.takeIf { it >= 0 } ?: lines.indexOfFirst { heading(it) == "主题综述" }
-        if (start < 0) return ""
-        val line = lines.drop(start + 1).firstOrNull { !it.startsWith("#") && !it.startsWith("<!--") } ?: return ""
-        val words = plain(line)
-        return words.indexOf('。').let { if (it < 0) "" else words.substring(0, it + 1) }
+        for (section in listOf("大会概览", "主题综述", "会议概览", "大会简介", "会议介绍", "大会介绍", "会议简介", "overview", "conference overview", "大会总结")) {
+            val start = lines.indexOfFirst { heading(it)?.lowercase() == section }
+            if (start < 0) continue
+            for (line in lines.drop(start + 1)) {
+                if (line.startsWith("#")) break
+                if (line.startsWith("<!--") || line.startsWith(">") || line.startsWith("- ")) continue
+                val words = plain(line)
+                if (words.isNotBlank()) return Regex("""[。！？]|[.!?](?=\s|$)""").find(words)?.let { words.take(it.range.last + 1) } ?: words
+            }
+        }
+        return ""
     }
 
     internal fun heading(line: String): String? = if (line.startsWith("#")) line.trimStart('#').trim() else null

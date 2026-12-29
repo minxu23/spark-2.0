@@ -90,6 +90,7 @@ class Place {
         data object Trash : Over
         data object Feeds : Over
         data object Jobs : Over
+        class Tasks(val service: Connection) : Over
         /** [then] is what the person wanted to do when the model was missing, on the page [back]. */
         class Assistant(val then: (() -> Unit)? = null, val back: Over? = null) : Over
         class Write(val wish: ReviewWish) : Over
@@ -289,7 +290,7 @@ class Place {
             Over.Licenses -> box.putString("over", "licenses")
             is Over.Ask -> { box.putString("over", "ask"); box.putString("id", now.id) }
             is Over.Edit -> { box.putString("over", "edit"); box.putString("id", now.id) }
-            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, Over.Spending, Over.FocusSettings, Over.Orgs, is Over.OfResearch, null -> Unit
+            is Over.Tasks, is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, Over.Spending, Over.FocusSettings, Over.Orgs, is Over.OfResearch, null -> Unit
         }
     }
 
@@ -380,7 +381,7 @@ class Place {
             is Over.File -> over.page
             else -> null
         }?.let { if (it.hasEnded) this.over = null }
-        if (over is Over.Publish || over is Over.PublicMarks || over == Over.Suggest || (over as? Over.OfResearch)?.hasEnded == true) over = null
+        if (over is Over.Tasks || over is Over.Publish || over is Over.PublicMarks || over == Over.Suggest || (over as? Over.OfResearch)?.hasEnded == true) over = null
         for (tab in Tab.entries) looks[tab]?.let { all -> looks[tab] = all.filter { !it.isRemote && !(it is Side.Noted && it.article.isAway) } }
         gathered.clear()
         roundups = emptyList()
@@ -522,6 +523,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
             Place.Over.Add -> AddScreen(connection, place, note)
             Place.Over.Trash -> TrashScreen(connection, place)
             Place.Over.Feeds -> session.subscriptions?.let { SubscriptionsScreen(session, it, place) }
+            is Place.Over.Tasks -> ServiceTasksScreen(over.service, place)
             Place.Over.Jobs -> session.episodes?.let { JobsScreen(it, place) { place.over = null } }
             is Place.Over.Assistant -> session.episodes?.let { episodes ->
                 AssistantScreen(episodes.assistant, { over.then?.let { then -> place.over = over.back; then() } }) { place.over = over.back }
