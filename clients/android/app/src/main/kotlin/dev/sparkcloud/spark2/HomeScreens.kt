@@ -338,6 +338,7 @@ fun ShelfOverview(connection: Connection, place: Place, covered: Boolean) {
                         }
                     }
                 }
+                if (!connection.isLocal) item("offline shelf") { Inset { ShelfOfflineEntry(connection, place) } }
                 state.problem?.let { item("problem") { Inset { Note(it, "重试") { scope.launch { connection.facets.load() } } } } }
                 if (facets != null) {
                     item("categories") { PartTitle("分类", first = true) { Meta("共${facets.total}篇") } }

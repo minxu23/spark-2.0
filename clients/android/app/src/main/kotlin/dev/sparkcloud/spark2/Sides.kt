@@ -508,18 +508,41 @@ private fun ColumnScope.Lines(content: LazyListScope.() -> Unit) =
 @Composable
 private fun TopicRow(topic: Topics.Topic, place: Place, detail: String = "${topic.count}篇") = Entry(topic.name, detail = detail) { place.look(Side.Topic(topic.name)) }
 
+private enum class TopicOrder(val title: String) {
+    OVERVIEW("概览"), COUNT("篇数"), FRESH("近期新增"),
+}
+
 @Composable
 private fun ColumnScope.AllTopics(connection: Connection, place: Place, top: @Composable () -> Unit) {
     val topics = rememberTopics(connection)
+    var order by rememberSaveable { mutableStateOf(TopicOrder.OVERVIEW) }
+    var most by rememberSaveable { mutableIntStateOf(STEP) }
     top()
     if (topics == null) return
     Count("${topics.all.size}个")
+    val sorted = remember(topics, order) {
+        when (order) {
+            TopicOrder.OVERVIEW, TopicOrder.COUNT -> topics.all
+            TopicOrder.FRESH -> topics.all.sortedByDescending { it.fresh }
+        }
+    }
     Lines {
         if (topics.all.isEmpty()) item { Inset { Note("暂无主题。整理文章时会写入标签，也可以在文章的「更多操作」里自己加。") } }
-        if (topics.isSmall) items(topics.all, { it.name }) { TopicRow(it, place) }
-        else {
+        else item("topic order") {
+            Inset {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TopicOrder.entries.forEach { choice -> Choice(choice.title, order == choice) { order = choice } }
+                }
+            }
+        }
+        if (order != TopicOrder.OVERVIEW || topics.isSmall) {
+            items(sorted.take(most), { "topic ${it.name}" }) {
+                TopicRow(it, place, if (order == TopicOrder.FRESH) "新增${it.fresh}篇，共${it.count}篇" else "${it.count}篇")
+            }
+            if (sorted.size > most) item("more topics") { Wide { PlainLink("继续显示，还有${sorted.size - most}个") { most += STEP } } }
+        } else {
             if (topics.latest.isNotEmpty()) item("latest") { SectionTitle("近30天") }
-            items(topics.latest, { it.name }) { TopicRow(it, place, "新增${it.fresh}篇") }
+            items(topics.latest, { "topic ${it.name}" }) { TopicRow(it, place, "新增${it.fresh}篇") }
             item("kinds") { SectionTitle("分类") }
             items(Topics.Kind.entries, { "kind ${it.name}" }) { kind -> Entry(kind.title, detail = "${topics.of(kind).size}个") { place.look(Side.Kind(kind)) } }
         }

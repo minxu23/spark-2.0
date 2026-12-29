@@ -90,6 +90,13 @@ import kotlinx.coroutines.launch
 /** How the person wants lists to be sorted. It stays on this phone. */
 class ListLook(private val kept: SharedPreferences) {
     private var shelf by mutableStateOf(ShelfOrder.entries.firstOrNull { it.name == kept.getString("shelf", null) } ?: ShelfOrder.NEWEST)
+    private var dayGrouping by mutableStateOf(
+        kept.getBoolean("shelf by day", shelf != ShelfOrder.NAME && shelf != ShelfOrder.UNREAD)
+    )
+    var shelfByDay: Boolean
+        get() = dayGrouping
+        set(new) { dayGrouping = new; kept.edit().putBoolean("shelf by day", new).apply() }
+
     private var feeds by mutableStateOf(Subscriptions.Order.entries.firstOrNull { it.name == kept.getString("feeds", null) } ?: Subscriptions.Order.NEWEST)
 
     private var updates by mutableStateOf(kept.getBoolean("meetings by update", false))
@@ -154,6 +161,10 @@ fun ListMenu(connection: Connection, list: ShelfList, place: Place, work: RowWor
         }
         DropdownMenu(open, { open = false }, containerColor = Spark.colors.bar) {
             OrderItems(ShelfOrder.entries, look.shelfOrder, { it.title }) { look.shelfOrder = it; open = false }
+            DropdownMenuItem({ Text(if (look.shelfByDay) "取消按日期分组" else "按日期分组") }, {
+                look.shelfByDay = !look.shelfByDay
+                open = false
+            }, enabled = state.hasDays)
             HorizontalDivider(color = Spark.colors.rule)
             if (canChooseUnread) DropdownMenuItem({ Text(if (isUnread) "显示全部" else "只看未读") }, { open = false; scope.launch { list.choose(filter.copy(list = if (isUnread) base.list else ShelfFilter.Collected.UNREAD)) } })
             if (canChooseSource) DropdownMenuItem({ Text("来源：" + filter.source.ifEmpty { "全部" }) }, { open = false; asks = true })
@@ -195,7 +206,8 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
          reload: suspend () -> Unit, empty: @Composable () -> Unit, show: (ShelfItem) -> Unit, below: LazyListScope.() -> Unit = {}, above: LazyListScope.() -> Unit = {}) {
     val state by list.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    val session = (LocalContext.current.applicationContext as SparkApp).session
+    val app = LocalContext.current.applicationContext as SparkApp
+    val session = app.session
     var pulled by remember { mutableStateOf(false) }
     val folded = connection.folded
     val names = folded?.names?.collectAsStateWithLifecycle()?.value.orEmpty()
@@ -210,19 +222,21 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
     LaunchedEffect(Unit) { while (true) { delay(60_000); date = LocalDate.now() } }
     // While several are chosen, nothing stands above the list.
     val rest = remember(state.items, without, picked == null) { if (without.isEmpty() || picked != null) state.items else state.items.filter { it.key !in without } }
-    val days = remember(rest, state.order, state.query, date) { if (state.hasDays && (today || connection.hasFacets)) ShelfDays.of(rest, moment = state::moment) else emptyList() }
+    val groupByDay = today || app.look.shelfByDay
+    val days = remember(rest, state.order, state.query, date, groupByDay) {
+        if (state.hasDays && groupByDay) ShelfDays.of(rest, moment = state::moment) else emptyList()
+    }
     // Where everything stands together, a folded source is one row.
     val folds = state.query.isEmpty() && picked == null && (today || list.base == ShelfFilter()) && state.filter.source.isEmpty() && (names.isNotEmpty() || rules.isNotEmpty())
     val closed = place.closed[list].orEmpty()
     val open = remember(rest, days, closed) { if (days.isEmpty() || closed.isEmpty()) rest else days.filter { it.id !in closed }.flatMap { it.items } }
     val lines = remember(open, folds, names, rules) { if (folds && folded != null) folded.fold(open) else open }
     // The last page brought only rows that a folded source or a closed day hides, so nobody sees that it came.
-    var hides by remember(list, state.query, state.filter, state.order, closed, names, rules) { mutableStateOf(false) }
-    val hasDays = today || connection.hasFacets
+    var hides by remember(list, state.query, state.filter, state.order, closed, names, rules, groupByDay) { mutableStateOf(false) }
     val more: suspend () -> Unit = {
         fun visible(): Int {
             val now = list.state.value
-            val shown = if (closed.isEmpty() || !now.hasDays || !hasDays) now.items else ShelfDays.of(now.items, moment = now::moment).filter { it.id !in closed }.flatMap { it.items }
+            val shown = if (closed.isEmpty() || !now.hasDays || !groupByDay) now.items else ShelfDays.of(now.items, moment = now::moment).filter { it.id !in closed }.flatMap { it.items }
             return if (folds && folded != null) folded.fold(shown).size else shown.size
         }
         val old = list.state.value.items.size

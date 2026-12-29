@@ -72,6 +72,14 @@ class OfflineShelf internal constructor(private val parent: File?, private val n
         warning.value = if (folder?.exists() == true && !folder.deleteRecursively()) "离线文件未能全部删除，请检查存储空间。" else null
     }
 
+    fun available(connection: Connection): Boolean {
+        val saved = index ?: return false
+        return connection.session.connection.value === connection && connection.session.remembers.value &&
+            !connection.ended && !connection.isLocal && connection.info.mayWrite && saved.expires > now() &&
+            saved.device == bind(connection.token, connection.route) && saved.info.workspace == connection.info.workspace &&
+            saved.info.member == connection.info.member
+    }
+
     private fun valid(connection: Connection): Index? {
         val saved = index ?: return null
         if (connection.ended || connection.isLocal || saved.device != bind(connection.token, connection.route)) return null

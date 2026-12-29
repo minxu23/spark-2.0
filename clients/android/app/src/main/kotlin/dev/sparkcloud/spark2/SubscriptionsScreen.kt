@@ -181,6 +181,9 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
                         val unread = tally?.unread ?: 0
                         if (unread > 0) Text("$unread", Modifier.background(Spark.colors.side, CircleShape).padding(horizontal = 8.dp, vertical = 1.dp).semantics { contentDescription = "${unread}篇未读" },
                                              color = Spark.colors.accent, style = Spark.meta, fontWeight = FontWeight.SemiBold)
+                        IconButton({ check(setOf(feed.id)) }, Modifier.size(48.dp), enabled = state.progress == null) {
+                            Icon(painterResource(R.drawable.refresh), "检查「${feed.title}」", tint = if (state.progress == null) Spark.colors.accent else Spark.colors.muted)
+                        }
                         IconButton({ changing = feed.id }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.more), "「${feed.title}」的设置", tint = Spark.colors.muted) }
                     }
                 }

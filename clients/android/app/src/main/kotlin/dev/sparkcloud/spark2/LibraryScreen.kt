@@ -235,7 +235,9 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
                 part == ShelfFilter() -> Note("资料库还是空的。", "收录第一篇") { place.over = Place.Over.Add }
                 else -> Note("这里还没有资料。")
             }
-        }, show = { place.shelf = it.key })
+        }, show = { place.shelf = it.key }, above = {
+            if (!connection.isLocal) item("offline shelf") { Inset { ShelfOfflineEntry(connection, place) } }
+        })
     }
 }
 

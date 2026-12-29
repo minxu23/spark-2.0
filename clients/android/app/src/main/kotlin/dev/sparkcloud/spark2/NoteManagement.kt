@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -145,24 +146,46 @@ private fun ParagraphContent(page: ReaderPage, state: ReaderPage.State, document
 }
 
 @Composable
-internal fun OfflinePanel(session: MobileSession, service: Connection, place: Place) {
+internal fun ShelfOfflineEntry(connection: Connection, place: Place) {
+    val app = LocalContext.current.applicationContext as SparkApp
+    val online by app.isOnline.collectAsStateWithLifecycle()
+    val entries by app.session.offline.entries.collectAsStateWithLifecycle()
+    if (!online && entries.isNotEmpty()) OfflinePanel(app.session, connection, place, shelf = true)
+}
+
+@Composable
+internal fun OfflinePanel(session: MobileSession, service: Connection, place: Place, shelf: Boolean = false) {
+    if (service.isLocal) return
+    val active by session.connection.collectAsStateWithLifecycle()
     val remembered by session.remembers.collectAsStateWithLifecycle()
-    if (!remembered || !service.info.mayWrite) return
+    if (active !== service || !remembered || !service.info.mayWrite) return
     val cache = session.offline
     val enabled by cache.on.collectAsStateWithLifecycle()
     val entries by cache.entries.collectAsStateWithLifecycle()
     val problem by cache.problem.collectAsStateWithLifecycle()
-    var show by remember(service) { mutableStateOf(false) }
+    var show by rememberSaveable(service.info.workspace, service.info.member) { mutableStateOf(false) }
+    var available by remember(service) { mutableStateOf(cache.available(service)) }
+    LaunchedEffect(service, enabled, entries) {
+        available = cache.available(service)
+        if (available) {
+            val seconds = service.expires - System.currentTimeMillis() / 1000L
+            kotlinx.coroutines.delay(seconds.coerceAtLeast(1) * 1000L)
+            available = cache.available(service)
+        }
+    }
+    if (shelf && !available) return
     Panel {
-        Toggle("离线保存我自己的文章", "打开过的服务文章保存在这台设备上，最多200篇、60 MiB。不含他人分享、服务报告和附件。关闭或断开连接会删除副本。",
+        if (!shelf) Toggle("离线保存我自己的文章", "打开过的服务文章保存在这台设备上，最多200篇、60 MiB。不含他人分享、服务报告和附件。关闭或断开连接会删除副本。",
             enabled, change = { cache.turn(service, it) })
         problem?.let { Meta(it) }
-        if (enabled) {
-            PlainButton("已保存 ${entries.size} 篇") { show = !show }
+        if (available) {
+            PlainButton(if (show && shelf) "收起离线资料" else if (shelf) "离线可读 ${entries.size} 篇" else "已保存 ${entries.size} 篇") { show = !show }
             if (show) entries.forEach { entry ->
                 PlainButton(entry.title) {
-                    val row = ShelfItem(ResourceKind.DOC, entry.id, entry.title, entry.rev, entry.saved, owner = service.info.member)
-                    place.show(service.page(row).key)
+                    if (cache.available(service)) {
+                        val row = ShelfItem(ResourceKind.DOC, entry.id, entry.title, entry.rev, entry.saved, owner = service.info.member)
+                        place.show(service.page(row).key)
+                    }
                 }
             }
         }
