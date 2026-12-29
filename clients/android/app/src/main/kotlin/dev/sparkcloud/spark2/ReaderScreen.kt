@@ -122,6 +122,7 @@ import dev.sparkcloud.spark2.core.ArticleFacts
 import dev.sparkcloud.spark2.core.ArticleText
 import dev.sparkcloud.spark2.core.Bilingual
 import dev.sparkcloud.spark2.core.Clipper
+import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.Highlight
 import dev.sparkcloud.spark2.core.Kin
@@ -443,7 +444,26 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
         page.place(here.section)?.let { here.visible(it, language) }?.let { line -> val table = here.lines.getOrNull(line)?.let { here.current.getOrNull(it.block) }?.kind is ArticleBlock.Kind.Table
             Spot(here.isFront(line), line, if (table && state.jump == null) page.tableFraction else 0f) }
     }
-    val shownText = remember(layout, text.lines) { text.shown(language, start?.takeIf { !it.inDigest }?.line, spoken) }
+    val startLine = start?.takeIf { !it.inDigest }?.line
+    val startBlock = startLine?.let { text.lines.getOrNull(it)?.block }
+    val details = remember(page.item.category, text.current) {
+        if (page.item.category == "会议") text.meetingDetails() else emptyMap()
+    }
+    var showDetails by rememberSaveable(page.item.id) { mutableStateOf(false) }
+    val canFoldDetails = details.isNotEmpty() && startBlock !in details && details.keys.none(text::containsMarks)
+    val clipper = page.host.clipper
+    val clipping = if (clipper == null) false else {
+        val steps by clipper.states.collectAsStateWithLifecycle()
+        steps[page.item.id]?.step?.let { it == Clipper.State.Step.READING } == true
+    }
+    val hidden = buildSet {
+        if (canFoldDetails && !showDetails) addAll(details.keys)
+        if (clipping) text.current.forEachIndexed { index, block ->
+            if (index != startBlock && !text.containsMarks(index) &&
+                (block.kind as? ArticleBlock.Kind.Paragraph)?.text == LocalLibrary.PLACEHOLDER) add(index)
+        }
+    }
+    val shownText = remember(layout, text.lines, hidden) { text.shown(language, startLine, spoken, hidden = hidden) }
     val shownDigest = remember(layout, front?.lines, isUnfolded) { if (isUnfolded) front?.shown(language, start?.takeIf { it.inDigest }?.line, spoken, inDigest = true).orEmpty() else emptyList() }
     val entries = remember(shownText, shownDigest, kin.isEmpty()) {
         buildList {
@@ -607,6 +627,10 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
                         SelectionContainer {
                             Heading(document?.title ?: page.item.title, Spark.article.copy(
                                 color = if (title.tone == Look.Tone.ACCENT) Spark.colors.accent else Spark.colors.ink, fontSize = title.size.sp, lineHeight = (title.size * 1.4f).sp, fontFamily = typeface(title)))
+                        }
+                        if (canFoldDetails) {
+                            val caption = details.values.filter(String::isNotEmpty).joinToString(" · ")
+                            PlainButton(if (showDetails) "收起会议信息" else caption.ifBlank { "查看会议信息" }) { showDetails = !showDetails }
                         }
                         if (text.bilingual != null) Segments(Bilingual.Language.entries, language, { it.title }, choose)
                         state.problem?.let { Note(it, "重试", open) }

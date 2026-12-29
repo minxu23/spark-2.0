@@ -162,6 +162,89 @@ private fun Tiles(groups: List<Gathering>, columns: Int, meeting: Boolean, capti
 }
 
 @Composable
+internal fun MediaSidebar(connection: Connection, place: Place, category: String, index: MediaIndex,
+                          current: Gathering? = null, lead: ShelfItem.Key? = null, compact: Boolean = false) {
+    val meeting = category == "会议"
+    val others = remember(index, current?.name) { index.sources.filter { it.name != current?.name } }
+    val recommendations = remember(index, current?.name, lead) {
+        index.recommendations(lead, current?.name)
+    }
+    var batch by remember(recommendations) { mutableIntStateOf(0) }
+    var expanded by remember(index, current?.name) { mutableStateOf(false) }
+
+    fun directory() {
+        place.picks["media.query"] = ""
+        place.picks["media.directory"] = category
+        place.track = null
+        place.gathering = null
+    }
+
+    @Composable
+    fun suggested() {
+        if (recommendations.isEmpty()) return
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Text(if (current == null) "相关推荐" else "推荐阅读", Modifier.weight(1f), style = Spark.row, fontWeight = FontWeight.Bold)
+            if (recommendations.size > 3) PlainButton("换一批") { batch = (batch + 3) % recommendations.size }
+        }
+        for (offset in 0 until minOf(3, recommendations.size)) {
+            val row = recommendations[(batch + offset) % recommendations.size]
+            Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { openMedia(connection, place, row.talk) }.padding(vertical = 9.dp)) {
+                Text(row.talk.title, style = Spark.row)
+                Meta(listOf(row.group.media.title, if (meeting) "" else Gatherings.length(row.talk.seconds))
+                    .filter(String::isNotBlank).joinToString(" · "))
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+        if (compact && current != null && !expanded) {
+            if (others.isNotEmpty() || recommendations.isNotEmpty()) {
+                PlainButton(if (meeting) "其他会议与推荐" else "其他节目与推荐") { expanded = true }
+            }
+            return@Column
+        }
+        if (compact && current != null) PlainButton("收起推荐与目录") { expanded = false }
+        if (current != null) suggested()
+        if (others.isNotEmpty()) {
+            val title = when {
+                current != null && meeting -> "其他会议"
+                current != null -> "其他节目"
+                meeting -> "我的会议"
+                compact -> "我的节目"
+                else -> "我的播客"
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), style = Spark.row, fontWeight = FontWeight.Bold)
+                PlainButton("全部 ›", run = ::directory)
+            }
+            if (compact && current == null) {
+                Tiles(others.take(4), 4, meeting, caption = false) { group ->
+                    place.track = null
+                    place.gathering = group.name
+                    place.shown = PAGE
+                }
+            } else others.take(if (compact) 4 else 6).forEach { group ->
+                val count = if (meeting) "${group.talks.size}个议题" else "${group.talks.size + group.shorts.size}期"
+                Row(Modifier.fillMaxWidth().semantics { contentDescription = "${group.media.title}，$count" }
+                    .clickable(role = Role.Button) {
+                    place.track = null
+                    place.gathering = group.name
+                    place.shown = PAGE
+                }.padding(vertical = 7.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                    MediaCover(group.media, meeting, Modifier.size(42.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(group.media.title, style = Spark.row)
+                        Meta(count)
+                    }
+                }
+            }
+        }
+        if (current == null && (!compact || expanded)) suggested()
+        else if (current == null && recommendations.isNotEmpty()) PlainButton("相关推荐") { expanded = true }
+    }
+}
+
+@Composable
 internal fun ColumnScope.MediaShelf(connection: Connection, place: Place, category: String, groups: List<Gathering>?,
                                     covered: Boolean, failed: Boolean, top: @Composable () -> Unit) {
     val meeting = category == "会议"
@@ -208,22 +291,12 @@ internal fun ColumnScope.MediaShelf(connection: Connection, place: Place, catego
             }
         } else {
             val lead = remember(data, covered) { connection.mediaLead(data) }
-            val covers: @Composable () -> Unit = {
-                Column(Modifier.padding(horizontal = 20.dp)) {
-                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                        Text(title, style = Spark.row, fontWeight = FontWeight.Bold)
-                        PlainButton("全部 ›") { place.picks["media.query"] = ""; place.picks["media.directory"] = category }
-                    }
-                    if (wide) data.sources.take(6).chunked(2).forEach { row ->
-                        Box(Modifier.padding(bottom = 16.dp)) { Tiles(row, 2, meeting, true, open) }
-                    } else Tiles(data.sources.take(4), 4, meeting, false, open)
-                }
-            }
+
             Row {
                 Column(Modifier.weight(1f)) {
                     MediaListing(connection, place, category) {
                         if (lead != null) item("lead") { LeadCard(lead, meeting, wide) { openMedia(connection, place, lead.row.talk) } }
-                        if (!wide) item("covers") { covers() }
+                        if (!wide) item("covers") { MediaSidebar(connection, place, category, data, lead = lead?.row?.talk?.key, compact = true) }
                         item("recent") {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                                 Text("最近更新", style = Spark.row, fontWeight = FontWeight.Bold)
@@ -233,7 +306,9 @@ internal fun ColumnScope.MediaShelf(connection: Connection, place: Place, catego
                         items(data.rows, key = { "media ${it.talk.key}" }) { row -> TalkRow(connection, place, row.talk, recentSource = row.group.media.title) }
                     }
                 }
-                if (wide) Column(Modifier.width(side).verticalScroll(rememberScrollState())) { covers() }
+                if (wide) Column(Modifier.width(side).verticalScroll(rememberScrollState())) {
+                    MediaSidebar(connection, place, category, data, lead = lead?.row?.talk?.key)
+                }
             }
         }
     }

@@ -1,5 +1,8 @@
 package dev.sparkcloud.spark2
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.runtime.key
+import androidx.compose.foundation.verticalScroll
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -45,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.selection.toggleable
+import dev.sparkcloud.spark2.core.MediaIndex
 import dev.sparkcloud.spark2.core.LibrarySync
 import dev.sparkcloud.spark2.core.ShelfItem
 import androidx.compose.ui.geometry.CornerRadius
@@ -110,8 +115,26 @@ internal fun GatheredPages(connection: Connection, place: Place, category: Strin
                 Picking(place, choice, category + name, covered) { place.tab == tab && place.gathering == name }
                 SubTop("", back)
                 if (group == null) Inset { if (groups == null) Working("正在读取…") else Note(if (category == "会议") "这场会议已经不在资料库里。" else "这个节目已经不在资料库里。") }
-                else if (category == "会议") { if (track != null) TrackPage(connection, place, group, track) else MeetingPage(connection, place, group) }
-                else ShowPage(connection, place, group)
+                else if (category == "会议" && track != null) TrackPage(connection, place, group, track)
+                else key(group.name) {
+                    val index = remember(groups) { MediaIndex(groups.orEmpty()) }
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                        val wide = maxWidth >= 700.dp && LocalDensity.current.fontScale < 1.3f
+                        val side = minOf(maxWidth * .32f, 295.dp)
+                        val compactAside: (@Composable () -> Unit)? = if (wide) null else ({
+                            MediaSidebar(connection, place, category, index, current = group, compact = true)
+                        })
+                        Row(Modifier.fillMaxSize()) {
+                            Column(Modifier.weight(1f)) {
+                                if (category == "会议") MeetingPage(connection, place, group, compactAside)
+                                else ShowPage(connection, place, group, compactAside)
+                            }
+                            if (wide) Column(Modifier.width(side).verticalScroll(rememberScrollState())) {
+                                MediaSidebar(connection, place, category, index, current = group)
+                            }
+                        }
+                    }
+                }
                 if (group != null) DownloadBar(choice, (group.talks + group.shorts + group.roundups).map { it.item }, if (category != "会议") "可以选一期或几期" else if (group.tracks.isEmpty()) "可以选一个或几个议题" else "可以选一个或几个分会")
             }
         }
@@ -259,7 +282,7 @@ private fun Segments(all: List<String>, chosen: Int, choose: (Int) -> Unit) {
 }
 
 @Composable
-private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group: Gathering) {
+private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group: Gathering, aside: (@Composable () -> Unit)?) {
     val words = place.picks["words " + group.name].orEmpty()
     val type = { typed: String -> place.picks["words " + group.name] = typed }
     val byDate = place.picks["days " + group.name] != null
@@ -267,6 +290,7 @@ private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group:
     val tracks = remember(group) { group.tracks }
     MediaListing(connection, place, "会议 " + group.name) {
         item("card") { MediaHeader(group, true) { openMedia(connection, place, it) } }
+        if (aside != null) item("sidebar") { aside() }
         val details = listOf(group.whenAndWhere, group.introduction.about, group.introduction.focus).filter(String::isNotBlank)
         if (details.isNotEmpty()) item("introduction") { IntroductionDetails("会议", details) }
         if (group.previousOverviews.isNotEmpty()) {
@@ -347,7 +371,7 @@ private fun ColumnScope.TrackPage(connection: Connection, place: Place, group: G
 
 /** The kinds of what a programme holds. Only those that are there can be chosen. */
 @Composable
-private fun ColumnScope.ShowPage(connection: Connection, place: Place, group: Gathering) {
+private fun ColumnScope.ShowPage(connection: Connection, place: Place, group: Gathering, aside: (@Composable () -> Unit)?) {
     val chosen = place.picks["kind " + group.name]
     val parts = listOf("播客" to group.talks, "简讯" to group.shorts, "综述" to group.roundups).filter { it.second.isNotEmpty() }
     // What was chosen may be gone, such as after the last short was deleted.
@@ -355,6 +379,7 @@ private fun ColumnScope.ShowPage(connection: Connection, place: Place, group: Ga
     val talks = part?.second ?: parts.flatMap { it.second }.sortedWith(compareByDescending<Talk> { it.moment }.thenBy { it.item.id })
     MediaListing(connection, place, "节目 " + group.name) {
         item("card") { MediaHeader(group, false) { openMedia(connection, place, it) } }
+        if (aside != null) item("sidebar") { aside() }
         val details = listOf(group.introduction.about, group.introduction.topics).filter(String::isNotBlank)
         if (details.isNotEmpty()) item("introduction") { IntroductionDetails("节目", details) }
         // A second summary, as of an earlier run, stays within reach.

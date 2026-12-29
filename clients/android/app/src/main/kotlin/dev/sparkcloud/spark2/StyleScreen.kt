@@ -97,7 +97,8 @@ fun StyleChoices(appearance: Appearance) {
         Amount("页边距", style.margin, ReadingStyle.margins, 1.0, { "${it.roundToInt()}" }) { appearance.style = style.copy(margin = it) }
         Amount("最大栏宽", style.width, ReadingStyle.widths, 2.0, { "${it.roundToInt()}" }) { appearance.style = style.copy(width = it) }
         Choices("标题大小", style.headings.title, ReadingStyle.Level.entries, { it.title }) { appearance.style = style.copy(headings = it) }
-        Choices("段落间距", style.gaps.title, ReadingStyle.Level.entries, { it.title }) { appearance.style = style.copy(gaps = it) }
+        Amount("段落间距", style.paragraphGap, ReadingStyle.paragraphGaps, 0.05,
+               { "${(it * 100).roundToInt()}%" }) { appearance.style = style.copy(customGap = it) }
         Turn("两端对齐", style.justified) { appearance.style = style.copy(justified = it) }
         if (style.justified && !canSpreadHan) Meta("这台手机的系统版本只能对齐外文，中文要 Android 15 以上。")
         Turn("标题用主题色", style.tinted) { appearance.style = style.copy(tinted = it) }

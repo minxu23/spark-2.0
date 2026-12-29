@@ -46,6 +46,33 @@ class MediaIndex(groups: List<Gathering>) {
         .sortedByDescending { it.talk.updated }.distinctBy { it.talk.key }
     val sources = rows.distinctBy { it.group.name }.map { it.group }
 
+    fun recommendations(lead: ShelfItem.Key?, excluding: String?): List<Row> {
+        val anchor = rows.firstOrNull { it.talk.key == lead }
+            ?: rows.firstOrNull { it.group.name == excluding }
+        val words = mediaTerms(anchor?.talk?.title.orEmpty())
+        val candidates = rows.withIndex().filter { (_, row) -> row.talk.key != lead && row.group.name != excluding }
+        val older = candidates.filter { it.index >= 6 }
+        val pool = if (excluding == null && older.size >= 3) older else candidates
+        return pool.take(160).map { (_, row) ->
+            val matched = words.intersect(mediaTerms(row.talk.title)).size
+            val sameSource = if (row.group.name == anchor?.group?.name) 2 else 0
+            val sameTrack = if (anchor?.talk?.track != null && row.talk.track == anchor.talk.track) 3 else 0
+            val unread = if (row.talk.item.read == true) 0 else 1
+            row to (sameSource + sameTrack + unread + minOf(4, matched * 2))
+        }.sortedByDescending { it.second }.take(24).map { it.first }
+    }
+
+    private fun mediaTerms(title: String): Set<String> = MEDIA_WORD.findAll(title.lowercase()).flatMap { match ->
+        val word = match.value
+        if (word.any { it in '\u3400'..'\u9fff' }) word.windowed(2).asSequence()
+        else sequenceOf(word).filter { it.length >= 3 && it !in MEDIA_COMMON }
+    }.toSet()
+
+    private companion object {
+        val MEDIA_WORD = Regex("""[\p{L}\p{N}]+""")
+        val MEDIA_COMMON = setOf("the", "and", "for", "with", "how", "from")
+    }
+
     internal fun lead(record: (ShelfItem.Key) -> ReadingRecord?): Lead? {
         var time = Long.MIN_VALUE
         var result: Lead? = null

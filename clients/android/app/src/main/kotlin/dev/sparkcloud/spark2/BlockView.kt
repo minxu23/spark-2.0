@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -65,7 +66,7 @@ import kotlinx.coroutines.withContext
 data class ReadingLook(val style: ReadingStyle = ReadingStyle()) {
     val size get() = style.size.toFloat()
     /** Between two paragraphs, in the measure of the letters. */
-    val gap get() = size * 1.2f * style.gaps.gap.toFloat()
+    val gap get() = size * 1.2f * style.paragraphGap.toFloat()
     val body get() = Look(size, style.line.toFloat(), style.body, justified = style.justified)
     val cell get() = body.copy(size = size * 0.9f, line = maxOf(1.25f, body.line * 0.82f), justified = false)
     val small get() = body.copy(size = size * 0.8f, line = maxOf(1.25f, body.line * 0.85f), tone = Look.Tone.MUTED, justified = false)
@@ -100,7 +101,15 @@ fun BlockView(block: ArticleBlock, path: List<Int>, page: ReaderPage, state: Rea
     }
 
     when (val kind = block.kind) {
-        is Kind.Heading -> words(kind.text, path, Modifier.padding(top = gap * if (kind.level <= 2) 1.2f else 0.9f, bottom = gap * 0.4f), look.heading(kind.level))
+        is Kind.Heading -> {
+            val back by page.reportReturn.collectAsStateWithLifecycle()
+            Column {
+                back?.takeIf { it.section == state.section && path == listOf(it.chapter) }?.let { target ->
+                    PlainButton("返回阅读地图") { page.go(target.section, target.table) }
+                }
+                words(kind.text, path, Modifier.padding(top = gap * if (kind.level <= 2) 1.2f else 0.9f, bottom = gap * 0.4f), look.heading(kind.level))
+            }
+        }
         is Kind.Paragraph -> {
             val formula = remember(kind.text) { ArticleText.wholeFormula(kind.text) }
             if (formula != null) FormulaView(formula, Modifier.padding(bottom = below)) else words(kind.text, path, Modifier.padding(bottom = below), look.body)
@@ -117,14 +126,32 @@ fun BlockView(block: ArticleBlock, path: List<Int>, page: ReaderPage, state: Rea
             SelectionContainer { Text(kind.text, fontFamily = FontFamily.Monospace, fontSize = (look.size * 0.8f).sp, lineHeight = (look.size * 1.16f).sp, softWrap = false) }
         }
         // A row becomes a card, because the cells of a report are often whole paragraphs.
-        is Kind.Table -> Column(Modifier.padding(bottom = below).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Spark.colors.side).padding(horizontal = 16.dp)) {
-            kind.rows.forEachIndexed { index, row ->
-                if (index > 0) HorizontalDivider(color = Spark.colors.rule)
-                Column(Modifier.fillMaxWidth().padding(vertical = 15.dp), Arrangement.spacedBy(11.dp)) {
-                    row.forEachIndexed { column, cell ->
-                        if (cell.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            kind.header.getOrNull(column)?.takeIf { it.isNotEmpty() }?.let { Meta(ArticleText.plain(it)) }
-                            words(cell, path + index + column, look = look.cell.copy(bold = column == 0))
+        is Kind.Table -> {
+            val chapters = state.reportChapters(path, kind)
+            // Keep the raw table as the default for resumed positions and search jumps.
+            var preview by remember(page, state.section, state.jump, path, kind) { mutableStateOf(false) }
+            if (chapters.isNotEmpty()) {
+                PlainButton(if (preview) "查看原表与划线" else "阅读地图") { preview = !preview }
+            }
+            if (preview && chapters.isNotEmpty()) {
+                Column(Modifier.padding(bottom = below), Arrangement.spacedBy(6.dp)) {
+                    kind.rows.forEachIndexed { i, row ->
+                        val label = ArticleText.plain(row[0]) + "  " + ArticleText.plain(row[1])
+                        val destination = chapters[i]
+                        if (destination == null) Text(label, style = Spark.row)
+                        else PlainButton(label) { page.goFromReport(state.section, path.single(), destination) }
+                        Meta(ArticleText.plain(row[2]))
+                    }
+                }
+            } else Column(Modifier.padding(bottom = below).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Spark.colors.side).padding(horizontal = 16.dp)) {
+                kind.rows.forEachIndexed { index, row ->
+                    if (index > 0) HorizontalDivider(color = Spark.colors.rule)
+                    Column(Modifier.fillMaxWidth().padding(vertical = 15.dp), Arrangement.spacedBy(11.dp)) {
+                        row.forEachIndexed { column, cell ->
+                            if (cell.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                kind.header.getOrNull(column)?.takeIf { it.isNotEmpty() }?.let { Meta(ArticleText.plain(it)) }
+                                words(cell, path + index + column, look = look.cell.copy(bold = column == 0))
+                            }
                         }
                     }
                 }

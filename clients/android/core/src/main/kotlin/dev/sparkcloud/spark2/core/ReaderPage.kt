@@ -122,9 +122,9 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
          * What stands on the screen of the text, or of the summary in front of it. [start] is a line that begins a row,
          * and [isApart] gives every paragraph a view of its own.
          */
-        fun shown(language: Bilingual.Language, start: Int?, isApart: Boolean, inDigest: Boolean = false): List<ReadingRow> {
+        fun shown(language: Bilingual.Language, start: Int?, isApart: Boolean, inDigest: Boolean = false, hidden: Set<Int> = emptySet()): List<ReadingRow> {
             val both = bilingual
-            return ReadingRow.rows(lines, current, start, isApart, { stands(it, inDigest) && both?.shows(it, language) != false }) { if (language == Bilingual.Language.CHINESE) both?.body(it) else null }
+            return ReadingRow.rows(lines, current, start, isApart, { it !in hidden && stands(it, inDigest) && both?.shows(it, language) != false }) { if (language == Bilingual.Language.CHINESE) both?.body(it) else null }
         }
 
         /** The headings of the text that this choice shows, in its words. Those of the summary are left out. */
@@ -148,6 +148,52 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         /** The highlights inside one text on the screen. */
         fun marks(path: List<Int>): List<Marked> = record.highlights.mapNotNull { highlight ->
             spots[highlight.id]?.takeIf { highlight.section == section }?.all?.firstOrNull { it.path == path }?.let { Marked(highlight, it) }
+        }
+
+        /** The contiguous meeting facts at the start remain available in the original text. */
+        fun meetingDetails(): Map<Int, String> {
+            val field = Regex("""(视频链接|链接|时长|播出时间|发言人|演讲者|说明)[：:]\s*(.+)""")
+            val details = linkedMapOf<Int, String>()
+            var caption = false
+            for ((index, block) in current.take(10).withIndex()) {
+                val kind = block.kind
+                if (index == 0 && kind is ArticleBlock.Kind.Heading && kind.text == "整理") {
+                    details[index] = ""
+                    continue
+                }
+                if (kind !is ArticleBlock.Kind.Item || kind.depth != 0) break
+                val match = field.matchEntire(ArticleText.plain(kind.text)) ?: break
+                val label = match.groupValues[1]
+                if (label in listOf("时长", "发言人", "演讲者", "视频链接")) caption = true
+                details[index] = match.groupValues[2].takeIf { label in listOf("发言人", "演讲者", "时长") }.orEmpty()
+            }
+            return details.takeIf { caption && it.size in 2 until current.size } ?: emptyMap()
+        }
+
+        fun containsMarks(block: Int): Boolean = record.highlights.any { mark ->
+            mark.section == section && spots[mark.id]?.all?.any { it.path.firstOrNull() == block } == true
+        }
+
+        /** A table can offer a chapter map without changing its underlying block paths. */
+        fun reportChapters(path: List<Int>, table: ArticleBlock.Kind.Table): List<Int?> {
+            if (path.size != 1 || table.header != listOf("章", "主题", "核心张力") ||
+                table.rows.size !in 1..40 || table.rows.any { it.size != 3 } ||
+                table.rows.indices.any { row -> (0..2).any { column -> marks(path + row + column).isNotEmpty() } }
+            ) return emptyList()
+
+            val chapter = Regex("""第\s*(\d+)\s*章""")
+            val visible = lines.mapTo(HashSet()) { it.block }
+            val headings = current.mapIndexedNotNull { index, block ->
+                val heading = block.kind as? ArticleBlock.Kind.Heading
+                if (heading?.level != 2 || index !in visible) null
+                else chapter.find(ArticleText.plain(heading.text))?.takeIf { it.range.first == 0 }
+                    ?.groupValues?.get(1)?.let { it to index }
+            }.groupBy({ it.first }, { it.second })
+
+            return table.rows.map { row ->
+                chapter.matchEntire(ArticleText.plain(row[0]).trim())?.groupValues?.get(1)
+                    ?.let { headings[it]?.singleOrNull() }
+            }
         }
 
         /** The same inside one part of a paragraph, counted from its beginning. */
@@ -333,8 +379,18 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         if (section in state.value.sections) _state.update { it.copy(section = section) }
     }
 
+    data class ReportReturn(val section: ReadingSection, val table: Int, val chapter: Int)
+    private val _reportReturn = MutableStateFlow<ReportReturn?>(null)
+    val reportReturn = _reportReturn.asStateFlow()
+
+    fun goFromReport(section: ReadingSection, table: Int, chapter: Int) {
+        go(section, chapter)
+        _reportReturn.value = ReportReturn(section, table, chapter)
+    }
+
     fun go(section: ReadingSection, block: Int, offset: Int = 0) {
         if (state.value.blocks[section]?.indices?.contains(block) != true) return
+        _reportReturn.value = null
         val row = state.value.row(section, block, offset)
         places[section] = row
         _state.update { it.copy(section = section, jump = Jump(section, row, isAsked = true)) }

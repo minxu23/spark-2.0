@@ -69,6 +69,40 @@ class RowTest {
         assertNotNull(Bilingual.of(ArticleBlock.parse("## 小结\n\n一。\n\n二。\n\n三。\n\n## 原文\n\nOnly one.\n\n> 只有一段。")))
     }
 
+    @Test fun reportChaptersOnlyUseUniqueMatchingHeadings() {
+        val blocks = ArticleBlock.parse("""
+            | 章 | 主题 | 核心张力 |
+            | --- | --- | --- |
+            | 第 1 章 | 一 | 甲 |
+            | 第 2 章 | 二 | 乙 |
+            | 第 3 章 | 三 | 丙 |
+
+            ## 第 1 章 第一节
+
+            ## 第 2 章 重号
+
+            ## 第 2 章 重号
+
+            ### 第 3 章 层级不符
+
+            ## 第 30 章 编号不符
+        """.trimIndent())
+        val section = ReadingSection.BODY
+        val state = ReaderPage.State(blocks = mapOf(section to blocks), rows = mapOf(section to blocks.indices.map { ReaderPage.Row(it) }))
+        val at = blocks.indexOfFirst { it.kind is ArticleBlock.Kind.Table }
+        val table = blocks[at].kind as ArticleBlock.Kind.Table
+        assertEquals(listOf(1, null, null), state.reportChapters(listOf(at), table))
+        assertTrue(state.reportChapters(listOf(0, at), table).isEmpty())
+    }
+
+    @Test fun legacySpacingAndCustomSpacingBothRestore() {
+        assertEquals(1.55, ReadingStyle.of("""{"gaps":"LARGE"}""").paragraphGap, 0.0)
+        val custom = ReadingStyle(customGap = 0.75)
+        assertEquals(custom, ReadingStyle.of(custom.kept()))
+        assertEquals(2.0, ReadingStyle.of("""{"customGap":9}""").paragraphGap, 0.0)
+        assertEquals(0.55, ReadingStyle.of("""{"customGap":null,"gaps":"SMALL"}""").paragraphGap, 0.0)
+    }
+
     @Test fun aStyleSurvivesWhatIsMissingOrWrong() {
         val style = ReadingStyle(size = 24.0, sheet = ReadingStyle.Sheet.WARM, justified = true, body = "serif")
         assertEquals(style, ReadingStyle.of(style.kept()))
