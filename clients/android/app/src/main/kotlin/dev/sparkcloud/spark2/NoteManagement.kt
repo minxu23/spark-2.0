@@ -146,11 +146,11 @@ private fun ParagraphContent(page: ReaderPage, state: ReaderPage.State, document
 }
 
 @Composable
-internal fun ShelfOfflineEntry(connection: Connection, place: Place) {
+internal fun ShelfOfflineEntry(connection: Connection, place: Place, unavailable: Boolean) {
     val app = LocalContext.current.applicationContext as SparkApp
     val online by app.isOnline.collectAsStateWithLifecycle()
     val entries by app.session.offline.entries.collectAsStateWithLifecycle()
-    if (!online && entries.isNotEmpty()) OfflinePanel(app.session, connection, place, shelf = true)
+    if ((!online || unavailable) && entries.isNotEmpty()) OfflinePanel(app.session, connection, place, shelf = true)
 }
 
 @Composable
@@ -174,12 +174,12 @@ internal fun OfflinePanel(session: MobileSession, service: Connection, place: Pl
         }
     }
     if (shelf && !available) return
-    Panel {
+    val controls: @Composable () -> Unit = { Panel {
         if (!shelf) Toggle("离线保存我自己的文章", "打开过的服务文章保存在这台设备上，最多200篇、60 MiB。不含他人分享、服务报告和附件。关闭或断开连接会删除副本。",
             enabled, change = { cache.turn(service, it) })
         problem?.let { Meta(it) }
         if (available) {
-            PlainButton(if (show && shelf) "收起离线资料" else if (shelf) "离线可读 ${entries.size} 篇" else "已保存 ${entries.size} 篇") { show = !show }
+            PlainButton(if (show && shelf) "收起离线资料" else if (shelf) "离线可读${entries.size}篇" else "已保存${entries.size}篇") { show = !show }
             if (show) entries.forEach { entry ->
                 PlainButton(entry.title) {
                     if (cache.available(service)) {
@@ -189,5 +189,6 @@ internal fun OfflinePanel(session: MobileSession, service: Connection, place: Pl
                 }
             }
         }
-    }
+    } }
+    if (shelf) Inset(controls) else controls()
 }

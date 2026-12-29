@@ -42,6 +42,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -502,21 +504,21 @@ private fun rememberTopics(connection: Connection): Topics? {
 private fun Count(text: String) = Text(text, Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp, vertical = 10.dp), color = Spark.colors.muted, style = Spark.status)
 
 @Composable
-private fun ColumnScope.Lines(content: LazyListScope.() -> Unit) =
-    LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally, content = content)
+private fun ColumnScope.Lines(state: LazyListState = rememberLazyListState(), content: LazyListScope.() -> Unit) =
+    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally, content = content)
 
 @Composable
 private fun TopicRow(topic: Topics.Topic, place: Place, detail: String = "${topic.count}篇") = Entry(topic.name, detail = detail) { place.look(Side.Topic(topic.name)) }
 
-private enum class TopicOrder(val title: String) {
+internal enum class TopicOrder(val title: String) {
     OVERVIEW("概览"), COUNT("篇数"), FRESH("近期新增"),
 }
 
 @Composable
 private fun ColumnScope.AllTopics(connection: Connection, place: Place, top: @Composable () -> Unit) {
     val topics = rememberTopics(connection)
-    var order by rememberSaveable { mutableStateOf(TopicOrder.OVERVIEW) }
-    var most by rememberSaveable { mutableIntStateOf(STEP) }
+    val order = place.topicOrder
+    val most = place.topicLimit
     top()
     if (topics == null) return
     Count("${topics.all.size}个")
@@ -526,12 +528,12 @@ private fun ColumnScope.AllTopics(connection: Connection, place: Place, top: @Co
             TopicOrder.FRESH -> topics.all.sortedByDescending { it.fresh }
         }
     }
-    Lines {
+    Lines(place.topicRows) {
         if (topics.all.isEmpty()) item { Inset { Note("暂无主题。整理文章时会写入标签，也可以在文章的「更多操作」里自己加。") } }
         else item("topic order") {
             Inset {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TopicOrder.entries.forEach { choice -> Choice(choice.title, order == choice) { order = choice } }
+                    TopicOrder.entries.forEach { choice -> Choice(choice.title, order == choice) { place.topicOrder = choice } }
                 }
             }
         }
@@ -539,7 +541,7 @@ private fun ColumnScope.AllTopics(connection: Connection, place: Place, top: @Co
             items(sorted.take(most), { "topic ${it.name}" }) {
                 TopicRow(it, place, if (order == TopicOrder.FRESH) "新增${it.fresh}篇，共${it.count}篇" else "${it.count}篇")
             }
-            if (sorted.size > most) item("more topics") { Wide { PlainLink("继续显示，还有${sorted.size - most}个") { most += STEP } } }
+            if (sorted.size > most) item("more topics") { Wide { PlainLink("继续显示，还有${sorted.size - most}个") { place.topicLimit += STEP } } }
         } else {
             if (topics.latest.isNotEmpty()) item("latest") { SectionTitle("近30天") }
             items(topics.latest, { "topic ${it.name}" }) { TopicRow(it, place, "新增${it.fresh}篇") }

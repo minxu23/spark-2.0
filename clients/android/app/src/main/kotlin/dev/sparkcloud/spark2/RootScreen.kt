@@ -249,6 +249,10 @@ class Place {
     val wish = PlanWish()
     val todayRows = LazyListState()
     val shelfRows = LazyListState()
+    internal var topicOrder by mutableStateOf(TopicOrder.OVERVIEW)
+    internal var topicLimit by mutableIntStateOf(40)
+    internal var topicRows = LazyListState()
+        private set
     /** Of the page for tidying, which is left for a look at an article. */
     val tidyRows = LazyListState()
     private val rows = mutableMapOf<ShelfFilter, LazyListState>()
@@ -280,6 +284,8 @@ class Place {
         part?.let { box.putStringArray("part", arrayOf(it.category, it.source, it.list.name, it.fold?.id.orEmpty())) }
         gathering?.let { box.putStringArray("gathering", arrayOf(it, track.orEmpty())) }
         box.putString("cloud category", cloudCategory)
+        box.putString("topic order", topicOrder.name)
+        box.putIntArray("topic list", intArrayOf(topicLimit, topicRows.firstVisibleItemIndex, topicRows.firstVisibleItemScrollOffset))
         for ((tab, find) in finds) if (!find.isForTopics) box.putStringArray("find ${tab.name}", find.scope.run { arrayOf(category, source, list.name, find.words) })
         when (val now = over) {
             Over.Add -> box.putString("over", "add")
@@ -314,6 +320,11 @@ class Place {
         part = box.getStringArray("part")?.let { ShelfFilter(it[0], it[1], ShelfFilter.Collected.valueOf(it[2]), fold = it.getOrNull(3)?.ifEmpty { null }?.let { id -> rules.firstOrNull { rule -> rule.id == id } }) }
         box.getStringArray("gathering")?.let { (name, of) -> gathering = name; track = of.ifEmpty { null } }
         cloudCategory = box.getString("cloud category").orEmpty()
+        topicOrder = TopicOrder.entries.firstOrNull { it.name == box.getString("topic order") } ?: TopicOrder.OVERVIEW
+        box.getIntArray("topic list")?.takeIf { it.size == 3 }?.let { (limit, index, offset) ->
+            topicLimit = limit
+            topicRows = LazyListState(index, offset)
+        }
         for (tab in Tab.entries) box.getStringArray("find ${tab.name}")?.let { (category, source, list, words) -> finds[tab] = Find(ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)), words) }
         over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs
             "inbox" -> Over.Inbox; "style" -> Over.Style; "licenses" -> Over.Licenses; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); "ask" -> box.getString("id")?.let(Over::Ask); else -> null }

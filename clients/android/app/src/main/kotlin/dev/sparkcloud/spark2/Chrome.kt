@@ -149,7 +149,7 @@ fun TabBar(place: Place, modifier: Modifier) {
                        .selectable(on, role = Role.Tab) { place.choose(tab) }.heightIn(min = 54.dp), Arrangement.spacedBy(2.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
                 val color = if (on) Spark.colors.accent else Spark.colors.ink
                 Box {
-                    Icon(painterResource(if (on) tab.chosen else tab.icon), null, Modifier.size(25.dp), color)
+                    Icon(painterResource(if (on) tab.chosen else tab.icon), null, Modifier.size(24.dp), color)
                     if (isDue && tab == Place.Tab.REVIEW) DueDot(Modifier.align(Alignment.TopEnd))
                 }
                 Text(tab.title, color = color, fontSize = 10.5.sp * small, lineHeight = 13.sp * small, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)

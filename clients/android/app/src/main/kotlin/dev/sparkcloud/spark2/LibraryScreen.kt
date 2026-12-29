@@ -227,16 +227,16 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
         else if (connection.hasFacets) key(part.source.isEmpty()) { SubTop(part.title, { place.open(null) }, siblings(part, connection, place, (facets.value?.lists?.shared ?: 0) > 0), search) } else MainTop("书架", search)
         Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text(if (state.filter == part) facets.value?.let { count(part, it) }.orEmpty() else "", color = Spark.colors.muted, style = Spark.status)
-            ListMenu(connection, list, place, work)
+            ListMenu(connection, list, place, work, rows)
         }
-        Rows(connection, list, place, rows, Modifier.weight(1f), today = false, work = work, covered = covered, reload = { list.reload(""); connection.refreshGuests() }, empty = {
+        Rows(connection, list, place, rows, Modifier.weight(1f), today = false, work = work, covered = covered, reload = { list.reload(""); connection.refreshGuests() }, groupByDay = look.shelfByDay, empty = {
             when {
                 state.filter.list == ShelfFilter.Collected.UNREAD -> Note("没有未读的文章。")
                 part == ShelfFilter() -> Note("资料库还是空的。", "收录第一篇") { place.over = Place.Over.Add }
                 else -> Note("这里还没有资料。")
             }
         }, show = { place.shelf = it.key }, above = {
-            if (!connection.isLocal) item("offline shelf") { Inset { ShelfOfflineEntry(connection, place) } }
+            if (!connection.isLocal) item("offline shelf") { ShelfOfflineEntry(connection, place, unavailable = state.problem != null) }
         })
     }
 }
