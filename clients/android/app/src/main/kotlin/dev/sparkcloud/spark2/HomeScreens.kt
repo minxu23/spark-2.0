@@ -399,6 +399,8 @@ private fun Pair2(content: @Composable RowScope.() -> Unit) =
 
 // 复盘
 
+private val reviewInset = 16.dp
+
 /** What stands on the blue of 「复盘」: a name, what is to be said of it, and the large words. */
 private class Lead(val name: String, val note: String, val words: String, val below: String = "", val isDue: Boolean = false, val open: (() -> Unit)? = null)
 
@@ -439,16 +441,18 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
         LazyColumn(Modifier.fillMaxSize(), rows, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
             item("top") {
                 BlueTop("复盘", buttons, open = lead.open, openName = "打开${lead.name}",
-                        bar = if (session.episodes != null) ({ BlueField(total?.takeIf { it > 0 }?.let { "向${it}篇资料提问" } ?: "向资料库提问", R.drawable.review_discuss, send = true) { place.talk() } }) else null) {
-                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                        Text(lead.name, Modifier.weight(1f), Spark.colors.ink, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (lead.isDue) Box(Modifier.size(7.dp).background(dueDot, CircleShape))
-                        Text(lead.note, color = Spark.colors.ink, style = Spark.status, maxLines = 1)
-                        if (lead.isDue) Icon(painterResource(R.drawable.chevron), null, Modifier.size(12.dp), Spark.colors.ink)
+                        bar = if (session.episodes != null) ({ BlueField(total?.takeIf { it > 0 }?.let { "向${it}篇资料提问" } ?: "向资料库提问", send = true, startInset = reviewInset) { place.talk() } }) else null) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = reviewInset)) {
+                        Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                            Text(lead.name, Modifier.weight(1f), Spark.colors.ink, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (lead.isDue) Box(Modifier.size(7.dp).background(dueDot, CircleShape))
+                            Text(lead.note, color = Spark.colors.ink, style = Spark.status, maxLines = 1)
+                            if (lead.isDue) Icon(painterResource(R.drawable.chevron), null, Modifier.size(12.dp), Spark.colors.ink)
+                        }
+                        Text(lead.words, Modifier.padding(top = 6.dp), Spark.colors.ink, fontSize = if (lead.words.length > 26) 21.sp else 25.sp, lineHeight = if (lead.words.length > 26) 28.sp else 34.sp,
+                             fontWeight = FontWeight.Bold, maxLines = if (lead.words.length > 26) 3 else 2, overflow = TextOverflow.Ellipsis)
+                        if (lead.isDue && counts.isNotEmpty()) Text(counts, Modifier.padding(top = 14.dp), Spark.colors.muted, style = Spark.meta)
                     }
-                    Text(lead.words, Modifier.padding(top = 6.dp), Spark.colors.ink, fontSize = if (lead.words.length > 26) 21.sp else 25.sp, lineHeight = if (lead.words.length > 26) 28.sp else 34.sp,
-                         fontWeight = FontWeight.Bold, maxLines = if (lead.words.length > 26) 3 else 2, overflow = TextOverflow.Ellipsis)
-                    if (lead.isDue && counts.isNotEmpty()) Text(counts, Modifier.padding(top = 14.dp), Spark.colors.muted, style = Spark.meta)
                 }
             }
             item("doors") {
@@ -499,17 +503,17 @@ private fun evidenceLine(research: Research, project: String, thesis: String): S
 
 @Composable
 private fun Door(title: String, icon: Int, count: String, modifier: Modifier, open: () -> Unit) =
-    Row(modifier.clip(RoundedCornerShape(16.dp)).background(Spark.colors.soft).clickable(role = Role.Button, onClick = open).heightIn(min = 54.dp).padding(horizontal = 14.dp),
+    Row(modifier.clip(RoundedCornerShape(16.dp)).background(Spark.colors.soft).clickable(role = Role.Button, onClick = open).heightIn(min = 54.dp).padding(horizontal = reviewInset),
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        Icon(painterResource(icon), null, Modifier.size(20.dp), Spark.colors.accent)
         Text(title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(count, color = Spark.colors.muted, style = Spark.status)
+        if (count.isNotEmpty()) Text(count, color = Spark.colors.muted, style = Spark.status)
+        Icon(painterResource(icon), null, Modifier.size(20.dp), Spark.colors.accent)
     }
 
 /** A card of the latest few, with the way to all of them below. */
 @Composable
 private fun Recent(title: String, add: String?, onAdd: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.row().padding(horizontal = Blue.margin).padding(top = 12.dp).clip(RoundedCornerShape(18.dp)).background(Spark.colors.soft).padding(horizontal = 16.dp)) {
+    Column(Modifier.row().padding(horizontal = Blue.margin).padding(top = 12.dp).clip(RoundedCornerShape(18.dp)).background(Spark.colors.soft).padding(horizontal = reviewInset)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.Bold, style = Spark.row)
             if (add != null) Box(Modifier.size(44.dp).clickable(role = Role.Button, onClick = onAdd), Alignment.Center) { Icon(painterResource(R.drawable.add), add, Modifier.size(20.dp), Spark.colors.accent) }

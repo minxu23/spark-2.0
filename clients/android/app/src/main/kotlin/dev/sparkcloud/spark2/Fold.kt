@@ -133,12 +133,26 @@ internal fun Modifier.reaching(more: Dp) = if (more <= 0.dp) this else layout { 
 /** How wide the column beside a page is. */
 internal fun asideWidth(whole: Dp) = if (whole < 800.dp) 232.dp else 248.dp
 
+/** Only pages that can display the navigation rail reserve its column. */
+internal fun Place.canShowOverviewRail(connection: Connection): Boolean {
+    if (tab == Place.Tab.MINE || find != null) return false
+    val page = look
+    if (page != null) return page == Side.Notes || page == Side.RecentReads || page == Side.Reports || page == Side.Topics
+    // The local media directory uses the full width and places its cover rail itself.
+    return tab != Place.Tab.SHELF || !connection.isLocal || part?.let {
+        it.category in GATHERED && it == ShelfFilter(category = it.category)
+    } != true
+}
+
+internal fun Place.overviewRailWidth(connection: Connection, whole: Dp): Dp =
+    if (shape == Shape.OPEN && aside && canShowOverviewRail(connection)) asideWidth(whole) else 0.dp
+
 /** How far down the buttons at the top reach. */
 private val TOP = 64.dp
 
 /** A page with what is recommended and the categories beside it, on the inner screen of a phone that folds. */
 @Composable
-internal fun Beside(connection: Connection, place: Place, isShelf: Boolean, /** Whether the page has such a column while the screen lies flat. */ hasAside: Boolean, page: @Composable () -> Unit) {
+internal fun Beside(connection: Connection, place: Place, isShelf: Boolean, page: @Composable () -> Unit) {
     val shape = place.shape
     if (!shape.isInner) return page()
     val low = LocalRoom.current
@@ -147,11 +161,12 @@ internal fun Beside(connection: Connection, place: Place, isShelf: Boolean, /** 
         val high = maxHeight
         when (shape) {
             Shape.OPEN -> {
-                val shown = hasAside && place.aside
-                val wide = asideWidth(whole)
+                val hasAside = place.canShowOverviewRail(connection)
+                val wide = place.overviewRailWidth(connection, whole)
+                val shown = wide > 0.dp
                 Row(Modifier.fillMaxSize()) {
                     Box(Modifier.weight(1f)) {
-                        CompositionLocalProvider(LocalTop provides TopRoom(if (shown) wide else 0.dp, if (hasAside) ({ PictureButton(R.drawable.aside, if (shown) "收起右栏" else "显示右栏") { place.aside = !shown } }) else null, isCard = true), content = page)
+                        CompositionLocalProvider(LocalTop provides TopRoom(wide, if (hasAside) ({ PictureButton(R.drawable.aside, if (shown) "收起右栏" else "显示右栏") { place.aside = !shown } }) else null, isCard = true), content = page)
                     }
                     if (shown) Row(Modifier.width(wide).background(Spark.colors.paper)) {
                         VerticalDivider(color = Spark.colors.rule)

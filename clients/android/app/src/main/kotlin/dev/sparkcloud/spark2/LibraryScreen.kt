@@ -74,11 +74,7 @@ fun Listing(connection: Connection, place: Place, covered: Boolean, other: (@Com
         if (find == null) {
             val look = place.look
             val shelf = place.tab == Place.Tab.SHELF && look == null
-            // The open Fold uses the full width for the media directory, including its own cover rail.
-            val media = shelf && connection.isLocal && place.part?.let {
-                it.category in listOf("会议", "播客") && it == ShelfFilter(category = it.category)
-            } == true
-            Beside(connection, place, shelf, !media && (look == null || look == Side.Notes || look == Side.RecentReads || look == Side.Reports || look == Side.Topics), list)
+            Beside(connection, place, shelf, list)
         } else key(find) { if (find.isForTopics) TopicSearch(connection, place, find, covered) else SearchScreen(connection, place, find, covered) }
     }
 

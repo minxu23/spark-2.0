@@ -13,7 +13,10 @@ import android.widget.TextView
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -34,6 +37,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.sparkcloud.spark2.core.Bilingual
@@ -553,6 +557,38 @@ let x = 1
         waitFor("最近的研究")
         waitFor("收藏")
         shot("default-appearance-review")
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w820dp-h900dp-xhdpi")
+    fun theDockCentresInTheMainPaneOnlyWhileTheRailIsOpen() {
+        start()
+        waitFor("收藏")
+        val root = screen.onRoot().fetchSemanticsNode().boundsInRoot
+        val density = screen.activity.resources.displayMetrics.density
+        val divider = root.right - asideWidth((root.width / density).dp).value * density
+        val dockTab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        fun dockCentre(): Float {
+            val tabs = screen.onAllNodes(dockTab).fetchSemanticsNodes()
+            assertEquals(4, tabs.size)
+            return (tabs.minOf { it.boundsInRoot.left } + tabs.maxOf { it.boundsInRoot.right }) / 2f
+        }
+
+        for (tab in listOf("今天", "书架", "复盘")) {
+            if (tab != "今天") screen.onNode(dockTab and hasText(tab)).performClick()
+            screen.onNodeWithContentDescription("收起右栏").assertIsDisplayed()
+            assertEquals(tab, (root.left + divider) / 2f, dockCentre(), 2f)
+            screen.onNodeWithContentDescription("收起右栏").performClick()
+            screen.onNodeWithContentDescription("显示右栏").assertIsDisplayed()
+            assertEquals(tab, root.center.x, dockCentre(), 2f)
+            screen.onNodeWithContentDescription("显示右栏").performClick()
+        }
+        waitFor("写下一个判断")
+        fun leftOf(label: String) = screen.onAllNodesWithText(label, substring = true, useUnmergedTree = true)
+            .fetchSemanticsNodes().minOf { it.boundsInRoot.left }
+        assertEquals(leftOf("写下一个判断"), leftOf("向资料库提问"), 1f)
+        assertEquals(leftOf("写下一个判断"), leftOf("读书笔记"), 1f)
+        screen.onNode(dockTab and hasText("我的")).performClick()
+        assertEquals(root.center.x, dockCentre(), 2f)
     }
 
     @Test @Config(qualifiers = "zh-rCN-w832dp-h750dp-land-xhdpi") fun onATableTheLowerHalfHasTheButtons() {

@@ -513,19 +513,23 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
                     val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                     val hasBar = !isWide && !reading && !writing && !place.picking
                     val foot = maxOf(inset, 12.dp)
-                    Box(Modifier.weight(1f)) {
+                    BoxWithConstraints(Modifier.weight(1f)) {
+                        val railWidth = place.overviewRailWidth(connection, maxWidth)
                         CompositionLocalProvider(LocalRoom provides if (hasBar) foot + 62.dp + 28.dp else inset + 21.dp) {
                             when (place.tab) {
                                 Place.Tab.TODAY -> TodayScreen(connection, place, covered)
                                 Place.Tab.SHELF -> ShelfScreen(connection, place, covered)
                                 Place.Tab.REVIEW -> ReviewScreen(connection, place, covered)
-                                Place.Tab.MINE -> Beside(connection, place, isShelf = false, hasAside = false) { MineScreen(session, connection, place) { adding = true } }
+                                Place.Tab.MINE -> Beside(connection, place, isShelf = false) { MineScreen(session, connection, place) { adding = true } }
                             }
                         }
                         if (hasBar) {
                             val paper = Spark.colors.paper
-                            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(foot + 62.dp + 28.dp).background(Brush.verticalGradient(0f to paper.copy(alpha = 0f), 0.4f to paper)))
-                            TabBar(place, Modifier.align(Alignment.BottomCenter).padding(start = 21.dp, end = 21.dp, bottom = foot))
+                            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(end = railWidth), Alignment.BottomCenter) {
+                                Box(Modifier.fillMaxWidth().height(foot + 62.dp + 28.dp)
+                                    .background(Brush.verticalGradient(0f to paper.copy(alpha = 0f), 0.4f to paper)))
+                                TabBar(place, Modifier.padding(start = 21.dp, end = 21.dp, bottom = foot))
+                            }
                         }
                         place.undo?.let { UndoCapsule(it, Modifier.align(Alignment.BottomCenter).padding(horizontal = 21.dp).padding(bottom = if (hasBar) foot + 62.dp + 12.dp else inset + 12.dp)) { if (place.undo === it) place.undo = null } }
                     }

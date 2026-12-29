@@ -193,8 +193,8 @@ fun PaperTile(title: String, icon: Int, words: String, modifier: Modifier, isOff
 
 /** The long box of a page, which opens where the words are written. [send] is what stands at its end. */
 @Composable
-fun BlueField(words: String, icon: Int? = null, send: Boolean = false, run: () -> Unit) = Row(
-    Modifier.fillMaxWidth().clip(CircleShape).background(blueField).border(1.dp, Spark.colors.rule, CircleShape).clickable(role = Role.Button, onClick = run).heightIn(min = Blue.BAR.dp).padding(start = 17.dp, end = if (send) 7.dp else 16.dp),
+fun BlueField(words: String, icon: Int? = null, send: Boolean = false, startInset: Dp = 17.dp, run: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clip(CircleShape).background(blueField).border(1.dp, Spark.colors.rule, CircleShape).clickable(role = Role.Button, onClick = run).heightIn(min = Blue.BAR.dp).padding(start = startInset, end = if (send) 7.dp else 16.dp),
     Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
     if (icon != null) Icon(painterResource(icon), null, Modifier.size(21.dp), Spark.colors.muted)
     Text(words, Modifier.weight(1f), Spark.colors.muted, style = Spark.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
