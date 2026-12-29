@@ -189,10 +189,11 @@ $blocks
         return card to sentences.drop(count).joinToString("")
     }
 
-    /** Keeps one main citation per complete sentence, without reusing a source or a sentence on the card. */
+    internal fun sources(text: String) = NUMBER.findAll(text).map { it.groupValues[1].toInt() }.toSet()
+
+    /** Keeps one main citation per complete sentence and drops repeated text. */
     internal fun cardLead(lead: String, allowed: Set<Int>): Pair<String, String> {
         val sentences = SENTENCE.findAll(lead).map { it.value.trim() }.toList()
-        val sources = mutableSetOf<Int>()
         val words = mutableSetOf<String>()
         val kept = mutableListOf<String>()
         val rest = mutableListOf<String>()
@@ -202,7 +203,7 @@ $blocks
             val ending = plain.lastOrNull()
             val text = plain.trimEnd('。', '！', '？').trim()
             if (source == null || kept.size == 2 || text.isBlank() || ending !in listOf('。', '！', '？') ||
-                source in sources || text in words) {
+                text in words) {
                 rest += sentence
                 continue
             }
@@ -212,11 +213,23 @@ $blocks
                 rest += sentence
                 continue
             }
-            sources += source
             words += text
             kept += line
         }
         return kept.joinToString("") to rest.joinToString("")
+    }
+
+    /** Keep a fallback excerpt attached to its original citation after a failed rewrite. */
+    internal fun sourcedExcerpt(lead: String, allowed: Set<Int>): String {
+        for (match in SENTENCE.findAll(lead)) {
+            val sentence = match.value
+            val source = sources(sentence).firstOrNull { it in allowed } ?: continue
+            val words = NUMBER.replace(sentence, "").trim().trimEnd('。', '！', '？').trim()
+            if (words.isBlank()) continue
+            val limit = words.offsetByCodePoints(0, minOf(57, words.codePointCount(0, words.length)))
+            return cut(words.substring(0, limit) + "…", ROOM - 1.3).trimEnd('…') + "…[$source]"
+        }
+        return ""
     }
 
     private val BREAKS = Regex("\\s*\\n\\s*")

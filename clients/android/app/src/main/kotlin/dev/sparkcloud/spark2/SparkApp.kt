@@ -49,7 +49,7 @@ open class SparkApp : Application() {
     val usb by lazy { MacAccessory(this) }
     val session by lazy {
         MobileSession(devices, transport, scope, notes = File(filesDir, "Reading"),
-                      standalone = PageCapture(this).let { capture -> Standalone(LocalLibrary(root), capture, Pictures, keys, listener(this, { capture.isOffline }) { isInFront }, SiteBrowser(this) { capture.isOffline }) { capture.isOffline } }, macStore = macDevices,
+                      standalone = PageCapture(this).let { capture -> Standalone(LocalLibrary(root, relatedBoundaries = ::chineseBoundaries), capture, Pictures, keys, listener(this, { capture.isOffline }) { isInFront }, SiteBrowser(this) { capture.isOffline }) { capture.isOffline } }, macStore = macDevices,
                       personalTransport = dev.sparkcloud.spark2.core.PersonalTransport(transport) { usb.port })
             .also { WorkService.follow(this, it); tidy(it) }
     }
@@ -185,4 +185,10 @@ class SparkActivity : ComponentActivity() {
     }
 
     private fun forgetLink() { if (intent.data != null) intent = Intent(this, SparkActivity::class.java) }
+}
+
+private fun chineseBoundaries(text: String): Set<Int> {
+    val words = android.icu.text.BreakIterator.getWordInstance(java.util.Locale.SIMPLIFIED_CHINESE)
+    words.setText(text)
+    return generateSequence(words.first()) { words.next().takeIf { it >= 0 } }.toSet()
 }

@@ -64,7 +64,7 @@ class NamedFile(val name: String, val data: ByteArray)
  * the entry, so a document is there in its old or in its new form and never in between.
  * The folders and the rules follow `LocalLibrary.swift`.
  */
-class LocalLibrary(val root: File, private val context: CoroutineContext = Dispatchers.IO, private val clock: () -> Long = { System.currentTimeMillis() / 1000 }) {
+class LocalLibrary(val root: File, private val context: CoroutineContext = Dispatchers.IO, private val relatedBoundaries: (String) -> Set<Int> = Related::boundaries, private val clock: () -> Long = { System.currentTimeMillis() / 1000 }) {
     class Problem(val kind: Kind) : Exception(kind.words) {
         enum class Kind(val words: String) {
             CLOSED("本机资料库暂时读不出来，内容仍在这台设备上。请稍后再试。"),
@@ -1289,7 +1289,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val all = work { present().filter { it.category !in SUMMARIES }.take(Related.COMPARED).filter { it.id != id }.map { it to Related.Text(it.id, it.title, if (it.page == null) it.summary else "") } }
         val focus = work { entries[id]?.let { Related.Text(it.id, it.title, if (it.page == null) it.summary else "") } } ?: return emptyList()
         val rows = all.associate { (entry) -> entry.id to entry }
-        return withContext(context) { Related.find(focus, all.map { it.second }) }.mapNotNull { (other, words) -> rows[other]?.let { Kin(row(it, null), words) } }
+        return withContext(context) { Related.find(focus, all.map { it.second }, wordBoundaries = relatedBoundaries) }.mapNotNull { (other, words) -> rows[other]?.let { Kin(row(it, null), words) } }
     }
 
     /** The accounts whose words a model saw: those of the articles, and those of the notes on them. */

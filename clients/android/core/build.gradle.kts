@@ -23,8 +23,8 @@ dependencies {
     implementation("org.commonmark:commonmark-ext-autolink:0.27.0")
     implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.27.0")
     testImplementation("junit:junit:4.13.2")
-    // The same Chinese word dictionary for Android and the host tools.
-    implementation("com.ibm.icu:icu4j:77.1")
+    // Host regressions use the same kind of Chinese word dictionary as the Android system.
+    testImplementation("com.ibm.icu:icu4j:77.1")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
 }
 

@@ -827,7 +827,7 @@ class Episodes internal constructor(
                 library.forgetAnswer(question(prompt, client), desk)
                 throw ModelClient.Failure("模型写的简报没有标明出处，没有存下。请重试，或换一个模型。")
             }
-            val allowed = SOURCES.findAll(read.lead).mapNotNull { it.value.trim().trim('[', ']').toIntOrNull() }.toSet()
+            val allowed = PhoneBrief.sources(read.lead).filter { it in 1..read.used.size }.toSet()
             var (card, others) = PhoneBrief.cardLead(read.lead, allowed)
             if (!SOURCED.containsMatchIn(card) || PhoneBrief.fit(read.lead).second.isNotEmpty() && PhoneBrief.width(card) < PhoneBrief.SPARSE) {
                 step(id, "正在把开头改短")
@@ -842,7 +842,7 @@ class Episodes internal constructor(
                     others = ""
                 } else if (!SOURCED.containsMatchIn(card)) {
                     // Whatever the model does, the card is not left without its words or its source.
-                    card = PhoneBrief.cut(read.lead.replace(SOURCES, ""), PhoneBrief.ROOM - 1.3) + "[1]"
+                    card = PhoneBrief.sourcedExcerpt(read.lead, allowed)
                     others = read.lead
                 }
             }
@@ -1072,7 +1072,6 @@ class Episodes internal constructor(
         private const val MOST_QUESTIONS = 400
         private const val MOST_AUTOMATIC = 30
         private val SOURCED = Regex("\\[\\d+\\]")
-        private val SOURCES = Regex("\\s*\\[\\d+\\]")
         private val TAGS = Regex("(?:\\s+#[^\\s#\\d][^\\s#]*)+\\s*$")
 
         private fun withoutTags(title: String) = title.replace(TAGS, "").trim().ifEmpty { title }

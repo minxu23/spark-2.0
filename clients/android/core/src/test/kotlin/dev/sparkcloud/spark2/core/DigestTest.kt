@@ -63,7 +63,11 @@ class DigestTest {
         fun text(id: String, title: String, opening: String = "") = Related.Text(id, title, opening)
         val focus = text("a", "数据中心的液冷方案", "机柜功率越来越高，Meta 和 Google 都在换液冷。")
         val others = listOf(text("b", "Liquid cooling at Meta", "The racks get hotter."), text("c", "液冷方案怎么选", "冷板与浸没。"), text("d", "早晨的咖啡", "今天天气很好。"), text("e", "数据中心用电", "电力是瓶颈。"))
-        val found = Related.find(focus, others)
+        val found = Related.find(focus, others) { words ->
+            val tokenizer = com.ibm.icu.text.BreakIterator.getWordInstance(java.util.Locale.SIMPLIFIED_CHINESE)
+            tokenizer.setText(words)
+            generateSequence(tokenizer.first()) { tokenizer.next().takeIf { it >= 0 } }.toSet()
+        }
         assertEquals(listOf("c", "e", "b"), found.map { it.first })
         assertEquals(listOf("液冷方案"), found[0].second)
         assertEquals(listOf("数据中心"), found[1].second)

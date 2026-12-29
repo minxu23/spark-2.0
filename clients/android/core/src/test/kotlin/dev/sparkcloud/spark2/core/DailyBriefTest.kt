@@ -111,6 +111,10 @@ class DailyBriefTest {
         assertTrue("第三件事[4]" in rest && "无来源" in rest)
         assertEquals("", PhoneBrief.cardLead("标错数字[9]。不完整[1]", setOf(1)).first)
         assertEquals("", PhoneBrief.cardLead("长".repeat(59) + "[1]。", setOf(1)).first)
+        assertEquals(setOf(2), PhoneBrief.sources("正文[2]。[9](https://example.com)"))
+        assertEquals("甲[2]。乙[2]。", PhoneBrief.cardLead("甲[2]。乙[2]。", setOf(2)).first)
+        val excerpt = PhoneBrief.sourcedExcerpt("无引用。" + "长".repeat(62) + "[2]。另一个来源[1]。", setOf(1, 2))
+        assertEquals("长".repeat(57) + "…[2]", excerpt)
     }
 
     @Test fun nothingNewCostsNothing() = runTest {

@@ -121,7 +121,7 @@ class ReadingClient(val route: ServiceRoute, private val token: String, internal
 
     /** Pairs of an article about the same thing and the words that say so. */
     internal suspend fun related(item: ShelfItem.Key): List<Kin> =
-        call<Related.Answer>(Operation.RELATED, "kind" to JsonPrimitive(item.kind.key), "id" to JsonPrimitive(item.id)).items.take(Related.MOST).map { it.kin }
+        call<Related.Answer>(Operation.RELATED, "kind" to JsonPrimitive(item.kind.key), "id" to JsonPrimitive(item.id)).items.asSequence().map { it.kin }.filter { it.words.isNotEmpty() }.take(Related.MOST).toList()
 
     internal suspend fun earlier(id: String): EarlierNotes =
         call(Operation.EARLIER, "kind" to JsonPrimitive("doc"), "id" to JsonPrimitive(id))

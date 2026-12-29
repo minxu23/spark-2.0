@@ -1,6 +1,6 @@
 package dev.sparkcloud.spark2.core
 
-import com.ibm.icu.text.BreakIterator
+import java.text.BreakIterator
 import java.util.Locale
 import kotlin.math.ln
 import kotlinx.serialization.Serializable
@@ -10,7 +10,7 @@ data class Kin(val item: ShelfItem, val words: List<String>)
 
 /**
  * Finds articles about the same things by the words they share. No model reads them.
- * The rules are those of `related` in `packages/foundation/library.py`. A test compares both.
+ * Local matching follows the mobile word boundaries. Service results keep their ordering, with filtered display reasons.
  */
 internal object Related {
     class Text(val id: String, val title: String, val opening: String)
@@ -28,7 +28,7 @@ internal object Related {
     /** The newest ones that are looked at. */
     const val COMPARED = 1000
 
-    fun find(focus: Text, others: List<Text>, most: Int = MOST): List<Pair<String, List<String>>> {
+    fun find(focus: Text, others: List<Text>, most: Int = MOST, wordBoundaries: (String) -> Set<Int> = ::boundaries): List<Pair<String, List<String>>> {
         val heading = cleaned(focus.title)
         val own = heading + "\n" + cleaned(focus.opening)
         val latin = latin(own)
@@ -47,11 +47,11 @@ internal object Related {
         // What much of the library says is no sign of a common subject. A word of the title may be more frequent.
         val rare = known.filter { (term, count) -> count in 1..maxOf(8, others.size / (if (term in title) 3 else 10)) }
             .mapValues { (term, count) -> (if (term in title) 2 else 1) * ln(1 + others.size.toDouble() / count) }
-        val focusBoundaries by lazy { boundaries(own) }
+        val focusBoundaries by lazy { wordBoundaries(own) }
         return compared.mapNotNull { found ->
             if (found.hits.none { it in rare }) return@mapNotNull null
             val name = cleaned(found.one.title)
-            val candidateBoundaries by lazy { boundaries(found.text) }
+            val candidateBoundaries by lazy { wordBoundaries(found.text) }
             val weight = LinkedHashMap<String, Double>()
             for (word in (shared(heading, found.text, found.latin) + shared(name, own, latin)).distinct()) if (tells(word, heading, name)) {
                 if (isChinese(word) && (!bounded(word, own, focusBoundaries) ||
@@ -68,12 +68,12 @@ internal object Related {
     fun useful(value: String): Boolean {
         val term = value.trim().lowercase()
         return term.isNotEmpty() && '/' !in term && term !in FRAGMENTS &&
-            !term.endsWith("之") && !term.endsWith("最") && !MONEY.matches(term) && !DOMAIN.matches(term)
+            !term.endsWith("之") && !term.endsWith("最") && !MONEY.matches(term.replace(" ", "")) && !PRICE.matches(term) && !DOMAIN.matches(term) && !DOMAIN_LABEL.matches(term)
     }
 
     private fun cleaned(text: String) = DOMAIN.replace(ADDRESS.replace(text.lowercase(), " "), " ")
 
-    private fun boundaries(text: String): Set<Int> {
+    fun boundaries(text: String): Set<Int> {
         val words = BreakIterator.getWordInstance(Locale.SIMPLIFIED_CHINESE)
         words.setText(text)
         return generateSequence(words.first()) { words.next().takeUnless { it == BreakIterator.DONE } }.toSet()
@@ -92,7 +92,13 @@ internal object Related {
         if (!isChinese(word)) for (suffix in listOf("labs", "research", "technologies")) {
             val phrase = Regex("(?<![\\p{L}\\p{N}])" + Regex.escape("$word $suffix") + "(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
             if (phrase.containsMatchIn(own) && phrase.containsMatchIn(other)) {
-                (phrase.find(firstTitle) ?: phrase.find(secondTitle))?.let { return it.value }
+                for (title in listOf(firstTitle, secondTitle)) {
+                    val match = phrase.find(title) ?: continue
+                    val prefix = Regex("""(?:[A-Z][a-zA-Z0-9-]+ ){0,2}$""").find(title.substring(0, match.range.first))?.value.orEmpty()
+                    val fullName = prefix + match.value
+                    if (fullName.lowercase() in own && fullName.lowercase() in other) return fullName
+                    return match.value
+                }
             }
         }
         return if (word.length <= 24) word else word.take(24) + "…"
@@ -100,7 +106,9 @@ internal object Related {
 
     private val FRAGMENTS = setOf("lab", "labs", "inc", "ltd", "com", "www", "之父")
     private val MONEY = Regex("""(?:[\d.,]+)?[千万亿]*(?:美元|人民币|元|欧元|港元|英镑|日元|%|％)""")
-    private val DOMAIN = Regex("""(?<![\p{L}\p{N}-])(?:[\p{L}\p{N}-]+\.)+(?:com|cn|net|org|io|ai|co)(?![\p{L}\p{N}-])(?:/[^\s]*)?""")
+    private val PRICE = Regex("""(?:[$€£¥]\s*[\d.,]+(?:\s*(?:million|billion|[kmb]))?|[\d.,]+\s*(?:usd|eur|cny|rmb))""")
+    private val DOMAIN_LABEL = Regex("""(?:[\p{L}\p{N}-]+\.)+[a-z]{2,15}""")
+    private val DOMAIN = Regex("""(?:[a-z0-9-]+\.)+(?:com|cn|net|org|io|ai|co|dev|app)(?![a-z0-9-])(?:/[^\s]*)?""")
 
     private fun isChinese(word: String) = word[0] in '\u3400'..'\u9fff'
     private fun latin(text: String): Set<String> = WORDS.findAll(text).map { it.value }.filter { !isChinese(it) }.map { it.trimEnd('.', '-') }.filter { it.length > 2 && it !in COMMON }.toSet()
