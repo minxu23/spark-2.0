@@ -383,6 +383,10 @@ class Connection internal constructor(
     suspend fun known(address: String): ShelfItem? = try { library?.known(address) } catch (_: LocalLibrary.Problem) { null }
 
     fun editor(id: String): DocumentEditor? = library?.let { DocumentEditor(id, this, it) }
+    fun serviceDraftEditor(id: String): DocumentEditor? = session.library?.takeIf {
+        !ended && !isLocal && info.mayWrite && session.connection.value === this
+    }?.let { DocumentEditor(id, this, it, remote = true) }
+
 
     /** Returns what went wrong. */
     suspend fun setArchived(id: String, archived: Boolean): String? = whole {

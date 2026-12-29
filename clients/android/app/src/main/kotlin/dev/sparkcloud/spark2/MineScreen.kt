@@ -37,6 +37,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import dev.sparkcloud.spark2.core.DocumentEditor
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.MobileSession
@@ -82,6 +83,17 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
         if (connection.isLocal) session.library?.let { IntroductionPicker(it, place) }
         Line("保险箱") { place.over = Place.Over.Vault }
         Line("废纸篓") { place.over = Place.Over.Trash }
+    }
+    if (service != null) {
+        var drafts by remember(service) { mutableStateOf(emptyList<DocumentEditor.ServiceDraft>()) }
+        var showDrafts by remember(service) { mutableStateOf(false) }
+        LaunchedEffect(service, place.over) { drafts = DocumentEditor.drafts(service) }
+        if (drafts.isNotEmpty()) Group("服务草稿") {
+            Line(if (showDrafts) "收起草稿" else "查看草稿", "${drafts.size}篇") { showDrafts = !showDrafts }
+            if (showDrafts) drafts.forEach { draft ->
+                Line(draft.title) { place.over = Place.Over.Edit(draft.id, service = service) }
+            }
+        }
     }
     Group("设置") {
         Line("阅读与外观") { place.over = Place.Over.Style }

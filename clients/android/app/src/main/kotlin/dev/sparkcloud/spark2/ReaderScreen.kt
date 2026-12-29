@@ -356,6 +356,7 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
                 if (page.hasWebPictures) entry("把图片存到手机") { session.work { clipper.fetchPictures(page.item.id); page.open() } }
                 entry("编辑") { place.over = Place.Over.Edit(page.item.id) }
             }
+            if (page.canEditServiceArticle) entry("编辑服务文章") { place.over = Place.Over.Edit(page.item.id, page) }
             if (clipper != null && session.episodes != null && state.current.isNotEmpty()) entry("追问…") { place.over = Place.Over.Ask(page.item.id) }
             if (clipper != null) session.episodes?.let { EpisodeActions(page, it, { listening = true }) { menu = false } }
             if (!host.isLocal && host.canChoose) {

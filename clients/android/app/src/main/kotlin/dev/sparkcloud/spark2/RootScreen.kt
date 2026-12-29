@@ -104,7 +104,7 @@ class Place {
         class Web(val page: ReaderPage, val address: String) : Over
         /** The same page, where its site asks the person for a proof. */
         class Proof(val page: ReaderPage, val address: String) : Over
-        data class Edit(val id: String) : Over
+        data class Edit(val id: String, val page: ReaderPage? = null, val service: Connection? = null) : Over
         class Mark(val page: ReaderPage, val id: String, /** What was marked only for this note. */ val made: List<String> = emptyList()) : Over
         class Notes(val page: ReaderPage) : Over
         class Files(val page: ReaderPage) : Over
@@ -291,7 +291,7 @@ class Place {
             Over.Style -> box.putString("over", "style")
             Over.Licenses -> box.putString("over", "licenses")
             is Over.Ask -> { box.putString("over", "ask"); box.putString("id", now.id) }
-            is Over.Edit -> { box.putString("over", "edit"); box.putString("id", now.id) }
+            is Over.Edit -> if (now.page == null && now.service == null) { box.putString("over", "edit"); box.putString("id", now.id) }
             is Over.Tasks, is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, Over.Spending, Over.FocusSettings, Over.Orgs, is Over.OfResearch, null -> Unit
         }
     }
@@ -315,7 +315,8 @@ class Place {
         box.getStringArray("gathering")?.let { (name, of) -> gathering = name; track = of.ifEmpty { null } }
         cloudCategory = box.getString("cloud category").orEmpty()
         for (tab in Tab.entries) box.getStringArray("find ${tab.name}")?.let { (category, source, list, words) -> finds[tab] = Find(ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)), words) }
-        over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "inbox" -> Over.Inbox; "style" -> Over.Style; "licenses" -> Over.Licenses; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); "ask" -> box.getString("id")?.let(Over::Ask); else -> null }
+        over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs
+            "inbox" -> Over.Inbox; "style" -> Over.Style; "licenses" -> Over.Licenses; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); "ask" -> box.getString("id")?.let(Over::Ask); else -> null }
     }
 
     /** The first row of each list when it was last shown. */
@@ -539,10 +540,11 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
                 place.over = null
                 if (saved != over.id) {
                     // The copy has the words of the person, so it is the one to show.
+                    if (over.page != null || over.service != null) session.showLibrary()
                     place.show(ShelfItem.Key(ResourceKind.DOC, saved))
                     tell(context, "已另存为新的一篇")
                 }
-            }) { place.over = null }
+            }, page = over.page, service = over.service) { place.over = null }
             is Place.Over.Mark -> MarkScreen(over.page, over.id, over.made, { place.over = Place.Over.Publish(over) }) { place.over = null }
             is Place.Over.Notes -> NotesScreen(over.page, place) { place.over = null }
             is Place.Over.Files -> FilesScreen(over.page, { place.over = Place.Over.File(over.page, it, over) }) { place.over = null }

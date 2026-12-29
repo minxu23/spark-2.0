@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.sparkcloud.spark2.core.ReaderPage
 import dev.sparkcloud.spark2.core.Clip
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.LinkText
@@ -125,11 +126,18 @@ private fun Part(content: @Composable ColumnScope.() -> Unit) = Column(verticalA
 
 /** Changes the title and the text. */
 @Composable
-fun EditorScreen(connection: Connection, id: String, saved: (String) -> Unit, close: () -> Unit) {
-    val editor = remember(id) { connection.editor(id) } ?: return close()
+fun EditorScreen(connection: Connection, id: String, saved: (String) -> Unit, page: ReaderPage? = null, service: Connection? = null, close: () -> Unit) {
+    val editor = remember(id, connection, page, service) {
+        when {
+            page != null -> page.serviceEditor()
+            service != null -> service.serviceDraftEditor(id)
+            else -> connection.editor(id)
+        }
+    } ?: return close()
     val state by editor.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var leaving by remember { mutableStateOf(false) }
+    var unshare by remember { mutableStateOf(false) }
     LaunchedEffect(editor) { editor.open() }
     LaunchedEffect(state.saved) { state.saved?.let(saved) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { editor.keep() }
@@ -138,19 +146,28 @@ fun EditorScreen(connection: Connection, id: String, saved: (String) -> Unit, cl
     BackHandler(onBack = leave)
     Sheet("编辑", "取消", leave, if (!state.ready || state.conflict) null else ({
         // Above the keyboard, whatever the length of the text.
-        PlainButton(if (state.saving) "正在保存…" else "保存", if (state.saving) Spark.colors.muted else Spark.colors.accent) { if (!state.saving) scope.launch { editor.save() } }
+        PlainButton(if (state.saving) "正在保存…" else "保存", if (state.saving) Spark.colors.muted else Spark.colors.accent) { if (!state.saving) { if (state.shared) unshare = true else scope.launch { editor.save() } } }
     })) {
         state.problem?.let { Note(it) }
         if (!state.ready) { if (state.problem == null) Working("正在读取…"); return@Sheet }
         if (state.resumed) Note("这是上次没有保存的修改。", "放弃，重新读取") { editor.discard(); scope.launch { editor.open() } }
         if (state.conflict) Panel {
             Text("这篇在你编辑时有了新内容，没有直接覆盖。可以把你的修改另存一篇，或放弃修改看最新内容。")
+            state.latest?.let { latest ->
+                Meta("服务当前版本 ${latest.rev} · ${latest.title}")
+                Text(latest.body.take(1200))
+            }
             PlainButton("另存为新的一篇") { scope.launch { editor.saveCopy() } }
             PlainButton("放弃我的修改", Spark.colors.warm) { editor.discard(); scope.launch { editor.open() } }
         }
         Field(state.title, { editor.change(title = it) }, "标题", hint = "标题", locked = state.saving)
         Field(state.body, { editor.change(body = it) }, "正文", hint = "正文，支持 Markdown", lines = 18, locked = state.saving)
     }
+    if (unshare) Question({ unshare = false }, {
+        PlainButton("停止共享并保存") { unshare = false; scope.launch { editor.save(confirmUnshare = true) } }
+    }, { PlainButton("返回") { unshare = false } }, { Text("保存后停止共享？") }, {
+        Text("保存修改后，此版本仅你可见。")
+    })
     if (leaving) Question({ leaving = false }, { PlainButton("留着，下次继续") { leaving = false; if (editor.keep()) close() } },
                              dismissButton = { PlainButton("放弃修改", Spark.colors.warm) { leaving = false; editor.discard(); close() } },
                              title = { Text("修改还没有保存") }, text = { Text("可以留着草稿，下次编辑这篇时接着改。") })

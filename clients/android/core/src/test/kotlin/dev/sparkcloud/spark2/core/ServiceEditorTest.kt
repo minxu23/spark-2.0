@@ -1,0 +1,73 @@
+package dev.sparkcloud.spark2.core
+
+import java.nio.file.Files
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+
+class ServiceEditorTest {
+    private val root = Files.createTempDirectory("spark-service-editor").toFile()
+    @After fun clean() { root.deleteRecursively() }
+
+    @Test fun serverRevisionAndSharingAreCheckedBeforeEditing() = runTest {
+        val service = FakeService().apply {
+            state = "allowed"
+            contents[ID] = content(1, "原文", shared = true)
+        }
+        var writes = 0
+        val session = makeSession(Transport { request ->
+            if (!request.url.endsWith("/v1/put")) service.send(request) else {
+                val body = json.parseToJsonElement(request.body).jsonObject
+                assertFalse("files" in body)
+                assertNotNull(body["request"])
+                writes += 1
+                service.contents[ID] = content(2, body.getValue("body").jsonPrimitive.content)
+                throw ReadingProblem(ReadingProblem.Kind.LOST)
+            }
+        })
+        session.pair()
+        until { session.connection.value != null }
+        val connection = session.connection.value!!
+        val local = LocalLibrary(root, StandardTestDispatcher(testScheduler)) { NOW }
+        val editor = DocumentEditor(ID, connection, local, remote = true)
+        editor.open()
+        assertTrue(editor.state.value.shared)
+        editor.change(body = "修改")
+        editor.save()
+        assertEquals(0, writes)
+        editor.save(confirmUnshare = true)
+        assertNull(editor.state.value.saved)
+        val reopened = DocumentEditor(ID, connection, local, remote = true)
+        reopened.open()
+        assertTrue(reopened.state.value.resumed)
+        reopened.save()
+        assertEquals(ID, reopened.state.value.saved)
+        assertEquals(1, writes)
+
+        val competing = DocumentEditor(ID, connection, local, remote = true)
+        competing.open()
+        competing.change(body = "本机草稿")
+        service.contents[ID] = content(3, "别人窗口里的新正文")
+        competing.save()
+        assertTrue(competing.state.value.conflict)
+        assertEquals("别人窗口里的新正文", competing.state.value.latest?.body)
+        assertEquals(1, writes)
+        competing.saveCopy()
+        val copy = checkNotNull(competing.state.value.saved)
+        assertNotEquals(ID, copy)
+        assertEquals("本机草稿", local.content(copy).body)
+    }
+
+    private fun content(revision: Int, body: String, shared: Boolean = false) = mapOf(
+        "id" to ID, "rev" to revision, "archived" to false, "title" to "文章",
+        "owner" to "owner", "body" to body, "shared" to shared,
+    )
+
+    private companion object {
+        const val ID = "service-article"
+    }
+}

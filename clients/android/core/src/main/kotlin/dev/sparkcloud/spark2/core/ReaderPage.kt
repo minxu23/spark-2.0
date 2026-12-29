@@ -720,6 +720,15 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     }
 
     /** The words of other people never reach the disk. A report of this person may quote them. */
+    val canEditServiceArticle: Boolean get() =
+        !connection.isLocal && !connection.ended && connection.session.connection.value === connection &&
+            connection.info.mayWrite && item.kind == ResourceKind.DOC &&
+            state.value.document?.owner == connection.info.member &&
+            (connection.info.reports.version != 1 || isReport == false)
+
+    fun serviceEditor(): DocumentEditor? = connection.session.library?.takeIf { canEditServiceArticle }
+        ?.let { DocumentEditor(item.id, connection, it, remote = true) }
+
     internal val keepsWords get() = connection.isLocal || state.value.document?.owner == connection.info.member && (item.kind != ResourceKind.DOC || connection.info.reports.version != 1 || isReport == false || isReport == null && item.key in connection.sync.own)
 
     fun setNote(id: String, text: String) = change { record ->

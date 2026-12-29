@@ -88,8 +88,8 @@ internal class WritingClient(private val route: ServiceRoute, private val token:
     }
 
     /** Replaces the text of the person's own article and returns the new revision. The service stops sharing it. Attachments stay unless new ones are given. */
-    suspend fun save(id: String, base: Int, title: String, body: String, files: List<NamedFile>?): Int {
-        val written = call<Written>(Operation.PUT, text(id, base, title, body) + if (files == null) emptyMap() else mapOf("attachments" to fields(files)))
+    suspend fun save(id: String, base: Int, title: String, body: String, files: List<NamedFile>?, request: String = UUID.randomUUID().toString()): Int {
+        val written = call<Written>(Operation.PUT, text(id, base, title, body, request) + if (files == null) emptyMap() else mapOf("attachments" to fields(files)))
         if (written.id != id || written.rev <= base) throw ReadingProblem(Kind.UNREADABLE)
         return written.rev
     }
