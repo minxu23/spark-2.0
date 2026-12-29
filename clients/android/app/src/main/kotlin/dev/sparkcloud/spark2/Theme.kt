@@ -84,16 +84,16 @@ data class SparkColors(
     /** On what opens over a page. */
     val onSheet get() = copy(paper = sheet)
     /** The ground of the chosen page in a bar. */
-    val chosen get() = if (isDark) Color.White.copy(alpha = 0.11f) else ink.copy(alpha = 0.075f)
+    val chosen get() = if (isDark) Color.White.copy(alpha = 0.11f) else accent.copy(alpha = 0.11f)
     /** Below a row that is moved aside: a second choice, and what takes the article away. White words stand on them. */
     val beside get() = if (isDark) Color(0xFF55564F) else Color(0xFF64635E)
     val grave get() = if (isDark) Color(0xFF8F3A2C) else Color(0xFFA33A2A)
 }
 
 private val cloud = SparkColors(
-    paper = Color(0xFFF0EEE9), side = Color(0xFFE2E0D9), soft = Color(0xFFFBFAF6), bar = Color(0xFFFBFAF6), sheet = Color(0xFFF0EEE9),
-    ink = Color(0xFF292A28), muted = Color(0xFF64635E), rule = Color(0xFFD9D7D2), accent = Color(0xFF1A4394), control = Color(0xFF155BD7),
-    track = Color(0xFFC6C3BB), hit = Color(0xFFD5DFF0), swipe = Color(0xFF1A4394))
+    paper = Color(0xFFF9F8F7), side = Color(0xFFE4EDFE), soft = Color(0xFFFAFBFE), bar = Color(0xFFFEFEFE), sheet = Color(0xFFF9F8F7),
+    ink = Color(0xFF15243D), muted = Color(0xFF475B78), rule = Color(0xFFD7DFEB), accent = Color(0xFF254783), control = Color(0xFF155BD7),
+    track = Color(0xFFBBC9DE), hit = Color(0xFFD5E3FA), swipe = Color(0xFF254783))
 private val cloudNight = SparkColors(
     paper = Color(0xFF202227), side = Color(0xFF363A40), soft = Color(0xFF2B2E34), bar = Color(0xFF363A40), sheet = Color(0xFF2B2E34),
     ink = Color(0xFFEBEBEE), muted = Color(0xFFB6BAC2), rule = Color(0xFF40444B), accent = Color(0xFF8DAEF0), control = Color(0xFF779CE0),

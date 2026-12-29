@@ -42,7 +42,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.sparkcloud.spark2.core.Palette
 import dev.sparkcloud.spark2.core.ReadingStyle
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -105,7 +104,6 @@ fun StyleChoices(appearance: Appearance) {
     }
     Panel {
         Choices("外观", appearance.look.title, DayNight.entries, { it.title }) { appearance.look = it }
-        Choices("主题", appearance.palette.title, Palette.entries, { it.title }) { appearance.palette = it }
         Choices("文章底色", style.sheet.title, ReadingStyle.Sheet.entries, { it.title }) { appearance.style = style.copy(sheet = it) }
     }
     PlainButton("恢复默认版式") { appearance.style = ReadingStyle() }

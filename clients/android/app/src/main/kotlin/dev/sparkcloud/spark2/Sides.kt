@@ -100,6 +100,7 @@ import dev.sparkcloud.spark2.core.usedTags
 /** A page behind 「复盘」. */
 sealed interface Side {
     data object Notes : Side
+    data object RecentReads : Side
     data object Reports : Side
     data object Topics : Side
     /** The topics of one kind, or only those with a single article. */
@@ -125,6 +126,7 @@ sealed interface Side {
     val saved: String
         get() = when (this) {
             Notes -> "notes"
+            RecentReads -> "recent reads"
             Reports -> "reports"
             Topics -> "topics"
             Alike -> "alike"
@@ -146,6 +148,7 @@ sealed interface Side {
             val name = saved.substringAfter(' ', "")
             return when (saved.substringBefore(' ')) {
                 "notes" -> Notes
+                "recent" -> if (name == "reads") RecentReads else null
                 "reports" -> Reports
                 "topics" -> Topics
                 "alike" -> Alike
@@ -206,6 +209,7 @@ fun SidePage(connection: Connection, place: Place, look: Side, covered: Boolean)
     val beside = listOf("读书笔记" to Side.Notes, "复盘报告" to Side.Reports).map { (title, one) -> Sibling(title, one == look) { if (one != look) place.turn(one) } }
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         when (look) {
+            Side.RecentReads -> RecentReads(connection, place) { SubTop("最近阅读", back) }
             Side.Notes -> Noted(connection, place) { SubTop("读书笔记", back, beside) { PictureButton(R.drawable.search, "搜索") { place.search(ShelfFilter(list = ShelfFilter.Collected.NOTES)) } } }
             Side.Reports -> Reports(connection, place, covered) { SubTop("复盘报告", back, beside) { PictureButton(R.drawable.search, "搜索") { place.search(ShelfFilter(category = "报告")) } } }
             Side.Topics -> AllTopics(connection, place) { SubTop("主题", back) { PictureButton(R.drawable.search, "搜索") { place.searchTopics() } } }
@@ -220,6 +224,21 @@ fun SidePage(connection: Connection, place: Place, look: Side, covered: Boolean)
             is Side.Judgement -> JudgementPage(place, look, back)
             is Side.Focus -> if (look.name == Side.Focus.ORGS) OrgPage(connection, place, back) else TopicPage(connection, place, look.name, back)
         }
+    }
+}
+
+@Composable
+private fun ColumnScope.RecentReads(connection: Connection, place: Place, top: @Composable () -> Unit) {
+    val stamp by connection.store.stamp.collectAsStateWithLifecycle()
+    val changes by connection.changes.collectAsStateWithLifecycle()
+    var items by remember(connection) { mutableStateOf<List<ShelfItem>?>(null) }
+    LaunchedEffect(connection, stamp, changes) { items = connection.opened(most = 40) }
+    top()
+    val opened = items
+    Lines {
+        if (opened == null) item { Inset { Working("正在读取…") } }
+        else if (opened.isEmpty()) item { Inset { Note("暂无最近阅读。") } }
+        else items(opened, { it.key }) { item -> Entry(item.title) { place.open = item.key } }
     }
 }
 

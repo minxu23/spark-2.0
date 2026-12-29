@@ -75,11 +75,11 @@ import androidx.compose.runtime.key
 import dev.sparkcloud.spark2.core.ResearchProject
 
 /** A row of a page below its blue top, at most as wide as the others. */
-private fun Modifier.row() = widthIn(max = 708.dp).fillMaxWidth()
+private fun Modifier.row() = widthIn(max = Blue.widest).fillMaxWidth()
 
 @Composable
 private fun PartTitle(title: String, first: Boolean = false, end: @Composable () -> Unit = {}) =
-    Row(Modifier.widthIn(max = Blue.widest).fillMaxWidth().padding(horizontal = Blue.MARGIN.dp).padding(top = if (first) 20.dp else 14.dp).heightIn(min = 40.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    Row(Modifier.widthIn(max = Blue.widest).fillMaxWidth().padding(horizontal = Blue.margin).padding(top = if (first) 20.dp else 14.dp).heightIn(min = 40.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Text(title, Modifier.semantics { heading() }, style = Spark.heading)
         end()
     }
@@ -87,7 +87,7 @@ private fun PartTitle(title: String, first: Boolean = false, end: @Composable ()
 /** One rounded ground for a few lines. */
 @Composable
 private fun Card(content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.row().padding(horizontal = Blue.MARGIN.dp).clip(RoundedCornerShape(16.dp)).background(Spark.colors.soft), content = content)
+    Column(Modifier.row().padding(horizontal = Blue.margin).clip(RoundedCornerShape(16.dp)).background(Spark.colors.soft), content = content)
 
 @Composable
 private fun CardRow(title: String, detail: String = "", isLast: Boolean = false, open: () -> Unit) = Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(horizontal = 14.dp)) {
@@ -167,7 +167,7 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
         }, Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), place.todayRows, contentPadding = PaddingValues(bottom = if (picked == null) LocalRoom.current else 100.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 item("top") {
-                    BlueTop("今天", buttons, { isCard, top -> rings(isCard, top) }, bar = if (asks) ({ BlueField("提问，或交代一件事", send = true) { place.tidy() } }) else null) {
+                    BlueTop("今天", buttons, bar = if (asks) ({ BlueField("提问，或交代一件事", send = true) { place.tidy() } }) else null) {
                         Status(connection, place, if (isEmpty) "暂无资料" else unread?.let { if (it > 0) "${it}篇未读" else "全部已读" }, hasBrief = edition?.kind == Edition.Kind.BRIEF)
                         Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp, bottom = 8.dp).clipToBounds()) {
                             if (isEmpty) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -191,9 +191,9 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
                 if (asksLibrary) item("sync") { Inset { LibrarySyncQuestion(session) } }
                 if (isEmpty) {
                     item("begin") { PartTitle("开始", first = true) }
-                    item("begin feed") { Entry("添加订阅", R.drawable.feed) { place.want = Place.Want.FEED; place.over = Place.Over.Feeds } }
-                    item("begin link") { Entry("粘贴链接", R.drawable.link) { place.want = Place.Want.LINK; place.over = Place.Over.Add } }
-                    item("begin note") { Entry("新建随手记", R.drawable.pen) { place.want = Place.Want.NOTE; place.over = Place.Over.Add } }
+                    item("begin feed") { Entry("添加订阅", R.drawable.feed, margin = Blue.margin) { place.want = Place.Want.FEED; place.over = Place.Over.Feeds } }
+                    item("begin link") { Entry("粘贴链接", R.drawable.link, margin = Blue.margin) { place.want = Place.Want.LINK; place.over = Place.Over.Add } }
+                    item("begin note") { Entry("新建随手记", R.drawable.pen, margin = Blue.margin) { place.want = Place.Want.NOTE; place.over = Place.Over.Add } }
                 }
                 if (begun.isNotEmpty()) {
                     item("begun title") { PartTitle("继续阅读", first = true) }
@@ -264,7 +264,7 @@ private val LATER = ShelfFilter(list = ShelfFilter.Collected.LATER)
 
 /** What one meeting or programme brought stands as one line, which opens it. */
 @Composable
-private fun BatchRow(batch: Arrival.Batch, open: () -> Unit) = Column(Modifier.row().clickable(role = Role.Button, onClick = open).padding(horizontal = Blue.MARGIN.dp)) {
+private fun BatchRow(batch: Arrival.Batch, open: () -> Unit) = Column(Modifier.row().clickable(role = Role.Button, onClick = open).padding(horizontal = Blue.margin)) {
     Column(Modifier.padding(top = 13.dp, bottom = 14.dp), Arrangement.spacedBy(6.dp)) {
         Text(batch.name + "，新增" + batch.count + if (batch.category == "会议") "个议题" else "期", style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 4, overflow = TextOverflow.Ellipsis)
         Row { Text(batch.category, Modifier.weight(1f), Spark.colors.muted, style = Spark.meta); Meta(shortDay(batch.updated)) }
@@ -276,7 +276,7 @@ private fun BatchRow(batch: Arrival.Batch, open: () -> Unit) = Column(Modifier.r
 @Composable
 private fun Resumed(connection: Connection, item: ShelfItem, show: () -> Unit) {
     val part = (connection.part(item) * 100).toInt().let { if (connection.part(item) > 0) it.coerceIn(1, 100) else 0 }
-    Column(Modifier.row().clickable(role = Role.Button, onClick = show).padding(horizontal = Blue.MARGIN.dp).semantics(mergeDescendants = true) {}) {
+    Column(Modifier.row().clickable(role = Role.Button, onClick = show).padding(horizontal = Blue.margin).semantics(mergeDescendants = true) {}) {
         Column(Modifier.padding(top = 13.dp, bottom = 14.dp), Arrangement.spacedBy(6.dp)) {
             Text(item.title, style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 4, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -316,7 +316,7 @@ fun ShelfOverview(connection: Connection, place: Place, covered: Boolean) {
         }, Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), place.shelfRows, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
                 item("top") {
-                    BlueTop("书架", buttons, { isCard, top -> drapes(isCard, top) },
+                    BlueTop("书架", buttons,
                             bar = { BlueField("搜索", R.drawable.search) { place.search() } }) {
                         val tiles = buildList {
                             if (connection.hasLists) add(TileData("星标", R.drawable.star, lists?.starred?.toString().orEmpty()) { place.open(ShelfFilter(list = ShelfFilter.Collected.STARRED)) })
@@ -331,7 +331,7 @@ fun ShelfOverview(connection: Connection, place: Place, covered: Boolean) {
                         Column(Modifier.padding(top = 30.dp), Arrangement.spacedBy(14.dp)) {
                             tiles.chunked(2).forEach { pair ->
                                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
-                                    pair.forEach { BlueTile(it.title, it.icon, it.words, Modifier.weight(1f), it.open) }
+                                    pair.forEach { PaperTile(it.title, it.icon, it.words, Modifier.weight(1f), run = it.open) }
                                     if (pair.size < 2) Spacer(Modifier.weight(1f))
                                 }
                             }
@@ -394,7 +394,7 @@ private fun words(facets: ShelfFacets, filter: ShelfFilter): String {
 /** Two buttons beside each other, under the card of the categories. */
 @Composable
 private fun Pair2(content: @Composable RowScope.() -> Unit) =
-    Row(Modifier.row().padding(horizontal = Blue.MARGIN.dp).padding(top = 16.dp), Arrangement.spacedBy(10.dp), content = content)
+    Row(Modifier.row().padding(horizontal = Blue.margin).padding(top = 16.dp), Arrangement.spacedBy(10.dp), content = content)
 
 // 复盘
 
@@ -437,7 +437,7 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
     BluePage(rows, covered, "复盘", buttons) {
         LazyColumn(Modifier.fillMaxSize(), rows, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
             item("top") {
-                BlueTop("复盘", buttons, { isCard, top -> silk(isCard, top) }, open = lead.open, openName = "打开${lead.name}",
+                BlueTop("复盘", buttons, open = lead.open, openName = "打开${lead.name}",
                         bar = if (session.episodes != null) ({ BlueField(total?.let { "向${it}篇资料提问" } ?: "提问", R.drawable.review_discuss, send = true) { place.talk() } }) else null) {
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                         Text(lead.name, Modifier.weight(1f), onBlue, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -451,7 +451,7 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                 }
             }
             item("doors") {
-                Row(Modifier.row().padding(horizontal = Blue.MARGIN.dp).padding(top = 16.dp), Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.row().padding(horizontal = Blue.margin).padding(top = 16.dp), Arrangement.spacedBy(12.dp)) {
                     Door("读书笔记", R.drawable.notes, back?.noted?.toString().orEmpty(), Modifier.weight(1f)) { place.look(Side.Notes) }
                     Door("复盘报告", R.drawable.report, back?.reports?.toString().orEmpty(), Modifier.weight(1f)) { place.look(Side.Reports) }
                 }
@@ -508,7 +508,7 @@ private fun Door(title: String, icon: Int, count: String, modifier: Modifier, op
 /** A card of the latest few, with the way to all of them below. */
 @Composable
 private fun Recent(title: String, add: String?, onAdd: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.row().padding(horizontal = Blue.MARGIN.dp).padding(top = 12.dp).clip(RoundedCornerShape(18.dp)).background(Spark.colors.soft).padding(horizontal = 16.dp)) {
+    Column(Modifier.row().padding(horizontal = Blue.margin).padding(top = 12.dp).clip(RoundedCornerShape(18.dp)).background(Spark.colors.soft).padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.Bold, style = Spark.row)
             if (add != null) Box(Modifier.size(44.dp).clickable(role = Role.Button, onClick = onAdd), Alignment.Center) { Icon(painterResource(R.drawable.add), add, Modifier.size(20.dp), Spark.colors.accent) }

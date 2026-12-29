@@ -17,22 +17,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -41,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -58,8 +60,6 @@ import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.ReaderPage
 import dev.sparkcloud.spark2.core.ReadingSection
 import dev.sparkcloud.spark2.core.ShelfFilter
-import dev.sparkcloud.spark2.core.ShelfItem
-import kotlinx.coroutines.launch
 
 /** What there is room for. */
 enum class Shape {
@@ -134,7 +134,7 @@ private val TOP = 64.dp
 
 /** A page with what is recommended and the categories beside it, on the inner screen of a phone that folds. */
 @Composable
-internal fun Beside(connection: Connection, place: Place, isShelf: Boolean, /** Whether the page has such a column while the screen lies flat. */ hasAside: Boolean, page: @Composable () -> Unit) {
+internal fun Beside(connection: Connection, place: Place, /** Whether the page has such a column while the screen lies flat. */ hasAside: Boolean, page: @Composable () -> Unit) {
     val shape = place.shape
     if (!shape.isInner) return page()
     val low = LocalRoom.current
@@ -149,8 +149,9 @@ internal fun Beside(connection: Connection, place: Place, isShelf: Boolean, /** 
                     Box(Modifier.weight(1f)) {
                         CompositionLocalProvider(LocalTop provides TopRoom(if (shown) wide else 0.dp, if (hasAside) ({ PictureButton(R.drawable.aside, if (shown) "收起右栏" else "显示右栏") { place.aside = !shown } }) else null, isCard = true), content = page)
                     }
-                    if (shown) Column(Modifier.width(wide).padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + TOP)) {
-                        Row { VerticalDivider(color = Spark.colors.rule); Suggestions(connection, place, isShelf, Modifier.padding(horizontal = 18.dp), low) }
+                    if (shown) Row(Modifier.width(wide).background(Spark.colors.paper)) {
+                        VerticalDivider(color = Spark.colors.rule)
+                        OverviewRail(connection, place, Modifier.padding(horizontal = 24.dp).padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + TOP), low)
                     }
                 }
             }
@@ -159,57 +160,76 @@ internal fun Beside(connection: Connection, place: Place, isShelf: Boolean, /** 
                 Row(Modifier.fillMaxSize()) {
                     Box(Modifier.width(left)) { CompositionLocalProvider(LocalTop provides TopRoom(whole - left, null, isCard = true), content = page) }
                     CreaseLine(isUpright = true)
-                    Column(Modifier.weight(1f).padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + TOP)) { Suggestions(connection, place, isShelf, Modifier.padding(start = 8.dp, end = 26.dp), low) }
+                    if (hasAside) OverviewRail(connection, place, Modifier.weight(1f).padding(start = 8.dp, end = 26.dp)
+                        .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + TOP), low)
+                    else Box(Modifier.weight(1f))
                 }
             }
             else -> Column(Modifier.fillMaxSize()) {
                 Box(Modifier.height(high * place.crease - GAP / 2)) { CompositionLocalProvider(LocalRoom provides 21.dp, LocalTop provides TopRoom(0.dp, null, isCard = true), content = page) }
                 CreaseLine(isUpright = false)
-                Suggestions(connection, place, isShelf, Modifier.padding(horizontal = 28.dp), low, isApart = true)
+                if (hasAside) OverviewRail(connection, place, Modifier.padding(horizontal = 28.dp), low, twoColumns = true)
             }
         }
     }
 }
 
-/** What to read next, and where else there is something. */
+private val shelfEntries = listOf(
+    "剪藏" to R.drawable.link,
+    "随手记" to R.drawable.pen,
+    "会议" to R.drawable.meeting,
+    "播客" to R.drawable.podcast,
+    "论文" to R.drawable.report,
+    "信息" to R.drawable.contents,
+    "报告" to R.drawable.notes,
+)
+
 @Composable
-private fun Suggestions(connection: Connection, place: Place, isShelf: Boolean, modifier: Modifier, low: Dp, /** Both parts beside each other. */ isApart: Boolean = false) {
-    val scope = rememberCoroutineScope()
-    val stamp by connection.store.stamp.collectAsStateWithLifecycle()
-    val changes by connection.changes.collectAsStateWithLifecycle()
-    val picks by connection.picks.collectAsStateWithLifecycle()
-    val facets by connection.facets.state.collectAsStateWithLifecycle()
-    val opened by produceState(emptyList<ShelfItem>(), connection, isShelf, stamp, changes) { if (isShelf) value = connection.opened() }
-    LaunchedEffect(connection, stamp, changes) {
-        connection.pick()
-        if (connection.hasFacets) connection.facets.load()
+private fun OverviewRail(connection: Connection, place: Place, modifier: Modifier, bottom: Dp, twoColumns: Boolean = false) {
+    fun openReview(side: Side) {
+        place.tab = Place.Tab.REVIEW
+        place.open = null
+        place.endSearch()
+        place.leaveLooks()
+        place.look(side)
     }
-    val chosen: @Composable () -> Unit = {
-        val all = picks.orEmpty()
-        if (all.isNotEmpty()) {
-            SideTitle("推荐") { if ((facets.value?.lists?.unread ?: 0) > 3) PlainLink("换一批") { scope.launch { connection.pick(others = true) } } }
-            all.forEach { SideItem(it.item, place) }
+
+    val collection: @Composable () -> Unit = {
+        RailHeading("收藏")
+        if (connection.hasLists) {
+            for ((list, icon) in listOf(ShelfFilter.Collected.STARRED to R.drawable.star, ShelfFilter.Collected.LATER to R.drawable.later)) {
+                val filter = ShelfFilter(list = list)
+                SideLine(filter.title, icon = icon, isNow = place.tab == Place.Tab.SHELF && place.part == filter && place.look == null) { place.open(filter) }
+            }
+        }
+        val onReview = place.tab == Place.Tab.REVIEW
+        SideLine("读书笔记", icon = R.drawable.notes, isNow = onReview && place.look == Side.Notes) { openReview(Side.Notes) }
+        SideLine("最近阅读", icon = R.drawable.review_reading, isNow = onReview && place.look == Side.RecentReads) { openReview(Side.RecentReads) }
+    }
+    val shelves: @Composable () -> Unit = {
+        if (connection.hasFacets) {
+            RailHeading("书架")
+            shelfEntries.forEach { (name, icon) ->
+                val filter = ShelfFilter(category = name)
+                SideLine(name, icon = icon, isNow = place.tab == Place.Tab.SHELF && place.part == filter && place.look == null) { place.open(filter) }
+            }
         }
     }
-    val other: @Composable () -> Unit = {
-        if (isShelf) {
-            if (opened.isNotEmpty()) { SideTitle("最近打开"); opened.forEach { SideItem(it, place) } }
-        } else if (connection.hasFacets) {
-            SideTitle("分类")
-            val counts = facets.value?.categories.orEmpty().associateBy { it.name }
-            // The lower half of the screen is wide and not high.
-            (GATHERED + LISTED).chunked(if (isApart) 2 else 1).forEach { names -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) { names.forEach { name -> Box(Modifier.weight(1f)) {
-                SideLine(name, counts[name]?.unread?.takeIf { it > 0 }?.toString()) { place.tab = Place.Tab.SHELF; place.open = null; place.endSearch(); place.leaveLooks(); place.open(ShelfFilter(category = name)) }
-            } }; if (isApart && names.size == 1) Box(Modifier.weight(1f)) } }
-        }
+
+    if (twoColumns) Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = bottom)) { collection() }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = bottom)) { shelves() }
+    } else Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = bottom)) {
+        collection()
+        if (connection.hasFacets) HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Spark.colors.rule)
+        shelves()
     }
-    if (isApart) Row(modifier.fillMaxWidth(), Arrangement.spacedBy(48.dp)) {
-        for (part in if (isShelf) listOf(other, chosen) else listOf(chosen, other)) Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = low)) { part() }
-    } else Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = low)) {
-        if (isShelf) other()
-        chosen()
-        if (!isShelf) other()
-    }
+}
+
+@Composable
+private fun RailHeading(title: String) {
+    Text(title, Modifier.padding(start = 10.dp, top = 5.dp, bottom = 6.dp).semantics { heading() },
+        color = Spark.colors.muted, style = Spark.sub)
 }
 
 @Composable
@@ -219,15 +239,10 @@ internal fun SideTitle(title: String, end: @Composable () -> Unit = {}) = Row(Mo
 }
 
 @Composable
-private fun SideItem(item: ShelfItem, place: Place) = Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { place.show(item.key) }.padding(vertical = 9.dp), Arrangement.spacedBy(3.dp)) {
-    Text(item.title, style = Spark.note, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
-    Meta(listOfNotNull(item.category?.ifEmpty { null }, item.source?.ifEmpty { null }).distinct().joinToString("，"))
-}
-
-@Composable
-internal fun SideLine(title: String, detail: String? = null, isNow: Boolean = false, indent: Int = 0, run: () -> Unit) =
+internal fun SideLine(title: String, detail: String? = null, isNow: Boolean = false, indent: Int = 0, icon: Int? = null, run: () -> Unit) =
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(if (isNow) Spark.colors.chosen else Color.Transparent).clickable(role = Role.Button, onClick = run).semantics { selected = isNow }.heightIn(min = 44.dp).padding(horizontal = 10.dp, vertical = 6.dp).padding(start = 10.dp * indent),
         Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        if (icon != null) Icon(painterResource(icon), null, Modifier.size(17.dp), if (isNow) Spark.colors.accent else Spark.colors.muted)
         Text(title, Modifier.weight(1f), if (isNow) Spark.colors.accent else Spark.colors.ink, style = Spark.note, fontWeight = if (isNow) FontWeight.SemiBold else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         detail?.let { Meta(it) }
     }

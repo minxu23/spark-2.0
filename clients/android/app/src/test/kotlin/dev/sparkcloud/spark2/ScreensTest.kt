@@ -436,7 +436,7 @@ let x = 1
         screen.onNodeWithText("我的").performClick()
         screen.onNodeWithText("阅读与外观").performScrollTo().performClick()
         waitFor("恢复默认版式")
-        screen.runOnUiThread { app.appearance.palette = Palette.FOREST }
+        screen.runOnUiThread { app.appearance.look = DayNight.DARK }
         shot("67-settings")
     }
 
@@ -493,7 +493,7 @@ let x = 1
         collect("从机柜到电网", towers)
         waitFor("从机柜到电网")
         screen.onNodeWithText("复盘").assertIsDisplayed()
-        waitFor("分类")
+        waitFor("收藏")
         shot("f1-today")
         screen.onNodeWithContentDescription("搜索").assertIsDisplayed()
         screen.onNodeWithContentDescription("收起右栏").assertIsDisplayed()
@@ -534,10 +534,31 @@ let x = 1
         shot("f9b-open-alone")
     }
 
+    @Test @Config(qualifiers = "zh-rCN-w820dp-h900dp-xhdpi")
+    fun theInnerRailPutsCollectionsBeforeTheOrderedShelfCategories() {
+        start()
+        waitFor("收藏")
+        val nodes = listOf("收藏", "星标", "稍后再读", "读书笔记", "最近阅读",
+            "书架", "剪藏", "随手记", "会议", "播客", "论文", "信息", "报告")
+        val railStart = screen.onRoot().fetchSemanticsNode().boundsInRoot.width * 0.65f
+        val positions = nodes.map { name ->
+            screen.onAllNodesWithText(name).fetchSemanticsNodes()
+                .first { it.boundsInRoot.left > railStart }.boundsInRoot.top
+        }
+        assertEquals(positions.sorted(), positions)
+        assertEquals(nodes.size, positions.distinct().size)
+        screen.onNodeWithText("剪藏").performClick()
+        waitFor("这里还没有资料")
+        click("复盘")
+        waitFor("最近的研究")
+        waitFor("收藏")
+        shot("default-appearance-review")
+    }
+
     @Test @Config(qualifiers = "zh-rCN-w832dp-h750dp-land-xhdpi") fun onATableTheLowerHalfHasTheButtons() {
         start()
         collect("从机柜到电网", towers)
-        waitFor("分类")
+        waitFor("收藏")
         fold(isUpright = false)
         // The categories can be ready before the new article appears.
         waitFor("从机柜到电网")
@@ -1030,7 +1051,7 @@ let x = 1
         start()
         waitFor("夜里读的文章")
         fun ground() = picture().getPixel(3, 1480)
-        assertEquals(0xFFF0EEE9.toInt(), ground())
+        assertEquals(colors(Palette.CLOUD, false).paper.toArgb(), ground())
         screen.runOnUiThread { app.appearance.look = DayNight.DARK }
         screen.waitForIdle()
         assertEquals(0xFF202227.toInt(), ground())
@@ -1046,19 +1067,20 @@ let x = 1
         shot("93-night-style")
         screen.onNodeWithText("外观").performClick()
         shot("94-night-menu")
-        screen.onNodeWithText("浅色").performClick()
+        screen.onNodeWithText("云淡风轻").performClick()
         screen.waitForIdle()
         assertEquals(DayNight.LIGHT, app.appearance.look)
     }
 
-    @Test fun everyPaletteColoursAllOfSpark() {
+    @Test fun theDefaultAppearancesColourAllOfSpark() {
         start()
         val id = collect("智能体权限的设计方法", made)
         collect("企业智能体权限管理", "另一篇。")
         val page = app.session.openLibrary()!!.page(ShelfItem.Key(ResourceKind.DOC, id))!!
         fun everyLook(name: String) {
-            for (palette in dev.sparkcloud.spark2.core.Palette.entries) for (look in listOf(DayNight.LIGHT, DayNight.DARK)) {
-                screen.runOnUiThread { app.appearance.palette = palette; app.appearance.look = look }
+            val palette = Palette.CLOUD
+            for (look in listOf(DayNight.LIGHT, DayNight.DARK)) {
+                screen.runOnUiThread { app.appearance.look = look }
                 screen.waitForIdle()
                 val colors = colors(palette, look == DayNight.DARK)
                 assertEquals("$palette $look", colors.paper.toArgb(), picture().getPixel(3, if (name == "today") 1480 else 300))

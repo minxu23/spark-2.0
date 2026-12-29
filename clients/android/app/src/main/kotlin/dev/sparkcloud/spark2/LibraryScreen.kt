@@ -78,7 +78,7 @@ fun Listing(connection: Connection, place: Place, covered: Boolean, other: (@Com
             val media = shelf && connection.isLocal && place.part?.let {
                 it.category in listOf("会议", "播客") && it == ShelfFilter(category = it.category)
             } == true
-            Beside(connection, place, shelf, !media && (look == null || look == Side.Notes || look == Side.Reports || look == Side.Topics), list)
+            Beside(connection, place, !media && (look == null || look == Side.Notes || look == Side.RecentReads || look == Side.Reports || look == Side.Topics), list)
         } else key(find) { if (find.isForTopics) TopicSearch(connection, place, find, covered) else SearchScreen(connection, place, find, covered) }
     }
 
@@ -129,7 +129,7 @@ fun Status(connection: Connection, place: Place, count: String?, hasBrief: Boole
     val (words, color, open) = line
     // On the blue all words are white. One that tells of trouble has a sign before it.
     val isTrouble = color == Spark.colors.warm
-    val shown = if (color == onBlueFaint) onBlueFaint else onBlue
+    val shown = if (isTrouble) color else onBlueFaint
     Row(Modifier.fillMaxWidth().then(if (open == null) Modifier else Modifier.clickable(role = Role.Button, onClick = open)).heightIn(min = 30.dp),
         Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
         Text((if (isTrouble) "⚠ " else "") + words, Modifier.weight(1f, fill = false), shown, style = Spark.status, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -158,8 +158,8 @@ fun SearchButton(title: String = "搜索", icon: Int = R.drawable.search, open: 
 
 /** One line that leads to another page. */
 @Composable
-fun Entry(title: String, icon: Int? = null, detail: String = "", /** What it is, below its name. */ about: String = "", open: () -> Unit) =
-    Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(horizontal = 21.dp)) {
+fun Entry(title: String, icon: Int? = null, detail: String = "", /** What it is, below its name. */ about: String = "", margin: androidx.compose.ui.unit.Dp = 21.dp, open: () -> Unit) =
+    Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(horizontal = margin)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
             if (icon != null) Icon(painterResource(icon), null, Modifier.size(20.dp), Spark.colors.accent)
             Column(Modifier.weight(1f).padding(vertical = if (about.isEmpty()) 0.dp else 9.dp), Arrangement.spacedBy(2.dp)) {
