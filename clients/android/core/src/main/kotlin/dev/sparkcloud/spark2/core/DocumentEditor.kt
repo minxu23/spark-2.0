@@ -22,7 +22,7 @@ class DocumentEditor internal constructor(private val id: String, private val co
         val resumed: Boolean = false,
         /** The article to show. */
         val saved: String? = null, val shared: Boolean = false,
-        val latest: LocalLibrary.Content? = null,
+        val latest: LocalLibrary.Content? = null, val baseRevision: Int? = null, val sourceMissing: Boolean = false,
     )
 
     @Serializable
@@ -55,20 +55,26 @@ class DocumentEditor internal constructor(private val id: String, private val co
         } catch (problem: ReadingProblem) {
             connection.session.check(problem, connection)
             if (draft != null && connection.session.connection.value === connection && !connection.ended &&
-                (problem.kind == ReadingProblem.Kind.UNREACHABLE || problem.isLost)) {
+                (problem.kind == ReadingProblem.Kind.UNREACHABLE || problem.isLost || (remote && problem.isRefusal(404)))) {
                 base = draft.base
                 original = LocalLibrary.Content("", "", base)
-                _state.value = State(draft.title, draft.body, ready = true, problem = "当前离线，可以继续写草稿。联网后才能保存到服务。", resumed = true)
+                val missing = problem.isRefusal(404)
+                _state.value = State(draft.title, draft.body, ready = true,
+                    problem = if (missing) "服务原文已不在，可以把草稿正文另存到本机。" else "当前离线，可以继续写草稿。联网后才能保存到服务。",
+                    resumed = true, baseRevision = base, sourceMissing = missing)
                 return
             }
             return _state.update { it.copy(problem = MobileSession.message(problem)) }
         } catch (problem: LocalLibrary.Problem) {
             return _state.update { it.copy(problem = problem.words) }
         }
-        base = draft?.base ?: original.rev
-        _state.value = State(draft?.title ?: original.title, draft?.body ?: original.body, ready = true, resumed = draft != null,
-                             conflict = draft != null && draft.base != original.rev, shared = shared,
-                             latest = original.takeIf { draft != null && draft.base != original.rev })
+        val recovered = remote && draft != null && draft.title.trim() == original.title && draft.body == original.body
+        if (recovered) file.delete()
+        val pending = draft.takeUnless { recovered }
+        base = pending?.base ?: original.rev
+        val changed = pending != null && pending.base != original.rev
+        _state.value = State(pending?.title ?: original.title, pending?.body ?: original.body, ready = true, resumed = pending != null,
+                             conflict = changed, shared = shared, latest = original.takeIf { changed }, baseRevision = base.takeIf { remote })
     }
 
     fun change(title: String = state.value.title, body: String = state.value.body) {
@@ -110,11 +116,13 @@ class DocumentEditor internal constructor(private val id: String, private val co
             throw ReadingProblem(ReadingProblem.Kind.REFUSED, 403)
         }
         val current = connection.client.content(id)
-        if (current.id != id || current.archived || current.owner != connection.info.member || current.body == null ||
+        if (current.id != id || current.owner != connection.info.member || current.body == null ||
             connection.ended || connection.session.connection.value !== connection) {
             throw ReadingProblem(ReadingProblem.Kind.REFUSED, 403)
         }
-        if (connection.info.reports.version == 1 && connection.client.isReport(id)) {
+        if (current.archived) throw ReadingProblem(ReadingProblem.Kind.REFUSED, 404)
+        if ((connection.info.reports.version == 1 && connection.client.isReport(id)) ||
+            connection.ended || connection.session.connection.value !== connection) {
             throw ReadingProblem(ReadingProblem.Kind.REFUSED, 403)
         }
         return current
@@ -154,8 +162,11 @@ class DocumentEditor internal constructor(private val id: String, private val co
         val draft = state.value
         if (!remote) library.duplicate(id, draft.title, draft.body)
         else {
-            val current = readRemote()
-            val files = current.attachments.orEmpty().map { file ->
+            val current = try { readRemote() } catch (problem: ReadingProblem) {
+                if (!draft.sourceMissing || !problem.isRefusal(404)) throw problem
+                null
+            }
+            val files = current?.attachments.orEmpty().map { file ->
                 val bytes = try { java.util.Base64.getDecoder().decode(file.data) } catch (_: IllegalArgumentException) {
                     throw ReadingProblem(ReadingProblem.Kind.UNREADABLE)
                 }
@@ -188,6 +199,8 @@ class DocumentEditor internal constructor(private val id: String, private val co
                 val current = try { readRemote() } catch (_: ReadingProblem) { null }
                 current?.let(::conflict)
                 _state.update { it.copy(saving = false, conflict = true, problem = "服务上的文章已变更。") }
+            } else if (remote && problem.isRefusal(404)) {
+                _state.update { it.copy(saving = false, sourceMissing = true, problem = "服务原文已不在，可以把草稿正文另存到本机。") }
             } else {
                 connection.session.check(problem, connection)
                 _state.update { it.copy(saving = false, problem = MobileSession.message(problem)) }

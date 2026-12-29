@@ -127,13 +127,18 @@ private fun Part(content: @Composable ColumnScope.() -> Unit) = Column(verticalA
 /** Changes the title and the text. */
 @Composable
 fun EditorScreen(connection: Connection, id: String, saved: (String) -> Unit, page: ReaderPage? = null, service: Connection? = null, close: () -> Unit) {
-    val editor = remember(id, connection, page, service) {
+    val paired by (LocalContext.current.applicationContext as SparkApp).session.connection.collectAsStateWithLifecycle()
+    val editor = remember(id, connection, page, service, paired.takeIf { page != null || service != null }) {
         when {
             page != null -> page.serviceEditor()
             service != null -> service.serviceDraftEditor(id)
             else -> connection.editor(id)
         }
-    } ?: return close()
+    }
+    if (editor == null) {
+        LaunchedEffect(Unit) { close() }
+        return
+    }
     val state by editor.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var leaving by remember { mutableStateOf(false) }
@@ -144,18 +149,20 @@ fun EditorScreen(connection: Connection, id: String, saved: (String) -> Unit, pa
     DisposableEffect(editor) { onDispose { editor.keep() } }
     val leave = { if (editor.isChanged) leaving = true else close() }
     BackHandler(onBack = leave)
-    Sheet("编辑", "取消", leave, if (!state.ready || state.conflict) null else ({
+    Sheet("编辑", "取消", leave, if (!state.ready || state.conflict || state.sourceMissing) null else ({
         // Above the keyboard, whatever the length of the text.
         PlainButton(if (state.saving) "正在保存…" else "保存", if (state.saving) Spark.colors.muted else Spark.colors.accent) { if (!state.saving) { if (state.shared) unshare = true else scope.launch { editor.save() } } }
     })) {
         state.problem?.let { Note(it) }
         if (!state.ready) { if (state.problem == null) Working("正在读取…"); return@Sheet }
         if (state.resumed) Note("这是上次没有保存的修改。", "放弃，重新读取") { editor.discard(); scope.launch { editor.open() } }
-        if (state.conflict) Panel {
+        if (state.sourceMissing) PlainButton("将草稿正文另存到本机") { scope.launch { editor.saveCopy() } }
+        if (state.conflict && !state.sourceMissing) Panel {
             Text("这篇在你编辑时有了新内容，没有直接覆盖。可以把你的修改另存一篇，或放弃修改看最新内容。")
+            state.baseRevision?.let { Meta("草稿基于服务版本 $it") }
             state.latest?.let { latest ->
                 Meta("服务当前版本 ${latest.rev} · ${latest.title}")
-                Text(latest.body.take(1200))
+                Text(latest.body)
             }
             PlainButton("另存为新的一篇") { scope.launch { editor.saveCopy() } }
             PlainButton("放弃我的修改", Spark.colors.warm) { editor.discard(); scope.launch { editor.open() } }

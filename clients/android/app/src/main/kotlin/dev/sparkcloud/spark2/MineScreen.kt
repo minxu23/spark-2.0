@@ -84,14 +84,14 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
         Line("保险箱") { place.over = Place.Over.Vault }
         Line("废纸篓") { place.over = Place.Over.Trash }
     }
-    if (service != null) {
+    service?.let { remote ->
         var drafts by remember(service) { mutableStateOf(emptyList<DocumentEditor.ServiceDraft>()) }
         var showDrafts by remember(service) { mutableStateOf(false) }
-        LaunchedEffect(service, place.over) { drafts = DocumentEditor.drafts(service) }
+        LaunchedEffect(service, place.over) { drafts = DocumentEditor.drafts(remote) }
         if (drafts.isNotEmpty()) Group("服务草稿") {
             Line(if (showDrafts) "收起草稿" else "查看草稿", "${drafts.size}篇") { showDrafts = !showDrafts }
             if (showDrafts) drafts.forEach { draft ->
-                Line(draft.title) { place.over = Place.Over.Edit(draft.id, service = service) }
+                Line(draft.title) { place.over = Place.Over.Edit(draft.id, service = remote) }
             }
         }
     }

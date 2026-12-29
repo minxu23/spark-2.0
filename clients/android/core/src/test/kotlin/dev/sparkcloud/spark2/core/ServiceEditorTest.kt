@@ -22,7 +22,7 @@ class ServiceEditorTest {
         val session = makeSession(Transport { request ->
             if (!request.url.endsWith("/v1/put")) service.send(request) else {
                 val body = json.parseToJsonElement(request.body).jsonObject
-                assertFalse("files" in body)
+                assertFalse("attachments" in body)
                 assertNotNull(body["request"])
                 writes += 1
                 service.contents[ID] = content(2, body.getValue("body").jsonPrimitive.content)
@@ -43,7 +43,9 @@ class ServiceEditorTest {
         assertNull(editor.state.value.saved)
         val reopened = DocumentEditor(ID, connection, local, remote = true)
         reopened.open()
-        assertTrue(reopened.state.value.resumed)
+        assertFalse(reopened.state.value.resumed)
+        assertFalse(reopened.state.value.conflict)
+        assertEquals("修改", reopened.state.value.body)
         reopened.save()
         assertEquals(ID, reopened.state.value.saved)
         assertEquals(1, writes)
@@ -60,6 +62,30 @@ class ServiceEditorTest {
         val copy = checkNotNull(competing.state.value.saved)
         assertNotEquals(ID, copy)
         assertEquals("本机草稿", local.content(copy).body)
+    }
+
+    @Test fun archivedServiceDocumentStillAllowsRecoveryOfItsDraftText() = runTest {
+        val service = FakeService().apply {
+            state = "allowed"
+            contents[ID] = content(1, "原文")
+        }
+        val session = makeSession(service)
+        session.pair()
+        until { session.connection.value != null }
+        val connection = session.connection.value!!
+        val local = LocalLibrary(root, StandardTestDispatcher(testScheduler)) { NOW }
+        val editor = DocumentEditor(ID, connection, local, remote = true)
+        editor.open()
+        editor.change(body = "草稿正文")
+        assertTrue(editor.keep())
+        service.contents[ID] = content(2, "原文") + ("archived" to true)
+        val reopened = DocumentEditor(ID, connection, local, remote = true)
+        reopened.open()
+        assertTrue(reopened.state.value.sourceMissing)
+        reopened.saveCopy()
+        val copy = checkNotNull(reopened.state.value.saved)
+        assertEquals("草稿正文", local.content(copy).body)
+        assertFalse(service.operations.contains("put"))
     }
 
     private fun content(revision: Int, body: String, shared: Boolean = false) = mapOf(
