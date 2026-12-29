@@ -313,7 +313,7 @@ private fun Resumed(connection: Connection, item: ShelfItem, show: () -> Unit) {
         Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(vertical = 10.dp),
             Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Text(item.title, Modifier.weight(1f), style = Spark.row, maxLines = 4, overflow = TextOverflow.Ellipsis)
-            if (part > 0) Meta("$part%")
+            if (part > 0) Meta("读到$part%")
         }
         RowDivider()
     }

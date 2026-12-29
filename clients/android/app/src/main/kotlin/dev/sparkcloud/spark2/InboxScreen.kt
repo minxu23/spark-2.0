@@ -33,7 +33,7 @@ internal fun InboxScreen(session: MobileSession, place: Place) {
     val row = rows.firstOrNull { it.id == selected }
     var adding by rememberSaveable { mutableStateOf(false) }
     var loadedDraft by rememberSaveable { mutableStateOf<String?>(null) }
-    var draft by remember { mutableStateOf<Inbox.Draft?>(null) }
+    var draft by remember(row, connection) { mutableStateOf<Inbox.Draft?>(null) }
     var title by rememberSaveable { mutableStateOf("") }
     var text by rememberSaveable { mutableStateOf("") }
     var address by rememberSaveable { mutableStateOf("") }
@@ -69,14 +69,14 @@ internal fun InboxScreen(session: MobileSession, place: Place) {
         catch (_: Exception) { problem = "收件箱暂时读不出来。" }
     }
     LaunchedEffect(row, connection) {
-        draft = null
-        row?.let {
+        row?.takeIf { it.readable }?.let {
             try {
-                draft = inbox.draft(it)
+                val loaded = inbox.draft(it) ?: return@LaunchedEffect
+                draft = loaded
                 val version = "${it.id}:${it.revision}"
                 if (loadedDraft != version) {
-                    title = draft?.title.orEmpty()
-                    text = draft?.body.orEmpty()
+                    title = loaded.title
+                    text = loaded.body
                     loadedDraft = version
                 }
             } catch (stopped: CancellationException) { throw stopped }
