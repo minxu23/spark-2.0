@@ -109,7 +109,8 @@ class Inbox internal constructor(private val session: MobileSession, private val
         check(entry.rev == row.revision)
         val whole = checkNotNull(library.whole(row.id))
         val local = checkNotNull(session.openLibrary())
-        val id = local.collect(Clip(whole.title, text = whole.body, files = whole.files, id = row.id), keepBody = true)
+        val id = checkNotNull(session.library).collect(Clip(whole.title, text = whole.body, files = whole.files, id = row.id), keepBody = true)
+        local.changed(id)
         record(row.id, Submission(Target("local", "", "", ""), row.id, null, entry.rev, id))
         refreshRows()
         id
