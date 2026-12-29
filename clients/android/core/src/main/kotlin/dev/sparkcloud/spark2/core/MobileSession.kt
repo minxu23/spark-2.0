@@ -178,7 +178,10 @@ class Connection internal constructor(
 
     /** The person saved this article here, which made it private. */
     internal fun renamed(key: ShelfItem.Key, title: String, rev: Int) {
-        known[key]?.let { known[key] = it.copy(title = title, rev = rev, updated = session.now(), shared = false) }
+        // The next document or list answer supplies the stored timestamp.
+        val item = known[key] ?: return
+        if (rev < item.rev) return
+        known[key] = item.copy(title = title, rev = rev, shared = false)
     }
 
     private fun known(key: ShelfItem.Key): ShelfItem? = known[key] ?: ((lists.values + searches.values).map { it.state.value.items } + listOf(today.state.value.items, brief.state.value.value?.let { it.items + listOfNotNull(it.edition) }.orEmpty()))

@@ -19,6 +19,19 @@ class MobileSessionTest {
     private val service = FakeService()
     private val store = MemoryStore()
 
+    @Test fun cachedRenameKeepsShelfTimeAndIgnoresAnOlderRevision() = runTest {
+        val connection = connect(service).connection.value!!
+        val row = item("article").copy(rev = 4, updated = 100, summary = "已有摘要", shared = true)
+        connection.remember(listOf(row), NOW)
+
+        connection.renamed(row.key, "新标题", 5)
+        val renamed = row.copy(title = "新标题", rev = 5, shared = false)
+        assertEquals(renamed, connection.listed(row))
+
+        connection.renamed(row.key, "旧标题", 4)
+        assertEquals(renamed, connection.listed(row))
+    }
+
     @Test fun openingALinkContactsNobodyUntilConfirmed() = runTest {
         val session = makeSession(service)
         session.open(FakeService.link())

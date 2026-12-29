@@ -499,10 +499,15 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val entry = named(id, present = true)
         // The service allows longer ones. Nobody shortened it here.
         val clean = title.trim().let { if (it == entry.title) it else it.firstPoints(TITLE_LIMIT) }
+        val original = text(entry)
+        val sameBody = SparkText.normalizeLineEndings(original) == SparkText.normalizeLineEndings(body)
         when {
             // The same again, after the app was ended before it heard of the first time.
-            entry.title == clean && text(entry) == body -> entry.rev
+            entry.title == clean && sameBody -> entry.rev
             entry.rev != base -> throw Problem(Problem.Kind.CHANGED)
+            sameBody -> replace(entry, clean, original) {
+                it.copy(updated = entry.updated, summary = entry.summary, isEdited = true)
+            }.rev
             else -> replace(entry, clean, body) { it.copy(isEdited = true) }.rev
         }
     }

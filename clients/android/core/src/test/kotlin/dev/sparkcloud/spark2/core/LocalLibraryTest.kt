@@ -208,6 +208,43 @@ class LocalLibraryTest {
         assertTrue(library().content(id).body.endsWith("网页正文"))
     }
 
+    @Test fun renameKeepsTheArticleInItsPlaceAndPreservesItsSummary() = runTest {
+        val library = library()
+        val original = "旧正文\r\n\r\n第二段"
+        val entry = LocalLibrary.Entry(id = "older", title = "甲", rev = 1, created = time,
+            updated = time, summary = "已有摘要")
+        library.make(entry, original)
+        val connection = connection(library)
+        time += 60
+        val newer = connection.collect(Clip("乙", text = "新文章"))
+        assertEquals(listOf(newer, entry.id), connection.ids())
+
+        time += 60
+        val editor = connection.editor(entry.id)!!.apply { open() }
+        editor.change(title = "新标题", body = SparkText.normalizeLineEndings(original))
+        editor.save()
+        assertEquals(entry.id, editor.state.value.saved)
+        val reopened = library()
+        val renamed = reopened.entry(entry.id)!!
+        assertEquals(2, renamed.rev)
+        assertEquals("新标题", renamed.title)
+        assertEquals(entry.updated, renamed.updated)
+        assertEquals(entry.summary, renamed.summary)
+        assertEquals(original, reopened.content(entry.id).body)
+        assertEquals(listOf(newer, entry.id), connection.ids())
+        assertEquals(2, reopened.save(entry.id, entry.rev, renamed.title, original))
+        refused(LocalLibrary.Problem.Kind.CHANGED) {
+            reopened.save(entry.id, entry.rev, "过时标题", original)
+        }
+
+        time += 60
+        assertEquals(3, reopened.save(entry.id, renamed.rev, renamed.title, "改写后的正文。"))
+        val edited = reopened.entry(entry.id)!!
+        assertEquals(time, edited.updated)
+        assertEquals("改写后的正文。", edited.summary)
+        assertEquals(listOf(entry.id, newer), connection(reopened).ids())
+    }
+
     @Test fun unsavedWordsSurviveANewStart() = runTest {
         val connection = connection()
         val id = connection.collect(Clip("甲", text = "原文"))
