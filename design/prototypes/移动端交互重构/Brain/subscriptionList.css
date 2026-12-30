@@ -1,0 +1,30 @@
+.subscribeTop,.subscriptionInbox,.subFilters,.subFilters>div,.subChoice,.subRow{display:flex;align-items:center}
+.subscribeTop,.subscriptionInbox,.subFilters{justify-content:space-between}
+.subscribeTop{gap:18px;margin:5px 0 12px}
+#screen .subscribeTop .searchbox{min-width:0;margin:0}
+.subscribeTop>.link{flex:none}
+.subscriptionInbox{min-height:58px;padding:0 15px;background:var(--tint);border-radius:13px;gap:6px}
+.subscriptionInbox strong{font-size:16px;font-weight:500}
+.subscriptionInbox .link:last-child{font-size:14px}
+.subFilters{border-bottom:1px solid var(--line);margin-top:13px;gap:4px;min-height:50px}
+.subFilters>div{gap:22px}
+.subChoice{min-width:44px;min-height:44px;gap:6px;color:var(--sub);font-size:14px;white-space:nowrap}
+.subChoice span{font-size:13px;font-variant-numeric:tabular-nums}
+.subChoice[aria-pressed=true]{color:var(--blue);font-weight:600}
+.subRange{margin:2px 0}
+.subRow{text-align:left;width:100%;gap:12px;padding:15px 0;min-height:74px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.subRow strong{font-size:16px;line-height:1.5;font-weight:500}
+.subRow svg{color:var(--sub);flex-shrink:0}
+.subByline,.subTail{font-size:13px;color:var(--sub);line-height:1.65;display:block}
+.subByline{margin-top:3px}
+.subTail{text-align:right;flex:none}
+.subWaiting{color:var(--blue);display:block;font-weight:500;font-size:14px}
+#screen .subRow+.link{min-height:54px}
+#screen .subFilters .ico{margin-right:-8px}
+.phone .subFilters>div,.duo .subFilters>div{gap:16px}
+.phone.narrow .subFilters>div{gap:11px}
+.phone.narrow .subChoice{font-size:13px;gap:4px}
+.phone.narrow .subRow{gap:7px}
+.phone.narrow .subByline,.phone.narrow .subTail{font-size:12px}
+@media(hover:hover){.subRow:hover{background:var(--wash)}}
+

@@ -5,6 +5,16 @@ import SwiftUI
 let appearance = Appearance()
 
 extension Color {
+    static func sparkPair(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in UIColor(hex: traits.userInterfaceStyle == .dark ? dark : light) })
+    }
+
+    static var sparkStar: Color { .sparkPair(0xFFCA05, 0xFFDA10) }
+    static var sparkGreen: Color { .sparkPair(0x007252, 0x5EE2B6) }
+    static var sparkAmber: Color { .sparkPair(0xA54A00, 0xFFB064) }
+    static var sparkPurple: Color { .sparkPair(0x7840C6, 0xC4A1FF) }
+
+
     static func tone(_ tone: Tone) -> Color { .tone(tone, of: appearance.palette) }
 
     /// Lies under what is chosen, and is the ground of a button.
@@ -308,5 +318,21 @@ struct Shading: UIViewRepresentable {
             super.didMoveToWindow()
             window?.overrideUserInterfaceStyle = style
         }
+    }
+}
+
+/// Reserved for the single next step in a collection or subscription sheet.
+struct SubscriptionAction: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.medium))
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .foregroundStyle(Color.sparkPair(0xFFFFFF, 0x111C30))
+            .background(Color.sparkPair(0x1758BB, 0x95BDFF), in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(.rect)
+            .opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.42)
     }
 }

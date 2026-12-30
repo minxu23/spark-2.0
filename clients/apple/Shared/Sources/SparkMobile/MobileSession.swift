@@ -676,7 +676,7 @@ public extension ShelfItem {
     private var replaced: SavedDevice?
 
     public init(store: any DeviceStore, notes: URL? = nil, library: LocalLibrary? = nil, mac: (any DeviceStore)? = nil, cable: CableLink? = nil, readPage: Clipper.Read? = nil,
-                loadFeed: Subscriptions.Load? = nil,
+                loadFeed: Subscriptions.Load? = nil, reviewPodcasts: Bool = false,
                 keys: any KeyStore = KeychainKeys(service: "com.minxu.spark2.models"), askModel: @escaping Assistant.Load = Assistant.network,
                 hear: @escaping Listener.Hear = Listener.hear, send: @escaping SparkTransport.Send = SparkTransport.send,
                 pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
@@ -686,7 +686,7 @@ public extension ShelfItem {
         self.send = send
         self.pause = pause
         let load = loadFeed ?? (readPage == nil ? Subscriptions.network : Clipper.noLoad)
-        subscriptions = library.map { Subscriptions(library: $0, load: load) }
+        subscriptions = library.map { Subscriptions(library: $0, load: load, reviewPodcasts: reviewPodcasts) }
         episodes = library.map { Episodes(library: $0, assistant: Assistant(folder: $0.root, keys: keys, load: askModel), load: load, hear: hear) }
         self.mac = library.flatMap { library in mac.map { MacSync(library: library, device: $0, cable: cable, send: send, pause: pause) } }
         subscriptions?.session = self

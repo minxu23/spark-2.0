@@ -4,53 +4,376 @@ import SwiftUI
 
 struct MineView: View {
     let connection: Connection
+    @StudyLanguage private var t
+    @Environment(MobileSession.self) private var session
+    @Environment(Inbox.self) private var inbox
+    @Environment(Vault.self) private var vault
+    @Environment(Place.self) private var place
+    @Environment(SparkChrome.self) private var chrome
+    @Environment(CatalogState.self) private var catalog
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.sparkMargin) private var margin
+    @Environment(\.sparkForm) private var form
+    @State private var path = [AccountRoute]()
+    @State private var adding = false
+
+    private enum AccountRoute: String {
+        case subscriptions, jobs, inbox, drafts, tasks, following, tracking, mac, service, sync
+        case progress, device, vault, settings, style, assistant, costs, about
+    }
+
+    private var service: Connection? { connection.isLocal ? session.connection : connection }
+    private var draftOwners: [Connection] {
+        if let service, service !== connection { return [connection, service] }
+        return [connection]
+    }
+    private var draftCount: Int { draftOwners.reduce(0) { $0 + $1.drafts.drafts.count } }
+    private var facets: ShelfFacets? { connection.facets.problem == nil ? connection.facets.value : nil }
+    private var subscriptions: Subscriptions? { connection.isLocal ? session.subscriptions : nil }
+    private var episodes: Episodes? { connection.isLocal ? session.episodes : nil }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            VStack(spacing: 0) {
+                SparkPageHeader(connection.isLocal ? t("本机资料库", "On this device") : connection.service.title) {
+                    Button { path.append(.settings) } label: {
+                        Image(systemName: "slider.horizontal.3").font(.system(size: 18))
+                            .frame(width: 44, height: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(t("全部设置", "All settings"))
+                    .accessibilityIdentifier("spark.mine.settings")
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 15) {
+                        stats
+                        notices
+                        content
+                        following
+                        devices
+                        records
+                        preferences
+                        AccountGroup {
+                            link(.about, t("关于 Spark", "About Spark"), "info.circle", value: t("版本与许可", "Version & licenses"))
+                        }.padding(.top, 12)
+                    }
+                    .padding(.horizontal, margin)
+                    .padding(.top, 12)
+                    .padding(.bottom, 30)
+                }
+                .accessibilityIdentifier("spark.mine")
+                .refreshable { if connection.hasFilters { await connection.facets.load() } }
+            }
+            .sparkHomeColumn(.mine)
+            .background(Color.tone(.paper))
+            .navigationDestination(for: AccountRoute.self) { route in
+                destination(route)
+                    .toolbar(.visible, for: .navigationBar)
+                    .toolbarBackground(Color.tone(.paper), for: .navigationBar)
+            }
+        }
+        .environment(\.inMineStack, true)
+        .tint(Color.tone(.accent))
+        .task(id: connection.id) {
+            if connection.hasFilters, connection.facets.value == nil { await connection.facets.load() }
+        }
+        .sheet(isPresented: $adding) { AddServiceView().environment(session) }
+    }
+
+    private var stats: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) { totalStat; starStat }
+                    HStack(spacing: 0) { laterStat; noteStat }
+                }
+            } else {
+                HStack(spacing: 0) {
+                    totalStat
+                    starStat.overlay(alignment: .leading) { statDivider }
+                    laterStat.overlay(alignment: .leading) { statDivider }
+                    noteStat.overlay(alignment: .leading) { statDivider }
+                }
+            }
+        }
+        .padding(.vertical, form == .duo ? 14 : 12)
+        .overlay(alignment: .top) { Rule() }
+        .overlay(alignment: .bottom) { Rule() }
+    }
+
+    @ViewBuilder private var statDivider: some View {
+        if form == .duo {
+            Color.tone(.rule).frame(width: 1, height: 26).allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+
+    private var totalStat: some View {
+        stat(t("资料", "Materials"), count: facets?.total, id: "all") { showShelf(.all) }
+    }
+
+    private var starStat: some View {
+        stat(t("星标", "Starred"), count: facets?.lists.map { connection.count(.starred, service: $0.starred) },
+             id: "starred", color: .sparkAmber, enabled: connection.hasLists) { showShelf(.starred) }
+    }
+
+    private var laterStat: some View {
+        stat(t("稍后再读", "Read later"), count: facets?.lists.map { connection.count(.later, service: $0.later) },
+             id: "later", color: .tone(.accent), enabled: connection.hasLists) { showShelf(.later) }
+    }
+
+    private var noteStat: some View {
+        stat(t("笔记", "Notes"), count: facets?.lists.map { connection.count(.notes, service: $0.notes) } ?? connection.store.noted,
+             id: "notes", color: .sparkGreen) {
+            if connection.hasLists { showShelf(.notes) } else { path.append(.progress) }
+        }
+    }
+
+    private func stat(_ title: String, count: Int?, id: String, color: Color = .tone(.ink),
+                      enabled: Bool = true, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            AccountStat(title: title, count: count, color: color)
+                .frame(maxWidth: .infinity, minHeight: 55)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityIdentifier("spark.mine.stat." + id)
+    }
+
+    @ViewBuilder private var notices: some View {
+        if let notice = session.notice {
+            AccountNotice(text: notice) {
+                Button(t("知道了", "Dismiss"), action: session.clearNotice).buttonStyle(RoomyButton())
+            }
+        }
+        if let service, service.expiresSoon() {
+            AccountNotice(text: t("设备授权将在 \(AccountServiceView.expiry(service)) 到期。", "Device access expires on \(AccountServiceView.expiry(service)).")) {
+                Button(t("重新配对", "Pair again")) { adding = true }.buttonStyle(RoomyButton())
+            }
+        }
+    }
+
+    private var content: some View {
+        AccountGroup(t("内容", "Content")) {
+            if let subscriptions {
+                link(.subscriptions, t("订阅管理", "Subscriptions"), "dot.radiowaves.left.and.right",
+                     value: t("\(subscriptions.feeds.count.formatted()) 个来源", "\(subscriptions.feeds.count.formatted()) sources"),
+                     color: .sparkAmber)
+            }
+            if let episodes {
+                link(.jobs, t("整理任务", "Processing jobs"), "list.bullet.rectangle",
+                     value: episodes.open.isEmpty ? t("无进行中", "None active") : t("\(episodes.open.count.formatted()) 项进行中", "\(episodes.open.count.formatted()) active"),
+                     color: .sparkGreen)
+            }
+            link(.inbox, t("待提交", "Outbox"), "tray.and.arrow.up", value: inbox.waiting == 0 ? t("无", "None") : inbox.waiting.formatted(),
+                 color: .tone(form == .duo ? .signal : .muted))
+            if let service, service.hasTasks {
+                link(.tasks, t("任务中心", "Service tasks"), "list.clipboard", value: service.service.title)
+            }
+            if draftCount > 0 {
+                link(.drafts, t("没保存的修改", "Unsaved edits"), "square.and.pencil", value: draftCount.formatted())
+            }
+        }
+    }
+
+    @ViewBuilder private var following: some View {
+        if connection.isLocal || connection.hasBrief || connection.hasLists {
+            AccountGroup(t("关注与跟踪", "Following")) {
+                link(.following, t("我的关注", "My follows"), "star.fill", color: .sparkStar)
+                if let subscriptions {
+                    link(.tracking, t("跟踪设置", "Tracking settings"), "clock",
+                         value: subscriptions.isAutomatic ? t("打开时检查", "Check on open") : t("手动", "Manual"))
+                }
+            }
+        }
+    }
+
+    private var devices: some View {
+        AccountGroup(t("设备与服务", "Devices and services")) {
+            if let mac = session.mac {
+                link(.mac, t("我的 Mac", "My Mac"), "desktopcomputer", value: macStatus(mac),
+                     color: .tone(form == .duo ? .signal : .muted))
+            }
+            link(.service, service == nil ? t("连接 Team 或 Cloud", "Connect Team or Cloud") : t("已连接服务", "Connected service"),
+                 "cloud", value: service?.service.title)
+            if service != nil {
+                let sync = session.librarySync
+                link(.sync, t("资料库同步", "Library sync"), "arrow.triangle.2.circlepath",
+                     value: sync?.isPossible == true ? (sync?.isOn == true ? t("开启", "On") : t("关闭", "Off")) : t("不可用", "Unavailable"))
+            }
+        }
+    }
+
+    private func macStatus(_ mac: MacSync) -> String {
+        if let progress = mac.progress { return "\(progress.done.formatted()) / \(progress.all.formatted())" }
+        if mac.problem != nil || mac.isAsked { return t("需要处理", "Needs attention") }
+        if mac.isWaiting || mac.isWorking { return t("正在同步", "Syncing") }
+        if mac.isAway { return t("离线", "Offline") }
+        return mac.isPaired ? t("已连接", "Connected") : t("未配对", "Unpaired")
+    }
+
+    private var records: some View {
+        AccountGroup(t("资料管理", "Library management")) {
+            link(.progress, t("笔记与进度", "Notes and progress"), "note.text",
+                 value: t("\(connection.store.noted.formatted()) 篇有笔记", "\(connection.store.noted.formatted()) with notes"))
+            if session.hasLibrary {
+                link(.device, t("本机数据", "On-device data"), "internaldrive",
+                     value: connection.isLocal ? facets.map { t("\($0.total.formatted()) 篇", "\($0.total.formatted()) items") } : nil)
+            }
+            if let cloud = connection.cloudWords {
+                Button { showShelf(.cloud) } label: {
+                    AccountRow(label: t("云端与下载", "Cloud and downloads"), icon: "cloud.and.arrow.down", value: cloud, chevron: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("spark.mine.cloud")
+            }
+            link(.vault, t("保险箱", "Vault"), vault.isOpen ? "lock.open" : "lock",
+                 value: vault.count == nil ? nil : vault.isOpen ? t("已解锁", "Unlocked") : t("已锁定", "Locked"))
+        }
+    }
+
+    private var preferences: some View {
+        AccountGroup(t("设置", "Settings")) {
+            preferenceLinks
+        }
+    }
+
+    @ViewBuilder private var preferenceLinks: some View {
+        link(.style, t("阅读与外观", "Reading and appearance"), "sun.max",
+             value: scheme == .dark ? t("深色", "Dark") : t("浅色", "Light"))
+        if let episodes {
+            link(.assistant, t("助手与模型", "Assistant and model"), "sparkles",
+                 value: episodes.assistant.choice.map { ModelChoice.short($0.model) } ?? t("未设置", "Not set"))
+        }
+        link(.costs, t("联网与花费", "Network and costs"), "slider.horizontal.3")
+    }
+
+    private func link(_ route: AccountRoute, _ label: String, _ icon: String, value: String? = nil,
+                      color: Color = .tone(.muted)) -> some View {
+        NavigationLink(value: route) {
+            AccountRow(label: label, icon: icon, value: value, color: color, chevron: true)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("spark.mine." + route.rawValue)
+    }
+
+    // Resolve each destination independently so the view builder does not infer one large conditional type.
+    private func destination(_ route: AccountRoute) -> AnyView {
+        switch route {
+        case .subscriptions:
+            guard let subscriptions else { return AnyView(EmptyView()) }
+            return AnyView(SubscriptionsView(subscriptions: subscriptions, leave: { path.removeAll() }))
+        case .jobs:
+            guard let episodes else { return AnyView(EmptyView()) }
+            return AnyView(JobsView(episodes: episodes))
+        case .inbox:
+            let target = service ?? connection
+            return AnyView(InboxView(connection: target).id(target.id))
+        case .drafts:
+            return AnyView(AccountDraftsView(owners: draftOwners))
+        case .tasks:
+            guard let service, service.hasTasks else { return AnyView(EmptyView()) }
+            return AnyView(TasksView(connection: service).id(service.id))
+        case .following:
+            return AnyView(AccountPage(t("我的关注", "My follows")) {
+                FollowingPanel(connection: connection)
+            })
+        case .tracking:
+            guard let subscriptions else { return AnyView(EmptyView()) }
+            return AnyView(AccountTrackingView(subscriptions: subscriptions, manage: { path.append(.subscriptions) }))
+        case .mac:
+            if let mac = session.mac, mac.isPaired { return AnyView(MacView(mac: mac)) }
+            return AnyView(AccountMacView(mac: session.mac, pair: { adding = true }))
+        case .service:
+            return AnyView(AccountServiceView(pair: { adding = true }))
+        case .sync:
+            return AnyView(LibrarySyncView())
+        case .progress:
+            if connection.hasLists {
+                return AnyView(AccountProgressView(connection: connection, showList: { list in showShelf(list) }))
+            }
+            return AnyView(AccountProgressView(connection: connection, showList: nil))
+        case .device:
+            return AnyView(AccountDeviceView(connection: connection))
+        case .vault:
+            return AnyView(VaultPage().sparkDetailColumn(.plainRows))
+        case .settings:
+            return AnyView(AllSettingsView(connection: connection))
+        case .style:
+            return AnyView(StyleView(sample: true))
+        case .assistant:
+            guard let episodes else { return AnyView(EmptyView()) }
+            return AnyView(AssistantView(assistant: episodes.assistant))
+        case .costs:
+            return AnyView(SpendingPage().formPage(appearance.palette).sparkDetailColumn(.form).centred())
+        case .about:
+            return AnyView(AccountAboutView())
+        }
+    }
+
+    private func showShelf(_ list: ShelfFilter.Collected) {
+        let filter = ShelfFilter(list: list)
+        if place.tab == .mine, !path.isEmpty { path.removeAll() }
+        if chrome.panelOpen, chrome.form != .pad { chrome.closePanel() }
+        catalog.source = nil
+        catalog.original = nil
+        place.keptSteps = nil
+        place.steps = GatheredSteps()
+        place.searching = false
+        place.search = list == .cloud ? "" : connection.list(filter).query
+        place.open(filter)
+    }
+}
+
+private struct AccountStat: View {
+    let title: String
+    let count: Int?
+    let color: Color
+    @ScaledMetric(relativeTo: .title3) private var numberSize: CGFloat = 22
+    @ScaledMetric(relativeTo: .footnote) private var labelSize: CGFloat = 13
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Text(count?.formatted() ?? "—")
+                .font(.system(size: numberSize, weight: .medium)).monospacedDigit()
+                .foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.65)
+            Text(title).font(.system(size: labelSize))
+                .foregroundStyle(Color.tone(.muted)).multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 3)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(count?.formatted() ?? "—")
+    }
+}
+
+// The full settings form keeps the existing service, device and data controls together.
+private struct AllSettingsView: View {
+    let connection: Connection
     @Environment(MobileSession.self) private var session
     @Environment(Inbox.self) private var inbox
     @State private var adding = false
     @State private var size: (count: Int, bytes: Int)?
     @State private var editor: DocumentEditor?
-    @Environment(Place.self) private var place
-    @Environment(\.isPhone) private var isPhone
-
-    /// On a wide window the notes, the settings and what is about the app stand in a column of their own, as on the other pages.
-    private var isSplit: Bool { !isPhone && place.showsColumn }
 
     var body: some View {
-        NavigationStack {
-            CardForm {
-                if let notice = session.notice {
-                    Section {
-                        Text(simplified: notice)
-                        Button("知道了", action: session.clearNotice)
-                    }.listRowBackground(Color.tone(.soft))
-                }
-                if let service, service.expiresSoon() {
-                    Section {
-                        Text("这台设备的授权将在\(service.expiryDate)到期。请在到期前重新配对。").foregroundStyle(Color.tone(.warm))
-                        Button("重新配对") { adding = true }
-                    }
-                    .listRowBackground(Color.tone(.soft))
-                }
-                if connection.isLocal { library } else { alone }
-            }
-            .labeledContentStyle(QuietContent()).fontWeight(.medium)
-            .formPage(appearance.palette)
-            // The same width and margins as the three other pages.
-            .modifier(PageMargins())
-            .frame(maxWidth: BlueTopMeasure.widest).frame(maxWidth: .infinity).background(Color.tone(.paper).ignoresSafeArea())
-            .besideColumn(!isPhone, topped: false) {
-                CardForm { if connection.isLocal { kept } else { keptAlone } }
-                    .labeledContentStyle(QuietContent()).fontWeight(.medium)
-                    .formPage(appearance.palette)
-                    // The same margins as the main column, so the cards of the two line up.
-                    .modifier(PageMargins()).background(Color.tone(.paper, of: appearance.palette).ignoresSafeArea())
-            }
-            .columnButton()
-            .mainPage("我的", hasColumn: !isPhone) { ToolbarItemGroup { } }
-            .task(id: connection.facets.value?.total) { if connection.isLocal { size = await session.librarySize() } }
+        CardForm {
+            if connection.isLocal { library } else { alone }
         }
+        .labeledContentStyle(QuietContent()).fontWeight(.medium)
+        .formPage(appearance.palette)
+        .modifier(PageMargins())
+        .sparkDetailColumn()
+        .frame(maxWidth: BlueTopMeasure.widest)
+        .frame(maxWidth: .infinity)
+        .background(Color.tone(.paper))
+        .smallTitle("全部设置")
+        .subPage()
+        .task(id: connection.facets.value?.total) { if connection.isLocal { size = await session.librarySize() } }
         .sheet(isPresented: $adding) { AddServiceView().environment(session) }
         .sheet(item: $editor) { EditorView(editor: $0) }
+        .onChange(of: session.connection?.id) { editor = nil }
     }
 
     /// The service that was connected, whether or not its library is the one shown.
@@ -81,7 +404,7 @@ struct MineView: View {
         drafts
         if let sync = session.librarySync, sync.isPossible, let title = service?.service.title { LibrarySyncSection(sync: sync, service: title) }
         if let mac = session.mac { MacSection(mac: mac) { adding = true } }
-        if !isSplit { NotesSection(connection: connection) }
+        NotesSection(connection: connection)
         Section {
             if let service {
                 CardLink { ServicePage().subPage() } label: {
@@ -105,17 +428,13 @@ struct MineView: View {
             CardHead("服务")
         }
         .listRowBackground(Color.tone(.soft))
-        if !isSplit { kept(withNotes: false) }
+        preferences
     }
 
-    /// What goes to the column: the notes, the settings and what is about the app.
-    private var kept: some View { kept(withNotes: true) }
-
-    @ViewBuilder private func kept(withNotes: Bool) -> some View {
-        if withNotes { NotesSection(connection: connection) }
+    @ViewBuilder private var preferences: some View {
         Section {
             CardLink("阅读与外观") { StyleView(sample: true).subPage() }
-            CardLink("联网与花费") { SpendingPage().subPage() }
+            CardLink("联网与花费") { SpendingPage().sparkDetailColumn(.form).subPage() }
             if let episodes = session.episodes {
                 CardLink { AssistantView(assistant: episodes.assistant).subPage() } label: {
                     // The name stays on one line and gives way, never the row's own words.
@@ -150,18 +469,17 @@ struct MineView: View {
         Section { waiting }.listRowBackground(Color.tone(.soft))
         drafts
         if connection.hasTasks { Section { tasks(connection) }.listRowBackground(Color.tone(.soft)) }
-        if !isSplit { keptAlone }
+        keptAlone
         if session.hasLibrary {
             Section { Button("回到本机资料库", action: session.showLibrary) }.listRowBackground(Color.tone(.soft))
         }
-        if !isSplit { about }
+        about
     }
 
     @ViewBuilder private var keptAlone: some View {
         Section { CardLink("阅读与外观") { StyleView(sample: true).subPage() } }.listRowBackground(Color.tone(.soft))
         NotesSection(connection: connection)
         ServiceSettings(connection: connection)
-        if isSplit { about }
     }
 
     private var waiting: some View {
@@ -207,8 +525,10 @@ struct MineView: View {
 }
 
 private struct PageMargins: ViewModifier {
+    @Environment(\.sparkForm) private var form
+
     func body(content: Content) -> some View {
-        content.contentMargins(.horizontal, BlueTopMeasure.margin, for: .scrollContent)
+        content.contentMargins(.horizontal, form == .duo ? form.margin : BlueTopMeasure.margin, for: .scrollContent)
     }
 }
 
@@ -375,6 +695,7 @@ private struct NotesSection: View {
         }
         .listRowBackground(Color.tone(.soft))
         .onChange(of: connection.store.stamp) { export = nil }
+        .onDisappear { export = nil }
     }
 }
 
@@ -430,7 +751,10 @@ private struct ServiceSettings: View {
                 .sheet(isPresented: $adding) { AddServiceView().environment(session) }
             Button("断开连接", role: .destructive) { leaving = true }
                 .confirmationDialog("断开 \(connection.service.title)？", isPresented: $leaving, titleVisibility: .visible) {
-                    Button("断开连接", role: .destructive) { Task { await session.disconnect() } }
+                    Button("断开连接", role: .destructive) {
+                        guard session.connection === connection else { return }
+                        Task { await session.disconnect() }
+                    }
                 } message: {
                     Text(simplified: "服务会解除这台设备的授权。再次使用时需要重新配对，服务上的资料不受影响。"
                          + (connection.drafts.drafts.isEmpty ? "" : "这台设备上有\(connection.drafts.drafts.count)篇没保存的修改，会一起删掉。"))
@@ -457,6 +781,7 @@ private struct ServicePage: View {
         }
         .labeledContentStyle(QuietContent()).fontWeight(.medium)
         .formPage(appearance.palette)
+        .sparkDetailColumn(.form)
         .centred()
         .smallTitle(session.connection?.service.title ?? "服务")
         .onChange(of: session.connection == nil) { if session.connection == nil { dismiss() } }
@@ -482,7 +807,8 @@ private struct LicensesView: View {
     @State private var text = ""
 
     var body: some View {
-        ScrollView { Text(verbatim: text).font(.footnote).foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading).padding(21) }
+        ScrollView { Text(verbatim: text).font(.footnote).foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading).padding(BlueTopMeasure.margin) }
+            .sparkDetailColumn(.plainRows)
             .background(Color.tone(.paper))
             .smallTitle("开源许可")
             .task {

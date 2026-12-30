@@ -23,7 +23,26 @@ extension UIColor {
 }
 
 extension Tone {
-    func color(_ palette: Palette, dark: Bool) -> UIColor { UIColor(hex: hex(palette, dark: dark)) }
+    func color(_ palette: Palette, dark: Bool) -> UIColor {
+        if palette == .cloud {
+            let value: (UInt32, UInt32)
+            switch self {
+            case .paper: value = (0xFAF8F2, 0x1B1D22)
+            case .ink: value = (0x252521, 0xF4F3ED)
+            case .muted: value = (0x67655D, 0xC0C2C8)
+            case .rule: value = (0xE3DFD6, 0x373A41)
+            case .side: value = (0xFFFEFA, 0x282B31)
+            case .soft: value = (0xEEEAE4, 0x232732)
+            case .signal: value = (0x1265D8, 0x6EAAFF)
+            case .accent: value = (0x1758BB, 0x81B7FF)
+            case .mark: value = (0xF4DFAD, 0x63512D)
+            case .warm: value = (0xAC4427, 0xFFB89D)
+            default: return UIColor(hex: hex(palette, dark: dark))
+            }
+            return UIColor(hex: dark ? value.1 : value.0)
+        }
+        return UIColor(hex: hex(palette, dark: dark))
+    }
 }
 
 extension Color {

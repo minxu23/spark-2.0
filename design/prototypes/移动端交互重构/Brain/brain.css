@@ -1,0 +1,105 @@
+/* Spark Brain interaction study. Keep the reading grid and rails from 晨读. */
+#screen .brain{font-size:16px;line-height:1.64;letter-spacing:0;text-align:left;overflow-wrap:anywhere}
+#screen .brain h1,#screen .brain h2,#screen .brain p,#screen .brain figure{margin:0}
+#screen .brain h1{font:550 26px/1.38 var(--sans);letter-spacing:-.45px;text-wrap:pretty;margin:10px 0 13px}
+#screen .brain h2{font-size:17px;font-weight:550;line-height:1.45}
+#screen .brain p{font-size:16px;line-height:1.76;margin-block:10px}
+#screen .brain .bIntro{padding:9px 0 3px}
+#screen .brain .bIntro p,#screen .brain .bMorning>p{color:var(--sub);font-size:16px;line-height:1.72}
+#screen .bMorning{border-bottom:1px solid var(--line);padding:4px 0 14px}
+#screen.pad .brain .bMorning h1{font-size:30px}
+#screen .bMorning>h1{margin-top:3px}
+#screen .blabel{color:var(--tone);font-size:13px;font-weight:550;line-height:1.48;letter-spacing:.15px}
+#screen .bBy{margin-left:10px;color:var(--sub);font-size:13px}
+#screen :is(.bLink,.bQuiet,.bBtn,.bOpt,.bTab,.bLine){border:0;min-height:44px;min-width:44px;font:500 14.5px/1.48 var(--sans);padding:0;display:inline-flex;align-items:center;justify-content:center;gap:6px;color:var(--blue);transition:opacity .12s}
+#screen :is(.bLink,.bQuiet,.bBtn,.bOpt,.bTab,.bLine):active{opacity:.62}
+#screen :is(.bLink,.bQuiet) svg{flex-shrink:0}
+#screen .bQuiet{color:var(--sub);font-size:14px;font-weight:400}
+#screen .bQuiet.lit svg{fill:var(--lemon);color:var(--starstroke)}
+#screen .bActions{display:flex;gap:3px 23px;align-items:center;flex-wrap:wrap;margin:7px 0}
+#screen .bMorning .bActions{margin:3px 0 0}
+#screen .bBtn{border-radius:13px;background:var(--blue);color:white;padding:7px 18px;min-height:44px}
+#screen.dark .bBtn{color:#111c30;background:#95bdff}
+#screen .bOpt{background:var(--wash);color:var(--sub);padding:6px 14px;border-radius:12px}
+#screen .bOpt[aria-pressed=true]{background:var(--tint);color:var(--blue)}
+#screen .bLine{display:flex;text-align:left;width:100%;min-height:58px;padding:14px 0;gap:12px;justify-content:space-between;color:var(--ink);border-bottom:1px solid var(--line)}
+#screen .bLine svg{color:var(--sub);flex:none}
+#screen .bLine .bGrow{min-width:0;flex:1}
+#screen .bLine strong,#screen .bLine small{display:block}
+#screen .bLine strong{font-size:16.5px;font-weight:500;margin-top:4px;line-height:1.48}
+#screen .bLine small{color:var(--sub);font-size:13.5px;font-weight:400;line-height:1.6;margin-top:4px}
+#screen .bSection{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:18px;min-height:40px}
+#screen .brain .bNote{color:var(--sub);font-size:14px;line-height:1.68;margin:14px 0}
+#screen .brain .bPaper{border-left:3px solid var(--line);padding:1px 0 1px 17px;margin:15px 0 22px}
+#screen .brain .bPaper p{margin:5px 0 3px}
+#screen .brain .proposed{border-color:var(--jade)}
+#screen .brain .bChart{margin:13px 0 24px;padding:18px 0;border-block:1px solid var(--line);font-size:13px;color:var(--sub);font-variant-numeric:tabular-nums}
+#screen .bChart figcaption{display:flex;align-items:center;gap:6px 15px;justify-content:space-between;flex-wrap:wrap;margin-bottom:17px}
+#screen .bChart b{color:var(--ink);font-weight:500;font-size:14px}
+#screen .bChart figcaption i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
+#screen .bChart i:first-child{background:#2867bf;color:white}
+#screen .bChart i+i{background:#e7c588;color:#432c04}
+#screen.dark .bChart i:first-child{background:#88b5ef;color:#101e36}
+#screen.dark .bChart i+i{background:#d0ab6b;color:#291f0a}
+#screen .bMeasure{display:grid;grid-template-columns:44px 1fr 68px;gap:8px;margin-top:12px;align-items:center}
+#screen .bMeasure>div{display:flex;gap:2px}
+#screen .bMeasure i{display:inline-block;text-align:center;font-style:normal;border-radius:4px;line-height:29px}
+#screen .bMeasure b{text-align:right}
+#screen .brain .bCompact .bChart{margin:0 0 12px;padding:10px 0 13px;border-top:0}
+#screen .bCompact .bChart figcaption{margin-bottom:8px}
+#screen .bCompact .bMeasure{margin-top:6px}
+#screen .bCompact .bMeasure i{line-height:24px}
+#screen .bMorning p.bResolved{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+#screen .bDeferLine{display:flex;flex-wrap:wrap;align-items:center;column-gap:20px;border-bottom:1px solid var(--line);padding-block:8px;container-type:inline-size}
+#screen .bDeferLine>div,#screen .bArrange,#screen .bArrange>span{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+#screen .bDeferLine>div{margin-left:auto}
+#screen .bArrange{min-height:44px;flex:auto;text-align:left;color:var(--sub);gap:6px}
+#screen .bArrange>span{gap:5px 12px;flex:1}
+#screen .bArrange strong{color:var(--ink);font-weight:500;font-size:16px}
+#screen .bArrange small{font-size:14px}
+@container (max-width:450px){
+ #screen .bArrange{width:100%}
+ #screen .bArrange small{width:100%}
+ #screen .bDeferLine>div{margin-left:0;gap:22px}
+}
+#screen .bTabs{display:flex;gap:20px;border-bottom:1px solid var(--line);margin:8px 0 19px}
+#screen .bTab{color:var(--sub);font-size:15px;position:relative}
+#screen .bTab[aria-pressed=true]{color:var(--blue);box-shadow:0 2px 0 currentColor}
+#screen .bField{display:block;margin:14px 0;color:var(--sub);font-size:14px}
+#screen .bField textarea{padding:12px;border:1px solid var(--line);border-radius:11px;background-color:var(--paper);color:var(--ink);font:400 16px/1.6 var(--sans);margin:7px 0 0;width:100%;max-height:210px;resize:vertical}
+#screen .bSourceTools,#screen .bAfter{display:flex;align-items:center;gap:22px;border-bottom:1px solid var(--line);margin-bottom:18px}
+#screen .bAfter{justify-content:space-between;gap:9px}
+#screen .bArticle h2{margin:20px 0 9px}
+#screen .bArticle p:not(.bNote){font:400 var(--rsize,19px)/1.88 var(--rbody,"LXGW WenKai","Kaiti SC",var(--sans));text-wrap:pretty}
+#screen .bArticle mark{background:color-mix(in srgb,var(--cite) 74%,transparent);color:inherit;padding-block:2px}
+#screen .bSide .bSection{margin-top:10px}
+#screen .bSide .bSection h2{font-size:15px}
+#screen .bSide .bLink{font-size:13.5px}
+#screen .bSide .bLine strong{font-size:15px}
+#screen .bSide .bLine{padding-block:13px;gap:7px}
+#screen .bSide .bLine small,#screen .bSide .bBy{font-size:13px}
+#screen .bSide .bLine .blabel{font-size:12px}
+#screen .bSide .bPaper{padding-left:12px}
+#screen .bSide .bPaper p{font-size:15px}
+#screen .bSide .row{font-size:15px}
+#screen:is(.phone,.duo) .brain h1{font-size:23px}
+#screen:is(.phone,.duo) .brain .bIntro{padding-top:4px}
+#screen:is(.phone,.duo) .bActions{column-gap:16px}
+#screen:is(.phone,.duo) .bMeasure{gap:6px;grid-template-columns:41px 1fr 63px}
+#screen:is(.phone,.duo) .bChart b{font-size:13px}
+#screen:is(.phone,.duo) .bBack{white-space:nowrap;font-size:14px;gap:2px}
+#screen .bBack{margin-left:-4px}
+#screen.narrow .brain .bIntro h1{font-size:21px}
+#screen.narrow .bTabs{gap:14px}
+#screen.narrow .bBtn{padding-inline:12px}
+@media(prefers-reduced-motion:reduce){#screen .brain *{transition:none!important}}
+
+#screen .bScope{border-bottom:1px solid var(--line);gap:6px}
+#screen .bScope .bQuiet[aria-pressed=true]{color:var(--jade)}
+#screen .bScope :is(.bLink,.bQuiet){font-size:13px}
+#screen:is(.duo,.phone) .bMorning>h1{text-wrap:balance}
+#screen .bArticle .bSourceTools{flex-wrap:wrap;column-gap:19px}
+#screen .brain .bMorning .bActions .bLink{font-size:15px}
+#screen.narrow .bMorning>.between>.bQuiet{font-size:13px}
+#screen .brain h1 .bHeadline{font:inherit;color:inherit;letter-spacing:inherit;text-align:left;padding:0;min-height:44px;max-width:100%;text-wrap:balance}
+#screen .brain h1 .bHeadline:active{opacity:.65}

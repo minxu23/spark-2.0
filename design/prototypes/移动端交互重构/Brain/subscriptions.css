@@ -1,0 +1,34 @@
+.subKind,.programLine,.queueCommit,.podApplied{display:flex;align-items:center;gap:12px}
+.subKind{gap:18px;min-height:48px;margin:0 0 7px}
+#screen .subKind .modeChoice{height:44px;font-size:16px;position:relative;color:var(--sub);font-weight:500;min-width:46px}
+#screen .subKind .modeChoice[aria-pressed=true]{color:var(--blue);font-weight:600}
+#screen .subKind .modeChoice[aria-pressed=true]:after{content:"";position:absolute;bottom:0;left:7px;right:7px;height:2px;background:currentColor}
+#screen .podChoices button{min-height:55px;gap:10px}
+.podChoices .grow small{display:block;color:var(--sub);font-size:13px;font-weight:400;margin-top:4px;line-height:1.55}
+.podChoices .row[aria-pressed=true]{color:var(--blue);font-weight:500}
+.podChoices .chosenMark{width:16px;display:inline-flex;flex-shrink:0}
+.podChoices .meta{white-space:nowrap;flex-shrink:0;font-size:13px}
+.podChoices+.group{margin-top:14px}
+#screen .podBar{gap:6px}
+#screen .podBar .topicChoice{flex:none}
+.podApplied,.programLine{justify-content:space-between}
+.podApplied{border-bottom:1px solid var(--line)}
+.podApplied .link{font-size:13px}
+.programLine{margin-top:2px;line-height:1.6;font-size:14px;color:var(--sub)}
+.programLine .link{flex:none}
+#screen .sourceSettings h1{font-size:23px;line-height:1.4;font-weight:600;margin:12px 0 6px}
+.sourceSettings .group{margin-block:12px 16px}
+.sourceSettings .row[aria-checked=true]>.meta{color:var(--blue)}
+#screen .subStop{color:var(--error)}
+#screen .subQueue{align-items:flex-start;text-align:left;line-height:1.5;padding:17px 0}
+.subQueue .pick{flex-shrink:0}
+.subQueue strong{font-weight:500;font-size:16px}
+.subQueue .meta,.queueIntro{display:block;color:var(--sub);margin-top:4px}
+.queueIntro{font-size:14px;line-height:1.5}
+.queueCommit{padding:16px 0;position:sticky;bottom:0;background:var(--bg)}
+#screen .queueCommit button{min-height:46px}
+#screen .topicList button[aria-pressed=true] .chosenMark{color:var(--blue)}
+#screen .subShelfIntro{font-size:14px;color:var(--sub)}
+#screen .subCount{white-space:nowrap}
+#screen .subKind+*{min-width:0}
+

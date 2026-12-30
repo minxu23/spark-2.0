@@ -37,8 +37,8 @@ public struct ReadingStyle: Codable, Sendable, Equatable {
 
     public var body = Self.textFont
     public var heading = Self.systemFont
-    public var size = 19.0
-    public var line = 1.88
+    public var size = 18.0
+    public var line = 1.80
     public var width = 666.0
     public var margin = 21.0
     public var headings = Level.normal
@@ -65,7 +65,9 @@ public struct ReadingStyle: Codable, Sendable, Equatable {
         }
         body = read(.body, body)
         heading = read(.heading, heading)
-        size = number(.size, Self.sizes, size)
+        // The old control went up to 32. Keep an intentional larger size until the reader changes it.
+        let previous = read(.size, size)
+        size = previous > Self.sizes.upperBound && previous <= 32 ? previous : number(.size, Self.sizes, size)
         line = number(.line, Self.lines, line)
         width = number(.width, Self.widths, width)
         margin = number(.margin, Self.margins, margin)

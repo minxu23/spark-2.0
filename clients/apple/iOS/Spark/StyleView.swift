@@ -7,8 +7,11 @@ struct StyleView: View {
     /// The settings page has no article behind it.
     var sample = false
     @Environment(\.colorScheme) private var scheme
+    @ScaledMetric(relativeTo: .body) private var bodyScale: CGFloat = 1
+    @ScaledMetric(relativeTo: .title2) private var headingScale: CGFloat = 1
     @State private var removing: String?
     @State private var importing = false
+    @State private var importProblem: String?
 
     private var fonts: FontShelf { .shared }
     private var device: Appearance { appearance }
@@ -18,20 +21,9 @@ struct StyleView: View {
         Form {
             if sample {
                 Section {
-                    VStack(alignment: .leading, spacing: appearance.style.size * 0.85) {
-                        let style = appearance.style
-                        Text("海边书房").font(Font(fonts.font(style.heading, size: 24 * style.headings.scale, weight: .medium)))
-                            .foregroundStyle(Color.tone(style.tinted ? .accent : .ink))
-                        VStack(alignment: .leading, spacing: style.size * 1.2 * style.paragraphGap) {
-                            Text("窗外是海，桌上是昨天没读完的那一页。")
-                            Text("风翻过几页，又翻回来。")
-                        }.font(Font(fonts.font(style.body, size: style.size, weight: .regular)))
-                            .lineSpacing(max(0, style.size * (style.line - 1.28))).foregroundStyle(Color.tone(.ink))
-                    }
-                    .padding(.vertical, 6)
-                    .accessibilityElement(children: .combine).accessibilityLabel("版式示例")
+                    preview(appearance.style)
                 }
-                .listRowBackground(Color.tone(.paper))
+                .listRowBackground(appearance.style.sheet.color ?? Color.tone(.paper))
             }
             Section {
                 picker("正文", $appearance.style.body)
@@ -44,15 +36,28 @@ struct StyleView: View {
                             } message: { Text("以后要用，需要重新加入。") }
                     }
                 }
-                Button("从「文件」加入字体") { importing = true }.tint(Color.tone(.accent))
-                if let problem = fonts.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
+                Button("从「文件」加入字体") {
+                    importProblem = nil
+                    importing = true
+                }
+                .tint(Color.tone(.accent))
+                if let problem = importProblem ?? fonts.problem {
+                    Text(simplified: problem).foregroundStyle(Color.tone(.warm))
+                }
             } header: {
                 FormWords("字体")
             }
             .tint(Color.tone(.muted))
             .listRowBackground(Color.tone(.soft))
             Section {
-                slider("字号", $appearance.style.size, ReadingStyle.sizes, step: 1) { "\(Int($0))点" }
+                if appearance.style.size > ReadingStyle.sizes.upperBound {
+                    LabeledContent("保留的旧版字号", value: "\(Int(appearance.style.size)) 点")
+                    Button("改用 \(Int(ReadingStyle.sizes.upperBound)) 点并调整字号") {
+                        appearance.style.size = ReadingStyle.sizes.upperBound
+                    }
+                } else {
+                    slider("字号", $appearance.style.size, ReadingStyle.sizes, step: 1) { "\(Int($0)) 点" }
+                }
                 slider("行距", $appearance.style.line, ReadingStyle.lines, step: 0.05) { $0.formatted(.number.precision(.fractionLength(2))) }
                 slider("页边距", $appearance.style.margin, ReadingStyle.margins, step: 1) { "\(Int($0))点" }
                 slider("最大栏宽", $appearance.style.width, ReadingStyle.widths, step: 2) { "\(Int($0))点" }
@@ -69,13 +74,11 @@ struct StyleView: View {
             .listRowBackground(Color.tone(.soft))
             Section {
                 Picker("外观", selection: $appearance.shade) {
-                    ForEach(Appearance.Shade.allCases, id: \.self) { Text($0.title).tag($0) }
+                    Text("跟随系统").tag(Appearance.Shade.system)
+                    Text("云淡风轻").tag(Appearance.Shade.light)
+                    Text("夜黑风高").tag(Appearance.Shade.dark)
                 }
                 .id("外观" + appearance.palette.rawValue)
-                Picker("主题", selection: $appearance.palette) {
-                    ForEach(Palette.allCases) { Text($0.title).tag($0) }
-                }
-                .id("主题" + appearance.palette.rawValue)
                 Picker("文章底色", selection: $appearance.style.sheet) {
                     ForEach(ReadingStyle.Sheet.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
@@ -95,17 +98,52 @@ struct StyleView: View {
         }
         .labeledContentStyle(QuietContent())
         .formPage(appearance.palette)
+        .sparkDetailColumn(.form)
         .centred()
         .smallTitle("阅读与外观")
         .fileImporter(isPresented: $importing, allowedContentTypes: [.font]) { result in
-            if case .success(let url) = result, let name = fonts.add(url) { appearance.style.body = name }
+            switch result {
+            case .success(let url):
+                if let name = fonts.add(url) { appearance.style.body = name }
+            case .failure(let error):
+                let failure = error as NSError
+                if failure.domain != NSCocoaErrorDomain || failure.code != NSUserCancelledError {
+                    importProblem = "没能打开字体文件，请从「文件」重新选择。"
+                }
+            }
         }
+    }
+
+    private func preview(_ style: ReadingStyle) -> some View {
+        let size = style.size * Double(bodyScale)
+        let text = fonts.font(style.body, size: size, weight: .regular)
+        let heading = fonts.font(style.heading, size: 24 * style.headings.scale * Double(headingScale), weight: .semibold)
+        let readingScheme = style.sheet.scheme(scheme)
+        let ink: Color = style.sheet == .theme ? .tone(.ink)
+            : Color(uiColor: UIColor(hex: readingScheme == .dark ? 0xE5E5E5 : 0x202227))
+        return VStack(alignment: .leading, spacing: size * 0.85) {
+            Text("海边书房").font(Font(heading))
+                .foregroundStyle(style.tinted ? Color.tone(.accent) : ink)
+            VStack(alignment: .leading, spacing: size * 1.2 * style.paragraphGap) {
+                Text("窗外是海，桌上是昨天没读完的那一页。")
+                Text("风翻过几页，又翻回来。")
+            }
+            .font(Font(text))
+            .lineSpacing(max(0, size * style.line - Double(text.lineHeight)))
+            .foregroundStyle(ink)
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine).accessibilityLabel("版式示例")
     }
 
     // A menu keeps the colour that it was made with, so another palette makes new ones.
 
-    private func picker(_ title: String, _ choice: Binding<String>) -> some View {
-        Picker(selection: Binding(get: { choice.wrappedValue }, set: { choice.wrappedValue = $0; fonts.prepare($0) })) {
+    @ViewBuilder private func picker(_ title: String, _ choice: Binding<String>) -> some View {
+        Picker(selection: Binding(get: { choice.wrappedValue }, set: {
+            importProblem = nil
+            choice.wrappedValue = $0
+            fonts.prepare($0)
+        })) {
             ForEach(fonts.faces) { Text(verbatim: $0.title).tag($0.id) }
             if !fonts.faces.contains(where: { $0.id == choice.wrappedValue }) { Text("缺少的字体").tag(choice.wrappedValue) }
         } label: {
@@ -113,7 +151,11 @@ struct StyleView: View {
             if fonts.loading.contains(choice.wrappedValue) { FormWords("正在下载…") }
             else if !fonts.has(choice.wrappedValue) { FormWords("这台设备上没有，先用系统字体显示") }
         }
-        .id(title + appearance.palette.rawValue)
+        .id(title + appearance.palette.rawValue + appearance.shade.rawValue)
+        if FontShelf.downloads.contains(where: { $0.id == choice.wrappedValue }),
+           !fonts.has(choice.wrappedValue), !fonts.loading.contains(choice.wrappedValue) {
+            Button("重试下载「\(title)」字体") { fonts.prepare(choice.wrappedValue) }
+        }
     }
 
     private func levels(_ title: String, _ choice: Binding<ReadingStyle.Level>) -> some View {
@@ -134,12 +176,20 @@ struct StyleView: View {
                 Text(text(value.wrappedValue)).foregroundStyle(Color.tone(.muted)).monospacedDigit()
             }
             .accessibilityHidden(true)
-            // With a step of its own the system would draw a dot for every one.
-            Slider(value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = range.lowerBound + (($0 - range.lowerBound) / step).rounded() * step }), in: range) { Text(title) }
+            // Use a continuous system slider to keep tick marks off the track.
+            Slider(value: Binding(get: { value.wrappedValue }, set: { raw in
+                let snapped = range.lowerBound + ((raw - range.lowerBound) / step).rounded() * step
+                value.wrappedValue = min(range.upperBound, max(range.lowerBound, snapped))
+            }), in: range) { Text(title) }
                 .tint(Color.tone(.signal)).frame(minHeight: 44)
                 .accessibilityValue(text(value.wrappedValue))
-                // Without a step the system would move by a tenth.
-                .accessibilityAdjustableAction { value.wrappedValue = min(max(value.wrappedValue + ($0 == .increment ? step : -step), range.lowerBound), range.upperBound) }
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: value.wrappedValue = min(range.upperBound, value.wrappedValue + step)
+                    case .decrement: value.wrappedValue = max(range.lowerBound, value.wrappedValue - step)
+                    @unknown default: break
+                    }
+                }
         }
     }
 }

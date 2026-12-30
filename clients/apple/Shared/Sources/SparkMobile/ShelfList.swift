@@ -14,6 +14,8 @@ import SparkCore
     /// The first page has arrived, so an empty list means that there is nothing.
     public private(set) var loaded = false
     public private(set) var problem: String?
+    /// Transient search errors keep the current selection. Revocation does not.
+    public private(set) var accessLost = false
     /// The words of the list on screen, which may lag behind the search field.
     public private(set) var query = ""
     /// How the list on screen is sorted. The library of this phone can do that, a service cannot.
@@ -217,6 +219,7 @@ import SparkCore
         let asked = Date(), guests = connection.guests
         loading = true
         problem = nil
+        accessLost = false
         if after.isEmpty { searching = false }
         do {
             let page = try await connection.client.shelf(query: query, after: after, filter: filter, order: order)
@@ -266,7 +269,10 @@ import SparkCore
                 wanted = (self.query, self.order)
                 return
             }
-            if (error as? ReadingProblem)?.hidesContent == true { (items, noted, next, loaded) = ([], [], nil, false) }
+            if let reason = error as? ReadingProblem, reason.hidesContent || reason.endsSession {
+                accessLost = true
+                (items, noted, hits, next, loaded, searching) = ([], [], [:], nil, false, false)
+            }
             problem = MobileSession.message(error)
             await connection.session?.check(error, from: connection)
         }

@@ -14,7 +14,7 @@ let package = Package(
     targets: [
         .target(name: "SparkCore"),
         .target(name: "SparkCapture"),
-        .target(name: "SparkMobile", dependencies: ["SparkCore", "SparkCapture"]),
+        .target(name: "SparkMobile", dependencies: ["SparkCore", "SparkCapture"], resources: [.copy("VisiblePage.js")]),
         .testTarget(name: "SparkCoreTests", dependencies: ["SparkCore"]),
         .testTarget(name: "SparkMobileTests", dependencies: ["SparkMobile"], resources: [.copy("Fixtures")])
     ]

@@ -27,7 +27,8 @@ final class ShareViewController: UIViewController {
             save: { shared, choice in
                 guard let inbox else { throw Unshared() }
                 _ = try inbox.add(title: choice.title, address: shared.address, text: shared.text, remark: choice.remark,
-                                  files: shared.files, staysHere: choice.staysHere, later: choice.later, shared: true)
+                                  files: shared.files, staysHere: choice.staysHere, later: choice.later,
+                                  shared: true, visiblePage: shared.visiblePage)
             },
             done: { [weak self] saved in
                 if saved {

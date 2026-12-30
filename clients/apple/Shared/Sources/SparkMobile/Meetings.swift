@@ -27,6 +27,8 @@ public struct Talk: Sendable, Identifiable {
     public let moment: Int
     public let updated: Int
     public let isShort: Bool
+    public var singleEpisode = false
+    public var singlePlaylist = false
     public var id: ShelfItem.Key { item.key }
 }
 
@@ -96,6 +98,8 @@ public enum Gatherings {
         var about = ""
         /// The summary of a meeting or a programme, although nothing else says so.
         var isSummary = false
+        var singleEpisode = false
+        var singlePlaylist = false
     }
 
     static func make(_ pieces: [Piece], category: String) -> [Gathering] {
@@ -109,7 +113,8 @@ public enum Gatherings {
                 let (title, by) = meetings && role == nil ? said(piece.item.title) : (piece.item.title, "")
                 let talk = Talk(item: piece.item, title: title, by: by, track: piece.track.flatMap { $0.isEmpty ? nil : $0 }, number: piece.number, role: role,
                                 seconds: max(0, piece.seconds), moment: piece.published ?? piece.updated, updated: piece.updated,
-                                isShort: role == nil && isBrief(category: category, seconds: piece.seconds))
+                                isShort: role == nil && isBrief(category: category, seconds: piece.seconds),
+                                singleEpisode: piece.singleEpisode, singlePlaylist: piece.singlePlaylist)
                 if role == .overview, talk.track == nil { overviews.append((talk, piece.about)) }
                 else if role == .theme, !meetings { roundups.append(talk) }
                 else if role != nil { pages.append(talk) }
@@ -281,6 +286,11 @@ extension LocalLibrary {
             var piece = Gatherings.Piece(item: item, link: entry.link ?? entry.video, seconds: entry.seconds ?? 0, published: entry.published, updated: entry.updated,
                                          track: entry.track, number: entry.number, role: entry.role)
             piece.isSummary = isAbout(entry, away: lists.isAway(entry.id)) && (piece.role == nil || category == "播客")
+            if category == "播客" {
+                let playlist = entry.learningPlaylist == true || entry.track == "零星学习" || entry.source == "零星学习"
+                piece.singlePlaylist = playlist
+                piece.singleEpisode = playlist || entry.singleEpisode == true || ["单集收录", "零星收录"].contains(entry.source)
+            }
             if category == "会议", piece.role == MeetingRole.overview.rawValue || piece.role == nil && (piece.isSummary || entry.title.hasPrefix("大会总结")),
                !lists.isAway(entry.id), let body = try? text(entry) {
                 piece.about = Gatherings.focus(body)

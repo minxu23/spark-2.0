@@ -1,21 +1,22 @@
-import PDFKit
 import SparkMobile
 import SwiftUI
 
 /// The files that came with an article. They stay in memory.
 struct FilesView: View {
+    @ReadingLanguage private var label
     let page: ReaderPage
     @Environment(\.dismiss) private var dismiss
     @Environment(\.isPhone) private var isPhone
     @State private var shown: Marking.File?
+    @State private var leaving = false
 
     var body: some View {
         NavigationStack {
             List {
                 switch page.pictures {
-                case .none, .loading: HStack { Spacer(); ProgressView("正在读取附件…"); Spacer() }.plainRow()
-                case .failed: Note(text: "附件没有取到。", action: ("重试", { Task { await page.loadFiles() } })).plainRow()
-                case .ready where page.files.isEmpty: Note(text: "这篇没有附件。").plainRow()
+                case .none, .loading: HStack { Spacer(); ProgressView(label("正在读取附件…", "Loading attachments…")); Spacer() }.plainRow()
+                case .failed: Note(text: label("附件没有取到。", "Could not load attachments."), action: (label("重试", "Retry"), { Task { await page.loadFiles() } })).plainRow()
+                case .ready where page.files.isEmpty: Note(text: label("这篇没有附件。", "No attachments.")).plainRow()
                 case .ready:
                     ForEach(page.files.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }, id: \.self) { name in
                         let line = LabeledContent {
@@ -26,7 +27,7 @@ struct FilesView: View {
                         .frame(minHeight: 44)
                         // This list is a small window in the middle of a large screen, too small for a page of a paper.
                         if isPhone {
-                            NavigationLink { FileContent(page: page, name: name) } label: { line }.plainRow()
+                            NavigationLink { FileContent(page: page, name: name, text: { dismiss() }) } label: { line }.plainRow()
                         } else {
                             Button { shown = .init(name: name) } label: { line.contentShape(Rectangle()) }.buttonStyle(.plain).plainRow()
                         }
@@ -34,25 +35,73 @@ struct FilesView: View {
                 }
             }
             .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
-            .smallTitle("附件")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .smallTitle(label("附件", "Attachments"))
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(label("完成", "Done")) { dismiss() } } }
         }
         .task(id: page.document?.rev) { await page.loadFiles() }
-        .fullScreenCover(item: $shown) { FileCover(page: page, name: $0.name) }
+        .fullScreenCover(item: $shown, onDismiss: { if leaving { dismiss() } }) {
+            FileCover(page: page, name: $0.name, returnToText: { leaving = true })
+        }
     }
 }
 
 /// One file over the article, opened from its place in the text.
 struct FileCover: View {
+    @ReadingLanguage private var label
     let page: ReaderPage
     let name: String
+    var returnToText: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            FileContent(page: page, name: name)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            FileContent(page: page, name: name, text: { dismiss(); returnToText?() })
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button(label("完成", "Done")) { dismiss() } } }
         }
+        .task(id: page.document?.rev) { await page.loadFiles() }
+    }
+}
+
+/// Open a paper by its authorized attachments only. A web link in its text is never a local PDF.
+struct ReadingPDFEntry: View {
+    let page: ReaderPage
+    @Environment(\.dismiss) private var dismiss
+    @ReadingLanguage private var label
+    @State private var chosen: String?
+
+    var body: some View {
+        let names = page.files.keys.filter { $0.lowercased().hasSuffix(".pdf") }.sorted()
+        Group {
+            if page.document == nil || page.isOver {
+                Note(text: page.problem ?? label("资料不可用", "Document unavailable"))
+            } else if let chosen, names.contains(chosen) {
+                FileContent(page: page, name: chosen, text: { dismiss() })
+                    .toolbar { ToolbarItem(placement: .topBarTrailing) {
+                        Button(label("切换附件", "Choose PDF")) { self.chosen = nil }
+                    } }
+            } else if let paper = page.paper, names.contains(paper) {
+                FileContent(page: page, name: paper, text: { dismiss() })
+            } else if names.count == 1, let first = names.first {
+                FileContent(page: page, name: first, text: { dismiss() })
+            } else if page.pictures == .ready {
+                if names.isEmpty {
+                    Note(text: label("这篇论文没有可读取的 PDF 附件。", "This paper has no available PDF attachment."))
+                } else {
+                    List(names, id: \.self) { name in
+                        Button(name) { chosen = name }.plainRow()
+                    }
+                    .listStyle(.plain).scrollContentBackground(.hidden)
+                }
+            } else if page.pictures == .failed {
+                Note(text: label("附件没有取到。", "Could not load attachments."), action: (label("重试", "Retry"), { Task { await page.loadFiles() } }))
+            } else {
+                ProgressView(label("正在读取附件…", "Loading attachments…"))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.tone(.paper))
+        .navigationTitle(label("PDF 原页", "PDF")).navigationBarTitleDisplayMode(.inline)
+        .onChange(of: page.document?.rev) { chosen = nil }
         .task(id: page.document?.rev) { await page.loadFiles() }
     }
 }
@@ -60,72 +109,39 @@ struct FileCover: View {
 private struct FileContent: View {
     let page: ReaderPage
     let name: String
+    let text: () -> Void
+    @Environment(\.sparkMargin) private var margin
+    @ReadingLanguage private var label
 
     var body: some View {
         Group {
-            if let data = page.files[name] {
+            if page.document == nil || page.isOver {
+                message(page.problem ?? label("资料不可用", "Document unavailable"))
+            } else if let data = page.files[name] {
                 if name.lowercased().hasSuffix(".pdf") {
-                    if let document = PDFDocument(data: data), !document.isLocked, document.pageCount > 0 {
-                        PDFPages(document: document, start: page.page(of: name)) { page.setPage($0, of: name) }.ignoresSafeArea(edges: .bottom)
-                    } else {
-                        message("这个 PDF 打不开，可能已损坏或设了密码。")
-                    }
+                    ReadingPDF(page: page, name: name, data: data, text: text)
+                        .id(name).id(page.document?.rev)
                 } else if let picture = decodePicture(data, pixels: 4096) {
                     ZoomedPicture(picture: UIImage(cgImage: picture)).ignoresSafeArea(edges: .bottom)
                 } else {
-                    message("手机上还不能预览这种文件。")
+                    message(label("当前设备还不能预览这种文件。", "This file cannot be previewed on this device."))
                 }
             } else if page.pictures == .failed {
-                Note(text: "附件没有取到。", action: ("重试", { Task { await page.loadFiles() } })).padding(21)
+                Note(text: label("附件没有取到。", "Could not load attachments."), action: (label("重试", "Retry"), { Task { await page.loadFiles() } })).padding(margin)
                     .frame(maxHeight: .infinity, alignment: .top)
-            } else if page.pictures == .ready || page.document == nil {
-                message("这个附件缺失或已损坏。")
+            } else if page.pictures == .ready {
+                message(label("这个附件缺失或已损坏。", "This attachment is missing or damaged."))
             } else {
-                ProgressView("正在读取附件…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView(label("正在读取附件…", "Loading attachments…")).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .background(Color.tone(.side))
-        .smallTitle(name)
+        .smallTitle(name.lowercased().hasSuffix(".pdf") ? label("PDF 原页", "PDF") : name)
     }
 
     private func message(_ text: String) -> some View {
-        Note(text: text).padding(21).frame(maxHeight: .infinity, alignment: .top)
+        Note(text: text).padding(margin).frame(maxHeight: .infinity, alignment: .top)
     }
-}
-
-private struct PDFPages: UIViewRepresentable {
-    let document: PDFDocument
-    let start: Int
-    let moved: (Int) -> Void
-
-    final class Coordinator {
-        var watch: Task<Void, Never>?
-        deinit { watch?.cancel() }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
-        view.autoScales = true
-        view.backgroundColor = .clear
-        view.document = document
-        let first = document.page(at: min(max(0, start), document.pageCount - 1))
-        context.coordinator.watch = Task { [weak view] in
-            // Its size is known only after the first layout.
-            await Task.yield()
-            if let view, let first { view.go(to: first) }
-            for await _ in NotificationCenter.default.notifications(named: .PDFViewPageChanged, object: view).map({ _ in () }) {
-                guard let view, let page = view.currentPage, let document = view.document else { continue }
-                moved(document.index(for: page))
-            }
-        }
-        return view
-    }
-
-    func updateUIView(_ view: PDFView, context: Context) {}
-
-    static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) { coordinator.watch?.cancel() }
 }
 
 private struct ZoomedPicture: UIViewRepresentable {

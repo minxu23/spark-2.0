@@ -24,7 +24,7 @@ struct BlockView: View {
         switch block.kind {
         case .heading(let level, let text):
             words(text, .heading(level))
-                .padding(.top, size * (level <= 2 ? 1.5 : 1.1)).padding(.bottom, size * 0.85)
+                .padding(.top, size * 0.95 * look.style.paragraphGap).padding(.bottom, size * 0.72)
             if level == 2, text.hasPrefix("第"), text.contains("章"), let map = readingMap {
                 Button("返回阅读地图") { page.go(to: section, block: map) }
                     .font(.callout).frame(minHeight: 44)

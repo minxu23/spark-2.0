@@ -17,7 +17,7 @@ struct ProofView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Text(simplified: problem ?? "这里是原网页。看到验证就自己完成，等正文出现后点「读取这一页」。关掉后不保留登录。")
+                Text(simplified: problem ?? "如需登录或验证，请在这里完成。展开全文后点「读取这一页」，关闭后不保留登录状态。")
                     .font(.callout).foregroundStyle(Color.tone(problem == nil ? .muted : .warm))
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 21).padding(.vertical, 10)
                 if let view { WebHolder(view: view).ignoresSafeArea(edges: .bottom) } else { Spacer() }

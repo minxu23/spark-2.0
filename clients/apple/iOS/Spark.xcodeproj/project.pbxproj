@@ -5,6 +5,8 @@
 	};
 	objectVersion = 77;
 	objects = {
+		5A20A00000000000000000B1 /* VisiblePage.js in Resources */ = {isa = PBXBuildFile; fileRef = 5A20A00000000000000000B0 /* VisiblePage.js */; };
+		5A20A00000000000000000B0 /* VisiblePage.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = VisiblePage.js; path = ../Shared/Sources/SparkMobile/VisiblePage.js; sourceTree = SOURCE_ROOT; };
 		5A20A0000000000000000088 /* MeetingArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../macOS/Sources/SparkMac/MeetingArtwork.swift; sourceTree = SOURCE_ROOT; };
 		5A20A0000000000000000089 /* MeetingArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A20A0000000000000000088; };
 		5A20A0000000000000000086 /* PodcastCoverColor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../macOS/Sources/SparkMac/PodcastCoverColor.swift; sourceTree = SOURCE_ROOT; };
@@ -65,6 +67,7 @@
 				5A20A0000000000000000086 /* PodcastCoverColor.swift */,
 				5A20A0000000000000000088 /* MeetingArtwork.swift */,
 				5A20A0000000000000000020 /* math.js */,
+				5A20A00000000000000000B0 /* VisiblePage.js */,
 				5A20A0000000000000000022 /* math.css */,
 				5A20A0000000000000000024 /* LICENSES.txt */,
 				5A20A0000000000000000060 /* LXGWWenKai-Regular.ttf */,
@@ -175,6 +178,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5A20A00000000000000000B1 /* VisiblePage.js in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

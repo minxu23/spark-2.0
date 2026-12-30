@@ -202,7 +202,7 @@ struct Drawing: Equatable {
         switch role {
         case .body: 1
         case .small: 0.85
-        case .heading(let level): (level <= 2 ? 1.21 : 1.08) * look.style.headings.scale
+        case .heading(let level): (level == 1 ? 1.17 : 1) * look.style.headings.scale
         case .cell: 0.9
         }
     }
@@ -251,15 +251,13 @@ struct Drawing: Equatable {
         let color = look.color(isHeading && look.style.tinted ? .accent : tone)
         // Many Chinese fonts have one weight only.
         let face = isHeading ? look.style.heading : look.style.body
-        let thin = look.bold && face != ReadingStyle.systemFont && base == FontShelf.shared.font(face, size: base.pointSize, weight: .regular)
-        // In a text whose face has no bold of its own, as 霞鹜文楷, strong words are set in the system's: 苹方 and SF Pro, as in Spark 1.0.
-        let borrows = !isHeading && face != ReadingStyle.systemFont && !FontShelf.shared.hasBold(face)
+        let singleWeight = face != ReadingStyle.systemFont && !FontShelf.shared.hasBold(face)
         for run in text.runs {
             let words = String(text[run.range].characters), intent = run.inlinePresentationIntent ?? []
             var style: [NSAttributedString.Key: Any] = [.font: base, .foregroundColor: color, .paragraphStyle: paragraph,
                                                       // The text view does not take the language from SwiftUI.
                                                       .languageIdentifier: isLatin ? "en" : "zh-Hans"]
-            if thin { style[.strokeWidth] = -2 }
+            if singleWeight && look.bold { style[.font] = UIFont.systemFont(ofSize: base.pointSize, weight: .semibold) }
             if run[FormulaAttribute.self] != nil, let formula = formulas.first(where: { $0.tex == words }) {
                 let picture = NSTextAttachment(image: formula.image)
                 picture.bounds = CGRect(origin: CGPoint(x: 0, y: -formula.depth), size: formula.image.size)
@@ -270,13 +268,10 @@ struct Drawing: Equatable {
                 map.addPicture(of: words)
                 continue
             }
-            if intent.contains(.stronglyEmphasized), borrows {
-                style[.font] = UIFont.systemFont(ofSize: base.pointSize, weight: look.bold ? .bold : .semibold)
-                style[.strokeWidth] = nil
-            } else if intent.contains(.stronglyEmphasized) {
-                let bold = FontShelf.shared.font(isHeading ? look.style.heading : look.style.body, size: base.pointSize, weight: .bold)
-                style[.font] = bold
-                if bold == base { style[.strokeWidth] = look.bold ? -5 : -3 }
+            if intent.contains(.stronglyEmphasized) {
+                style[.font] = singleWeight
+                    ? UIFont.systemFont(ofSize: base.pointSize, weight: look.bold ? .bold : .semibold)
+                    : FontShelf.shared.font(face, size: base.pointSize, weight: .bold)
             }
             if intent.contains(.emphasized) { style[.obliqueness] = 0.16 }
             if intent.contains(.strikethrough) { style[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }

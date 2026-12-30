@@ -46,6 +46,8 @@ public struct ShareSheet<Later: View>: View {
     @State private var problem: String?
     @State private var saving = false
     @State private var saved = false
+    @State private var cancelled = false
+    @State private var confirmedPartial = false
     @State private var height: CGFloat = 0
     /// The Mac would put the cursor into the title and select all of it.
     @FocusState private var writingNote: Bool
@@ -66,11 +68,15 @@ public struct ShareSheet<Later: View>: View {
             .tint(colours.accent)
             .typesettingLanguage(.init(languageCode: .chinese, script: .hanSimplified))
             .task {
-                guard shared == nil else { return }
-                let new = await ShareIntake.read(items, keeps: keeps)
+                guard shared == nil, !cancelled else { return }
+                let new = await ShareIntake.read(items, readsVisiblePage: layout != .mac, keeps: keeps)
+                guard !Task.isCancelled, shared == nil, !cancelled else { return }
                 title = new.title
                 if remark.isEmpty { remark = new.remark }
                 shared = new
+            }
+            .onDisappear {
+                if saving, !saved { cancelled = true }
             }
     }
 
@@ -156,7 +162,7 @@ public struct ShareSheet<Later: View>: View {
     @ViewBuilder private var saveAndFootnote: some View {
         Button(action: store) { Text(saving ? "正在保存…" : "保存").font(font(17, .semibold)) }
             .buttonStyle(ShareSaveStyle(colours: colours))
-            .disabled(shared?.isEmpty != false || saving)
+            .disabled(!canSave)
         if shared?.isEmpty == false {
             Text(goesToLibrary ? "只存在这台设备上，不上传。下次打开 Spark 时放进本机资料库。" : "现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
                 .font(font(12.5)).foregroundStyle(colours.muted).multilineTextAlignment(.center)
@@ -187,7 +193,7 @@ public struct ShareSheet<Later: View>: View {
             Spacer()
             Button("取消") { cancel() }.keyboardShortcut(.cancelAction).buttonStyle(ShareSmallStyle(colours: colours, filled: false))
             Button(saving ? "正在保存…" : "保存", action: store).keyboardShortcut(.defaultAction).buttonStyle(ShareSmallStyle(colours: colours, filled: true))
-                .disabled(shared?.isEmpty != false || saving)
+                .disabled(!canSave)
         }
     }
 
@@ -215,8 +221,28 @@ public struct ShareSheet<Later: View>: View {
             Text(shared.isPaper && goesToLibrary ? "论文" : "剪藏").font(font(13, .semibold)).foregroundStyle(colours.accent)
             TextField("标题", text: $title, axis: .vertical)
                 .textFieldStyle(.plain).lineLimit(1...4).font(font(layout == .mac ? 17 : 19, .semibold)).lineSpacing(3)
-            if let address = shared.address { origin(address) }
-            if goesToLibrary || staysHere, let notice = SitePages.notice(for: shared.address) { words(notice, colour: colours.muted) }
+            if let address = shared.address { origin(address, showsAddress: shared.visiblePage != nil) }
+            if let page = shared.visiblePage {
+                switch page.kind {
+                case .article: words("来自当前页面", colour: colours.muted)
+                case .selection: words("保存选文", colour: colours.muted)
+                case .partial: words("仅保存已显示部分", colour: colours.warm)
+                case .link: words("仅链接", colour: colours.muted)
+                }
+                if page.kind != .link, !page.text.isEmpty {
+                    Text(verbatim: page.text).font(font(16)).lineSpacing(7).lineLimit(4)
+                }
+                if page.imageCount > 0 {
+                    words("页面图片 \(page.imageCount) 张。未存下的图片可在阅读页手动补取。", colour: colours.muted)
+                }
+                if page.kind == .partial {
+                    Toggle("确认保存已显示部分", isOn: $confirmedPartial).font(font(14))
+                }
+            } else if layout != .mac, shared.address != nil, shared.text.isEmpty {
+                words("仅链接", colour: colours.muted)
+            }
+            if goesToLibrary || staysHere, shared.visiblePage == nil || shared.visiblePage?.kind == .link,
+               let notice = SitePages.notice(for: shared.address) { words(notice, colour: colours.muted) }
             if !shared.text.isEmpty {
                 Text(verbatim: shared.text).font(font(16)).lineSpacing(7).lineLimit(4)
             }
@@ -235,15 +261,16 @@ public struct ShareSheet<Later: View>: View {
         Text(text).font(font(13)).foregroundStyle(colour).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The first letter of the site and its name. The whole address is read aloud.
-    private func origin(_ address: String) -> some View {
+    /// The first letter of the site and its name or address. The whole address is read aloud.
+    private func origin(_ address: String, showsAddress: Bool) -> some View {
         var host = URL(string: address)?.host() ?? address
         if host.hasPrefix("www.") { host.removeFirst(4) }
         return HStack(spacing: 8) {
             Text(verbatim: String(host.prefix(1)).uppercased()).font(font(12, .bold)).foregroundStyle(colours.onAccent)
                 .frame(width: 22 * unit, height: 22 * unit).background(colours.accent, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .accessibilityHidden(true)
-            Text(verbatim: host).font(font(13)).foregroundStyle(colours.muted).lineLimit(1).truncationMode(.middle)
+            Text(verbatim: showsAddress ? address : host).font(font(13)).foregroundStyle(colours.muted)
+                .lineLimit(showsAddress ? 2 : 1).truncationMode(.middle)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: address))
@@ -334,16 +361,27 @@ public struct ShareSheet<Later: View>: View {
     }
 
     private func cancel() {
-        if !saved { done(false) }
+        guard !saved, !cancelled else { return }
+        cancelled = true
+        done(false)
+    }
+
+    private var canSave: Bool {
+        shared?.isEmpty == false && !saving && !saved && !cancelled
+            && (shared?.visiblePage?.kind != .partial || confirmedPartial)
     }
 
     private func store() {
-        guard let shared, !shared.isEmpty, !saving, !saved else { return }
+        guard let shared, canSave else { return }
         // Stays set while the sheet closes, so a second tap cannot store it twice.
         saving = true
         Task {
             // The words on the button are drawn before the files are written.
             await Task.yield()
+            guard !Task.isCancelled, !cancelled, shared.visiblePage?.kind != .partial || confirmedPartial else {
+                saving = false
+                return
+            }
             write(shared)
         }
     }

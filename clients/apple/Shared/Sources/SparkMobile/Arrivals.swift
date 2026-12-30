@@ -55,8 +55,14 @@ extension LocalLibrary {
         // What others share stands in the lists only.
         let all = lists.present(by: .newest).filter { $0.category == "简报" && $0.updated >= min(since, written ?? since) && !lists.isOfOthers($0.id) }
         guard let entry = all.first(where: { $0.source == PhoneBrief.source && $0.updated >= written ?? since }) ?? all.first(where: { $0.source != PhoneBrief.source && $0.updated >= since }), let item = item(entry, lists, states) else { return nil }
+        // The phone keeps the short preview separate from the complete opening in the article.
+        let whole: String
+        if entry.source == PhoneBrief.source && !entry.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            whole = entry.summary
+        } else {
+            whole = lists.isAway(entry.id) ? "" : (try? text(entry)) ?? ""
+        }
         // A number that is a link stays a number in brackets.
-        let whole = lists.isAway(entry.id) ? entry.source == PhoneBrief.source ? entry.summary : "" : (try? text(entry)) ?? ""
         let body = whole.replacing(/\[\[?(\d+)\]?\]\([^)]*\)/) { "[\($0.1)]" }
         // The first paragraph says it all. The Mac begins with when it was made.
         if entry.source == PhoneBrief.source { return Edition(item: item, words: Gatherings.opening(body, limit: 1)) }

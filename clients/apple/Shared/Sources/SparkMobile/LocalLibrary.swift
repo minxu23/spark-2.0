@@ -90,6 +90,11 @@ public actor LocalLibrary {
         var sources: [String]?
         /// The digest of the collected item that it was made of.
         var collected: String?
+        /// A selection and a paywall preview are not reusable as a complete article.
+        var visibleKind: VisiblePage.Kind?
+        /// Independent of the current subscription list and of the number of saved episodes.
+        var singleEpisode: Bool?
+        var learningPlaylist: Bool?
         /// The subscription that brought it is not of the site that the page lies on.
         var isGuest: Bool?
         /// The text is that of a paper, although a subscription brought it and its category stays.
@@ -351,12 +356,59 @@ public actor LocalLibrary {
         return entries.values.first { !$0.archived && $0.link.map { LinkText.identity($0) } == page }?.title
     }
 
+    /// Only locally collected, readable articles qualify. A synced document
+    /// may belong to an account which is no longer selected.
+    func savedArticle(_ address: String) throws -> Entry? {
+        try load()
+        guard let clean = VisiblePage.source(address), LinkText.identity(clean) == LinkText.identity(address),
+              InboxItem.video(in: clean) == nil, let url = URL(string: clean), !Paper.isPDF(url) else { return nil }
+        let identity = LinkText.identity(clean)
+        let candidates = entries.values.filter { row in
+            guard !row.archived, row.origin == nil, row.feed == nil, row.category == "剪藏",
+                  row.page == nil, let link = row.link,
+                  row.visibleKind != .partial, row.visibleKind != .selection,
+                  URL(string: link)?.fragment == URL(string: address)?.fragment,
+                  let stored = VisiblePage.source(link), LinkText.identity(stored) == LinkText.identity(link) else { return false }
+            return LinkText.identity(stored) == identity
+        }.sorted { ($0.updated, $0.id) > ($1.updated, $1.id) }
+        for row in candidates {
+            guard let body = try? text(row), !body.contains(Self.placeholder) else { continue }
+            // Older imports place the remark and selected text before the URL.
+            // Only text which replaced the placeholder below it can be an article.
+            let lines = body.split(whereSeparator: \.isNewline)
+            guard let link = row.link, let index = lines.firstIndex(of: Substring("原网页：" + link)) else { continue }
+            let article = lines.suffix(from: index + 1).contains { line in
+                !line.hasPrefix("原网页：") && !line.hasPrefix(">") && !line.hasPrefix("![") &&
+                    !ArticleFacts.isFact(String(line)) && !line.trimmingCharacters(in: .whitespaces).isEmpty
+            }
+            if article { return row }
+        }
+        return nil
+    }
+
     /// Takes in something that was collected on this phone. The same item again is there already.
     /// One that was changed after it came here, such as when Spark was ended before it left the inbox, becomes another article.
     @discardableResult func collect(_ item: InboxItem, files: [Data]) throws -> String {
         try load()
         var id = item.id.uuidString.lowercased()
         let words = Self.digest(item.title, item.body)
+        let single = item.episodeSource != nil && item.address != nil && item.files.isEmpty && item.text.isEmpty
+        if single, let url = item.address, item.remark.isEmpty {
+            let identity = LinkText.identity(url)
+            if let previous = entries.values.first(where: {
+                !$0.archived && $0.origin == nil && $0.category == "播客" &&
+                $0.link.map(LinkText.identity) == identity
+            }) { return previous.id }
+        }
+        if !single, item.remark.isEmpty, let address = item.address,
+           (item.text.isEmpty && item.files.isEmpty || item.visibleKind == .article),
+           let saved = try savedArticle(address) {
+            if item.text.isEmpty, item.files.isEmpty,
+               item.title.isEmpty || DefaultTitle.standsFor(address, item.title) ||
+               item.title == saved.title || item.visibleKind == .link { return saved.id }
+            if item.visibleKind == .article, saved.collected == words,
+               saved.files.map(\.digest) == item.files.map(\.digest) { return saved.id }
+        }
         if let known = entries[id] {
             // An entry of an earlier version does not say what it was made of.
             if let collected = known.collected { if collected == words { return id } } else if known.title == item.title.short(300), (try? text(known)) == item.body { return id }
@@ -368,33 +420,41 @@ public actor LocalLibrary {
         // A PDF alone is a paper, as in Spark 1.0. Beside words or other files it belongs to a note.
         let paper = item.address == nil && item.text.isEmpty && item.files.count == 1 && item.files[0].name.lowercased().hasSuffix(".pdf") ? item.files[0].name : nil
         if let paper { (page, body) = ("file:" + paper, body + "\n\n" + Self.unread) }
-        let entry = Entry(id: id, title: item.title.short(300), rev: 1, created: Self.now, updated: Self.now,
+        var entry = Entry(id: id, title: item.title.short(300), rev: 1, created: Self.now, updated: Self.now,
                           category: paper != nil ? Paper.category : item.address == nil && item.shared != true ? "随手记" : "剪藏", source: String((item.address.flatMap { URL(string: $0)?.host() } ?? "").prefix(200)),
                           summary: Self.excerpt(body), files: item.files.map { .init(name: $0.name, digest: $0.digest, size: $0.size) },
-                          page: page.map { .waiting($0) }, link: item.address, collected: words)
+                          page: page.map { .waiting($0) }, link: item.address, collected: words, visibleKind: item.visibleKind)
+        if single {
+            entry.singleEpisode = true
+            entry.learningPlaylist = item.learningPlaylist
+            entry.category = "播客"
+            entry.video = item.video
+            entry.page = nil
+            if let show = item.episodeSource?.trimmingCharacters(in: .whitespacesAndNewlines), !show.isEmpty {
+                entry.source = String(show.prefix(200))
+            }
+        }
         try create(entry, body: body, files: files)
         return id
+    }
+
+    /// A nil write alone is not proof of collection. Leave the candidate pending
+    /// unless there is an accessible local record, including after an interrupted save.
+    func acceptCandidate(_ item: FeedItem, of feed: Feed, isOwn: Bool, others: Set<UUID>) throws -> (id: String, created: Bool) {
+        let created = try take(item, of: feed, at: .now, isOwn: isOwn, others: others)
+        let match = EpisodeMatch(item, feed: feed, own: isOwn, others: others)
+        guard let id = created ?? entries.values.first(where: match.matches)?.id,
+              let row = entries[id], row.origin == nil, !row.archived,
+              FileManager.default.isReadableFile(atPath: folder(id).appending(path: Self.body(row.rev)).path) else { throw Problem.missing }
+        return (id, created != nil)
     }
 
     /// Takes in what a subscription brought. Nil when it is there already.
     func take(_ item: FeedItem, of feed: Feed, at date: Date, isOwn: Bool = true, others: Set<UUID> = []) throws -> String? {
         try load()
-        let id = "feed-" + FeedItem.stamp(feed.id.uuidString + "\n" + item.stamp), link = item.link.isEmpty ? nil : item.link
-        // The person may have collected the page before, or had the same subscription.
-        let published = item.published.map { Int($0.timeIntervalSince1970) }, title = item.title.short(300)
-        guard entries[id] == nil, !entries.values.contains(where: {
-            // Another subscription may name the pages and the episodes of this one, and must not keep the real ones away.
-            let isOther = $0.feed.map(others.contains) ?? false
-            // The same words under the same title are one episode, whichever subscription brought them.
-            let isSameWords = !item.audio.isEmpty && $0.audio == item.audio
-            if isSameWords, $0.title == title { return true }
-            // With the same title it is the same, such as from the earlier address of a source that was left.
-            if isOwn, $0.isGuest == true, $0.feed != feed.id, isOther || $0.title != title { return false }
-            return isSameWords && !isOther || item.hasOwnLink && link != nil && $0.link == link
-                // A show that moves gives its episodes new marks and new addresses.
-                || item.isEpisode && published != nil && $0.feed == feed.id && $0.published == published && $0.title == title
-        })
-        else { return nil }
+        let match = EpisodeMatch(item, feed: feed, own: isOwn, others: others)
+        guard entries[match.id] == nil, !entries.values.contains(where: match.matches) else { return nil }
+        let id = match.id, published = match.published, link = item.link.isEmpty ? nil : item.link
         let page = item.isWhole ? nil : link
         // Many shows name themselves as the author.
         let facts = ArticleFacts(author: item.author.isEmpty || item.author == feed.title ? nil : item.author, published: published, seconds: item.seconds > 0 ? item.seconds : nil)
@@ -433,9 +493,10 @@ public actor LocalLibrary {
     }
 
     /// Puts the text of the page where it belongs. Nil when the person took that place out of the article meanwhile.
-    func arrived(_ id: String, title: String, text: String, facts: ArticleFacts = ArticleFacts(), category: String? = nil, files: [(name: String, data: Data)] = []) throws -> (title: String, rev: Int)? {
+    func arrived(_ id: String, title: String, text: String, facts: ArticleFacts = ArticleFacts(), category: String? = nil, files: [(name: String, data: Data)] = [], expectedRevision: Int? = nil) throws -> (title: String, rev: Int)? {
         try load()
         guard var entry = entries[id], let page = entry.page else { return nil }
+        guard !entry.archived, expectedRevision == nil || expectedRevision == entry.rev else { return nil }
         let address = switch page { case .waiting(let address): address; case .failed(let address, _): address }
         let old = try self.text(entry)
         guard let place = Self.gap(in: old) ?? entry.given.flatMap({ old.range(of: $0, options: .backwards) }) else {
@@ -889,6 +950,25 @@ public actor LocalLibrary {
         return entries.values.filter { $0.link == link && !$0.archived && !known.contains($0.id) && ($0.origin == nil || $0.origin == origin) }.map(\.id).min()
     }
 
+    /// The one article of a subscription here that an article of the Mac is the same as. Nil when that is not certain.
+    /// Some feeds give all their articles one link. A shared date alone is not sufficient.
+    func twin(of new: MacShare.Article) throws -> Entry? {
+        try load()
+        guard let link = new.link, !link.isEmpty else { return nil }
+        let same = entries.values.filter { $0.id != new.id && $0.link == link && !$0.archived }
+        guard same.count == 1, let one = same.first, one.feed != nil, one.origin == nil else { return nil }
+        guard !one.title.isEmpty, one.title == new.title else { return nil }
+        if let own = one.published, let there = new.published {
+            guard own == there else { return nil }
+        } else {
+            // An undated recurring digest can reuse both the headline and the link.
+            guard !new.body.isEmpty, one.page == nil,
+                  let body = try? String(contentsOf: folder(one.id).appending(path: Self.body(one.rev)), encoding: .utf8),
+                  body == new.body else { return nil }
+        }
+        return one
+    }
+
     /// The title of an article that the person deleted for good.
     func deleted(_ id: String) throws -> String? {
         try load()
@@ -1320,16 +1400,33 @@ public actor LocalLibrary {
         return page
     }
 
-    /// How much there is from every source, by its name.
-    func tallies(_ own: [String: State], there: Guests.Snapshot? = nil) throws -> [String: Tally] {
+    struct SourceCounts: Equatable, Sendable {
+        var byName = [String: Tally]()
+        var byFeed = [UUID: Tally]()
+        var articleFeeds = [String: UUID]()
+    }
+
+    /// Folder labels can coincide. Subscription statistics require an actual local feed.
+    func sourceCounts(_ own: [String: State], there: Guests.Snapshot? = nil) throws -> SourceCounts {
         try load()
         let (lists, states) = lists(own, there)
-        return lists.present(by: .newest).reduce(into: [:]) { result, entry in
-            var tally = result[entry.source] ?? Tally(latest: entry.updated)
-            tally.count += 1
-            if states[entry.id]?.read != true { tally.unread += 1 }
-            result[entry.source] = tally
+        return lists.present(by: .newest).reduce(into: SourceCounts()) { result, entry in
+            func adding(_ previous: Tally?) -> Tally {
+                var tally = previous ?? Tally(latest: entry.updated)
+                tally.count += 1
+                if states[entry.id]?.read != true { tally.unread += 1 }
+                return tally
+            }
+            result.byName[entry.source] = adding(result.byName[entry.source])
+            if let feed = entry.feed, entry.origin == nil, entry.singleEpisode != true {
+                result.articleFeeds[entry.id] = feed
+                result.byFeed[feed] = adding(result.byFeed[feed])
+            }
         }
+    }
+
+    func tallies(_ own: [String: State], there: Guests.Snapshot? = nil) throws -> [String: Tally] {
+        try sourceCounts(own, there: there).byName
     }
 
     /// The same for groups of articles that stand as one row, by the names of their rules.

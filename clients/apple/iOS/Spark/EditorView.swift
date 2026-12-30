@@ -16,6 +16,8 @@ struct EditorView: View {
     @State private var dropping = false
     @State private var yielding = false
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.sparkMargin) private var margin
+    @ReadingLanguage private var t
 
     var body: some View {
         NavigationStack {
@@ -23,49 +25,50 @@ struct EditorView: View {
                 if editor.ready { form } else if let problem = editor.problem {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
-                            Note(text: problem, action: ("重试", { Task { await editor.open() } }))
+                            Note(text: problem, action: (t("重试", "Retry"), { Task { await editor.open() } }))
                             if editor.isLocked {
-                                Button("删除这份修改", role: .destructive) { deleting = true }.buttonStyle(RoomyButton()).foregroundStyle(Color.tone(.warm))
+                                Button(t("删除这份修改", "Delete these edits"), role: .destructive) { deleting = true }.buttonStyle(RoomyButton()).foregroundStyle(Color.tone(.warm))
                             }
                         }
-                        .padding(21)
+                        .padding(margin)
                     }
-                    .confirmationDialog("删除这份没保存的修改？", isPresented: $deleting, titleVisibility: .visible) {
-                        Button("删除", role: .destructive) { editor.discard(); dismiss() }
-                    } message: { Text("不能恢复。服务上的报告不受影响。") }
+                    .confirmationDialog(t("删除这份没保存的修改？", "Delete these unsaved edits?"), isPresented: $deleting, titleVisibility: .visible) {
+                        Button(t("删除", "Delete"), role: .destructive) { editor.discard(); dismiss() }
+                    } message: { Text(t("不能恢复。服务上的报告不受影响。", "This cannot be undone. The report on the service will be kept.")) }
                 } else {
-                    ProgressView("正在读取…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ProgressView(t("正在读取…", "Loading…")).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .background(Color.tone(.paper))
-            .smallTitle("编辑")
+            .tint(Color.tone(.accent))
+            .smallTitle(t("编辑", "Edit"))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { if editor.isChanged { discarding = true } else { dismiss() } }.disabled(editor.saving) }
+                ToolbarItem(placement: .cancellationAction) { Button(t("关闭", "Close")) { if editor.isChanged { discarding = true } else { dismiss() } }.disabled(editor.saving) }
                 ToolbarItem(placement: .confirmationAction) {
                     if editor.saving { ProgressView() } else {
-                        Button("保存", action: save).disabled(!editor.isChanged && !editor.uncertain || editor.conflict != nil || editor.isOrphan)
+                        Button(t("保存", "Save"), action: save).disabled(!editor.isChanged && !editor.uncertain || editor.conflict != nil || editor.isOrphan)
                     }
                 }
             }
-            .confirmationDialog("保存后会停止共享", isPresented: $warning, titleVisibility: .visible) {
-                if !editor.isReport { Button("另存为我的副本") { Task { await editor.saveCopy() } } }
-                Button("保存并停止共享", role: .destructive) { Task { await editor.save() } }
+            .confirmationDialog(t("保存后会停止共享", "Saving will stop sharing"), isPresented: $warning, titleVisibility: .visible) {
+                if !editor.isReport { Button(t("另存为我的副本", "Save a private copy")) { Task { await editor.saveCopy() } } }
+                Button(t("保存并停止共享", "Save and stop sharing"), role: .destructive) { Task { await editor.save() } }
             } message: {
-                Text("这篇正在共享给其他人。保存后他们就看不到了，手机上不能重新共享，要回到 Mac 或网页版再共享一次。")
+                Text(t("这篇正在共享给其他人。保存后他们就看不到了，手机上不能重新共享，要回到 Mac 或网页版再共享一次。", "Other people can currently read this document. After saving, share it again from the Mac or web app to restore access."))
             }
-            .confirmationDialog("放弃你写的，换成另一份？", isPresented: $yielding, titleVisibility: .visible) {
-                Button("放弃我的", role: .destructive) { editor.takeTheirs() }
-            } message: { Text("你在这里写的会丢掉，不能恢复。") }
-            .confirmationDialog("丢掉没保存的修改？", isPresented: $dropping, titleVisibility: .visible) {
-                Button("丢掉", role: .destructive) { editor.dropDraft() }
-            } message: { Text("不能恢复。") }
-            .confirmationDialog("还有没保存的修改", isPresented: $discarding, titleVisibility: .visible) {
-                Button("先留在这台设备上") {
+            .confirmationDialog(t("放弃你写的，换成另一份？", "Replace your edits with the other version?"), isPresented: $yielding, titleVisibility: .visible) {
+                Button(t("放弃我的", "Discard my edits"), role: .destructive) { editor.takeTheirs() }
+            } message: { Text(t("你在这里写的会丢掉，不能恢复。", "Your changes here will be permanently discarded.")) }
+            .confirmationDialog(t("丢掉没保存的修改？", "Discard unsaved edits?"), isPresented: $dropping, titleVisibility: .visible) {
+                Button(t("丢掉", "Discard"), role: .destructive) { editor.dropDraft() }
+            } message: { Text(t("不能恢复。", "This cannot be undone.")) }
+            .confirmationDialog(t("还有没保存的修改", "You have unsaved edits"), isPresented: $discarding, titleVisibility: .visible) {
+                Button(t("先留在这台设备上", "Keep on this device")) {
                     // Without room the words are only in memory, and the editor says so.
                     if editor.keep() { dismiss() }
                 }
-                Button("放弃修改", role: .destructive) { editor.discard(); dismiss() }
-            } message: { Text("留下的修改，下次打开这篇时可以接着改。") }
+                Button(t("放弃修改", "Discard edits"), role: .destructive) { editor.discard(); dismiss() }
+            } message: { Text(t("留下的修改，下次打开这篇时可以接着改。", "You can continue these edits the next time you open this document.")) }
         }
         .interactiveDismissDisabled(editor.isChanged || editor.saving)
         .task { await editor.open() }
@@ -79,11 +82,11 @@ struct EditorView: View {
                         Text(verbatim: editor.conflict?.title ?? "").font(.rowTitle)
                         Text(verbatim: editor.conflict?.body ?? "").textSelection(.enabled)
                     }
-                    .foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading).padding(21)
+                    .foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading).padding(margin)
                 }
                 .background(Color.tone(.paper))
-                .smallTitle(editor.isLocal ? "更新后的版本" : "服务上的版本")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { comparing = false } } }
+                .smallTitle(editor.isLocal ? t("更新后的版本", "Updated version") : t("服务上的版本", "Version on the service"))
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("完成", "Done")) { comparing = false } } }
             }
         }
     }
@@ -100,33 +103,38 @@ struct EditorView: View {
             if let problem = editor.draftProblem { Note(text: problem) }
             if let problem = editor.problem { Note(text: problem) }
             if editor.isResumed {
-                Note(text: "接着上次没保存的修改。", action: ("丢掉这些修改，回到已保存的版本", { dropping = true }))
+                Note(text: t("接着上次没保存的修改。", "Resumed your unsaved edits."), action: (t("丢掉这些修改，回到已保存的版本", "Return to the saved version"), { dropping = true }))
             }
             if editor.isOrphan {
-                Note(text: "这篇已在废纸篓里，或者已经删除。没保存的修改还在" + (editor.isReport ? "，恢复后可以接着改。" : "，可以另存为一篇新的。"),
-                     action: editor.isReport ? nil : ("另存为副本", { Task { await editor.saveCopy() } }))
+                Note(text: editor.isReport
+                ? t("报告已移到废纸篓或已删除。恢复后可以接着改。", "The report is in the trash or has been deleted. Restore it to continue editing.")
+                : t("这篇已移到废纸篓或已删除。可把没保存的修改另存为一篇。", "The document is in the trash or has been deleted. You can save your unsaved edits as a copy."),
+                     action: editor.isReport ? nil : (t("另存为副本", "Save a copy"), { Task { await editor.saveCopy() } }))
             }
             if editor.conflict != nil {
                 // On a low screen or with very large letters the choices would not fit otherwise.
                 ViewThatFits(in: .vertical) { choices; ScrollView { choices } }.layoutPriority(1)
             }
-            TextField("标题", text: $editor.title, axis: .vertical).font(.rowTitle).lineLimit(1...(size.isAccessibilitySize ? 2 : 4))
+            TextField(t("标题", "Title"), text: $editor.title, axis: .vertical)
+                .font(.title3.weight(.semibold)).lineLimit(1...(size.isAccessibilitySize ? 2 : 4))
             Color.tone(.rule).frame(height: 1)
-            MarkdownField(text: $editor.body).accessibilityLabel("正文").frame(minHeight: 60)
+            MarkdownField(text: $editor.body)
+                .accessibilityLabel(t("正文", "Body"))
+                .frame(minHeight: 60)
         }
         .foregroundStyle(Color.tone(.ink))
         .disabled(editor.saving)
-        .padding(.horizontal, 21).padding(.top, 16)
+        .padding(.horizontal, margin).padding(.top, 16)
         .frame(maxWidth: 760).frame(maxWidth: .infinity)
     }
 
     private var choices: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(editor.isLocal ? "编辑期间读到了网页正文，两份都还在。" : "另一台设备改过这篇，两份都还在。").fontWeight(.semibold)
-            Button(editor.isLocal ? "看更新后的版本" : "看服务上的版本") { comparing = true }
-            Button("用我的版本接着改") { editor.keepMine() }
-            if !editor.isReport { Button("把我的另存为副本") { Task { await editor.saveCopy() } } }
-            Button(editor.isLocal ? "放弃我的，用更新后的" : "放弃我的，用服务上的", role: .destructive) { yielding = true }.foregroundStyle(Color.tone(.warm))
+            Text(editor.isLocal ? t("编辑期间读到了网页正文，两份都还在。", "The web page finished loading while you were editing. Both versions are available.") : t("另一台设备改过这篇，两份都还在。", "This document was edited on another device. Both versions are available.")).fontWeight(.semibold)
+            Button(editor.isLocal ? t("看更新后的版本", "View the updated version") : t("看服务上的版本", "View the version on the service")) { comparing = true }
+            Button(t("用我的版本接着改", "Continue with my version")) { editor.keepMine() }
+            if !editor.isReport { Button(t("把我的另存为副本", "Save my version as a copy")) { Task { await editor.saveCopy() } } }
+            Button(editor.isLocal ? t("放弃我的，用更新后的", "Use the updated version") : t("放弃我的，用服务上的", "Use the version on the service"), role: .destructive) { yielding = true }.foregroundStyle(Color.tone(.warm))
         }
         .buttonStyle(RoomyButton()).font(.callout)
         .frame(maxWidth: .infinity, alignment: .leading).padding(12)

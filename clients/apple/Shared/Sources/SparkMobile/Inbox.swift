@@ -52,6 +52,17 @@ public struct InboxItem: Codable, Sendable, Equatable, Identifiable {
     public var later: Bool?
     /// It came through the share sheet, which shows it as 「剪藏」. Nil for what was written in Spark.
     public var shared: Bool?
+    /// Older items have no origin marker. Images already placed in a paragraph are not appended again.
+    var visibleKind: VisiblePage.Kind?
+    var placedPictures: [String]?
+    /// Only set by the explicit episode intake. A shared video may still be a clip.
+    var episodeSource: String?
+    var learningPlaylist: Bool?
+    public mutating func markEpisode(source: String, learning: Bool) {
+        guard submission == nil, address != nil, text.isEmpty, files.isEmpty, visibleKind == nil else { return }
+        episodeSource = source
+        learningPlaylist = learning ? true : nil
+    }
 
     public enum Place: Sendable { case waiting, here, sent }
 
@@ -97,10 +108,18 @@ public struct InboxItem: Codable, Sendable, Equatable, Identifiable {
     /// The text of the document. A page that was not read says so, so its link is never taken for the whole article.
     var body: String {
         var parts = [String]()
+        if visibleKind != nil, let address { parts.append("原网页：" + address) }
         if !remark.isEmpty { parts.append(remark) }
-        if !text.isEmpty { parts.append(address == nil ? text : text.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n")) }
-        if let address { parts.append("原网页：\(address)"); if text.isEmpty { parts.append(LocalLibrary.placeholder) } }
-        parts += files.map { "![[\($0.name)]]" }
+        if visibleKind == .partial { parts.append("仅保存了分享时可见的部分。") }
+        if !text.isEmpty {
+            let article = visibleKind == .article || visibleKind == .partial
+            parts.append(address == nil || article ? text : text.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n"))
+        }
+        if let address {
+            if visibleKind == nil { parts.append("原网页：" + address) }
+            if text.isEmpty { parts.append(LocalLibrary.placeholder) }
+        }
+        parts += files.filter { placedPictures?.contains($0.name) != true }.map { "![[\($0.name)]]" }
         return parts.joined(separator: "\n\n")
     }
 }
@@ -196,7 +215,24 @@ public struct InboxFolder: Sendable {
 
     /// Writes everything beside the inbox and moves it in at the end, so an item is there completely or not at all.
     public func add(title: String, address: String? = nil, text: String = "", remark: String = "",
-                    files: [(name: String, data: Data)] = [], staysHere: Bool = false, later: Bool = false, shared: Bool = false) throws -> InboxItem {
+                    files: [(name: String, data: Data)] = [], staysHere: Bool = false, later: Bool = false, shared: Bool = false,
+                    visiblePage: VisiblePage? = nil, episodeSource: String? = nil) throws -> InboxItem {
+        var files = files, text = text, address = address, title = title
+        var placed = [String]()
+        if let page = visiblePage {
+            address = page.address
+            text = ""
+            if title.isEmpty || title.hasPrefix("https://") { title = page.title.isEmpty ? page.address : page.title }
+            if page.kind != .link {
+                let existing = zip(Self.names(files.map(\.name)), files).map {
+                    LocalLibrary.Entry.File(name: $0, digest: "", size: $1.data.count)
+                }
+                let taken = PagePictures.embedded(page.text, data: page.embedded, beside: existing)
+                placed = taken.files.map(\.name)
+                files += taken.files
+                text = [page.kind == .selection ? "" : page.facts.line, taken.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            }
+        }
         guard files.count <= Self.maxFiles else { throw Problem.tooMany }
         guard files.reduce(0, { $0 + $1.data.count }) <= Self.maxBytes else { throw Problem.tooLarge }
         guard address != nil || SparkText.hasVisibleText(text) || !files.isEmpty else { throw Problem.empty }
@@ -205,6 +241,11 @@ public struct InboxFolder: Sendable {
             .init(name: $0, size: $1.data.count, digest: SparkTransport.fingerprint($1.data))
         }, staysHere: staysHere)
         (item.goesToLibrary, item.later, item.shared) = (goesToLibrary, later ? true : nil, shared ? true : nil)
+        item.visibleKind = visiblePage?.kind
+        if visiblePage == nil, address != nil, files.isEmpty, text.isEmpty {
+            item.episodeSource = episodeSource
+        }
+        if !placed.isEmpty { item.placedPictures = placed }
         let making = root.appending(path: "." + item.id.uuidString)
         do {
             try FileManager.default.createDirectory(at: making, withIntermediateDirectories: true)
@@ -310,10 +351,11 @@ public struct InboxFolder: Sendable {
     }
 
     /// The same, and names the new item.
-    public func store(title: String, address: String? = nil, text: String = "", remark: String = "", files: [(name: String, data: Data)] = []) -> UUID? {
+    public func store(title: String, address: String? = nil, text: String = "", remark: String = "", files: [(name: String, data: Data)] = [], episodeSource: String? = nil) -> UUID? {
         guard let folder else { return nil }
         do {
-            let item = try folder.add(title: title, address: address, text: text, remark: remark, files: files)
+            let item = try folder.add(title: title, address: address, text: text, remark: remark, files: files,
+                                      staysHere: episodeSource != nil, episodeSource: episodeSource)
             problem = nil
             reload()
             return item.id

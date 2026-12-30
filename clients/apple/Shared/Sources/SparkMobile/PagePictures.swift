@@ -50,7 +50,8 @@ struct PagePictures: Sendable {
 
     /// In a text that `isNew`, icons leave it and a picture in the middle of a line gets a place of its own, where the reader draws it.
     /// In an article that is there already the notes count the paragraphs, so only pictures that stand alone take part.
-    func take(_ text: String, of page: String? = nil, beside files: [LocalLibrary.Entry.File], isNew: Bool) async -> Taken {
+    func take(_ text: String, of page: String? = nil, beside files: [LocalLibrary.Entry.File], isNew: Bool,
+              embedded: [String: Data] = [:], allowPageReload: Bool = true) async -> Taken {
         let original = text, plain = text.contains("![") ? text.replacing("\r\n", with: "\n") : text
         let text = isNew ? Self.apart(plain) : plain
         let references = Self.references(in: text).filter { isNew || $0.isAlone }
@@ -64,7 +65,35 @@ struct PagePictures: Sendable {
             }
         }
         let chosen = keys.prefix(max(0, min(Self.most, InboxFolder.maxFiles - files.count)))
-        let found = await collect(chosen.map { ($0, variants[$0] ?? []) }, of: page)
+        var found = Self.loaded(embedded)
+        let missing = chosen.filter { found[$0]?.useful != true }
+        let fetched = await collect(missing.map { ($0, variants[$0] ?? []) }, of: page, allowPageReload: allowPageReload)
+        found.merge(fetched) { _, new in new }
+        return Self.attach(original: original, text: text, references: references, keys: keys, found: found, files: files, isNew: isNew)
+    }
+
+    /// The share extension has no network. Use exactly the same validation and file naming as the app.
+    static func embedded(_ text: String, data: [String: Data], beside files: [LocalLibrary.Entry.File]) -> Taken {
+        let plain = apart(text)
+        let refs = references(in: plain)
+        var seen = Set<String>()
+        let keys = refs.map { PagePictureSource.key($0.address) }.filter { seen.insert($0).inserted }
+        return attach(original: text, text: plain, references: refs, keys: keys, found: loaded(data), files: files, isNew: true)
+    }
+
+    private static func loaded(_ data: [String: Data]) -> [String: Loaded] {
+        var images = [String: Loaded]()
+        for address in data.keys.sorted() {
+            guard let bytes = data[address] else { continue }
+            let key = PagePictureSource.key(address)
+            if images[key]?.useful != true { images[key] = Loaded(original: bytes, answer: fitting(bytes, privateCopy: true)) }
+        }
+        return images
+    }
+
+    private static func attach(original: String, text: String, references: [Reference], keys: [String], found: [String: Loaded],
+                               files: [LocalLibrary.Entry.File], isNew: Bool) -> Taken {
+        let chosen = keys.prefix(max(0, min(Self.most, InboxFolder.maxFiles - files.count)))
         let aliases = isNew ? PagePictureSource.duplicates(keys: Array(chosen), data: found.filter { $0.value.useful }.mapValues(\.original)) : [:]
 
         var alternatives = [String: [String]]()
@@ -79,6 +108,7 @@ struct PagePictures: Sendable {
         for key in keys {
             let canonical = aliases[key] ?? key
             guard written.insert(canonical).inserted else { continue }
+            guard taken.files.count < chosen.count else { taken.missing += 1; continue }
             let answer = found[canonical]?.answer ?? .missing
             let fitting = ([canonical] + (alternatives[canonical] ?? [])).lazy.compactMap { candidate -> (Data, String)? in
                 guard case .picture(let data, let ending) = found[candidate]?.answer ?? .missing,
@@ -141,7 +171,7 @@ struct PagePictures: Sendable {
         var useful: Bool { if case .picture = answer { true } else { false } }
     }
 
-    private func collect(_ groups: [(String, [String])], of page: String?) async -> [String: Loaded] {
+    private func collect(_ groups: [(String, [String])], of page: String?, allowPageReload: Bool) async -> [String: Loaded] {
         var found = [String: Loaded](), loaded = 0
         let end = ContinuousClock.now + patience
         let candidates = groups.map { key, urls in (key, PagePictureSource.candidates(urls)) }
@@ -152,7 +182,7 @@ struct PagePictures: Sendable {
             await loadRound(pending, page: page, end: end, found: &found, loaded: &loaded)
         }
         let expired = Set(groups.map(\.0).filter { $0.hasPrefix("xhs/") && found[$0]?.useful != true })
-        if !expired.isEmpty, let page, let url = URL(string: page), PagePictureSource.isRedNote(url),
+        if allowPageReload, !expired.isEmpty, let page, let url = URL(string: page), PagePictureSource.isRedNote(url),
            let url = FeedSource.encrypted(url), Self.mostLoaded - loaded >= FeedSource.limit,
            ContinuousClock.now < end, !Task.isCancelled {
             var request = URLRequest(url: url, timeoutInterval: 15)
@@ -275,8 +305,11 @@ struct PagePictures: Sendable {
 
     private func fetch(_ address: String, of page: String?) async throws -> Data {
         try Task.checkCancellation()
-        guard let url = URL(string: address).flatMap(FeedSource.encrypted) else { throw URLError(.badURL) }
+        guard let url = URL(string: address).flatMap(FeedSource.encrypted), url.host?.lowercased() != "spark.invalid",
+              page.map({ LinkText.identity($0) != LinkText.identity(address) }) ?? true else { throw URLError(.badURL) }
         var request = URLRequest(url: url, timeoutInterval: 15)
+        // FeedSource consumes this locally before starting the request.
+        request.mainDocumentURL = page.flatMap(URL.init(string:))
         request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
         do { return try await load(request).data } catch let refused as FeedSource.Refused where [401, 403].contains(refused.status) {
             // Some sites show their pictures only on their own pages. They learn the name of the site and not which article it was.
@@ -287,7 +320,7 @@ struct PagePictures: Sendable {
     }
 
     /// Large pictures get smaller. What cannot be read counts as missing.
-    private static func fitting(_ data: Data) -> Answer {
+    private static func fitting(_ data: Data, privateCopy: Bool = false) -> Answer {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete, let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) }),
               let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -297,12 +330,20 @@ struct PagePictures: Sendable {
         guard width <= 30_000, height <= 30_000, width * height <= 40_000_000 else { return .missing }
         let endings: [UTType: String] = [.jpeg: "jpg", .png: "png", .gif: "gif", .webP: "webp"]
         // Only the first picture of a moving one could be made smaller.
-        if data.count <= (CGImageSourceGetCount(source) > 1 ? moving : plain), let ending = endings[type] { return .picture(data, ending) }
+        if !privateCopy, data.count <= (CGImageSourceGetCount(source) > 1 ? moving : plain), let ending = endings[type] { return .picture(data, ending) }
         // A long picture keeps its width, or its words could not be read.
         let scale = min(1, 1600 / Double(min(width, height)), (10_000_000 / Double(width * height)).squareRoot())
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                                         kCGImageSourceThumbnailMaxPixelSize: max(1, Int(Double(max(width, height)) * scale))]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary), let smaller = jpeg(image) else { return .missing }
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return .missing }
+        if privateCopy, type == .png {
+            let pixels = NSMutableData()
+            if let dest = CGImageDestinationCreateWithData(pixels, UTType.png.identifier as CFString, 1, nil) {
+                CGImageDestinationAddImage(dest, image, nil)
+                if CGImageDestinationFinalize(dest), pixels.length <= plain { return .picture(pixels as Data, "png") }
+            }
+        }
+        guard let smaller = jpeg(image) else { return .missing }
         return .picture(smaller, "jpg")
     }
 

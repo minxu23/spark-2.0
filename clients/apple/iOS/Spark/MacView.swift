@@ -35,6 +35,7 @@ struct MacSection: View {
 struct MacView: View {
     let mac: MacSync
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.sparkForm) private var form
     @State private var leaving = false
     @State private var isUnheard = false
 
@@ -65,6 +66,7 @@ struct MacView: View {
             if !mac.left.isEmpty {
                 kept("留在 Mac 上的大文件", mac.left, "文章已经同步，下面这些文件太大，没有放到这台设备上。iPad 和展开的 iPhone Duo 能放下更大的文件。")
             }
+            feeds
             Section {
                 Button("断开这台 Mac", role: .destructive) { leaving = true }
                     .confirmationDialog("断开这台 Mac？", isPresented: $leaving, titleVisibility: .visible) {
@@ -75,11 +77,29 @@ struct MacView: View {
         }
         .labeledContentStyle(QuietContent())
         .formPage(appearance.palette)
+        .contentMargins(.top, form == .duo ? 12 : nil, for: .scrollContent)
+        .sparkDetailColumn(.form)
         .centred()
         .smallTitle(mac.name.isEmpty ? "我的 Mac" : mac.name)
         .alert("Mac 没有收到", isPresented: $isUnheard) { Button("知道了") { dismiss() } } message: {
             Text("这台设备已经断开。Mac 现在连不上，请在 Mac 的设备列表里也移除这台设备。")
         }
+    }
+
+    private var feeds: some View {
+        let state = mac.feedState
+        return Section {
+            Toggle("同步订阅", isOn: Binding(get: { state.isOn }, set: mac.setSyncsFeeds)).toggleStyle(.palette)
+            if let problem = state.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)).padding(.vertical, 4) }
+            if state.isOn, state.problem == nil {
+                LabeledContent("两边都有", value: "\(state.shared)个")
+                if state.secretThere + state.secretHere > 0 { LabeledContent("私人订阅，不同步", value: "\(state.secretThere + state.secretHere)个") }
+                if state.unreadable > 0 { LabeledContent("只有 Mac 能读", value: "\(state.unreadable)个") }
+            }
+        } footer: {
+            FormWords("打开时，两边的订阅合成一份，不会删掉哪一边的。之后在一边添加或退订，另一边也会跟着变。地址里带密钥的私人订阅只留在原来的设备上。关掉后两边各自保留现有的订阅。")
+        }
+        .listRowBackground(Color.tone(.soft))
     }
 
     private func kept(_ title: String, _ items: [MacSync.Kept], _ words: String) -> some View {

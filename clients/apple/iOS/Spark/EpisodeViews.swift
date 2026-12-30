@@ -29,7 +29,9 @@ struct EpisodeBar: View {
                 .font(.callout).foregroundStyle(Color.tone(.muted)).padding(.top, 12)
             } else if let offer = episodes.offers[id] {
                 let failed = episodes.job(id).flatMap { $0.state == .failed ? $0 : nil }
-                if let failed {
+                if let failed, failed.needsConfirmation {
+                    Note(text: failed.words + " 请回到订阅，重新核对整理计划。").padding(.top, 12)
+                } else if let failed {
                     let listens = failed.isWordless && offer.hasAudio && Listener.isPossible
                     Note(text: failed.words, action: listens ? ("转写", { listening = true }) : ("重试", { withModel { episodes.retry(id) } })).padding(.top, 12)
                 }
@@ -198,7 +200,9 @@ struct JobsView: View {
                         Text(simplified: job.words + (job.isOpen ? "" : "，" + job.changed.formatted(.relative(presentation: .named))))
                             .lettered(.meta).foregroundStyle(Color.tone(job.state == .failed ? .warm : .muted))
                     }
-                    if job.state == .failed, job.isWordless, Listener.isPossible, episodes.offers[job.id]?.hasAudio == true {
+                    if job.needsConfirmation {
+                        Text("请回到订阅，重新核对整理计划。").font(.callout).foregroundStyle(Color.tone(.muted))
+                    } else if job.state == .failed, job.isWordless, Listener.isPossible, episodes.offers[job.id]?.hasAudio == true {
                         Button("转写") { listening = job }.buttonStyle(RoomyButton()).font(.callout)
                     } else if job.state == .failed { Button("重试") { episodes.retry(job.id) }.buttonStyle(RoomyButton()).font(.callout) }
                 }
@@ -208,6 +212,7 @@ struct JobsView: View {
             }
         }
         .pageList()
+        .sparkDetailColumn(.plainRows)
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
         .smallTitle("整理任务")
         .toolbar {

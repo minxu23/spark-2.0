@@ -3,7 +3,7 @@ import SparkMobile
 import SwiftUI
 import WebKit
 
-/// The page that an article was made of: its text as it reads now, or the page itself. Nothing of it is stored.
+/// Use the same local paragraphs and attachment provider as the reader. Only "网页" visits the site.
 struct OriginalView: View {
     struct Address: Identifiable {
         /// Always an encrypted one.
@@ -21,6 +21,7 @@ struct OriginalView: View {
 
     let item: ShelfItem
     let address: Address
+    var stored: ReaderPage? = nil
     /// Nil until the text was read.
     @State private var found: (title: String, page: ReaderPage)?
     @State private var problem: String?
@@ -57,6 +58,17 @@ struct OriginalView: View {
         .sheet(item: $marking.footnote) { note in FootnoteView(label: note.label, text: found?.page.footnote(note.label, in: note.section)) }
         .task(id: tries) {
             guard found == nil else { return }
+            let savedClip = item.category == "剪藏" || (item.category ?? "").isEmpty
+            if let stored, savedClip, stored.item.id == item.id,
+               stored.document != nil, stored.clipper?.states[item.id] == nil,
+               !stored.shown(asSummary: false, in: .both).isEmpty {
+                found = (item.title, stored)
+                return
+            }
+            if savedClip {
+                problem = "这篇还没有可用的本地正文。请返回阅读页补取，或切到「网页」查看。"
+                return
+            }
             problem = nil
             do { found = try await Clipper.glance(at: address.inside, of: item) } catch {
                 guard !Task.isCancelled else { return }

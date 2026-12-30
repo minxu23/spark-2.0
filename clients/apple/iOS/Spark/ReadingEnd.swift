@@ -5,6 +5,7 @@ import SwiftUI
 /// Below the last paragraph: what stays from the article, and the way to its notes.
 struct ReadingEnd: View {
     let page: ReaderPage
+    @ReadingLanguage private var label
     let openNotes: () -> Void
     let openTags: () -> Void
     /// Only for the library of this phone, which has a model of its own.
@@ -19,28 +20,34 @@ struct ReadingEnd: View {
     var body: some View {
         let record = page.record, all = record.highlights.isEmpty ? [] : page.marked, notes = all.count { !$0.note.isEmpty }
         VStack(alignment: .leading, spacing: 0) {
-            if record.reflection.isEmpty { line("写读后感") { writing = true } } else {
-                Button { writing = true } label: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .firstTextBaseline) { title("读后感"); Spacer(); Text("修改").font(.subheadline.weight(.medium)).foregroundStyle(Color.tone(.accent)) }
-                        Text(simplified: record.reflection).lettered(.readTitle).foregroundStyle(Color.tone(.ink))
+            Button { writing = true } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(record.reflection.isEmpty ? label("写读后感", "Write a reflection") : label("读后感", "Reflection")).fontWeight(.semibold)
+                        Spacer()
+                        if !record.reflection.isEmpty { Text(label("编辑", "Edit")).foregroundStyle(Color.tone(.accent)) }
                     }
-                    .entry()
+                    Text(simplified: record.reflection.isEmpty ? label("这篇读完，最想记住的是什么？", "What would you like to remember?") : record.reflection)
+                        .foregroundStyle(Color.tone(record.reflection.isEmpty ? .muted : .ink)).multilineTextAlignment(.leading)
                 }
-                .buttonStyle(.plain)
+                .foregroundStyle(Color.tone(.ink))
+                .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .contentShape(.rect)
             }
+            .buttonStyle(.plain).padding(.bottom, 12)
             if !all.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     Button(action: openNotes) {
                         aside {
-                            title("笔记").frame(maxWidth: .infinity, alignment: .leading)
+                            title(label("这篇的笔记", "Notes")).frame(maxWidth: .infinity, alignment: .leading)
                             Text(notes > 0 ? "\(all.count)处划线，\(notes)条批注" : "\(all.count)处划线").font(.meta).foregroundStyle(Color.tone(.muted))
                         }
                         .frame(minHeight: 44).contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                     ForEach(all.prefix(Self.shown)) { one in
-                        Button { if let spot = page.spots[one.id] { page.go(to: one.last.section, block: spot.path[0]) } else { openNotes() } } label: {
+                        Button { if let block = page.spots[one.id]?.path.first { page.go(to: one.last.section, block: block) } else { openNotes() } } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(simplified: one.quote ?? "找不到这处原文").font(one.quote == nil ? nil : .passage(quoteSize)).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(4)
                                 if !one.note.isEmpty { Text(simplified: one.note).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(3) }
@@ -55,7 +62,7 @@ struct ReadingEnd: View {
                 .entry()
             }
             if page.canTag { line("标签", record.tags.isEmpty ? "加标签" : record.tags.joined(separator: "、"), run: openTags).accessibilityHint("改这一篇的标签") }
-            if let ask { line("追问这一篇", run: ask) }
+            if let ask { line(label("追问这一篇", "Ask about this article"), run: ask) }
             Color.tone(.rule).frame(height: 1).accessibilityHidden(true)
         }
         .padding(.top, 36)
@@ -123,6 +130,8 @@ struct RelatedRows: View {
 
 /// Every change is kept at once, so closing the sheet loses nothing.
 struct ReflectionEditor: View {
+    @ReadingLanguage private var label
+    @Environment(\.sparkMargin) private var margin
     let page: ReaderPage
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
@@ -131,7 +140,7 @@ struct ReflectionEditor: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
-                TextEditor(text: $text)
+                TextEditor(text: Binding(get: { text }, set: { text = $0; page.setReflection($0) }))
                     .focused($focused).modifier(Written(page: page, isWriting: focused))
                     .scrollContentBackground(.hidden)
                     .padding(8)
@@ -143,14 +152,13 @@ struct ReflectionEditor: View {
                 }
             }
             .foregroundStyle(Color.tone(.ink))
-            .padding(21)
+            .padding(margin)
             .background(Color.tone(.paper))
-            .smallTitle("读后感")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .smallTitle(label("读后感", "Reflection"))
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(label("完成", "Done")) { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
         .onAppear { (text, focused) = (page.record.reflection, true) }
-        .onChange(of: text) { page.setReflection(text) }
         // Another device may add to it meanwhile.
         .onChange(of: page.record.reflection) { if $1 != text { text = $1 } }
     }
@@ -158,6 +166,7 @@ struct ReflectionEditor: View {
 
 /// A moment to take back a highlight, or its removal.
 struct UndoBar: ViewModifier {
+    @ReadingLanguage private var label
     let page: ReaderPage
     let marking: Marking
     @Environment(\.accessibilityVoiceOverEnabled) private var spoken
@@ -165,7 +174,7 @@ struct UndoBar: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
             if let undo = marking.undo {
-                UndoToast(text: undo.removed.isEmpty ? "已划线" : "已取消划线") {
+                UndoToast(text: undo.removed.isEmpty ? label("已划线", "Highlighted") : label("已取消划线", "Highlight removed")) {
                     if undo.removed.isEmpty { page.removeHighlights(undo.highlights) } else { for old in undo.removed { page.putBack(old) } }
                     marking.undo = nil
                 }

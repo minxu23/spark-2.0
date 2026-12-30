@@ -2,6 +2,19 @@ import Foundation
 import Observation
 import SparkCore
 
+extension Connection {
+    public func refreshCatalogFeeds() async {
+        guard isLocal, !ended, session?.local === self else { return }
+        await session?.subscriptions?.count()
+    }
+
+    /// Local UI metadata only. No subscription identifiers are added to service messages.
+    public func catalogFeedID(for item: ShelfItem) -> UUID? {
+        guard isLocal, !ended, session?.local === self, !item.key.isAway else { return nil }
+        return session?.subscriptions?.catalogID(item.id)
+    }
+}
+
 /// The subscriptions of this phone. It asks the sources itself, so no computer and no service is needed.
 /// Every feed has a file of its own, written once its new articles are in the library.
 @MainActor @Observable public final class Subscriptions {
@@ -48,7 +61,9 @@ import SparkCore
     public private(set) var problem: String?
     public private(set) var damaged = 0
     /// How many articles there are of every source, by its name.
-    public private(set) var tallies = [String: LocalLibrary.Tally]()
+    private var counts = LocalLibrary.SourceCounts()
+    public var tallies: [String: LocalLibrary.Tally] { counts.byName }
+    fileprivate func catalogID(_ article: String) -> UUID? { counts.articleFeeds[article] }
     /// Whether opening Spark asks the sources when an hour has passed.
     public var isAutomatic: Bool {
         didSet {
@@ -68,6 +83,9 @@ import SparkCore
     @ObservationIgnored private var round: Task<Void, Never>?
     /// Whether the round that is going on asks every source.
     @ObservationIgnored private var asksAll = false
+    /// The interactive app reviews all categories. A headless library importer can use immediate intake.
+    var reviewPodcasts: Bool
+    private var collectingCandidates = false
 
     /// The most articles that a new subscription brings at once.
     public nonisolated static let firstLimit = 20
@@ -75,7 +93,8 @@ import SparkCore
     nonisolated static let most = 20
     nonisolated static let hour = 3600.0
 
-    init(library: LocalLibrary, load: @escaping Load) {
+    init(library: LocalLibrary, load: @escaping Load, reviewPodcasts: Bool = false) {
+        self.reviewPodcasts = reviewPodcasts
         (self.library, source, folder) = (library, FeedSource(load: load), library.root.appending(path: "Feeds"))
         isAutomatic = !FileManager.default.fileExists(atPath: library.root.appending(path: "Feeds/manual").path)
     }
@@ -84,15 +103,16 @@ import SparkCore
     public var lastChecked: Date? { feeds.compactMap(\.checked).max() }
     public var groups: [String] { Set(feeds.map(\.group)).filter { !$0.isEmpty }.sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
 
-    public func tally(_ feed: Feed) -> LocalLibrary.Tally? { tallies[feed.title] }
+    public func tally(_ feed: Feed) -> LocalLibrary.Tally? { counts.byFeed[feed.id] }
     public var unread: Int { unread(in: feeds) }
-    /// Two of the same name share their articles, which count once.
-    public func unread(in feeds: [Feed]) -> Int { Set(feeds.map(\.title)).reduce(0) { $0 + (tallies[$1]?.unread ?? 0) } }
+    public func unread(in feeds: [Feed]) -> Int { Set(feeds.map(\.id)).reduce(0) { $0 + (counts.byFeed[$1]?.unread ?? 0) } }
 
     /// Counts the articles again. The last numbers stay while the phone is locked.
     public func count() async {
-        guard let local = session?.local, let new = try? await library.tallies(local.store.states, there: local.guests?.snapshot), new != tallies else { return }
-        tallies = new
+        guard let local = session?.local,
+              let new = try? await library.sourceCounts(local.store.states, there: local.guests?.snapshot),
+              !Task.isCancelled, local === session?.local, !local.ended, new != counts else { return }
+        counts = new
     }
 
     /// The unread articles of these sources, for writing summaries of them.
@@ -188,8 +208,9 @@ import SparkCore
         feed.attempted = .now
         guard open(), !feeds.contains(where: { Self.isSame($0, feed.address) || Self.isSame($0, feed.feed!) }), save(feed) else { return false }
         let new = await take(offer.found, for: feed.id)
-        result = Self.summary(new: new.count, left: 0, failed: [], of: 1)
-        await finish()
+        let staged = pending([feed.id]).count
+        result = staged > 0 ? "新增 \(staged) 期待选。" : Self.summary(new: new.count, left: 0, failed: [], of: 1)
+        if new.count > 0 { await finish() }
         return true
     }
 
@@ -211,6 +232,10 @@ import SparkCore
 
     public func change(_ id: UUID, title: String, kind: String, group: String, skipsShorts: Bool) async {
         guard var feed = feeds.first(where: { $0.id == id }) else { return }
+        guard feed.kind == kind || feed.waiting?.isEmpty != false else {
+            problem = "这个来源还有待选节目，请先处理后再更改类别。"
+            return
+        }
         let old = feed.title, title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty { feed.title = String(title.prefix(200)) }
         if Feed.kinds.contains(kind) { feed.kind = kind }
@@ -224,30 +249,126 @@ import SparkCore
         await session?.local?.refreshLists()
     }
 
-    /// The articles stay in the library.
-    public func remove(_ id: UUID) {
+    /// Takes over a subscription of the person's own Mac. What its source shows already is old, because the Mac hands its own articles over.
+    func bring(_ new: MacShare.Feed) -> Feed? {
+        guard let address = new.addresses.first.flatMap(FeedSource.address) else { return nil }
+        let title = new.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        var feed = Feed(title: String((title.isEmpty ? address.host() ?? "" : title).prefix(200)), kind: Feed.kinds.contains(new.kind) ? new.kind : "信息",
+                        group: new.group.trimmingCharacters(in: .whitespacesAndNewlines), address: address.absoluteString, start: 0)
+        feed.skipsShorts = new.skipsShorts
+        return save(feed) ? feed : nil
+    }
+
+    /// The articles stay in the library. `tells` is false for what the Mac said itself.
+    public func remove(_ id: UUID, tells: Bool = true) {
+        let feed = feeds.first { $0.id == id }
         do { try FileManager.default.removeItem(at: file(id)) } catch CocoaError.fileNoSuchFile {} catch {
             problem = "没有退订成功，请再试一次。"
             return
         }
         feeds.removeAll { $0.id == id }
+        if tells, let feed { session?.mac?.left(feed) }
         if let episodes = session?.episodes { Task { await episodes.dropAutomatic(of: id) } }
     }
 
     public func forgetProblem() { problem = nil }
+
+    public struct Candidate: Identifiable, Sendable, Equatable {
+        public let id: String
+        public let feed: UUID
+        public let source, title, summary, kind: String
+        fileprivate let item: FeedItem
+        fileprivate let address: String
+
+        fileprivate init(_ episode: FeedItem, _ owner: Feed) {
+            feed = owner.id
+            address = owner.address
+            item = episode
+            id = owner.id.uuidString + "/" + episode.stamp
+            kind = owner.kind
+            source = owner.title
+            title = episode.title
+            summary = String(episode.text.prefix(240))
+        }
+    }
+
+    /// A title is only a lookup hint for legacy rows with no feed ID.
+    public func isDistinct(_ feed: Feed) -> Bool {
+        let matches = feeds.filter { $0.title.compare(feed.title, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame }
+        return matches.count == 1 && matches.first?.id == feed.id && matches.first?.address == feed.address
+    }
+
+    /// Check actual local ownership before displaying rows or sending selected IDs for processing.
+    public func owned(_ ids: [String], by sources: Set<UUID>) async throws -> Set<String> {
+        let before = feeds.filter { sources.contains($0.id) }
+        guard before.count == sources.count else { return [] }
+        let valid = try await library.owned(ids, by: sources)
+        guard feeds.filter({ sources.contains($0.id) }) == before else { return [] }
+        return valid
+    }
+
+    public func setPaused(_ id: UUID, _ value: Bool) {
+        guard var feed = feeds.first(where: { $0.id == id }), value != feed.paused else { return }
+        feed.isPaused = value ? true : nil
+        save(feed)
+    }
+
+    public func pending(_ ids: Set<UUID>? = nil) -> [Candidate] {
+        feeds.filter { ids?.contains($0.id) ?? true }.flatMap { feed in
+            (feed.waiting ?? []).map { Candidate($0, feed) }
+        }
+    }
+
+    /// Resolve each displayed candidate against the same source immediately before writing.
+    /// Selecting an episode never requests a transcript or starts a paid model.
+    public func collect(_ selected: [Candidate]) async -> Int {
+        guard !collectingCandidates, round == nil, !selected.isEmpty else { return 0 }
+        collectingCandidates = true
+        defer { collectingCandidates = false }
+        problem = nil
+        var count = 0
+        var handled = Set<String>()
+        for pick in selected where handled.insert(pick.id).inserted {
+            guard !Task.isCancelled else { break }
+            guard let owner = feeds.first(where: { $0.id == pick.feed }), owner.kind == pick.kind,
+                  Candidate(pick.item, owner) == pick, owner.waiting?.contains(pick.item) == true else {
+                problem = "待选内容或订阅已变化，请重新核对。"
+                continue
+            }
+            do {
+                let direct = [owner.address, owner.feed ?? ""].contains { FeedSource.isSite(of: $0, pick.item.link) }
+                let receipt = try await library.acceptCandidate(pick.item, of: owner, isOwn: direct,
+                                                                others: Set(feeds.map(\.id)).subtracting([owner.id]))
+                if receipt.created { count += 1 }
+                guard var live = feeds.first(where: { $0.id == pick.feed && $0.address == pick.address }) else { continue }
+                live.waiting?.removeAll { $0 == pick.item }
+                if receipt.created { live.arrived = .now }
+                if !save(live) { break }
+            } catch {
+                problem = MobileSession.message(error)
+                break
+            }
+        }
+        if count > 0 {
+            await session?.local?.refreshLists()
+            await self.count()
+        }
+        return count
+    }
 
     // MARK: Checking
 
     /// Asks the sources that were not asked for an hour, when the person wants that.
     public func checkIfDue(now: Date = .now) async {
         // Read in any case, because 「今天」 tells when they were checked. A round that is going on asks them, or was stopped on purpose.
-        guard open(), isAutomatic, round == nil else { return }
+        guard open(), isAutomatic, round == nil, !collectingCandidates else { return }
         let due = feeds.filter { feed in feed.attempted.map { abs(now.timeIntervalSince($0)) >= Self.hour } ?? true }.map(\.id)
         if !due.isEmpty { await check(Set(due)) }
     }
 
     /// Asks these sources, or all of them. A second wish for all of them waits for the first.
     public func check(_ ids: Set<UUID>? = nil) async {
+        guard !collectingCandidates else { return }
         while let going = round {
             let isEnough = ids == nil && asksAll
             await going.value
@@ -268,21 +389,29 @@ import SparkCore
         defer { (round, progress) = (nil, nil) }
         guard open() else { return }
         problem = nil
-        let asked = feeds.filter { ids?.contains($0.id) ?? true }, source = source
+        let asked = feeds.filter { !$0.paused && (ids?.contains($0.id) ?? true) }, source = source
         guard !asked.isEmpty else { return }
         progress = Progress(done: 0, total: asked.count)
+        let prior = pending(ids).count
         var new = 0, left = 0, done = 0, failed = [String](), isOffline = false
         // One that Spark does not survive must not end it again at every start, so the attempt is kept before it is made.
         var before = [UUID: Date?]()
         await withTaskGroup(of: (UUID, Result<FeedSource.Found, any Error>).self) { group in
             var rest = asked.makeIterator()
-            func next() -> Feed? { isOffline || Task.isCancelled ? nil : rest.next() }
+            @MainActor func next() -> Feed? {
+                while !isOffline && !Task.isCancelled, let next = rest.next() {
+                    if let live = feeds.first(where: { $0.id == next.id && !$0.paused }) { return live }
+                }
+                return nil
+            }
             func ask(_ feed: Feed) {
                 group.addTask {
                     do { return (feed.id, .success(try await source.read(feed))) } catch { return (feed.id, .failure(error)) }
                 }
             }
-            for _ in 0..<6 {
+            // A channel or a redirected playlist may hit the same host. Serialize podcast checks.
+            let parallelism = asked.contains { $0.kind == "播客" || $0.address.contains("youtube.") } ? 1 : 6
+            for _ in 0..<parallelism {
                 guard let feed = next() else { break }
                 keepAttempt(feed.id, &before)
                 ask(feed)
@@ -290,6 +419,8 @@ import SparkCore
             while let (id, answer) = await group.next() {
                 switch answer {
                 case .success(let found):
+                    guard !Task.isCancelled, let live = feeds.first(where: { $0.id == id }), !live.paused,
+                          asked.contains(where: { $0.id == id && $0.kind == live.kind && $0.address == live.address }) else { break }
                     let taken = await take(found, for: id)
                     new += taken.count
                     left += taken.left
@@ -317,6 +448,8 @@ import SparkCore
         }
         result = (Task.isCancelled ? "已停止。" : isOffline ? "没有网络，连上后再检查。" : "")
             + ((isOffline || Task.isCancelled) && new == 0 ? "" : (asked.count == 1 && feeds.count > 1 ? "「\(asked[0].title)」" : "") + Self.summary(new: new, left: left, failed: failed, of: asked.count))
+        let added = pending(ids).count - prior
+        if added > 0 { result = "新增 \(added) 期待选。" + (new == 0 && failed.isEmpty ? "" : result ?? "") }
         if new > 0 { await finish() }
     }
 
@@ -331,8 +464,9 @@ import SparkCore
     private func take(_ found: FeedSource.Found, for id: UUID) async -> (count: Int, left: Int) {
         // Away from the screen, because a source may have many thousands of items.
         let items = found.items, stamps = await Task.detached { items.map(\.stamps) }.value
-        guard var feed = feeds.first(where: { $0.id == id }) else { return (0, 0) }
-        let isFirst = feed.checked == nil, old = Set(feed.seen)
+        guard !Task.isCancelled, var feed = feeds.first(where: { $0.id == id && !$0.paused }) else { return (0, 0) }
+        let review = reviewPodcasts
+        let isFirst = feed.checked == nil, old = Set(feed.seen + (feed.waiting ?? []).flatMap(\.stamps))
         var marks = [String](), known = Set<String>(), new = [(item: FeedItem, stamps: [String])]()
         // A list without dates may reach further back than the feed did. What stands below something known is old.
         let edge = isFirst || !found.isNewestFirst ? nil : stamps.firstIndex { !old.isDisjoint(with: $0) }
@@ -344,13 +478,37 @@ import SparkCore
         }
         // Items without a date stand where the source put them.
         if new.allSatisfy({ $0.item.published != nil }) { new.sort { $0.item.published! > $1.item.published! } }
-        let wanted = Array(new.prefix(isFirst ? feed.start : Self.most)), rest = new.dropFirst(wanted.count)
+        if review {
+            let existing: Set<String>
+            do {
+                existing = try await library.knownEpisodes((feed.waiting ?? []) + new.map(\.item), for: feed,
+                    at: found.lasting.absoluteString, others: Set(feeds.map(\.id)).subtracting([feed.id]))
+            }
+            catch is CancellationError { return (0, 0) }
+            catch { problem = MobileSession.message(error); return (0, 0) }
+            guard !Task.isCancelled, let fresh = feeds.first(where: { $0.id == id }),
+                  !fresh.paused, fresh.kind == feed.kind, fresh.address == feed.address else { return (0, 0) }
+            feed = fresh
+            feed.waiting = (feed.waiting ?? []).filter { !existing.contains($0.stamp) }
+            new.removeAll { candidate in
+                if existing.contains(candidate.item.stamp) { marks += candidate.stamps; return true }
+                return false
+            }
+        }
+        let limit = isFirst ? feed.start : Self.most
+        let wanted = Array(new.prefix(limit)), rest = new.dropFirst(wanted.count)
         var count = 0
         // Without a date and without anything known beside it, nobody can tell whether an episode is new enough to pay for.
         let isAnchored = stamps.contains { !old.isDisjoint(with: $0) }
         for (place, (item, own)) in wanted.enumerated() {
+            if review {
+                if feed.waiting == nil { feed.waiting = [] }
+                feed.waiting?.append(item)
+                marks += own
+                continue
+            }
             // Left meanwhile.
-            guard feeds.contains(where: { $0.id == id }) else { return (count, 0) }
+            guard !Task.isCancelled, feeds.contains(where: { $0.id == id && !$0.paused && $0.kind == feed.kind }) else { return (count, 0) }
             do {
                 // What was there before the subscription is not new today.
                 let at = Date.now.addingTimeInterval(Double(-place))
@@ -369,7 +527,17 @@ import SparkCore
         // It may have been changed or removed while the library was written.
         guard let now = feeds.first(where: { $0.id == id }) else { return (count, 0) }
         if now.title != feed.title { try? await library.rename(feed: id, to: now.title) }
+        let pending = feed.waiting
         feed = feeds.first(where: { $0.id == id }) ?? now
+        if review {
+            // Do not mark overflow as seen. The next refresh can offer it after the list shrinks.
+            guard let pending, pending.count <= 200,
+                  let data = try? JSONEncoder().encode(pending), data.count <= 4 * 1024 * 1024 else {
+                problem = "「\(feed.title)」的待选内容太多，请先处理已有节目，再刷新。"
+                return (0, 0)
+            }
+            feed.waiting = pending
+        }
         if isFirst {
             marks += rest.flatMap(\.stamps)
             // A date that is still to come must not make everything before it old.

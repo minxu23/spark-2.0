@@ -35,15 +35,15 @@ enum LibraryQuestions {
         return out
     }
 
-    @concurrent static func search(_ texts: [LibraryText], _ states: [String: LocalLibrary.State], _ terms: [String], _ span: Span?) async throws -> [Found] {
+    @concurrent static func search(_ texts: [LibraryText], _ states: [String: LocalLibrary.State], _ terms: [String], _ span: Span?, originalsOnly:Bool = false) async throws -> [Found] {
         let low = terms.map { $0.lowercased() }
         guard !low.isEmpty else { return [] }
         var ranked: [(score: (Int, Int, Int, String), found: Found)] = []
         for text in texts where isIn(text.day, span) {
             try Task.checkCancellation()
-            guard var body = try text.whole() else { continue }
+            guard var body = try originalsOnly ? text.parts()?.text : text.whole(), !body.isEmpty else { continue }
             // What the person wrote about it can be asked for too.
-            if let notes = states[text.id]?.promptLines, !notes.isEmpty { body = notes + "\n\n" + body }
+            if !originalsOnly, let notes = states[text.id]?.promptLines, !notes.isEmpty { body = notes + "\n\n" + body }
             let titleLow = text.title.lowercased(), titleHits = low.count { titleLow.contains($0) }, whole = body.lowercased()
             guard titleHits > 0 || low.contains(where: whole.contains) else { continue }
             var best: [(Int, Int, String)] = []
@@ -53,6 +53,7 @@ enum LibraryQuestions {
             }
             best.sort { ($0.0, $0.1) > ($1.0, $1.1) }
             let top = best.prefix(DiscussPrompt.maxPerDoc)
+            if originalsOnly && top.isEmpty { continue }
             ranked.append(((top.first?.0 ?? 0, titleHits, top.reduce(0) { $0 + $1.1 }, text.day), Found(text, top.map { DiscussPrompt.cut($0.2, DiscussPrompt.snippetChars) })))
         }
         var links = Set<String>()

@@ -382,3 +382,12 @@ extension ShelfItem.Key {
         self.init(kind: kind, id: parts[1])
     }
 }
+
+extension ReadingRecord {
+    /// A missing or obsolete paragraph count is not evidence that a book was finished.
+    public var readingFraction: Double? {
+        guard let section, let saved = places[section.rawValue], saved.paragraph > 0,
+              let count = saved.paragraphCount, count > saved.paragraph else { return nil }
+        return min(0.99, max(0.01, Double(saved.paragraph) / Double(count)))
+    }
+}

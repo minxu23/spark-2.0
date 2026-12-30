@@ -294,7 +294,7 @@ private struct PadToolbar<Buttons: View>: View {
                 }
             }
             .padding(.horizontal, 18).padding(.top, 6)
-            TopTabs().padding(.top, 6)
+            // The shared SparkShell above this page already owns the fixed tab strip.
         }
         .frame(maxWidth: .infinity)
         // Clear over the colour. Once the list moves under the row, what stands behind the page at this height.

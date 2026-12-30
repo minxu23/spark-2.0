@@ -30,6 +30,10 @@ public struct Feed: Codable, Sendable, Identifiable, Equatable {
     var latest: Date?
     /// The marks of what was taken or left out.
     var seen = [String]()
+    /// Local preferences and the review queue are never part of a shared subscription.
+    var isPaused: Bool?
+    var waiting: [FeedItem]?
+    public var paused: Bool { isPaused == true }
 
     init(id: UUID = UUID(), title: String, kind: String, group: String = "", address: String, feed: String? = nil, start: Int, added: Date = .now) {
         (self.id, self.title, self.kind, self.group, self.address, self.feed, self.start, self.added) = (id, title, kind, group, address, feed, start, added)
@@ -67,6 +71,11 @@ struct FeedSource: Sendable {
 
     /// Follows one request, and remembers how far its way was meant to last.
     final class Redirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        private let excluded: String?
+        init(excluding article: URL? = nil) {
+            excluded = article.map { LinkText.identity($0.absoluteString) }
+            super.init()
+        }
         private let lock = NSLock()
         private var isPassing = false
         private var last: URL?
@@ -76,6 +85,10 @@ struct FeedSource: Sendable {
                         completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
             var request = request
             request.url = request.url.flatMap(FeedSource.encrypted)
+            if let excluded, let target = request.url, LinkText.identity(target.absoluteString) == excluded {
+                completionHandler(nil)
+                return
+            }
             lock.withLock {
                 if ![301, 308].contains(response.statusCode) { isPassing = true }
                 if !isPassing, let url = request.url { last = url }
@@ -108,7 +121,8 @@ struct FeedSource: Sendable {
         var request = request
         guard let address = request.url.flatMap(encrypted) else { throw URLError(.badURL) }
         request.url = address
-        let way = Redirects()
+        let way = Redirects(excluding: request.mainDocumentURL)
+        request.mainDocumentURL = nil
         let (bytes, response) = try await session.bytes(for: request, delegate: way)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         // Asked for the beginning, some servers send all of it.

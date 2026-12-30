@@ -131,7 +131,8 @@ import WebKit
         notes[id] = nil
         do {
             guard let entry = try await library.entry(id), let whole = try await library.whole(id) else { return }
-            let taken = await pictures.take(whole.body, of: entry.link, beside: entry.files, isNew: false)
+            let taken = await pictures.take(whole.body, of: entry.link, beside: entry.files, isNew: false, allowPageReload: false)
+            guard !Task.isCancelled, !isAway else { return }
             if taken.text != whole.body {
                 guard let rev = try await library.illustrate(id, over: entry.rev, text: taken.text, files: taken.files) else {
                     notes[id] = "这篇刚刚有改动，图片没有存下。请再试一次。"
@@ -160,7 +161,11 @@ import WebKit
     }
 
     /// The page to open for the person, when its site wants a proof before it shows the text.
-    public func proof(for address: URL?) -> URL? { address.flatMap(FeedSource.encrypted).flatMap { SitePages.takesProof($0) ? $0 : nil } }
+    public func proof(for address: URL?) -> URL? {
+        guard let address, let url = Self.inside(address), !Paper.isPDF(url), !SitePages.isPost(url),
+              (url.port ?? 443) == 443 else { return nil }
+        return url
+    }
 
     /// Reads the text out of a page that the person opened. Returns why it could not be read.
     public func read(_ id: String, from view: WKWebView) async -> String? {
@@ -172,10 +177,24 @@ import WebKit
             case nil: throw SitePages.Failure("这一篇不再等待正文，没有改动。")
             }
             guard let url = URL(string: address).flatMap(FeedSource.encrypted) else { throw SitePages.Failure("地址不对。") }
+            guard let entry = try await library.entry(id), !entry.archived else {
+                throw SitePages.Failure("文章已不可用，没有改动。")
+            }
             states[id] = .reading
             do {
-                guard let page = try await SitePages.read(view, for: url) else { throw SitePages.Failure("这个网页不能这样读取。") }
-                try await store(page, in: id, from: address)
+                let page: Page
+                var embedded: [String: Data] = [:]
+                if SitePages.site(of: url) == .redNote, let post = try await SitePages.read(view, for: url) {
+                    page = post
+                } else {
+                    let snapshot = try await VisiblePage.extract(from: view, expected: url)
+                    guard snapshot.kind == .article else {
+                        throw SitePages.Failure(snapshot.kind == .selection ? "请取消选区后再保存全文。" : "尚未显示完整正文，请先登录、完成验证或展开全文。")
+                    }
+                    page = Page(title: snapshot.title, text: snapshot.text, facts: snapshot.facts)
+                    embedded = snapshot.embedded
+                }
+                try await store(page, in: id, from: address, embedded: embedded, expectedRevision: entry.rev)
             } catch {
                 states[id] = before
                 throw error
@@ -232,18 +251,24 @@ import WebKit
         } while again
     }
 
-    private func store(_ page: Page, in id: String, from address: String) async throws {
+    private func store(_ page: Page, in id: String, from address: String, embedded: [String: Data] = [:], expectedRevision: Int? = nil) async throws {
         // A subscription brings many articles that nobody may open, so their pictures wait until the person asks.
         let entry = try await library.entry(id), known = entry?.files ?? []
         // A service takes no more than this for one article. The paper itself goes before the pictures of its web page.
         let file = page.files.first.flatMap { file in known.contains { $0.name == file.name } || known.reduce(file.data.count) { $0 + $1.size } > InboxFolder.maxBytes ? nil : file }
         let beside = known + (file.map { [.init(name: $0.name, digest: "", size: $0.data.count)] } ?? [])
-        var taken = if entry?.feed == nil { await pictures.take(page.text, of: address, beside: beside, isNew: true) } else { PagePictures.Taken(text: page.text) }
+        var taken = if expectedRevision != nil {
+            PagePictures.embedded(page.text, data: embedded, beside: beside)
+        } else if entry?.feed == nil {
+            await pictures.take(page.text, of: address, beside: beside, isNew: true)
+        } else { PagePictures.Taken(text: page.text) }
         if let file {
             taken.text = "![[\(file.name)]]\n\n" + taken.text
             taken.files.append(file)
         }
-        guard let new = try await library.arrived(id, title: page.title, text: taken.text, facts: page.facts, category: page.category, files: taken.files) else {
+        try Task.checkCancellation()
+        guard let new = try await library.arrived(id, title: page.title, text: taken.text, facts: page.facts, category: page.category, files: taken.files, expectedRevision: expectedRevision) else {
+            if expectedRevision != nil { throw SitePages.Failure("文章已变化，本次没有覆盖。") }
             states[id] = nil
             return
         }

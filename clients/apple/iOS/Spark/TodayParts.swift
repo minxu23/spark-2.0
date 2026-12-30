@@ -25,13 +25,14 @@ struct TodayStatus: View {
     }
 
     var body: some View {
-        let line = line
-        Group {
+        if let line {
+            Group {
             if let run = line.run {
                 Button(action: run) { words(line).padding(.vertical, 12).contentShape(.rect).padding(.vertical, -12) }.buttonStyle(.plain).accessibilityHint(line.hint)
             } else { words(line) }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func words(_ line: Line) -> some View {
@@ -50,7 +51,7 @@ struct TodayStatus: View {
     }
 
     /// Without a network nothing else can be done, so that comes first.
-    private var line: Line {
+    private var line: Line? {
         let guests = connection.guests, name = guests?.name ?? "服务", feeds = session.subscriptions, episodes = session.episodes
         let last = guests?.last ?? feeds?.lastChecked, since = last.map { "，更新于 " + Self.time($0) } ?? ""
         if session.isOffline { return Line(text: "离线" + since, tone: .warm) }
@@ -72,9 +73,14 @@ struct TodayStatus: View {
         case .writing: return Line(text: "正在写今日简报", tone: .accent, symbol: "sparkles", hint: "打开整理任务") { open(.jobs) }
         case .waiting(let why): return Line(text: "简报稍后再写，\(why)", hint: "打开整理任务") { open(.jobs) }
         case .failed(let why): return Line(text: "简报没写成，\(why)", tone: .warm, hint: "打开整理任务") { open(.jobs) }
-        case .needsModel: return Line(text: "选一个模型，才能写今日简报", hint: "打开「助手与模型」") { open(.assistant) }
+        case .needsModel:
+            if connection.isLocal, connection.facets.value?.total == 0 { return nil }
+            return Line(text: "选一个模型，才能写今日简报", hint: "打开「助手与模型」") { open(.assistant) }
         case nil: break
         }
+        // The morning page already has a date heading. Reserve a status
+        // row only for active jobs and problems that need attention.
+        guard onBlue else { return nil }
         let day = Date().dayWords + "，" + Date().formatted(.dateTime.weekday(.wide).locale(Locale(identifier: "zh-Hans"))), facets = connection.facets.value
         guard let facets, let unread = facets.lists?.unread else { return Line(text: day) }
         return Line(text: day, more: facets.total == 0 ? "暂无资料" : unread == 0 ? "全部已读" : "\(unread.words)篇未读")

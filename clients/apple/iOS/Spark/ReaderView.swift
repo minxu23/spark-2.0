@@ -1,9 +1,43 @@
+import PDFKit
 import SparkCore
 import SparkMobile
 import SwiftUI
 
 struct ReaderView: View {
     let page: ReaderPage
+    var openPDF = false
+
+    var body: some View {
+        ReadingRoute(initial: page, openPDF: openPDF).id(page)
+    }
+}
+
+/// Switching between episodes replaces the article in place. Only the series search survives it.
+private struct ReadingRoute: View {
+    let initial: ReaderPage
+    let openPDF: Bool
+    @State private var replacement: ReaderPage?
+    @State private var query = ""
+
+    var body: some View {
+        let shown = replacement ?? initial
+        ReadingScreen(page: shown, openPDF: openPDF && replacement == nil, query: $query, replace: { replacement = $0 })
+            .id(shown)
+            // A search or handoff can target the original destination again without changing its key.
+            .onChange(of: initial.jumps) { if replacement != nil && initial.isAsked { replacement = nil } }
+            .onChange(of: initial.aside) { if $1 != nil { replacement = nil } }
+    }
+}
+
+private struct ReadingScreen: View {
+    let page: ReaderPage
+    let openPDF: Bool
+    @Binding var query: String
+    let replace: (ReaderPage) -> Void
+    @State private var requestedPDF = false
+    @State private var pdfPages: Int?
+    @State private var checkedAccess = false
+    @State private var pdf = false
     @State private var position = Position()
     @State private var moves = 0
     /// Until the page stands at its place, where it scrolls says nothing about what was read.
@@ -19,6 +53,7 @@ struct ReaderView: View {
     @State private var anchor = UnitPoint.top
     /// The person opened the summary, or something inside of it was asked for.
     @State private var unfolded = false
+    @State private var episodeSummary = false
     @State private var showingDetails = false
     @State private var column = 0.0
     @State private var whereabouts = Whereabouts()
@@ -27,11 +62,25 @@ struct ReaderView: View {
     @State private var tagging = false
     @Environment(\.accessibilityVoiceOverEnabled) private var spoken
     @State private var marking = Marking()
-    @State private var panel = false
-    @State private var own = UUID()
-    @State private var width: CGFloat = 0
-    /// The tab this article was opened on.
-    @State private var home: Place.Tab?
+    @Environment(SparkChrome.self) private var chrome
+    @Environment(\.sparkMargin) private var margin
+    @Environment(\.sparkForm) private var form
+    @ReadingLanguage private var label
+    @State private var frame = CGRect.zero
+    @State private var active = false
+    @State private var tab: ReadingPanelTab?
+    @State private var peerCount: Int?
+    private struct Citation: Identifiable {
+        let id = UUID()
+        let revision: Int
+        let section: ReadingSection
+        let paragraph: Int
+        let block: Int
+    }
+    @State private var citation: Citation?
+    @State private var transcript = false
+    @State private var transcriptPassage: ReaderPage.Stand?
+    @State private var subscriptions = false
     @State private var styling = false
     @State private var listing = false
     /// What was said stands in the place of the edited text.
@@ -43,7 +92,6 @@ struct ReaderView: View {
     @State private var asking = false
     @State private var citing = false
     @State private var proving = false
-    @State private var outlining = false
     /// The same for every article that has translations.
     @AppStorage("reading.language") private var chosen = Bilingual.Language.both
     /// Until the person chooses again, because a passage was asked for that the choice hides.
@@ -63,12 +111,10 @@ struct ReaderView: View {
     @ScaledMetric(relativeTo: .body) private var percent = 100.0
     @Environment(\.legibilityWeight) private var weight
 
-    /// Whether the notes stand beside the text.
-    private var roomy: Bool { place.roomy || hasSide }
-    /// A column on the right for the chapters, and for the notes while they are asked for.
-    private var hasSide: Bool { place.column && width >= Place.columnWindow && page.document != nil }
-    private var showsSide: Bool { hasSide && place.showsColumn }
-    private var sideWidth: Double { min(284, max(248, width * 0.22)) }
+    private var layout: ReadingPaneLayout { ReadingPaneLayout(form: form, frame: frame, fold: place.fold) }
+    private var startsOnPDF: Bool { openPDF && page.item.kind == .doc && (!requestedPDF || pdf) }
+    private var panel: Bool { chrome.readerPanelOpen && page.document != nil && !page.isOver && !startsOnPDF }
+    private var drawer: Bool { panel && !layout.inline && frame.width > 0 && active }
 
     private var look: Look {
         let style = appearance.style
@@ -79,7 +125,7 @@ struct ReaderView: View {
     private var paper: Color { appearance.style.sheet.color ?? Color.tone(.paper) }
 
     var body: some View {
-        sheets
+        destinations
             .sheet(item: $editor) { editor in
                 EditorView(editor: editor) { key in
                     // A copy opens on top of the article it came from.
@@ -88,6 +134,7 @@ struct ReaderView: View {
             }
             // A search found something beside the text.
             .onChange(of: page.aside, initial: true) {
+                if page.aside != nil { pdf = false }
                 switch page.aside {
                 case .notes: showNotes()
                 case .words(let place): (part, saying) = (place, true)
@@ -99,13 +146,11 @@ struct ReaderView: View {
             .onChange(of: page.isAsked, initial: true) {
                 guard page.isAsked else { return }
                 page.isAsked = false
+                if pdf { pdf = false }
                 if let block = page.placeID, !page.shows(block, in: language) { showsBoth = true }
             }
             // Only somebody who asked for a place in the text leaves what was said. A new text does not.
-            .onChange(of: page.jumps) { saying = false }
-            .sheet(isPresented: $outlining) {
-                ContentsView(page: page, chapters: page.chapters(in: language), whereabouts: whereabouts, hasRelated: !kin.isEmpty, go: go) { showNotes() }
-            }
+            .onChange(of: page.jumps) { saying = false; transcript = false }
             .task(id: [page.document?.rev, page.offlineSince == nil ? 0 : 1]) {
                 // Without the service there are none to be had. Those that are here stay.
                 guard page.document != nil, let lists, kin.isEmpty || page.offlineSince == nil else { return }
@@ -123,7 +168,7 @@ struct ReaderView: View {
                 page.episodes?.start(page.item.id, title: page.document?.title ?? page.item.title, listens: language)
             })
             .confirmationDialog("移到废纸篓？", isPresented: $archiving, titleVisibility: .visible) {
-                Button("移到废纸篓", role: .destructive, action: archive)
+                Button(label("移到废纸篓", "Move to Trash"), role: .destructive, action: archive)
             } message: {
                 Text(trashWords)
                     + Text(page.hasDraft ? "没保存的修改会留在「我的」里。" : "")
@@ -136,7 +181,14 @@ struct ReaderView: View {
             .modifier(GathersResearch(page: page, marking: marking))
             .task {
                 await page.open()
-                await page.clipper?.look(page.item.id)
+                guard !Task.isCancelled else { return }
+                checkedAccess = true
+                if page.document != nil { await page.clipper?.look(page.item.id) }
+            }
+            .onChange(of: checkedAccess && page.document != nil, initial: true) {
+                guard $1, openPDF, !requestedPDF, page.item.kind == .doc else { return }
+                requestedPDF = true
+                pdf = true
             }
             .handsOver(page.document == nil ? nil : page.item.kind.rawValue + page.item.id) { [page] in await page.handOver() }
             .task {
@@ -152,27 +204,68 @@ struct ReaderView: View {
         dressed
             // Only one sheet can be there, so the text under it is for looking.
             .onChange(of: styling) { marking.isStyling = $1 }
-            .onChange(of: panel && roomy) { takeRoom($1) }
             .onAppear {
+                active = true
                 page.show(true)
-                if home == nil { home = place.tab }
-                takeRoom(panel && roomy)
             }
             .onDisappear {
-                takeRoom(false)
+                active = false
+                position.resting?.cancel()
                 page.show(false)
                 Task { await page.leave() }
+            }
+            .onChange(of: page.document?.rev) {
+                peerCount = nil
+                position.draftPlaces.removeAll()
+                position.resting?.cancel()
+                marking.undo = nil
+                marking.footnote = nil
+                marking.note = nil
+                citation = nil
+                transcript = false
+                if page.document == nil {
+                    marking = Marking()
+                    kin = []
+                    query = ""
+                    tab = nil
+                    saying = false
+                    listing = false
+                    citing = false
+                    asking = false
+                    visiting = nil
+                    proving = false
+                    tagging = false
+                    subscriptions = false
+                }
+            }
+    }
+
+    private var destinations: some View {
+        sheets
+            .sheet(isPresented: $subscriptions) { StatusSheet(page: .feeds) }
+            .sheet(item: $citation) { spot in
+                if let episodes = page.episodes, page.document != nil {
+                    ReadingCitation(page: page, episodes: episodes, revision: spot.revision,
+                                    paragraph: spot.paragraph, section: spot.section, block: spot.block)
+                }
+            }
+            .sheet(isPresented: $transcript) {
+                if let episodes = page.episodes, page.document != nil, !page.isOver {
+                    ReadingTranscript(page: page, episodes: episodes, start: saying ? part : nil,
+                                      passage: transcriptPassage, revision: page.document?.rev)
+                        .environment(\.look, look).id(page.document?.rev)
+                }
             }
             .sheet(isPresented: $listing) { FilesView(page: page) }
             .fullScreenCover(item: $visiting) {
                 // It stands outside of what hands these on to the text.
-                OriginalView(item: page.item, address: $0).environment(\.look, look).environment(\.colorScheme, appearance.style.sheet.scheme(system))
+                OriginalView(item: page.item, address: $0, stored: page).environment(\.look, look).environment(\.colorScheme, appearance.style.sheet.scheme(system))
             }
             .sheet(isPresented: $asking) {
                 if let episodes = page.episodes {
                     NavigationStack {
                         DiscussionView(discussion: episodes.discussion(.article(page.item.id)))
-                            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { asking = false } } }
+                            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(label("关闭", "Close")) { asking = false } } }
                     }
                 }
             }
@@ -190,6 +283,13 @@ struct ReaderView: View {
                     cited = chosen
                 }
             }
+            .navigationDestination(isPresented: $pdf) {
+                ReadingPDFEntry(page: page)
+                    .toolbar(.visible, for: .navigationBar)
+                    .modifier(Followed(page: page))
+                    .onAppear { place.readers += 1; page.show(true) }
+                    .onDisappear { place.readers -= 1; page.show(false); Task { await page.leave() } }
+            }
             .navigationDestination(item: $cited) { ReaderView(page: $0) }
     }
 
@@ -202,26 +302,16 @@ struct ReaderView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(paper, for: .navigationBar)
             .toolbarColorScheme(appearance.style.sheet == .theme ? nil : appearance.style.sheet.scheme(system), for: .navigationBar)
+            .toolbar(.visible, for: .navigationBar)
             .toolbar { tools }
             .background { paper.ignoresSafeArea() }
             .paperBehindTabs(paper)
             .onAppear { place.readers += 1 }
             .onDisappear { place.readers -= 1 }
-            .sheet(isPresented: Binding(get: { panel && !roomy }, set: { if !roomy { panel = $0 } })) {
-                NavigationStack {
-                    NotesPanel(page: page) { panel = false }.environment(marking)
-                        .modifier(UndoBar(page: page, marking: marking))
-                        // Beside the text it would name the article's own bar.
-                        .smallTitle("笔记")
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { panel = false } } }
-                }
-                .presentationDetents([.medium, .large])
-                .sheet(item: Binding(get: { roomy ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id, made: $0.made, marking: marking) }
-            }
-            .sheet(item: Binding(get: { panel && !roomy ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id, made: $0.made, marking: marking) }
+            .sheet(item: $marking.note) { NoteEditor(page: page, id: $0.id, made: $0.made, marking: marking) }
             .sheet(isPresented: $styling) {
                 NavigationStack {
-                    StyleView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { styling = false } } }
+                    StyleView().toolbar { ToolbarItem(placement: .confirmationAction) { Button(label("完成", "Done")) { styling = false } } }
                 }
                 .presentationDetents([.medium, .large]).presentationBackgroundInteraction(.enabled(upThrough: .medium))
             }
@@ -242,21 +332,20 @@ struct ReaderView: View {
 
     private var hasSaid: Bool { page.episodes?.offers[page.item.id]?.hasWords == true }
 
-    /// What the capsule above offers. A paper has its PDF, an episode what was said in it.
-    private var texts: [[VersionCapsule.Entry]] {
-        var own = [VersionCapsule.Entry]()
-        if page.document != nil {
-            if hasSaid || saying {
-                own = [.init(title: page.item.kind == .job || page.summary != nil ? "整理稿" : "正文", isChosen: !saying) { saying = false }, .init(title: "文字记录", isChosen: saying) { (part, saying) = (nil, true) }]
-            } else if let paper = page.paper {
-                let isSummary = whereabouts.isSummary
-                own = (page.summary == nil ? [] : [.init(title: "导读", isChosen: isSummary) { unfolded = true; go(.summary) }])
-                    + [.init(title: "原文", isChosen: !isSummary) { go(.text) }, .init(title: "PDF", isChosen: false) { marking.file = .init(name: paper) }]
-            }
-        }
-        let versions = versions
-        return [own, versions.count > 1 ? versions.map { one in .init(title: one.title, isChosen: one.key == name) { turn(to: one.key) } } : []]
+    private var episode: Bool { page.item.kind == .job || page.state.category == "播客" }
+
+    private var separatesEpisodeDrafts: Bool {
+        episode && page.summary != nil && !page.shown(asSummary: false, in: .both).isEmpty
     }
+
+    private var showingSummary: Bool { separatesEpisodeDrafts ? episodeSummary : whereabouts.isSummary }
+
+    private var bodyTitle: String {
+        if episode || hasSaid && page.summary != nil { return label("整理稿", "Edited") }
+        return isPaper ? label("原文", "Text") : label("正文", "Text")
+    }
+
+    private var summaryTitle: String { isPaper ? label("导读", "Guide") : label("小结", "Summary") }
 
     private func archive() {
         // Its other one on this phone goes too, also when the pages of the service are shown.
@@ -274,101 +363,262 @@ struct ReaderView: View {
         return (connection.joint ?? connection).trashWords([page.leaving], syncs: session.librarySync?.isOn == true)
     }
 
-    /// Brings the column back where the notes would stand in it.
-    private func showNotes() { (panel, place.columnHidden) = (true, false) }
+    private func reveal(_ selected: ReadingPanelTab) {
+        tab = selected
+        chrome.readerPanelOpen = true
+    }
+
+    private func follow() {
+        if !layout.inline { chrome.readerPanelOpen = false }
+    }
+
+    private func showNotes() { saying = false; reveal(.notes) }
 
     private func toggleContents() {
-        if !hasSide { outlining = true } else if panel { (panel, place.columnHidden) = (false, false) } else { place.columnHidden.toggle() }
+        if panel && (tab == .chapters || tab == nil && ReadingPeers(page) == nil) { chrome.readerPanelOpen = false } else { reveal(.chapters) }
     }
 
-    private func takeRoom(_ take: Bool) {
-        guard let home else { return }
-        if take { place.notesOwners[home] = own } else if place.notesOwners[home] == own { place.notesOwners[home] = nil }
+    private var context: some View {
+        ReadingPaneContext(page: page, peers: ReadingPeers(page), headings: page.chapters(in: language),
+                           whereabouts: whereabouts, hasRelated: !kin.isEmpty, selection: $tab, query: $query, count: $peerCount, go: go,
+                           open: { item in
+            guard let connection = page.connection, page.document != nil, !page.isOver else { return }
+            follow()
+            if item.key != page.item.key { replace(connection.page(item)) }
+        }, follow: follow)
     }
 
-    /// Not the system's inspector, which stays on the screen when the window turns under it.
     private var textAndNotes: some View {
-        HStack(spacing: 0) {
-            content.frame(minWidth: beside?.start, maxWidth: beside?.start ?? .infinity)
-                // Beside the notes the bar would show the text below it as a pale strip.
-                .mask { Rectangle().ignoresSafeArea(edges: showsBeside ? [.bottom, .horizontal] : .all) }
-            if showsBeside {
-                Color.tone(.rule).frame(width: 1).ignoresSafeArea()
-                if let beside { Color.clear.frame(width: beside.end - beside.start - 1) }
-                Group {
-                    if panel {
-                        NotesPanel(page: page) {}
+        let inline = panel && layout.inline
+        let hinge = layout.hinge
+        return HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                if page.document != nil && !startsOnPDF { readingBar.disabled(styling) }
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                if page.document != nil && !startsOnPDF { actions }
+            }
+            .frame(minWidth: hinge?.start, maxWidth: hinge?.start ?? .infinity)
+            .clipped()
+            if inline {
+                Color.tone(.rule).frame(width: 1)
+                if let hinge { Color.clear.frame(width: max(0, hinge.end - hinge.start - 1)) }
+                context.frame(width: hinge == nil ? layout.rail : nil)
+            } else if hinge != nil { Spacer(minLength: 0) }
+        }
+        .modifier(ReadingDrawer(open: drawer, close: { chrome.readerPanelOpen = false }) {
+            context.modifier(UndoBar(page: page, marking: marking))
+        })
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+    }
+
+    private var actions: some View {
+        ReadingActions(page: page, whereabouts: saying ? nil : whereabouts, style: { styling = true },
+                       contents: toggleContents, notes: showNotes, words: { openTranscript() },
+                       citation: { cite() }).disabled(styling)
+    }
+
+    private func openTranscript(at passage: ReaderPage.Stand? = nil) {
+        transcriptPassage = passage ?? page.placeID.map { .init(page.section, $0) }
+        transcript = true
+    }
+
+    private func cite(at passage: ArticleBlock? = nil) {
+        guard !page.isOver, let revision = page.document?.rev, page.episodes != nil else { return }
+        if let passage {
+            citation = Citation(revision: revision, section: page.text, paragraph: passage.paragraph, block: passage.id)
+        } else if let paragraph = page.paragraph, let block = page.placeID ?? page.current.first?.id {
+            citation = Citation(revision: revision, section: page.section, paragraph: paragraph, block: block)
+        }
+    }
+
+    /// Both drafts can share a section. Restore the last visible block of each, including its real section.
+    private func choose(summary: Bool) {
+        saying = false
+        if separatesEpisodeDrafts {
+            guard episodeSummary != summary else { return }
+            episodeSummary = summary
+        }
+        if summary { unfolded = true }
+        let target = section(summary)
+        let saved = position.draftPlaces[summary]
+        let visible = page.shown(asSummary: summary, in: language)
+        let restored = saved.map { page.bilingual(in: target)?.visible($0.block, in: language) ?? $0.block }
+        if let restored, visible.contains(where: { $0.id == restored }) {
+            page.go(to: target, block: restored)
+        } else if separatesEpisodeDrafts {
+            position.target = Mark.head
+            page.stands(at: nil)
+            turns += 1
+        } else if let first = visible.first {
+            page.go(to: target, block: first.id)
+        } else {
+            go(summary ? .summary : .text)
+        }
+    }
+
+    private var readingBar: some View {
+        let peers = ReadingPeers(page)
+        return HStack(spacing: 8) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 14) {
+                    if page.summary != nil {
+                        ReadingTab(title: summaryTitle, selected: !saying && showingSummary) { choose(summary: true) }
+                    }
+                    if page.summary != nil || hasSaid || saying || isPaper {
+                        ReadingTab(title: bodyTitle, selected: !saying && !showingSummary) { choose(summary: false) }
                     } else {
-                        ContentsView(page: page, chapters: page.chapters(in: language), whereabouts: whereabouts, hasRelated: !kin.isEmpty, go: go, openNotes: { showNotes() }, isBeside: true)
+                        Text(verbatim: page.state.category ?? bodyTitle).font(.footnote).foregroundStyle(Color.tone(.muted))
+                    }
+                    if saying || (hasSaid && !episode) {
+                        ReadingTab(title: label("文字记录", "Transcript"), selected: saying) { (part, saying) = (nil, true) }
+                    }
+                    if isPaper {
+                        ReadingTab(title: "PDF", selected: false) { pdf = true }
+                    }
+                    if !saying, !(separatesEpisodeDrafts && episodeSummary), page.bilingual(in: page.text) != nil {
+                        Menu { languages.pickerStyle(.inline) } label: {
+                            HStack(spacing: 3) {
+                                Text(label.language(language))
+                                Image(systemName: "chevron.down").imageScale(.small)
+                            }.frame(minWidth: 44, minHeight: 44)
+                        }
+                        .accessibilityLabel(label("切换语言", "Language"))
+                        .accessibilityValue(label.language(language))
                     }
                 }
-                .frame(minWidth: 0, idealWidth: hasSide ? sideWidth : 340, maxWidth: beside == nil ? (hasSide ? sideWidth : 340) : .infinity)
             }
+            .scrollIndicators(.hidden).fixedSize(horizontal: false, vertical: true)
+            Button {
+                let target: ReadingPanelTab = peers == nil ? .chapters : .peers
+                if panel && (tab == nil || tab == target) { chrome.readerPanelOpen = false }
+                else { reveal(target) }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(label.peers(peers))
+                    if peers != nil, let peerCount { Text("\(peerCount)").monospacedDigit() }
+                    Image(systemName: "sidebar.right")
+                }
+                .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+            }
+            .layoutPriority(1)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.widthToEdge } action: { width = $0 }
+        .font(.subheadline.weight(.medium)).foregroundStyle(Color.tone(.accent))
+        .padding(.horizontal, margin).frame(minHeight: form == .phone ? 48 : form == .duo ? 62 : 52)
+        .overlay(alignment: .bottom) { Color.tone(.rule).frame(height: 1) }
     }
 
-    private var showsBeside: Bool { hasSide ? showsSide : panel && roomy }
+    private var isPaper: Bool {
+        guard page.item.kind == .doc else { return false }
+        return page.paper != nil || page.state.category == "论文" || page.episodes?.offers[page.item.id]?.isPaper == true ||
+            page.files.keys.contains { $0.lowercased().hasSuffix(".pdf") }
+    }
 
-    /// The fold between the text and what stands beside it.
-    private var beside: Fold? {
-        guard showsBeside, let fold = place.fold?.inView(width: width), fold.start > 1 else { return nil }
-        return fold
+    private var pdfEntry: some View {
+        let names = page.files.keys.filter { $0.lowercased().hasSuffix(".pdf") }.sorted()
+        let attachment = page.paper.flatMap { names.contains($0) ? $0 : nil } ?? (names.count == 1 ? names.first : nil)
+        return HStack(spacing: 7) {
+            Text("PDF").fontWeight(.semibold).foregroundStyle(Color.tone(.accent))
+            if page.pictures == .ready && names.isEmpty {
+                Text(label("未关联本地 PDF", "No PDF attached"))
+            } else {
+                if let pdfPages { Text(label("\(pdfPages) 页", "\(pdfPages) pages")) }
+                if let attachment {
+                    let number = page.page(of: attachment) + 1
+                    if number > 1 { Text(label("读到第 \(number) 页", "Page \(number)")) }
+                }
+                Spacer(minLength: 4)
+                Button { pdf = true } label: {
+                    Label(label("查看原页", "View PDF"), systemImage: "chevron.right")
+                        .labelStyle(.titleAndIcon)
+                }
+                .buttonStyle(RoomyButton())
+                .foregroundStyle(Color.tone(.accent))
+            }
+        }
+        .font(.subheadline).foregroundStyle(Color.tone(.muted))
+        .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+        .overlay(alignment: .top) { Color.tone(.rule).frame(height: 1) }
+        .overlay(alignment: .bottom) { Color.tone(.rule).frame(height: 1) }
+        .task(id: page.document?.rev) {
+            if page.isLocal { await page.loadFiles() }
+        }
+        .task(id: attachment.flatMap { page.files[$0] }) {
+            guard let attachment, let data = page.files[attachment],
+                  let document = PDFDocument(data: data), !document.isLocked else { pdfPages = nil; return }
+            pdfPages = document.pageCount
+        }
     }
 
     @ViewBuilder private var content: some View {
-        if page.document != nil {
+        if page.document != nil && startsOnPDF {
+            ProgressView(label("正在打开 PDF…", "Opening PDF…"))
+        } else if page.document != nil {
             Group {
-                if saying, let episodes = page.episodes { WordsOfEpisode(id: page.item.id, episodes: episodes, original: page.original, start: part, paper: paper).id(part) } else { article }
+                if saying, let episodes = page.episodes {
+                    WordsOfEpisode(id: page.item.id, episodes: episodes, original: page.original, start: part, paper: paper)
+                        .id([page.document?.rev, part])
+                } else { article }
             }
             .modifier(UndoBar(page: page, marking: marking))
             // Below the text, because reading goes on in the middle of it and a bar above would move the lines.
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 0) {
-                    if let since = page.offlineSince { offline(since) }
-                    ReaderTools(page: page, whereabouts: saying ? nil : whereabouts, style: { styling = true }, contents: toggleContents).disabled(styling)
-                }
-                .background { LinearGradient(colors: [paper.opacity(0), paper], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.45)).ignoresSafeArea().allowsHitTesting(false) }
+                if let since = page.offlineSince { offline(since) }
             }
         } else if let problem = page.problem {
             // Another text may lie on this phone. The capsule above leads there.
-            ScrollView { Note(text: problem, action: ("重试", { Task { await page.open() } })).padding(21) }
+            ScrollView { Note(text: problem, action: (label("重试", "Retry"), { Task { await page.open() } })).padding(margin) }
         } else {
-            ProgressView("正在读取…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProgressView(label("正在读取…", "Loading…")).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
     @ToolbarContentBuilder private var tools: some ToolbarContent {
-        // An article with versions has their capsule there, and its languages are in the menu.
-        // Not from `texts`, which reads where the person is, so that every new chapter would draw the page again.
-        let languageInBar = page.document != nil && !saying && !hasSaid && page.paper == nil && versions.count < 2 && page.bilingual(in: page.text) != nil
-        ToolbarItem(placement: .principal) {
-            Group {
-                if languageInBar { LanguageCapsule(choice: languageChoice) } else { VersionCapsule { texts } }
+        // Another version can still be opened if loading this particular text failed.
+        if versions.count > 1 {
+            ToolbarItem(placement: .principal) {
+                VersionCapsule {
+                    [versions.map { one in
+                        VersionCapsule.Entry(title: one.title, isChosen: one.key == name) { turn(to: one.key) }
+                    }]
+                }.disabled(styling)
             }
-            .disabled(styling)
         }
-        if page.document != nil {
+        if page.document != nil && !startsOnPDF {
             let state = page.state
             ToolbarItemGroup(placement: .topBarTrailing) {
-                // Beside the text there is room for them. On a phone they are in the menu.
-                if roomy { Button("笔记", image: .notes) { if hasSide, place.columnHidden { (place.columnHidden, panel) = (false, true) } else { panel.toggle() } }.disabled(styling) }
-                Menu("更多", systemImage: "ellipsis.circle") {
-                    if page.bilingual(in: page.text) != nil, !saying, !languageInBar { languages.pickerStyle(.inline) }
-                    if !roomy { Button("笔记") { showNotes() } }
-                    if page.canTag { Button("标签") { tagging = true } }
-                    if canAsk { Button("追问…") { asking = true } }
-                    Toggle("稍后再读", isOn: Binding(get: { state.later == true }, set: { page.set(.later, $0) }))
-                    Toggle("已读", isOn: Binding(get: { state.read == true }, set: { page.set(.read, $0) }))
-                    if page.item.kind == .doc { Button("附件") { listing = true } }
-                    if let clipper = page.clipper, page.hasWebPictures { Button("存下网页里的图片") { Task { await clipper.fetchPictures(page.item.id) } } }
+                if form == .phone && place.readingArticle {
+                    SparkTools()
+                } else {
+                    Button(label("阅读与外观", "Reading settings"), systemImage: "textformat.size") { styling = true }
+                }
+                Menu(label("更多", "More"), systemImage: "ellipsis.circle") {
+                    if form == .phone && place.readingArticle {
+                        Button(label("阅读与外观", "Reading settings"), systemImage: "textformat.size") { styling = true }
+                    }
+                    if page.summary != nil {
+                        Button(summaryTitle) { choose(summary: true) }
+                        Button(bodyTitle) { choose(summary: false) }
+                    }
+                    if !saying, page.bilingual(in: page.text) != nil { languages.pickerStyle(.inline) }
+                    if episode && hasSaid {
+                        Button(label("文字记录", "Transcript")) { (part, saying) = (nil, true) }
+                    }
+                    Button(label("目录", "Contents")) { reveal(.chapters) }
+                    Button(label("笔记", "Notes")) { showNotes() }
+                    if isPaper { Button(label("查看 PDF 原页", "View PDF")) { pdf = true } }
+                    if page.canTag { Button(label("标签", "Tags")) { tagging = true } }
+                    if canAsk { Button(label("追问…", "Ask…")) { asking = true } }
+                    Toggle(label("稍后再读", "Read later"), isOn: Binding(get: { state.later == true }, set: { page.set(.later, $0) }))
+                    Toggle(label("已读", "Read"), isOn: Binding(get: { state.read == true }, set: { page.set(.read, $0) }))
+                    if page.item.kind == .doc { Button(label("附件", "Attachments")) { listing = true } }
+                    if let clipper = page.clipper, page.hasWebPictures { Button(label("存下网页里的图片", "Save web images")) { Task { await clipper.fetchPictures(page.item.id) } } }
                     if page.canEdit {
-                        Button("编辑标题和正文") { editor = page.editor() }
-                        Button("移到废纸篓", role: .destructive) { archiving = true }
+                        Button(label("编辑标题和正文", "Edit title and text")) { editor = page.editor() }
+                        Button(label("移到废纸篓", "Move to Trash"), role: .destructive) { archiving = true }
                     }
                     if let episodes = page.episodes { EpisodeActions(page: page, episodes: episodes, listen: { listening = true }, again: { rewriting = true }) }
                     if let original = page.original {
-                        if page.item.kind == .doc, let address = OriginalView.Address(original) { Button("原网页") { visiting = address } } else {
+                        if page.item.kind == .doc, let address = OriginalView.Address(original) { Button(label("原网页", "Original page")) { visiting = address } } else {
                             Link(page.item.kind == .job || Clipper.isVideo(original) ? "在浏览器打开视频" : "在浏览器打开原网页", destination: original)
                         }
                         // The page itself and nothing of the text, which others may have shared with this person only.
@@ -403,8 +653,17 @@ struct ReaderView: View {
         let summary = page.summary, folds = folds == true
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
-                heading.modifier(reports(nil, as: .head)).id(Mark.head)
-                if let summary {
+                heading.modifier(reports(nil, as: separatesEpisodeDrafts && episodeSummary ? .summary : .head))
+                    .modifier(measured(Mark.head)).id(Mark.head)
+                if separatesEpisodeDrafts && episodeSummary {
+                    lines(asSummary: true)
+                    Button { choose(summary: false) } label: {
+                        Label(label("定位到整理稿", "Go to edited text"), systemImage: "arrow.right")
+                            .labelStyle(.titleAndIcon).frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain).font(.subheadline.weight(.medium)).foregroundStyle(Color.tone(.accent))
+                    .id(Mark.bar)
+                } else if let summary, !separatesEpisodeDrafts {
                     Color.clear.frame(height: 1).modifier(measured(Mark.bar)).id(Mark.bar).accessibilityHidden(true)
                     if folds, unfolded {
                         // The line stays at the top for as long as the summary passes under it.
@@ -431,17 +690,19 @@ struct ReaderView: View {
                         }.font(.callout).frame(minHeight: 44)
                     }
                 }
-                lines(asSummary: false)
-                Color.clear.frame(height: 1).id(Mark.last).onAppear { ending = true }.onDisappear { ending = false }.accessibilityHidden(true)
-                    .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < ($0.bounds(of: .scrollView)?.height ?? 0) / 2 } action: { whereabouts.isAtEnd = $0 }
-                ReadingEnd(page: page, openNotes: { showNotes() }, openTags: { tagging = true }, ask: canAsk ? { asking = true } : nil).modifier(reports(nil, as: .end, mark: Mark.end)).modifier(measured(Mark.end)).id(Mark.end)
-                if !kin.isEmpty { RelatedRows(kin: kin) { cited = lists?.page($0) }.modifier(reports(nil, as: .end, mark: Mark.related)).modifier(measured(Mark.related)).id(Mark.related) }
+                if !separatesEpisodeDrafts || !episodeSummary {
+                    lines(asSummary: false)
+                    Color.clear.frame(height: 1).id(Mark.last).onAppear { ending = true }.onDisappear { ending = false }.accessibilityHidden(true)
+                        .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < ($0.bounds(of: .scrollView)?.height ?? 0) / 2 } action: { whereabouts.isAtEnd = $0 }
+                    ReadingEnd(page: page, openNotes: { showNotes() }, openTags: { tagging = true }, ask: canAsk ? { asking = true } : nil).modifier(reports(nil, as: .end, mark: Mark.end)).modifier(measured(Mark.end)).id(Mark.end)
+                    if !kin.isEmpty { RelatedRows(kin: kin) { cited = lists?.page($0) }.modifier(reports(nil, as: .end, mark: Mark.related)).modifier(measured(Mark.related)).id(Mark.related) }
+                }
                 PageEnd { position.end = $0 }.frame(height: 60).accessibilityHidden(true)
             }
             .scrollTargetLayout()
-            .frame(maxWidth: appearance.style.width)
+            .frame(maxWidth: appearance.style.width == ReadingStyle().width && form == .pad ? 690 : appearance.style.width)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { column = $0 }
-            .padding(.horizontal, appearance.style.margin)
+            .padding(.horizontal, appearance.style.margin == ReadingStyle().margin ? margin : CGFloat(appearance.style.margin))
             .frame(maxWidth: .infinity)
         }
         .scrollPosition(id: followed, anchor: anchor)
@@ -457,8 +718,14 @@ struct ReaderView: View {
         .onChange(of: look) { if position.rested, let rest = position.rest, !rows(asSummary: page.isSummary(rest.block, in: rest.section)).contains(where: { $0.id == rest.block }) { stay() } }
         .onChange(of: spoken) { stay() }
         // On its way to its place a page may pass the end. Who only jumped there has not read what is above.
-        .onChange(of: placed && ending) { if $1 { if !position.skipped { page.reachedEnd() } } else if placed, !whereabouts.isAtEnd { position.skipped = false } }
+        .onChange(of: placed && ending && !pdf && active && position.landing == landing) { if $1 { if !position.skipped { page.reachedEnd() } } else if placed, !whereabouts.isAtEnd { position.skipped = false } }
         .task(id: page.document?.rev) { await page.loadPictures() }
+        // When resuming far down the text, the lazy title and its EpisodeBar may never appear.
+        .task(id: page.document?.rev) {
+            if page.stand != nil, let episodes = page.episodes, episodes.offers[page.item.id] == nil {
+                await episodes.look(page.item.id)
+            }
+        }
     }
 
     private func fold() {
@@ -473,13 +740,21 @@ struct ReaderView: View {
 
     private func go(_ goal: ContentsView.Goal) {
         saying = false
+        if separatesEpisodeDrafts {
+            switch goal {
+            case .summary: choose(summary: true); return
+            case .text: choose(summary: false); return
+            case .end, .related: episodeSummary = false
+            }
+        }
+        if case .summary = goal { unfolded = true }
         position.target = switch goal { case .summary: Mark.bar; case .text: page.summary == nil ? Mark.head : Mark.line; case .end: Mark.end; case .related: Mark.related }
         turns += 1
     }
 
     /// Goes back to where the page rested, after everything on it has moved.
     private func stay() {
-        guard position.rested else { return }
+        guard position.rested, position.landing == landing else { return }
         // Blocks from far away pass by while the lines break anew.
         placed = false
         page.stands(at: position.rest)
@@ -555,17 +830,17 @@ struct ReaderView: View {
         HStack(spacing: 12) {
             Text("连不上服务。这是\(since.formatted(.relative(presentation: .named)))存在这台设备上的版本。")
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-            Button("重试") { Task { await page.open() } }.buttonStyle(RoomyButton()).fontWeight(.medium).disabled(page.loading)
+            Button(label("重试", "Retry")) { Task { await page.open() } }.buttonStyle(RoomyButton()).fontWeight(.medium).disabled(page.loading)
         }
         .font(.callout).foregroundStyle(Color.tone(.warm))
-        .padding(.horizontal, 21).padding(.vertical, 6)
+        .padding(.horizontal, margin).padding(.vertical, 6)
         .background(Color.tone(.soft))
     }
 
     private var languageChoice: Binding<Bilingual.Language> { Binding(get: { language }, set: { (chosen, showsBoth) = ($0, false) }) }
 
     private var languages: some View {
-        Picker("语言", selection: languageChoice) { ForEach(Bilingual.Language.allCases, id: \.self) { Text($0.title).tag($0) } }
+        Picker(label("语言", "Language"), selection: languageChoice) { ForEach(Bilingual.Language.allCases, id: \.self) { Text(label.language($0)).tag($0) } }
     }
 
     /// What makes the page go somewhere, as opposed to its own scrolling.
@@ -592,6 +867,7 @@ struct ReaderView: View {
         var target: Int?
         /// The same place once more, also one that the page does not keep.
         var again: ReaderPage.Stand?
+        var draftPlaces = [Bool: ReaderPage.Stand]()
         /// What stands at the top when that is below the text.
         var below: Int?
         var width: CGFloat = 0
@@ -630,13 +906,14 @@ struct ReaderView: View {
     private func reports(_ stand: ReaderPage.Stand?, as part: Whereabouts.Part, _ parts: [(block: Int, top: CGFloat)] = [], mark: Int? = nil) -> FirstVisible {
         let landing = landing, isSummary = if case .summary = part { true } else { false }
         // The line that folds the summary covers what is under it.
-        return FirstVisible(cover: isSummary && folds == true ? SummaryBar.height : 0, line: look.size * 1.5, block: stand?.block ?? 0, parts: parts) { block in
-            guard placed, position.landing == landing else { return }
+        return FirstVisible(cover: isSummary && !separatesEpisodeDrafts && folds == true ? SummaryBar.height : 0, line: look.size * 1.5, block: stand?.block ?? 0, parts: parts) { block in
+            guard active, !pdf, placed, position.landing == landing, self.landing == landing else { return }
             let new = stand.map { ReaderPage.Stand($0.section, block) }
             if case .text = part { whereabouts.move(to: .text(block)) } else { whereabouts.move(to: part) }
             position.below = mark
             // The page comes back to it, but keeps the place in the text.
             if case .end = part { return }
+            if let new { position.draftPlaces[isSummary] = new }
             page.stands(at: new)
             position.resting?.cancel()
             position.resting = Task {
@@ -665,19 +942,22 @@ struct ReaderView: View {
         position.below = isEnd ? target : nil
         if !isEnd { whereabouts.isAtEnd = false }
         if !isEnd { (position.rest, position.rested) = (stand, true) }
-        var aimed = target, part = target == Mark.bar && unfolded ? Whereabouts.Part.summary : target == Mark.end || target == Mark.related ? .end : .head, isCovered = false
+        let startsInSummary = separatesEpisodeDrafts ? episodeSummary : target == Mark.bar && unfolded
+        var aimed = target, part = startsInSummary ? Whereabouts.Part.summary : isEnd ? .end : .head, isCovered = false
         if let stand {
             let isSummary = page.isSummary(stand.block, in: stand.section)
+            if separatesEpisodeDrafts { episodeSummary = isSummary }
             // What is asked for may be left out here, such as the name of a part.
             let block = page.bilingual(in: stand.section)?.visible(stand.block, in: language) ?? stand.block, shown = page.shown(asSummary: isSummary, in: language)
             if let found = shown.first(where: { $0.id >= block }) ?? shown.last {
                 aimed = key(found.id, in: stand.section)
                 part = isSummary ? .summary : .text(found.id)
                 start = .init(stand.section, found.id)
-                if isSummary, folds == true || column == 0 { (unfolded, isCovered) = (true, true) }
+                position.draftPlaces[isSummary] = start
+                if isSummary, !separatesEpisodeDrafts, folds == true || column == 0 { (unfolded, isCovered) = (true, true) }
             }
         }
-        defer { whereabouts.move(to: part) }
+        defer { if !Task.isCancelled { whereabouts.move(to: part) } }
         guard let goal = aimed else {
             move(to: nil)
             placed = true
@@ -720,9 +1000,14 @@ struct ReaderView: View {
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if !page.line.isEmpty {
+                Text(simplified: page.line.joined(separator: " · ")).font(.footnote).foregroundStyle(Color.tone(.muted)).padding(.bottom, 10)
+            }
             ArticleTitle(text: page.document?.title ?? page.item.title)
-            // One line, whatever the text says about itself at its start.
-            Text(simplified: page.line.joined(separator: "，")).font(.meta).foregroundStyle(Color.tone(.muted)).padding(.top, 10).padding(.bottom, 4)
+            if isPaper { pdfEntry.padding(.top, 10) }
+            if episode, page.isLocal, let feeds = session.subscriptions {
+                SoloJoinBar(page: page, feeds: feeds) { subscriptions = true }
+            }
             Group {
                 if let origin = page.origin, !origin.sources.isEmpty || origin.previous != nil {
                     Button(origin.sources.isEmpty ? "上一版" : "引用的原文\(origin.sources.count)处") { citing = true }.buttonStyle(RoomyButton()).font(.callout)
@@ -752,7 +1037,7 @@ struct ReaderView: View {
             if let episodes = page.episodes, page.document != nil { EpisodeBar(page: page, episodes: episodes) }
         }
         .foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 24).padding(.bottom, 24)
+        .padding(.top, 22).padding(.bottom, 12)
         .overlay(alignment: .bottom) { Color.tone(.rule).frame(height: 1) }
         .padding(.bottom, page.summary == nil ? textGap : 4)
     }
@@ -760,6 +1045,7 @@ struct ReaderView: View {
 
 /// The passages a report quotes, by the numbers in its text.
 private struct OriginView: View {
+    @ScaledMetric(relativeTo: .body) private var quoteSize: CGFloat = 17
     let page: ReaderPage
     let open: (ReaderPage) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -768,19 +1054,19 @@ private struct OriginView: View {
         NavigationStack {
             List {
                 ForEach(Array((page.origin?.sources ?? []).enumerated()), id: \.offset) { index, source in
-                    Button { if let page = page.page(of: source) { open(page) } } label: {
+                    Button { if source.state != .unavailable, let page = page.page(of: source) { open(page) } } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text("\(index + 1)").monospacedDigit().foregroundStyle(Color.tone(.muted))
                             VStack(alignment: .leading, spacing: 5) {
-                                if let title = source.title { Text(verbatim: title).font(.rowTitle).foregroundStyle(Color.tone(.ink)) }
-                                if let quote = source.quote { Text(verbatim: ArticleText.plain(quote)).lineLimit(4).foregroundStyle(Color.tone(.muted)) }
+                                if source.state != .unavailable, let title = source.title { Text(verbatim: title).font(.rowTitle).foregroundStyle(Color.tone(.ink)) }
+                                if source.state == .current || source.state == .moved, let quote = source.quote { Text(verbatim: ArticleText.plain(quote)).font(.passage(quoteSize)).lineLimit(4).foregroundStyle(Color.tone(.muted)) }
                                 if let state = words(source.state) { Text(state).font(.meta).foregroundStyle(Color.tone(.warm)) }
                             }
                         }
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
                     }
-                    .buttonStyle(.plain).disabled(source.id == nil)
+                    .buttonStyle(.plain).disabled(source.id == nil || source.state == .unavailable)
                     .plainRow()
                 }
                 if let previous = page.origin?.previous, !previous.isEmpty {

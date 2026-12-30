@@ -5,8 +5,6 @@ struct RootView: View {
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.horizontalSizeClass) private var width
     @State private var windowWidth = 0.0
-    @State private var hasHomeLine = true
-    @State private var atSide = false
     @Environment(MobileSession.self) private var session
     @Environment(Place.self) private var place
     @Environment(Inbox.self) private var inbox
@@ -24,60 +22,17 @@ struct RootView: View {
     }
 
     var body: some View {
-        @Bindable var place = place
-        let isPhone = width == .compact
-        // Then the system's tabs stand in the bar at the side, and the bar that floats over the end of a page is not shown.
-        let hasRail = isPhone && atSide
         Group {
             if let connection = session.current {
-                TabView(selection: $place.tab) {
-                    LibraryView(connection: connection, list: connection.today, selection: $place.today)
-                        .tab(.today, chosen: place.tab)
-                    Group {
-                        if connection.hasFilters {
-                            ShelfView(connection: connection)
-                        } else {
-                            LibraryView(connection: connection, list: connection.shelf, selection: $place.shelf)
-                        }
-                    }
-                    .tab(.shelf, chosen: place.tab)
-                    if connection.hasReviews || connection.hasFilters {
-                        ReviewView(connection: connection)
-                            .tab(.review, chosen: place.tab)
-                    }
-                    MineView(connection: connection)
-                        .tab(.mine, chosen: place.tab)
-                }
-                // Another account gets new screens, so nothing of the earlier one can stay on them.
-                .id(connection.id)
-                .overlay(alignment: .bottom) {
-                    if isPhone, !hasRail, !place.isFull {
-                        TabStrip(tabs: tabs, hasHomeLine: hasHomeLine)
-                            .transition(.opacity)
-                            // The keyboard covers the bar instead of lifting it.
-                            .frame(maxHeight: .infinity, alignment: .bottom).ignoresSafeArea(.keyboard, edges: .bottom)
-                    }
-                }
-                .overlay { if place.sidebar, !isPhone { Sidebar(connection: connection).transition(.move(edge: .leading).combined(with: .opacity)) } }
-                .animation(.easeOut(duration: 0.18), value: place.isFull)
-                .animation(.easeOut(duration: 0.18), value: place.sidebar)
+                SparkShell(connection: connection)
+                    .id(connection.id)
             } else {
-                WelcomeView()
+                WelcomeView().environment(\.isPhone, width == .compact)
             }
         }
-        .undoes()
-        .fullScreenCover(item: $place.finding) { finding in
-            if let connection = session.current { SearchView(connection: connection, scope: finding.part).environment(\.isPhone, isPhone).environment(\.tabRoom, 0) }
-        }
-        .environment(\.isPhone, isPhone)
-        .environment(\.hasRail, hasRail)
         .environment(\.tabs, tabs)
         .environment(\.padWindowWidth, windowWidth)
-        .environment(\.tabRoom, isPhone && !hasRail ? TabStrip.room(hasHomeLine: hasHomeLine) : 0)
         .background(Color.tone(.paper))
-        .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.bottom > 0 } action: { hasHomeLine = $0 }
-        // A phone on its side has room beside the text too, and is low.
-        .onGeometryChange(for: Bool.self) { [height] view in height == .regular && view.safeAreaInsets.trailing >= 60 } action: { atSide = $0 }
         .onGeometryChange(for: Bool.self) { $0.size.width <= Place.singleColumn } action: { place.narrow = $0 }
         .onGeometryChange(for: Bool.self) { $0.size.width >= Place.threeColumns } action: { place.wide = $0 }
         // On a tall screen with the controls beside the text, their room counts too: the text is as wide as it is beside the list.

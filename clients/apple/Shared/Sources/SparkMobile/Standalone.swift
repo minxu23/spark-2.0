@@ -48,6 +48,7 @@ extension MobileSession {
     public func showService() {
         guard showsLocal else { return }
         local?.store.flush()
+        episodes?.study?.pause()
         showsLocal = false
         library?.wasOpen = false
     }
@@ -64,39 +65,53 @@ extension MobileSession {
         return try? await library.title(from: address)
     }
 
+    public func savedArticle(_ address: String) async -> ShelfItem? {
+        guard let library, showsLocal, let selection = current?.id,
+              let row = try? await library.savedArticle(address),
+              current?.id == selection, !Task.isCancelled else { return nil }
+        return ShelfItem(kind: .doc, id: row.id, title: row.title, rev: row.rev, updated: row.updated)
+    }
+
     /// Puts one collected item into the library. It leaves 「待提交」 only once it is there.
     @discardableResult public func collect(_ id: UUID, from inbox: Inbox) async -> Bool {
-        guard let library, let folder = inbox.folder, let item = inbox.items.first(where: { $0.id == id }), item.submission == nil else { return false }
+        await collectWithReceipt(id, from: inbox) != nil
+    }
+
+    /// A duplicate may resolve to a different item than the incoming UUID.
+    public func collectWithReceipt(_ id: UUID, from inbox: Inbox) async -> String? {
+        guard let library, let folder = inbox.folder, let item = inbox.items.first(where: { $0.id == id }), item.submission == nil else { return nil }
         // Another window, or the round over all of them, is at it already.
-        guard inbox.collecting.insert(id).inserted else { return false }
+        guard inbox.collecting.insert(id).inserted else { return nil }
         defer { inbox.collecting.remove(id) }
         var files = [Data]()
         for file in item.files {
             guard let data = folder.data(file, of: id) else {
                 inbox.report("「\(file.name)」读不出来，没有存进本机资料库，仍在「待提交」里。")
-                return false
+                return nil
             }
             files.append(data)
         }
+        let new: String
         do {
-            let new = try await library.collect(item, files: files)
+            new = try await library.collect(item, files: files)
+            // Keep page imports offline. The reader offers an explicit download for missing pictures.
             if item.later == true {
                 openLibrary()
                 local?.set(.later, true, of: ShelfItem(kind: .doc, id: new, title: item.title, rev: 1, updated: Int(item.created.timeIntervalSince1970)))
             }
         } catch {
             inbox.report(Self.message(error))
-            return false
+            return nil
         }
         await local?.refreshLists()
         guard inbox.items.first(where: { $0.id == id }) == item else {
             // Written on while it was stored. The library has the earlier words, and these stay.
             inbox.report("存进本机资料库后你又改了内容，改过的这一份仍在「待提交」里。")
-            return false
+            return nil
         }
         inbox.remove(id)
         if let local, showsLocal { Task { await local.clipper?.run() } }
-        return true
+        return new
     }
 
     /// What was shared from other apps while no service was there to choose. What waits for a service stays, also after that one is gone.
@@ -104,6 +119,7 @@ extension MobileSession {
         inbox.folder?.goesToLibrary = showsLocal && isAlone
         guard showsLocal, isAlone else { return }
         for item in inbox.items.reversed() where item.goesToLibrary == true && item.place == .waiting && item.submission == nil {
+            guard showsLocal, isAlone, !Task.isCancelled else { return }
             // One that cannot be read must not keep the others waiting.
             await collect(item.id, from: inbox)
         }

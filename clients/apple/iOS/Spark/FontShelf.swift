@@ -2,7 +2,7 @@ import CoreText
 import SparkMobile
 import SwiftUI
 
-/// The fonts an article can use: the system's own, two that Apple offers for download, and files the person added.
+/// Typefaces from the system, the app bundle, Apple downloads, and imported files.
 @Observable final class FontShelf {
     static let shared = FontShelf()
 
@@ -57,11 +57,14 @@ import SwiftUI
         guard weight.rawValue > UIFont.Weight.regular.rawValue,
               let bold = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitBold)) else { return font }
         let result = UIFont(descriptor: bold, size: size)
-        return result.familyName == font.familyName ? result : font
+        return result.familyName == font.familyName && result.fontName != font.fontName ? result : font
     }
 
     /// Whether the font has a bold of its own. The system's type does, and so does one that is missing, which the system's stands in for.
-    func hasBold(_ id: String) -> Bool { font(id, size: 12, weight: .bold) != font(id, size: 12, weight: .regular) }
+    func hasBold(_ id: String) -> Bool {
+        guard id != ReadingStyle.systemFont, has(id) else { return true }
+        return font(id, size: 12, weight: .bold).fontName != font(id, size: 12, weight: .regular).fontName
+    }
 
     /// Apple keeps these fonts on its own servers. One that was fetched before only has to be switched on.
     func prepare(_ id: String) {
@@ -98,7 +101,11 @@ import SwiftUI
             problem = "没有加入这个字体。请选择32 MB 以内、没有损坏的 TTF 或 OTF 文件。"
             return nil
         }
-        if has(face.id) { return face.id }
+        if has(face.id) || faces.contains(where: { $0.id == face.id })
+            || Self.bundled.contains(where: { $0.0 == face.id }) {
+            problem = "已有同名字体「\(face.title)」。请从列表里选用。"
+            return nil
+        }
         let file = Self.folder.appending(path: UUID().uuidString + "." + url.pathExtension.lowercased())
         do {
             try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
@@ -110,6 +117,13 @@ import SwiftUI
         guard CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil) else {
             try? FileManager.default.removeItem(at: file)
             problem = "系统没有接受这个字体文件。"
+            return nil
+        }
+        let registered = CTFontCreateWithName(face.id as CFString, 12, nil)
+        guard CTFontCopyPostScriptName(registered) as String == face.id, CTFontGetGlyphCount(registered) > 1 else {
+            CTFontManagerUnregisterFontsForURL(file as CFURL, .process, nil)
+            try? FileManager.default.removeItem(at: file)
+            problem = "这个字体没有可用的字形。"
             return nil
         }
         added.append(Face(id: face.id, title: face.title, file: file))
@@ -132,4 +146,20 @@ import SwiftUI
         let title = CTFontDescriptorCopyAttribute(found[0], kCTFontDisplayNameAttribute) as? String
         return Face(id: name, title: title ?? name, file: file)
     }
+}
+
+/// Only verbatim article text follows the reading face. Interface labels and personal notes stay in the system face.
+private struct PassageFace: ViewModifier {
+    @ScaledMetric private var size: CGFloat
+    init(size: CGFloat) { _size = ScaledMetric(wrappedValue: size, relativeTo: .body) }
+
+    func body(content: Content) -> some View {
+        let shelf = FontShelf.shared
+        let _ = shelf.version
+        content.font(Font(shelf.font(appearance.style.body, size: size, weight: .regular)))
+    }
+}
+
+extension View {
+    func passageFace(_ size: CGFloat = 17) -> some View { modifier(PassageFace(size: size)) }
 }

@@ -330,7 +330,10 @@ import WebKit
         let id = try #require(inbox.store(title: "mp.weixin.qq.com", address: address)), name = id.uuidString.lowercased()
         #expect(await session.collect(id, from: inbox))
         #expect(await until { clipper.states[name] == .failed("要验证。") })
-        #expect(clipper.proof(for: URL(string: address)) != nil && clipper.proof(for: URL(string: "https://example.org/a")) == nil)
+        #expect(clipper.proof(for: URL(string: address)) != nil)
+        #expect(clipper.proof(for: URL(string: "https://example.org/a")) != nil)
+        #expect(clipper.proof(for: URL(string: "https://127.0.0.1/private")) == nil)
+        #expect(clipper.proof(for: URL(string: "https://example.org/a.pdf")) == nil)
         func show(_ html: String, _ base: String) async throws -> WKWebView {
             let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
             view.loadHTMLString(html, baseURL: URL(string: base))

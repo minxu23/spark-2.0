@@ -54,6 +54,7 @@ struct TasksView: View {
             }
         }
         .pageList()
+        .sparkDetailColumn(.plainRows)
         .overlay { if tasks.loading, tasks.value == nil { ProgressView("正在读取…") } }
         .refreshable { await tasks.load() }
         .task { await tasks.load() }

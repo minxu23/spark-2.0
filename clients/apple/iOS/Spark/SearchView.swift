@@ -35,7 +35,19 @@ struct SearchView: View {
                 }
             }
             .scrollDismissesKeyboard(.immediately)
-            .safeAreaInset(edge: .top, spacing: 0) { field }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(isWhole ? "全库搜索" : "在当前范围搜索").font(.headline)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        Button { place.finding = nil } label: {
+                            Image(systemName: "xmark").frame(width: 44, height: 44)
+                        }.accessibilityLabel("关闭搜索").buttonStyle(.plain)
+                    }.padding(.leading, 21).padding(.trailing, 9).padding(.top, 9)
+                    field
+                }.background(Color.tone(.paper))
+            }
             .toolbar(.hidden, for: .navigationBar)
             .background(Color.tone(.paper))
             .navigationDestination(item: $selection) { key in
@@ -59,7 +71,7 @@ struct SearchView: View {
         HStack(spacing: 14) {
             HStack(spacing: 10) {
                 Image(.search).accessibilityHidden(true)
-                TextField(isWhole ? "搜索" : "搜索\(scope.title)", text: $typed)
+                TextField(isWhole ? "搜索标题、来源或正文" : "搜索\(scope.title)", text: $typed)
                     .focused($typing).submitLabel(.search).onSubmit(keep)
                     .autocorrectionDisabled().textInputAutocapitalization(.never)
                     .foregroundStyle(Color.tone(.ink)).frame(minHeight: 44)
@@ -69,7 +81,6 @@ struct SearchView: View {
             }
             .foregroundStyle(Color.tone(.muted))
             .padding(.horizontal, 16).frame(minHeight: 46).background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23, style: .continuous))
-            Button("取消") { place.finding = nil }.buttonStyle(RoomyButton()).fontWeight(.semibold)
         }
         .padding(.horizontal, 21).padding(.top, 4).padding(.bottom, 6)
         .background(Color.tone(.paper).ignoresSafeArea())
@@ -95,14 +106,24 @@ private struct SearchStart: View {
     var body: some View {
         List(selection: $selection) {
             if isWhole {
-                let opened = connection.opened.prefix(3)
+                let opened = connection.opened.prefix(8)
                 TitledSection {
-                    if opened.isEmpty, !connection.openings.loading { Text("暂无文章").lettered(.summary).foregroundStyle(Color.tone(.muted)).plainRow() }
+                    if opened.isEmpty, !connection.openings.loading { Text("打开过的资料会出现在这里").lettered(.summary).foregroundStyle(Color.tone(.muted)).plainRow() }
                     ForEach(opened, id: \.key) { one in
-                        PlainRow(one.title, connection.facts(of: one)).accessibilityAddTraits(.isButton).itemRow(one.key, selected: false, isLast: one.key == opened.last?.key)
+                        let meta = [one.item?.categoryTitle, one.item?.source, connection.facts(of: one)]
+                            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            PlainRow(one.title, meta)
+                            Spacer(minLength: 0)
+                            Text(one.at, format: Calendar.current.isDateInToday(one.at)
+                                 ? .dateTime.hour().minute() : .dateTime.month(.twoDigits).day(.twoDigits))
+                                .font(.caption).monospacedDigit().foregroundStyle(Color.tone(.muted)).fixedSize()
+                        }
+                        .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+                        .itemRow(one.key, selected: false, isLast: one.key == opened.last?.key)
                     }
                 } header: {
-                    SectionTitle("最近打开", action: connection.opened.count > 3 ? ("全部", { place.open(ShelfFilter(list: .recent)) }) : nil)
+                    SectionTitle("最近打开", action: connection.opened.count > 8 ? ("全部", { place.open(ShelfFilter(list: .recent)) }) : nil)
                 }
                 if !recent.isEmpty {
                     TitledSection {

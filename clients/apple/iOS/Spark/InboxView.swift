@@ -31,6 +31,7 @@ struct InboxView: View {
             part("已提交", sent)
         }
         .pageList()
+        .sparkDetailColumn(.plainRows)
         .smallTitle("待提交")
         .toolbar {
             if !waiting.isEmpty || !here.isEmpty {
@@ -80,7 +81,7 @@ struct InboxView: View {
 }
 
 /// Shows one item and where it goes. Only for an episode the service is asked before, about its conditions.
-private struct SubmitView: View {
+struct SubmitView: View {
     let connection: Connection?
     let id: UUID
     @Environment(Inbox.self) private var inbox
@@ -251,6 +252,7 @@ private struct SubmitView: View {
 struct AddView: View {
     let connection: Connection
     var start = Adding.note
+    @Environment(\.sparkForm) private var form
     @FocusState private var writing: Bool
     @Environment(Inbox.self) private var inbox
     @Environment(\.dismiss) private var dismiss
@@ -258,8 +260,12 @@ struct AddView: View {
     @State private var files = [URL]()
     @State private var problem: String?
     @State private var saved = false
+    @State private var expanded = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// The title of the article that was already made from this address.
     @State private var known: String?
+    @State private var stored: ShelfItem?
+    @State private var opened: ReaderPage?
     /// Waits for the service to say on what conditions it works on the episode.
     @State private var submitting: Submitting?
     @Environment(MobileSession.self) private var session
@@ -269,9 +275,50 @@ struct AddView: View {
     /// A service beside this phone that can work on the episode.
     private var worker: Connection? { connection.isLocal && address.flatMap(InboxItem.video(in:)) != nil && session.connection?.canSubmitEpisodes == true ? session.connection : nil }
 
-    var body: some View {
+    private var quick: Bool {
+        start == .note && !expanded && files.isEmpty && address == nil && !typeSize.isAccessibilitySize
+    }
+
+    private var jot: some View {
         @Bindable var inbox = inbox
-        NavigationStack {
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 13) {
+                HStack {
+                    Text("随手记").font(.headline).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
+                        .buttonStyle(.plain).accessibilityLabel("关闭并保留草稿")
+                }
+                TextField("此刻的想法", text: $inbox.draft, axis: .vertical)
+                    .lineLimit(4...12).focused($writing).font(.body)
+                    .padding(14).background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 12))
+                if let problem = problem ?? inbox.problem {
+                    Text(simplified: problem).foregroundStyle(Color.tone(.warm))
+                }
+                Button("存到书架") { save() }.buttonStyle(SubscriptionAction())
+                    .disabled(saved || trimmed.isEmpty)
+                HStack {
+                    Button("链接与附件") { expanded = true }.buttonStyle(RoomyButton())
+                    Spacer()
+                    Text("草稿自动保留").foregroundStyle(Color.tone(.muted))
+                }.font(.footnote)
+            }.padding(.horizontal, 21).padding(.vertical, 12)
+        }.scrollDismissesKeyboard(.interactively)
+        .foregroundStyle(Color.tone(.ink)).background(Color.tone(.paper))
+        .onAppear { inbox.forgetProblem() }
+    }
+
+    var body: some View {
+        if quick {
+            jot.catalogPresentation(in: form, height: 358, detents: [.height(326), .large])
+        } else {
+            fullForm
+        }
+    }
+
+    private var fullForm: some View {
+        @Bindable var inbox = inbox
+        return NavigationStack {
             Form {
                 Section {
                     TextField(start == .link ? "贴一个链接" : "写一条随手记，或贴一个链接", text: $inbox.draft, axis: .vertical).lineLimit(5...16).focused($writing)
@@ -282,6 +329,11 @@ struct AddView: View {
                         + (connection.isLocal ? SitePages.notice(for: address) ?? "" : ""))
                 }
                 .listRowBackground(Color.tone(.soft))
+                if let stored, session.current?.id == connection.id {
+                    Section {
+                        Button("打开已存文章") { opened = connection.page(stored) }
+                    }.listRowBackground(Color.tone(.soft))
+                }
                 if let worker {
                     Section { Button("交给 \(worker.service.title) 整理…") { save(for: worker) }.disabled(saved) } footer: { FormWords("先核对处理条件，确认后才提交。只想存下链接，点「存下」。") }
                         .listRowBackground(Color.tone(.soft))
@@ -305,7 +357,19 @@ struct AddView: View {
                 if case .success(let urls) = result { files += urls.filter { !files.contains($0) } }
             }
             .onAppear { inbox.forgetProblem(); (writing, picking) = (start == .note || start == .link, start == .file) }
-            .task(id: address) { known = connection.isLocal ? await session.collected(address) : nil }
+            .task(id: address) {
+                known = nil
+                stored = nil
+                guard connection.isLocal, let address else { return }
+                let name = await session.collected(address)
+                let article = await session.savedArticle(address)
+                guard !Task.isCancelled, session.current?.id == connection.id else { return }
+                known = name
+                stored = article
+            }
+            .navigationDestination(item: $opened) { page in
+                if session.current?.id == connection.id { ReaderView(page: page) }
+            }
             .onChange(of: files) { problem = nil }
             .sheet(item: $submitting, onDismiss: { dismiss() }) { SubmitView(connection: session.connection, id: $0.id, asEpisode: true) }
         }

@@ -588,6 +588,40 @@ import Testing
         #expect(again.style == appearance.style && again.palette == .pine && again.shade == .dark)
         defaults.set(Data(#"{"size":999,"line":"x","sheet":"later","justified":true}"#.utf8), forKey: "reading.style")
         let repaired = Appearance(defaults: defaults).style
-        #expect(repaired.size == 24 && repaired.line == 1.88 && repaired.sheet == .theme && repaired.justified)
+        #expect(repaired.size == 24 && repaired.line == 1.8 && repaired.sheet == .theme && repaired.justified)
+    }
+
+    @Test @MainActor func textSizeAndDefaultFaceSurviveMigration() throws {
+        let name = "spark-face-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(Appearance(defaults: defaults).style.body == ReadingStyle.textFont)
+        #expect(ReadingStyle().heading == ReadingStyle.systemFont)
+        #expect(ReadingStyle().size == 18 && ReadingStyle().line == 1.8)
+        let previous = try JSONDecoder().decode(ReadingStyle.self, from: Data(#"{"size":19,"line":1.88}"#.utf8))
+        #expect(previous.size == 19 && previous.line == 1.88)
+        // Chosen after the change.
+        Appearance(defaults: defaults).style.body = ReadingStyle.systemFont
+        #expect(Appearance(defaults: defaults).style.body == ReadingStyle.systemFont)
+        // Written down before it: the system face was the default, and any other one was chosen.
+        for (before, after) in [("system", ReadingStyle.textFont), ("STSongti-SC-Regular", "STSongti-SC-Regular")] {
+            defaults.removePersistentDomain(forName: name)
+            defaults.set(Data(#"{"body":"\#(before)","size":21}"#.utf8), forKey: "reading.style")
+            let style = Appearance(defaults: defaults).style
+            #expect(style.body == after && style.size == 21)
+            #expect(Appearance(defaults: defaults).style == style)
+        }
+    }
+
+    @Test func oldGapAndFontLimits() throws {
+        let legacy = try JSONDecoder().decode(ReadingStyle.self, from: Data(#"{"gaps":"large","size":7}"#.utf8))
+        #expect(legacy.paragraphGap == ReadingStyle.Level.large.gap && legacy.size == 10)
+        let large = try JSONDecoder().decode(ReadingStyle.self, from: Data(#"{"size":30}"#.utf8))
+        #expect(large.size == 30)
+        #expect(ReadingStyle.sizes == 10...24)
+        var changed = legacy
+        changed.body = "user-font"
+        changed.customGap = 1.15
+        let data = try JSONEncoder().encode(changed)
+        #expect(try JSONDecoder().decode(ReadingStyle.self, from: data) == changed)
     }
 }

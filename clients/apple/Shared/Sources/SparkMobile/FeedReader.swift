@@ -3,7 +3,7 @@ import Foundation
 import SparkCore
 
 /// One article or episode as its feed names it.
-struct FeedItem: Sendable, Equatable {
+struct FeedItem: Sendable, Equatable, Codable {
     var title = ""
     var link = ""
     var text = ""

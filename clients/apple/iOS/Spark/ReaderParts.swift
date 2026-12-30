@@ -116,45 +116,6 @@ struct LanguageCapsule: View {
     }
 }
 
-/// The three things that are needed while reading. Everything else is under 「更多」.
-struct ReaderTools: View {
-    let page: ReaderPage
-    /// Nil where the text has no parts, as in what was said.
-    let whereabouts: Whereabouts?
-    let style: () -> Void
-    let contents: () -> Void
-
-    var body: some View {
-        let isStarred = page.state.starred == true
-        HStack(spacing: 12) {
-            round("阅读与外观", style) { Text(verbatim: "Aa").font(.system(size: 18, weight: .semibold)) }
-            Spacer(minLength: 0)
-            if let whereabouts {
-                Button(action: contents) {
-                    Text(whereabouts.words).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1)
-                        .foregroundStyle(Color.tone(.ink)).padding(.horizontal, 22).frame(minHeight: 48).floating().contentShape(.capsule)
-                }
-                .buttonStyle(.plain).dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                .accessibilityLabel(whereabouts.words == "目录" ? "目录" : "目录，现在在\(whereabouts.words)").accessibilityShowsLargeContentViewer()
-            }
-            Spacer(minLength: 0)
-            round("星标", { page.set(.starred, !isStarred) }) {
-                Image(systemName: isStarred ? "star.fill" : "star")
-                    .foregroundStyle(Color.tone(isStarred ? .accent : .ink))
-            }
-            .accessibilityAddTraits(isStarred ? .isSelected : [])
-        }
-        .padding(.horizontal, 21).padding(.top, 8).padding(.bottom, 4)
-        .frame(maxWidth: 562)
-        .frame(maxWidth: .infinity)
-    }
-
-    private func round(_ title: String, _ run: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
-        Button(action: run) { label().foregroundStyle(Color.tone(.ink)).frame(width: 48, height: 48).floating().contentShape(.circle) }
-            .buttonStyle(.plain).accessibilityLabel(title).accessibilityShowsLargeContentViewer { Text(title) }
-    }
-}
-
 /// The line above the summary. It has no way to fold one that is short.
 struct SummaryBar: View {
     static let height = 48.0
@@ -237,71 +198,65 @@ struct ContentsView: View {
     let chapters: [ReaderPage.Heading]
     /// Read in here, so that a new chapter draws the list again and not the page.
     let whereabouts: Whereabouts
-    private var here: Int? { whereabouts.chapter }
+    private var here: Int? { whereabouts.isSummary ? nil : whereabouts.chapter ?? chapters.first?.id }
     let hasRelated: Bool
     let go: (Goal) -> Void
     let openNotes: () -> Void
     @ScaledMetric(relativeTo: .body) private var quoteSize: CGFloat = 17
-    /// Beside the text, where it stays.
-    var isBeside = false
+    let follow: () -> Void
     @State private var showsMarks = false
-    @Environment(\.dismiss) private var dismiss
+    @ReadingLanguage private var label
 
     var body: some View {
-        if isBeside {
-            list
-        } else {
-            NavigationStack {
-                list.smallTitle("目录")
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-            }
-            .presentationDetents([.medium, .large])
-        }
-    }
-
-    /// Dismissing from beside the text would leave the article.
-    private func leave() { if !isBeside { dismiss() } }
-
-    private var list: some View {
         let marked = page.marked, top = chapters.map(\.level).min() ?? 1
         return ScrollViewReader { reader in
-                List {
-                    Picker("", selection: $showsMarks) {
-                        Text("章节").tag(false)
-                        Text("划线\(marked.count)").tag(true)
-                    }
-                    .pickerStyle(.segmented).controlSize(.large).labelsHidden().plainRow()
-                    if showsMarks {
-                        if marked.isEmpty { Note(text: "还没有划线。长按正文里的文字，选「划线」或「写批注」。").plainRow() }
-                        ForEach(marked) { one in
-                            line(one.quote ?? "找不到这处原文", detail: one.note, isQuote: one.quote != nil) {
-                                if let spot = page.spots[one.id] { page.go(to: one.last.section, block: spot.path[0]) } else { openNotes() }
-                            }
-                        }
-                        Button("全部笔记") { leave(); openNotes() }.buttonStyle(RoomyButton()).plainRow()
-                    } else {
-                        if page.summary != nil { line("摘要") { go(.summary) } }
-                        if chapters.isEmpty { line("正文") { go(.text) } }
-                        ForEach(chapters) { one in
-                            line(one.title, isHere: one.id == here, indent: min(3, one.level - top)) { page.go(to: page.text, block: one.id) }
-                        }
-                        line("读后感和笔记") { go(.end) }
-                        if hasRelated { line("相关推荐") { go(.related) } }
-                    }
+            List {
+                Picker("", selection: $showsMarks) {
+                    Text(label("章节", "Chapters")).tag(false)
+                    Text(label("划线\(marked.count)", "Marks (\(marked.count))")).tag(true)
                 }
-                .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
-                .onAppear { if let here { reader.scrollTo(here, anchor: .center) } }
+                .pickerStyle(.segmented).controlSize(.large).labelsHidden().plainRow()
+                if showsMarks {
+                    if marked.isEmpty { Note(text: "还没有划线。长按正文里的文字，选「划线」或「写批注」。").plainRow() }
+                    ForEach(marked) { one in
+                        line(one.quote ?? "找不到这处原文", detail: one.note, isQuote: one.quote != nil) {
+                            if let block = page.spots[one.id]?.path.first { page.go(to: one.last.section, block: block); follow() } else { openNotes() }
+                        }
+                    }
+                    Button(label("全部笔记", "All notes"), action: openNotes).buttonStyle(RoomyButton()).plainRow()
+                } else {
+                    if page.summary != nil { line(label("摘要", "Summary"), isHere: whereabouts.isSummary) { go(.summary); follow() } }
+                    if chapters.isEmpty { line(label("正文", "Text")) { go(.text); follow() } }
+                    ForEach(Array(chapters.enumerated()), id: \.element.id) { number, one in
+                        line(one.title, isHere: one.id == here, indent: min(3, one.level - top), number: number + 1) {
+                            page.go(to: page.text, block: one.id)
+                            follow()
+                        }.id(one.id)
+                    }
+                    line(label("读后感和笔记", "Reflection and notes")) { go(.end); follow() }
+                    if hasRelated { line(label("相关推荐", "Related")) { go(.related); follow() } }
+                }
+            }
+            .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
+            .onChange(of: showsMarks ? nil : here, initial: true) { if let id = $1 { reader.scrollTo(id, anchor: .center) } }
         }
     }
 
-    private func line(_ title: String, detail: String = "", isHere: Bool = false, indent: Int = 0, isQuote: Bool = false, run: @escaping () -> Void) -> some View {
-        Button { leave(); run() } label: {
+    private func line(_ title: String, detail: String = "", isHere: Bool = false, indent: Int = 0, isQuote: Bool = false, number: Int? = nil, run: @escaping () -> Void) -> some View {
+        Button(action: run) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(simplified: title).font(isQuote ? .passage(quoteSize) : .body).fontWeight(isHere ? .semibold : nil).foregroundStyle(Color.tone(isHere ? .accent : .ink)).lineLimit(3)
+                if let number {
+                    Text(label("第 \(number) 节", "Section \(number)")).font(.caption).foregroundStyle(Color.tone(.muted))
+                }
+                Text(simplified: title).font(isQuote ? .passage(quoteSize) : .subheadline).fontWeight(isHere ? .semibold : nil)
+                    .foregroundStyle(Color.tone(isHere ? .accent : .ink)).lineLimit(isQuote ? 3 : nil)
                 if !detail.isEmpty { Text(simplified: detail).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(3) }
             }
             .multilineTextAlignment(.leading).padding(.leading, Double(indent) * 16)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(Color.tone(.accent).opacity(isHere ? 0.10 : 0), in: .rect(cornerRadius: 10))
+            .contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityAddTraits(isHere ? .isSelected : []).plainRow()
     }
@@ -310,10 +265,11 @@ struct ContentsView: View {
 struct ArticleTitle: View {
     let text: String
     @Environment(\.look) private var look
+    @Environment(\.sparkForm) private var form
 
     var body: some View {
         Text(simplified: text)
-            .font(Font(FontShelf.shared.font(look.style.heading, size: look.size * 1.42 * look.style.headings.scale, weight: .semibold)))
+            .font(Font(FontShelf.shared.font(look.style.heading, size: look.size * (form == .pad ? 1.5 : 4.0 / 3.0) * look.style.headings.scale, weight: .semibold)))
             .lineSpacing(look.size * 0.28)
             .foregroundStyle(Color.tone(look.style.tinted ? .accent : .ink))
             .accessibilityAddTraits(.isHeader)

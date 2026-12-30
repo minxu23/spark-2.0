@@ -6,6 +6,7 @@ import SparkCore
 /// Writes summaries on this phone, one after the other: the words of an episode first, then what the chosen model makes of them.
 /// The list lies in a file, and every answer of the model is kept until its article is done, so an interruption costs nothing.
 @MainActor @Observable public final class Episodes {
+    public internal(set) var study: StudyRun?
     public struct Job: Codable, Sendable, Equatable, Identifiable {
         public enum State: String, Codable, Sendable { case waiting, running, failed, done }
 
@@ -39,6 +40,9 @@ import SparkCore
         var begun: Int?
         /// How many questions it asked the model since the person wanted it. An interruption gives it no new ones.
         var paid: Int?
+        var approval: Approval?
+        var requiresReview: Bool?
+        public var needsConfirmation: Bool { requiresReview == true }
         /// It has its place among the automatic work of a day.
         var isCounted: Bool?
         /// The text is there, but not its translation.
@@ -128,6 +132,7 @@ import SparkCore
     @ObservationIgnored private let load: Subscriptions.Load
     @ObservationIgnored private let hear: Listener.Hear
     @ObservationIgnored private let file: URL
+    @ObservationIgnored var billingIdentity: (digest: String, id: UUID)?
     @ObservationIgnored private var loaded = false
     @ObservationIgnored private var work: Task<Void, Never>?
     /// Somebody wanted to go on while the work was still ending.
@@ -190,11 +195,21 @@ import SparkCore
 
     func rename(_ id: String, _ title: String) { change(id, keeps: false) { $0.title = title } }
 
-    private func write() {
-        guard loaded else { return }
-        // Its loss would only empty the list of work.
+    @discardableResult private func write() -> Bool {
+        guard loaded else { return false }
+        // Confirmed requests must be recorded durably before they can leave the device.
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(Saved(jobs: jobs, halt: halt, lacking: lacking.isEmpty ? nil : lacking, spent: spent.isEmpty ? nil : spent, briefed: briefed, owed: owed)).write(to: file, options: LocalLibrary.workOptions)
+        do {
+            try JSONEncoder().encode(Saved(jobs: jobs, halt: halt, lacking: lacking.isEmpty ? nil : lacking, spent: spent.isEmpty ? nil : spent, briefed: briefed, owed: owed)).write(to: file, options: LocalLibrary.workOptions)
+            return true
+        } catch { return false }
+    }
+
+    func recordRequest(_ job: Job) -> Bool {
+        guard let current = self.job(job.id), current.wish == job.wish,
+              let approval = current.approval, (current.paid ?? 0) < approval.requests else { return false }
+        change(job.id, keeps: false) { $0.paid = ($0.paid ?? 0) + 1 }
+        return write()
     }
 
     private func change(_ id: String, keeps: Bool = true, _ change: (inout Job) -> Void) {
@@ -232,7 +247,7 @@ import SparkCore
         guard read() else { return }
         if let open = job(id), open.isOpen {
             // What Spark put on the list by itself becomes the person's own wish.
-            guard open.isAutomatic || listens != nil && open.state == .waiting else { return }
+            guard open.approval == nil, open.isAutomatic || listens != nil && open.state == .waiting else { return }
             change(id) { ($0.isAutomatic, $0.listens) = (false, listens ?? $0.listens) }
             wish()
             return resume()
@@ -281,10 +296,15 @@ import SparkCore
         begin()
     }
 
-    func add(_ id: String, title: String, listens: String? = nil, work: Job.Work? = nil) {
-        let lacks = job(id)?.lacksTranslation == true || lacking.remove(id) != nil
+    func needsTranslationRepair(_ id: String) -> Bool {
+        job(id)?.lacksTranslation == true || lacking.contains(id)
+    }
+
+    func add(_ id: String, title: String, listens: String? = nil, work: Job.Work? = nil, approval: Approval? = nil) {
+        let lacks = needsTranslationRepair(id)
+        lacking.remove(id)
         jobs.removeAll { $0.id == id }
-        jobs.append(Job(id: id, work: work, title: title, listens: listens, lacksTranslation: lacks ? true : nil))
+        jobs.append(Job(id: id, work: work, title: title, listens: listens, approval: approval, lacksTranslation: lacks ? true : nil))
     }
 
     /// Nil when there is nothing to read or to hear.
@@ -321,7 +341,11 @@ import SparkCore
     }
 
     public func retry(_ id: String) {
-        change(id) { ($0.state, $0.words, $0.isWordless, $0.isAutomatic, $0.broken, $0.paid) = (.waiting, "排队中", false, false, nil, nil) }
+        guard let job = job(id), !job.needsConfirmation, job.approval == nil || job.state == .failed else { return }
+        change(id) {
+            ($0.state, $0.words, $0.isWordless, $0.isAutomatic, $0.broken) = (.waiting, "排队中", false, false, nil)
+            if $0.approval == nil { $0.paid = nil }
+        }
         wish()
         resume()
     }
@@ -455,6 +479,10 @@ import SparkCore
                 let old = jobs.filter { $0.state == .done }.dropLast(20).map(\.id)
                 if !old.isEmpty { jobs.removeAll { old.contains($0.id) && $0.state == .done }; write() }
             case .failure(var error):
+                if error is Reconfirm {
+                    change(id) { ($0.state, $0.words, $0.requiresReview) = (.failed, Self.message(error), true) }
+                    continue
+                }
                 if let broken = error as? ModelClient.Interrupted, broken.isStorage {
                     // The next answer could not be kept either, and would be paid for again.
                     change(id) { ($0.state, $0.words) = (.waiting, broken.reason) }
@@ -540,6 +568,21 @@ import SparkCore
 
     private func work(on job: Job) async throws -> String {
         let id = job.id
+        if let approval = job.approval {
+            let client = try confirmedClient(job, approval)
+            guard let input = try? await library.subscriptionInput(id, from: approval.version.source),
+                  input.version == approval.version else { throw Reconfirm() }
+            if input.material.writer != nil {
+                guard job.lacksTranslation == true, approval.translationOnly == true else { throw Reconfirm() }
+                let result = try await repairTranslation(input, with: client)
+                change(id) { $0.lacksTranslation = nil }
+                await library.forgetAnswers(for: .article(id))
+                return result
+            }
+            guard approval.translationOnly != true else { throw Reconfirm() }
+            if let words = input.words { return try await write(id, words, input.material, client) }
+            return try await sum(up: id, input.material, client)
+        }
         if case .review(let review) = job.work { return try await write(review, as: job) }
         if case .brief(let since) = job.work { return try await write(briefSince: since, as: job) }
         guard let material = try await library.material(id) else { throw Gone() }
@@ -662,18 +705,23 @@ import SparkCore
             func giveBack(_ question: String) { all[question, default: 1] -= 1 }
         }
         let asked = Asked(), library = library
+        // A confirmed subscription client checks and charges per POST, not per prompt.
+        let metered: Bool
+        if case .article(let id) = desk { metered = job(id)?.approval != nil } else { metered = false }
         return { [weak self] prompt, limit, timeout in
             let plain = Self.question(prompt, client), question = Self.place(plain, await asked.times(plain))
             if let answer = await library.answer(question, for: desk) { return answer }
             // The article may be in the trash by now, and the person may have changed or removed the model.
             if case .article(let id) = desk, await !library.isKept(id) { throw Gone() }
-            guard await self?.assistant.allows(client.choice) == true else { throw ModelClient.Failure("模型或密钥刚刚改过，请重试。", isRefusal: true) }
-            if case .article(let id) = desk { try await self?.pay(id) } else if case .report(let id) = desk { try await self?.pay(id) }
+            if !metered {
+                guard await self?.assistant.allows(client.choice) == true else { throw ModelClient.Failure("模型或密钥刚刚改过，请重试。", isRefusal: true) }
+                if case .article(let id) = desk { try await self?.pay(id) } else if case .report(let id) = desk { try await self?.pay(id) }
+            }
             let answer: String
             do { answer = try await client.complete(prompt, limit: limit, timeout: timeout) } catch {
                 await asked.giveBack(plain)
                 // Nothing was sent, so nothing was paid.
-                if (error as? ModelClient.Interrupted).map({ !$0.isBroken && !$0.isStorage }) == true {
+                if !metered, (error as? ModelClient.Interrupted).map({ !$0.isBroken && !$0.isStorage }) == true {
                     if case .article(let id) = desk { await self?.refund(id) } else if case .report(let id) = desk { await self?.refund(id) }
                 }
                 throw error
@@ -783,7 +831,7 @@ import SparkCore
                 for prompt in useless.prompts { for time in 1...8 { await library.forget(answer: Self.place(Self.question(prompt, client), time), for: id) } }
             }
             // The summary is worth keeping without it, but not in the place of a whole one.
-            guard Self.interruption(error) == nil, !Task.isCancelled, !(error is ModelClient.Interrupted), !(error is Gone), !isShort, material.writer == nil else { throw error }
+            guard Self.interruption(error) == nil, !Task.isCancelled, !(error is ModelClient.Interrupted), !(error is Gone), !(error is Reconfirm), !isShort, material.writer == nil else { throw error }
             failure = error
         } }
         guard script != nil || !isShort else { throw ModelClient.Failure("整理稿没有写成，请重试。") }
@@ -795,7 +843,8 @@ import SparkCore
             let names = speakers?.mode == "multi" && words.named == nil ? "，发言人是根据上下文推测的" : ""
             parts.append("## 整理稿\n\n*由 \(client.choice.model) 根据\(source)整理\(names)，可能有改写或翻译误差。*\n\n" + EpisodePrompt.contained(script.text.trimmingCharacters(in: .whitespacesAndNewlines)))
         }
-        try await put(id, parts.joined(separator: "\n\n"), summary, client)
+        if script?.problem is Reconfirm { throw Reconfirm() }
+        try await put(id, parts.joined(separator: "\n\n"), summary, client, incompleteTranslation: script?.problem != nil)
         // What was answered stays, so another try asks only for the rest.
         if let failure { throw ModelClient.Failure("已写好小结。整理稿没有写成：" + Self.message(failure)) }
         if let problem = script?.problem {
@@ -830,7 +879,8 @@ import SparkCore
         guard material.isWorkable else { throw ModelClient.Failure("正文太短，不用写小结。") }
         let ask = ask(.article(id), client)
         step(id, material.isPaper ? "正在写导读" : "正在写小结")
-        let used = try await usedTags(for: id, client)
+        // The subscription confirmation covers only these items, not unrelated library tags.
+        let used = job(id)?.approval == nil ? try await usedTags(for: id, client) : []
         if material.isPaper {
             let text = await Self.plain(Paper.beforeReferences(ArticleTranslation.original(material.text))[...])
             let guide = EpisodePrompt.parsePaper(try await ask(EpisodePrompt.paper(source: material.source, title: material.title, text: String(text.prefix(Paper.most)), used: used), 4000, 600))
@@ -863,26 +913,33 @@ import SparkCore
         }
         let made = Self.summary(summary, by: client, from: "原文", of: material.text.count)
         if let problem {
-            // The text stays as it is, so that the same questions find the answers that are paid for.
-            try await put(id, made, summary, client)
-            change(id) { $0.lacksTranslation = true }
+            if problem is Reconfirm { throw Reconfirm() }
+            // Paid selections will resume from the saved text under a new confirmation.
+            // Other jobs replay the same prompts from the answer cache.
+            let partial = job(id)?.approval == nil ? [:] : translations
+            try await put(id, made, summary, client, partial, incompleteTranslation: true)
             throw ModelClient.Failure("已写好小结，译文没有写全：" + Self.message(problem) + "重试只补缺的部分。")
         }
         try await put(id, made, summary, client, translations)
-        change(id) { $0.lacksTranslation = nil }
         await library.forgetAnswers(for: .article(id))
         if translations.isEmpty { return missing == 0 ? "已写好小结" : "已写好小结，模型给的译文不能用，没有配上" }
         return "已写好小结，文字稿配了译文" + (missing == 0 ? "" : "，有\(missing)段模型没有译出")
     }
 
-    private func put(_ id: String, _ made: String, _ summary: EpisodePrompt.Summary, _ client: ModelClient, _ translations: [String: String] = [:]) async throws {
+    private func put(_ id: String, _ made: String, _ summary: EpisodePrompt.Summary, _ client: ModelClient, _ translations: [String: String] = [:],
+                     incompleteTranslation: Bool = false) async throws {
         try Task.checkCancellation()
-        guard let new = try await library.finish(id, made: made, tldr: summary.tldr, writer: client.choice.title, translations: translations) else { throw Gone() }
+        let version = job(id)?.approval?.version
+        guard let new = try await library.finishReviewed(id, version: version, made: made, tldr: summary.tldr, writer: client.choice.title, translations: translations) else { throw Gone() }
+        if incompleteTranslation || job(id)?.lacksTranslation == true {
+            change(id) { $0.lacksTranslation = incompleteTranslation ? true : nil }
+        }
         // An episode has up to six, as in Spark 1.0. An answer without any takes nothing away.
         let tags = SparkTags.found(summary.topics, most: 6)
         if !tags.isEmpty { session?.local?.store.change(.init(kind: .doc, id: id)) { $0.edit(tags: { $0.give(tags) }) } }
         await look(id)
         await session?.local?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
+        if incompleteTranslation, version != nil { throw Reconfirm(translation: true) }
     }
 
     /// The tags that this article's question names. They stay the same until it is done, or a retry would be another question and pay again.

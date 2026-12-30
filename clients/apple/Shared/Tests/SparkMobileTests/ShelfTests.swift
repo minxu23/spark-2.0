@@ -583,6 +583,26 @@ import Testing
 
     // MARK: Sources
 
+    @Test func sameSourceLabelKeepsIndependentFeedTalliesAndCatalogIdentity() async throws {
+        let library = library
+        let second = Feed(title: feed.title, kind: "信息", group: "另一组", address: "https://example.net/feed", start: 5)
+        let firstID = try await add(library, "甲", at: 100)
+        let secondID = try await add(library, "乙", at: 101, of: second)
+        try await add(library, "丙", at: 102, of: second)
+        let (session, local) = try await opened(library)
+        let subscriptions = try #require(session.subscriptions)
+        await local.shelf.reload()
+        let firstItem = try #require(local.shelf.items.first { $0.id == firstID })
+        let secondItem = try #require(local.shelf.items.first { $0.id == secondID })
+        local.set(.read, true, of: firstItem)
+        await local.refreshCatalogFeeds()
+        #expect(local.catalogFeedID(for: firstItem) == feed.id)
+        #expect(local.catalogFeedID(for: secondItem) == second.id)
+        #expect(subscriptions.tally(feed) == .init(count: 1, unread: 0, latest: 100))
+        #expect(subscriptions.tally(second) == .init(count: 2, unread: 2, latest: 102))
+        #expect(subscriptions.unread(in: [feed, second, second]) == 2)
+    }
+
     @Test func subscriptionsCountWhatIsUnread() async throws {
         let library = library, other = Feed(title: "另一个", kind: "信息", group: "", address: "https://example.net/feed", start: 5)
         for number in 0..<3 { try await add(library, "一 \(number)", at: 100 + number) }

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spark Brain · iPad 横屏审查</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light dark;--page:#f5f3ef;--paper:#fffefa;--ink:#292a28;--muted:#65645f;--line:#d9d7d2;--blue:#1851a6;--track:#e6e4de}
+@media(prefers-color-scheme:dark){:root{--page:#191c21;--paper:#292e36;--ink:#f3f3ef;--muted:#bfc3cc;--line:#404652;--blue:#9dbffc;--track:#343943}}
+body{background:var(--page);margin:0;color:var(--ink);font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+main{max-width:1500px;margin:auto;padding:22px 3vw 32px}
+header,.controls,.switch,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.controls{justify-content:space-between}
+header{color:var(--muted);font-size:14px;border-bottom:1px solid var(--line);padding-bottom:13px}
+a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
+header b{font:600 21px Georgia;color:var(--ink);margin-right:12px;letter-spacing:-.6px}
+button{cursor:pointer;color:inherit;font:inherit;background:none;min-height:44px;padding:0 14px;border:none;border-radius:9px}
+button:focus-visible,a:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+button:hover{color:var(--blue)}
+[aria-pressed=true]{background:var(--paper);color:var(--blue);font-weight:500;box-shadow:0 1px 4px #0001}
+nav{gap:2px;margin:18px 0;color:var(--muted)}
+.wrap{display:grid;grid-template-columns:minmax(0,1100px) minmax(248px,310px);gap:clamp(22px,3vw,48px);justify-content:center;align-items:start}
+.switch{gap:2px;background:var(--track);border-radius:12px;padding:3px}
+figure{margin:0;min-width:0}
+.shot{position:relative;overflow:hidden;border-radius:14px;outline:1px solid var(--line);box-shadow:0 4px 14px #14191c09}
+img{display:block;width:100%;aspect-ratio:1100/820}
+.grid:after{content:"";position:absolute;inset:0 4%;border-inline:1px dashed #e16432;pointer-events:none}
+aside{min-width:0}
+h1{font-size:clamp(23px,1.8vw,29px);line-height:1.4;font-weight:560;margin:12px 0 15px;text-wrap:balance}
+p{margin:0 0 16px}
+small,figcaption,.meta{color:var(--muted);font-size:13px}
+.meta{color:var(--blue);font-weight:500}
+figcaption{display:flex;align-items:center;justify-content:space-between;margin:12px 0}
+.note{padding-block:16px;border-block:1px solid var(--line);margin-bottom:17px}
+.note span{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}
+#guides{font-size:14px}
+@media(max-width:970px){.wrap{grid-template-columns:1fr;gap:8px}nav{flex-wrap:nowrap;overflow:auto}nav button{flex:none}main{padding-inline:16px}aside{max-width:680px}header b{font-size:19px}h1{margin-top:5px}}
+@media(max-width:530px){.controls{gap:5px}nav{margin:10px 0}button{padding-inline:10px;font-size:14px}.switch{gap:0}}
+</style></head>
+<body><main>
+<header><span><b>Spark Brain</b>iPad 横屏审查</span><a href="Spark%20Brain.html">打开交互原型 ↗</a></header>
+<nav aria-label="检查步骤"></nav>
+<div class="wrap">
+<figure><div class="shot"><img width="1100" alt="iPad 横屏"></div><figcaption><span id="status"></span><a id="original" href="预览/横屏/1新.png">查看原尺寸 ↗</a></figcaption></figure>
+<aside>
+<div class="controls"><div class="switch" role="group" aria-label="切换版本"><button id="old">改前</button><button id="new">改后</button></div><button id="guides" aria-pressed="false">44 px 参考线</button></div>
+<article aria-live="polite"><div class="meta" style="margin-top:24px"></div><h1></h1><p id="lead"></p><div class="note"><span></span><div></div></div></article>
+<small>两位 AI 评审分别试走初次研究和长期跟踪流程。截图为 1100 × 820 离线组件快照。每组对照保留该问题修复前的状态。</small>
+</aside>
+</div></main>
+<script>
+const steps=[
+ ['今天','横屏布局','标识和正文从同一条线开始','左上标识从距左 28 移至 44，距顶从 23 调到 28。正文左侧从 99 收到 44，右栏外侧从 16 放到 44。','开关参考线，切换改前和改后。顶栏两端的可见图形对齐外侧，右栏可用宽度仍为 251。收起右栏时，主栏居中并限制行长。'],
+ ['复核','第一轮 · 初次研究','把两组实验分开读','原研究只计运行时间，缩短 30%。在独立复测中，计算用时缩短 35%，完整周期只缩短 4%。旧页面容易让人把两个研究的数字直接比较。','保留两条来源入口，将复测的分段用时放在作决定的地方。数值和文字同时出现，区分两种用时无需单靠颜色。'],
+ ['确认','第一轮 · 初次研究','保存前看清自己的理由','修订、确认和右栏一度重复展示同一出处。确认页现在展示拟保存的判断和修改理由，原文仍可通过右栏核对。','评审建议合并最后两步。目前保留明确确认，避免把编辑草稿当成同意修订。下一轮可比较同页确认与独立确认的误操作率。'],
+ ['回到今天','第一轮 · 初次研究','当天保留刚做出的判断','保存第 3 版再返回，原界面却说没有新变化。现在显示已复核、当前版本和结果入口。没有新情况时，次日才恢复安静状态。','打开交互原型第 107 个场景。点击已复核可看版本记录，点击查看复核结果可预览翌日简报。'],
+ ['暂停跟踪','第二轮 · 长期研究','暂缓一条判断，保留其他线索','原来安排复核后，其他到期事项消失，暂停跟踪仍提示定时检查。现在保留收录顺序和跟踪条件，上次检查与今后的计划分开呈现。','第 108 个场景中，点已暂缓调整条件，点恢复跟踪沿用原条件。按日期的安排独立保留，依赖新证据的自动检查随主题暂停。']
+];
+const el=s=>document.querySelector(s);
+let current=0,version='新';
+const buttons=steps.map((s,i)=>{const b=document.createElement('button');b.textContent='0'+(i+1)+'　'+s[0];el('nav').append(b);b.onclick=()=>{current=i;paint()};return b});
+function paint(){
+ const [name,section,title,lead,tip]=steps[current],v=version==='新'?'改后':'改前';
+ buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===current)));
+ el('#old').setAttribute('aria-pressed',String(version==='原'));el('#new').setAttribute('aria-pressed',String(version==='新'));
+ el('img').src='预览/横屏/'+(current+1)+version+'.png';el('#original').href=el('img').src;el('img').alt=name+' · '+v;
+ el('h1').textContent=title;el('.meta').textContent=section;el('#lead').textContent=lead;
+ el('.note span').textContent=current===2?'保留的取舍':'复验要点';el('.note div').textContent=tip;el('#status').textContent=name+'　/　'+v;
+}
+el('#old').onclick=()=>{version='原';paint()};el('#new').onclick=()=>{version='新';paint()};
+el('#guides').onclick=()=>el('#guides').setAttribute('aria-pressed',String(el('.shot').classList.toggle('grid')));
+paint();
+</script></body></html>

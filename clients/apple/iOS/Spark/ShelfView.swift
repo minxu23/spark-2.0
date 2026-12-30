@@ -2,8 +2,46 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
-/// The overview of the shelf, one of its parts, and the article. A phone shows them one after the other.
+/// Only one navigation hierarchy owns Place at a time. Existing gathering links
+/// and cloud downloads still use their original split view and reader routes.
 struct ShelfView: View {
+    let connection: Connection
+    @Environment(Place.self) private var place
+    @Environment(CatalogState.self) private var catalog
+    @Environment(MobileSession.self) private var session
+    @Environment(\.locale) private var locale
+    @Environment(\.sparkMargin) private var margin
+    @State private var organizing = false
+
+    var body: some View {
+        Group {
+            if organizing || place.base?.list == .cloud || place.keptSteps != nil {
+                VStack(spacing: 0) {
+                    Button(catalogWords(locale, "返回书架", "Back to library"), systemImage: "chevron.left") {
+                        place.steps = GatheredSteps()
+                        place.keptSteps = nil
+                        place.open(place.base?.list == .cloud ? ShelfFilter() : place.base ?? ShelfFilter())
+                        organizing = false
+                    }
+                    .buttonStyle(RoomyButton())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, margin)
+                    ShelfOrganization(connection: connection)
+                }
+                .onAppear {
+                    organizing = true
+                    catalog.source = nil
+                    catalog.original = nil
+                }
+            } else {
+                CatalogShelf(connection: connection, organizing: $organizing)
+            }
+        }
+    }
+}
+
+/// The overview of the shelf, one of its parts, and the article. A phone shows them one after the other.
+private struct ShelfOrganization: View {
     let connection: Connection
     @Environment(Place.self) private var place
     @Environment(\.horizontalSizeClass) private var width

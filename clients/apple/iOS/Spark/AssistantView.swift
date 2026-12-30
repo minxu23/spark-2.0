@@ -106,6 +106,7 @@ struct AssistantView: View {
             .listRowBackground(Color.tone(.soft))
         }
         .formPage(appearance.palette)
+        .sparkDetailColumn(.form)
         .smallTitle("助手与模型")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) { Button("保存", action: save).disabled(isSame) }

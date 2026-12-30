@@ -44,8 +44,12 @@ import Testing
         let job = try #require(episodes.jobs.first)
         #expect(job.state == .done && job.isBrief && !job.isReview, "\(job.words)")
         #expect(episodes.briefStatus == nil && world.asked.count == 1)
-        #expect(world.asked[0].contains("《甲》") && world.asked[0].contains("《乙》") && !world.asked[0].contains("旧的") && !world.asked[0].contains("《报告》"))
-        #expect(world.asked[0].contains("一件事一句话"))
+        let prompt = try #require(world.asked.first)
+        #expect(prompt.contains("《甲》") && prompt.contains("《乙》") && !prompt.contains("旧的") && !prompt.contains("《报告》"))
+        for words in ["通读全部材料", "主线", "证据", "预测", "一件事一句话"] {
+            #expect(prompt.contains(words))
+        }
+        #expect(!prompt.contains("最重要的两件"))
         let brief = try #require(try await briefs(session).first)
         // Not the model for everything else.
         #expect(brief.writer?.hasSuffix("anthropic/claude-sonnet-5.6") == true && brief.source == PhoneBrief.source && brief.origin == "one" && brief.sources == ["b", "a"])
@@ -147,27 +151,90 @@ import Testing
     }
 
     @Test func aLongFirstSentenceIsMadeShorterOnce() async throws {
-        world.answers { $0.contains("改短") ? "短的一句 [1]。" : String(repeating: "很长", count: 60) + "[1]。" }
+        let lead = "排队时间延长10%，" + String(repeating: "审批比以往更慢，", count: 10) + "试点也受影响[1]。"
+        let short = "排队时间延长10%[1]。"
+        world.answers { $0.contains(lead) ? short : lead }
         let session = try session(), episodes = try #require(session.episodes)
         try await add(session, "a", "甲")
         await session.writeBrief()
         await episodes.finished()
         #expect(world.asked.count == 2)
-        #expect(await session.local?.edition()?.words == "短的一句[1]。")
-        // Not the same thing twice.
-        #expect(try await !session.library!.text(try #require(try await briefs(session).first)).contains("很长很长"))
+        let brief = try #require(try await briefs(session).first)
+        #expect(brief.summary == short)
+        #expect(await session.local?.edition()?.words == brief.summary)
+        let body = try await session.library!.text(brief)
+        #expect(body.hasPrefix(lead + "\n\n") && !body.contains(short))
     }
 
     /// A short sentence before one that does not fit would leave the card nearly empty.
     @Test func aCardThatWouldBeNearlyEmptyIsWrittenAgain() async throws {
-        let long = String(repeating: "很长", count: 40) + "[1]。"
-        world.answers { $0.contains("改短") ? "两件事合在一起说完整 [1]。" : "短的 [1]。" + long }
+        let lead = "临时接入暂停[1]。" + String(repeating: "审批延后，", count: 18) + "排队时间延长[1]。"
+        let short = "临时接入暂停[1]。排队时间延长[1]。"
+        world.answers { $0.contains(lead) ? short : lead }
         let session = try session(), episodes = try #require(session.episodes)
         try await add(session, "a", "甲")
         await session.writeBrief()
         await episodes.finished()
         #expect(world.asked.count == 2)
-        #expect(await session.local?.edition()?.words == "两件事合在一起说完整[1]。")
+        #expect(await session.local?.edition()?.words == short)
+    }
+
+    @Test(arguments: [
+        "储能成本下降10%[1]。",
+        "储能成本下降10%[2]。电网排队变长[1]。",
+        "储能成本下降10%[1]。电网排队变长[3]。",
+        "储能成本下降11%[1]。电网排队变长[2]。",
+    ]) func anInvalidShorteningKeepsTheFirstStoryEvenWhenTheSecondFits(_ short: String) async throws {
+        let second = "电网排队变长[2]。"
+        let lead = "储能成本下降10%，" + String(repeating: "试点继续推进，", count: 12) + "等待复核[1]。" + second
+        world.answers { $0.contains(lead) ? short : lead + "\n\n## 值得看\n- 新线路延期[3]。" }
+        let session = try session(), episodes = try #require(session.episodes)
+        try await add(session, "a", "甲", hoursAgo: 1)
+        try await add(session, "b", "乙", hoursAgo: 2)
+        try await add(session, "c", "丙", hoursAgo: 3)
+        await session.writeBrief()
+        await episodes.finished()
+        let brief = try #require(try await briefs(session).first)
+        let body = try await session.library!.text(brief)
+        #expect(world.asked.count == 2 && body.hasPrefix(lead + "\n\n"))
+        #expect(brief.summary.hasPrefix("储能成本下降10%") && brief.summary.contains("…"))
+        #expect(brief.summary.hasSuffix("等待复核[1]"))
+        #expect(!brief.summary.contains(second) && PhoneBrief.width(brief.summary) <= PhoneBrief.room)
+        #expect(await session.local?.edition()?.words == brief.summary)
+    }
+
+    @Test func droppingTheForecastOrReversingTheDirectionIsNotShortening() {
+        let original = "新规预计仅限试点，成本下降10%[1]。"
+        for reply in ["成本下降10%[1]。", "预计仅限试点，成本增长10%[1]。", "预计仅限试点，成本下降10倍[1]。"] {
+            #expect(PhoneBrief.preview(original, shortened: reply) == original)
+        }
+        #expect(PhoneBrief.read("首句没有出处。次句有出处[1]。", count: 1) == nil)
+        #expect(PhoneBrief.read("这只是链接[1](https://example.org)。\n\n## 值得看\n- 内容[1]。", count: 1) == nil)
+    }
+
+    @Test func aLongPreambleCannotHideOrReassignTheFinding() {
+        let lead = String(repeating: "检修周期仍在复核，", count: 10) + "甲厂停产，乙厂或已复产[1][2]。"
+        for reply in ["甲厂复产[1][2]。", "甲厂停产，乙厂已复产[1][2]。", ""] {
+            let card = PhoneBrief.preview(lead, shortened: reply)
+            #expect(card.hasSuffix("甲厂停产，乙厂或已复产[1][2]"))
+            #expect(PhoneBrief.width(card) <= PhoneBrief.room)
+        }
+    }
+
+    @Test func aShortLeadKeepsItsSourcesAndNumbersBodySourcesWithoutAskingAgain() async throws {
+        world.answers { _ in "电网排队变长[3][1]。\n\n## 值得看\n- 新建线路延期[2]。" }
+        let session = try session(), episodes = try #require(session.episodes)
+        try await add(session, "a", "甲", hoursAgo: 1)
+        try await add(session, "b", "乙", hoursAgo: 2)
+        try await add(session, "c", "丙", hoursAgo: 3)
+        await session.writeBrief()
+        await episodes.finished()
+        let brief = try #require(try await briefs(session).first)
+        let body = try await session.library!.text(brief)
+        #expect(world.asked.count == 1 && brief.sources == ["c", "a", "b"])
+        #expect(brief.summary == "电网排队变长[1][2]。")
+        #expect(await session.local?.edition()?.words == brief.summary)
+        #expect(body.hasPrefix(brief.summary + "\n\n") && body.contains("新建线路延期[3]。"))
     }
 
     @Test func theOneOfTodayIsWrittenAgainWhenAsked() async throws {
@@ -195,17 +262,27 @@ import Testing
 
     /// The second question brings nothing, and the brief is there all the same.
     @Test func aBriefDoesNotWaitForAShorterSentence() async throws {
+        let first = "储能正在补位，" + String(repeating: "试点仍在推进，", count: 12)
+        let second = String(repeating: "排队时间继续延长，", count: 10)
+        let lead = first + "[1][2]。" + second + "[3]。"
         world.answers { prompt in
-            if prompt.contains("改短") { throw URLError(.notConnectedToInternet) }
-            return String(repeating: "很长", count: 60) + "[1]。"
+            if prompt.contains(lead) { throw URLError(.notConnectedToInternet) }
+            return lead
         }
         let session = try session(), episodes = try #require(session.episodes)
-        try await add(session, "a", "甲")
+        try await add(session, "a", "甲", hoursAgo: 1)
+        try await add(session, "b", "乙", hoursAgo: 2)
+        try await add(session, "c", "丙", hoursAgo: 3)
         await session.writeBrief()
         await episodes.finished()
-        #expect(episodes.jobs.first?.state == .done)
+        #expect(episodes.jobs.first?.state == .done && world.asked.count == 2)
+        let brief = try #require(try await briefs(session).first)
+        let body = try await session.library!.text(brief)
         let words = try #require(await session.local?.edition()?.words)
-        #expect(words.hasSuffix("…[1]") && PhoneBrief.width(words) <= PhoneBrief.room, "\(words)")
+        #expect(words == brief.summary && body.hasPrefix(lead + "\n\n"))
+        let parts = words.components(separatedBy: "…")
+        #expect(parts.count == 2 && first.hasPrefix(parts[0]) && !parts[0].isEmpty)
+        #expect(parts.last == "[1][2]" && PhoneBrief.width(words) <= PhoneBrief.room, "\(words)")
     }
 
     @Test func oneTakenOffTheListAlsoLeavesItsDays() async throws {

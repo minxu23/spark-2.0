@@ -8,7 +8,7 @@ import SwiftUI
                                               notes: .applicationSupportDirectory.appending(path: "Reading"),
                                               library: LocalLibrary(.applicationSupportDirectory.appending(path: "Local")),
                                               mac: KeychainStore(service: "com.minxu.spark2.beta.mac"),
-                                              cable: CableLink())
+                                              cable: CableLink(), reviewPodcasts: true)
     @State private var inbox = Inbox(folder: (Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String).flatMap(InboxFolder.shared(group:)))
     @State private var vault = Vault(.applicationSupportDirectory.appending(path: "Vault"))
     @Environment(\.scenePhase) private var phase

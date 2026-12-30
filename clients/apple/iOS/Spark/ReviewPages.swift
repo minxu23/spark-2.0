@@ -180,7 +180,6 @@ struct ReportsPage: View {
     /// What Spark 1.0 wrote about one theme of several episodes. It stays with its programme, and is listed here as well.
     @State private var roundups = [(talk: Talk, show: String)]()
     @State private var allRoundups = false
-    @Environment(\.dynamicTypeSize) private var textSize
 
     /// Where discussions were synced from a Mac.
     private var service: Connection? { session.connection.flatMap { $0.hasReviews ? $0 : nil } }
@@ -191,7 +190,6 @@ struct ReportsPage: View {
     var body: some View {
         let reports = connection.reports, sessions = service?.sessions, talks = sessions?.value ?? []
         List {
-            ways.listRowInsets(EdgeInsets(top: 18, leading: 21, bottom: 4, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
             if let halt = episodes.halt, !writing.isEmpty { Note(text: halt, action: ("继续", episodes.goOn)).plainRow() }
             if !writing.isEmpty {
                 TitledSection { ForEach(writing) { ReviewJobRow(job: $0, episodes: episodes).plainRow() } } header: { SectionTitle(writing.contains(where: \.isOpen) ? "正在写" : "没有写成") }
@@ -233,6 +231,16 @@ struct ReportsPage: View {
         .refreshable { await load() }
         .modifier(RowQuestions(connection: connection, work: work, items: reports.items))
         .besidePages(.reports, search: "搜索复盘报告") { place.search(ShelfFilter(category: "报告"), isPhone: width == .compact) }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    ForEach([Review.Kind.reading, .clips, .topic, .claims], id: \.self) { one in
+                        Button { kind = one } label: { Label(one.name, systemImage: one.icon) }
+                            .accessibilityHint(one.about)
+                    }
+                } label: { Label("生成报告", systemImage: "plus") }
+            }
+        }
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
         .navigationDestination(item: $talk) { id in
             if let service { SessionView(connection: service, id: id, review: service.review(id)).countsAsReading() }
@@ -249,25 +257,6 @@ struct ReportsPage: View {
             await connection.facets.load()
             if !reports.loaded { await reports.reload() }
             if let service, service.sessions.value == nil { await service.sessions.load() }
-        }
-    }
-
-    /// The four kinds of report, two in a row.
-    private var ways: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: textSize.isAccessibilitySize ? 1 : 2)
-        return LazyVGrid(columns: columns, spacing: 10) {
-            ForEach([Review.Kind.reading, .clips, .topic, .claims], id: \.self) { one in
-                Button { kind = one } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: one.icon).font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).frame(width: 20).accessibilityHidden(true)
-                        Text(one.name).lettered(.reportName).foregroundStyle(Color.tone(.ink))
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 14).frame(minHeight: 52)
-                    .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 16, style: .continuous)).contentShape(.rect)
-                }
-                .buttonStyle(.plain).accessibilityHint(one.about)
-            }
         }
     }
 
