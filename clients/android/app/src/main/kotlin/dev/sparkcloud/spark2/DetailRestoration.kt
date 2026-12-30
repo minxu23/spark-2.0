@@ -56,7 +56,7 @@ internal fun Place.Over.anchor(): Bundle? {
             if (selectedProject?.let { !Research.isOnPhone(it) } == true) return null
             box.putString("type", "materials")
             box.putString("project", selectedProject)
-            box.putString(if (podcast == null) "meeting" else "podcast", edition)
+            box.putString(if (podcast == null) "meeting" else "podcast", groupName)
             box.putBoolean("select", drafts[selectedProject]?.editing?.value ?: resumeSelection)
             box.putBundle("parent", back?.anchor())
             box.saveRows("links", links)

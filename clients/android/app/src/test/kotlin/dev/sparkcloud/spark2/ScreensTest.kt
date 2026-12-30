@@ -3670,6 +3670,7 @@ let x = 1
                 wait { texts().any { "统一口径" in it.text } }
                 capture("oneReader")
                 back()
+                waitFor("按节目")
                 screen.onNodeWithText("按节目").performClick()
                 screen.onNodeWithText("单集收录").performClick()
                 screen.onNodeWithText("已订阅").performSemanticsAction(SemanticsActions.OnClick)
@@ -3725,7 +3726,7 @@ let x = 1
                 screen.onNodeWithText("取消固定").performClick()
                 waitFor("固定")
                 screen.onNodeWithText("选材").performClick()
-                waitFor("搜索本节目单集")
+                waitFor("选择研究主题")
                 back()
                 waitFor("搜索节目内容")
             }
@@ -4006,6 +4007,12 @@ let x = 1
         }
         lay("showExtra", "芯片公司的工程师", "播客", shows.first(), now - 90000)
         start()
+        var ready = false
+        screen.runOnUiThread { app.session.work {
+            app.session.research!!.create("节目研究", "security")
+            ready = true
+        } }
+        wait { ready }
         screen.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab) and hasText("书架")).performClick()
         for (category in listOf("会议", "播客")) {
             val meeting = category == "会议"
@@ -4039,10 +4046,11 @@ let x = 1
                 screen.onNodeWithText(if (meeting) "其他会议" else "其他节目").assertIsDisplayed()
                 screen.onNodeWithContentDescription(first).assertDoesNotExist()
             }
-            val cover = screen.onNodeWithTag("media-detail-cover").fetchSemanticsNode().boundsInRoot
-            val back = screen.onNodeWithContentDescription("返回").fetchSemanticsNode().boundsInRoot
-            assertTrue("gap=${cover.top - back.bottom}", cover.top - back.bottom >= 28f * screen.density.density)
-            if (wide) assertAlignedWithHeading(cover.top, "推荐阅读")
+            val heading = screen.onNodeWithTag("media-detail-title").fetchSemanticsNode().boundsInRoot
+            val backButton = screen.onNodeWithContentDescription("返回").fetchSemanticsNode().boundsInRoot
+            assertTrue("header must clear navigation", heading.top >= backButton.bottom)
+            assertEquals("left edge", (if (wide) 26f else 21f) * screen.density.density, heading.left, screen.density.density)
+            screen.onNodeWithTag("media-detail-cover").assertDoesNotExist()
             capture("detail")
             if (!meeting) {
                 screen.onNode(hasSetTextAction()).performTextInput("工程师")
@@ -4057,6 +4065,21 @@ let x = 1
                     waitFor("推荐阅读")
                     screen.onNode(hasSetTextAction() and hasText("工程师")).assertExists()
                 }
+                screen.onNodeWithText("选材").performClick()
+                waitFor("节目研究")
+                screen.onNodeWithText("节目研究").performClick()
+                waitFor("搜索本节目单集")
+                waitFor("节目资料 · 1 篇")
+                screen.onNodeWithText(episodes.first()).assertDoesNotExist()
+                screen.onNodeWithText("芯片公司的工程师").performClick()
+                waitFor("已选 1")
+                screen.onNodeWithText("已选 1").performClick()
+                waitFor("确认保存")
+                screen.onNodeWithText("确认保存").performClick()
+                waitFor("补充材料")
+                waitFor("芯片公司的工程师")
+                screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+                waitFor("工程师")
                 screen.onNodeWithContentDescription("清空").performClick()
                 waitFor(episodes.first())
             }
