@@ -1,5 +1,7 @@
 package dev.sparkcloud.spark2
 
+import dev.sparkcloud.spark2.core.CycleComparison
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -142,8 +144,8 @@ internal fun EvidenceScreen(place: Place, route: Place.Over.Evidence) {
                                                 Text(one.text("statement"), style = brainHeadline(place))
                                                 val reason = one.text("reason")
                                                 val comparison = CycleComparison.read(reason)
-                                                if (comparison != null) CycleChart(comparison)
-                                                val detail = if (comparison == null) reason else reason.removePrefix(comparison.lines()).trimStart()
+                                                if (comparison != null) CycleChart(comparison.chart)
+                                                val detail = comparison?.detail ?: reason
                                                 if (detail.isNotBlank()) Text(detail, style = Spark.body)
                                                 if (proofs.any { it.material?.readable != true }) Note("引用访问已变更，暂不能复核。")
                                                 if (file.mayReview(one)) PlainLink("复核判断") {
