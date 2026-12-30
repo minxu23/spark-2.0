@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import SparkMobile
 import PDFKit
 
 struct ReaderNote: Identifiable, Decodable {
@@ -241,6 +242,7 @@ struct RichArticle: NSViewRepresentable {
     var hidesColumn = false
     var setColumn: (_ open: Bool) -> Void = { _ in }
     var loadPicture = MissingPicture.load
+    var loadPostPicture = MissingPicture.loadBrandAsset
 
     var appearance: [String:String] {
         Self.appearance(kind: article.kind, style: style, green: green, palette: palette, night: night,
@@ -557,6 +559,20 @@ struct RichArticle: NSViewRepresentable {
                     "info":article.kind == "简报" ? article.briefDate.map {
                         $0.formatted(.dateTime.year().month().day().locale(Locale(identifier: "zh_CN")))
                     } ?? "" : article.dateLabel + " 更新　·　本机资料"]
+                if article.kind == "剪藏", let doc = article.documents.first {
+                    let language = ArticleTranslation.sourceLanguage(doc.markdown)
+                    model["originalLanguage"] = language
+                    if let url = article.meta.episodeURL, SitePages.isPost(url), language != "und",
+                       let label = Locale(identifier: "zh-Hans").localizedString(forLanguageCode: language),
+                       let info = model["info"] as? String {
+                        model["info"] = info + "　·　原文：" + label
+                        // Old auto-titles ended at character 40. Do not rename the file or replace a custom title.
+                        if article.title.count == 41, article.title.hasSuffix("…"),
+                           let line = doc.markdown.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix(article.title.dropLast()) }) {
+                            model["title"] = SitePages.postTitle(String(line))
+                        }
+                    }
+                }
                 if let transcript { model["rawTranscript"] = transcript }
                 if article.kind == "播客" {
                     model["durationSeconds"] = article.meta.seconds
@@ -693,6 +709,20 @@ struct RichArticle: NSViewRepresentable {
                         ws.open(target)
                     }
                     replyHandler(["action":"open"],nil); return
+                }
+                if inline, let origin = article.meta.episodeURL, let url = URL(string: href),
+                   PagePictureSource.postImage(url, from: origin), article.documents[n].markdown.contains(href) {
+                    guard event["fill"] as? Bool == true else { replyHandler(["action":"fill"], nil); return }
+                    let generation = parent.library.generation, fetch = parent.loadPostPicture
+                    Task {
+                        do {
+                            let bytes = try await fetch(url)
+                            guard ws.local?.generation == generation, ws.selected?.id == article.id,
+                                  let mime = LibraryAsset.pictureKind(bytes) else { throw LibraryIssue.changed }
+                            replyHandler(["bytes":bytes.base64EncodedString(), "mime":mime], nil)
+                        } catch { replyHandler(nil, "未能读取 X 图片") }
+                    }
+                    return
                 }
                 guard let path = LibraryAsset.resolve(href, from:source) else { replyHandler(nil,"附件不可用"); return }
                 let generation = parent.library.generation

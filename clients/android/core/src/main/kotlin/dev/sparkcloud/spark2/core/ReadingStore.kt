@@ -75,6 +75,7 @@ data class ReadingRecord internal constructor(
     /** The page of each PDF where the person was, by the digest of the file. */
     internal val pages: Map<String, Int> = emptyMap(),
     internal val tagged: ArticleTags? = null,
+    internal val drafts: Map<String, ParagraphDraft> = emptyMap(),
 ) {
     val hasNotes get() = highlights.isNotEmpty() || reflection.isNotEmpty()
 
@@ -204,8 +205,8 @@ class ReadingStore internal constructor(folder: File?, internal val identity: Id
 
     /** The quoted words leave with the access to the text. The person's own notes stay. */
     internal fun dropQuotes(key: ShelfItem.Key? = null) {
-        for ((each, record) in records.toMap()) if ((key == null || key == each) && record.highlights.any { it.quote != null }) change(each, tells = false) {
-            it.copy(highlights = it.highlights.map { mark -> mark.copy(quote = null) })
+        for ((each, record) in records.toMap()) if ((key == null || key == each) && (record.highlights.any { it.quote != null } || record.drafts.isNotEmpty())) change(each, tells = false) {
+            it.copy(highlights = it.highlights.map { mark -> mark.copy(quote = null) }, drafts = emptyMap())
         }
     }
 
@@ -225,6 +226,30 @@ class ReadingStore internal constructor(folder: File?, internal val identity: Id
         if (shows) _stamp.value += 1
         keep()
         if (shows && tells) changed?.invoke(key)
+        return true
+    }
+
+    val canClear get() = records.values.any { it.hasNotes || it.places.isNotEmpty() || it.pages.isNotEmpty() || it.drafts.isNotEmpty() || it.moved != null }
+
+    internal fun clearReading(): Boolean {
+        if (!load()) return false
+        val kept = records.mapValues { (_, old) ->
+            ReadingRecord(read = old.read, starred = old.starred, later = old.later, tagged = old.tagged)
+        }.filterValues { it != EMPTY }
+        val previous = mark
+        mark = java.util.UUID.randomUUID().toString()
+        saving?.cancel()
+        saving = null
+        if (!write(Copy(++number, kept, syncs.value, place))) {
+            mark = previous
+            told(false)
+            return false
+        }
+        dirty = false
+        records.clear()
+        records.putAll(kept)
+        told(true)
+        touch()
         return true
     }
 

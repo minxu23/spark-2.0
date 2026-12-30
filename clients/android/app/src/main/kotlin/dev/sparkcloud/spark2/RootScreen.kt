@@ -90,6 +90,8 @@ class Place {
         data object Trash : Over
         data object Feeds : Over
         data object Jobs : Over
+        data object Inbox : Over
+        class Tasks(val service: Connection) : Over
         /** [then] is what the person wanted to do when the model was missing, on the page [back]. */
         class Assistant(val then: (() -> Unit)? = null, val back: Over? = null) : Over
         class Write(val wish: ReviewWish) : Over
@@ -102,7 +104,7 @@ class Place {
         class Web(val page: ReaderPage, val address: String) : Over
         /** The same page, where its site asks the person for a proof. */
         class Proof(val page: ReaderPage, val address: String) : Over
-        data class Edit(val id: String) : Over
+        data class Edit(val id: String, val page: ReaderPage? = null, val service: Connection? = null) : Over
         class Mark(val page: ReaderPage, val id: String, /** What was marked only for this note. */ val made: List<String> = emptyList()) : Over
         class Notes(val page: ReaderPage) : Over
         class Files(val page: ReaderPage) : Over
@@ -247,6 +249,12 @@ class Place {
     val wish = PlanWish()
     val todayRows = LazyListState()
     val shelfRows = LazyListState()
+    val todayWash = WashOffsets()
+    val shelfWash = WashOffsets()
+    internal var topicOrder by mutableStateOf(TopicOrder.OVERVIEW)
+    internal var topicLimit by mutableIntStateOf(40)
+    internal var topicRows = LazyListState()
+        private set
     /** Of the page for tidying, which is left for a look at an article. */
     val tidyRows = LazyListState()
     private val rows = mutableMapOf<ShelfFilter, LazyListState>()
@@ -278,18 +286,21 @@ class Place {
         part?.let { box.putStringArray("part", arrayOf(it.category, it.source, it.list.name, it.fold?.id.orEmpty())) }
         gathering?.let { box.putStringArray("gathering", arrayOf(it, track.orEmpty())) }
         box.putString("cloud category", cloudCategory)
+        box.putString("topic order", topicOrder.name)
+        box.putIntArray("topic list", intArrayOf(topicLimit, topicRows.firstVisibleItemIndex, topicRows.firstVisibleItemScrollOffset))
         for ((tab, find) in finds) if (!find.isForTopics) box.putStringArray("find ${tab.name}", find.scope.run { arrayOf(category, source, list.name, find.words) })
         when (val now = over) {
             Over.Add -> box.putString("over", "add")
             Over.Trash -> box.putString("over", "trash")
             Over.Feeds -> box.putString("over", "feeds")
             Over.Jobs -> box.putString("over", "jobs")
+            Over.Inbox -> box.putString("over", "inbox")
             is Over.Assistant -> box.putString("over", "assistant")
             Over.Style -> box.putString("over", "style")
             Over.Licenses -> box.putString("over", "licenses")
             is Over.Ask -> { box.putString("over", "ask"); box.putString("id", now.id) }
-            is Over.Edit -> { box.putString("over", "edit"); box.putString("id", now.id) }
-            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, Over.Spending, Over.FocusSettings, Over.Orgs, is Over.OfResearch, null -> Unit
+            is Over.Edit -> if (now.page == null && now.service == null) { box.putString("over", "edit"); box.putString("id", now.id) }
+            is Over.Tasks, is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, Over.Spending, Over.FocusSettings, Over.Orgs, is Over.OfResearch, null -> Unit
         }
     }
 
@@ -311,8 +322,14 @@ class Place {
         part = box.getStringArray("part")?.let { ShelfFilter(it[0], it[1], ShelfFilter.Collected.valueOf(it[2]), fold = it.getOrNull(3)?.ifEmpty { null }?.let { id -> rules.firstOrNull { rule -> rule.id == id } }) }
         box.getStringArray("gathering")?.let { (name, of) -> gathering = name; track = of.ifEmpty { null } }
         cloudCategory = box.getString("cloud category").orEmpty()
+        topicOrder = TopicOrder.entries.firstOrNull { it.name == box.getString("topic order") } ?: TopicOrder.OVERVIEW
+        box.getIntArray("topic list")?.takeIf { it.size == 3 }?.let { (limit, index, offset) ->
+            topicLimit = limit
+            topicRows = LazyListState(index, offset)
+        }
         for (tab in Tab.entries) box.getStringArray("find ${tab.name}")?.let { (category, source, list, words) -> finds[tab] = Find(ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)), words) }
-        over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "style" -> Over.Style; "licenses" -> Over.Licenses; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); "ask" -> box.getString("id")?.let(Over::Ask); else -> null }
+        over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs
+            "inbox" -> Over.Inbox; "style" -> Over.Style; "licenses" -> Over.Licenses; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); "ask" -> box.getString("id")?.let(Over::Ask); else -> null }
     }
 
     /** The first row of each list when it was last shown. */
@@ -380,7 +397,7 @@ class Place {
             is Over.File -> over.page
             else -> null
         }?.let { if (it.hasEnded) this.over = null }
-        if (over is Over.Publish || over is Over.PublicMarks || over == Over.Suggest || (over as? Over.OfResearch)?.hasEnded == true) over = null
+        if (over is Over.Tasks || over is Over.Publish || over is Over.PublicMarks || over == Over.Suggest || (over as? Over.OfResearch)?.hasEnded == true) over = null
         for (tab in Tab.entries) looks[tab]?.let { all -> looks[tab] = all.filter { !it.isRemote && !(it is Side.Noted && it.article.isAway) } }
         gathered.clear()
         roundups = emptyList()
@@ -498,19 +515,25 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
                     val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                     val hasBar = !isWide && !reading && !writing && !place.picking
                     val foot = maxOf(inset, 12.dp)
-                    Box(Modifier.weight(1f)) {
+                    BoxWithConstraints(Modifier.weight(1f)) {
+                        val railWidth = place.overviewRailWidth(connection, maxWidth)
                         CompositionLocalProvider(LocalRoom provides if (hasBar) foot + 62.dp + 28.dp else inset + 21.dp) {
                             when (place.tab) {
                                 Place.Tab.TODAY -> TodayScreen(connection, place, covered)
                                 Place.Tab.SHELF -> ShelfScreen(connection, place, covered)
                                 Place.Tab.REVIEW -> ReviewScreen(connection, place, covered)
-                                Place.Tab.MINE -> Beside(connection, place, isShelf = false, hasAside = false) { MineScreen(session, connection, place) { adding = true } }
+                                Place.Tab.MINE -> Beside(connection, place, isShelf = false) { MineScreen(session, connection, place) { adding = true } }
                             }
                         }
                         if (hasBar) {
-                            val paper = Spark.colors.paper
-                            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(foot + 62.dp + 28.dp).background(Brush.verticalGradient(0f to paper.copy(alpha = 0f), 0.4f to paper)))
-                            TabBar(place, Modifier.align(Alignment.BottomCenter).padding(start = 21.dp, end = 21.dp, bottom = foot))
+                            val overview = place.tab == Place.Tab.MINE || (place.find == null && place.look == null &&
+                                (place.tab != Place.Tab.SHELF || (place.part == null && connection.hasFacets)))
+                            val paper = if (overview) Spark.colors.overview.paper else Spark.colors.paper
+                            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(end = railWidth), Alignment.BottomCenter) {
+                                Box(Modifier.fillMaxWidth().height(foot + 62.dp + 28.dp)
+                                    .background(Brush.verticalGradient(0f to paper.copy(alpha = 0f), 0.4f to paper)))
+                                TabBar(place, Modifier.padding(start = 21.dp, end = 21.dp, bottom = foot))
+                            }
                         }
                         place.undo?.let { UndoCapsule(it, Modifier.align(Alignment.BottomCenter).padding(horizontal = 21.dp).padding(bottom = if (hasBar) foot + 62.dp + 12.dp else inset + 12.dp)) { if (place.undo === it) place.undo = null } }
                     }
@@ -519,9 +542,11 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
         }
         if (connection != null) LeavingQuestion(connection, place)
         if (connection != null) when (val over = place.over) {
+            Place.Over.Inbox -> InboxScreen(session, place)
             Place.Over.Add -> AddScreen(connection, place, note)
             Place.Over.Trash -> TrashScreen(connection, place)
             Place.Over.Feeds -> session.subscriptions?.let { SubscriptionsScreen(session, it, place) }
+            is Place.Over.Tasks -> ServiceTasksScreen(over.service, place)
             Place.Over.Jobs -> session.episodes?.let { JobsScreen(it, place) { place.over = null } }
             is Place.Over.Assistant -> session.episodes?.let { episodes ->
                 AssistantScreen(episodes.assistant, { over.then?.let { then -> place.over = over.back; then() } }) { place.over = over.back }
@@ -534,10 +559,11 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
                 place.over = null
                 if (saved != over.id) {
                     // The copy has the words of the person, so it is the one to show.
+                    if (over.page != null || over.service != null) session.showLibrary()
                     place.show(ShelfItem.Key(ResourceKind.DOC, saved))
                     tell(context, "已另存为新的一篇")
                 }
-            }) { place.over = null }
+            }, page = over.page, service = over.service) { place.over = null }
             is Place.Over.Mark -> MarkScreen(over.page, over.id, over.made, { place.over = Place.Over.Publish(over) }) { place.over = null }
             is Place.Over.Notes -> NotesScreen(over.page, place) { place.over = null }
             is Place.Over.Files -> FilesScreen(over.page, { place.over = Place.Over.File(over.page, it, over) }) { place.over = null }

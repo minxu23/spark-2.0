@@ -64,7 +64,7 @@ class NamedFile(val name: String, val data: ByteArray)
  * the entry, so a document is there in its old or in its new form and never in between.
  * The folders and the rules follow `LocalLibrary.swift`.
  */
-class LocalLibrary(val root: File, private val context: CoroutineContext = Dispatchers.IO, private val clock: () -> Long = { System.currentTimeMillis() / 1000 }) {
+class LocalLibrary(val root: File, private val context: CoroutineContext = Dispatchers.IO, private val relatedBoundaries: (String) -> Set<Int> = Related::boundaries, private val clock: () -> Long = { System.currentTimeMillis() / 1000 }) {
     class Problem(val kind: Kind) : Exception(kind.words) {
         enum class Kind(val words: String) {
             CLOSED("本机资料库暂时读不出来，内容仍在这台设备上。请稍后再试。"),
@@ -300,7 +300,10 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     internal suspend fun item(id: String, state: State? = null): ShelfItem? = work { entries[id]?.takeIf { !it.archived }?.let { row(it, state) } }
 
     /** Takes in something that was collected on this phone. The same item again is there already. */
-    suspend fun collect(clip: Clip): String {
+    suspend fun collect(clip: Clip): String = collect(clip, keepBody = false)
+
+    /** Restores a complete article whose body already describes its attachments. */
+    internal suspend fun collect(clip: Clip, keepBody: Boolean): String {
         if (clip.files.size > MOST_FILES) throw Problem(Problem.Kind.TOO_MANY)
         if (clip.files.sumOf { it.data.size.toLong() } + clip.text.length > MOST_BYTES) throw Problem(Problem.Kind.TOO_LARGE)
         if (clip.address == null && clip.files.isEmpty() && !SparkText.hasVisibleText(clip.text)) throw Problem(Problem.Kind.EMPTY)
@@ -310,8 +313,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             // A PDF alone is a paper, as in Spark 1.0. Beside words or other files it belongs to a note.
             val paper = names.singleOrNull()?.takeIf { clip.address == null && clip.text.isEmpty() && it.endsWith(".pdf", ignoreCase = true) }
             val title = clip.title.trim().firstPoints(TITLE_LIMIT)
-            val mark = digest(title, named.body)
-            val body = if (paper == null) named.body else named.body + "\n\n" + UNREAD
+            val words = if (keepBody && names == clip.files.map { it.name }) clip.text else named.body
+            val mark = digest(title, words)
+            val body = if (paper == null) words else words + "\n\n" + UNREAD
             var id = clip.id
             entries[id]?.let { known ->
                 if (known.collected == mark) return@work id
@@ -499,10 +503,15 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val entry = named(id, present = true)
         // The service allows longer ones. Nobody shortened it here.
         val clean = title.trim().let { if (it == entry.title) it else it.firstPoints(TITLE_LIMIT) }
+        val original = text(entry)
+        val sameBody = SparkText.normalizeLineEndings(original) == SparkText.normalizeLineEndings(body)
         when {
             // The same again, after the app was ended before it heard of the first time.
-            entry.title == clean && text(entry) == body -> entry.rev
+            entry.title == clean && sameBody -> entry.rev
             entry.rev != base -> throw Problem(Problem.Kind.CHANGED)
+            sameBody -> replace(entry, clean, original) {
+                it.copy(updated = entry.updated, summary = entry.summary, isEdited = true)
+            }.rev
             else -> replace(entry, clean, body) { it.copy(isEdited = true) }.rev
         }
     }
@@ -665,6 +674,16 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val entry = entries[id]?.takeIf { it.origin == null || it.origin == MAC } ?: return@work false
         save(entry.copy(origin = MAC))
         true
+    }
+
+    /**
+     * The one article of a subscription here that an article of the Mac is the same as. Null when that is not certain.
+     * Some feeds give all their articles one link, so the day or the title has to fit as well.
+     */
+    internal suspend fun twin(new: MacShare.Article): Entry? = work {
+        if (new.link.isNullOrEmpty()) return@work null
+        val one = entries.values.filter { it.id != new.id && it.link == new.link && !it.archived }.singleOrNull()
+        one?.takeIf { it.feed != null && it.origin == null && (it.title == new.title || it.published != null && new.published != null && kotlin.math.abs(it.published - new.published) <= 129_600) }
     }
 
     /**
@@ -1002,6 +1021,12 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         } catch (_: Problem) { false }
     }
 
+    /** Validate before replacing the last good local file. No article or service data is edited. */
+    suspend fun importIntroductions(open: () -> java.io.InputStream) {
+        val bytes = withContext(context) { open().use(Introductions::bytes).also { Introductions.parse(it) } }
+        work { File(root, Introductions.FILE).replace(bytes) }
+    }
+
     /** The meetings or the programmes of one category, with those of a service. */
     internal suspend fun gathered(category: String, own: Map<String, State>, guests: Guests.Snapshot?): List<Gathering> = work {
         val (lists, states) = lists(own, guests)
@@ -1015,7 +1040,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                              entry.track ?: twins.firstNotNullOfOrNull { it.track?.ifEmpty { null } }, entry.number ?: twins.firstNotNullOfOrNull { it.number },
                              isSummary, !isSummary && isRoundup(entry), about)
         }
-        Gatherings.make(pieces, category)
+        Gatherings.make(pieces, category, Introductions.read(root))
     }
 
     /** The latest 随手记, with the first words of it. */
@@ -1278,7 +1303,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val all = work { present().filter { it.category !in SUMMARIES }.take(Related.COMPARED).filter { it.id != id }.map { it to Related.Text(it.id, it.title, if (it.page == null) it.summary else "") } }
         val focus = work { entries[id]?.let { Related.Text(it.id, it.title, if (it.page == null) it.summary else "") } } ?: return emptyList()
         val rows = all.associate { (entry) -> entry.id to entry }
-        return withContext(context) { Related.find(focus, all.map { it.second }) }.mapNotNull { (other, words) -> rows[other]?.let { Kin(row(it, null), words) } }
+        return withContext(context) { Related.find(focus, all.map { it.second }, wordBoundaries = relatedBoundaries) }.mapNotNull { (other, words) -> rows[other]?.let { Kin(row(it, null), words) } }
     }
 
     /** The accounts whose words a model saw: those of the articles, and those of the notes on them. */

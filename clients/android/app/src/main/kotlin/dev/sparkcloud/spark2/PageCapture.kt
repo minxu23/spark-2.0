@@ -43,7 +43,7 @@ import org.json.JSONObject
 class PageCapture(private val context: Context) : PageReader {
     private val script by lazy {
         fun raw(id: Int) = context.resources.openRawResource(id).use { String(it.readBytes()) }
-        "(() => { const articleOf = ${raw(R.raw.article)}\nreturn (${raw(R.raw.extract)})(%s, true) })()"
+        "(() => { const articleOf = ${raw(R.raw.article)}\nreturn (${raw(R.raw.extract)})(%s, true, false) })()"
     }
 
     val isOffline: Boolean
@@ -97,6 +97,7 @@ class PageCapture(private val context: Context) : PageReader {
                 same = if (values == last) same + 1 else 0
                 last = values
                 if (same < 4 || round < 10) continue
+                if (values[3] == "challenge") throw PageReader.Refused("网页要求完成验证。请打开原网页，或手动粘贴。")
                 if (values[3].isNotEmpty()) throw PageReader.Refused(values[3])
                 if (values[1].isNotEmpty() && values[2] == "body") return@withTimeoutOrNull PageReader.Page(
                     values[0].take(500), values[1], ArticleFacts(ArticleFacts.name(values.getOrElse(4) { "" }), ArticleFacts.moment(values.getOrElse(5) { "" })))

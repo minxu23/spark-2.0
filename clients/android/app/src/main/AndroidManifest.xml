@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
+    <uses-feature android:name="android.hardware.usb.accessory" android:required="false" />
+
     <application
         android:name=".SparkApp"
         android:allowBackup="false"
@@ -30,6 +32,10 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" />
+            </intent-filter>
+            <meta-data android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" android:resource="@xml/personal_usb" />
             <!-- The system camera opens the same link as the scanner inside Spark. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

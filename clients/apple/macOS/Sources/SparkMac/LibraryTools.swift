@@ -55,7 +55,7 @@ struct LibraryTools:View {
 
             mutating func applyPage(_ page: WebCapture.Page) {
                 body = page.markdown
-                if SitePages.articleURL(page.url) != nil, !page.author.isEmpty, sourceNames[kind, default: ""].isEmpty {
+                if SitePages.articleURL(page.url) != nil || SitePages.isPost(page.url), !page.author.isEmpty, sourceNames[kind, default: ""].isEmpty {
                     sourceNames[kind] = page.author
                 }
                 address = page.url.absoluteString

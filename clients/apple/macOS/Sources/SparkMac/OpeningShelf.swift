@@ -15,38 +15,24 @@ struct OpeningShelf: View {
     }
 
     var body: some View {
-        if articles.isEmpty {
-            HStack(spacing: 9) {
-                ProgressView()
-                    .controlSize(.small)
-                    .accessibilityHidden(true)
-                Text("正在打开资料库…")
-                    .font(.callout)
-                    .foregroundStyle(Theme.muted)
+        let article = selectedArticle
+        VStack(spacing: 0) {
+            toolbar(reading: article != nil)
+            Rectangle()
+                .fill(Theme.rule)
+                .frame(height: 1)
+                .accessibilityHidden(true)
+            if let article {
+                preview(article)
+                    .id(article.id)
+            } else {
+                recent
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .bottom) { Button("取消打开", action: cancel).padding(24) }
-            .onExitCommand(perform: cancel)
-        } else {
-            let article = selectedArticle
-            VStack(spacing: 0) {
-                toolbar(reading: article != nil)
-                Rectangle()
-                    .fill(Theme.rule)
-                    .frame(height: 1)
-                    .accessibilityHidden(true)
-                if let article {
-                    preview(article)
-                        .id(article.id)
-                } else {
-                    recent
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.paper)
-            .foregroundStyle(Theme.ink)
-            .onExitCommand(perform: cancel)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.paper)
+        .foregroundStyle(Theme.ink)
+        .onExitCommand(perform: cancel)
     }
 
     private func toolbar(reading: Bool) -> some View {

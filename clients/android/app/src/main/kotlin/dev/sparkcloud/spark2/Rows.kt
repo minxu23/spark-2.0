@@ -90,6 +90,13 @@ import kotlinx.coroutines.launch
 /** How the person wants lists to be sorted. It stays on this phone. */
 class ListLook(private val kept: SharedPreferences) {
     private var shelf by mutableStateOf(ShelfOrder.entries.firstOrNull { it.name == kept.getString("shelf", null) } ?: ShelfOrder.NEWEST)
+    private var dayGrouping by mutableStateOf(
+        kept.getBoolean("shelf by day", shelf != ShelfOrder.NAME && shelf != ShelfOrder.UNREAD)
+    )
+    var shelfByDay: Boolean
+        get() = dayGrouping
+        set(new) { dayGrouping = new; kept.edit().putBoolean("shelf by day", new).apply() }
+
     private var feeds by mutableStateOf(Subscriptions.Order.entries.firstOrNull { it.name == kept.getString("feeds", null) } ?: Subscriptions.Order.NEWEST)
 
     private var updates by mutableStateOf(kept.getBoolean("meetings by update", false))
@@ -132,7 +139,7 @@ class RowWork {
 
 /** How a list is sorted and narrowed, and what is done with it, behind the words that say how it stands now. */
 @Composable
-fun ListMenu(connection: Connection, list: ShelfList, place: Place, work: RowWork) {
+fun ListMenu(connection: Connection, list: ShelfList, place: Place, work: RowWork, rows: LazyListState) {
     val state by list.state.collectAsStateWithLifecycle()
     val app = LocalContext.current.applicationContext as SparkApp
     val look = app.look
@@ -154,6 +161,18 @@ fun ListMenu(connection: Connection, list: ShelfList, place: Place, work: RowWor
         }
         DropdownMenu(open, { open = false }, containerColor = Spark.colors.bar) {
             OrderItems(ShelfOrder.entries, look.shelfOrder, { it.title }) { look.shelfOrder = it; open = false }
+            DropdownMenuItem({ Text(if (look.shelfByDay) "取消按日期分组" else "按日期分组") }, {
+                open = false
+                scope.launch {
+                    if (look.shelfByDay) {
+                        val visible = rows.layoutInfo.visibleItemsInfo
+                        if (visible.firstOrNull()?.key.toString().startsWith("day ")) {
+                            visible.firstOrNull { it.key.toString().startsWith("row ") }?.let { rows.scrollToItem(it.index) }
+                        }
+                    }
+                    look.shelfByDay = !look.shelfByDay
+                }
+            }, enabled = state.hasDays)
             HorizontalDivider(color = Spark.colors.rule)
             if (canChooseUnread) DropdownMenuItem({ Text(if (isUnread) "显示全部" else "只看未读") }, { open = false; scope.launch { list.choose(filter.copy(list = if (isUnread) base.list else ShelfFilter.Collected.UNREAD)) } })
             if (canChooseSource) DropdownMenuItem({ Text("来源：" + filter.source.ifEmpty { "全部" }) }, { open = false; asks = true })
@@ -192,10 +211,11 @@ fun <T> OrderItems(all: List<T>, chosen: T, title: (T) -> String, choose: (T) ->
 @Composable
 fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListState, modifier: Modifier, today: Boolean, work: RowWork, covered: Boolean, head: Any? = null, /** Stands under the title in the place of the summary. */ note: ((ShelfItem) -> String)? = null,
          /** Those that stand above the list already. */ without: Set<ShelfItem.Key> = emptySet(),
-         reload: suspend () -> Unit, empty: @Composable () -> Unit, show: (ShelfItem) -> Unit, below: LazyListScope.() -> Unit = {}, above: LazyListScope.() -> Unit = {}) {
+         reload: suspend () -> Unit, empty: @Composable () -> Unit, show: (ShelfItem) -> Unit, below: LazyListScope.() -> Unit = {}, groupByDay: Boolean = today || connection.hasFacets, above: LazyListScope.() -> Unit = {}) {
     val state by list.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    val session = (LocalContext.current.applicationContext as SparkApp).session
+    val app = LocalContext.current.applicationContext as SparkApp
+    val session = app.session
     var pulled by remember { mutableStateOf(false) }
     val folded = connection.folded
     val names = folded?.names?.collectAsStateWithLifecycle()?.value.orEmpty()
@@ -210,19 +230,22 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
     LaunchedEffect(Unit) { while (true) { delay(60_000); date = LocalDate.now() } }
     // While several are chosen, nothing stands above the list.
     val rest = remember(state.items, without, picked == null) { if (without.isEmpty() || picked != null) state.items else state.items.filter { it.key !in without } }
-    val days = remember(rest, state.order, state.query, date) { if (state.hasDays && (today || connection.hasFacets)) ShelfDays.of(rest, moment = state::moment) else emptyList() }
+    fun daysOf(items: List<ShelfItem>, current: ShelfList.State) =
+        if (current.hasDays && groupByDay) ShelfDays.of(items, moment = current::moment) else emptyList()
+    val days = remember(rest, state.order, state.query, date, groupByDay) { daysOf(rest, state) }
     // Where everything stands together, a folded source is one row.
     val folds = state.query.isEmpty() && picked == null && (today || list.base == ShelfFilter()) && state.filter.source.isEmpty() && (names.isNotEmpty() || rules.isNotEmpty())
     val closed = place.closed[list].orEmpty()
-    val open = remember(rest, days, closed) { if (days.isEmpty() || closed.isEmpty()) rest else days.filter { it.id !in closed }.flatMap { it.items } }
+    fun visibleDays(items: List<ShelfItem>, groups: List<ShelfDays>) =
+        if (groups.isEmpty() || closed.isEmpty()) items else groups.filter { it.id !in closed }.flatMap { it.items }
+    val open = remember(rest, days, closed) { visibleDays(rest, days) }
     val lines = remember(open, folds, names, rules) { if (folds && folded != null) folded.fold(open) else open }
     // The last page brought only rows that a folded source or a closed day hides, so nobody sees that it came.
-    var hides by remember(list, state.query, state.filter, state.order, closed, names, rules) { mutableStateOf(false) }
-    val hasDays = today || connection.hasFacets
+    var hides by remember(list, state.query, state.filter, state.order, closed, names, rules, groupByDay) { mutableStateOf(false) }
     val more: suspend () -> Unit = {
         fun visible(): Int {
             val now = list.state.value
-            val shown = if (closed.isEmpty() || !now.hasDays || !hasDays) now.items else ShelfDays.of(now.items, moment = now::moment).filter { it.id !in closed }.flatMap { it.items }
+            val shown = if (closed.isEmpty()) now.items else visibleDays(now.items, daysOf(now.items, now))
             return if (folds && folded != null) folded.fold(shown).size else shown.size
         }
         val old = list.state.value.items.size
@@ -295,7 +318,11 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
             }
             if (state.loading && !state.loaded && !pulled) Box(Modifier.fillMaxSize(), Alignment.Center) { Working("正在读取…") }
         }
-        if (picked != null) PickedBar(connection, open.map(connection::merged), work, place)
+        if (picked != null) {
+            val visible = open.mapTo(HashSet()) { it.key }
+            val hiddenPicked = rest.filter { it.key in picked && it.key !in visible }
+            PickedBar(connection, (open + hiddenPicked).map(connection::merged), work, place)
+        }
     }
 }
 
@@ -360,7 +387,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
             Column(Modifier.background(if (isOpen) Spark.colors.side else Color.Transparent)
                        .combinedClickable(role = if (picked == null) Role.Button else Role.Checkbox, onLongClickLabel = if (canAct) "更多操作" else null, onLongClick = if (canAct) ({ menu = true }) else null,
                                           onClick = { if (picked == null) show() else work.toggle(item.key) })
-                       .semantics { if (picked != null) selected = isPicked }.padding(horizontal = 21.dp)) {
+                       .semantics { if (picked != null) selected = isPicked }.padding(horizontal = LocalRowSurface.current.inset)) {
                 Row(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 14.dp), Arrangement.spacedBy(12.dp)) {
                     if (picked != null) Icon(painterResource(if (isPicked) R.drawable.picked else R.drawable.unpicked), null, Modifier.size(24.dp), if (isPicked) Spark.colors.accent else Spark.colors.muted)
                     Column(Modifier.weight(1f)) {
@@ -375,7 +402,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
                             val category = item.category ?: item.kind.title
                             val origin = listOfNotNull(category.takeIf { !look.isCategorized }, "别人分享".takeIf { item.away == ShelfItem.Away.SHARED }, item.source, item.author).filter { it.isNotEmpty() }.distinct()
                             Text(origin.joinToString("，"), Modifier.weight(1f), Spark.colors.muted, style = Spark.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (item.starred == true) Icon(painterResource(R.drawable.star_on), "已加星标", Modifier.size(14.dp), Spark.colors.muted)
+                            if (item.starred == true) Icon(painterResource(R.drawable.star_on), "已加星标", Modifier.size(14.dp), Color.Unspecified)
                             if (item.later == true) Icon(painterResource(R.drawable.later_on), "稍后再读", Modifier.size(14.dp), Spark.colors.muted)
                             if ((item.notes ?: 0) > 0) Icon(painterResource(R.drawable.notes), "有笔记", Modifier.size(14.dp), Spark.colors.muted)
                             if (item.away == ShelfItem.Away.OWN) Icon(painterResource(R.drawable.cloud), "还没有下载", Modifier.size(14.dp), Spark.colors.muted)
@@ -383,7 +410,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
                         }
                     }
                 }
-                HorizontalDivider(color = Spark.colors.rule)
+                RowDivider()
             }
         }
         FingerMenu(menu, finger, { menu = false }) {
@@ -471,13 +498,13 @@ internal fun FoldedRow(connection: Connection, item: ShelfItem, rule: FoldRule?,
     var menu by remember { mutableStateOf(false) }
     var finger by remember { mutableStateOf(DpOffset.Zero) }
     Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().background(if (place.isRoomy && place.open == item.key) Spark.colors.side else Color.Transparent).finger { finger = it }) {
-        Column(Modifier.combinedClickable(role = Role.Button, onClickLabel = "打开其中的全部文章", onLongClickLabel = "更多操作", onLongClick = { menu = true }, onClick = open).padding(horizontal = 21.dp)) {
+        Column(Modifier.combinedClickable(role = Role.Button, onClickLabel = "打开其中的全部文章", onLongClickLabel = "更多操作", onLongClick = { menu = true }, onClick = open).padding(horizontal = LocalRowSurface.current.inset)) {
             Column(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 14.dp)) {
                 Text(rule?.name ?: source, style = Spark.row, fontWeight = if ((tally?.unread ?: 1) > 0) FontWeight.SemiBold else FontWeight.Normal)
                 Text(item.title, Modifier.padding(top = 3.dp), color = Spark.colors.muted, style = Spark.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 tally?.let { Meta("${it.count}篇" + if ((it.unread ?: 0) > 0) "，${it.unread}篇未读" else "", Modifier.padding(top = 6.dp)) }
             }
-            HorizontalDivider(color = Spark.colors.rule)
+            RowDivider()
         }
         FingerMenu(menu, finger, { menu = false }) { DropdownMenuItem({ Text("不再折成一行") }, { menu = false; connection.folded?.let { if (rule != null) it.remove(rule.id) else it.set(source, false) } }) }
     }

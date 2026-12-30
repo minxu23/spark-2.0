@@ -248,6 +248,220 @@ class SyncTest {
         assertNull(page.state.value.jump)
     }
 
+    @Test fun offlineColdStartReadsOnlyMyOpenedArticlesUntilDisconnected() = runTest {
+        val saved = MemoryStore()
+        val first = phone(store = saved, remember = true)
+        first.open()
+        val offline = first.session.offline
+        assertTrue(offline.entries.value.isEmpty())
+        offline.turn(first, true)
+        first.open()
+        service.put("other", Article("分享", "别人的话", owner = "other"))
+        first.open("other")
+        assertEquals(listOf("a"), offline.entries.value.map { it.id })
+        service.away = true
+        val session = MobileSession(saved, service, backgroundScope, StandardTestDispatcher(testScheduler), File(root, "one")) { NOW }
+        session.restore()
+        until("offline start") { session.connection.value != null }
+        val restored = session.connection.value!!
+        val page = restored.open()
+        assertEquals(there.body, page.state.value.document?.body)
+        assertTrue(page.state.value.problem.orEmpty().contains("离线"))
+        assertNull(restored.open("other").state.value.document)
+        service.away = false
+        there.rewrite("新正文")
+        page.open()
+        assertEquals("新正文", page.state.value.document?.body)
+        assertEquals(there.rev, session.offline.entries.value.single().rev)
+        session.disconnect()
+        assertFalse(File(root, "one/Offline").exists())
+    }
+
+    @Test fun offlineCopiesRefuseAnotherCredentialAndAnExpiredDevice() = runTest {
+        val saved = MemoryStore()
+        val first = phone(store = saved, remember = true)
+        val shelf = first.session.offline
+        val directory = File(root, "one")
+        shelf.turn(first, true)
+        first.open()
+        assertNull(OfflineShelf(directory) { NOW }.resume(saved.load()!!.copy(token = "other")))
+        assertFalse(File(directory, "Offline").exists())
+        shelf.clear()
+        shelf.turn(first, true)
+        first.open()
+        assertNull(OfflineShelf(directory) { first.expires }.resume(saved.load()!!))
+        assertFalse(File(directory, "Offline").exists())
+    }
+
+    @Test fun offlineShelfRejectsDuplicateEntriesOnColdStart() = runTest {
+        val saved = MemoryStore()
+        val first = phone(store = saved, remember = true)
+        val shelf = first.session.offline
+        shelf.turn(first, true)
+        first.open()
+        val directory = File(root, "one")
+        val file = File(directory, "Offline/index.json")
+        val index = json.decodeFromString<OfflineShelf.Index>(file.readText())
+        file.writeText(json.encodeToString(OfflineShelf.Index.serializer(), index.copy(entries = index.entries + index.entries)))
+        assertNull(OfflineShelf(directory) { NOW }.resume(saved.load()!!))
+    }
+
+    @Test fun offlineShelfCannotRevertToAnOlderReplyOrRetainAnotherOwner() = runTest {
+        val first = phone(store = MemoryStore(), remember = true)
+        val shelf = first.session.offline
+        shelf.turn(first, true)
+        val page = first.open()
+        val original = page.state.value.document!!
+        val latest = original.copy(rev = original.rev + 1, title = "更新")
+        shelf.keep(first, latest)
+        shelf.keep(first, original)
+        assertEquals(latest, shelf.read(first, page.item.key))
+        shelf.keep(first, latest.copy(owner = "other"))
+        assertFalse(shelf.entries.value.any { it.id == original.id })
+        assertNull(shelf.read(first, page.item.key))
+    }
+
+    @Test fun offlineCorruptionWithdrawalAndOptOutNeverReturnOldText() = runTest {
+        val first = phone(store = MemoryStore(), remember = true)
+        val shelf = first.session.offline
+        shelf.turn(first, true)
+        val page = first.open()
+        val directory = File(root, "one/Offline")
+        File(directory, shelf.entries.value.single().digest).writeText("broken")
+        assertNull(shelf.read(first, page.item.key))
+        assertTrue(shelf.entries.value.isEmpty())
+        first.open()
+        there.archived = true
+        first.open()
+        assertTrue(shelf.entries.value.isEmpty())
+        there.archived = false
+        first.open()
+        first.session.setRemember(false)
+        assertFalse(directory.exists())
+        assertFalse(shelf.on.value)
+    }
+
+    @Test fun offlineIndexWriteFailureNeverDowngradesTheOpenPage() = runTest {
+        val first = phone(store = MemoryStore(), remember = true)
+        val shelf = first.session.offline
+        shelf.turn(first, true)
+        val page = first.open()
+        val before = shelf.entries.value.single()
+        val directory = File(root, "one/Offline")
+        // A blocked staging file simulates failure of the atomic index write.
+        assertTrue(File(directory, ".index.json.new").mkdir())
+        there.rewrite("新的在线正文")
+        page.open()
+        assertNotNull(shelf.problem.value)
+        assertEquals(before, shelf.entries.value.single())
+        assertEquals(setOf("index.json", before.digest), directory.list()!!.toSet())
+        service.away = true
+        page.open()
+        assertEquals("新的在线正文", page.state.value.document?.body)
+        service.away = false
+        page.open()
+        assertEquals(there.rev, shelf.entries.value.single().rev)
+        assertNull(shelf.problem.value)
+    }
+
+    @Test fun offlineEvictsTheOldestAndIgnoresOversizeAndNonDocumentItems() = runTest {
+        val first = phone(store = MemoryStore(), remember = true)
+        val shelf = first.session.offline
+        shelf.turn(first, true)
+        val original = first.open().state.value.document!!
+        repeat(200) { shelf.keep(first, original.copy(id = "d$it")) }
+        assertEquals(200, shelf.entries.value.size)
+        assertNull(shelf.read(first, item("a").key))
+        shelf.keep(first, original.copy(id = "job", kind = ResourceKind.JOB))
+        shelf.keep(first, original.copy(id = "big", body = "a".repeat(16 * 1024 * 1024)))
+        assertTrue(shelf.entries.value.none { it.id in setOf("big", "job") })
+    }
+
+    @Test fun sourcesFollowUniqueMovedQuotesButNeverPickAnAmbiguousParagraph() = runTest {
+        val service = phone()
+        val old = SourceLink(ResourceKind.DOC, "a", rev = 0, section = ReadingSection.BODY, paragraph = 0, quote = "第二段")
+        val page = service.source(old)!!
+        val jump = page.state.value.jump!!
+        assertEquals(1, jump.row)
+        page.followed(jump)
+        there.rewrite("首段。\n\n第二段\n\n第二段")
+        assertNull(service.source(old)!!.state.value.jump)
+        assertNull(service.source(old.copy(state = "unavailable")))
+    }
+
+    private fun paragraph(text: String, at: Int = 1) = jsonOf(mapOf("section" to "body", "paragraph" to at, "note" to text))
+
+    @Test fun changedParagraphRefusesToOverwriteAndDeletionPreservesOtherNotes() = runTest {
+        there.notes = listOf(paragraph("旧"))
+        val page = phone().open()
+        val rev = page.state.value.document!!.rev
+        val old = page.state.value.document!!.marks.single()
+        there.notes = listOf(paragraph("电脑改的"), paragraph("别的", 2))
+        there.readingVersion++
+        assertNotNull(page.paragraphNotes.change(old, rev, "手机改的"))
+        assertNotNull(page.paragraphNotes.change(old, rev, ""))
+        val current = page.state.value.document!!.marks.first()
+        service.losing += "reading_save"
+        assertNull(page.paragraphNotes.change(current, rev, "新笔记"))
+        assertEquals(listOf(paragraph("新笔记"), paragraph("别的", 2)), there.notes)
+        assertNull(page.paragraphNotes.change(current.copy(note = "新笔记"), rev, ""))
+        assertEquals(listOf(paragraph("别的", 2)), there.notes)
+    }
+
+    @Test fun earlierNotesMergeOnlyOnceEvenWhenAnAnswerIsLost() = runTest {
+        service.base.abilities += "readingEarlier" to true
+        service.earlier = listOf(mapOf("id" to "p1", "section" to "body", "paragraph" to 2, "note" to "旧稿", "places" to listOf(1)))
+        there.notes = listOf(paragraph("新稿"))
+        val page = phone().open()
+        val manager = page.paragraphNotes
+        assertNull(manager.load())
+        val old = manager.earlier.value!!
+        service.losing += "reading_save"
+        assertNull(manager.restore(old.items.single(), old.rev, ReadingMark(ReadingSection.BODY, 1, "")))
+        assertTrue(service.earlier.isEmpty())
+        assertEquals(listOf(paragraph("新稿\n\n旧稿")), there.notes)
+        assertEquals(1, service.operations.count { it == "reading_save" })
+    }
+
+    @Test fun noParagraphWritesForGuestsOrAnotherRevision() = runTest {
+        there.notes = listOf(paragraph("原文"))
+        val page = phone().open()
+        val mark = page.state.value.document!!.marks.single()
+        assertNotNull(page.paragraphNotes.change(mark, 999, "改写"))
+        service.base.abilities += "role" to "guest"
+        val guest = phone("guest").open()
+        assertFalse(guest.paragraphNotes.writable)
+        assertNotNull(guest.paragraphNotes.change(mark, there.rev, "改写"))
+        assertFalse("reading_save" in service.operations)
+    }
+
+    @Test fun draftSurvivesRestartButNotARevocation() = runTest {
+        there.notes = listOf(paragraph("原文"))
+        val first = phone()
+        val page = first.open()
+        val mark = page.state.value.document!!.marks.single()
+        page.paragraphNotes.keep(mark, there.rev, "草稿")
+        first.store.flush()
+        val after = phone()
+        val again = after.open()
+        assertEquals("草稿", again.paragraphNotes.draft(mark, there.rev))
+        assertNull(again.paragraphNotes.draft(mark, there.rev + 1))
+        after.store.dropQuotes(page.item.key)
+        assertNull(again.paragraphNotes.draft(mark, there.rev))
+    }
+
+    @Test fun overlongMergeDoesNotSettleAnEarlierNote() = runTest {
+        service.base.abilities += "readingEarlier" to true
+        service.earlier = listOf(mapOf("id" to "p1", "section" to "body", "paragraph" to 2, "note" to "旧稿", "places" to listOf(1)))
+        there.notes = listOf(paragraph("字".repeat(2000)))
+        val manager = phone().open().paragraphNotes
+        assertNull(manager.load())
+        val old = manager.earlier.value!!
+        assertNotNull(manager.restore(old.items.single(), old.rev, ReadingMark(ReadingSection.BODY, 1, "")))
+        assertEquals(1, service.earlier.size)
+        assertEquals(0, service.operations.count { it == "reading_save" })
+    }
+
     @Test fun aPlaceKeepsTheNotesOnParagraphs() = runTest {
         there.notes = json.parseToJsonElement("""[{"section":"body","paragraph":1,"note":"网页批注"}]""").let { listOf((it as kotlinx.serialization.json.JsonArray)[0]) }
         val page = phone().open()

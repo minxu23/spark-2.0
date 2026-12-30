@@ -67,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
@@ -170,7 +171,7 @@ internal fun StarButton(connection: Connection, page: ReaderPage) {
     val changes by connection.changes.collectAsStateWithLifecycle()
     val isStarred = remember(page, stamp, changes) { connection.merged(page.listed).starred == true }
     if (connection.canChoose(page.listed)) IconButton({ connection.set(ReadingFlag.STARRED, !isStarred, page.key) }, Modifier.size(48.dp)) {
-        Icon(painterResource(if (isStarred) R.drawable.star_on else R.drawable.star), if (isStarred) "取消星标" else "加星标", Modifier.size(22.dp), if (isStarred) Spark.colors.accent else Spark.colors.ink)
+        Icon(painterResource(if (isStarred) R.drawable.star_on else R.drawable.star), if (isStarred) "取消星标" else "加星标", Modifier.size(22.dp), if (isStarred) Color.Unspecified else Spark.colors.ink)
     }
 }
 

@@ -300,7 +300,7 @@ private struct FeedView: View {
         .onAppear { if let feed, kind.isEmpty { (title, kind, group, skipsShorts) = (feed.title, feed.kind, feed.group, feed.skipsShorts) } }
         .confirmationDialog("退订「\(feed?.title ?? "")」？", isPresented: $removing, titleVisibility: .visible) {
             Button("退订", role: .destructive) { subscriptions.remove(id); dismiss() }
-        } message: { Text("已经收到的文章会留在资料库里。") }
+        } message: { Text(subscriptions.isShared(id) ? "Mac 和其他同步订阅的设备也会退订。已经收到的文章会留在资料库里。" : "已经收到的文章会留在资料库里。") }
     }
 
     private var isSame: Bool {

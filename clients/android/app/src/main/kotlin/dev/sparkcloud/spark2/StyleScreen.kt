@@ -4,15 +4,19 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -31,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
@@ -42,7 +47,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.sparkcloud.spark2.core.Palette
 import dev.sparkcloud.spark2.core.ReadingStyle
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -94,17 +98,17 @@ fun StyleChoices(appearance: Appearance) {
     Panel {
         Amount("字号", style.size, ReadingStyle.sizes, 1.0, { "${it.roundToInt()}" }) { appearance.style = style.copy(size = it) }
         Amount("行距", style.line, ReadingStyle.lines, 0.05, { "%.2f".format(java.util.Locale.ROOT, it) }) { appearance.style = style.copy(line = it) }
+        Amount("段间距", style.paragraphGap, ReadingStyle.paragraphGaps, 0.05,
+               { "${(it * 100).roundToInt()}%" }) { appearance.style = style.copy(customGap = it) }
         Amount("页边距", style.margin, ReadingStyle.margins, 1.0, { "${it.roundToInt()}" }) { appearance.style = style.copy(margin = it) }
         Amount("最大栏宽", style.width, ReadingStyle.widths, 2.0, { "${it.roundToInt()}" }) { appearance.style = style.copy(width = it) }
         Choices("标题大小", style.headings.title, ReadingStyle.Level.entries, { it.title }) { appearance.style = style.copy(headings = it) }
-        Choices("段落间距", style.gaps.title, ReadingStyle.Level.entries, { it.title }) { appearance.style = style.copy(gaps = it) }
         Turn("两端对齐", style.justified) { appearance.style = style.copy(justified = it) }
         if (style.justified && !canSpreadHan) Meta("这台手机的系统版本只能对齐外文，中文要 Android 15 以上。")
         Turn("标题用主题色", style.tinted) { appearance.style = style.copy(tinted = it) }
     }
     Panel {
         Choices("外观", appearance.look.title, DayNight.entries, { it.title }) { appearance.look = it }
-        Choices("主题", appearance.palette.title, Palette.entries, { it.title }) { appearance.palette = it }
         Choices("文章底色", style.sheet.title, ReadingStyle.Sheet.entries, { it.title }) { appearance.style = style.copy(sheet = it) }
     }
     PlainButton("恢复默认版式") { appearance.style = ReadingStyle() }
@@ -141,13 +145,28 @@ private fun Amount(title: String, value: Double, range: ClosedFloatingPointRange
         Text(title)
         Text(text(value), color = Spark.colors.muted)
     }
-    val colors = SliderDefaults.colors(thumbColor = Spark.colors.control, activeTrackColor = Spark.colors.control, inactiveTrackColor = Spark.colors.track)
+    val colors = SliderDefaults.colors(
+        activeTrackColor = Spark.colors.accent,
+        inactiveTrackColor = Spark.colors.track.copy(alpha = 0.65f),
+    )
     Slider(value.toFloat(), {
         // In whole steps, without the crowd of dots that the slider would draw for them.
         val new = (range.start + ((it - range.start) / step).roundToInt() * step).coerceIn(range)
         if (new != value) change(new)
-    }, Modifier.semantics { contentDescription = title; stateDescription = text(value) }, valueRange = range.start.toFloat()..range.endInclusive.toFloat(),
-           colors = colors,
-           // Nor the one dot that it draws at the end of its track.
-           track = { SliderDefaults.Track(it, colors = colors, drawStopIndicator = null) })
+    }, Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+        contentDescription = title
+        stateDescription = text(value)
+    }, valueRange = range.start.toFloat()..range.endInclusive.toFloat(),
+        colors = colors,
+        thumb = {
+            Box(Modifier.height(48.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(22.dp).shadow(2.dp, CircleShape).background(Color.White, CircleShape)
+                    .border(1.dp, Color.Black.copy(alpha = 0.10f), CircleShape))
+            }
+        },
+        track = { state ->
+            SliderDefaults.Track(state, Modifier.height(4.dp), colors = colors,
+                thumbTrackGapSize = 0.dp, trackInsideCornerSize = 0.dp, drawStopIndicator = null)
+        },
+    )
 }

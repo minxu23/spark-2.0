@@ -62,6 +62,24 @@ import SparkCore
         /// Nothing of this library was here when both sides met, so all of it came from the Mac by itself and no cable brought any.
         /// An article without a pair then lost it to a sudden end. What it lacks was never taken away here.
         var beganEmpty: Bool?
+        /// The person wants the subscriptions of both sides alike.
+        var syncsFeeds: Bool?
+        /// The subscriptions here that both sides had, with every address that either knew them by.
+        var feeds: [String: Set<String>]?
+        /// Those that the person left here since, by the same addresses.
+        var feedsLeft: [Set<String>]?
+    }
+
+    /// What the page says about the subscriptions.
+    public struct FeedState: Sendable, Equatable {
+        public var isOn = false
+        /// On both sides.
+        public var shared = 0
+        /// Whose address is a key, on the Mac and here. They stay where they are.
+        public var secretThere = 0, secretHere = 0
+        /// Which only the Mac can read.
+        public var unreadable = 0
+        public var problem: String?
     }
 
     public struct Kept: Identifiable, Sendable, Equatable {
@@ -95,6 +113,8 @@ import SparkCore
     public internal(set) var unsent = [Kept]()
     /// So much was thrown away here that the person is asked on the Mac first.
     public internal(set) var isAsked = false
+
+    public internal(set) var feedState = FeedState()
 
     @ObservationIgnored let library: LocalLibrary
     @ObservationIgnored private let device: any DeviceStore
@@ -134,7 +154,7 @@ import SparkCore
     private var limit: Int64 { contents.takesLarge ? MacShare.largestThere : MacShare.largest }
 
     /// Never writes over a file that it could not read, such as on a locked phone.
-    @discardableResult private func load() -> Bool {
+    @discardableResult func load() -> Bool {
         guard !isLoaded else { return true }
         do {
             let read = try JSONDecoder().decode(Contents.self, from: Data(contentsOf: file))
@@ -146,6 +166,7 @@ import SparkCore
         } catch { return false }
         isLoaded = true
         (name, last, lastByCable) = (contents.name, contents.last, contents.byCable == true)
+        (feedState.isOn, feedState.shared) = (contents.syncsFeeds == true, contents.feeds?.count ?? 0)
         return true
     }
 
@@ -267,6 +288,7 @@ import SparkCore
             (isAway, problem) = (false, nil)
             defer { try? save() }
             try await take(client)
+            try await feeds(client)
             try await studies(client)
         } catch is CancellationError {
         } catch let failure as ReadingProblem {
@@ -318,6 +340,11 @@ import SparkCore
     private func merge(_ list: MacShare.Library, _ client: MacClient) async throws {
         if list.library != contents.library {
             let beganEmpty = try await !library.all().contains { $0.origin == PhoneCopy.origin }
+            // Said yes to for another library, whose subscriptions would now be mixed with these.
+            if !contents.library.isEmpty, contents.syncsFeeds == true {
+                forgetFeeds()
+                feedState.problem = "Mac 换了资料库，订阅同步已经关掉。需要时再打开。"
+            }
             // The same articles have the same names there, and are compared by what they are.
             (contents.library, contents.pairs, contents.stamp) = (list.library, [:], nil)
             (contents.refused, contents.requests) = (nil, nil)
@@ -495,6 +522,7 @@ import SparkCore
         // The words of a mark may stand in this text.
         if pair.misses == true { (pair.state, pair.misses) = ("?", nil) }
         contents.pairs[row.id] = pair
+        if entry == nil, contents.syncsFeeds == true { try await replace(with: new) }
         return true
     }
 

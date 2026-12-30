@@ -98,7 +98,7 @@ internal object PhoneBrief {
 先挑：跟研究项目或划线有关的优先，其次是影响大的新变化，再其次是我自己剪藏和随手记的。同一件事几篇都讲到的合在一起说。不用每篇都提，不重要的直接略过。
 
 这样写：
-第一段：显示在首页卡片上，四行，放不下会被去掉。写 2 句连贯的话，合计 45 到 58 个字，标点也算。先说最重要的一件事，把谁做了什么、带来什么变化讲完整；第二句顺着往下说，或者讲另一件重要的事。像平时跟同事说话那样，主语、动词齐全，读出来要顺，不要为了省字压成标题或词组。例如：「数据中心越建越大，电网接入成了新建机房的主要限制 [3]。几家公司改用自备燃气发电，想把等待时间从五年缩短到两年 [5]。」不说「今天收到」「有几篇讲到」。每句末尾只标一个最主要的出处编号。
+第一段：显示在首页卡片上，最多四行。先合并同一事件的报道，最多选两件不同的事，一件事一句话，合计不超过58个字。只有一件事就写一句。每句说清谁做了什么，保留关键限制条件，末尾只标一个最主要的出处编号，放在句号前。不写「今天收到」「有几篇讲到」。
 空一行，然后写这一节：
 ## 值得看
 4 到 8 条列表。每条 2 到 4 句，80 到 150 个字：先用一句话说清是什么事，再讲关键的事实、数字或理由，最后说为什么值得看；跟我的研究或划线有关系时写明是什么关系，没有就不写。每条末尾标出处编号。第一段提过的事可以在这里展开，但要补充新的内容。材料少就少写几条，不要凑数。
@@ -189,6 +189,49 @@ $blocks
         return card to sentences.drop(count).joinToString("")
     }
 
+    internal fun sources(text: String) = NUMBER.findAll(text).map { it.groupValues[1].toInt() }.toSet()
+
+    /** Keeps one main citation per complete sentence and drops repeated text. */
+    internal fun cardLead(lead: String, allowed: Set<Int>): Pair<String, String> {
+        val sentences = SENTENCE.findAll(lead).map { it.value.trim() }.toList()
+        val words = mutableSetOf<String>()
+        val kept = mutableListOf<String>()
+        val rest = mutableListOf<String>()
+        for (sentence in sentences) {
+            val source = NUMBER.findAll(sentence).mapNotNull { it.groupValues[1].toIntOrNull() }.firstOrNull { it in allowed }
+            val plain = MARKS.replace(sentence, "").trim()
+            val ending = plain.lastOrNull()
+            val text = plain.trimEnd('。', '！', '？').trim()
+            if (source == null || kept.size == 2 || text.isBlank() || ending !in listOf('。', '！', '？') ||
+                text in words) {
+                rest += sentence
+                continue
+            }
+            val line = "$text[$source]$ending"
+            val body = (kept + line).joinToString("").replace(MARKS, "")
+            if (width(kept.joinToString("") + line) > ROOM || body.codePointCount(0, body.length) > 58) {
+                rest += sentence
+                continue
+            }
+            words += text
+            kept += line
+        }
+        return kept.joinToString("") to rest.joinToString("")
+    }
+
+    /** Keep a fallback excerpt attached to its original citation after a failed rewrite. */
+    internal fun sourcedExcerpt(lead: String, allowed: Set<Int>): String {
+        for (match in SENTENCE.findAll(lead)) {
+            val sentence = match.value
+            val source = sources(sentence).firstOrNull { it in allowed } ?: continue
+            val words = NUMBER.replace(sentence, "").trim().trimEnd('。', '！', '？').trim()
+            if (words.isBlank()) continue
+            val limit = words.offsetByCodePoints(0, minOf(57, words.codePointCount(0, words.length)))
+            return cut(words.substring(0, limit) + "…", ROOM - 1.3).trimEnd('…') + "…[$source]"
+        }
+        return ""
+    }
+
     private val BREAKS = Regex("\\s*\\n\\s*")
     private val OPEN = Regex("\\[\\d*$")
 
@@ -206,7 +249,7 @@ $blocks
         return flat.substring(0, end).replace(OPEN, "").trim() + "…"
     }
 
-    internal fun shorter(lead: String) = "把下面这段话改短，放进手机首页的卡片。写 1 到 2 句，合计 45 到 58 个字，句子要完整、通顺，不要压成标题或词组。意思不变，不加新的事实，每句末尾保留方括号里的一个编号，例如 [1]。只输出改好的这段话。\n\n$lead\n"
+    internal fun shorter(lead: String) = "把下面这段话改短，放进手机首页的卡片。同一事件合并为一句，最多两件不同的事，合计不超过58个字。写完整句子，不要压成标题或词组。意思不变，不加新的事实，每句末尾保留方括号里的一个编号，例如 [1]。只输出改好的这段话。\n\n$lead\n"
 
     /** One of its sources, as a line of the list at the end. */
     internal fun line(news: News): String {

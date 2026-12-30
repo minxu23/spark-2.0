@@ -18,7 +18,7 @@ import kotlinx.serialization.json.JsonPrimitive
 class ReadingClient(val route: ServiceRoute, private val token: String, internal val transport: Transport, private val background: CoroutineContext = EmptyCoroutineContext) {
     internal enum class Operation(val key: String) {
         CAPABILITIES("capabilities"), SHELF("shelf"), FACETS("shelf_facets"), BRIEF("brief"), READER("reader"), READ("read"), STATUS("pair_status"), LEAVE("pair_leave"),
-        PERSONAL("personal_get"), RECENT("continuity_list"), REPORT("report_get"), VERSIONS("versions"), PULL("pull"), RELATED("related"),
+        EARLIER("reading_earlier"), PERSONAL("personal_get"), RECENT("continuity_list"), REVIEW("review_get"), JOBS("jobs"), REPORT("report_get"), VERSIONS("versions"), PULL("pull"), RELATED("related"),
         PUBLIC_SOURCES("public_sources"), PUBLIC_LATEST("public_latest"), PUBLICATIONS("publication_list"), PUBLISHED("publication_history"),
         PUBLIC_COPY("publication_prepare"), PUBLIC_PICTURE("publication_picture"), PUBLIC_MARKS("public_marks"),
         RESEARCH_LIST("investment_list"), RESEARCH("investment_get"), RESEARCH_TODAY("investment_today"), RESEARCH_TEXT("investment_material_read")
@@ -110,13 +110,21 @@ class ReadingClient(val route: ServiceRoute, private val token: String, internal
 
     internal suspend fun researchText(project: String, material: String): ResearchText = call(Operation.RESEARCH_TEXT, "id" to JsonPrimitive(project), "material" to JsonPrimitive(material))
 
+    @Serializable private class Jobs(val items: List<ServiceJob>)
+    internal suspend fun jobs(): List<ServiceJob> = call<Jobs>(Operation.JOBS).items.also { jobs ->
+        if (jobs.any { it.id.isBlank() } || jobs.distinctBy { it.id }.size != jobs.size) throw ReadingProblem(Kind.UNREADABLE)
+    }
+
     suspend fun facets(): ShelfFacets = call(Operation.FACETS)
 
     suspend fun brief(today: Long): DailyBrief = call(Operation.BRIEF, "today" to JsonPrimitive(today))
 
     /** Pairs of an article about the same thing and the words that say so. */
     internal suspend fun related(item: ShelfItem.Key): List<Kin> =
-        call<Related.Answer>(Operation.RELATED, "kind" to JsonPrimitive(item.kind.key), "id" to JsonPrimitive(item.id)).items.take(Related.MOST).map { it.kin }
+        call<Related.Answer>(Operation.RELATED, "kind" to JsonPrimitive(item.kind.key), "id" to JsonPrimitive(item.id)).items.asSequence().map { it.kin }.filter { it.words.isNotEmpty() }.take(Related.MOST).toList()
+
+    internal suspend fun earlier(id: String): EarlierNotes =
+        call(Operation.EARLIER, "kind" to JsonPrimitive("doc"), "id" to JsonPrimitive(id))
 
     suspend fun reader(item: ShelfItem.Key): ReaderDocument {
         val document = call<ReaderDocument>(Operation.READER, "kind" to JsonPrimitive(item.kind.key), "id" to JsonPrimitive(item.id))
@@ -141,6 +149,44 @@ class ReadingClient(val route: ServiceRoute, private val token: String, internal
 
     @Serializable
     private class Recent(val items: List<Activity>)
+
+    @Serializable private class Discussions(val items: List<ReviewEntry>, val next: String? = null)
+    internal suspend fun discussions(): List<ReviewEntry> {
+        val found = linkedMapOf<String, ReviewEntry>()
+        val seen = mutableSetOf<String>()
+        var after = ""
+        repeat(10) {
+            if (!seen.add(after)) throw ReadingProblem(Kind.UNREADABLE)
+            val page = call<Discussions>(Operation.RECENT, "type" to JsonPrimitive("review"), "limit" to JsonPrimitive(50), "after" to JsonPrimitive(after))
+            for (entry in page.items) if (entry.target.kind == "session" && entry.target.id.isNotBlank()) found.putIfAbsent(entry.target.id, entry)
+            if (found.size >= 200) return found.values.take(200)
+            after = page.next ?: return found.values.toList()
+        }
+        return found.values.toList()
+    }
+
+    internal suspend fun discussion(id: String): ServiceReview {
+        val review = call<ServiceReview>(Operation.REVIEW, "target" to JsonObject(mapOf("kind" to JsonPrimitive("session"), "id" to JsonPrimitive(id))))
+        if (review.version < 1 || review.content.messages.any { it.role !in setOf("user","assistant") || it.sourceIndices.any { index -> index !in review.sources.indices } })
+            throw ReadingProblem(Kind.UNREADABLE)
+        return review
+    }
+
+    internal suspend fun history(id: String): ReportHistory {
+        val first = call<ReportHistory>(Operation.REPORT, "id" to JsonPrimitive(id))
+        if (first.id != id) throw ReadingProblem(Kind.UNREADABLE)
+        val all = first.sources.toMutableList()
+        var next = first.next
+        val seen = mutableSetOf<Int>()
+        while (next != null) {
+            if (seen.size >= 499 || !seen.add(next)) throw ReadingProblem(Kind.UNREADABLE)
+            val more = call<ReportHistory>(Operation.REPORT, "id" to JsonPrimitive(id), "after" to JsonPrimitive(next))
+            if (more.id != id || more.rev != first.rev) throw ReadingProblem(Kind.REFUSED, 409, "revision_conflict")
+            all.addAll(more.sources)
+            next = more.next
+        }
+        return first.copy(sources = all, next = null)
+    }
 
     /** What this person opened last, on any device. */
     internal suspend fun recent(): List<Activity> =

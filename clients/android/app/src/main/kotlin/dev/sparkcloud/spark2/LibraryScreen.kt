@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
@@ -73,7 +75,8 @@ fun Listing(connection: Connection, place: Place, covered: Boolean, other: (@Com
         val find = place.find
         if (find == null) {
             val look = place.look
-            Beside(connection, place, place.tab == Place.Tab.SHELF && look == null, look == null || look == Side.Notes || look == Side.Reports || look == Side.Topics, list)
+            val shelf = place.tab == Place.Tab.SHELF && look == null
+            Beside(connection, place, shelf, list)
         } else key(find) { if (find.isForTopics) TopicSearch(connection, place, find, covered) else SearchScreen(connection, place, find, covered) }
     }
 
@@ -116,15 +119,15 @@ fun Status(connection: Connection, place: Place, count: String?, hasBrief: Boole
         feed?.progress != null -> Triple("正在检查订阅，${feed.progress!!.done}/${feed.progress!!.total}", Spark.colors.accent, news)
         programmes.isNotEmpty() -> Triple("${programmes.size}篇等待整理", Spark.colors.accent, jobs)
         brief == Episodes.BriefStatus.Writing -> Triple("正在写今日简报", Spark.colors.accent, jobs)
-        brief is Episodes.BriefStatus.Waiting -> Triple("简报稍后再写，${brief.why}", onBlueFaint, jobs)
+        brief is Episodes.BriefStatus.Waiting -> Triple("简报稍后再写，${brief.why}", Spark.colors.muted, jobs)
         brief is Episodes.BriefStatus.Failed -> Triple("简报没写成，${brief.why}", Spark.colors.warm, jobs)
-        brief == Episodes.BriefStatus.NeedsModel -> Triple("选一个模型，才能写今日简报", onBlueFaint, { place.over = Place.Over.Assistant() })
-        else -> Triple("${now.monthValue}月${now.dayOfMonth}日，${now.format(WEEKDAY)}" + (count?.let { " | $it" } ?: ""), onBlueFaint, null)
+        brief == Episodes.BriefStatus.NeedsModel -> Triple("选一个模型，才能写今日简报", Spark.colors.muted, { place.over = Place.Over.Assistant() })
+        else -> Triple("${now.monthValue}月${now.dayOfMonth}日，${now.format(WEEKDAY)}" + (count?.let { " | $it" } ?: ""), Spark.colors.muted, null)
     }
     val (words, color, open) = line
     // On the blue all words are white. One that tells of trouble has a sign before it.
     val isTrouble = color == Spark.colors.warm
-    val shown = if (color == onBlueFaint) onBlueFaint else onBlue
+    val shown = if (isTrouble) color else Spark.colors.muted
     Row(Modifier.fillMaxWidth().then(if (open == null) Modifier else Modifier.clickable(role = Role.Button, onClick = open)).heightIn(min = 30.dp),
         Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
         Text((if (isTrouble) "⚠ " else "") + words, Modifier.weight(1f, fill = false), shown, style = Spark.status, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -153,8 +156,8 @@ fun SearchButton(title: String = "搜索", icon: Int = R.drawable.search, open: 
 
 /** One line that leads to another page. */
 @Composable
-fun Entry(title: String, icon: Int? = null, detail: String = "", /** What it is, below its name. */ about: String = "", open: () -> Unit) =
-    Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(horizontal = 21.dp)) {
+fun Entry(title: String, icon: Int? = null, detail: String = "", /** What it is, below its name. */ about: String = "", overview: Boolean = false, open: () -> Unit) =
+    Column(Modifier.widthIn(max = if (overview) Blue.widest else 708.dp).fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(horizontal = if (overview) Blue.margin else 21.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
             if (icon != null) Icon(painterResource(icon), null, Modifier.size(20.dp), Spark.colors.accent)
             Column(Modifier.weight(1f).padding(vertical = if (about.isEmpty()) 0.dp else 9.dp), Arrangement.spacedBy(2.dp)) {
@@ -169,6 +172,8 @@ fun Entry(title: String, icon: Int? = null, detail: String = "", /** What it is,
 
 /** The categories that stand as buttons on the shelf: what they hold is gathered by event or programme. */
 internal val GATHERED = listOf("会议", "播客")
+internal val ShelfFilter.mediaDirectory: String?
+    get() = category.takeIf { it in GATHERED && this == ShelfFilter(category = it) }
 /** The categories as the card of the shelf lists them, under 「稍后再读」. */
 internal val LISTED = listOf("随手记", "剪藏", "论文", "信息", "报告", "简报")
 
@@ -200,11 +205,13 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
     val work = remember(list) { RowWork() }
     if (part.list == ShelfFilter.Collected.CLOUD) return CloudPage(connection, place, covered, siblings(part, connection, place, (facets.value?.lists?.shared ?: 0) > 0))
     // Meetings and programmes stand as such, not every text by itself. Only the library of this phone has all of them at once.
-    val gathered = part.category.takeIf { (it == "会议" || it == "播客") && part == ShelfFilter(category = it) && connection.isLocal }
-    if (gathered != null) return GatheredPages(connection, place, gathered, covered) {
+    val gathered = part.mediaDirectory.takeIf { connection.isLocal }
+    val archive = gathered != null && place.picks["media.archive"] == gathered
+    val back = { if (archive) place.picks.remove("media.archive") else place.open(null); Unit }
+    if (gathered != null && !archive) return GatheredPages(connection, place, gathered, covered) {
         SubTop(part.title, { place.open(null) }, siblings(part, connection, place, (facets.value?.lists?.shared ?: 0) > 0)) { PictureButton(R.drawable.search, "搜索") { place.search(part) } }
     }
-    BackHandler(!covered && connection.hasFacets) { place.open(null) }
+    BackHandler(!covered && connection.hasFacets, onBack = back)
     LaunchedEffect(connection, stamp) { if (connection.hasFacets) connection.facets.load() }
     LaunchedEffect(list, order) {
         if (list.answers("", order)) {
@@ -216,18 +223,21 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
     }
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         val search: @Composable () -> Unit = { PictureButton(R.drawable.search, "搜索") { place.search(part) } }
-        if (connection.hasFacets) key(part.source.isEmpty()) { SubTop(part.title, { place.open(null) }, siblings(part, connection, place, (facets.value?.lists?.shared ?: 0) > 0), search) } else MainTop("书架", search)
+        if (archive) SubTop("全部资料", back, end = search)
+        else if (connection.hasFacets) key(part.source.isEmpty()) { SubTop(part.title, { place.open(null) }, siblings(part, connection, place, (facets.value?.lists?.shared ?: 0) > 0), search) } else MainTop("书架", search)
         Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text(if (state.filter == part) facets.value?.let { count(part, it) }.orEmpty() else "", color = Spark.colors.muted, style = Spark.status)
-            ListMenu(connection, list, place, work)
+            ListMenu(connection, list, place, work, rows)
         }
-        Rows(connection, list, place, rows, Modifier.weight(1f), today = false, work = work, covered = covered, reload = { list.reload(""); connection.refreshGuests() }, empty = {
+        Rows(connection, list, place, rows, Modifier.weight(1f), today = false, work = work, covered = covered, reload = { list.reload(""); connection.refreshGuests() }, groupByDay = look.shelfByDay, empty = {
             when {
                 state.filter.list == ShelfFilter.Collected.UNREAD -> Note("没有未读的文章。")
                 part == ShelfFilter() -> Note("资料库还是空的。", "收录第一篇") { place.over = Place.Over.Add }
                 else -> Note("这里还没有资料。")
             }
-        }, show = { place.shelf = it.key })
+        }, show = { place.shelf = it.key }, above = {
+            if (!connection.isLocal) item("offline shelf") { ShelfOfflineEntry(connection, place, unavailable = state.problem != null) }
+        })
     }
 }
 
@@ -307,13 +317,35 @@ fun SearchField(find: Place.Find, end: () -> Unit) {
     }
     val hint = if (find.isForTopics) "搜索主题" else "搜索" + if (find.scope == ShelfFilter(category = "报告")) "复盘报告" else if (find.scope == ShelfFilter()) "" else find.scope.title.let { if (it[0] < '\u0080') " $it" else it }
     Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp, vertical = 6.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) {
-            Field(find.words, { find.words = it }, hint, Modifier.focusRequester(focus), hint, ground = Spark.colors.side, shape = CircleShape,
-                  keyboard = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search), actions = KeyboardActions(onSearch = { keyboard?.hide() }),
-                  leading = { Icon(painterResource(R.drawable.search), null, Modifier.size(19.dp), Spark.colors.muted) },
-                  trailing = if (find.words.isEmpty()) null else ({ IconButton({ find.words = "" }) { Icon(painterResource(R.drawable.clear), "清空", Modifier.size(18.dp), Spark.colors.muted) } }))
-        }
+        SearchCapsule(find.words, { find.words = it }, hint, Modifier.weight(1f).focusRequester(focus))
         PlainLink("取消", end)
+    }
+}
+
+@Composable
+internal fun SearchCapsule(words: String, change: (String) -> Unit, hint: String, modifier: Modifier = Modifier) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    BasicTextField(
+        value = words, onValueChange = change,
+        modifier = modifier.semantics { contentDescription = hint },
+        singleLine = true, textStyle = Spark.body.copy(color = Spark.colors.ink),
+        cursorBrush = SolidColor(Spark.colors.accent),
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+    ) { input ->
+        val empty = words.isEmpty()
+        Row(Modifier.fillMaxWidth().clip(CircleShape).background(Spark.colors.side)
+            .heightIn(min = Blue.BAR.dp).padding(start = 16.dp, end = if (empty) 16.dp else 0.dp),
+            Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.search), null, Modifier.size(21.dp), Spark.colors.muted)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (empty) Text(hint, color = Spark.colors.muted, style = Spark.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                input()
+            }
+            if (!empty) IconButton({ change("") }) {
+                Icon(painterResource(R.drawable.clear), "清空", Modifier.size(18.dp), Spark.colors.muted)
+            }
+        }
     }
 }
 

@@ -42,6 +42,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -98,6 +100,7 @@ import dev.sparkcloud.spark2.core.usedTags
 /** A page behind 「复盘」. */
 sealed interface Side {
     data object Notes : Side
+    data object RecentReads : Side
     data object Reports : Side
     data object Topics : Side
     /** The topics of one kind, or only those with a single article. */
@@ -123,6 +126,7 @@ sealed interface Side {
     val saved: String
         get() = when (this) {
             Notes -> "notes"
+            RecentReads -> "recent reads"
             Reports -> "reports"
             Topics -> "topics"
             Alike -> "alike"
@@ -144,6 +148,7 @@ sealed interface Side {
             val name = saved.substringAfter(' ', "")
             return when (saved.substringBefore(' ')) {
                 "notes" -> Notes
+                "recent" -> if (name == "reads") RecentReads else null
                 "reports" -> Reports
                 "topics" -> Topics
                 "alike" -> Alike
@@ -204,6 +209,7 @@ fun SidePage(connection: Connection, place: Place, look: Side, covered: Boolean)
     val beside = listOf("读书笔记" to Side.Notes, "复盘报告" to Side.Reports).map { (title, one) -> Sibling(title, one == look) { if (one != look) place.turn(one) } }
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         when (look) {
+            Side.RecentReads -> RecentReads(connection, place) { SubTop("最近阅读", back) }
             Side.Notes -> Noted(connection, place) { SubTop("读书笔记", back, beside) { PictureButton(R.drawable.search, "搜索") { place.search(ShelfFilter(list = ShelfFilter.Collected.NOTES)) } } }
             Side.Reports -> Reports(connection, place, covered) { SubTop("复盘报告", back, beside) { PictureButton(R.drawable.search, "搜索") { place.search(ShelfFilter(category = "报告")) } } }
             Side.Topics -> AllTopics(connection, place) { SubTop("主题", back) { PictureButton(R.drawable.search, "搜索") { place.searchTopics() } } }
@@ -218,6 +224,21 @@ fun SidePage(connection: Connection, place: Place, look: Side, covered: Boolean)
             is Side.Judgement -> JudgementPage(place, look, back)
             is Side.Focus -> if (look.name == Side.Focus.ORGS) OrgPage(connection, place, back) else TopicPage(connection, place, look.name, back)
         }
+    }
+}
+
+@Composable
+private fun ColumnScope.RecentReads(connection: Connection, place: Place, top: @Composable () -> Unit) {
+    val stamp by connection.store.stamp.collectAsStateWithLifecycle()
+    val changes by connection.changes.collectAsStateWithLifecycle()
+    var items by remember(connection) { mutableStateOf<List<ShelfItem>?>(null) }
+    LaunchedEffect(connection, stamp, changes) { items = connection.opened(most = 40) }
+    top()
+    val opened = items
+    Lines {
+        if (opened == null) item { Inset { Working("正在读取…") } }
+        else if (opened.isEmpty()) item { Inset { Note("暂无最近阅读。") } }
+        else items(opened, { it.key }) { item -> Entry(item.title) { place.open = item.key } }
     }
 }
 
@@ -502,24 +523,47 @@ private fun rememberTopics(connection: Connection): Topics? {
 private fun Count(text: String) = Text(text, Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp, vertical = 10.dp), color = Spark.colors.muted, style = Spark.status)
 
 @Composable
-private fun ColumnScope.Lines(content: LazyListScope.() -> Unit) =
-    LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally, content = content)
+private fun ColumnScope.Lines(state: LazyListState = rememberLazyListState(), content: LazyListScope.() -> Unit) =
+    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally, content = content)
 
 @Composable
 private fun TopicRow(topic: Topics.Topic, place: Place, detail: String = "${topic.count}篇") = Entry(topic.name, detail = detail) { place.look(Side.Topic(topic.name)) }
 
+internal enum class TopicOrder(val title: String) {
+    OVERVIEW("概览"), COUNT("篇数"), FRESH("近期新增"),
+}
+
 @Composable
 private fun ColumnScope.AllTopics(connection: Connection, place: Place, top: @Composable () -> Unit) {
     val topics = rememberTopics(connection)
+    val order = place.topicOrder
+    val most = place.topicLimit
     top()
     if (topics == null) return
     Count("${topics.all.size}个")
-    Lines {
+    val sorted = remember(topics, order) {
+        when (order) {
+            TopicOrder.OVERVIEW, TopicOrder.COUNT -> topics.all
+            TopicOrder.FRESH -> topics.all.sortedByDescending { it.fresh }
+        }
+    }
+    Lines(place.topicRows) {
         if (topics.all.isEmpty()) item { Inset { Note("暂无主题。整理文章时会写入标签，也可以在文章的「更多操作」里自己加。") } }
-        if (topics.isSmall) items(topics.all, { it.name }) { TopicRow(it, place) }
-        else {
+        else item("topic order") {
+            Inset {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TopicOrder.entries.forEach { choice -> Choice(choice.title, order == choice) { place.topicOrder = choice } }
+                }
+            }
+        }
+        if (order != TopicOrder.OVERVIEW || topics.isSmall) {
+            items(sorted.take(most), { "topic ${it.name}" }) {
+                TopicRow(it, place, if (order == TopicOrder.FRESH) "新增${it.fresh}篇，共${it.count}篇" else "${it.count}篇")
+            }
+            if (sorted.size > most) item("more topics") { Wide { PlainLink("继续显示，还有${sorted.size - most}个") { place.topicLimit += STEP } } }
+        } else {
             if (topics.latest.isNotEmpty()) item("latest") { SectionTitle("近30天") }
-            items(topics.latest, { it.name }) { TopicRow(it, place, "新增${it.fresh}篇") }
+            items(topics.latest, { "topic ${it.name}" }) { TopicRow(it, place, "新增${it.fresh}篇") }
             item("kinds") { SectionTitle("分类") }
             items(Topics.Kind.entries, { "kind ${it.name}" }) { kind -> Entry(kind.title, detail = "${topics.of(kind).size}个") { place.look(Side.Kind(kind)) } }
         }

@@ -21,10 +21,12 @@ data class ReadingStyle(
     val body: String = TEXT, val heading: String = SYSTEM, val size: Double = 19.0, val line: Double = 1.88, val width: Double = 666.0, val margin: Double = 21.0,
     val headings: Level = Level.NORMAL, val gaps: Level = Level.NORMAL, val justified: Boolean = false,
     /** Headings in the colour of the theme. */
-    val tinted: Boolean = false, val sheet: Sheet = Sheet.THEME,
+    val tinted: Boolean = false, val sheet: Sheet = Sheet.THEME, val customGap: Double? = null,
 ) {
     enum class Sheet(val title: String) { THEME("跟随主题"), CLOUD("云舞白"), WHITE("纯白"), WARM("暖纸"), NIGHT("深色") }
     enum class Level(val title: String, val scale: Double, val gap: Double) { SMALL("小", 0.85, 0.55), NORMAL("标准", 1.0, 1.0), LARGE("大", 1.2, 1.55) }
+
+    val paragraphGap get() = customGap ?: gaps.gap
 
     fun kept(): String = json.encodeToString(this)
 
@@ -36,6 +38,7 @@ data class ReadingStyle(
         val lines = 1.35..2.5
         val widths = 480.0..920.0
         val margins = 12.0..48.0
+        val paragraphGaps = 0.25..2.0
         private val json = Json { encodeDefaults = true }
 
         /** A value that is missing or out of range falls back on its own. */
@@ -50,7 +53,8 @@ data class ReadingStyle(
                 text("body", plain.body), text("heading", plain.heading), number("size", sizes, plain.size), number("line", lines, plain.line),
                 number("width", widths, plain.width), number("margin", margins, plain.margin),
                 choice("headings", Level.entries, plain.headings), choice("gaps", Level.entries, plain.gaps),
-                field("justified")?.booleanOrNull ?: plain.justified, field("tinted")?.booleanOrNull ?: plain.tinted, choice("sheet", Sheet.entries, plain.sheet))
+                field("justified")?.booleanOrNull ?: plain.justified, field("tinted")?.booleanOrNull ?: plain.tinted, choice("sheet", Sheet.entries, plain.sheet),
+                field("customGap")?.doubleOrNull?.takeIf(Double::isFinite)?.coerceIn(paragraphGaps))
         }
     }
 }

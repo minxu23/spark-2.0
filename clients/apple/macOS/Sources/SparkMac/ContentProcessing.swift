@@ -1,5 +1,6 @@
 import Foundation
 import SparkIngestion
+import SparkMobile
 
 struct ContentProcessing {
     struct Reply: Decodable { let text: String }
@@ -120,6 +121,17 @@ struct ContentProcessing {
                   article.legacyEntry == nil, article.originals.count == 1, let item = article.originals.first
             else { throw LibraryIssue.changed }
             try self.init(path:item.key,original:item.value)
+        }
+
+        /// Keep front matter and the document title verbatim. Do not send the user's notes to a model.
+        var clipText: String? {
+            var text = body[...]
+            if let first = text.firstIndex(where: { !$0.isWhitespace }), text[first...].hasPrefix("# ") {
+                guard let end = text[first...].firstIndex(of: "\n") else { return nil }
+                text = text[end...]
+            }
+            guard !text.contains("\n## 读后感"), !text.contains("\n## 我的笔记") else { return nil }
+            return String(text)
         }
 
         func updated(_ summary: String) throws -> String {

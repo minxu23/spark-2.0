@@ -59,6 +59,7 @@ import dev.sparkcloud.spark2.core.Feed
 import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.ShelfFilter
+import dev.sparkcloud.spark2.core.isShared
 import dev.sparkcloud.spark2.core.Subscriptions
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -181,6 +182,9 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
                         val unread = tally?.unread ?: 0
                         if (unread > 0) Text("$unread", Modifier.background(Spark.colors.side, CircleShape).padding(horizontal = 8.dp, vertical = 1.dp).semantics { contentDescription = "${unread}篇未读" },
                                              color = Spark.colors.accent, style = Spark.meta, fontWeight = FontWeight.SemiBold)
+                        IconButton({ check(setOf(feed.id)) }, Modifier.size(48.dp), enabled = state.progress == null) {
+                            Icon(painterResource(R.drawable.refresh), "检查「${feed.title}」", tint = if (state.progress == null) Spark.colors.accent else Spark.colors.muted)
+                        }
                         IconButton({ changing = feed.id }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.more), "「${feed.title}」的设置", tint = Spark.colors.muted) }
                     }
                 }
@@ -231,7 +235,7 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
         PlainButton("退订", Spark.colors.warm) { removing = true }
     }
     if (removing) Question({ removing = false }, { PlainButton("退订", Spark.colors.warm) { removing = false; session.work { subscriptions.remove(feed.id) }; close() } },
-                              dismissButton = { PlainButton("取消") { removing = false } }, title = { Text("退订「${feed.title}」？") }, text = { Text("已经收到的文章会留在资料库里。") })
+                              dismissButton = { PlainButton("取消") { removing = false } }, title = { Text("退订「${feed.title}」？") }, text = { Text((if (session.mac?.isShared(feed) == true) "Mac 和其他同步订阅的设备也会退订。" else "") + "已经收到的文章会留在资料库里。") })
 }
 
 /** The part of the shelf and the group of a subscription. */

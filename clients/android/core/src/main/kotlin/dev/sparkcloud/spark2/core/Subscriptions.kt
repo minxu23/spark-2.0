@@ -63,7 +63,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         }
     }
 
-    enum class Order(val title: String) { NEWEST("最近更新"), NAME("名称"), UNREAD("未读多的在前") }
+    enum class Order(val title: String) { NEWEST("按最近更新"), NAME("按名称"), UNREAD("未读多的在前") }
 
     /** What was found at an address, before the person adds it. */
     class Offer internal constructor(val title: String, val kind: String, val recent: List<String>, internal val address: String, internal val found: FeedSource.Found)
@@ -260,13 +260,22 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         Unit
     }
 
-    /** The articles stay in the library. */
-    suspend fun remove(id: String) {
+    /** Takes over a subscription of the person's own Mac. What its source shows already is old, because the Mac hands its own articles over. */
+    internal suspend fun bring(row: MacShare.Feed): Feed? {
+        val address = row.addresses.firstOrNull()?.let(FeedSource::address) ?: return null
+        val feed = new(row.title, if (row.kind in Feed.KINDS) row.kind else Feed.KINDS.first(), row.group, address, 0).copy(skipsShorts = row.skipsShorts)
+        return if (save(feed)) feed else null
+    }
+
+    /** The articles stay in the library. [tells] is false for what the Mac said itself. */
+    suspend fun remove(id: String, tells: Boolean = true) {
+        val feed = feed(id)
         files.withLock {
             try {
                 disk { java.nio.file.Files.deleteIfExists(file(id).toPath()) }
                 stored -= id
                 _state.update { now -> now.copy(feeds = now.feeds.filter { it.id != id }) }
+                if (tells && feed != null) session.mac?.left(feed)
             } catch (_: IOException) {
                 _state.update { it.copy(problem = "没有退订成功，请再试一次。") }
                 return

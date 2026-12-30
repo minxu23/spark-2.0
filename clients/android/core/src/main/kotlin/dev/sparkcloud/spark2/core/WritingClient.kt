@@ -15,6 +15,7 @@ import kotlinx.serialization.json.encodeToJsonElement
 /** What a phone may change on the service: what is synchronized while the person has that on, and what the person makes public there. */
 internal class WritingClient(private val route: ServiceRoute, private val token: String, private val transport: Transport, private val background: CoroutineContext) {
     private enum class Operation(val key: String) {
+        PREVIEW("preview"), SUBMIT("submit"), PAUSE("pause"), RESUME("resume"), CANCEL("cancel"), RETRY("retry"),
         PUT("put"), ARCHIVE("archive"), RESTORE("restore"), PERSONAL("personal_patch"), READING("reading_save"),
         FOLLOW("public_follow"), SUGGEST("public_suggest"), PUBLISH("publication_publish"), WITHDRAW("publication_withdraw"), COUNT("public_count"),
         RESEARCH_NEW("investment_create"), RESEARCH("investment_write"), VISIT("visit")
@@ -51,25 +52,50 @@ internal class WritingClient(private val route: ServiceRoute, private val token:
     @Serializable
     private class Visit(val since: Long? = null)
 
+    @Serializable private class JobReceipt(val id: String)
+    suspend fun act(id: String, action: JobAction, model: String?) {
+        val operation = when (action) {
+            JobAction.PAUSE -> Operation.PAUSE
+            JobAction.RESUME -> Operation.RESUME
+            JobAction.CANCEL -> Operation.CANCEL
+            JobAction.RETRY -> Operation.RETRY
+        }
+        val payload = mutableMapOf<String, JsonElement>("id" to JsonPrimitive(id))
+        if (model != null && action == JobAction.RETRY) payload["model"] = JsonPrimitive(model)
+        if (call<JobReceipt>(operation, payload).id != id) throw ReadingProblem(Kind.UNREADABLE)
+    }
+
+    suspend fun episodeOffer(video: String): Inbox.EpisodeOffer =
+        call<Inbox.EpisodeOffer>(Operation.PREVIEW, mapOf("video" to JsonPrimitive(video), "allowAudio" to JsonPrimitive(false)))
+            .also { if (it.video != video || it.allowAudio) throw ReadingProblem(Kind.UNREADABLE) }
+
+    suspend fun submitEpisode(request: String, offer: Inbox.EpisodeOffer): String {
+        val fields = mutableMapOf("request" to JsonPrimitive(request), "video" to JsonPrimitive(offer.video),
+            "allowAudio" to JsonPrimitive(false))
+        offer.ownModel?.let { fields["model"] = JsonPrimitive(it) }
+        return call<JobReceipt>(Operation.SUBMIT, fields).id.takeIf(String::isNotBlank)
+            ?: throw ReadingProblem(Kind.UNREADABLE)
+    }
+
     /** Tells the service that the person looks now, and returns when this device came before. Null the first time. */
     suspend fun visit(): Long? = call<Visit>(Operation.VISIT, emptyMap()).since
 
     /** Stores a new private document. The same request with the same content is stored once, however often it is sent. */
-    suspend fun create(id: String, title: String, body: String, category: String, source: String, files: List<NamedFile>) {
-        val written = call<Written>(Operation.PUT, text(id, 0, title, body) + mapOf("category" to JsonPrimitive(category), "source" to JsonPrimitive(source)) +
+    suspend fun create(id: String, title: String, body: String, category: String, source: String, files: List<NamedFile>, request: String = UUID.randomUUID().toString()) {
+        val written = call<Written>(Operation.PUT, text(id, 0, title, body, request) + mapOf("category" to JsonPrimitive(category), "source" to JsonPrimitive(source)) +
             if (files.isEmpty()) emptyMap() else mapOf("attachments" to fields(files)))
         if (written.id != id || written.rev != 1) throw ReadingProblem(Kind.UNREADABLE)
     }
 
     /** Replaces the text of the person's own article and returns the new revision. The service stops sharing it. Attachments stay unless new ones are given. */
-    suspend fun save(id: String, base: Int, title: String, body: String, files: List<NamedFile>?): Int {
-        val written = call<Written>(Operation.PUT, text(id, base, title, body) + if (files == null) emptyMap() else mapOf("attachments" to fields(files)))
+    suspend fun save(id: String, base: Int, title: String, body: String, files: List<NamedFile>?, request: String = UUID.randomUUID().toString()): Int {
+        val written = call<Written>(Operation.PUT, text(id, base, title, body, request) + if (files == null) emptyMap() else mapOf("attachments" to fields(files)))
         if (written.id != id || written.rev <= base) throw ReadingProblem(Kind.UNREADABLE)
         return written.rev
     }
 
-    private fun text(id: String, base: Int, title: String, body: String) = mapOf(
-        "id" to JsonPrimitive(id), "base" to JsonPrimitive(base), "request" to JsonPrimitive(UUID.randomUUID().toString()), "title" to JsonPrimitive(title), "body" to JsonPrimitive(body))
+    private fun text(id: String, base: Int, title: String, body: String, request: String = UUID.randomUUID().toString()) = mapOf(
+        "id" to JsonPrimitive(id), "base" to JsonPrimitive(base), "request" to JsonPrimitive(request), "title" to JsonPrimitive(title), "body" to JsonPrimitive(body))
 
     private suspend fun fields(files: List<NamedFile>) = withContext(background) {
         JsonArray(files.map { JsonObject(mapOf("name" to JsonPrimitive(it.name), "data" to JsonPrimitive(Base64.getEncoder().encodeToString(it.data)), "sha256" to JsonPrimitive(fingerprint(it.data)))) })
@@ -166,10 +192,11 @@ internal class WritingClient(private val route: ServiceRoute, private val token:
             .also { if (it.counting != on) throw ReadingProblem(Kind.UNREADABLE) }
 
     /** Saves the place together with every paragraph note, because the service replaces the whole list. */
-    suspend fun reading(document: ReaderDocument, section: ReadingSection, paragraph: Int): ReaderDocument {
+    suspend fun reading(document: ReaderDocument, section: ReadingSection, paragraph: Int, settled: List<String> = emptyList()): ReaderDocument {
         val receipt = call<Receipt>(Operation.READING, mapOf(
             "kind" to JsonPrimitive(document.kind.key), "id" to JsonPrimitive(document.id), "rev" to JsonPrimitive(document.rev), "version" to JsonPrimitive(document.version),
-            "section" to json.encodeToJsonElement(section), "paragraph" to JsonPrimitive(paragraph), "marks" to json.encodeToJsonElement(document.marks)))
+            "section" to json.encodeToJsonElement(section), "paragraph" to JsonPrimitive(paragraph), "marks" to json.encodeToJsonElement(document.marks)) +
+            if (settled.isEmpty()) emptyMap() else mapOf("settled" to json.encodeToJsonElement(settled)))
         return document.copy(version = receipt.version, section = section, paragraph = paragraph)
     }
 }

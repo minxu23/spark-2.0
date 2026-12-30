@@ -93,7 +93,7 @@ internal fun ReviewRow(project: String, due: ResearchDue, count: Int, open: () -
 
 @Composable
 private fun LineRow(kind: String, state: String, title: String, isWarm: Boolean = false, about: String = "", open: (() -> Unit)?) =
-    Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().then(if (open == null) Modifier else Modifier.clickable(role = Role.Button, onClick = open)).padding(horizontal = 21.dp)) {
+    Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().then(if (open == null) Modifier else Modifier.clickable(role = Role.Button, onClick = open)).padding(horizontal = LocalRowSurface.current.inset)) {
         Column(Modifier.padding(vertical = 14.dp), Arrangement.spacedBy(7.dp)) {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
                 Text(kind, Modifier.weight(1f), if (isWarm) Spark.colors.warm else Spark.colors.ink, style = Spark.meta, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -102,7 +102,7 @@ private fun LineRow(kind: String, state: String, title: String, isWarm: Boolean 
             Text(title, style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 4, overflow = TextOverflow.Ellipsis)
             if (about.isNotEmpty()) Meta(about)
         }
-        HorizontalDivider(color = Spark.colors.rule)
+        RowDivider()
     }
 
 @OptIn(ExperimentalMaterial3Api::class)

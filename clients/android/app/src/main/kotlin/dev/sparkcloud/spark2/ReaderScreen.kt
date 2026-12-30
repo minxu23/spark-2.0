@@ -117,10 +117,12 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import dev.sparkcloud.spark2.core.ArticleBlock
 import dev.sparkcloud.spark2.core.ArticleFacts
 import dev.sparkcloud.spark2.core.ArticleText
 import dev.sparkcloud.spark2.core.Bilingual
 import dev.sparkcloud.spark2.core.Clipper
+import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.Highlight
 import dev.sparkcloud.spark2.core.Kin
@@ -345,15 +347,16 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
             if (page.canTag) entry("标签") { place.over = Place.Over.Tags(page) }
             if (page.item.kind == ResourceKind.DOC) entry("附件") { place.over = Place.Over.Files(page) }
             // A video plays in the app or the browser that the person has for it.
-            state.original?.let { if (WebAddress.video(it) != null) entry("打开原视频") { context.browse(it) } else {
+            state.original?.let { if (WebAddress.video(it) != null) entry("在浏览器打开视频") { context.browse(it) } else {
                 // A page of the home network is for the browser alone.
                 val inside = WebAddress.encrypted(it)
-                if (inside == null) entry("打开原网页") { context.browse(it) } else entry("原网页") { place.over = Place.Over.Web(page, inside) }
+                if (inside == null) entry("在浏览器打开原网页") { context.browse(it) } else entry("原网页") { place.over = Place.Over.Web(page, inside) }
             } }
             if (clipper != null) {
-                if (page.hasWebPictures) entry("把图片存到手机") { session.work { clipper.fetchPictures(page.item.id); page.open() } }
-                entry("编辑") { place.over = Place.Over.Edit(page.item.id) }
+                if (page.hasWebPictures) entry("存下网页里的图片") { session.work { clipper.fetchPictures(page.item.id); page.open() } }
+                entry("编辑标题和正文") { place.over = Place.Over.Edit(page.item.id) }
             }
+            if (page.canEditServiceArticle) entry("编辑服务文章") { place.over = Place.Over.Edit(page.item.id, page) }
             if (clipper != null && session.episodes != null && state.current.isNotEmpty()) entry("追问…") { place.over = Place.Over.Ask(page.item.id) }
             if (clipper != null) session.episodes?.let { EpisodeActions(page, it, { listening = true }) { menu = false } }
             if (!host.isLocal && host.canChoose) {
@@ -370,7 +373,7 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
             }
             // What others own is not handed on from here.
             if (host.isLocal) {
-                entry("分享文章") { state.document?.let { context.share(it.title, state.original?.let { link -> "${it.title}\n$link" } ?: "${it.title}\n\n${it.body}") } }
+                entry(if (state.original == null) "分享文章" else "分享原网页") { state.document?.let { context.share(it.title, state.original?.let { link -> "${it.title}\n$link" } ?: "${it.title}\n\n${it.body}") } }
                 if (state.notesText.isNotEmpty()) entry("分享笔记") { context.share(state.document?.title.orEmpty(), state.notesText) }
                 HorizontalDivider(color = Spark.colors.rule)
                 ItemActions(connection, connection.merged(page.item), place, archived = back) { menu = false }
@@ -439,9 +442,29 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     // The list can only go to the beginning of a row, so one begins where the person was.
     val start = remember(layout) {
         val here = if (state.section == text.section) text else front ?: text
-        page.place(here.section)?.let { here.visible(it, language) }?.let { line -> Spot(here.isFront(line), line) }
+        page.place(here.section)?.let { here.visible(it, language) }?.let { line -> val table = here.lines.getOrNull(line)?.let { here.current.getOrNull(it.block) }?.kind is ArticleBlock.Kind.Table
+            Spot(here.isFront(line), line, if (table && state.jump == null) page.tableFraction else 0f) }
     }
-    val shownText = remember(layout, text.lines) { text.shown(language, start?.takeIf { !it.inDigest }?.line, spoken) }
+    val startLine = start?.takeIf { !it.inDigest }?.line
+    val startBlock = startLine?.let { text.lines.getOrNull(it)?.block }
+    val details = remember(page.item.category, text.current) {
+        if (page.item.category == "会议") text.meetingDetails() else emptyMap()
+    }
+    var showDetails by rememberSaveable(page.item.id) { mutableStateOf(false) }
+    val canFoldDetails = details.isNotEmpty() && startBlock !in details && details.keys.none(text::containsMarks)
+    val clipper = page.host.clipper
+    val clipping = if (clipper == null) false else {
+        val steps by clipper.states.collectAsStateWithLifecycle()
+        steps[page.item.id]?.step?.let { it == Clipper.State.Step.READING } == true
+    }
+    val hidden = buildSet {
+        if (canFoldDetails && !showDetails) addAll(details.keys)
+        if (clipping) text.current.forEachIndexed { index, block ->
+            if (index != startBlock && !text.containsMarks(index) &&
+                (block.kind as? ArticleBlock.Kind.Paragraph)?.text == LocalLibrary.PLACEHOLDER) add(index)
+        }
+    }
+    val shownText = remember(layout, text.lines, hidden) { text.shown(language, startLine, spoken, hidden = hidden) }
     val shownDigest = remember(layout, front?.lines, isUnfolded) { if (isUnfolded) front?.shown(language, start?.takeIf { it.inDigest }?.line, spoken, inDigest = true).orEmpty() else emptyList() }
     val entries = remember(shownText, shownDigest, kin.isEmpty()) {
         buildList {
@@ -461,8 +484,16 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     // The line that folds the summary stays at the top for as long as the summary goes on, and nothing may hide below it.
     val holds by remember(entries, isShort, paging == null) { derivedStateOf { paging == null && unfolded && !isShort && digest != null && rows.firstVisibleItemIndex.let { it in 1 until entries.indexOf(Entry.Line) && (it > 1 || rows.firstVisibleItemScrollOffset > 0) } } }
     val bar = with(density) { BAR.roundToPx() }
-    suspend fun show(spot: Spot?) = rowOf(spot).let { rows.scrollToItem(it, if (spot?.inDigest == true && it > 1 && !isShort && paging == null) -bar else 0) }
-    LaunchedEffect(Unit) { if (start?.inDigest == true) show(start) }
+    suspend fun show(spot: Spot?) {
+        val index = rowOf(spot)
+        val inset = if (spot?.inDigest == true && index > 1 && !isShort && paging == null) bar else 0
+        rows.scrollToItem(index, -inset)
+        if (spot != null && spot.fraction > 0f) {
+            val size = rows.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.size ?: return
+            rows.scrollToItem(index, (size * spot.fraction).toInt() - inset)
+        }
+    }
+    LaunchedEffect(Unit) { if (start?.inDigest == true || (start?.fraction ?: 0f) > 0f) show(start) }
     var settled by remember { mutableStateOf(layout) }
     val focus = LocalFocusManager.current
     LaunchedEffect(layout) {
@@ -487,9 +518,10 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
             val edge = if (holds) line + bar else line
             // The first text that can still be read.
             val item = info.visibleItemsInfo.lastOrNull { it.offset <= edge } ?: return@snapshotFlow null
-            if (isSettled.value) Triple(item.index, item.offset, edge) else null
+            if (isSettled.value) Triple(item.index, item.offset, edge to item.size) else null
         }.collect { found ->
-            val (index, offset, edge) = found ?: return@collect
+            val (index, offset, bounds) = found ?: return@collect
+            val (edge, size) = bounds
             val entry = now.value.getOrNull(index)
             val (whole, summary) = drafts.value
             if (entry == null || entry == Entry.End || entry == Entry.Related || entry == Entry.Line) return@collect
@@ -502,7 +534,11 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
                 else -> pieces[(tops[index]?.find()?.indexOfLast { it + offset <= edge } ?: 0).coerceIn(pieces.indices)].line
             }
             reading = if (inDigest) null else whole.lines.getOrNull(at)?.block
-            page.keepPlace(if (inDigest) summary!!.section else whole.section, at)
+            val draft = if (inDigest) summary!! else whole
+            val block = draft.lines.getOrNull(at)?.block?.let { draft.current.getOrNull(it) }
+            val fraction = if (block?.kind is ArticleBlock.Kind.Table && size > 0)
+                (edge - line - offset).toFloat() / size else 0f
+            page.keepPlace(draft.section, at, fraction)
         }
     }
     // The contents lead to the notes at the end, and whoever goes there did not read the article.
@@ -593,14 +629,19 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
                             Heading(document?.title ?: page.item.title, Spark.article.copy(
                                 color = if (title.tone == Look.Tone.ACCENT) Spark.colors.accent else Spark.colors.ink, fontSize = title.size.sp, lineHeight = (title.size * 1.4f).sp, fontFamily = typeface(title)))
                         }
+                        if (canFoldDetails) {
+                            val caption = details.values.filter(String::isNotEmpty).joinToString(" · ")
+                            PlainButton(if (showDetails) "收起会议信息" else caption.ifBlank { "查看会议信息" }) { showDetails = !showDetails }
+                        }
                         if (text.bilingual != null) Segments(Bilingual.Language.entries, language, { it.title }, choose)
                         state.problem?.let { Note(it, "重试", open) }
                         Trouble(page)
                         if (connection.isLocal && page.item.kind == ResourceKind.DOC) {
                             Clipping(connection, page, place)
                             session.episodes?.let { EpisodeBar(page, it, place) }
-                            ReportSources(page, place)
+                            if (page.host.isLocal) ReportSources(page, place)
                         }
+                        if (!page.host.isLocal) ServiceSources(page, place)
                         if (text.current.isEmpty()) Note("这份资料没有可读的文字。")
                         HorizontalDivider(Modifier.padding(top = 8.dp, bottom = if (digest == null) 20.dp else 0.dp), color = Spark.colors.rule)
                     }
@@ -797,7 +838,7 @@ private sealed interface Entry {
 internal val BAR = 52.dp
 
 /** A line of the text or of the summary. */
-private class Spot(val inDigest: Boolean, val line: Int)
+private class Spot(val inDigest: Boolean, val line: Int, val fraction: Float = 0f)
 
 /** Why notes are not being kept at the moment. */
 @Composable
@@ -950,15 +991,7 @@ fun NotesScreen(page: ReaderPage, place: Place, isBeside: Boolean = false, close
                 }
             }
         }
-        val marks = state.document?.marks.orEmpty()
-        if (marks.isNotEmpty()) SectionTitle("段落批注")
-        marks.forEach { mark ->
-            Panel {
-                state.quote(mark)?.let { Text(it.take(300), color = Spark.colors.muted, maxLines = 4, overflow = TextOverflow.Ellipsis) }
-                Text(mark.note)
-            }
-        }
-        if (marks.isNotEmpty()) Meta("段落批注在 Mac 或网页版写下，这里只能看。")
+        ParagraphPanel(page, state)
         if (state.notesText.isNotEmpty()) PlainButton("分享全部笔记") { context.share(state.document?.title.orEmpty(), state.notesText) }
     }
 }

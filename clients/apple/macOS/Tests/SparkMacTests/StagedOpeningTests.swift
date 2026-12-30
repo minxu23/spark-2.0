@@ -40,6 +40,7 @@ import Testing
         let location = try LibraryLocation(root)
         let session = LibrarySession(defaults: nil)
         session.inspect(root, expected: location)
+        #expect(session.showsWelcomePage && session.opening?.isEmpty == true)
         session.cancel()
         #expect(session.opening == nil && session.workspace.local == nil && !session.busy)
         session.inspect(root, expected: location)
@@ -48,11 +49,17 @@ import Testing
             await Task.yield()
         }
         let article = try #require(session.opening?.first)
+        #expect(session.showsWelcomePage)
         let path = try #require(article.documents.first?.path)
+        session.openingSelection = article.id
+        #expect(!session.showsWelcomePage)
+        session.openingSelection = nil
+        #expect(session.showsWelcomePage)
         session.openingSelection = article.id
         try "替换后的新稿".write(to: root.appendingPathComponent(path), atomically: true, encoding: .utf8)
         while session.busy && start.duration(to: .now) < .seconds(15) { try await Task.sleep(for: .milliseconds(5)) }
         let library = try #require(session.workspace.local)
+        #expect(!session.showsWelcomePage && session.opening == nil)
         #expect(library.articles.count == 180)
         #expect(library.records[path]?.article.sections.first == "替换后的新稿")
         #expect(session.workspace.route.articleID == nil)

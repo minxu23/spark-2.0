@@ -1,0 +1,11 @@
+allprojects { p ->
+    p.plugins.withId("com.android.application") {
+        p.androidComponents.finalizeDsl { dsl ->
+            def suffix = p.providers.gradleProperty("sparkUsbProbeSuffix").getOrElse("cableprobe")
+            if (!(suffix ==~ /cableprobe[a-z0-9]*/)) throw new GradleException("Invalid USB probe suffix")
+            dsl.buildTypes.debug.applicationIdSuffix = "." + suffix
+            dsl.defaultConfig.versionNameSuffix = "-usb-probe"
+            dsl.sourceSets.androidTest.java.srcDir(p.rootProject.file("../../tools/android-usb/device"))
+        }
+    }
+}

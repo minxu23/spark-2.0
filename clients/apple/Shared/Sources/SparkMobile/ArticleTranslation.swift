@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 
 /// Puts a Chinese translation below every paragraph of an article, after Spark 1.0 (`ClipTranslate.swift`, d894c42).
 /// The prompt is taken over word by word. Pictures, code, tables and formulas stay as they are, and so does every original.
@@ -113,7 +114,7 @@ public enum ArticleTranslation {
     }
 
     /// How many paragraphs have no translation yet.
-    static func missing(_ text: String) -> Int { pieces(text).count(where: \.wants) }
+    public static func missing(_ text: String) -> Int { pieces(text).count(where: \.wants) }
 
     /// The same text with translations, which are named by the places of their pieces.
     public static func joined(_ pieces: [Piece], _ translations: [Int: String]) -> String {
@@ -124,6 +125,41 @@ public enum ArticleTranslation {
             let gap = place + 1 < pieces.count && piece.gap.count { $0 == "\n" } < 2 ? "\n\n" : piece.gap
             return piece.original + "\n\n" + quote + gap
         }.joined()
+    }
+
+    public static func sourceLanguage(_ text: String) -> String {
+        let sample = text.prefix(12000).split(whereSeparator: \.isNewline).filter {
+            !$0.hasPrefix(">") && !$0.hasPrefix("![") && !$0.hasPrefix("# ")
+        }.joined(separator: "\n").replacing(/https?:\/\/\S+/, with: " ")
+        return NLLanguageRecognizer.dominantLanguage(for: sample)?.rawValue ?? "und"
+    }
+
+    /// Keep the numbered batches and paragraph validation identical on Mac and phone.
+    public static func translatedBody(_ body: String, ask: @escaping @Sendable (String, String) async throws -> String) async throws -> String {
+        let parts = pieces(body), places = parts.indices.filter { parts[$0].wants }
+        guard !places.isEmpty else { return body }
+        let sources = places.map { parts[$0].source }
+        guard sources.allSatisfy({ $0.count <= 12000 }), sources.joined().count <= 120000 else {
+            throw ModelClient.Failure("文章过长，未进行翻译。")
+        }
+        let language = sourceLanguage(sources.joined(separator: "\n"))
+        let name = language == "und" ? "外文" : SpeechScript.langName(language)
+        let (answers, failure) = try await SpeechScript.translated(sources, langName: name, batch: batch,
+            prompt: { $0 }, ask: { numbered, _, _ in
+                try await ask(prompt("", from: name), numbered)
+            })
+        try Task.checkCancellation()
+        if let failure { throw failure }
+        var translations = [Int:String]()
+        for (i, place) in places.enumerated() {
+            guard let answer = answers[i + 1], fits(answer, parts[place]),
+                  !answer.contains("!["), !answer.contains("%%"), !answer.contains("=="),
+                  !answer.contains("[^note-"), !answer.contains("<!--") else {
+                throw ModelClient.Failure("译文不完整，未修改原文。")
+            }
+            translations[place] = SpeechScript.zhPunctuation(answer)
+        }
+        return joined(parts, translations)
     }
 
     /// The article without the translations below its paragraphs. A model gets every sentence once.

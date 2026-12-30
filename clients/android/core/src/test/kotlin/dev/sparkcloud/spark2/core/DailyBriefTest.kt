@@ -89,7 +89,7 @@ class DailyBriefTest {
         assertEquals(listOf("b", "a"), brief.sources)
         val edition = session.card()!!
         assertEquals(Edition.Kind.BRIEF, edition.kind)
-        assertEquals("电网排队变长[1]。储能在补位[2][1]。", edition.words)
+        assertEquals("电网排队变长[1]。储能在补位[2]。", edition.words)
         session.add("c", "丙", hoursAgo = 0)
         write(session)
         assertEquals(1, asked.size)
@@ -102,6 +102,19 @@ class DailyBriefTest {
         val next = session(null)
         write(next)
         assertEquals(1, asked.size)
+    }
+
+    @Test fun cardOnlyKeepsTwoDistinctSourcedSentences() {
+        val lead = "接入延期[1][2]。接入延期[2]。新规发布[3]。第三件事[4]。无来源。"
+        val (card, rest) = PhoneBrief.cardLead(lead, setOf(1, 2, 3, 4))
+        assertEquals("接入延期[1]。新规发布[3]。", card)
+        assertTrue("第三件事[4]" in rest && "无来源" in rest)
+        assertEquals("", PhoneBrief.cardLead("标错数字[9]。不完整[1]", setOf(1)).first)
+        assertEquals("", PhoneBrief.cardLead("长".repeat(59) + "[1]。", setOf(1)).first)
+        assertEquals(setOf(2), PhoneBrief.sources("正文[2]。[9](https://example.com)"))
+        assertEquals("甲[2]。乙[2]。", PhoneBrief.cardLead("甲[2]。乙[2]。", setOf(2)).first)
+        val excerpt = PhoneBrief.sourcedExcerpt("无引用。" + "长".repeat(62) + "[2]。另一个来源[1]。", setOf(1, 2))
+        assertEquals("长".repeat(57) + "…[2]", excerpt)
     }
 
     @Test fun nothingNewCostsNothing() = runTest {

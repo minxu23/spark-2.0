@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -32,15 +34,27 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import dev.sparkcloud.spark2.core.DocumentEditor
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.MobileSession
 
 @Composable
-fun MineScreen(session: MobileSession, connection: Connection, place: Place, add: () -> Unit) {
-    Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        MainTop("我的")
-        Page(Modifier.weight(1f)) { Panels(session, connection, place, add) }
+fun MineScreen(session: MobileSession, connection: Connection, place: Place, add: () -> Unit) = OverviewColors {
+    Column(Modifier.fillMaxSize().background(Spark.colors.paper), horizontalAlignment = Alignment.CenterHorizontally) {
+        val frame = Modifier.widthIn(max = Blue.widest).fillMaxWidth().padding(horizontal = Blue.margin)
+        Row(frame.padding(start = Blue.opticalInset, top = Blue.titleTop(Blue.wide)).heightIn(min = 51.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("我的", Modifier.weight(1f).semantics { heading() }, style = Blue.title)
+            LocalTop.current.button?.let { Buttons { it() } }
+        }
+        Column(frame.weight(1f).verticalScroll(rememberScrollState()).padding(top = 21.dp, bottom = 21.dp + LocalRoom.current),
+            Arrangement.spacedBy(20.dp)) { Panels(session, connection, place, add) }
     }
 }
 
@@ -54,7 +68,7 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
     val sync = session.librarySync.collectAsStateWithLifecycle().value?.state?.collectAsStateWithLifecycle()?.value
     LaunchedEffect(connection) { if (connection.hasFacets) connection.facets.load() }
     Text(listOfNotNull("本机资料库", total?.let { "${it}篇" }, service?.service?.title?.let { if (sync?.isOn == true && sync.problem == null && sync.last != null) "已与 $it 同步" else "已连接 $it" },
-                    session.mac?.state?.collectAsStateWithLifecycle()?.value?.takeIf { it.isPaired && it.last != null && it.problem == null }?.let { "已与 Mac 同步" }).joinToString("，"), color = Spark.colors.muted, style = Spark.status)
+                    session.mac?.state?.collectAsStateWithLifecycle()?.value?.takeIf { it.isPaired && it.last != null && it.problem == null }?.let { "已与 Mac 同步" }).joinToString("，"), Modifier.padding(start = Blue.opticalInset), color = Spark.colors.muted, style = Spark.status)
     notice?.let { Note(it) }
     LibrarySyncQuestion(session)
     service?.let { NoteSyncQuestion(it) }
@@ -69,22 +83,39 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
     // Changes to what the service has, which go there when it answers again.
     val waiting = service?.let { now -> now.store.stamp.collectAsStateWithLifecycle().value; now.sync.waiting }
     Group("内容") {
+        if (session.inbox != null) Line("收件箱") { place.over = Place.Over.Inbox }
         Line("订阅", feeds?.let { "${it}个" }.orEmpty()) { place.over = Place.Over.Feeds }
         Line("整理任务", jobs?.let { if (it == 0) "无" else "${it}个" }.orEmpty()) { place.over = Place.Over.Jobs }
         if (waiting != null) Line("待提交", if (waiting == 0) "无" else "${waiting}篇")
+        service?.takeIf { it.tasks.available }?.let { remote -> Line("任务中心", remote.service.title) { place.over = Place.Over.Tasks(remote) } }
+        if (connection.isLocal) session.library?.let { IntroductionPicker(it, place) }
         Line("保险箱") { place.over = Place.Over.Vault }
         Line("废纸篓") { place.over = Place.Over.Trash }
+    }
+    service?.let { remote ->
+        var drafts by remember(service) { mutableStateOf(emptyList<DocumentEditor.ServiceDraft>()) }
+        var showDrafts by remember(service) { mutableStateOf(false) }
+        LaunchedEffect(service, place.over) { drafts = DocumentEditor.drafts(remote) }
+        if (drafts.isNotEmpty()) Group("服务草稿") {
+            Line(if (showDrafts) "收起草稿" else "查看草稿", "${drafts.size}篇") { showDrafts = !showDrafts }
+            if (showDrafts) drafts.forEach { draft ->
+                Line(draft.title) { place.over = Place.Over.Edit(draft.id, service = remote) }
+            }
+        }
     }
     Group("设置") {
         Line("阅读与外观") { place.over = Place.Over.Style }
         Line("助手与模型") { place.over = Place.Over.Assistant() }
         Line("联网与花费") { place.over = Place.Over.Spending }
     }
+    session.openLibrary()?.let { NoteManagement(it) }
     LibrarySyncPanel(session)
     val now = service
     when {
         now != null -> {
             NoteSyncPanel(now)
+            NoteManagement(now)
+            OfflinePanel(session, now, place)
             ServicePanel(session, now, add)
         }
         restoring -> Panel { Working("正在连接上次的服务…") }
@@ -100,18 +131,18 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
     }
     MacPanel(session, add)
     Group("关于") {
-        Line("版本", BuildConfig.VERSION_NAME)
+        Line("版本", "${BuildConfig.VERSION_NAME} Beta ${BuildConfig.VERSION_CODE}")
         Line("占用空间", size?.let { bytesText(it.bytes) }.orEmpty())
         if (connection.isLocal) Line("清理没有用到的文件") { place.over = Place.Over.Cleanup }
         Line("开源许可") { place.over = Place.Over.Licenses }
     }
-    Meta("本机资料库存在这台手机上，不会随手机备份。卸载 Spark 会一起删除，已经同步到服务的仍在服务上。")
+    Meta("本机资料库存在这台手机上，不会随手机备份。卸载 Spark 会一起删除，已经同步到服务的仍在服务上。", Modifier.padding(start = Blue.opticalInset))
 }
 
 /** Lines that belong together, under a small title. */
 @Composable
 private fun Group(title: String, content: @Composable () -> Unit) = Column {
-    Text(title, Modifier.padding(start = 14.dp, bottom = 7.dp).semantics { heading() }, color = Spark.colors.muted, style = Spark.note)
+    Text(title, Modifier.padding(start = Blue.opticalInset, bottom = 7.dp).semantics { heading() }, color = Spark.colors.muted, style = Spark.note)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Spark.colors.soft)) { content() }
 }
 
@@ -139,8 +170,8 @@ private fun ServicePanel(session: MobileSession, service: Connection, add: () ->
         Fact("工作空间", service.info.workspace.take(8))
         Fact("身份", service.info.roleTitle)
         Fact("授权到期", expiry)
-        Meta(if (service.sync.isPossible) "服务上的文章可以在这里划线、写笔记。要改正文，请先打开资料库同步。" else "这个身份或这个版本的服务只能阅读。")
-        Toggle("在这台设备上保持连接", "打开后，凭据加密存在这台设备上，不会备份或转移到其他手机。没有打开资料库同步时，服务上的文章不会保存在手机上。", remembers, change = session::setRemember)
+        Meta(if (service.info.mayWrite) "打开自己可编辑的文章，在「更多操作」里选择「编辑服务文章」。未保存的修改可在「服务草稿」里继续写。" else "这个身份或这个版本的服务只能阅读。")
+        Toggle("在这台设备上保持连接", "打开后，凭据加密存在这台设备上，不会备份或转移到其他手机。离线文章和编辑草稿会保存在本机。", remembers, change = session::setRemember)
         PlainButton("连接其他服务", run = add)
         PlainButton("断开连接", Spark.colors.warm) { leaving = true }
     }
@@ -184,4 +215,34 @@ fun LicensesScreen(close: () -> Unit) {
             Text(remember(part) { (part.license?.let(context.resources::openRawResource) ?: context.assets.open(part.asset)).bufferedReader().use { it.readText() } }, style = Spark.meta)
         }
     }
+}
+
+@Composable
+private fun IntroductionPicker(library: LocalLibrary, place: Place) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var message by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && uri.scheme == "content" && !busy) {
+            busy = true
+            scope.launch {
+                try {
+                    library.importIntroductions { requireNotNull(context.contentResolver.openInputStream(uri)) }
+                    place.gathered.clear()
+                    message = "已更新本机介绍。"
+                } catch (stop: CancellationException) {
+                    throw stop
+                } catch (_: Exception) {
+                    message = "导入失败，原介绍已保留。请选择不超过 1 MB 的 UTF-8 介绍文件。"
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+    Line("播客和会议介绍", if (busy) "导入中…" else "导入 JSON") {
+        if (!busy) picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+    }
+    if (message.isNotEmpty()) Meta(message)
 }

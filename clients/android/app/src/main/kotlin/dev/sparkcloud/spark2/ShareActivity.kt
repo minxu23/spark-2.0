@@ -158,7 +158,7 @@ private fun SheetHead(name: String, close: () -> Unit) = Box(Modifier.fillMaxWid
 
 /** The one button that is filled. */
 @Composable
-private fun SaveButton(words: String, enabled: Boolean, run: () -> Unit) =
+internal fun SaveButton(words: String, enabled: Boolean, run: () -> Unit) =
     Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).alpha(if (enabled) 1f else 0.4f).clip(RoundedCornerShape(16.dp)).background(Spark.colors.accent)
             .clickable(enabled, role = Role.Button, onClick = run), Alignment.Center) {
         Text(words, color = onAccent(), style = Spark.body, fontWeight = FontWeight.SemiBold)
@@ -206,6 +206,23 @@ private fun Form(library: Connection, incoming: Incoming, close: () -> Unit, nam
                 } catch (failed: LocalLibrary.Problem) {
                     problem = failed.words
                     saving = false
+                }
+            }
+        }
+        session.inbox?.takeIf { !incoming.isEmpty && !saving }?.let { inbox ->
+            PlainButton("放入收件箱") {
+                saving = true
+                scope.launch {
+                    try {
+                        inbox.collect(Clip(title.trim().ifEmpty { incoming.title }, incoming.address, incoming.text,
+                            remark.trim(), incoming.files, id))
+                        close()
+                    } catch (failure: Exception) {
+                        if (failure is kotlinx.coroutines.CancellationException) throw failure
+                        problem = "没有存入收件箱。请检查本机存储后重试。"
+                    } finally {
+                        saving = false
+                    }
                 }
             }
         }

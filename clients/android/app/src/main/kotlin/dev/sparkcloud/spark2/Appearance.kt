@@ -34,7 +34,7 @@ import kotlinx.coroutines.withContext
 
 /** The day or the night, for the whole app. */
 enum class DayNight(val title: String) {
-    SYSTEM("跟随系统"), LIGHT("浅色"), DARK("深色");
+    SYSTEM("跟随系统"), LIGHT("云淡风轻"), DARK("夜黑风高");
 
     fun isNight(system: Boolean) = if (this == SYSTEM) system else this == DARK
 }
@@ -42,7 +42,6 @@ enum class DayNight(val title: String) {
 /** How this phone shows Spark. It belongs to the device and not to an account. */
 class Appearance(private val kept: SharedPreferences, val fonts: FontShelf) {
     private var reading by mutableStateOf(ReadingStyle.of(kept.getString("reading", null)))
-    private var colors by mutableStateOf(Palette.entries.firstOrNull { it.name == kept.getString("palette", null) } ?: Palette.CLOUD)
     private var chosen by mutableStateOf(DayNight.entries.firstOrNull { it.name == kept.getString("look", null) } ?: DayNight.SYSTEM)
     private var words by mutableStateOf(Bilingual.Language.entries.firstOrNull { it.name == kept.getString("language", null) } ?: Bilingual.Language.BOTH)
 
@@ -58,9 +57,8 @@ class Appearance(private val kept: SharedPreferences, val fonts: FontShelf) {
         }
     }
 
-    var palette: Palette
-        get() = colors
-        set(new) { colors = new; kept.edit().putString("palette", new.name).apply() }
+    // Older colour choices are kept in preferences for a possible return of those themes.
+    val palette: Palette get() = Palette.CLOUD
     var look: DayNight
         get() = chosen
         set(new) { chosen = new; kept.edit().putString("look", new.name).apply() }

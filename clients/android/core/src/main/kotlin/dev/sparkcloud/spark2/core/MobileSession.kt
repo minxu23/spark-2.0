@@ -41,6 +41,7 @@ class Connection internal constructor(
     internal val writer = WritingClient(client.route, token, client.transport, session.background)
     /** Brings the notes and choices of a service here and back. */
     val sync = ReadingSync(this)
+    val tasks = ServiceTasks(this)
     /** The public directory and the square, on a Cloud that opens them to phones. */
     val square: Square? = if (isLocal || !info.publicSources) null else Square(this)
     /** The items as the service listed them last. */
@@ -75,6 +76,7 @@ class Connection internal constructor(
 
     /** One article is not there any more. */
     internal fun withdraw(key: ShelfItem.Key) {
+        if (!isLocal && !ended && key.kind == ResourceKind.DOC) session.offline.remove(key.id)
         (listOf(today) + lists.values + searches.values).forEach { it.remove(key) }
         _picks.value = _picks.value?.filter { it.item.key != key }
     }
@@ -176,7 +178,10 @@ class Connection internal constructor(
 
     /** The person saved this article here, which made it private. */
     internal fun renamed(key: ShelfItem.Key, title: String, rev: Int) {
-        known[key]?.let { known[key] = it.copy(title = title, rev = rev, updated = session.now(), shared = false) }
+        // The next document or list answer supplies the stored timestamp.
+        val item = known[key] ?: return
+        if (rev < item.rev) return
+        known[key] = item.copy(title = title, rev = rev, shared = false)
     }
 
     private fun known(key: ShelfItem.Key): ShelfItem? = known[key] ?: ((lists.values + searches.values).map { it.state.value.items } + listOf(today.state.value.items, brief.state.value.value?.let { it.items + listOfNotNull(it.edition) }.orEmpty()))
@@ -378,6 +383,10 @@ class Connection internal constructor(
     suspend fun known(address: String): ShelfItem? = try { library?.known(address) } catch (_: LocalLibrary.Problem) { null }
 
     fun editor(id: String): DocumentEditor? = library?.let { DocumentEditor(id, this, it) }
+    fun serviceDraftEditor(id: String): DocumentEditor? = session.library?.takeIf {
+        !ended && !isLocal && info.mayWrite && session.connection.value === this
+    }?.let { DocumentEditor(id, this, it, remote = true) }
+
 
     /** Returns what went wrong. */
     suspend fun setArchived(id: String, archived: Boolean): String? = whole {
@@ -483,8 +492,11 @@ class MobileSession(
     internal val standalone: Standalone? = null,
     /** Where the credential of the person's own Mac lies. Without it there is no sync with a Mac. */
     macStore: DeviceStore? = null,
+    private val personalTransport: Transport = transport,
     internal val now: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
+    val offline = OfflineShelf(notes, now)
+
     sealed interface Pairing {
         /** The person still has to agree. Nothing was sent. */
         class Confirm(val link: PairingLink) : Pairing
@@ -529,6 +541,8 @@ class MobileSession(
     // The library of this phone
 
     val library: LocalLibrary? get() = standalone?.library
+    val inbox: Inbox? by lazy { library?.let { Inbox(this, File(it.root, "Inbox")) } }
+
     private var local: Connection? = null
     /** The subscriptions of this phone. */
     val subscriptions: Subscriptions? = standalone?.let { Subscriptions(it.library, it.feeds, this) }
@@ -545,7 +559,7 @@ class MobileSession(
     val research: Research? get() = studies.takeIf { library != null || it.service != null }
 
     /** Keeps the library of this phone and that of the person's own Mac alike. */
-    val mac: MacSync? = if (standalone == null || macStore == null) null else MacSync(this, standalone.library, macStore, transport)
+    val mac: MacSync? = if (standalone == null || macStore == null) null else MacSync(this, standalone.library, macStore, personalTransport)
 
     private val _librarySync = MutableStateFlow<LibrarySync?>(null)
     /** Keeps the library of this phone and the connected service alike. */
@@ -708,7 +722,8 @@ class MobileSession(
         }
         work = scope.launch {
             try {
-                val paired = ReadingClient.pair(link, name.ifEmpty { "手机" }, chosen, transport, background)
+                val channel = if (link.service == ServiceMode.PERSONAL) personalTransport else transport
+                val paired = ReadingClient.pair(link, name.ifEmpty { "手机" }, chosen, channel, background)
                 if (link.service == ServiceMode.PERSONAL) waitForMac(paired.client, paired.token, paired.status)
                 else wait(paired.client, paired.token, link.service, paired.status, remember)
             } catch (problem: ReadingProblem) {
@@ -748,8 +763,8 @@ class MobileSession(
             try {
                 status = client.status()
             } catch (problem: ReadingProblem) {
-                if (!problem.endsSession) continue
-                val late = status.state == PairingStatus.State.WAITING && status.expires < now()
+                val late = status.state == PairingStatus.State.WAITING && status.expires <= now()
+                if (!late && !problem.endsSession) continue
                 return endPairing(if (late) "等待确认已超过五分钟。请在 Mac 上重新生成二维码。" else "配对请求已失效。请在 Mac 上重新生成二维码。")
             }
         }
@@ -811,6 +826,7 @@ class MobileSession(
         ReadingStore.dropQuotes(notes, scope, except = identity)
         val new = Connection(client, token, info, service, status.expires, this, ReadingStore(notes, identity, scope, background))
         new.store.meet(client.route.place)
+        offline.attach(new, remember && _remembers.value)
         _connection.value = new
         choose()
         waiting = null
@@ -890,7 +906,7 @@ class MobileSession(
 
     fun restore() {
         if (_connection.value != null || work != null) return
-        val saved = store.load() ?: return
+        val saved = store.load() ?: return offline.clear()
         _restoring.value = true
         _restoreProblem.value = null
         _remembers.value = true
@@ -917,16 +933,34 @@ class MobileSession(
                     work = null
                     return@launch restore()
                 } else if (problem.isExpiry) {
+                    offline.clear()
                     // Kept, so that a new pairing gives this device back.
                     _remembers.value = false
                     _notice.value = EXPIRED
                 } else if (problem.endsSession) {
                     store.clear()
+                    offline.clear()
                     ReadingStore.dropQuotes(notes, scope)
                     _remembers.value = false
                     _notice.value = ENDED
                 } else {
-                    _restoreProblem.value = message(problem)
+                    val cached = if (problem.kind == ReadingProblem.Kind.UNREACHABLE || problem.isLost) offline.resume(saved) else null
+                    if (cached != null && (cached.entries.isNotEmpty() || withContext(background) {
+                            DocumentEditor.hasDraft(library, saved, cached.info)
+                        }) &&
+                        cached.expires > now() && offline.on.value && store.load() == saved && _connection.value == null) {
+                        val info = cached.info
+                        val identity = ReadingStore.Identity(saved.service.key, info.workspace, info.member)
+                        val offlineConnection = Connection(client, saved.token, info, saved.service, cached.expires, this@MobileSession,
+                            ReadingStore(notes, identity, scope, background))
+                        offlineConnection.store.meet(saved.route.place)
+                        _connection.value = offlineConnection
+                        choose()
+                        offlineConnection.sync.start()
+                        startLibrarySync(offlineConnection)
+                        welcome(offlineConnection)
+                        _notice.value = if (cached.entries.isEmpty()) "当前离线，可在「我的」里继续写服务草稿。" else "当前离线，可在「我的」里打开已保存的文章。"
+                    } else _restoreProblem.value = message(problem)
                 }
             }
             work = null
@@ -934,6 +968,7 @@ class MobileSession(
     }
 
     fun setRemember(on: Boolean) {
+        if (!on) offline.clear()
         val connection = _connection.value ?: return
         if (on) {
             _remembers.value = store.save(SavedDevice(connection.service, connection.route, connection.token))
@@ -971,6 +1006,7 @@ class MobileSession(
         }
         stopLibrarySync()
         local?.dismiss()
+        offline.clear()
         _connection.value?.end(keepsQuotes = isExpired)
         if (!isExpired) ReadingStore.dropQuotes(notes, scope)
         _connection.value = null
