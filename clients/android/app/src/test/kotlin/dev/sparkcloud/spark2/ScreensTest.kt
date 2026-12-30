@@ -3714,7 +3714,21 @@ let x = 1
             waitFor(if (meeting) "1 场会议" else "2 档节目")
             screen.onAllNodesWithText(if (meeting) "OCP Summit 2026" else "show.example.net")[0].performClick()
             waitFor(if (meeting) "搜索这场会议" else "搜索节目内容")
+            val header = screen.onNodeWithTag("media-detail-title").fetchSemanticsNode().boundsInRoot
+            val up = screen.onNodeWithContentDescription("返回").fetchSemanticsNode().boundsInRoot
+            assertTrue("header overlaps return button", header.top >= up.bottom)
+            screen.onNodeWithTag("media-detail-cover").assertDoesNotExist()
             capture(if (meeting) "meeting" else "program")
+            if (!meeting) {
+                screen.onNodeWithText("固定").performClick()
+                waitFor("取消固定")
+                screen.onNodeWithText("取消固定").performClick()
+                waitFor("固定")
+                screen.onNodeWithText("选材").performClick()
+                waitFor("搜索本节目单集")
+                back()
+                waitFor("搜索节目内容")
+            }
             back()
             waitFor(if (meeting) "按会议" else "按节目")
             back()

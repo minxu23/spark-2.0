@@ -353,3 +353,16 @@ internal fun ColumnScope.MediaShelf(connection: Connection, place: Place, catego
         }
     }
 }
+
+@Composable
+internal fun MediaTitle(group: Gathering, meeting: Boolean, open: (Talk) -> Unit, action: @Composable () -> Unit) {
+    BrainBlock {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Text(group.media.series.ifBlank { group.name }, Modifier.weight(1f).testTag("media-detail-title"),
+                style = Spark.heading.copy(fontSize = 23.sp, lineHeight = 33.sp))
+            action()
+        }
+        group.overview?.let { PlainLink(if (meeting) "阅读大会总结" else "阅读节目总结") { open(it) } }
+        if (meeting && group.introduction.focus.isBlank() && group.about.isNotBlank()) Meta(group.about)
+    }
+}

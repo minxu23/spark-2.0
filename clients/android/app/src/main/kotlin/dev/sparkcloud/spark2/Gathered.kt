@@ -128,7 +128,7 @@ internal fun GatheredPages(connection: Connection, place: Place, category: Strin
                 BackHandler(!covered) { back() }
                 val tab = remember { place.tab }
                 Picking(place, choice, category + name, covered) { place.tab == tab && place.gathering == name }
-                SubTop(if (category == "会议") "会议" else "", back)
+                SubTop(if (category == "会议" || Spark.colors.isCloudPalette) category else "", back)
                 if (group == null) Inset { if (groups == null) Working("正在读取…") else Note(if (category == "会议") "这场会议已经不在资料库里。" else "这个节目已经不在资料库里。") }
                 else if (category == "会议" && track != null) TrackPage(connection, place, group, track)
                 else key(group.name) {
@@ -291,12 +291,12 @@ private fun ColumnScope.MediaCollection(
 }
 
 /** A list under its months, [PAGE] at a time. */
-private fun LazyListScope.months(connection: Connection, place: Place, all: List<Talk>, unit: String, choice: DownloadChoice? = null, facts: (Talk) -> List<String>) {
+private fun LazyListScope.months(connection: Connection, place: Place, all: List<Talk>, unit: String, choice: DownloadChoice? = null, monthly: Boolean = true, facts: (Talk) -> List<String>) {
     val shown = all.take(place.shown)
     var month = ""
     for (talk in shown) {
         val of = Gatherings.month(talk.moment)
-        if (of != month) { month = of; item("month $of ${talk.key}") { Heading(of) } }
+        if (monthly && of != month) { month = of; item("month $of ${talk.key}") { Heading(of) } }
         item("talk ${talk.key}") { TalkRow(connection, place, talk, facts(talk), choice = choice) }
     }
     more(place, all.size, unit)
@@ -322,22 +322,28 @@ internal fun TalkRow(connection: Connection, place: Place, talk: Talk, extra: Li
     val isHere = !LibrarySync.canTake(talk.item)
     val isDone = onPhone(talk.item)
     val canAct = !picks && connection.canChoose(item)
-    val facts = (extra + Gatherings.length(talk.seconds) + if (picks && isDone) "已下载" else "").filter { it.isNotEmpty() }.joinToString("，")
-    Box((if (recentSource == null) Modifier.widthIn(max = 708.dp) else Modifier).fillMaxWidth().background(if (place.isRoomy && place.open == item.key) Spark.colors.side else Color.Transparent).finger { finger = it }) {
+    val compact = Spark.colors.isCloudPalette && recentSource == null
+    val details = if (compact) listOfNotNull(number?.toString(), talk.by) + extra else extra
+    val facts = (details + Gatherings.length(talk.seconds) + if (picks && isDone) "已下载" else "").filter { it.isNotEmpty() }.joinToString("，")
+    Box((if (recentSource == null) Modifier.widthIn(max = Blue.widest) else Modifier).fillMaxWidth().background(if (place.isRoomy && place.open == item.key) Spark.colors.side else Color.Transparent).finger { finger = it }) {
         Column(Modifier.alpha(if (picks && isHere) 0.55f else 1f)
                    .then(if (picks) Modifier.toggleable(choice!!.has(listOf(talk.item)), !isHere, Role.Checkbox) { choice.toggle(listOf(talk.item)) }
                          else Modifier.combinedClickable(role = Role.Button, onLongClickLabel = if (canAct) "更多操作" else null, onLongClick = if (canAct) ({ menu = true }) else null) { openMedia(connection, place, talk) })
-                   .semantics { stateDescription = if (isRead) "已读" else "未读" }.padding(horizontal = if (recentSource == null) 21.dp else 20.dp)) {
+                   .semantics { stateDescription = if (isRead) "已读" else "未读" }.padding(horizontal = if (compact) Blue.margin else if (recentSource == null) 21.dp else 20.dp)) {
             Row(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 14.dp), Arrangement.spacedBy(12.dp)) {
                 if (picks) PickMark(choice!!.has(listOf(talk.item)))
-                if (number != null) Text("$number", Modifier.widthIn(min = 22.dp).padding(top = 3.dp), Spark.colors.muted, style = Spark.status)
+                if (!compact && number != null) Text("$number", Modifier.widthIn(min = 22.dp).padding(top = 3.dp), Spark.colors.muted, style = Spark.status)
                 Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
                     Text(talk.title, style = Spark.row, fontWeight = if (isRead) FontWeight.Normal else FontWeight.Medium, color = if (isRead) Spark.colors.muted else Spark.colors.ink,
                          maxLines = if (LocalDensity.current.fontScale >= 1.3f) Int.MAX_VALUE else if (recentSource == null) 3 else 2, overflow = TextOverflow.Ellipsis)
-                    if (talk.by.isNotEmpty()) Text(talk.by, color = Spark.colors.muted, style = Spark.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!compact && talk.by.isNotEmpty()) Text(talk.by, color = Spark.colors.muted, style = Spark.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (recentSource != null) Meta(listOfNotNull(recentSource, talk.track, day, facts.takeIf { it.isNotBlank() },
                         "已星标".takeIf { item.starred == true }, "稍后再读".takeIf { item.later == true }).joinToString(" · "))
-                    else if (facts.isNotEmpty()) Meta(facts)
+                    else if (compact) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (facts.isNotEmpty()) Text(facts, Modifier.weight(1f), Spark.colors.muted, style = Spark.meta,
+                            maxLines = if (LocalDensity.current.fontScale >= 1.3f) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
+                        if (item.starred == true) androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(R.drawable.star_on), "已加星标", Modifier.size(14.dp), Color.Unspecified)
+                    } else if (facts.isNotEmpty()) Meta(facts)
                 }
             }
             HorizontalDivider(color = Spark.colors.rule)
@@ -389,7 +395,7 @@ private fun Choices(all: List<String>, chosen: Int, choose: (Int) -> Unit) =
 @Composable
 private fun Segments(all: List<String>, chosen: Int, choose: (Int) -> Unit) {
     val colors = Spark.colors
-    Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 14.dp).background(colors.side, CircleShape).padding(horizontal = 3.dp).selectableGroup()) {
+    Row(Modifier.widthIn(max = Blue.widest).fillMaxWidth().padding(horizontal = Blue.margin).padding(top = 14.dp).background(colors.side, CircleShape).padding(horizontal = 3.dp).selectableGroup()) {
         all.forEachIndexed { at, title ->
             Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).selectable(at == chosen, role = Role.Tab) { choose(at) }.padding(vertical = 3.dp), Alignment.Center) {
                 val chip = if (at != chosen) Modifier else Modifier.floating(2.dp).background(colors.segment, CircleShape)
@@ -425,7 +431,16 @@ private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group:
     val tracks = remember(group) { group.tracks }
     MediaListing(connection, place, "会议 " + group.name) {
         item("card") {
-            if (editions.size < 2) MediaHeader(group, true) { openMedia(connection, place, it) }
+            if (Spark.colors.isCloudPalette) {
+                MediaTitle(group, true, { openMedia(connection, place, it) }) {
+                    if (editions.size > 1 && place.choice.picked == null) PlainLink(group.media.year + " 年") {
+                        if (place.picks["editions"] == group.name) place.picks.remove("editions")
+                        else place.picks["editions"] = group.name
+                    } else if (group.media.year.isNotBlank()) Meta(group.media.year + " 年")
+                }
+                if (!wide && editions.size > 1 && place.picks["editions"] == group.name && place.choice.picked == null)
+                    EditionList(place, group, editions)
+            } else if (editions.size < 2) MediaHeader(group, true) { openMedia(connection, place, it) }
             else {
                 BrainBlock {
                     BrainLine(group.media.series, if (place.choice.picked == null) group.media.year + " 年" else null) {
@@ -450,7 +465,7 @@ private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group:
         }
         items(group.general, { "page ${it.key}" }) { PageRow(it.title) { openMedia(connection, place, it) } }
         item("search") {
-            Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 14.dp),
+            Row(Modifier.widthIn(max = Blue.widest).fillMaxWidth().padding(horizontal = Blue.margin).padding(top = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { SearchCapsule(words, type, "搜索这场会议") }
                 if (connection.isLocal && place.choice.picked == null) PlainLink("选材") {
@@ -542,13 +557,22 @@ private fun ColumnScope.ShowPage(connection: Connection, place: Place, group: Ga
         "${talks.size - summaries}期".takeIf { summaries == 0 || summaries < talks.size },
         "${summaries}篇综述".takeIf { summaries > 0 },
     ).joinToString(" · ")
+    val compact = Spark.colors.isCloudPalette
     MediaListing(connection, place, "节目 " + group.name) {
-        item("card") { MediaHeader(group, false) { openMedia(connection, place, it) } }
+        item("card") {
+            if (compact) MediaTitle(group, false, { openMedia(connection, place, it) }) {
+                if (place.choice.picked == null) rememberPins(connection.isLocal).Action(group.name)
+            } else MediaHeader(group, false) { openMedia(connection, place, it) }
+        }
         if (connection.isLocal && group.name.isNotBlank()) item("subscription") { PodcastActions(place, group.name) }
         if (aside != null) item("sidebar") { aside() }
         item("search") {
-            Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp, vertical = 8.dp)) {
-                SearchCapsule(words, { place.picks[wordsKey] = it; place.shown = PAGE }, "搜索节目内容")
+            Row(Modifier.widthIn(max = Blue.widest).fillMaxWidth().padding(horizontal = Blue.margin, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { SearchCapsule(words, { place.picks[wordsKey] = it; place.shown = PAGE }, "搜索节目内容") }
+                if (compact && connection.isLocal && place.choice.picked == null) PlainLink("选材") {
+                    place.over = Place.Over.Materials(podcast = group.name)
+                }
             }
         }
         val details = listOf(group.introduction.about, group.introduction.topics).filter(String::isNotBlank)
@@ -561,7 +585,7 @@ private fun ColumnScope.ShowPage(connection: Connection, place: Place, group: Ga
         }
         if (words.isNotBlank() && talks.isEmpty()) item("empty search") { Inset { Meta("没有匹配的内容") } }
         else item("how many") { ChoosingLine(place.choice, count, talks.count { place.choice.has(listOf(it.item)) }, talks.map { it.item }) }
-        months(connection, place, talks, if (summaries > 0) "条" else "期", place.choice) { talk -> listOf(when { talk.isShort -> "简讯"; talk.role == MeetingRole.THEME -> "主题综述"; else -> "" }, Gatherings.day(talk.moment)) }
+        months(connection, place, talks, if (summaries > 0) "条" else "期", place.choice, monthly = !compact) { talk -> listOf(when { talk.isShort -> "简讯"; talk.role == MeetingRole.THEME -> "主题综述"; else -> "" }, Gatherings.day(talk.moment)) }
     }
 }
 

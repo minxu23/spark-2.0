@@ -70,6 +70,10 @@ data class Gathering(
             .sortedByDescending { it.media.year }
     }
 
+    fun episodeMaterials(query: String): List<Talk> =
+        (talks + shorts + roundups).filter { it.item.canBeMaterial && it.title.contains(query.trim(), ignoreCase = true) }
+            .distinctBy { it.item.id }.sortedWith(MediaArchive.newestFirst)
+
     fun materials(query: String): List<Talk> =
         (if (query.isBlank()) talks else found(query)).filter { it.item.canBeMaterial }.distinctBy { it.item.id }
 

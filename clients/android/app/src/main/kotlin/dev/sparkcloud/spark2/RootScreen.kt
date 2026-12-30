@@ -151,11 +151,11 @@ class Place {
             internal val position = EvidencePosition(section)
         }
         class QuickReview(val project: String, val due: dev.sparkcloud.spark2.core.ResearchDue) : OfResearch
-        class Materials(val project: String? = null, val meeting: String? = null, val links: LazyListState = LazyListState(), val back: Evidence? = null) : OfResearch {
+        class Materials(val project: String? = null, val meeting: String? = null, val links: LazyListState = LazyListState(), val back: Evidence? = null, val podcast: String? = null) : OfResearch {
             internal var selectedProject by mutableStateOf(project)
             internal var resumeSelection = false
             internal val drafts = mutableMapOf<String, MaterialDraft>()
-            internal var edition by mutableStateOf(meeting)
+            internal var edition by mutableStateOf(meeting ?: podcast)
             internal var meetingWords by mutableStateOf<String?>(null)
             internal var meetingChoice by mutableStateOf(emptySet<String>())
         }

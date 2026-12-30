@@ -44,9 +44,12 @@ internal fun BrainMaterials(connection: Connection, place: Place, request: Place
     val id = request.selectedProject
     val project = projects.firstOrNull { it.id == id }
     val close = { place.over = request.back }
-    val meetingQuery = request.meetingWords ?: place.picks["words " + request.meeting].orEmpty()
+    val podcast = request.podcast != null
+    val category = if (podcast) "播客" else "会议"
+    val searchKey = if (podcast) "show.words " + request.podcast else "words " + request.meeting
+    val meetingQuery = request.meetingWords ?: place.picks[searchKey].orEmpty()
     val meeting = request.edition
-    val fromMeeting = request.meeting != null
+    val fromGroup = meeting != null
     if (project == null || !connection.isLocal) {
         BackHandler(onBack = close)
         Sheet("选择研究主题", "取消", close) {
@@ -63,10 +66,10 @@ internal fun BrainMaterials(connection: Connection, place: Place, request: Place
         val scope = rememberCoroutineScope()
         val refs = remember { context.getSharedPreferences("local-reading-lists", Context.MODE_PRIVATE) }
         var stored by remember { mutableStateOf(refs.getStringSet(project.id, emptySet()).orEmpty().toSet()) }
-        val search = place.find?.takeIf { request.meeting == null && request.project == null && place.tab == Place.Tab.SHELF }
+        val search = place.find?.takeIf { !fromGroup && request.project == null && place.tab == Place.Tab.SHELF }
         val initial = search?.scope ?: ShelfFilter()
         val draft = request.drafts.getOrPut(project.id) {
-            MaterialDraft(if (fromMeeting) request.meetingChoice - stored else stored,
+            MaterialDraft(if (fromGroup) request.meetingChoice - stored else stored,
                 request.project == null || request.resumeSelection, search?.words.orEmpty(), initial.category)
         }
         var editing by draft.editing
@@ -97,7 +100,7 @@ internal fun BrainMaterials(connection: Connection, place: Place, request: Place
         fun save() {
             if (saving) return
             saving = true
-            val selection = draft.merge(refs.getStringSet(project.id, emptySet()).orEmpty(), fromMeeting)
+            val selection = draft.merge(refs.getStringSet(project.id, emptySet()).orEmpty(), fromGroup)
             scope.launch {
                 val ok = withContext(Dispatchers.IO) { refs.edit().putStringSet(project.id, selection).commit() }
                 saving = false
@@ -108,13 +111,13 @@ internal fun BrainMaterials(connection: Connection, place: Place, request: Place
         Box(Modifier.fillMaxSize()) {
             Box(if (basket) Modifier.clearAndSetSemantics {} else Modifier) {
                 BrainDetail(place, if (editing) "选材" else "研究材料", if (editing && !basket) "取消选材" else "返回", back, {
-                    if (!editing) PlainButton("补充材料") { draft.base = stored; chosen = if (fromMeeting) emptySet() else stored; editing = true }
-                    else if (fromMeeting && chosen.isEmpty()) Meta("已选 0")
-                }, enabled = !saving && !basket, sidebar = if (saving || basket) null else if (fromMeeting) ({
-                    val meetings = place.gathered["会议"].orEmpty()
+                    if (!editing) PlainButton("补充材料") { draft.base = stored; chosen = if (fromGroup) emptySet() else stored; editing = true }
+                    else if (fromGroup && chosen.isEmpty()) Meta("已选 0")
+                }, enabled = !saving && !basket, sidebar = if (saving || basket) null else if (fromGroup) ({
+                    val meetings = place.gathered[category].orEmpty()
                     val group = meetings.firstOrNull { it.name == meeting }
-                    SideTitle(group?.media?.series ?: "会议")
-                    group?.editionsIn(meetings).orEmpty().forEach { edition ->
+                    SideTitle(group?.media?.series ?: category)
+                    group?.takeUnless { podcast }?.editionsIn(meetings).orEmpty().forEach { edition ->
                         SideLine(edition.media.year + " 年", isNow = meeting == edition.name) {
                             request.edition = edition.name
                             selectableRows.requestScrollToItem(0)
@@ -133,7 +136,7 @@ internal fun BrainMaterials(connection: Connection, place: Place, request: Place
                     SideLine("简报", isNow = category == "简报") { filter("简报") }
                 })) {
                     BrainBlock {
-                        BrainLine(project.name, if (fromMeeting && editing && !basket && projects.size > 1) "切换主题" else null) {
+                        BrainLine(project.name, if (fromGroup && editing && !basket && projects.size > 1) "切换主题" else null) {
                             request.meetingChoice = chosen
                             request.selectedProject = null
                         }
@@ -141,22 +144,22 @@ internal fun BrainMaterials(connection: Connection, place: Place, request: Place
                         problem?.let { Note(it) }
                     }
                     var query by draft.query
-                    if (editing && request.meeting != null) {
-                        val meetings = place.gathered["会议"].orEmpty()
+                    if (editing && fromGroup) {
+                        val meetings = place.gathered[category].orEmpty()
                         val group = meetings.firstOrNull { it.name == meeting }
-                        val editions = remember(group, meetings) { group?.editionsIn(meetings).orEmpty() }
+                        val editions = remember(group, meetings) { group?.takeUnless { podcast }?.editionsIn(meetings).orEmpty() }
                         val talks = remember(group, meetingQuery) {
-                            group?.materials(meetingQuery).orEmpty()
+                            if (podcast) group?.episodeMaterials(meetingQuery).orEmpty() else group?.materials(meetingQuery).orEmpty()
                         }
                         BrainBlock {
-                            BrainLine(group?.media?.title ?: "会议已不可用")
+                            BrainLine(group?.media?.title ?: category + "已不可用")
                             if (editions.size > 1 && (place.shape != Shape.OPEN || !place.aside || !Spark.colors.isCloudPalette)) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) {
                                 editions.forEach { edition ->
                                     BrainTab(edition.media.year + " 年", meeting == edition.name) { request.edition = edition.name }
                                 }
                             }
-                            SearchCapsule(meetingQuery, { request.meetingWords = it }, "搜索本场资料")
-                            Meta("本届资料 · ${talks.size} 篇")
+                            SearchCapsule(meetingQuery, { request.meetingWords = it }, if (podcast) "搜索本节目单集" else "搜索本场资料")
+                            Meta(if (podcast) "节目资料 · ${talks.size} 篇" else "本届资料 · ${talks.size} 篇")
                         }
                         LazyColumn(Modifier.weight(1f).padding(horizontal = 21.dp), state = selectableRows) {
                             items(talks, key = { it.item.id }) { talk ->
@@ -165,7 +168,7 @@ internal fun BrainMaterials(connection: Connection, place: Place, request: Place
                                     chosen = if (on) chosen + key else chosen - key
                                 }
                             }
-                            if (talks.isEmpty()) item { Meta("本场暂无匹配资料") }
+                            if (talks.isEmpty()) item { Meta(if (podcast) "本节目暂无匹配资料" else "本场暂无匹配资料") }
                         }
                     } else if (editing) {
                         BrainBlock {
@@ -212,7 +215,7 @@ internal fun BrainMaterials(connection: Connection, place: Place, request: Place
                             }
                         }
                     }
-                    if (editing && (!fromMeeting || chosen.isNotEmpty())) {
+                    if (editing && (!fromGroup || chosen.isNotEmpty())) {
                         BrainBlock {
                             SaveButton("已选 ${chosen.size}", true) { basket = true }
                             Spacer(Modifier.height(12.dp))
@@ -234,7 +237,7 @@ internal fun BrainMaterials(connection: Connection, place: Place, request: Place
                 }
                 problem?.let { Note(it) }
                 PlainLink("继续选材", back)
-                SaveButton(if (saving) "保存中…" else "确认保存", !saving && (!fromMeeting || chosen.isNotEmpty()), ::save)
+                SaveButton(if (saving) "保存中…" else "确认保存", !saving && (!fromGroup || chosen.isNotEmpty()), ::save)
             }
         }
     }
