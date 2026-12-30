@@ -18,6 +18,8 @@ final class LibrarySession {
     var openingSelection: String? {
         didSet { if openingSelection != oldValue { openingParagraph = nil } }
     }
+    // Keep the welcome artwork visible until the reader picks an article.
+    var showsWelcomePage: Bool { welcome && openingSelection == nil }
     var openingParagraph: Int?
     private func clearOpening() {
         opening = nil

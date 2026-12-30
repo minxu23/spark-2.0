@@ -773,6 +773,16 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     }
 
     /**
+     * The one article of a subscription here that an article of the Mac is the same as. Null when that is not certain.
+     * Some feeds give all their articles one link, so the day or the title has to fit as well.
+     */
+    internal suspend fun twin(new: MacShare.Article): Entry? = work {
+        if (new.link.isNullOrEmpty()) return@work null
+        val one = entries.values.filter { it.id != new.id && it.link == new.link && !it.archived }.singleOrNull()
+        one?.takeIf { it.feed != null && it.origin == null && (it.title == new.title || it.published != null && new.published != null && kotlin.math.abs(it.published - new.published) <= 129_600) }
+    }
+
+    /**
      * Takes in an article of the person's own Mac. Its new files lie at [arrived], by their digests, and are moved from there.
      * Null when the article here is no longer the one it was compared with.
      */

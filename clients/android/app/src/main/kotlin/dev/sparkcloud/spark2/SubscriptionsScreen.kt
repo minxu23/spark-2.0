@@ -60,6 +60,7 @@ import dev.sparkcloud.spark2.core.Feed
 import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.ShelfFilter
+import dev.sparkcloud.spark2.core.isShared
 import dev.sparkcloud.spark2.core.Subscriptions
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -283,7 +284,8 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
             }
         }
         if (removing) CapturePanel("退订「${feed.title}」？", { removing = false }) {
-            Text("停止更新，待选内容将移除。已经收到的文章会留在资料库里。", style = Spark.body)
+            Text((if (session.mac?.isShared(feed) == true) "Mac 和其他同步订阅的设备也会退订。" else "") +
+                "停止更新，待选内容将移除。已经收到的文章会留在资料库里。", style = Spark.body)
             PlainButton("确认退订", Spark.colors.warm) {
                 removing = false
                 session.work { subscriptions.remove(feed.id) }

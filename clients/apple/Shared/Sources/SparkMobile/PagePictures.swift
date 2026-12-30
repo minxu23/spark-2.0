@@ -374,13 +374,22 @@ public enum PagePictureSource {
         return aliases
     }
 
+    /// X serves post images from a separate host. Never extend this to a generic remote image proxy.
+    public static func postImage(_ url: URL, from origin: URL) -> Bool {
+        guard origin.scheme == "https", SitePages.isPost(origin), origin.user == nil, origin.password == nil,
+              (origin.port ?? 443) == 443, url.scheme == "https", url.host?.lowercased() == "pbs.twimg.com",
+              (url.port ?? 443) == 443, url.user == nil, url.password == nil,
+              url.absoluteString.utf8.count <= 2048 else { return false }
+        return url.path().wholeMatch(of: /\/(?:media|tweet_video_thumb|amplify_video_thumb|ext_tw_video_thumb)\/(?:\d+\/)?(?:[a-zA-Z0-9_-]+\/)?[a-zA-Z0-9_-]+(?:\.(?:jpg|jpeg|png|webp|gif))?/) != nil
+    }
+
     public static func acceptsPicture(_ url: URL, from origin: URL) -> Bool {
         guard url.scheme == "https", url.user == nil, url.password == nil,
               let host = url.host, let source = origin.host, origin.scheme == "https" else { return false }
         if host.lowercased() == source.lowercased() { return url.port == origin.port }
         guard (url.port ?? 443) == 443 else { return false }
         if source.lowercased() == "mp.weixin.qq.com" { return weChat(url) != nil }
-        return isRedNote(origin) && fileID(url) != nil
+        return postImage(url, from: origin) || isRedNote(origin) && fileID(url) != nil
     }
 
     public static func key(_ address: String) -> String {

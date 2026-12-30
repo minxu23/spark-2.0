@@ -25,6 +25,12 @@ actor FakeMac {
     var puts = Int.max
     /// What came from the phone, once this Mac takes it.
     var takes = false, isLooking = false
+    /// The subscriptions. Nil for a Spark that does not know them yet.
+    var feeds: [MacShare.Feed]?
+    var feedsGone = [String]()
+    /// As with a source that the Mac cannot read.
+    var refusesFeeds = false
+    private(set) var feedChanges = [MacShare.FeedChange]()
     private(set) var changes = [MacShare.Change](), notes = [MacShare.Note]()
 
     func set(_ change: @Sendable (isolated FakeMac) -> Void) { change(self) }
@@ -84,6 +90,16 @@ actor FakeMac {
         case "note" where takes:
             notes.append(try JSONDecoder().decode(MacShare.Note.self, from: request.httpBody!))
             return reply(200, try JSONEncoder().encode(MacShare.Noted(missed: [])))
+        case "feeds" where feeds != nil:
+            let change = try JSONDecoder().decode(MacShare.FeedChange.self, from: request.httpBody!)
+            if change != .init() { feedChanges.append(change) }
+            for addresses in change.remove {
+                let keys = Set(addresses.map(FeedKey.of))
+                feedsGone += addresses
+                feeds!.removeAll { !keys.isDisjoint(with: $0.addresses.map(FeedKey.of)) }
+            }
+            if !refusesFeeds { feeds! += change.add }
+            return reply(200, try JSONEncoder().encode(MacShare.Feeds(feeds: feeds!, gone: feedsGone, secret: 1)))
         case "research" where studies != nil:
             let projects = studies!.map { id, lines in
                 MacShare.Studies.Project(id: id, lines: Dictionary(uniqueKeysWithValues: ResearchLog.lines(Data(lines.joined(separator: "\n").utf8)).map { ($0.id, ResearchLog.mark($0.line)) }),
