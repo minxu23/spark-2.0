@@ -1,5 +1,7 @@
 package dev.sparkcloud.spark2
 
+import dev.sparkcloud.spark2.core.CycleComparison
+
 import androidx.activity.compose.BackHandler
 import dev.sparkcloud.spark2.core.ReviewSchedule
 import androidx.compose.foundation.layout.Box
@@ -556,7 +558,7 @@ internal fun ReviewResearchScreen(over: Place.Over.Review, place: Place, close: 
     var reason by form.reason
     var timing by form.timing
     val comparison = timing?.let { CycleComparison.from(it) }
-    val explanation = listOfNotNull(comparison?.lines(), range.trim().takeIf { it.isNotBlank() }?.let { "测量范围 · $it" }, reason.trim()).joinToString("\n")
+    val explanation = CycleComparison.explanation(comparison, range, reason)
     var draft by form.statement
     var checking by form.checking
     var action by form.action
@@ -645,11 +647,11 @@ internal fun ReviewResearchScreen(over: Place.Over.Review, place: Place, close: 
             if (local) {
                 if (timing == null && form.originalVersion.value == null) {
                     CycleComparison.read(one.text("reason"))?.let {
-                        Meta("当前版本 · " + one.text("reason").lineSequence().drop(2).first())
-                        CycleChart(it)
+                        Meta("当前版本 · " + it.scope)
+                        CycleChart(it.chart)
                     }
                 }
-                if (form.originalVersion.value == null && draft == one.text("statement") && reason.isBlank() && status == one.text("status") && state.isActive(one)) {
+                if (timing == null && range.isBlank() && form.originalVersion.value == null && draft == one.text("statement") && reason.isBlank() && status == one.text("status") && state.isActive(one)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         if (state.project?.hasDiary == true) PlainButton("保留原判断") { action = ReviewAction.KEEP }
                         PlainButton("安排复核") { action = ReviewAction.DEFER }
@@ -667,13 +669,13 @@ internal fun ReviewResearchScreen(over: Place.Over.Review, place: Place, close: 
             if (status !in listOf("refuted", "retired")) Choices("下次复核", Later.entries, later, { it.title }) { later = it }
             if (local) LimitedField(range, { range = it }, "测量范围（可选）", "测量范围", 300)
             if (local) {
-                if (timing == null) PlainLink("添加计时对照") { timing = List(CycleComparison.fields.size) { "" } }
+                if (timing == null) PlainLink("添加计时对照") { timing = List(CycleComparison.Field.entries.size) { "" } }
                 else timing?.let { values ->
                     Meta("填写同一范围内每轮平均小时数。其他包括排队、重试和验收。")
-                    CycleComparison.fields.forEachIndexed { index, label ->
+                    CycleComparison.Field.entries.forEachIndexed { index, label ->
                         LimitedField(values[index], { value ->
                             timing = timing?.mapIndexed { i, old -> if (index == i) value else old }
-                        }, label, "$label（小时）", 10)
+                        }, label.label, "${label.label}（小时）", 10)
                     }
                     comparison?.let { CycleChart(it) }
                     PlainLink("移除计时对照") { timing = null }
@@ -682,6 +684,7 @@ internal fun ReviewResearchScreen(over: Place.Over.Review, place: Place, close: 
             LimitedField(reason, { reason = it }, "理由", "理由", 2000)
             val problem = when {
                 timing != null && range.isBlank() -> "请填写两个方案共同的测量范围。"
+                timing != null && range.trim().lines().size != 1 -> "请用一行说明测量范围。"
                 timing != null && comparison == null -> "请填写四个非负小时数，最多三位小数，每个方案的总时长应大于零。"
                 local && draft.isBlank() -> "请填写判断。"
                 reason.isBlank() -> "请写下理由。"

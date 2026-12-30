@@ -1,5 +1,7 @@
 package dev.sparkcloud.spark2
 
+import dev.sparkcloud.spark2.core.CycleComparison
+
 import android.os.Bundle
 import androidx.compose.foundation.lazy.LazyListState
 import dev.sparkcloud.spark2.core.Research
@@ -106,7 +108,7 @@ internal fun Bundle.detail(): Place.Over? {
                 getString("status").orEmpty(), entry.rescheduling, false).apply {
                 reason.value = getString("why").orEmpty()
                 range.value = getString("range").orEmpty()
-                timing.value = getStringArrayList("timing")?.takeIf { it.size == CycleComparison.fields.size }
+                timing.value = getStringArrayList("timing")?.takeIf { it.size == CycleComparison.Field.entries.size }
                 keepReason.value = getString("keep").orEmpty()
                 later.value = Later.entries.find { it.name == getString("later") } ?: Later.QUARTER
                 schedule.value = dev.sparkcloud.spark2.core.ReviewSchedule.entries.find { it.name == getString("schedule") }
