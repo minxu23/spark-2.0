@@ -155,9 +155,9 @@ class Place {
             internal var selectedProject by mutableStateOf(project)
             internal var resumeSelection = false
             internal val drafts = mutableMapOf<String, MaterialDraft>()
-            internal var edition by mutableStateOf(meeting ?: podcast)
-            internal var meetingWords by mutableStateOf<String?>(null)
-            internal var meetingChoice by mutableStateOf(emptySet<String>())
+            internal var groupName by mutableStateOf(meeting ?: podcast)
+            internal var groupWords by mutableStateOf<String?>(null)
+            internal var groupChoice by mutableStateOf(emptySet<String>())
         }
         class NewProject(val back: Over? = null) : OfResearch
         class Review(val project: String, val id: String, val restore: dev.sparkcloud.spark2.core.ResearchRecord? = null, val expected: Int? = null, val rescheduling: Boolean = false) : OfResearch {
