@@ -59,6 +59,7 @@ import dev.sparkcloud.spark2.core.Feed
 import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.ShelfFilter
+import dev.sparkcloud.spark2.core.isShared
 import dev.sparkcloud.spark2.core.Subscriptions
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -234,7 +235,7 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
         PlainButton("退订", Spark.colors.warm) { removing = true }
     }
     if (removing) Question({ removing = false }, { PlainButton("退订", Spark.colors.warm) { removing = false; session.work { subscriptions.remove(feed.id) }; close() } },
-                              dismissButton = { PlainButton("取消") { removing = false } }, title = { Text("退订「${feed.title}」？") }, text = { Text("已经收到的文章会留在资料库里。") })
+                              dismissButton = { PlainButton("取消") { removing = false } }, title = { Text("退订「${feed.title}」？") }, text = { Text((if (session.mac?.isShared(feed) == true) "Mac 和其他同步订阅的设备也会退订。" else "") + "已经收到的文章会留在资料库里。") })
 }
 
 /** The part of the shelf and the group of a subscription. */

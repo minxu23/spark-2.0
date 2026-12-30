@@ -562,6 +562,7 @@ enum LocalTasks {
             if let data=try? JSONEncoder().encode(subscriptions) {
                 defaults?.set(data,forKey:key)
             }
+            if let defaults {Subscription.remember(from:oldValue,to:subscriptions,in:defaults,key)}
         }
     }
     var speakerMode: SpeakerMode {

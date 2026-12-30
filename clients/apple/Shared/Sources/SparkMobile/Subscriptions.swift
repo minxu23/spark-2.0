@@ -224,13 +224,25 @@ import SparkCore
         await session?.local?.refreshLists()
     }
 
-    /// The articles stay in the library.
-    public func remove(_ id: UUID) {
+    /// Takes over a subscription of the person's own Mac. What its source shows already is old, because the Mac hands its own articles over.
+    func bring(_ new: MacShare.Feed) -> Feed? {
+        guard let address = new.addresses.first.flatMap(FeedSource.address) else { return nil }
+        let title = new.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        var feed = Feed(title: String((title.isEmpty ? address.host() ?? "" : title).prefix(200)), kind: Feed.kinds.contains(new.kind) ? new.kind : "信息",
+                        group: new.group.trimmingCharacters(in: .whitespacesAndNewlines), address: address.absoluteString, start: 0)
+        feed.skipsShorts = new.skipsShorts
+        return save(feed) ? feed : nil
+    }
+
+    /// The articles stay in the library. `tells` is false for what the Mac said itself.
+    public func remove(_ id: UUID, tells: Bool = true) {
+        let feed = feeds.first { $0.id == id }
         do { try FileManager.default.removeItem(at: file(id)) } catch CocoaError.fileNoSuchFile {} catch {
             problem = "没有退订成功，请再试一次。"
             return
         }
         feeds.removeAll { $0.id == id }
+        if tells, let feed { session?.mac?.left(feed) }
         if let episodes = session?.episodes { Task { await episodes.dropAutomatic(of: id) } }
     }
 

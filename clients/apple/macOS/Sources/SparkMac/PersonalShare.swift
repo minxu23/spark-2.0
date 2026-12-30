@@ -349,6 +349,12 @@ import SystemConfiguration
             // Where the projects are is known after the first look.
             guard try await isCurrent(catalog), let files = await catalog.research else { return .refusal(503, "preparing") }
             return try await research(operation, input, files)
+        case .feeds:
+            guard let change = try? JSONDecoder().decode(MacShare.FeedChange.self, from: request.body) else { return .refusal(400, "invalid_request") }
+            guard let folder, let defaults else { return .refusal(503, "feeds_unavailable") }
+            do { return try .value(PersonalFeeds(location: folder, defaults: defaults).answer(change)) } catch PersonalFeeds.Problem.busy { return .refusal(503, "busy") } catch is PersonalFeeds.Problem {
+                return .refusal(503, "feeds_unavailable")
+            }
         case .change, .note:
             // The first look goes on for longer than a device waits.
             guard try await isCurrent(catalog) else { return .refusal(503, "preparing") }
