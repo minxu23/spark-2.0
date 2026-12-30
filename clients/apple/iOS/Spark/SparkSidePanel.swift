@@ -163,6 +163,7 @@ private struct ShelfLinks: View {
             } label: {
                 Label(vault.isOpen ? "保险箱 · 已解锁" : "保险箱 · 已锁定", systemImage: vault.isOpen ? "lock.open" : "lock")
                     .font(.callout).frame(maxWidth: .infinity, minHeight: 45, alignment: .leading)
+                    .contentShape(.rect)
             }.buttonStyle(.plain)
             Rule().padding(.vertical, 12)
         }
