@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 
 /// A post on X. Its page shows nothing without an account, so its words come from the public interface of FxTwitter,
 /// as in Spark 1.0 (`XPost.swift`). FxTwitter learns the number of the post, and nothing about the person but the network address.
@@ -42,28 +43,58 @@ enum XPost {
             parts.append((isMoving ? "动图" : "视频" + (seconds > 0 ? "（\(ArticleFacts.duration(seconds))）" : "")) + "：[在 X 上看](<https://x.com/i/status/\(id)>)")
         }
         guard !parts.isEmpty else { throw SitePages.Failure("这条帖子没有内容。") }
-        return .init(title: SitePages.title(from: text), text: parts.joined(separator: "\n\n"), facts: facts)
+        return .init(title: SitePages.postTitle(text), text: parts.joined(separator: "\n\n"), facts: facts)
     }
 
     private static func lines(_ text: String) -> [String] {
         SitePages.words(text).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
+    /// Draft offsets refer to the original UTF-16 string, before escaping or adding Markdown.
+    private static func formatted(_ block: [String: Any], links: [String: String]) -> String {
+        let raw = block["text"] as? String ?? ""
+        var spans = [(Range<String.Index>, String?)]()
+        for entity in (block["entityRanges"] as? [[String: Any]] ?? []) + (block["inlineStyleRanges"] as? [[String: Any]] ?? []) {
+            guard let start = entity["offset"] as? Int, let count = entity["length"] as? Int,
+                  start >= 0, count > 0, start <= raw.utf16.count, count <= raw.utf16.count - start,
+                  let range = Range(NSRange(location: start, length: count), in: raw) else { continue }
+            let link = entity["key"].flatMap { links["\($0)"] }
+            if link != nil || (entity["style"] as? String)?.lowercased() == "bold" { spans.append((range, link)) }
+        }
+        var output = "", cursor = raw.startIndex
+        for (range, link) in spans.sorted(by: { $0.0.lowerBound < $1.0.lowerBound }) where range.lowerBound >= cursor {
+            output += raw[cursor..<range.lowerBound]
+            let label = String(raw[range])
+            if let link, !label.contains("]"), !label.contains("[") {
+                output += "[\(label)](<\(link)>)"
+            } else {
+                output += "**\(label)**"
+            }
+            cursor = range.upperBound
+        }
+        return SitePages.words(output + raw[cursor...])
+    }
+
     /// The paragraphs of a long article on X.
     private static func markdown(of article: [String: Any]) -> String? {
         guard let content = article["content"] as? [String: Any], let blocks = content["blocks"] as? [[String: Any]] else { return nil }
-        var pictures = [String: Any](), places = [String: String]()
+        var pictures = [String: Any](), places = [String: String](), links = [String: String]()
         for media in article["media_entities"] as? [[String: Any]] ?? [] {
-            if let id = media["media_id"] as? String { pictures[id] = (media["media_info"] as? [String: Any])?["original_img_url"] }
+            if let id = media["media_id"] as? String, let info = media["media_info"] as? [String: Any] {
+                pictures[id] = info["original_img_url"] ?? (info["preview_image"] as? [String: Any])?["original_img_url"]
+            }
         }
         for entity in content["entityMap"] as? [[String: Any]] ?? [] {
-            guard let key = entity["key"].map({ "\($0)" }),
-                  let id = (((entity["value"] as? [String: Any])?["data"] as? [String: Any])?["mediaItems"] as? [[String: Any]])?.first?["mediaId"] as? String else { continue }
-            places[key] = id
+            guard let key = entity["key"].map({ "\($0)" }), let value = entity["value"] as? [String: Any],
+                  let data = value["data"] as? [String: Any] else { continue }
+            if let id = (data["mediaItems"] as? [[String: Any]])?.first?["mediaId"] as? String { places[key] = id }
+            if value["type"] as? String == "LINK", let raw = data["url"] as? String,
+               let url = ArticleBlock.webAddress(raw), url.user == nil, url.password == nil,
+               url.absoluteString.utf8.count <= FeedSource.longest { links[key] = url.absoluteString }
         }
         var parts = [String](), number = 0
         for block in blocks {
-            let text = SitePages.words(block["text"] as? String ?? "").split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces), type = block["type"] as? String ?? ""
+            let text = formatted(block, links: links).split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces), type = block["type"] as? String ?? ""
             number = type == "ordered-list-item" ? number + 1 : 0
             if type == "atomic" {
                 let key = ((block["entityRanges"] as? [[String: Any]])?.first?["key"]).map { "\($0)" }
@@ -82,5 +113,21 @@ enum XPost {
             parts.append(mark + text)
         }
         return parts.joined(separator: "\n\n")
+    }
+}
+
+extension SitePages {
+    /// Keep a complete short first sentence for alphabetic languages, including Turkish.
+    public nonisolated static func postTitle(_ text: String) -> String {
+        let fallback = title(from: text)
+        guard fallback.hasSuffix("…"), let line = text.split(whereSeparator: \.isNewline)
+            .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else { return fallback }
+        let words = String(line.prefix(500)).trimmingCharacters(in: .whitespaces)
+        guard !words.isEmpty else { return fallback }
+        let tokenizer = NLTokenizer(unit: .sentence)
+        tokenizer.string = words
+        let sentence = String(words[tokenizer.tokenRange(at: words.startIndex)]).trimmingCharacters(in: .whitespaces)
+        guard (6...110).contains(sentence.count), sentence.contains(" ") else { return fallback }
+        return sentence
     }
 }

@@ -165,7 +165,7 @@ struct WorkspaceView: View {
         .tint(prefs.control)
         .sheet(item: $episodeMenu.confirmation) { request in
             VStack(alignment: .leading, spacing: 14) {
-                Text(request.rewrite ? "允许发送文章正文？" : "允许发送节目文稿？").font(.headline)
+                Text(request.rewrite || request.clip ? "允许发送文章正文？" : "允许发送节目文稿？").font(.headline)
                 Text(request.title).fontWeight(.medium)
                 Text(request.disclosure).foregroundStyle(.secondary)
                 HStack {
@@ -389,10 +389,10 @@ struct WorkspaceView: View {
                         ReadingLanguageControl(language: language)
                         Picker("阅读语言", selection: language) {
                             Text("中文").tag("zh")
-                            Text("英文").tag("en")
-                            Text("中英对照").tag("both")
+                            Text("原文").tag("en")
+                            Text("对照").tag("both")
                         }.secondaryPicker().pickerStyle(.menu).labelsHidden().menuIndicator(.visible).fixedSize()
-                    }.buttonStyle(.automatic).layoutPriority(1).help("切换中文、英文或中英对照")
+                    }.buttonStyle(.automatic).layoutPriority(1).help("切换中文、原文或对照")
                 }
                 if let library = workspace.local, article.kind != "简报", !workspace.focus {
                     ReaderRelationButton(workspace: workspace, library: library, articleID: article.id, index: relationIndex)
@@ -1137,7 +1137,7 @@ private struct WorkspaceKeyEquivalents: NSViewRepresentable {
 
 private struct ReadingLanguageControl: View {
     @Binding var language: String
-    private let options = [("zh", "中文"), ("en", "英文"), ("both", "中英对照")]
+    private let options = [("zh", "中文"), ("en", "原文"), ("both", "对照")]
 
     var body: some View {
         HStack(spacing: 1) {

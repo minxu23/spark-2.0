@@ -56,10 +56,11 @@ struct LinkIntake: Equatable {
 
 /// How the links of one submission are kept.
 struct LinkFiling {
-    var kind = "剪藏", source = "", keepsPictures = false, weChatPictures = true
+    var kind = "剪藏", source = "", keepsPictures = false, weChatPictures = true, postPictures = true
 
     func savesPictures(_ url: URL) -> Bool {
-        SitePages.articleURL(url) != nil ? weChatPictures : keepsPictures
+        if SitePages.isPost(url) { return postPictures }
+        return SitePages.articleURL(url) != nil ? weChatPictures : keepsPictures
     }
     var episodeKind = "播客", show = "", mode = EpisodeMode.subtitles, summarizes = true
 
@@ -338,7 +339,10 @@ struct CollectLinks: View {
             if links.pages.contains(where: { SitePages.articleURL($0) != nil }) {
                 Toggle("保存公众号正文图片", isOn: $filing.weChatPictures)
             }
-            if links.pages.isEmpty || links.pages.contains(where: { SitePages.articleURL($0) == nil }) {
+            if links.pages.contains(where: SitePages.isPost) {
+                Toggle("保存 X 帖子图片", isOn: $filing.postPictures)
+            }
+            if links.pages.isEmpty || links.pages.contains(where: { SitePages.articleURL($0) == nil && !SitePages.isPost($0) }) {
                 Toggle("保存其他网页的同站图片", isOn: $filing.keepsPictures)
             }
             Text("论文的 PDF 链接会连同原件一起保存。").font(.caption).foregroundStyle(Theme.muted)

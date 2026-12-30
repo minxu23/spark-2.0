@@ -117,7 +117,8 @@ import SwiftUI
 
         guard current() else { throw CancellationError() }
         let weChat = !isPaper && url.flatMap(SitePages.articleURL) != nil
-        if weChat, let page, !page.author.isEmpty { host = page.author }
+        let post = !isPaper && url.map(SitePages.isPost) == true
+        if weChat || post, let page, !page.author.isEmpty { host = page.author }
         let kind = isPaper ? "论文" : "剪藏"
         let destination = LibraryWriter.archiveDestination(library, kind: kind, title: title, source: host,
                                                            date: LibraryWriter.contentDay(page?.published ?? ""))
@@ -139,7 +140,7 @@ import SwiftUI
         }
         var text = LibraryWriter.document(title, kind: kind, source: host, body: parts.joined(separator: "\n\n"), link: link,
                                           published: page?.published ?? "")
-        if weChat, let page, SitePages.articleURL(page.url) != nil {
+        if let page, (weChat && SitePages.articleURL(page.url) != nil) || (post && SitePages.isPost(page.url)) {
             let pictures = try await OfflineCapture.images(in: text, origin: page.url, path: destination.path,
                                                          library: library, fetch: pictureFetch)
             text = pictures.text

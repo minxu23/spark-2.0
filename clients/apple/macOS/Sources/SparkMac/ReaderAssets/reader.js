@@ -80,6 +80,7 @@ function attachment(node, href, part, inline) {
     }
   }
   if (inline && /^(?:https?:)?\/\//i.test(href)) {
+    if (/^https:\/\/pbs\.twimg\.com\//i.test(href)) return request()
     placeholder.textContent = (node.alt || '图片')+' · 未加载外部图片'
     return Promise.resolve()
   }
@@ -250,9 +251,9 @@ function translations(root,speech=false) {
     pairs.push([a,b])
     i++
   }
-  if (!pairs.some(([,b])=>/\p{Script=Han}/u.test(b.textContent)) || (!speech && (pairs.length===1 ? (start<0 || total!==1) : pairs.length<total*.3))) return []
+  if (!pairs.some(([,b])=>/\p{Script=Han}/u.test(b.textContent)) || (!speech && (pairs.length===1 ? (start<0 && !root.lang || total!==1) : pairs.length<total*.3))) return []
   for (const [a,b] of pairs) {
-    a.lang='en'; b.lang='zh'
+    a.lang=root.lang || 'en'; b.lang='zh'
     a.classList.add('original-en'); b.classList.add('translated-zh')
     counterparts.set(a,b); counterparts.set(b,a)
   }
@@ -450,6 +451,7 @@ async function showArticle(model) {
     p.blocks=blocks(p.root)
     if (model.kind==='剪藏' || model.kind==='信息') p.clipTitle=model.title
     const episode = model.kind==='播客' && [...p.root.children].some(e=>e.matches('h2') && e.textContent.trim()==='整理稿')
+    if (model.originalLanguage) p.root.lang=model.originalLanguage
     p.pairs=translations(p.root,episode || model.docs[index].path?.split('/').includes('speech'))
   }
   indexPositions()
