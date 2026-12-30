@@ -119,7 +119,7 @@ internal fun PickMark(isOn: Boolean) = Icon(painterResource(if (isOn) R.drawable
 @Composable
 internal fun ChoosingLine(choice: DownloadChoice, words: String, /** How many rows are chosen. */ count: Int, /** Everything that can be chosen here. */ items: List<ShelfItem>) {
     val sync = takingSync()
-    Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).heightIn(min = 48.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+    Row(Modifier.widthIn(max = Blue.listWidth).fillMaxWidth().padding(horizontal = if (Spark.colors.isCloudPalette) Blue.margin else 21.dp).heightIn(min = 48.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
         if (choice.picked != null) {
             Text(if (count == 0) "选择要下载的内容" else "已选${count}项", Modifier.weight(1f), style = Spark.status)
             PlainButton(if (choice.has(items)) "取消全选" else "全选") { choice.toggle(items) }
