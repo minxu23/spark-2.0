@@ -129,7 +129,7 @@ struct LocalLibrary: Sendable {
     }
 
     /// 第一阶段只遍历元数据，不读取笔记和附件正文。
-    static func scan(_ location: LibraryLocation) async throws -> LibraryPreview {
+    static func scan(_ location: LibraryLocation, includingSiblingNotes: Bool = false) async throws -> LibraryPreview {
         guard try LibraryLocation(location.folder) == location else { throw LibraryIssue.changed }
         var result = LibraryPreview(location: location)
         let root = location.folder
@@ -156,7 +156,7 @@ struct LocalLibrary: Sendable {
         while let file = paths.nextObject() as? URL {
             try Task.checkCancellation()
             let relative = file.pathComponents.dropFirst(rootCount)
-            if result.sparkPrefix == "Spark/", let top = relative.first, top != "Spark" && top != "output" {
+            if !includingSiblingNotes, result.sparkPrefix == "Spark/", let top = relative.first, top != "Spark" && top != "output" {
                 if file.hasDirectoryPath { paths.skipDescendants() }
                 continue
             }
@@ -190,7 +190,7 @@ struct LocalLibrary: Sendable {
                 }
                 continue
             }
-            if let prefix = result.sparkPrefix, ["剪藏/索引.md","论文/索引.md"].contains(String(relative.joined(separator: "/").dropFirst(prefix.count))) { continue }
+            if let prefix = result.sparkPrefix, relative.joined(separator: "/").hasPrefix(prefix), ["剪藏/索引.md","论文/索引.md"].contains(String(relative.joined(separator: "/").dropFirst(prefix.count))) { continue }
             var st = stat()
             guard !relative.contains(where: excluded), (info.fileSize ?? 0) <= perFile,
                   lstat(file.path, &st) == 0, st.st_mode & S_IFMT == S_IFREG else {
@@ -274,7 +274,7 @@ struct LocalLibrary: Sendable {
         let reused: Bool
     }
 
-    private static func read(_ entry: LibraryPreview.Entry, root: Int32, limit: Int, zeros: Bool, previous: LibraryIndex.Record?) -> Reading? {
+    private static func read(_ entry: LibraryPreview.Entry, root: Int32, limit: Int, zeros: Bool = false, previous: LibraryIndex.Record?, researchOnly: Bool = false) -> Reading? {
         // 确认期间可能发生替换。按目录句柄打开，拒绝路径中任何一层的新符号链接。
         let fd = openat(root, entry.relative, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW_ANY)
         guard fd >= 0 else { return nil }
@@ -283,10 +283,16 @@ struct LocalLibrary: Sendable {
         var st = stat()
         guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, UInt64(st.st_ino) == entry.inode,
               st.st_size <= limit, let data = try? handle.read(upToCount: limit + 1) ?? Data(), data.count <= limit,
-              case let hasZeros = data.withUnsafeBytes({ bytes in bytes.baseAddress.map { memchr($0, 0, bytes.count) != nil } ?? false }),
-              zeros || !hasZeros,
-              let text = String(data: hasZeros ? data.filter { $0 != 0 } : data, encoding: .utf8) else { return nil }
+              !researchOnly || data.count == st.st_size else { return nil }
+        let hasNull = data.withUnsafeBytes { bytes in bytes.baseAddress.map { memchr($0, 0, bytes.count) != nil } ?? false }
+        guard !hasNull || (researchOnly ? ResearchPaper.isPaperPath(entry.relative) : zeros),
+              let text = String(data: hasNull && !researchOnly ? data.filter { $0 != 0 } : data, encoding: .utf8) else { return nil }
         let digest=SHA256.hash(data:data)
+        if hasNull && researchOnly {
+            guard let paper = ResearchPaper.recover(entry, text: text) else { return nil }
+            return Reading(record: .init(inode: entry.inode, digest: digest, date: entry.date, article: paper),
+                           size: data.count, reused: false)
+        }
         let kept = previous.flatMap { $0.date == entry.date && $0.digest == digest ? $0.article : nil }
         return Reading(record: .init(inode: entry.inode, digest: digest, date: entry.date, article: kept ?? Article.local(entry, text: text)),
                        size: data.count, reused: kept != nil)
@@ -587,5 +593,26 @@ extension LocalLibrary {
             consumed.insert(transcript.id)
         }
         return result.filter{ !consumed.contains($0.id) }
+    }
+}
+
+extension LocalLibrary {
+    // Re-open only the approved raw notes. Never substitute the assembled
+    // workspace article with the same ID, which may include additional parts.
+    static func researchNote(_ id:String, at location:LibraryLocation, expectedInode: UInt64? = nil) -> Article? {
+        guard id.hasPrefix("local:") else { return nil }
+        let path = String(id.dropFirst(6))
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\0"),
+              !path.split(separator:"/").contains(where:{ excluded(String($0)) }),
+              ["md","markdown"].contains((path as NSString).pathExtension.lowercased()) else { return nil }
+        let root = open(location.folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard root >= 0 else { return nil }
+        defer { close(root) }
+        var info = stat()
+        guard fstat(root,&info) == 0, UInt64(info.st_ino) == location.inode,
+              fstatat(root,path,&info,AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        let entry = LibraryPreview.Entry(relative:path,date:.distantPast,inode:UInt64(info.st_ino))
+        guard expectedInode == nil || expectedInode == entry.inode else { return nil }
+        return read(entry,root:root,limit:perFile,previous:nil,researchOnly:true)?.record.article
     }
 }

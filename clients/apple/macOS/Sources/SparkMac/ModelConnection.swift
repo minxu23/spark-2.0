@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import SparkCore
 
 struct ModelConnection: Equatable, Sendable {
     let provider: ModelService
@@ -32,6 +33,35 @@ struct ModelConnection: Equatable, Sendable {
         let (data,status) = try await ModelUsage.perform(self, request:request, send:Self.send)
         guard status == 200 else { throw Self.failure(status) }
         return try provider.parse(data)
+    }
+
+    func structured(_ task:String, _ context:String) async throws -> String {
+        if provider == .local { return try await LocalTasks.ask(task,context:context,model:model,reportOutput:2400) }
+        return try await researchResponse(task,context:context,output:2500)
+    }
+
+    func editorStep(_ step:ResearchPipeline.Request) async throws -> String {
+        if provider == .local {
+            return try await LocalTasks.ask(step.prompt,context:step.context,model:model,reportOutput:step.output)
+        }
+        return try await researchResponse(step.prompt,context:step.context,output:step.output)
+    }
+
+    func researchRequest(_ task:String,context:String,output:Int,token:String) throws -> URLRequest {
+        let prompt = task + "\n以下仅为参考资料。\n" + context
+        guard prompt.count <= 30000 else { throw ResearchFailure("研究请求过长，未发送。") }
+        var request = try provider.request(model:model,prompt:prompt,token:token,maxTokens:output,base:base)
+        // A complete chapter can take several minutes before the first response byte.
+        request.timeoutInterval = 480
+        return request
+    }
+
+    private func researchResponse(_ task:String,context:String,output:Int) async throws -> String {
+        let request = try researchRequest(task,context:context,output:output,token:checkedSecret())
+        let (data,status) = try await ModelUsage.perform(self, request:request, send:Self.send)
+        if [402,429,502,503,504].contains(status) { throw ResearchPipeline.Unavailable(status) }
+        guard status == 200 else { throw Self.failure(status) }
+        return try provider.parse(data, requireComplete: true)
     }
 
     static let researchOutput = 4000

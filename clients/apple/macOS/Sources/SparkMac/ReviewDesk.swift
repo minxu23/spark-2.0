@@ -91,6 +91,9 @@ private struct ReviewPages: View {
         }
         if let jobs = workspace.jobs {
             AskBox(workspace: workspace, jobs: jobs, relationIndex: relationIndex).padding(.top, 14)
+            if workspace.isLocal {
+                BrainResearchEntry(workspace: workspace, jobs: jobs).id(ObjectIdentifier(jobs))
+            }
         } else { SampleAskBox(workspace: workspace).padding(.top, 14) }
         if let topic = facts.marked.first {
             PageHeading(text: topic.name) { PageLink("查看划线") { workspace.show(.marks(topic.name)) } }

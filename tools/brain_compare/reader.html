@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>面向 RSI 的 Infra · Spark Brain / 58</title>
+<style>
+:root{--ink:#161817;--red:#d93318;--grey:#616460;--line:#d8d9d6;--pale:#f3f4f1;--cool:#22625c}
+*{box-sizing:border-box}body{margin:auto;max-width:1250px;padding:0 clamp(18px,5vw,70px) 110px;background:#fff;color:var(--ink);font:16px/1.63 -apple-system,BlinkMacSystemFont,"Helvetica Neue","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+header,nav,.flex{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+header{border-top:7px solid var(--ink);margin:23px 0 36px;padding-top:10px;font-size:14px;font-weight:650;letter-spacing:.04em}
+mark{background:transparent;color:var(--red)}h1,h2,h3,p{margin:0}h1{font-size:clamp(31px,5.4vw,71px);letter-spacing:-.04em;line-height:1.15;font-weight:680}h2{margin:50px 0 17px;border-top:2px solid;padding-top:11px;font-size:24px;letter-spacing:-.02em}h3{font-size:19px;line-height:1.55;margin:29px 0 11px}
+p{margin:13px 0}.note,small,details{font-size:14px;color:var(--grey)}a{color:inherit;text-underline-offset:4px}
+nav{position:sticky;top:0;z-index:2;background:#fff;border-bottom:1px solid var(--ink);justify-content:flex-start;gap:0;padding:14px 0 10px;margin:19px 0 30px}nav a{text-decoration:none;padding:8px 15px;font-weight:600}nav a[aria-current]{background:var(--ink);color:#fff}nav a:hover{color:var(--red)}
+.versus{display:grid;grid-template-columns:1fr 1fr;gap:4vw}.versus section{border-top:4px solid;padding-top:9px}.versus section+section{border-color:var(--red)}.versus b{font-size:clamp(34px,4.7vw,60px);font-weight:570;letter-spacing:-.035em;line-height:1.35}.versus p{margin:0 0 9px}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:15px;white-space:nowrap}
+td,th{border-bottom:1px solid var(--line);padding:10px 9px;text-align:right}th{font-weight:500;color:var(--grey);font-size:13px}td:first-child,th:first-child{text-align:left;padding-left:0}tr:hover td{background:var(--pale)}tbody tr.split td{border-top:2px solid var(--ink)}
+td.ok{color:var(--cool);font-weight:600}td.bad{color:var(--red)}td a{font-weight:700}
+details{margin:12px 0;background:var(--pale);padding:10px 14px;overflow-wrap:anywhere}
+summary{cursor:pointer;color:var(--ink);font-weight:530}details b{display:block;margin-top:17px;color:var(--ink)}
+aside{border-left:3px solid var(--red);padding:7px 14px;margin:15px 0;color:var(--ink)}blockquote{margin:5px 0 17px;white-space:pre-line}
+article{max-width:740px;margin:auto}article h1{font-size:clamp(26px,3.8vw,42px);line-height:1.38}article h2{font-size:24px;margin-top:40px}article p{font-size:18px;line-height:1.98;margin:25px 0 5px;overflow-wrap:anywhere}article details{margin:6px 0 15px}article summary{color:var(--cool)}.muted{color:var(--grey)}footer{margin-top:60px;color:var(--grey);font-size:13px;border-top:1px solid;padding-top:12px}
+@media(max-width:650px){body{font-size:15px}nav a{padding:7px 9px;font-size:14px}header{margin:12px 0 28px}.versus{gap:16px}.versus section{padding-top:5px}.versus b{display:block}h2{font-size:21px}article p{font-size:17px}td,th{padding:8px}.scroll{padding-bottom:8px}}
+@media print{nav,.tools{display:none}body{padding:0;max-width:none}.scroll{overflow:visible}td,th{font-size:10px;padding:4px}h2,h3{break-after:avoid}details{break-inside:avoid}}
+</style>
+<header><span>SPARK BRAIN　<mark>58</mark></span><span>研究引擎　/　六次独立运行</span></header>
+<div id="top"><h1>面向 RSI 的 Infra</h1><p>常规审阅与逐条核查命题　·　每组三次</p></div>
+<nav aria-label="比较与原稿"></nav>
+<main></main>
+<footer>本机只读快照　/　同一模型分工，匿名事后核查　/　离线阅读</footer>
+<script>
+const data=/*TRIAL_DATA*/;
+const trials=Object.entries(data.trials).sort((a,b)=>a[0].localeCompare(b[0])), $=x=>document.querySelector(x);
+const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const val=(x,d=2)=>Number(x).toFixed(d),sum=(rows,f)=>rows.reduce((a,r)=>a+f(r),0);
+const link=k=>'<a href="#'+k+'">'+k+'</a>', pct=(a,b)=>b?val(a*100/b,1)+'%':'—';
+const labels={addressed:'正面回应',narrowed:'收窄判断',excluded:'说明排除',omitted:'遗漏',contradicted:'误用',unknown:'不确定'};
+function table(names,rs){return '<div class="scroll"><table><thead><tr>'+names.split('|').map(k=>'<th>'+esc(k)+'</th>').join('')+'</tr></thead><tbody>'+rs.map(([k,r])=>'<tr'+(k==='B1'?' class="split"':'')+'><td>'+link(k)+'</td>'+r.map(v=>'<td class="'+(['引用','正面回应','正式报告','通过'].includes(v)?'ok':['误用','遗漏','未完成','未命中'].includes(v)?'bad':'')+'">'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'}
+function rows(names,make){return table('运行|'+names,trials.map(([k,r])=>[k,make(r,k)]))}
+function result(k,r){return labels[r.objection?.[k]?.decision]||'未核定'}
+function details(k,r){
+ let q=r.quality||{}, z=r.objection||{};
+ return '<details><summary>'+k+'　'+esc(r.status)+'　·　'+esc(r.weaknesses||'未计入交付质量')+'</summary><p>'+esc(r.strengths)+'</p>'+
+ data.criteria.map((c,i)=>'<b>'+esc(c)+'　'+(!q[i+1]?'未核定':q[i+1].correct?'通过':'未通过')+'</b>'+esc(q[i+1]?.basis)).join('')+
+ ['X','Y','Z'].map((a,i)=>'<b>'+['E49','E67','C3.5'][i]+'　'+result(a,r)+'</b>'+esc(z[a]?.reason)+'<p>'+esc(z[a]?.basis)+'</p>').join('')+
+ '<p>每项结论的引文和核查理由可在 '+link(k)+' 内展开。</p></details>'
+}
+function overview(){
+ let a=trials.map(x=>x[1]),budget=sum(a,r=>r.cost.estimate);
+ return '<div class="versus">'+['A','B'].map((g,i)=>{
+   let all=trials.filter(x=>x[0][0]===g).map(x=>x[1]),pub=all.filter(r=>r.status==='正式报告'),graded=all.filter(r=>r.quality);
+   return '<section><p>'+g+'　'+(i?'逐条核查命题':'常规审阅')+'</p><b>'+pub.length+' / 3</b> 正式交付<p>'+pct(sum(graded,r=>r.support.supported||0),sum(graded,r=>r.claims))+'　整条获支持</p><p>'+val(sum(all,r=>r.cost.estimate)/3)+'　估算积分 / 次</p></section>'
+ }).join('')+'</div>'+
+ '<h2>01　交付与审阅</h2>'+
+ rows('稿件|章节|判断字数|必答点 初稿 → 交付|整条支持|部分|冲突|不明|退修已闭合',r=>[r.status,r.chapters,r.chars,r.quality?r.before+' → '+r.score+' / 6':'—',r.quality?(r.support.supported||0)+' / '+r.claims:'—',r.support?.partial||0,r.support?.wrong||0,r.support?.unclear||0,r.closed+' / '+r.issues])+
+ '<p class="note">只有正式报告、阶段报告接受质量盲评。支持率按摘要、洞见和正文的判断条目合计。一条内有多项主张时取最弱等级。交付稳定性按正式报告计，阶段稿、草稿和中断均保留。已闭合表示处理流程已结束，可能包括删除。</p>'+
+ rows('命题请求|返回完整裁决|交付正文原样核查|核查通过|初稿正文条数|原编号移除|原编号改写',r=>[r.atomic.calls,r.atomic.valid,r.atomic.checked+' / '+r.atomic.body,r.atomic.passed,r.initialClaims??'—',r.dropped??'—',r.revised??'—'])+
+ '<p class="note">B 组只对常规先通过的正文判断再按标点分句审查，同句主张共用裁决。以编号、文本及引文集与交付版本一致为准。导读和后续改文不会自动继承通过记录。</p>'+
+ '<h2>02　两篇遗漏的资料走到哪一步</h2>'+
+ rows('分路命中|展示|入选|原段|精读保留|写作可见|引文段数|引用篇数|R11|R13',r=>[r.hits,r.shown,r.selected,r.windows,r.read,r.writer,r.cites,r.sources,r.history.R11,r.history.R13])+
+ '<p class="note">R11 为英国议会要求取得完整 METR 安全报告的报道。R13 讨论独立评估者进驻前沿 AI 公司的政策条件。表中只列最远一步。引用篇数不能代表独立实验证据数。</p>'+
+ '<details><summary>展开全部 13 篇历史资料</summary>'+table('运行|'+Object.keys(a[0].history).join('|'),trials.map(([k,r])=>[k,Object.values(r.history)]))+'</details>'+
+ '<h2>03　关键反证与事实边界</h2>'+
+ rows('E49 原段|E49 引用|E49 处置|E67 原段|E67 引用|E67 处置|事实与建议',r=>[...['X','Y'].flatMap(k=>[r.witnesses[k].windows.map(n=>'E'+n).join('、')||'未匹配',r.witnesses[k].cited.length?'引用':'—',result(k,r)]),result('Z',r)])+
+ '<p class="note">E49 检查数据制作、人工审核与返工的时间口径。E67 检查放大后失效和闭合反馈成功的适用条件。C3.5 区分已披露的访问限制与记录授权时间的建议。旧片号按同一资料连续 45 个规范化字符对齐，匹配窗口不等于读到了完整案例。盲评另看正文是否作答。</p>'+
+ trials.map(([k,r])=>details(k,r)).join('')+
+ '<h2>04　实际用量与估算积分</h2>'+
+ rows('首版调用|首版累计 分|审阅调用|审阅累计 分|其中分句核查 分',r=>[r.cost.split?.toDraft?.calls??'—',val((r.cost.split?.toDraft?.seconds||0)/60,1),r.cost.split?.review?.calls??'—',val((r.cost.split?.review?.seconds||0)/60,1),val((r.cost.split?.atomic?.seconds||0)/60,1)])+
+ '<p class="note">首版算到首次生成摘要的回执。审阅含主编裁决、修订和签发。分句用时已经包含在审阅内。以上不包括排队、无回执请求及事后盲评。</p>'+
+ rows('研究调用|输入|缓存输入|输出|累计调用 分|含暂停 分|选材积分|研究合计|另计盲评',r=>[r.cost.calls,...[r.cost.input_tokens,r.cost.cached_input_tokens,r.cost.output_tokens].map(x=>x.toLocaleString()),val(r.cost.active/60,1),val(r.cost.elapsed/60,1),val(r.cost.phases['选材']||0),val(r.cost.estimate),val(r.judgeCost||0)])+
+ '<p>研究 '+val(budget)+' 积分，另计盲评 '+val(data.judge.estimate)+' 积分。共 '+(sum(a,r=>r.cost.calls)+data.judge.calls)+' 份 CLI 回执。计入历史用量和预留 '+val(data.baseline)+' 积分后，累计 '+val(data.baseline+budget+data.judge.estimate)+'，距估算上限还余 '+val(data.cap-data.baseline-budget-data.judge.estimate)+' 积分。</p>'+
+ '<p class="note">按每百万未缓存输入、缓存输入、输出分别 50、2.5、250 积分估算。缓存包含在输入内，推理包含在输出内。累计调用按逐笔回执相加。含暂停时间从首笔请求到末笔回执，含中断、系统休眠、恢复和等候。未取得实际账单。本轮无回执 '+data.unknown.length+' 笔，单独预留 '+(data.unknown.length*40)+' 积分，已含在累计值中。<a href="usage.csv">逐笔回执</a>　<a href="comparison.json">详细数据</a></p>'+
+ '<h2>05　比较的边界</h2><p>同一快照扫描 '+data.counts.scanned+' 份文档。通过权限与版本核验的 '+data.counts.indexed+' 篇进入原生检索，共 '+data.counts.windows.toLocaleString()+' 个片段。每次独立拆题、反向检索、补查、遗漏复读，最多三章。两组均启用了按问题搜标题的实验分路。B 对常规通过的正文判断追加分句核查。</p>'+
+ '<p>各任务经 Codex CLI 调用 gpt-6.2-sol。每次运行独立选材，锁稿后隐藏组别、打乱评审顺序。同一模型存在共同偏差。每组仅三次，原始选材与缓存也有差异，不能据此推断因果或保证后续交付。首次检索崩溃和后续传输暂停均沿原请求恢复，未重抽样。</p>'
+}
+function render(){
+ const key=location.hash.slice(1), row=data.trials[key], valid=trials.some(([k])=>k===key);
+ $('#top').hidden=valid;
+ $('nav').innerHTML=[['all','总览'],...trials.map(([k])=>[k,k])].map(([k,label])=>'<a href="#'+k+'"'+((valid?key:'all')===k?' aria-current="page"':'')+'>'+label+'</a>').join('');
+ $('main').innerHTML=!valid?overview():'<article><div class="flex tools"><strong>'+key+'　'+(key[0]==='A'?'常规审阅':'逐条核查命题')+'　·　'+esc(row.status)+'</strong>'+(row.reader?'<a href="'+key+'.md">Markdown 原稿</a>':'')+'</div>'+details(key,row)+(row.reader||'<p>此轮没有可读稿。</p>')+'</article>';
+ window.scrollTo(0,0)
+}
+window.addEventListener('hashchange',render);render();
+</script></html>
