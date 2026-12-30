@@ -102,47 +102,64 @@ extension Episodes {
         return answer
     }
 
-    private func studyEngine(_ frame:ResearchDialogue, samples:[ReadingSample], model:ModelChoice, limit:Int, grouped:Bool)
+    /// Continuation links immutable archives. Neither an old report nor its approval becomes model input.
+    public func sameTopic(_ id:UUID, question:String) async throws -> ResearchArchive {
+        let directory = library.root.appending(path:"Brain/Archives")
+        let history = try await Task.detached { try ResearchArchive.load(in:directory) }.value
+        guard let prior = history.first(where:{ $0.id == id }), prior.inputs?.tracking == true,
+              let topic = prior.question.split(separator:"\n").first, String(topic) == question,
+              await readableReport(prior) else {
+            throw ResearchFailure("上版问题、资料或权限已变化，请重新打开主题。")
+        }
+        try Task.checkCancellation()
+        return prior
+    }
+
+    private func studyEngine(_ frame:ResearchDialogue, samples:[ReadingSample], model:ModelChoice, limit:Int, grouped:Bool,
+                             joint:Bool, parent:UUID?)
         throws -> (ResearchPipeline, ResearchPipeline.Team, String) {
         let corpus = try ResearchCorpus(samples.map { .init(title:$0.title,paragraphs:$0.paragraphs) })
-        let engine = ResearchPipeline(question:frame.brief,corpus:corpus,limit:limit,tracking:true,policy:grouped ? .groupedCombined : .combined)
+        let engine = ResearchPipeline(question:frame.brief,corpus:corpus,limit:limit,tracking:true,policy:joint ? .evidenceSetsWithCounter : (grouped ? .groupedCombined : .combined))
         let label = model.title
         let team = ResearchPipeline.Team(research:label,author:label,critic:label,editor:label)
         let identity = ResearchArchive.fingerprint("mobile",[label,model.base]+samples.map(\.id)+samples.map { String($0.revision) })
-        return (engine,team,identity)
+        let scope = parent.map { ResearchArchive.fingerprint("mobile-edition",[identity,$0.uuidString]) } ?? identity
+        return (engine,team,scope)
     }
 
     /// Explicitly reselect the same passages after a restart. No permanent
     /// approval, plaintext source paths or credentials in a saved plan.
     public func previewStudy(_ frame:ResearchDialogue, samples:[ReadingSample], model:ModelChoice,
-                             limit:Int, grouped:Bool) async throws -> StudyRun {
+                             limit:Int, grouped:Bool, joint:Bool = false, parent:UUID? = nil) async throws -> StudyRun {
         let previous = study
         guard previous?.running != true, frame.step == .writing, !samples.isEmpty,
               Set(samples.map(\.id)).count == samples.count else { throw ResearchFailure("请先核对研究范围。") }
         let client = try chosen()
         guard client.choice == model else { throw ResearchFailure("模型已变化。") }
         try await validate(samples,client)
-        let (engine,team,key) = try studyEngine(frame,samples:samples,model:model,limit:limit,grouped:grouped)
+        if let parent { _ = try await sameTopic(parent,question:frame.question) }
+        let (engine,team,key) = try studyEngine(frame,samples:samples,model:model,limit:limit,grouped:grouped,joint:joint,parent:parent)
         guard let stream = try await engine.readCheckpoint(team,directory:library.root.appending(path:"Brain/Checkpoints"),
                                                           identity:key,sourceIDs:samples.map(\.id)) else {
             throw ResearchFailure("没有与当前研究框架、原段和模型相符的断点。")
         }
         try await validate(samples,client)
         guard previous === study, study?.running != true else { throw ResearchFailure("任务已切换。") }
-        let run = StudyRun(frame,samples:samples,model:model,limit:limit,grouped:grouped)
+        let run = StudyRun(frame,samples:samples,model:model,limit:limit,grouped:grouped,joint:joint,parent:parent)
         run.stream = stream
         study = run
         return run
     }
 
     public func researchReport(_ frame:ResearchDialogue, samples:[ReadingSample], model:ModelChoice, limit:Int,
-                               grouped:Bool = false, started:@MainActor (ResearchStream) -> Void = { _ in },
+                               grouped:Bool = false, joint:Bool = false, parent:UUID? = nil, started:@MainActor (ResearchStream) -> Void = { _ in },
                                progress:@escaping ResearchPipeline.Progress) async throws -> ResearchArchive {
         let client = try chosen()
         guard frame.step == .writing, model == client.choice, !samples.isEmpty,
               Set(samples.map(\.id)).count == samples.count else { throw ResearchFailure("请核对研究范围、资料和模型后重试。") }
         try await validate(samples,client)
-        let (engine,team,identity) = try studyEngine(frame,samples:samples,model:model,limit:limit,grouped:grouped)
+        if let parent { _ = try await sameTopic(parent,question:frame.question) }
+        let (engine,team,identity) = try studyEngine(frame,samples:samples,model:model,limit:limit,grouped:grouped,joint:joint,parent:parent)
         started(engine.stream)
         let ids = samples.map(\.id)
         let report = try await engine.runTeam(team,directory:library.root.appending(path:"Brain/Checkpoints"),
@@ -153,12 +170,18 @@ extension Episodes {
                 return reply
             },progress:progress)
         try await validate(samples,client)
+        var previous:ResearchArchive?
+        if let parent {
+            previous = try await sameTopic(parent,question:frame.question)
+            try await validate(samples,client)
+        }
         let graph = try ResearchEvidence(corpus:engine.corpus,sources:samples.map(\.source),claims:report.claims)
         var archive = ResearchArchive(question:frame.brief,markdown:report.markdown,claims:report.claims,
             baseline:Set(samples.map { ResearchArchive.fingerprint($0.id,$0.paragraphs) }),notebook:report.notebook,
-            inputs:.init(ids:ids,references:[],chapters:9,separate:false,parent:nil,tracking:true),
+            inputs:.init(ids:ids,references:[],chapters:9,separate:false,parent:parent,tracking:true),
             versions:report.versions,evidence:graph)
         archive.excerpts = samples.map { .init(title:$0.title, revision:$0.revision, paragraphs:$0.paragraphs) }
+        if let previous { archive.inheritReviews(from:[previous]) }
         archive.trace = engine.trace
         try Task.checkCancellation()
         try archive.save(in:library.root.appending(path:"Brain/Archives"))
@@ -197,7 +220,20 @@ extension Episodes {
         let frame = StudyFrame(id:UUID(),created:Date(),dialogue:dialogue)
         let data = try JSONEncoder().encode(frame)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
-        try data.write(to: directory.appending(path: frame.id.uuidString + ".json"), options: LocalLibrary.options)
+        let file = directory.appending(path:frame.id.uuidString+".json")
+        #if os(macOS)
+        // Native macOS volumes can reject iOS file-protection classes even for temp files.
+        // Keep this directory owner-only and publish an owner-only file by atomic rename.
+        let staging = directory.appending(path:UUID().uuidString+".pending")
+        let fm = FileManager.default
+        guard try directory.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink != true,
+              fm.createFile(atPath:staging.path,contents:data,attributes:[.posixPermissions:0o600])
+        else { throw ResearchFailure("无法保存本机研究框架。") }
+        defer { if fm.fileExists(atPath:staging.path) { try? fm.removeItem(at:staging) } }
+        try fm.moveItem(at:staging,to:file)
+        #else
+        try data.write(to: file, options: LocalLibrary.options)
+        #endif
         return frame
     }
 
@@ -219,6 +255,8 @@ extension Episodes {
     public let samples: [Episodes.ReadingSample]
     public let model: ModelChoice
     public let grouped: Bool
+    public let joint: Bool
+    public let parent: UUID?
     public private(set) var limit: Int
     public fileprivate(set) var stream: ResearchStream?
     public private(set) var progress = ""
@@ -227,12 +265,15 @@ extension Episodes {
     public private(set) var failure: String?
     @ObservationIgnored private var task: Task<Void,Never>?
 
-    init(_ frame:ResearchDialogue, samples:[Episodes.ReadingSample], model:ModelChoice, limit:Int, grouped:Bool) {
+    init(_ frame:ResearchDialogue, samples:[Episodes.ReadingSample], model:ModelChoice, limit:Int, grouped:Bool,
+         joint:Bool = false, parent:UUID? = nil) {
         self.frame = frame
         self.samples = samples
         self.model = model
         self.limit = limit
         self.grouped = grouped
+        self.joint = joint
+        self.parent = parent
     }
 
     public func pause() { task?.cancel() }
@@ -259,7 +300,7 @@ extension Episodes {
             do {
                 try Task.checkCancellation()
                 let report = try await episodes.researchReport(frame, samples:samples, model:model, limit:limit,
-                    grouped:grouped, started:{ self.stream = $0 }, progress:{ self.progress = $0 })
+                    grouped:grouped, joint:joint, parent:parent, started:{ self.stream = $0 }, progress:{ self.progress = $0 })
                 archiveID = report.id
             } catch {
                 failure = Task.isCancelled ? nil : error.localizedDescription
@@ -274,9 +315,9 @@ extension Episodes {
 
 extension Episodes {
     @discardableResult public func startStudy(_ frame:ResearchDialogue, samples:[ReadingSample], model:ModelChoice,
-                                              limit:Int, grouped:Bool = false) throws -> StudyRun {
+                                              limit:Int, grouped:Bool = false, joint:Bool = false, parent:UUID? = nil) throws -> StudyRun {
         guard study?.running != true else { throw ResearchFailure("已有研究正在进行。") }
-        let run = StudyRun(frame,samples:samples,model:model,limit:limit,grouped:grouped)
+        let run = StudyRun(frame,samples:samples,model:model,limit:limit,grouped:grouped,joint:joint,parent:parent)
         try run.start(in:self,limit:limit)
         study = run
         return run

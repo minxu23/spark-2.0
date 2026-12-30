@@ -2,15 +2,17 @@ import Foundation
 
 extension ResearchPipeline {
     public enum ReviewPolicy: String, Codable, Sendable, CaseIterable {
-        case baseline, counter, propositions, combined, groupedPropositions, groupedCombined
-        var challenges: Bool { self == .counter || self == .combined || self == .groupedCombined }
-        var atomicChecks: Bool { self == .propositions || self == .combined || self == .groupedPropositions || self == .groupedCombined }
+        case baseline, counter, propositions, combined, groupedPropositions, groupedCombined, evidenceSets, evidenceSetsWithCounter
+        var usesSets: Bool { self == .evidenceSets || self == .evidenceSetsWithCounter }
+        var challenges: Bool { self == .evidenceSetsWithCounter || self == .counter || self == .combined || self == .groupedCombined }
+        var atomicChecks: Bool { usesSets || self == .propositions || self == .combined || self == .groupedPropositions || self == .groupedCombined }
     }
 
     struct Objection: Codable, Sendable {
         let evidence: Int
         let issue: String
         let chapter: Int
+        var basis: String? = nil
     }
     public struct Resolution: Codable, Sendable, Equatable {
         public enum Outcome: String, Codable, Sendable { case addressed, incomparable, duplicate, revise, pending }
@@ -22,10 +24,25 @@ extension ResearchPipeline {
         public var chapter: Int? = nil
         public var issue: String? = nil
     }
+    /// Register before the first review. A draft or interruption must not make
+    /// unexamined objections disappear, or inherit a verdict on different prose.
+    func registerObjections(_ objections:[Objection]) {
+        guard !objections.isEmpty else { return }
+        recordResolutions(objections.map {
+            Resolution(evidence:$0.evidence,claim:"",outcome:.pending,
+                       reason:"本版尚待逐项复核。",basis:$0.basis ?? "",
+                       chapter:$0.chapter,issue:$0.issue)
+        })
+    }
+
     /// The critic receives no author notes, triage labels, or draft answers. Include
     /// rejected windows; omissions at the reading step would otherwise be invisible.
     func objections(outline:String, chapters:Set<Int>, ask:@escaping Ask, progress:@escaping Progress) async throws -> [Objection] {
         guard policy.challenges else { return [] }
+        if policy == .evidenceSetsWithCounter {
+            guard let blindObjections else { throw ResearchFailure("尚未完成独立反证核查。") }
+            return try await assignBlind(blindObjections,outline:outline,chapters:chapters,ask:ask,progress:progress)
+        }
         var found = [Objection]()
         for (i,batch) in corpus.batches.enumerated() {
             let ids = Set(batch.map(\.id))
@@ -38,7 +55,7 @@ extension ResearchPipeline {
             逐段质疑提纲。仅保留足以改变核心判断、适用范围或竞争解释的重要异议，关联到具体章节，归属不明填 0 交主编分派。未发现则返回 []。
             只返回 JSON 数组 [{"evidence":1,"chapter":1,"issue":"待验证的具体推断与相反证据"}]。同一段可以对应多个章，每章每段最多一次，编号仅限本批，每项最多160字。
             """,outline+"\n"+original,ask,progress,detail:"反证复读 \(i+1)") { raw in
-                let items = try parsed([Objection].self,raw)
+                let items = try proseAnswer([Objection].self,raw)
                 guard Set(items.map { "\($0.chapter)-\($0.evidence)" }).count == items.count,
                       items.allSatisfy({ ids.contains($0.evidence) && ($0.chapter == 0 || chapters.contains($0.chapter))
                           && (1...160).contains($0.issue.trimmingCharacters(in:.whitespacesAndNewlines).count) })
@@ -102,7 +119,7 @@ extension ResearchPipeline {
             {"evidence":\(objection.evidence),"span":1,"claim":"C1.1","outcome":"addressed","reason":"具体说明异议怎样影响此判断"}
             span 仅取指定反证原段片号整数，不能选择主编意见或正文。claim 必须是本章受影响判断。outcome 只允许 addressed（正文已处理）、incomparable（条件不适用）、duplicate（有明确同源依据）、revise（遗漏且应修订）、pending（资料不足）。reason 不超过260字，不强求引用。
             """,base+sources.text(ids),ask,progress,detail:"反证裁决 E\(objection.evidence)") { raw in
-                let r = try parsed(Ruling.self,raw)
+                let r = try proseAnswer(Ruling.self,raw)
                 guard r.evidence == objection.evidence, part.items.contains(where: { $0.id == r.claim }),
                       (1...spans.count).contains(r.span),
                       (1...260).contains(r.reason.trimmingCharacters(in:.whitespacesAndNewlines).count)
@@ -118,7 +135,7 @@ extension ResearchPipeline {
     func checkPropositions(_ batch:[Unit], sources:Sources, ask:@escaping Ask, progress:@escaping Progress) async throws -> [Finding] {
         struct Check: Decodable { let claim:String; let part:Int; let verdict:String; let reason:String }
         var results = [Finding]()
-        if policy == .groupedPropositions || policy == .groupedCombined {
+        if policy == .groupedPropositions || policy == .groupedCombined || policy.usesSets {
             for group in try propositionGroups(batch, sources:sources) {
                 results += try await verifyGroup(group,sources:sources,ask:ask,progress:progress)
             }
@@ -132,7 +149,7 @@ extension ResearchPipeline {
             let checks: [Check] = try await request(.review,"""
             仅用此判断实际引用的原段。逐分句区分事实、建议、假设和归属，核对条件、单位、分母、因果方向、基线与未披露。联合检查多条引文，移除主要来源后若结论翻转应说明依赖。每个分句内的不同主张均须核实。明确标注的建议无需证明已经实施。只返回 JSON 数组 [{"claim":"C1.1","part":1,"verdict":"pass","reason":"核对依据或修订要求"}]，各分句恰好一次，pass 或 revise。
             """,input,ask,progress,detail:"命题复核 "+unit.id) { raw in
-                let values = try parsed([Check].self,raw)
+                let values = try proseAnswer([Check].self,raw)
                 guard values.map(\.part).sorted() == Array(1...clauses.count),
                       values.allSatisfy({ $0.claim == unit.id && ["pass","revise"].contains($0.verdict)
                           && !$0.reason.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty })

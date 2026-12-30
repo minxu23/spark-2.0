@@ -36,8 +36,8 @@ extension ResearchVersionsTests {
     let result = try await engine().runTeam(Self.team, send: { _, req in
       if req.stage == .crossCheck {
         gates += 1
-        if gates == 1 { return #"{"status":"revise","reason":"范围不明","chapters":[2]}"# }
-        if gates == 2 { return #"{"status":"revise","reason":"章名需要说明对照缺失","chapters":[2]}"# }
+        if gates == 1 { return #"{"status":"revise","reason":"范围不明","targets":["尚缺少对照"],"chapters":[2]}"# }
+        if gates == 2 { return #"{"status":"revise","reason":"章名需要说明对照缺失","targets":["摘录的局限"],"chapters":[2]}"# }
       }
       if req.prompt.contains("终审校样。") {
         patches += 1
@@ -57,8 +57,8 @@ extension ResearchVersionsTests {
     let result = try await engine().runTeam(Self.team, send: { _, req in
       if req.stage == .crossCheck {
         gates += 1
-        if gates == 2 { return #"{"status":"revise","reason":"章内判断有误","chapters":[2]}"# }
-        if gates == 1 || gates == 3 { return #"{"status":"revise","reason":"标题过宽","chapters":[]}"# }
+        if gates == 2 { return #"{"status":"revise","reason":"章内判断有误","targets":["尚缺少对照"],"chapters":[2]}"# }
+        if gates == 1 || gates == 3 { return #"{"status":"revise","reason":"标题过宽","targets":["现有材料"],"chapters":[]}"# }
         #expect(!req.context.contains("C2.1"))
       }
       if req.prompt.contains("终审校样。") {
@@ -80,8 +80,8 @@ extension ResearchVersionsTests {
       let result = try await engine().runTeam(Self.team,send:{ _, req in
         if req.stage == .crossCheck {
           gates += 1
-          if gates == 1 || repeatReason { return #"{"status":"revise","reason":"摘要需要说明未披露","chapters":[]}"# }
-          if gates == 2 { return #"{"status":"revise","reason":"洞见过度推断","chapters":[]}"# }
+          if gates == 1 || repeatReason { return #"{"status":"revise","reason":"摘要需要说明未披露","targets":["还须核对结论"],"chapters":[]}"# }
+          if gates == 2 { return #"{"status":"revise","reason":"洞见过度推断","targets":["仍须核实"],"chapters":[]}"# }
           #expect(req.context.contains("材料未披露。"))
           #expect(req.context.contains("仍须对照。"))
         }

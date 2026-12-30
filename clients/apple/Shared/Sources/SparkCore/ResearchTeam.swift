@@ -69,7 +69,7 @@ extension ResearchPipeline {
     }
 
     public func runTeam(_ team:Team, directory:URL? = nil, identity:String = "",
-                        updating previous: ResearchArchive? = nil, sourceIDs: [String] = [], parallelReading: Bool = false, send:@escaping SendRequest, progress:@escaping Progress = { _ in }) async throws -> Report {
+                        updating previous: ResearchArchive? = nil, sourceIDs: [String] = [], parallelReading: Bool = false, parallelBatches: Bool = false, send:@escaping SendRequest, progress:@escaping Progress = { _ in }) async throws -> Report {
         guard !running else { throw ResearchFailure("研究正在进行中。") }
         running = true
         // Reuse the explicitly configured editor, never introduce an unapproved provider.
@@ -81,8 +81,10 @@ extension ResearchPipeline {
             running = false
             editorChecksSelfReview = false
             overlapReaders = false
+            overlapBatches = false
         }
         overlapReaders = parallelReading && tracking && team.reserve == nil && team.models[.research] != team.models[.critic]
+        overlapBatches = parallelBatches && tracking && team.reserve == nil && !readingCheckpoint
         prior = tracking ? previous : nil
         sourceIdentities = sourceIDs
         var fields = [tracking ? "spark-topic-35.1" : "spark-research-22",identity,question,String(chapterLimit),team.reserve ?? ""]

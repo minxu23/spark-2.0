@@ -32,10 +32,21 @@ import Observation
     public private(set) var changes = [ResearchVersions.Change]()
     public private(set) var pending = [String]()
     public private(set) var reviewed = Set<String>()
+    public struct Waiting: Identifiable, Sendable {
+        public let id: Int
+        public let stage, detail: String
+        public let start: Date
+    }
+    public private(set) var waiting: [Waiting] = []
+    func begin(_ id:Int, stage:String, detail:String) {
+        waiting.append(Waiting(id:id, stage:stage, detail:detail, start:Date()))
+    }
+    func end(_ id:Int) { waiting.removeAll { $0.id == id } }
     public var readable: Bool { !passages.isEmpty }
     public init() {}
 
     func start(_ originals: [Int:ResearchCorpus.Passage], resumed:Bool) {
+        waiting = []
         began = .now
         milestones = .init(resumed:resumed)
         phase = .sources

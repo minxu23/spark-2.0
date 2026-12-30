@@ -13,7 +13,7 @@ enum ResearchCalibration {
         let candidates: [Candidate]
         let affected: Set<String>
         let missing: Int
-        var overLimit = 0
+        var longDocuments = 0
     }
 
     /// An article can have more than six claims. Each approval covers just
@@ -42,7 +42,6 @@ enum ResearchCalibration {
         let blocked = delta?.unavailable ?? []
         let priorIDs = Set(note.evidence?.sources.map(\.document) ?? [])
         var found = [Candidate]()
-        var overLimit = 0
         for (record, source) in records where !source.restricted {
             if Task.isCancelled { break }
             let directIDs = delta?.dependencies[source.document] ?? []
@@ -90,12 +89,13 @@ enum ResearchCalibration {
                     ?? windows(record.paragraphs, anchors:targets)
             }
             guard !passage.isEmpty else { continue }
-            guard split(passage) != nil else { overLimit += 1; continue }
             found.append(Candidate(article:record, key:key, claims:selected, score:score, passage:passage))
         }
         found.sort { $0.score == $1.score ? $0.key < $1.key : $0.score > $1.score }
-        return Selection(candidates:Array(found.prefix(12)), affected:delta?.affected ?? [],
-                         missing:delta?.missing.count ?? 0, overLimit:overLimit)
+        let shown = Array(found.prefix(12))
+        return Selection(candidates:shown, affected:delta?.affected ?? [],
+                         missing:delta?.missing.count ?? 0,
+                         longDocuments:shown.filter { $0.passage.count > 12000 + 7 * 11600 }.count)
     }
 
     /// Overlap preserves an entire admissible quotation at a hard boundary.
@@ -104,7 +104,6 @@ enum ResearchCalibration {
         var result = [String]()
         var remaining = text[...]
         while !remaining.isEmpty {
-            guard result.count < 8 else { return nil }
             let next = remaining.prefix(12000)
             result.append(String(next))
             if next.endIndex == remaining.endIndex { break }

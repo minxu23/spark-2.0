@@ -46,7 +46,7 @@ extension ResearchPipeline {
             独立审阅下列判断。严格逐条核验依据、语义和关键数值，指出会改变论证的具体错误及验收条件。只认该判断实际列出的引文，邻段可用于找到补证途径。反例须有证据。复核时看原错误是否消失，允许补证、限定范围、删除无据部分、驳回误判。不要把一种修法当成唯一标准；单独判断每个完整句是否有据。不要把合理的推演要求成已发生事实。只有实质错误才判 revise，已解决或原异议不成立判 pass。一个编号的所有问题合在同一个 reason。
             只返回 JSON 数组 [{"id":"C1.1","verdict":"pass","reason":"依据或异议"}]，逐个覆盖 \(keys.joined(separator:"、"))，不审核其他编号。\(rule)
             """,base+sources.text(ids),ask,progress,detail:previous.isEmpty ? "核对判断":"异议验收") { raw in
-                let list = try parsed([Finding].self,raw)
+                let list = try proseAnswer([Finding].self,raw)
                 try Journal.checkTargets(list.map(\.id),expected:keys)
                 guard list.allSatisfy({ ["pass","revise"].contains($0.verdict) && !$0.reason.isEmpty }) else {
                     throw ResearchFailure("需要 pass 或 revise 和具体核对理由。")
@@ -93,7 +93,7 @@ extension ResearchPipeline {
             逐项找出原文支持最弱的分句。情景占比不能改写成发生概率，不能把不同研究的倍率拼成同一组敏感性分析。转述要保留归属，单个案例不能坐实普遍规律。
             如有验收条件，逐项对照旧稿，指出具体改动及对应证据。仅改措辞而保留错误、隐去关键反例或未完成任何实质条件均须 revise。分别检查引文支持和原异议的落实。全部实质性分句有依据或明确标明为合理推演时才 pass。只支持一部分也用 revise，说明需删除或限定的具体说法。只输出 JSON 数组 [{"id":"C1.1","verdict":"pass","reason":"依据或需改动的内容"}]，逐个覆盖 \(keys.joined(separator:"、"))。\(rule)
             """,input,ask,progress,detail:"主编独立核查引文") { raw in
-                let values = try parsed([Finding].self,raw)
+                let values = try proseAnswer([Finding].self,raw)
                 try Journal.checkTargets(values.map(\.id),expected:keys)
                 guard values.allSatisfy({ ["pass","revise"].contains($0.verdict) && !$0.reason.isEmpty }) else {
                     throw ResearchFailure("主编须逐项返回判断和核查依据。")
@@ -121,7 +121,7 @@ extension ResearchPipeline {
             你是研究主编。对照完整原文裁决每条异议。每个编号只有一个决定。retain 表示已有准确引文可以保留；reject 表示有明确原文足以驳回错误异议；narrow 表示纠正、补引或收窄；remove 仅用于删除无关旁支，不得删掉关键反例和主问题；investigate 表示仍需向研究员回查原文；deferClaim 表示证据不足，将争议写成有据的未决判断，说明缺少什么。reason 给出依据和可检验条件，不规定唯一措辞。已找到补证直接 narrow 指明引文。重视现象、归因、预测的区别。针对每一个错误逐项列明必须保留、删去、补证或降级的具体主张和验收条件，避免笼统要求。每条附 requirements 字符串数组，逐个列出互不重复、可独立验收的分句条件，每个条件只含一个必须解决的问题，不做风格偏好要求。
             只输出 JSON 数组 [{"id":"C1.1","action":"narrow","reason":"依据","requirements":["一项具体条件"]}]，逐个覆盖 \(keys.joined(separator:"、"))。
             """,issueText+"\n原文\n"+evidence,ask,progress,detail:"逐项裁决") { raw in
-                let list = try parsed([Journal.Resolution].self,raw)
+                let list = try proseAnswer([Journal.Resolution].self,raw)
                 try Journal.checkTargets(list.map(\.id),expected:keys)
                 guard list.allSatisfy({ item in !item.reason.isEmpty && (item.requirements.map { !$0.isEmpty && Set($0).count == $0.count && $0.allSatisfy { !$0.isEmpty } } ?? true) }) else { throw ResearchFailure("裁决必须说明理由。") }
                 return list
@@ -233,7 +233,7 @@ extension ResearchPipeline {
         终审校样。根据整稿异议，核实原文，只纠正本章受影响的判断和章名。无误的段落原样保留，不列入 edits。聚焦术语前后一致、适用范围、机制和观测的区别、倍数与增幅；不要新增结论。标题用明确具体的中文结论，不得扩展到证据以外的对象。仅需改标题则 edits 为空。摘要、洞见和总标题另行更新。不要复述审稿意见。
         只输出 JSON {"title":"修正后的本章标题","edits":[{"id":"原判断编号","replacement":{"kind":"事实","text":"完整新段落，不含编号","evidence":[1]}}]}。kind 仅限事实、观点、假设。
         """,brief+sources.text(ids),ask,progress,detail:"终审校样 · 第\(original.number)章") { raw in
-            let patch = try parsed(Patch.self,raw)
+            let patch = try proseAnswer(Patch.self,raw)
             try Self.checkHeadings([patch.title])
             let targets = patch.edits.map(\.id)
             guard targets.count == Set(targets).count, Set(targets).isSubset(of:original.items.map(\.id)) else {

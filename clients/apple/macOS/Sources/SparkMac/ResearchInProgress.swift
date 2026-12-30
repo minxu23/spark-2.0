@@ -76,6 +76,17 @@ struct ResearchInProgress: View {
                 Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
             }
             if stream.phase != .paused { Text(verbatim:step).foregroundStyle(.secondary) }
+            if !stream.waiting.isEmpty {
+                TimelineView(.periodic(from:.now,by:1)) { tick in
+                    ForEach(stream.waiting) { work in
+                        let seconds = max(0,Int(tick.date.timeIntervalSince(work.start)))
+                        if seconds >= 30 {
+                            Text(verbatim:"等待模型 · "+work.stage+" "+work.detail+" · "+String(format:"%d:%02d",seconds/60,seconds%60))
+                                .monospacedDigit().font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
             Picker("阅读",selection:$tab) {
                 Text("进展").tag("进展")
                 if stream.draft != nil { Text("初稿").tag("初稿") }

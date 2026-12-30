@@ -96,7 +96,7 @@ struct ResearchHistory: View {
     @State private var reading: ResearchArchive?
     @State private var selected: UUID?
     @State private var candidates = [Candidate]()
-    @State private var overLimit = 0
+    @State private var longDocuments = 0
     @State private var stale = [String]()
     @State private var approval: Candidate?
     @State private var alsoDiscover = false
@@ -145,7 +145,9 @@ struct ResearchHistory: View {
                             }
                             Text("新版会带入原选材和已校准的文章，核对后再研究。原报告保留。").font(.callout)
                             if item.discovers, let library, let folder = try? ResearchFiles.folder(library) {
-                                BrainEditions(item:item,notes:notes,folder:folder,permitted:canReadNotes).id(item.id)
+                                BrainEditions(item:item,notes:notes,folder:folder,permitted:canReadNotes,
+                                              canReadReview:canReadReview,visit:{ selected = $0 },
+                                              original:{ topicCitation(item,$0) }).id(item.id).disabled(busy)
                             }
                             if let versions = item.versions, let version = versions.current {
                                 Text(version.status.rawValue+" · "+String(versions.versions.count)+" 个版本").font(.headline)
@@ -176,8 +178,8 @@ struct ResearchHistory: View {
                                     Button(candidate.discoveryOnly ? "发现新问题" : "核对 \(candidate.claims.count) 条判断") { alsoDiscover = false; approval = candidate }.disabled(busy)
                                 }
                             }
-                            if overLimit > 0 {
-                                Text("另有 \(overLimit) 篇资料的相关原段超过 8 批，保留待核。").foregroundStyle(.secondary)
+                            if longDocuments > 0 {
+                                Text("其中 \(longDocuments) 篇需要分九批以上核对。确认前可查看批次数与发送内容。").foregroundStyle(.secondary)
                             } else if candidates.isEmpty { Text("暂无匹配的未核对资料。").foregroundStyle(.secondary) }
                             ForEach(item.reviews.filter { canReadReview($0) }.reversed()) { review in
                                 Divider()
@@ -229,7 +231,7 @@ struct ResearchHistory: View {
                             }
                             let parts = c.passages
                             if parts.isEmpty {
-                                Text("本次超过 8 批，请缩小核对范围。没有发送资料。")
+                                Text("没有可复核的原段，未发送资料。")
                             } else {
                                 let calls = parts.count * (alsoDiscover && !c.discoveryOnly ? 2 : 1)
                                 Text("共 \(parts.count) 批，最多调用 \(calls) 次。仅发送下方内容，云端可能计费。")
@@ -257,7 +259,7 @@ struct ResearchHistory: View {
             reading = nil
             notes = []
             candidates = []
-            stale = []; overLimit = 0
+            stale = []; longDocuments = 0
             library = workspace.local?.location
             do {
                 guard let library else { throw ResearchFailure("请先打开本机资料库。") }
@@ -270,7 +272,7 @@ struct ResearchHistory: View {
         }
         .task(id:selected) {
             candidates = []
-            stale = []; overLimit = 0
+            stale = []; longDocuments = 0
             while !Task.isCancelled {
                 if !busy { await scan() }
                 do { try await Task.sleep(for:.seconds(60)) } catch { return }
@@ -350,6 +352,26 @@ struct ResearchHistory: View {
         return false
     }
 
+    private func topicCitation(_ item:ResearchArchive,_ number:Int) -> String? {
+        guard let library, let inputs = item.inputs, let graph = item.evidence,
+              let w = item.trace?.windows.first(where:{ $0.id == number }),
+              w.source > 0, w.source <= graph.sources.count, workspace.local?.location == library else { return nil }
+        let source = graph.sources[w.source-1]
+        if w.source > inputs.ids.count {
+            let index = w.source - inputs.ids.count - 1
+            guard inputs.references.indices.contains(index), source.external else { return nil }
+            let ref = inputs.references[index]
+            guard let text = w.quote([ref.abstract]) else { return nil }
+            return ref.title+"\n"+text
+        }
+        let id = inputs.ids[w.source-1]
+        guard jobs.organization.entries[id]?.folded != true, let article = LocalLibrary.researchNote(id,at:library) else { return nil }
+        let material = ReviewScope.Material(article,localLibrary:true)
+        guard material.permission == .modelAllowed, !material.restricted, !material.withheld,
+              material.evidenceSource == source, let quote = w.quote(material.paragraphs) else { return nil }
+        return material.title+"\n"+quote
+    }
+
     private func canReadNotes(_ item:ResearchArchive) -> Bool {
         guard let library, workspace.local?.location == library, let inputs = item.inputs,
               let graph = item.evidence, graph.sources.count == inputs.ids.count + inputs.references.count else { return false }
@@ -374,7 +396,7 @@ struct ResearchHistory: View {
               hidden == Set(jobs.organization.entries.compactMap { $0.value.folded ? $0.key : nil }),
               notes.first(where:{ $0.id == note.id })?.reviews.count == note.reviews.count else { return }
         stale = selection.affected.sorted()
-        overLimit = selection.overLimit
+        longDocuments = selection.longDocuments
         let cloud = jobs.target(.report).provider != .local
         let loaded = Set(snapshot.map(\.id))
         guard !cloud || ResearchCalibration.cloudAllowed(note,loaded:loaded) else {

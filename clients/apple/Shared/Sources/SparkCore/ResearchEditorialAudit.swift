@@ -53,6 +53,7 @@ extension ResearchPipeline {
     let tasks = orders.filter { $0.requirements != nil }
     guard !tasks.isEmpty else { return orders }
     let idsToCheck = tasks.map(\.id)
+    guard Set(idsToCheck).count == tasks.count else { throw ResearchFailure("退修条件编号重复。") }
     let lines = tasks.map(\.brief).joined(separator: "\n")
     let base = issues + "\n待反驳的修订要求\n" + lines + "\n可核对原文\n"
     let cited = Set(issues.matches(of: /\[E([1-9][0-9]*)\]/).compactMap { Int($0.1) })
@@ -66,23 +67,40 @@ extension ResearchPipeline {
       仅输出 JSON 数组，每个编号一次，完整覆盖 \(idsToCheck.joined(separator:"、"))。格式 [{"id":"判断编号","accepted":[1],"corrections":[{"index":2,"objection":"反例或冲突","replacement":"替代条件"}]}]。无问题时 corrections 为空数组。
       """, base + sources.text(visible), ask, progress, detail: "独立质证退修条件"
     ) { raw in
-      let answers = try parsed([Journal.ConditionReview].self, raw)
-      try Journal.checkTargets(answers.map(\.id), expected: idsToCheck)
-      let byID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
-      return try answers.map { review -> (Journal.ConditionReview, Journal.Resolution) in
-        guard let order = byID[review.id] else { throw ResearchFailure("未知裁决编号。") }
-        var recorded = review
+      let answers = try proseAnswer([Journal.ConditionReview].self, raw)
+      let byID = Dictionary(grouping:answers,by:\.id)
+      guard Set(byID.keys).isSubset(of:idsToCheck) else { throw ResearchFailure("未知裁决编号。") }
+      var valid = [(Journal.ConditionReview, Journal.Resolution)]()
+      for order in tasks {
+        guard let rows = byID[order.id], rows.count == 1,
+              var recorded = rows.first, let resolution = try? recorded.applying(to:order) else { continue }
         recorded.proposed = order
-        return (recorded, try review.applying(to: order))
+        valid.append((recorded,resolution))
       }
+      guard !valid.isEmpty else {
+        throw ResearchFailure("每个编号的验收条件从 1 开始，须全部、逐条且不重复地确认或纠正。")
+      }
+      return valid
     }
-    let updates = Dictionary(uniqueKeysWithValues: checks.map { ($0.0.id, $0.1) })
+    var updates = Dictionary(uniqueKeysWithValues: checks.map { ($0.0.id, $0.1) })
     journal.conditionReviews = (journal.conditionReviews ?? []) + checks.map { $0.0 }
     for (record, _) in checks {
       for change in record.corrections {
         journal.log.append(
           "\(record.id) 条件 \(change.index) 改判 · " + change.objection + "\n改为 " + change.replacement)
       }
+    }
+    // Only a strictly smaller unresolved subset can recur. Keep each completed
+    // counterargument immutable, and still require every condition on the rest.
+    let missing = tasks.filter { updates[$0.id] == nil }
+    if !missing.isEmpty {
+      let scope = missing.map { order in
+        let count = order.requirements?.count ?? 0
+        return "\(order.id) 共 \(count) 条，只核对本项序号 1 到 \(count)。"
+      }.joined(separator:"\n")
+      let rest = try await reviewConditions(missing,issues:issues+"\n补核范围\n"+scope,ids:ids,
+                                             sources:sources,journal:&journal,ask:ask,progress:progress)
+      for order in rest { updates[order.id] = order }
     }
     return orders.map { updates[$0.id] ?? $0 }
   }
@@ -118,13 +136,14 @@ extension ResearchPipeline {
           .consistency,
           """
           全文同类排查。归纳每条修订针对的推理错误，逐段扫描其他判断。相同论证缺陷即使换了章节、数字或术语也要识别。成本、速度、容易程度和通用性等修饰词也属于可证伪主张。检验是否在其他段落作出了同类无据限定、把并存因素当成互斥原因、把单例扩展成普遍结论。只标记有具体可疑分句的段落，同词或同主题不代表同错。仅定位，原文由下一步另行核验。
-          返回 JSON 数组 [{"origin":"已修判断编号","id":"其他判断编号","reason":"引用可疑分句，指出共同缺陷与需核查的证据"}]。每个目标编号只列一次，选最贴近的原问题，没有则 []。
+          返回 JSON 数组 [{"origin":"已修判断编号","id":"其他判断编号","reason":"引用可疑分句，指出共同缺陷与需核查的证据"}]。同一判断可以受多种不同错误影响，每个 origin 和 id 的组合只列一次，没有则 []。
+          origin 只允许用 \(group.map(\.target.id).joined(separator:"、"))。id 只允许用 \(page.map(\.id).joined(separator:"、"))。不得调换两列，不要将已修订的判断列为新目标。
           """, input, ask, progress, detail: "全文同类排查"
         ) { raw in
-          let list = try parsed([Journal.ParallelIssue].self, raw)
-          guard Set(list.map(\.id)).count == list.count,
+          let list = try proseAnswer([Journal.ParallelIssue].self, raw)
+          guard Set(list.map { [$0.origin,$0.id] }).count == list.count,
             list.allSatisfy({
-              origins.contains($0.origin) && candidates.contains($0.id) && !$0.reason.isEmpty
+              origins.contains($0.origin) && candidates.contains($0.id) && !$0.reason.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
             })
           else { throw ResearchFailure("同类排查须使用原问题与本批其他判断的真实编号，对应理由不得为空。") }
           return list
@@ -183,7 +202,7 @@ extension ResearchPipeline {
       脱离编辑记录核对成稿。每条只能使用该编号实际标注的引文，核查全部句子，尤其是前提和结尾。检查事实是否混入研究者建议，计划和假设是否预设某物确已具备，摘录没有披露能否推出实际没有测量。检查基线、归属与因果方向。允许标识清楚的推演和方案，不要求推演已经发生。仅对具体实质越界判 revise，并写明相应文字与证据的差距。
       只返回 JSON 数组 [{"id":"C1.1","verdict":"pass","reason":"具体依据或异议"}]，逐条覆盖 \(ids.joined(separator:"、"))。
       """,context,ask,progress,detail:"独立复读修订稿") { raw in
-        let list = try parsed([Finding].self,raw)
+        let list = try proseAnswer([Finding].self,raw)
         try Journal.checkTargets(list.map(\.id),expected:ids)
         guard list.allSatisfy({ ["pass","revise"].contains($0.verdict)
           && !$0.reason.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }) else {

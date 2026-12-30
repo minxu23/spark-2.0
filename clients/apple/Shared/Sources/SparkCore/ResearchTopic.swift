@@ -68,7 +68,7 @@ extension ResearchPipeline {
         组成本期完整稿。只据给出的正文写独立可读的报告标题、摘要与有解释力的洞见。摘要直答研究问题，洞见阐明反例为什么改变判断、还缺什么观测，不重复摘要。主标题与洞见标题各自给出具体结论，不设问。不要新增数字、扩大因果或遗漏条件。只引用本次出现的正文判断编号，编号不要写进文字。未回答部分不能假装已经解决。
         仅输出 JSON {"title":"报告标题","summary":[{"kind":"观点","text":"摘要段","claims":["C1.1"]}],"insights":[{"title":"洞见标题","kind":"观点","text":"洞见论证","claims":["C1.1"]}]}。kind 仅限事实、观点、假设。
         """,context,ask,progress,detail:"摘要与洞见") { raw in
-            let f = try parsed(Front.self,raw)
+            let f = try proseAnswer(Front.self,raw)
             try Self.checkHeadings([f.title]+f.insights.map { $0.title ?? "" })
             guard !f.summary.isEmpty, !f.insights.isEmpty else { throw ResearchFailure("摘要与洞见均须完整。") }
             for line in f.summary+f.insights {
@@ -142,9 +142,15 @@ extension ResearchPipeline {
         return Part(number:number,task:job.task,title:last.title,items:last.items)
     }
 
-    func writePart(_ job:Commission, number:Int, outline:String, sources:Sources, memo:String,
-                   revision:Int, shown:inout Set<Int>, required:[Int] = [], ask:@escaping Ask, progress:@escaping Progress) async throws -> Part {
-        struct Chapter: Decodable { let title:String; let rows:[Statement] }
+    struct WritingWindow: Sendable {
+        let job: Commission
+        let number: Int
+        let ids: [Int]
+        let base: String
+    }
+
+    func writingWindow(_ job:Commission, number:Int, outline:String, sources:Sources, memo:String,
+                       shown:inout Set<Int>, required:[Int] = []) throws -> WritingWindow {
         let base = outline+"\n本章："+job.title+"\n"+job.task+"\n研究记录（须回原文核对）\n"+memo+"\n原文\n"
         let ids = try sources.writingEvidence(priority:job.evidence,shown:shown,room:23200-base.count)
         guard Set(required).isSubset(of:ids) else {
@@ -152,11 +158,25 @@ extension ResearchPipeline {
         }
         shown.formUnion(ids)
         guard !ids.isEmpty else { throw ResearchFailure("本章没有可核对的证据。") }
+        return WritingWindow(job:job,number:number,ids:ids,base:base)
+    }
+
+    func writePart(_ job:Commission, number:Int, outline:String, sources:Sources, memo:String,
+                   revision:Int, shown:inout Set<Int>, required:[Int] = [], ask:@escaping Ask, progress:@escaping Progress) async throws -> Part {
+        let window = try writingWindow(job,number:number,outline:outline,sources:sources,memo:memo,
+                                       shown:&shown,required:required)
+        return try await writeWindow(window,sources:sources,revision:revision,ask:ask,progress:progress)
+    }
+
+    func writeWindow(_ window:WritingWindow, sources:Sources, revision:Int,
+                     ask:@escaping Ask, progress:@escaping Progress) async throws -> Part {
+        struct Chapter: Decodable { let title:String; let rows:[Statement] }
+        let (job,number,ids,base) = (window.job,window.number,window.ids,window.base)
         return try await request(.write,"""
         为熟悉主题的读者直接写可发表的一章。各章有独立论点，避免引用另一章的结论作前提，使用统一定义。标题单独读就能看出结论。逐段写清观测、机制、竞争解释和可改变判断的观测条件。保留最强反例、关键复算和基线。不要把没有报告写成没有发生，不能混淆区间与预测阈值、事实与归因。优先解释关键案例，不堆材料。复核选材初判，转述数据须明确归属，不作独立实测。用自然中文，不写审核过程，不设问。篇幅按证据需要。一个判断只涵盖同一证据能支持的主张，事实与外推分段。逐项核对出处、基线和量纲。没有测量时明确提出最省成本的区分性检验。不要把来源的自述改写成独立发现。一项一个可独立验证的判断，预测及反事实标假设，作者解释标观点。正文不要写编号。
         只返回 JSON {"title":"结论式标题","rows":[{"kind":"事实","text":"完整段落","evidence":[1]}]}。kind 仅限事实、观点、假设。evidence 只填本章原文 E 后整数。
         """,base+sources.text(ids),ask,progress,detail:job.title) { raw in
-            let result = try parsed(Chapter.self,raw)
+            let result = try proseAnswer(Chapter.self,raw)
             try Self.checkHeadings([result.title])
             try Self.checkParagraphs(result.rows,allowed:Set(ids))
             let units = result.rows.enumerated().map { i,row in

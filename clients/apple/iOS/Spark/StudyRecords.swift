@@ -2,6 +2,60 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
+struct StudyTopicEvidence: View {
+    let archive: ResearchArchive
+    let reports: [ResearchArchive]
+    let episodes: Episodes
+    let desk: StudyDesk
+    let visit: (UUID) -> Void
+    @StudyLanguage private var t
+    @State private var expanded = false
+
+    var body: some View {
+        DisclosureGroup(t("主题判断与证据关系","Claims and evidence"),isExpanded:$expanded) {
+            if expanded {
+                if let page = BrainTopicPage(viewing:archive.id,confirmed:nil,readable:reports) {
+                    TopicEvidenceView(page,visit:visit,source:{ number in
+                        StudyCounterSource(archive:archive,episodes:episodes,desk:desk,number:number)
+                    }) { claim in
+                        StudyParagraph(episodes:episodes,desk:desk,archive:archive,paragraph:claim.text)
+                    }.padding(.vertical,12)
+                } else { FormWords(t("本机缺少完整的主题档案或阅读权限。","The topic history is incomplete or inaccessible.")) }
+            }
+        }
+    }
+}
+
+/// Uncited counterevidence has a trace window, but no citation anchor.
+/// Recheck the live library before revealing the original passage.
+private struct StudyCounterSource: View {
+    let archive: ResearchArchive
+    let episodes: Episodes
+    let desk: StudyDesk
+    let number: Int
+    @StudyLanguage private var t
+    @State private var verified = false
+
+    var body: some View {
+        Group {
+            if !verified {
+                ProgressView()
+            } else if let w = archive.trace?.windows.first(where:{ $0.id == number }),
+                      let rows = archive.excerpts, w.source > 0, w.source <= rows.count,
+                      let text = w.quote(rows[w.source-1].paragraphs) {
+                Text(verbatim:rows[w.source-1].title).font(.headline)
+                StudyPassage(episodes:episodes,desk:desk,archive:archive,index:w.source-1,text:text)
+            } else {
+                FormWords(t("原段暂不可用，请重新查证。","Passage unavailable. Check this source again."))
+            }
+        }.task(id:archive.id) {
+            let ok = await episodes.readableReport(archive)
+            guard !Task.isCancelled, desk.archive?.id == archive.id else { return }
+            if ok { verified = true } else { desk.archive = nil }
+        }
+    }
+}
+
 struct StudyOverview: View {
     let archive: ResearchArchive
     let desk: StudyDesk

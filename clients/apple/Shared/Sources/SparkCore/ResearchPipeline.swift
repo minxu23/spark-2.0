@@ -37,6 +37,7 @@ import Foundation
     let policy: ReviewPolicy
     var tracePassages = [Int:ResearchCorpus.Passage]()
     func traceStart(_ passages: [ResearchCorpus.Passage]) {
+        blindObjections = nil
         trace.begin(passages)
         trace.deliveries = snapshot.deliveries ?? []
         tracePassages = Dictionary(uniqueKeysWithValues: passages.map { ($0.id,$0) })
@@ -51,6 +52,8 @@ import Foundation
     let chapterLimit: Int
     let tracking: Bool
     var overlapReaders = false
+    var overlapBatches = false
+    var blindObjections: [BlindObjection]?
     var readingCheckpoint = false
     struct EndOfPreview: Error {}
     var running = false
@@ -112,7 +115,7 @@ import Foundation
 
     func request<T>(_ stage: Stage, _ task: String, _ context: String,
                             _ ask: Ask, _ progress: Progress, detail: String = "",
-                            validate: (String) throws -> T) async throws -> T {
+                            finalReviewHint: String? = nil, validate: (String) throws -> T) async throws -> T {
         let purpose = tracking ? "持续研究主题。围绕可证伪的假设跟踪累积证据，区分实测、作者解释和待验证推断。明确哪一条新证据会提高或降低信心，保留争议，不要求做项目决策。\n" : ""
         let prompt = """
         \(purpose)你是研究报告的\(stage.rawValue)人员。研究问题：\(question)
@@ -132,12 +135,19 @@ import Foundation
         if tracking && running { output = max(output,8192) }
         let initialOutput = output
 
-        var correction = ""
+        // A last correction is still the same job when resuming a previously
+        // validated answer. Do not use a format reminder as a new cache identity.
+        var correction = finalReviewHint ?? ""
         for attempt in 0...1 {
             try Task.checkCancellation()
             let input = Request(stage: stage, prompt: prompt + correction, context: context, output: output)
             let key = try Self.digestKey([stage.rawValue,prompt,context,String(initialOutput)])
-            if running, let cached = snapshot.answers[key] { return try validate(cached) }
+            if running, let cached = snapshot.answers[key] {
+                // Early versions cached a syntactically valid last packet before
+                // checking its citations. Never resubmit a usable answer.
+                if finalReviewHint == nil { return try validate(cached) }
+                if let checked = try? validate(cached) { return checked }
+            }
             if let cached = completed[input] { return try validate(cached) }
             if readingCheckpoint { throw EndOfPreview() }
             guard calls < limit else { throw ResearchFailure("已到 \(limit) 次调用上限。可调整预算后继续。") }
@@ -149,23 +159,39 @@ import Foundation
             try charge()
             progress("\(stage.rawValue) \(detail)　·　\(calls)/\(limit) 次")
             let result: String
+            let sent = ContinuousClock.now
+            if tracking { stream.begin(deliveryIndex,stage:stage.rawValue,detail:detail) }
+            defer { if tracking { stream.end(deliveryIndex) } }
+            func finish(_ state:ResearchTrace.Delivery.Outcome) {
+                trace.deliveries[deliveryIndex].attemptMS = ResearchStream.elapsedMS(since:sent)
+                trace.deliveries[deliveryIndex].outcome = state
+                snapshot.deliveries = trace.deliveries
+            }
             do {
-                let sent = ContinuousClock.now
                 result = try await ask(input).trimmingCharacters(in: .whitespacesAndNewlines)
                 trace.deliveries[deliveryIndex].responseMS = ResearchStream.elapsedMS(since:sent)
                 trace.deliveries[deliveryIndex].answered = true
-                snapshot.deliveries = trace.deliveries
-            } catch is OutputTruncated where stage == .revise && attempt == 1 {
-                throw ResearchFailure(invalidResponse:"修订内容连续截断。")
-            } catch is OutputTruncated where attempt == 0 {
+            } catch {
+                finish(error is OutputTruncated ? .truncated : (error is CancellationError ? .cancelled : .interrupted))
+                try saveProgress()
+                guard error is OutputTruncated else { throw error }
+                if attempt == 1 {
+                    if stage == .revise { throw ResearchFailure(invalidResponse:"修订内容连续截断。") }
+                    throw error
+                }
                 if tracking && running { output = max(output,16384) }
                 correction = "\n前次输出被截断，按原格式返回精简版，只保留必要证据、关键结论及限制。保留可核查的推理，避免重复。"
                 continue
             }
-            try Task.checkCancellation()
+            if Task.isCancelled {
+                finish(.cancelled)
+                try saveProgress()
+                throw CancellationError()
+            }
             do {
                 guard !result.isEmpty else { throw ResearchFailure("回复为空") }
                 let parsed = try validate(result)
+                finish(.accepted)
                 if running {
                     snapshot.answers[key] = result
                     do { try saveProgress() }
@@ -177,8 +203,10 @@ import Foundation
                 }
                 return parsed
             } catch let e as CheckpointFailure { throw e.cause } catch {
-                guard attempt == 0 else { throw ResearchFailure(invalidResponse:"\(stage.rawValue)未通过校验：\(error.localizedDescription)") }
-                correction = "\n请精简输出，避免重复。上次校验未通过：\(error.localizedDescription.prefix(240))。"
+                finish(.invalid)
+                try saveProgress()
+                guard attempt == 0 && finalReviewHint == nil else { throw ResearchFailure(invalidResponse:"\(stage.rawValue)未通过校验：\(error.localizedDescription)") }
+                correction = "\n请精简输出，避免重复。JSON 正文中的引号请用「」，原文短引里的半角双引号须按 JSON 规则转义。上次校验未通过：\(error.localizedDescription.prefix(240))。"
             }
         }
         throw ResearchFailure("无法完成研究。")

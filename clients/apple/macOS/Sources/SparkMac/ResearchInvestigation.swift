@@ -116,12 +116,14 @@ extension ResearchRetrieval {
   /// Search the entire article again, with independent windows for mechanism, results and limits.
   /// Preserve exact text, not a model paraphrase or a reconstructed quote.
   static func windows(
-    _ hit: Hit, query: String, questions: [Gap], excluding previous: [ResearchIndex.Passage] = []
+    _ hit: Hit, query: String, questions: [Gap], excluding previous: [ResearchIndex.Passage] = [], sectionRoutes:Bool = false
   ) throws -> [ResearchIndex.Passage] {
     let base = ResearchIndex.tokens(query)
     let terms = questions.flatMap(\.terms).map { $0.lowercased() }
     let target = Set(terms.flatMap { ResearchIndex.tokens($0) })
-    var choices = [(ResearchIndex.Passage, Double, Set<String>)]()
+    let structure = sectionRoutes ? try SectionMap(hit.article.sections) : nil
+    var roles = Set<SectionMap.Role>()
+    var choices = [(ResearchIndex.Passage, Double, Set<String>, SectionMap.Role?)]()
     for p in try ResearchIndex.passages(hit.article) {
       if previous.contains(where: {
         $0.text == p.text || ($0.section == p.section && abs($0.offset - p.offset) < 320)
@@ -137,7 +139,8 @@ extension ResearchRetrieval {
       if p == hit.passage { score += 4 }
       if text.contains(where: \.isNumber) { score += 1 }
       if text.count < 100 { score *= 0.55 }
-      choices.append((p, score, words))
+      let role = structure?.role(p,terms:base.union(target),words:words)
+      choices.append((p, score, words,role))
     }
     var selected = [ResearchIndex.Passage]()
     var seen = Set<String>()
@@ -146,7 +149,8 @@ extension ResearchRetrieval {
       var value = -Double.infinity
       for (i, c) in choices.enumerated() {
         let shared = Double(seen.intersection(c.2).count) / Double(max(1, c.2.count))
-        let score = c.1 - shared * 10
+        var score = c.1 - shared * 10
+        if !selected.isEmpty, let role = c.3, !roles.contains(role) { score += 12 }
         if score > value {
           best = i
           value = score
@@ -155,6 +159,7 @@ extension ResearchRetrieval {
       let next = choices.remove(at: best)
       if !selected.isEmpty && value < 0 { break }
       selected.append(next.0)
+      if let role = next.3 { roles.insert(role) }
       seen.formUnion(next.2)
       choices.removeAll { x in
         x.0.text == next.0.text
@@ -178,7 +183,7 @@ extension ResearchRetrieval {
 
   static func investigate(
     _ query: String, index: ResearchIndex, coordinator: Ask, critic: Ask,
-    roundBudget: Int = 4, questionRoutes: Bool = false,
+    roundBudget: Int = 4, questionRoutes: Bool = false, sectionRoutes:Bool = false,
     previewSelection: @MainActor @Sendable ([Gap], [Record]) -> Void = { _,_ in }
   ) async throws -> Investigation {
     let seed = try await index.search(query)
@@ -261,7 +266,7 @@ extension ResearchRetrieval {
       var listing = ""
       for hit in batch {
         let pieces = try windows(
-          hit, query: query, questions: questions, excluding: shown[hit.article.id] ?? [])
+          hit, query: query, questions: questions, excluding: shown[hit.article.id] ?? [], sectionRoutes:sectionRoutes)
         guard !pieces.isEmpty else { continue }
         let text = pieces.enumerated().map { i, p in
           "片段\(i+1) " + String(ResearchIndex.prose(p.text).prefix(250))

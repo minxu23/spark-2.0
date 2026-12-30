@@ -46,10 +46,12 @@ import Testing
         let corpus = try ResearchCorpus([.init(title:row.title,paragraphs:row.paragraphs)])
         let graph = try ResearchEvidence(corpus:corpus,sources:[row.source],claims:[claim])
         var saved = ResearchArchive(question:"核查",markdown:"报告",claims:[claim],baseline:[],
-            inputs:.init(ids:[row.id],references:[],chapters:1,separate:false,parent:nil),evidence:graph)
+            inputs:.init(ids:[row.id],references:[],chapters:1,separate:false,parent:nil,tracking:true),evidence:graph)
         saved.excerpts = [.init(title:row.title,revision:row.revision,paragraphs:row.paragraphs)]
         try saved.save(in:root.appending(path:"Brain/Archives"))
         #expect(try await episodes.researchHistory().count == 1)
+        #expect(try await episodes.sameTopic(saved.id,question:"核查").id == saved.id)
+        await #expect(throws:ResearchFailure.self) { try await episodes.sameTopic(saved.id,question:"其他问题") }
         #expect(saved.excerpt(evidence:1)?.contains("待查数值") == true)
         let line = saved.readingLine("【事实】待查数值 [E1][E1][E2]")
         #expect(line.prose == "【事实】待查数值")
@@ -58,6 +60,7 @@ import Testing
         #expect(line.references.last?.title == nil)
         try await library.setArchived(row.id,true)
         #expect(await !episodes.readableReport(saved))
+        await #expect(throws:ResearchFailure.self) { try await episodes.sameTopic(saved.id,question:"核查") }
         #expect(try await episodes.researchHistory().isEmpty)
         #expect(await !episodes.readableSample(row))
     }

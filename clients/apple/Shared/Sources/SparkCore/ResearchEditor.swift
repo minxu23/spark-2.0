@@ -1,7 +1,7 @@
 import Foundation
 
 extension ResearchPipeline {
-    struct Commission: Codable {
+    struct Commission: Codable, Sendable {
         let title: String
         let task: String
         let evidence: [Int]
@@ -144,18 +144,22 @@ extension ResearchPipeline {
         }
         if evidence(bank).count > 15500 {
             let candidates = Set(bank)
-            bank = []
-            for batch in corpus.batches {
-                let available = batch.map(\.id).filter { candidates.contains($0) }
-                if available.isEmpty { continue }
-                let chosen = try await request(.read,"从本批选取能回答问题或提出反证的片段。优先保留直接描述实验方法、对照基线、失败案例、验证或反馈机制的原文。选材初判仅供复核，不可当作引文。只返回 E 编号整数数组，保留关键条件。",evidence(available),ask,progress) { raw in
-                    let ids = try parsed([Int].self,raw)
+            let batches = corpus.batches.map { $0.map(\.id).filter { candidates.contains($0) } }.filter { !$0.isEmpty }
+            let selected: [[Int]] = try await independent(batches,update:{ [self] groups in
+                if tracking { stream.select(groups.flatMap { $0 }) }
+            }) { [self] available in
+                let ids = try await request(.read,"从本批选取能回答问题或提出反证的片段。优先保留直接描述实验方法、对照基线、失败案例、验证或反馈机制的原文。选材初判仅供复核，不可当作引文。只返回 E 编号整数数组，保留关键条件。",evidence(available),ask,progress) { raw in
+                    let ids: [Int]
+                    if let wrapper = try? parsed([String:[Int]].self,raw),
+                       wrapper.count == 1, let selected = wrapper["selected"] {
+                        ids = selected
+                    } else { ids = try parsed([Int].self,raw) }
                     guard Set(ids).isSubset(of:available) else { throw ResearchFailure("编号不在本批。") }
                     return ids
                 }
-                bank += chosen
-                if tracking { stream.select(bank) }
+                return ids
             }
+            bank = selected.flatMap { $0 }
         }
         guard !bank.isEmpty else { throw ResearchFailure("无可用证据。") }
         func fit(_ ids:[Int],_ limit:Int) -> [Int] {
@@ -189,7 +193,18 @@ extension ResearchPipeline {
                 var entries = [String]()
                 for (i,text) in windows.enumerated() {
                     let label = windows.count > 1 ? "第\(i+1)/\(windows.count) 批" : ""
-                    entries.append(try await request(stage,prompt+schema,text,ask,progress,detail:label,validate:memo))
+                    if stage == .challenge && policy == .evidenceSetsWithCounter {
+                        let notes = try await collectBlind(batch:i,original:text,ask:ask,progress:progress)
+                        var part = ""
+                        for note in notes {
+                            let line = "E\(note.evidence) "+note.issue
+                            if part.count + line.count > 3900 { entries.append(part); part = "" }
+                            part += line+"\n"
+                        }
+                        if !part.isEmpty { entries.append(part) }
+                    } else {
+                        entries.append(try await request(stage,prompt+schema,text,ask,progress,detail:label,validate:memo))
+                    }
                 }
                 while entries.count > 1 {
                     var reduced = [String]()
@@ -201,7 +216,7 @@ extension ResearchPipeline {
                     }
                     entries = reduced
                 }
-                let result = entries.first ?? ""
+                let result = entries.first ?? "本轮未标出明确反例，不能据此认定不存在反例。"
                 if tracking { stream.notes(result, counterexample:stage == .challenge) }
                 return result
             }

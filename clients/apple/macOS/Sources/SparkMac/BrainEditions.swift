@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import SparkCore
+import SparkMobile
 
 /// An explicit local choice of baseline, separate from the immutable reports.
 /// A user may restore a historical text even when it no longer supports the new
@@ -10,6 +11,10 @@ struct BrainEditions: View {
     let notes:[ResearchArchive]
     let folder:URL
     let permitted:(ResearchArchive)->Bool
+    let canReadReview:(ResearchArchive.Review)->Bool
+    let visit:(UUID)->Void
+    let original:(Int)->String?
+    @State private var showTopic = false
     @State private var message = ""
     @State private var approved = false
     @State private var comparison = false
@@ -50,6 +55,30 @@ struct BrainEditions: View {
     var body:some View {
         if let root = Self.root(item,in:notes), let choices = try? Self.choices(root,folder:folder) {
             let active = choices.last?.version
+            DisclosureGroup("主题判断与证据关系",isExpanded:$showTopic) {
+                if showTopic {
+                    let readable = notes.filter { $0.inputs?.tracking == true && permitted($0) }
+                    let reviews = Set(item.reviews.filter(canReadReview).map(\.id))
+                    if let page = BrainTopicPage(viewing:item.id,confirmed:active,readable:readable,allowedReviews:reviews) {
+                        TopicEvidenceView(page,visit:{ id in
+                            if let other = notes.first(where:{ $0.id == id }), permitted(other) { visit(id) }
+                        },source:{ n in
+                            if let text = original(n) {
+                                Text(verbatim:text).textSelection(.enabled)
+                            } else { Text("E\(n) · 原段已变化或不可用") }
+                        }) { claim in
+                            Text(verbatim:claim.text).textSelection(.enabled)
+                            ForEach(claim.citations,id:\.self) { n in
+                                if let source = original(n) {
+                                    DisclosureGroup("E\(n) · "+String(source.prefix(while:{ $0 != "\n" }))) {
+                                        Text(verbatim:source).textSelection(.enabled)
+                                    }
+                                } else { Text("E\(n) · 原段已变化或不可用") }
+                            }
+                        }.padding(.vertical,10)
+                    } else { Text("资料或权限已变化，请核对来源。") }
+                }
+            }
             if active == item.id {
                 Text("当前跟踪基准").font(.callout)
             } else if active == nil {

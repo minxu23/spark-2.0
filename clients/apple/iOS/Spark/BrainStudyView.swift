@@ -44,6 +44,7 @@ struct StudyWorkspace: View {
     @State private var confirmation = false
     @State private var limit = 40
     @State private var grouped = false
+    @State private var joint = false
     @State private var verifiedStudy: UUID?
     @State private var expanded: String?
     @State private var approved: ModelChoice?
@@ -258,6 +259,19 @@ struct StudyWorkspace: View {
         case .overview:
             if let archive {
                 StudyOverview(archive: archive, desk: desk)
+                if archive.inputs?.tracking == true {
+                    Button(t("基于本版继续研究", "Continue from this edition")) {
+                        var next = ResearchDialogue()
+                        next.question = archive.studyTitle
+                        next.plan = archive.question.split(separator:"\n").dropFirst().joined(separator:"\n")
+                        let child = StudyDesk(draft:next)
+                        child.parentReport = archive.id
+                        open(child)
+                    }.buttonStyle(RoomyButton())
+                }
+                StudyTopicEvidence(archive:archive,reports:catalog.reports,episodes:episodes,desk:desk) { id in
+                    open(StudyDesk(archive:id,section:.overview))
+                }.id(archive.id)
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     StudyLabel(text: t.step(frame.step))
@@ -306,7 +320,11 @@ struct StudyWorkspace: View {
                         .buttonStyle(RoomyButton()).layoutPriority(1)
                 }
             }
-            if frame.step == .outline && (archive == nil || editing) {
+            if desk.parentReport != nil {
+                Text(verbatim:frame.question).font(.headline)
+                FormWords(t("沿用研究问题，重新选择资料。新稿单独保存，旧稿不发给模型。",
+                            "Choose sources again. This edition is saved separately. The old report stays local."))
+            } else if frame.step == .outline && (archive == nil || editing) {
                 StudyField(title: t("要研究的问题", "Research question"), value: $desk.frame.question)
             }
             if frame.plan.isEmpty || editing {
@@ -396,6 +414,9 @@ struct StudyWorkspace: View {
     @ViewBuilder private var writing: some View {
         if episodes.studyModelAvailable {
             Toggle(t("分批核查命题并保留独立反证（实验）", "Group claim checks with independent objections (experimental)"), isOn:$grouped)
+            if grouped {
+                Toggle(t("检查联合引文与可替代来源", "Check jointly supporting and alternative sources"),isOn:$joint)
+            }
             Stepper(t("报告调用上限 \(limit) 次", "Call limit: \(limit)"), value: $limit, in: 8...256, step: 8)
             if episodes.assistant.choice == nil {
                 Button(t("选择助手与模型", "Choose a model")) { choosing = true }.buttonStyle(RoomyButton())
@@ -410,7 +431,7 @@ struct StudyWorkspace: View {
                 if !selected.isEmpty, let model = episodes.assistant.choice, episodes.study?.running != true {
                     Button(t("只读本机断点", "Read local checkpoint")) {
                         work(t("正在核对断点…", "Checking checkpoint…")) {
-                            let run = try await episodes.previewStudy(frame,samples:selected,model:model,limit:limit,grouped:grouped)
+                            let run = try await episodes.previewStudy(frame,samples:selected,model:model,limit:limit,grouped:grouped,joint:grouped && joint,parent:desk.parentReport)
                             try Task.checkCancellation()
                             guard available else { return }
                             verifiedStudy = run.id
@@ -515,6 +536,7 @@ struct StudyWorkspace: View {
             desk.reportPage = .summary
             desk.initialized = false
             desk.archiveID = topic.archiveID
+            desk.parentReport = topic.parentReport
             desk.archive = nil
             verified = false
             desk.show(topic.section)
@@ -565,7 +587,7 @@ struct StudyWorkspace: View {
                 try episodes.resumeStudy(live, limit:limit)
             } else {
                 guard desk.studyID == nil else { return }
-                let run = try episodes.startStudy(frame, samples:selected, model:approved, limit:limit, grouped:grouped)
+                let run = try episodes.startStudy(frame, samples:selected, model:approved, limit:limit, grouped:grouped,joint:grouped && joint,parent:desk.parentReport)
                 verifiedStudy = run.id
                 desk.studyID = run.id
             }
@@ -601,6 +623,7 @@ struct StudyWorkspace: View {
             }
             if let result = run.archiveID {
                 desk.archiveID = result
+                desk.parentReport = nil
                 desk.studyID = nil
                 desk.initialized = false
                 samples = []; included = []
@@ -611,6 +634,8 @@ struct StudyWorkspace: View {
                 desk.frame = run.frame
                 limit = run.limit
                 grouped = run.grouped
+                joint = run.joint
+                desk.parentReport = run.parent
             }
         }
         let id = desk.archiveID

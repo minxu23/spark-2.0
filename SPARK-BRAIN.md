@@ -4,6 +4,12 @@
 
 这个工作树从本机主线 `eb17eb04` 建立。新增引擎与测试沿用现有 Swift 包目录。主线的书架、服务端研究项目、快速复盘和洞察长报告继续保留。未来对研究主题、选材、证据、校准和主动跟踪的开发集中在此处。
 
+## 研究主题
+
+[最新交接与验收边界](docs/审查记录/Spark%20Brain%20V62.md)　·　[性能实测](docs/审查记录/Spark%20Brain%20V61.md)　·　[主题页](clients/apple/Shared/Sources/SparkCore/BrainTopicPage.swift)　·　[反证盲读](clients/apple/Shared/Sources/SparkCore/ResearchBlindReading.swift)　·　[逐句依据和未决问题](clients/apple/Shared/Sources/SparkMobile/TopicEvidenceView.swift)
+
+在 Mac 研究主题中选择「联合证据与独立反证（实验）」。进入研究档案，展开「主题判断与证据关系」，可复查未决事项、判断所依赖的原段、反证去向和历次交付。iPad 和 iPhone 的本机档案复用同一套主题页。
+
 ## 从一篇材料到修订一条判断
 
 | 工作 | 实现位置 | 入口或边界 |
@@ -40,6 +46,6 @@ python3 -B -m unittest discover -s tests -p test_spark_delta.py
 python3 -B -m unittest discover -s tests -p test_vault_index_audit.py
 ```
 
-迁入时执行了 180 项 Swift 测试，包括另外使用隔离样本回放的两项，以及 53 项 Python 测试。缺少适用环境的三项分别是全库可见性、离线排名和独立研究实跑。iOS 模拟器 arm64 预览构建通过，未做设备安装或页面逐项验收。测试结果不代表云端交付达标。
+V62 定向验证包括隔离 V58 样本回放。Swift 205 项通过，3 项因未启用全库可见性、离线排名或独立研究实跑环境跳过。研究对照工具 28 项 Python 测试通过。iOS 模拟器预览构建通过，未做设备安装或页面逐项验收。测试结果不代表云端交付达标。
 
-本机资料、原文样本、研究稿、模型回执和授权额度都留在独立实验目录。此前从旧工作区编译的原生引擎正在进行的实验沿用原二进制，避免中途切换版本。工作树不继承云端调用权限，不启动任何常驻任务。
+本机资料、原文样本、研究稿、模型回执和授权额度都留在独立实验目录。此前从旧工作区编译的原生引擎在 V61 对照中沿用原二进制，避免中途切换版本。工作树不继承云端调用权限，不启动任何常驻任务。
