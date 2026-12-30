@@ -314,7 +314,9 @@ struct ShelfListing: View {
     /// Nothing is asked where this phone has no model.
     private var hasBox: Bool { isNews && session.episodes != nil }
 
-    @ViewBuilder private func highlights(_ items: MorningItems) -> some View {
+    @Environment(SparkChrome.self) private var chrome
+
+    @ViewBuilder private func highlights(_ cards: MorningCards) -> some View {
         if connection.isLocal {
             TodayStatus(connection: connection, open: { status = $0 }, hasBrief: currentNews && edition?.kind == .brief)
                 .plainRow()
@@ -327,13 +329,12 @@ struct ShelfListing: View {
         ExpiryNote()
         SyncQuestion(connection: connection.isLocal ? session.connection ?? connection : connection)
         LibrarySyncQuestion()
-        MorningHighlights(connection: connection, items: items, local: currentNews ? edition : nil, work: work)
+        MorningHighlights(cards: cards, work: work)
             .listRowInsets(EdgeInsets(top: 0, leading: 21, bottom: 0, trailing: 21))
             .listRowSeparator(.hidden).listRowBackground(PageRowGround())
         if hasBox && !isBlank {
             TodayAsk(ask: { asking = true }, isPicking: work.picked != nil).plainRow()
         }
-        if connection.isLocal { startingRows }
     }
 
     private var rows: some View {
@@ -351,13 +352,26 @@ struct ShelfListing: View {
         }
         // A folded source stands under one day, and still counts under the others.
         let kept = Set(lines.map(\.key)), noted = noted
-        let selectionItems = onScreen(isNews ? [articles, local] : [open, noted, local])
+        let cards = morning.map {
+            MorningCards(connection: connection, items: $0, local: currentNews ? edition : nil, session: session,
+                         desk: MorningDesk.inWindow(chrome), catalog: catalog, phase: phase)
+        }
+        let picking = work.picked != nil
+        let featured = picking ? cards?.articles ?? [] : []
+        let selectionItems = onScreen(isNews ? [featured, articles, local] : [featured, open, noted, local])
         // While several are being chosen no row may open its article.
         return List(selection: work.picked == nil ? $selection : .constant(selection)) {
             if serviceArticles && work.picked == nil {
                 Button("返回最近更新", systemImage: "chevron.left") { serviceArticles = false }.plainRow()
             }
-            if let morning { highlights(morning) }
+            if let cards {
+                if picking {
+                    ForEach(featured, id: \.key) { item in
+                        line(item, isUnderDay: false, isLast: item.key == featured.last?.key)
+                    }
+                } else { highlights(cards) }
+                if connection.isLocal { startingRows }
+            }
             savedThere
             if isNews { arrived(arrivals) } else {
             TitledSection {

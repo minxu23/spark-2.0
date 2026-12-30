@@ -97,15 +97,13 @@ struct MineView: View {
                 }
             }
         }
-        .padding(.vertical, form == .duo ? 14 : 12)
+        .padding(.vertical, 14)
         .overlay(alignment: .top) { Rule() }
         .overlay(alignment: .bottom) { Rule() }
     }
 
-    @ViewBuilder private var statDivider: some View {
-        if form == .duo {
-            Color.tone(.rule).frame(width: 1, height: 26).allowsHitTesting(false).accessibilityHidden(true)
-        }
+    private var statDivider: some View {
+        Color.tone(.rule).frame(width: 1, height: 26).allowsHitTesting(false).accessibilityHidden(true)
     }
 
     private var totalStat: some View {
@@ -114,7 +112,7 @@ struct MineView: View {
 
     private var starStat: some View {
         stat(t("星标", "Starred"), count: facets?.lists.map { connection.count(.starred, service: $0.starred) },
-             id: "starred", color: .sparkAmber, enabled: connection.hasLists) { showShelf(.starred) }
+             id: "starred", color: .sparkPair(0xA54A00, 0xFFDA10), enabled: connection.hasLists) { showShelf(.starred) }
     }
 
     private var laterStat: some View {

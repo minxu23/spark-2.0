@@ -46,7 +46,7 @@ struct SparkShell: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if rail { panel(form: form).frame(width: 324) }
+                    if rail { panel(form: form).frame(width: min(324, max(260, g.size.width - 480))) }
                     if form == .duo {
                         SparkRail(insets: g.safeAreaInsets)
                             // The rail's 34 pt bottom clearance already includes the home indicator.
@@ -194,7 +194,7 @@ private struct BasicShelf: View {
             .sparkHomeColumn(.shelf)
             .navigationDestination(item: $place.shelf) { key in
                 if let page = connection.page(key) {
-                    ReaderView(page: page).toolbar(.visible, for: .navigationBar)
+                    ReaderView(page: page)
                 }
             }
         }

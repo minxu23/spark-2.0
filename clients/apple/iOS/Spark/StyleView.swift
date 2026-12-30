@@ -60,8 +60,9 @@ struct StyleView: View {
                 }
                 slider("行距", $appearance.style.line, ReadingStyle.lines, step: 0.05) { $0.formatted(.number.precision(.fractionLength(2))) }
                 slider("页边距", $appearance.style.margin, ReadingStyle.margins, step: 1) { "\(Int($0))点" }
-                slider("最大栏宽", $appearance.style.width, ReadingStyle.widths, step: 2) { "\(Int($0))点" }
-                    .listRowSeparator(.hidden, edges: .bottom)
+                if appearance.style.width != ReadingStyle().width {
+                    Button("恢复跟随书架的栏宽") { appearance.style.width = ReadingStyle().width }
+                }
                 levels("标题大小", $appearance.style.headings)
                 slider("段落间距", Binding(get: { appearance.style.paragraphGap }, set: { appearance.style.customGap = $0 }),
                        0.25...2, step: 0.05) { ($0 * 1.2).formatted(.number.precision(.fractionLength(2))) + " 字" }

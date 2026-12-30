@@ -17,7 +17,7 @@ struct EpisodeBar: View {
     private var title: String { page.document?.title ?? page.item.title }
 
     var body: some View {
-        // Not a group: an empty one would not run its task, which finds out what to show.
+        // ReadingScreen loads the offer before revealing the article.
         VStack(alignment: .leading, spacing: 0) {
             if let job = episodes.job(id), job.isOpen {
                 HStack(spacing: 10) {
@@ -54,7 +54,6 @@ struct EpisodeBar: View {
                 .buttonStyle(RoomyButton()).font(.callout)
             }
         }
-        .task(id: page.document?.rev) { await episodes.look(id) }
         .modifier(ListenQuestion(shown: $listening, offer: episodes.offers[id]) { language in
             episodes.start(id, title: title, listens: language)
         })

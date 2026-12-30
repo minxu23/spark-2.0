@@ -19,6 +19,19 @@ import SwiftUI
     var review: ReviewWish?
     /// The article whose tags the person looks at.
     var tagging: Tagging?
+    private(set) var generation = UUID()
+
+    func resetForLibraryChange() {
+        generation = UUID()
+        picked = nil
+        discarding = []
+        moving = false
+        shared = nil
+        problem = nil
+        wanted = nil
+        review = nil
+        tagging = nil
+    }
 
     struct Tagging: Identifiable {
         let id: ShelfItem.Key
@@ -32,8 +45,10 @@ import SwiftUI
     func toggle(_ key: ShelfItem.Key) { picked?.formSymmetricDifference([key]) }
 
     func share(_ item: ShelfItem, of connection: Connection) {
+        let started = generation
         Task {
             let found = await connection.share(item)
+            guard generation == started else { return }
             if case .problem(let words) = found { problem = words } else { shared = Shared(item: found) }
         }
     }
@@ -108,11 +123,8 @@ struct RowQuestions: ViewModifier {
             .sheet(item: $work.shared) { ShareSheet(item: $0.item).presentationDetents([.medium, .large]) }
             .sheet(item: $work.tagging) { if let host = connection.host($0.id) { TagSheet(connection: host, article: $0.id.there) } }
             // Nothing of a service may stay on the screen without it.
-            .onChange(of: session.connection?.id) { old, _ in
-                guard old != nil else { return }
-                work.discarding.removeAll { $0.away != nil }
-                if work.tagging?.id.isAway == true { work.tagging = nil }
-                work.shared = nil
+            .onChange(of: [connection.id, session.current?.id, session.connection?.id]) {
+                work.resetForLibraryChange()
             }
             .modifier(SummaryQuestion(wanted: $work.wanted) { work.picked = nil })
             .sheet(item: $work.review) { wish in
@@ -169,11 +181,14 @@ struct RowQuestions: ViewModifier {
 
     private func archive(_ leaving: [ShelfItem]) {
         let picked = work.picked
+        let started = work.generation
         work.moving = true
         let discarded = connection.discarding(leaving)
         Task {
             // The person may be on another page by now.
-            if let problem = await connection.archive(leaving) { session.unfinished = problem } else { place.offer(discarded, of: connection, session) }
+            let result = await connection.archive(leaving)
+            guard work.generation == started else { return }
+            if let problem = result { session.unfinished = problem } else { place.offer(discarded, of: connection, session) }
             work.moving = false
             // The person may have begun to choose others meanwhile.
             if work.picked == picked { work.picked = nil } else { work.picked?.subtract(leaving.map(\.key)) }
@@ -208,6 +223,16 @@ struct SummaryQuestion: ViewModifier {
     var begun: () -> Void = {}
     @Environment(MobileSession.self) private var session
     @State private var plan: Episodes.Plan?
+    @State private var plannedFor: [Connection.ID?]?
+    private var scope: [Connection.ID?] { [session.current?.id, session.connection?.id] }
+
+    private func clearPlan() {
+        plannedFor = nil
+        plan = nil
+        asking = false
+        isChosen = false
+        choosing = false
+    }
     @State private var asking = false
     @State private var choosing = false
     @State private var isChosen = false
@@ -215,16 +240,23 @@ struct SummaryQuestion: ViewModifier {
     func body(content: Content) -> some View {
         content
             .task(id: wanted) {
-                guard let ids = wanted, let episodes = session.episodes else { return }
+                guard let ids = wanted, let episodes = session.episodes else { clearPlan(); return }
+                let owner = scope
                 let new = await episodes.plan(ids)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, wanted == ids, scope == owner else { return }
+                plannedFor = owner
                 plan = new
                 if new.articles.isEmpty || episodes.assistant.choice != nil { asking = true } else { (isChosen, choosing) = (false, true) }
             }
+            .onChange(of: scope) { clearPlan(); wanted = nil }
             .confirmationDialog(title, isPresented: $asking, titleVisibility: .visible) {
                 if let plan, !plan.articles.isEmpty {
                     Button("开始") {
-                        Task { await session.episodes?.start(plan.articles) }
+                        guard let owner = plannedFor, owner == scope, wanted != nil else { return }
+                        Task {
+                            guard owner == scope else { return }
+                            await session.episodes?.start(plan.articles)
+                        }
                         begun()
                     }
                 }
@@ -232,7 +264,7 @@ struct SummaryQuestion: ViewModifier {
             .onChange(of: asking) { if !$1 { wanted = nil } }
             .sheet(isPresented: $choosing) {
                 // The question follows once the sheet is gone.
-                if isChosen { asking = true } else { wanted = nil }
+                if isChosen, plannedFor == scope, wanted != nil { asking = true } else { wanted = nil }
             } content: {
                 if let assistant = session.episodes?.assistant {
                     NavigationStack {

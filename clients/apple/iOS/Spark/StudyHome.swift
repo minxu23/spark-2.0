@@ -10,6 +10,7 @@ extension View {
 }
 
 struct StudyLead<Actions: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let label: String
     let title: String
     let summary: String
@@ -21,7 +22,7 @@ struct StudyLead<Actions: View>: View {
             StudyLabel(text: label, tone: pending ? .warm : .accent)
             StudyTitle(text: title)
             if !summary.isEmpty {
-                Text(verbatim: summary).font(.callout).lineSpacing(8).lineLimit(3)
+                Text(verbatim: summary).font(.callout).lineSpacing(8).lineLimit(typeSize.isAccessibilitySize ? nil : 3)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .foregroundStyle(Color.tone(.muted))

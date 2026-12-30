@@ -20,7 +20,7 @@ struct MorningPage: View {
 
     private var list: ShelfList { connection.today }
     private var pageLimit: CGFloat {
-        form == .pad ? (chrome.rail ? .infinity : 804) : 680
+        form == .pad ? .infinity : 680
     }
 
     private var navigation: some View {
@@ -36,6 +36,7 @@ struct MorningPage: View {
                                 if form != .phone { Image(systemName: "viewfinder") }
                                 Text("专注阅读").lineLimit(1).fixedSize(horizontal: true, vertical: false)
                             }.frame(minWidth: 44, minHeight: 44).foregroundStyle(Color.sparkGreen).layoutPriority(1)
+                                .contentShape(.rect)
                         }
                     }
                 }
@@ -53,9 +54,8 @@ struct MorningPage: View {
             .navigationDestination(item: $place.today) { key in
                 Group {
                     if let page = connection.page(key) { ReaderView(page: page) }
-                    else { ContentUnavailableView("资料不可用", systemImage: "doc") }
+                    else { ContentUnavailableView("资料不可用", systemImage: "doc").toolbar(.visible, for: .navigationBar) }
                 }
-                .toolbar(.visible, for: .navigationBar)
             }
         }
     }
@@ -228,10 +228,77 @@ struct MorningSource: Equatable {
     }
 }
 
-struct MorningHighlights: View {
+/// The same visible articles feed the cards, the selection rows and the batch bar.
+@MainActor struct MorningCards {
     let connection: Connection
     let items: MorningItems
     let local: Edition?
+    let session: MobileSession
+    let desk: MorningDesk
+    let catalog: StudyCatalog
+    let phase: ScenePhase
+
+    var report: ResearchArchive? {
+        guard phase == .active, connection.isLocal, session.current === connection,
+              desk.source == MorningSource(connection) else { return nil }
+        return desk.report(catalog)
+    }
+    var bulletin: MorningBulletin? {
+        guard phase == .active, connection.isLocal, session.current === connection else { return nil }
+        return MorningBulletin.make(report: report, desk: desk, feeds: session.subscriptions)
+    }
+    var lead: ShelfItem? {
+        guard bulletin == nil else { return nil }
+        return items.edition ?? offers.first
+    }
+    var offers: [ShelfItem] {
+        let candidates = items.suggestions.filter { !desk.preferences.starred || $0.starred == true }
+        return desk.preferences.personal ? candidates.sorted { desk.preferred($0) && !desk.preferred($1) } : candidates
+    }
+    var otherItems: [ShelfItem] {
+        let excluded = lead?.key
+        let featured = bulletin
+        let candidates = [items.edition].compactMap { $0 } + offers
+        return candidates.filter { item in
+            guard item.key != excluded else { return false }
+            guard let featured else { return true }
+            if item.categoryTitle == "简报" || (item.key == items.edition?.key && local?.kind == .brief) { return false }
+            if item.title == featured.title || item.title == report?.morningTitle { return false }
+            if let index = report?.backgroundSource, item.id == report?.inputs?.ids[index] { return false }
+            return true
+        }
+    }
+    var resumes: [Connection.Resumed] {
+        items.resumes.filter { item in
+            guard let bulletin else { return true }
+            return item.item.title != bulletin.title && item.item.title != report?.morningTitle
+        }
+    }
+
+    var hasWatch: Bool {
+        let visible = bulletin?.showWatch != false && desk.blocked.isEmpty ? report : nil
+        return !otherItems.isEmpty || !catalog.drafts.isEmpty || visible?.backgroundSource != nil || visible?.openQuestion != nil
+    }
+
+    var showsWatch: Bool {
+        (connection.facets.value?.total != 0 || !connection.today.items.isEmpty) && (connection.isLocal || hasWatch)
+    }
+
+    var articles: [ShelfItem] {
+        var rows = [lead].compactMap { $0 }
+        if showsWatch {
+            rows.append(contentsOf: resumes.map { connection.merged($0.item) })
+            rows.append(contentsOf: otherItems)
+        }
+        return rows
+    }
+}
+
+struct MorningHighlights: View {
+    let cards: MorningCards
+    private var connection: Connection { cards.connection }
+    private var items: MorningItems { cards.items }
+    private var local: Edition? { cards.local }
     let work: RowWork
     @Environment(Place.self) private var place
     @Environment(SparkChrome.self) private var chrome
@@ -245,36 +312,10 @@ struct MorningHighlights: View {
     private var list: ShelfList { connection.today }
     @Environment(MobileSession.self) private var session
     private var desk: MorningDesk { MorningDesk.inWindow(chrome) }
-    private var report: ResearchArchive? {
-        guard phase == .active, connection.isLocal, session.current === connection,
-              desk.source == MorningSource(connection) else { return nil }
-        return desk.report(catalog)
-    }
-    private var bulletin: MorningBulletin? {
-        guard phase == .active, connection.isLocal, session.current === connection else { return nil }
-        return MorningBulletin.make(report: report, desk: desk, feeds: session.subscriptions)
-    }
-    private var lead: ShelfItem? {
-        guard bulletin == nil else { return nil }
-        return items.edition ?? offers.first
-    }
-    private var offers: [ShelfItem] {
-        let candidates = items.suggestions.filter { !desk.preferences.starred || $0.starred == true }
-        return desk.preferences.personal ? candidates.sorted { desk.preferred($0) && !desk.preferred($1) } : candidates
-    }
-    private var otherItems: [ShelfItem] {
-        let excluded = lead?.key
-        let featured = bulletin
-        let candidates = [items.edition].compactMap { $0 } + offers
-        return candidates.filter { item in
-            guard item.key != excluded else { return false }
-            guard let featured else { return true }
-            if item.categoryTitle == "简报" || (item.key == items.edition?.key && local?.kind == .brief) { return false }
-            if item.title == featured.title || item.title == report?.morningTitle { return false }
-            if let index = report?.backgroundSource, item.id == report?.inputs?.ids[index] { return false }
-            return true
-        }
-    }
+    private var report: ResearchArchive? { cards.report }
+    private var bulletin: MorningBulletin? { cards.bulletin }
+    private var lead: ShelfItem? { cards.lead }
+    private var otherItems: [ShelfItem] { cards.otherItems }
     private var editionTitle: String {
         switch local?.kind {
         case .highlight: "最近一条划线"
@@ -288,7 +329,7 @@ struct MorningHighlights: View {
         Group {
             morning
             if let problem = desk.store?.problem { FormWords(problem) }
-            if connection.facets.value?.total != 0 || !list.items.isEmpty { watch }
+            if cards.showsWatch { watch }
         }
         .disabled(work.picked != nil)
     }
@@ -333,7 +374,7 @@ struct MorningHighlights: View {
             let reason = connection.picks?.first(where: { $0.item.key == item.key })?.reason
             feature(label, state: source == label ? "" : source,
                     title: item.title, detail: words.isEmpty ? item.summary ?? "" : words, action: "开始阅读",
-                    detailLines: local?.kind == .brief ? (typeSize.isAccessibilitySize ? nil : 4) : 3) {
+                    detailLines: local?.kind == .brief ? 4 : 3) {
                 open(item)
             } more: {
                 if connection.hasLists {
@@ -342,7 +383,7 @@ struct MorningHighlights: View {
                     }
                 }
             }
-            .modifier(ItemActions(connection: connection, item: item, work: work, choosesMany: false, reason: reason))
+            .modifier(ItemActions(connection: connection, item: item, work: work, reason: reason))
         } else if list.loaded && list.problem == nil && connection.brief.problem == nil {
             if connection.isLocal && list.items.isEmpty && connection.facets.value?.total == 0 {
                 VStack(alignment: .leading, spacing: 12) {
@@ -350,8 +391,10 @@ struct MorningHighlights: View {
                         .accessibilityAddTraits(.isHeader)
                     Text("保存一个链接、一篇论文，或写下自己的想法。")
                         .font(.body).foregroundStyle(Color.tone(.muted)).fixedSize(horizontal: false, vertical: true)
-                    Button("开始收录") { chrome.sheet = .capture }
-                        .buttonStyle(.bordered).tint(Color.tone(.accent)).frame(minHeight: 44)
+                    Button { chrome.sheet = .capture } label: {
+                        Text("开始收录").frame(minHeight: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(.bordered).tint(Color.tone(.accent))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 22)
             } else {
@@ -366,39 +409,56 @@ struct MorningHighlights: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(label).fontWeight(.semibold).foregroundStyle(Color.sparkAmber).fixedSize()
+                    .frame(minHeight: 44).contentShape(.rect)
                 Spacer()
                 if bulletin != nil {
                     Button(action: open) {
                         HStack(spacing: 6) {
                             Text(verbatim: state).lineLimit(1)
                             Image(systemName: "chevron.right").font(.caption2)
-                        }.frame(minHeight: 44)
+                        }.frame(minWidth: 44, minHeight: 44).contentShape(.rect)
                     }.buttonStyle(.plain).foregroundStyle(Color.tone(.muted))
-                } else { Text(verbatim: state).lineLimit(1).foregroundStyle(Color.tone(.muted)) }
+                } else if !state.isEmpty {
+                    Text(verbatim: state).lineLimit(1).foregroundStyle(Color.tone(.muted))
+                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(.rect)
+                }
             }.font(.footnote).frame(minHeight: 44)
             Button(action: open) {
-                Text(simplified: title).font(.system(size: form == .pad ? tabletTitle : compactTitle, weight: .semibold))
-                    .tracking(-0.45).lineSpacing(4).multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                VStack(alignment: .leading, spacing: 13) {
+                    Text(simplified: title).font(.system(size: form == .pad ? tabletTitle : compactTitle, weight: .semibold))
+                        .tracking(-0.45).lineSpacing(4)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    if !detail.isEmpty && detail != title {
+                        Text(simplified: detail).lineLimit(typeSize.isAccessibilitySize ? nil : detailLines).font(.callout).lineSpacing(8)
+                            .fixedSize(horizontal: false, vertical: true).foregroundStyle(Color.tone(.muted))
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .contentShape(.rect)
+                .accessibilityElement(children: .combine)
             }.buttonStyle(.plain).padding(.top, 3).accessibilityAddTraits(.isHeader)
-            if !detail.isEmpty && detail != title {
-                Text(simplified: detail).lineLimit(detailLines).font(.callout).lineSpacing(8).fixedSize(horizontal: false, vertical: true)
-                    .foregroundStyle(Color.tone(.muted)).padding(.top, 13)
-            }
             HStack(spacing: 20) {
                 Button(action: open) { HStack { Text(action); Image(systemName: "arrow.right") } }
                     .foregroundStyle(Color.tone(.accent))
-                more().buttonStyle(.plain).frame(minHeight: 44).foregroundStyle(Color.tone(.muted))
+                more().buttonStyle(MorningSecondaryAction())
             }.font(.system(size: 14, weight: .medium)).buttonStyle(RoomyButton()).padding(.top, 11)
         }
         .padding(.top, 10).padding(.bottom, 14)
         .overlay(alignment: .bottom) { Rule() }
     }
 
+    private struct MorningSecondaryAction: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                .foregroundStyle(Color.tone(.muted)).opacity(configuration.isPressed ? 0.6 : 1)
+        }
+    }
+
     @ViewBuilder private var watch: some View {
         let visible = bulletin?.showWatch != false && desk.blocked.isEmpty ? report : nil
         let background = visible?.backgroundSource
-        let hasWatch = !otherItems.isEmpty || !catalog.drafts.isEmpty || background != nil || visible?.openQuestion != nil
+        let hasWatch = cards.hasWatch
         if hasWatch || connection.isLocal {
             if (hasWatch && bulletin?.showWatch != false) || bulletin == nil {
                 heading(hasWatch ? "值得关注" : "我的关注", "管理关注") {
@@ -418,10 +478,7 @@ struct MorningHighlights: View {
                     desk.open(.question, for: visible)
                 }
             }
-            ForEach(items.resumes.filter { item in
-                guard let bulletin else { return true }
-                return item.item.title != bulletin.title && item.item.title != report?.morningTitle
-            }, id: \.item.key) { left in
+            ForEach(cards.resumes, id: \.item.key) { left in
                 let part = connection.progress(of: left.item)
                 Button { open(left.item) } label: {
                     VStack(alignment: .leading, spacing: 6) {
@@ -438,7 +495,7 @@ struct MorningHighlights: View {
                         Text(left.moved, format: .relative(presentation: .named)).font(.footnote).foregroundStyle(Color.tone(.muted))
                     }.multilineTextAlignment(.leading).contentShape(.rect).padding(.vertical, 14)
                 }.buttonStyle(.plain).overlay(alignment: .bottom) { Rule() }
-                .modifier(ItemActions(connection: connection, item: connection.merged(left.item), work: work, choosesMany: false))
+                .modifier(ItemActions(connection: connection, item: connection.merged(left.item), work: work))
             }
             if let activity = items.elsewhere, let kind = ResourceKind(rawValue: activity.target.kind), let id = activity.target.id {
                 let date = Date(timeIntervalSince1970: Double(activity.confirmedAt))
@@ -455,7 +512,7 @@ struct MorningHighlights: View {
                 let reason = connection.picks?.first(where: { $0.item.key == item.key })?.reason
                 StudyLine(label: isEdition ? editionTitle : item.categoryTitle, title: item.title,
                           detail: isEdition ? local?.words ?? item.summary ?? "" : reason ?? item.source ?? "") { open(item) }
-                    .modifier(ItemActions(connection: connection, item: item, work: work, choosesMany: false, reason: reason))
+                    .modifier(ItemActions(connection: connection, item: item, work: work, reason: reason))
             }
             if connection.isLocal, let picks = connection.picks, !picks.isEmpty,
                (connection.facets.value?.lists?.unread ?? 0) > picks.count {

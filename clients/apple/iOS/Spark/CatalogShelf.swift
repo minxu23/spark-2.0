@@ -89,7 +89,6 @@ struct CatalogShelf: View {
             .navigationDestination(item: reader) { key in
                 if let page = connection.page(key) {
                     ReaderView(page: page, openPDF: catalog.original == key)
-                        .toolbar(.visible, for: .navigationBar)
                 } else {
                     ContentUnavailableView(words("资料已不可用", "Material unavailable"), systemImage: "doc")
                         .toolbar(.visible, for: .navigationBar)
@@ -293,6 +292,7 @@ struct CatalogShelf: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(words("筛选与排序", "Filter and sort"))
+        .accessibilityValue(active ? words("已启用筛选", "Filters active") : words("未筛选", "No filters"))
         .accessibilityIdentifier("catalog.filters")
     }
 

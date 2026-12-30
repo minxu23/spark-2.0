@@ -36,25 +36,48 @@ struct ReadingDrawer<Panel: View>: ViewModifier {
     func body(content: Content) -> some View {
         content
             .accessibilityHidden(open)
+            .allowsHitTesting(!open)
             .overlay(alignment: .trailing) {
                 if open {
                     GeometryReader { proxy in
-                        ZStack(alignment: .trailing) {
+                        HStack(spacing: 0) {
                             Button(action: close) {
                                 Color(red: 0.043, green: 0.063, blue: 0.118).opacity(0.30).contentShape(.rect)
                             }
-                            .buttonStyle(.plain).accessibilityLabel(label("收起右栏", "Close sidebar"))
+                            .buttonStyle(.plain).accessibilityLabel(label("收起右栏", "Close sidebar")).accessibilityIdentifier("reader.drawer.close")
                             panel()
                                 .frame(width: min(292, max(0, proxy.size.width - 50)))
                                 .frame(maxHeight: .infinity, alignment: .top)
                                 .background(Color.tone(.paper))
                                 .overlay(alignment: .leading) { Color.tone(.rule).frame(width: 1) }
-                                .accessibilityAddTraits(.isModal)
                         }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityAddTraits(.isModal)
                         .accessibilityAction(.escape) { close() }
                     }
                 }
             }
+    }
+}
+
+/// Follow the shelf by default. Only an explicit earlier setting can narrow the text further.
+struct ReaderTextLayout: ViewModifier {
+    let style: ReadingStyle
+    var paired = false
+    @Environment(\.sparkForm) private var form
+    @Environment(\.sparkMargin) private var margin
+
+    func body(content: Content) -> some View {
+        let inset = style.margin == ReadingStyle().margin ? margin : CGFloat(style.margin)
+        let limit: CGFloat = switch form {
+        case .phone: .infinity
+        case .duo: SparkForm.duoColumnWidth
+        case .pad: paired ? .infinity : SparkForm.padColumnWidth
+        }
+        content
+            .frame(maxWidth: style.width == ReadingStyle().width ? .infinity : style.width)
+            .padding(.horizontal, inset)
+            .frame(maxWidth: limit)
     }
 }
 
@@ -75,7 +98,7 @@ struct ReadingActions: View {
             buttons(expanded: false).fixedSize(horizontal: true, vertical: false)
             ScrollView(.horizontal) { buttons(expanded: false) }.fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: form == .duo ? 77 : 56)
+        .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: form == .pad ? 56 : 50)
         .overlay(alignment: .top) { Color.tone(.rule).frame(height: 1) }
     }
 
@@ -299,7 +322,7 @@ struct ReadingTranscript: View {
                     .id(n)
                 }
             }
-            .frame(maxWidth: look.style.width, alignment: .leading).padding(.horizontal, look.style.margin).padding(.vertical, margin).frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading).modifier(ReaderTextLayout(style: look.style)).padding(.vertical, margin).frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
     }

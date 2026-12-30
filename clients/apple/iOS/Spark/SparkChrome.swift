@@ -6,7 +6,7 @@ enum SparkForm: Equatable {
     case phone, duo, pad
 
     static func resolve(size: CGSize, tablet: Bool, fold: Fold?, sideControls: Bool) -> Self {
-        if tablet { return size.width >= 740 ? .pad : .phone }
+        if tablet { return size.width > Place.singleColumn ? .pad : .phone }
         if fold != nil || sideControls || (size.width >= 448 && size.height >= 480 && size.height < size.width * 1.67) {
             return .duo
         }
@@ -15,27 +15,40 @@ enum SparkForm: Equatable {
 
     static let railWidth: CGFloat = 84
     static let duoColumnWidth: CGFloat = 680
+    static let padColumnWidth: CGFloat = 804
 
     var margin: CGFloat {
         switch self { case .phone: 21; case .duo: 24; case .pad: 44 }
     }
 }
 
-/// Native back buttons would share the first tool slot on the right.
-/// Keep the vertical status bar on pages that draw their own header.
-private struct InlineHeader: ViewModifier {
+/// Keep an inline page on the same rail as its parent during navigation.
+/// Cleanup belongs to the originating tab even if another tab is already visible.
+struct InlineHeader: ViewModifier {
     @Environment(Place.self) private var place
     @Environment(SparkChrome.self) private var chrome
     @State private var owner = UUID()
+    @State private var registered: Place.Tab?
     let tab: Place.Tab?
+    var inline = true
 
     func body(content: Content) -> some View {
-        content.toolbar(.hidden, for: .navigationBar)
-            .onAppear { chrome.headers[tab ?? place.tab] = .inline(owner) }
+        content.toolbar(inline ? .hidden : .visible, for: .navigationBar)
+            .onAppear {
+                let active = tab ?? place.tab
+                registered = active
+                chrome.headers[active] = inline ? .inline(owner) : .native
+            }
+            .onChange(of: inline) {
+                if let registered, registered == place.tab {
+                    chrome.headers[registered] = inline ? .inline(owner) : .native
+                }
+            }
             .onDisappear {
-                // A tab switch or an incoming custom header can arrive first.
-                let active = place.tab
-                if chrome.headers[active] == .inline(owner) { chrome.headers[active] = .native }
+                if let registered, chrome.headers[registered] == .inline(owner) {
+                    chrome.headers[registered] = .native
+                }
+                registered = nil
             }
     }
 }
@@ -43,11 +56,13 @@ private struct InlineHeader: ViewModifier {
 /// Limit only tab roots. Pushed readers and their toolbars own their own width.
 private struct HomeColumn: ViewModifier {
     @Environment(\.sparkForm) private var form
+    @Environment(SparkChrome.self) private var chrome
     let tab: Place.Tab
     let limit: CGFloat
 
     func body(content: Content) -> some View {
-        content.frame(maxWidth: form == .duo ? SparkForm.duoColumnWidth : limit)
+        let available = form == .pad && !chrome.rail ? min(limit, SparkForm.padColumnWidth) : limit
+        content.frame(maxWidth: form == .duo ? SparkForm.duoColumnWidth : available)
             .frame(maxWidth: .infinity)
             .padding(.top, form == .duo ? 14 : 0)
             .modifier(InlineHeader(tab: tab))

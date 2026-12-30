@@ -37,6 +37,8 @@ private struct ReadingScreen: View {
     @State private var requestedPDF = false
     @State private var pdfPages: Int?
     @State private var checkedAccess = false
+    @State private var offersReady = false
+    @State private var offersRevision: Int?
     @State private var pdf = false
     @State private var position = Position()
     @State private var moves = 0
@@ -68,6 +70,7 @@ private struct ReadingScreen: View {
     @ReadingLanguage private var label
     @State private var frame = CGRect.zero
     @State private var active = false
+    @Environment(\.layoutDirection) private var direction
     @State private var tab: ReadingPanelTab?
     @State private var peerCount: Int?
     private struct Citation: Identifiable {
@@ -302,8 +305,8 @@ private struct ReadingScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(paper, for: .navigationBar)
             .toolbarColorScheme(appearance.style.sheet == .theme ? nil : appearance.style.sheet.scheme(system), for: .navigationBar)
-            .toolbar(.visible, for: .navigationBar)
-            .toolbar { tools }
+            .modifier(InlineHeader(tab: nil, inline: form == .duo))
+            .toolbar { if form != .duo { tools } }
             .background { paper.ignoresSafeArea() }
             .paperBehindTabs(paper)
             .onAppear { place.readers += 1 }
@@ -393,7 +396,14 @@ private struct ReadingScreen: View {
         let hinge = layout.hinge
         return HStack(spacing: 0) {
             VStack(spacing: 0) {
-                if page.document != nil && !startsOnPDF { readingBar.disabled(styling) }
+                if form == .duo {
+                    duoHeader
+                } else if page.document != nil && !startsOnPDF {
+                    readingBar.disabled(styling)
+                        .padding(.horizontal, margin)
+                        .frame(maxWidth: form == .pad && !inline ? SparkForm.padColumnWidth : .infinity, minHeight: form == .phone ? 48 : 52)
+                        .overlay(alignment: .bottom) { Color.tone(.rule).frame(height: 1) }
+                }
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
                 if page.document != nil && !startsOnPDF { actions }
             }
@@ -409,6 +419,19 @@ private struct ReadingScreen: View {
             context.modifier(UndoBar(page: page, marking: marking))
         })
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+        .simultaneousGesture(form == .duo && active ? returnFromEdge : nil)
+    }
+
+    // The system back gesture is absent with the inline header. A short drag cancels.
+    private var returnFromEdge: some Gesture {
+        DragGesture(minimumDistance: 18, coordinateSpace: .local).onEnded { drag in
+            let rtl = direction == .rightToLeft
+            let start = rtl ? frame.width - drag.startLocation.x : drag.startLocation.x
+            let travel = rtl ? -drag.translation.width : drag.translation.width
+            guard active, start >= 0, start <= 18, drag.startLocation.y > 62,
+                  travel > min(122, frame.width * 0.3), travel > 2 * abs(drag.translation.height) else { return }
+            if drawer { chrome.readerPanelOpen = false } else { dismiss() }
+        }
     }
 
     private var actions: some View {
@@ -454,6 +477,28 @@ private struct ReadingScreen: View {
         } else {
             go(summary ? .summary : .text)
         }
+    }
+
+    private var duoHeader: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.backward").frame(width: 44, height: 44).contentShape(.rect)
+                }
+                .accessibilityLabel(label("返回", "Back"))
+                .accessibilityIdentifier("reader.back")
+                if page.document != nil && !startsOnPDF {
+                    readingBar.disabled(styling)
+                    readerMenu.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                } else { Spacer() }
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, max(0, margin - 10))
+            .frame(maxWidth: SparkForm.duoColumnWidth, minHeight: 62)
+            if versions.count > 1 { versionPicker }
+        }
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .bottom) { Color.tone(.rule).frame(height: 1) }
     }
 
     private var readingBar: some View {
@@ -503,8 +548,7 @@ private struct ReadingScreen: View {
             .layoutPriority(1)
         }
         .font(.subheadline.weight(.medium)).foregroundStyle(Color.tone(.accent))
-        .padding(.horizontal, margin).frame(minHeight: form == .phone ? 48 : form == .duo ? 62 : 52)
-        .overlay(alignment: .bottom) { Color.tone(.rule).frame(height: 1) }
+
     }
 
     private var isPaper: Bool {
@@ -572,60 +616,68 @@ private struct ReadingScreen: View {
         }
     }
 
+    private var versionPicker: some View {
+        VersionCapsule {
+            [versions.map { one in
+                VersionCapsule.Entry(title: one.title, isChosen: one.key == name) { turn(to: one.key) }
+            }]
+        }.disabled(styling)
+    }
+
+    private var readerMenu: some View {
+        let state = page.state
+        return Menu(label("更多", "More"), systemImage: "ellipsis.circle") {
+            if form == .duo || (form == .phone && place.readingArticle) {
+                Button(label("阅读与外观", "Reading settings"), systemImage: "textformat.size") { styling = true }
+            }
+            if page.summary != nil {
+                Button(summaryTitle) { choose(summary: true) }
+                Button(bodyTitle) { choose(summary: false) }
+            }
+            if !saying, page.bilingual(in: page.text) != nil { languages.pickerStyle(.inline) }
+            if episode && hasSaid {
+                Button(label("文字记录", "Transcript")) { (part, saying) = (nil, true) }
+            }
+            Button(label("目录", "Contents")) { reveal(.chapters) }
+            Button(label("笔记", "Notes")) { showNotes() }
+            if isPaper { Button(label("查看 PDF 原页", "View PDF")) { pdf = true } }
+            if page.canTag { Button(label("标签", "Tags")) { tagging = true } }
+            if canAsk { Button(label("追问…", "Ask…")) { asking = true } }
+            Toggle(label("稍后再读", "Read later"), isOn: Binding(get: { state.later == true }, set: { page.set(.later, $0) }))
+            Toggle(label("已读", "Read"), isOn: Binding(get: { state.read == true }, set: { page.set(.read, $0) }))
+            if page.item.kind == .doc { Button(label("附件", "Attachments")) { listing = true } }
+            if let clipper = page.clipper, page.hasWebPictures { Button(label("存下网页里的图片", "Save web images")) { Task { await clipper.fetchPictures(page.item.id) } } }
+            if page.canEdit {
+                Button(label("编辑标题和正文", "Edit title and text")) { editor = page.editor() }
+                Button(label("移到废纸篓", "Move to Trash"), role: .destructive) { archiving = true }
+            }
+            if let episodes = page.episodes { EpisodeActions(page: page, episodes: episodes, listen: { listening = true }, again: { rewriting = true }) }
+            if let original = page.original {
+                if page.item.kind == .doc, let address = OriginalView.Address(original) { Button(label("原网页", "Original page")) { visiting = address } } else {
+                    Link(page.item.kind == .job || Clipper.isVideo(original) ? "在浏览器打开视频" : "在浏览器打开原网页", destination: original)
+                }
+                // The page itself and nothing of the text, which others may have shared with this person only.
+                ShareLink("分享原网页", item: original)
+            }
+        }
+        .disabled(styling)
+    }
+
     @ToolbarContentBuilder private var tools: some ToolbarContent {
         // Another version can still be opened if loading this particular text failed.
         if versions.count > 1 {
             ToolbarItem(placement: .principal) {
-                VersionCapsule {
-                    [versions.map { one in
-                        VersionCapsule.Entry(title: one.title, isChosen: one.key == name) { turn(to: one.key) }
-                    }]
-                }.disabled(styling)
+                versionPicker
             }
         }
         if page.document != nil && !startsOnPDF {
-            let state = page.state
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if form == .phone && place.readingArticle {
                     SparkTools()
                 } else {
                     Button(label("阅读与外观", "Reading settings"), systemImage: "textformat.size") { styling = true }
                 }
-                Menu(label("更多", "More"), systemImage: "ellipsis.circle") {
-                    if form == .phone && place.readingArticle {
-                        Button(label("阅读与外观", "Reading settings"), systemImage: "textformat.size") { styling = true }
-                    }
-                    if page.summary != nil {
-                        Button(summaryTitle) { choose(summary: true) }
-                        Button(bodyTitle) { choose(summary: false) }
-                    }
-                    if !saying, page.bilingual(in: page.text) != nil { languages.pickerStyle(.inline) }
-                    if episode && hasSaid {
-                        Button(label("文字记录", "Transcript")) { (part, saying) = (nil, true) }
-                    }
-                    Button(label("目录", "Contents")) { reveal(.chapters) }
-                    Button(label("笔记", "Notes")) { showNotes() }
-                    if isPaper { Button(label("查看 PDF 原页", "View PDF")) { pdf = true } }
-                    if page.canTag { Button(label("标签", "Tags")) { tagging = true } }
-                    if canAsk { Button(label("追问…", "Ask…")) { asking = true } }
-                    Toggle(label("稍后再读", "Read later"), isOn: Binding(get: { state.later == true }, set: { page.set(.later, $0) }))
-                    Toggle(label("已读", "Read"), isOn: Binding(get: { state.read == true }, set: { page.set(.read, $0) }))
-                    if page.item.kind == .doc { Button(label("附件", "Attachments")) { listing = true } }
-                    if let clipper = page.clipper, page.hasWebPictures { Button(label("存下网页里的图片", "Save web images")) { Task { await clipper.fetchPictures(page.item.id) } } }
-                    if page.canEdit {
-                        Button(label("编辑标题和正文", "Edit title and text")) { editor = page.editor() }
-                        Button(label("移到废纸篓", "Move to Trash"), role: .destructive) { archiving = true }
-                    }
-                    if let episodes = page.episodes { EpisodeActions(page: page, episodes: episodes, listen: { listening = true }, again: { rewriting = true }) }
-                    if let original = page.original {
-                        if page.item.kind == .doc, let address = OriginalView.Address(original) { Button(label("原网页", "Original page")) { visiting = address } } else {
-                            Link(page.item.kind == .job || Clipper.isVideo(original) ? "在浏览器打开视频" : "在浏览器打开原网页", destination: original)
-                        }
-                        // The page itself and nothing of the text, which others may have shared with this person only.
-                        ShareLink("分享原网页", item: original)
-                    }
-                }
-                .disabled(styling)
+                readerMenu
             }
         }
     }
@@ -697,16 +749,26 @@ private struct ReadingScreen: View {
                     ReadingEnd(page: page, openNotes: { showNotes() }, openTags: { tagging = true }, ask: canAsk ? { asking = true } : nil).modifier(reports(nil, as: .end, mark: Mark.end)).modifier(measured(Mark.end)).id(Mark.end)
                     if !kin.isEmpty { RelatedRows(kin: kin) { cited = lists?.page($0) }.modifier(reports(nil, as: .end, mark: Mark.related)).modifier(measured(Mark.related)).id(Mark.related) }
                 }
-                PageEnd { position.end = $0 }.frame(height: 60).accessibilityHidden(true)
+                PageEnd { position.end = $0 }.frame(height: 44).accessibilityHidden(true)
             }
             .scrollTargetLayout()
-            .frame(maxWidth: appearance.style.width == ReadingStyle().width && form == .pad ? 690 : appearance.style.width)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { column = $0 }
-            .padding(.horizontal, appearance.style.margin == ReadingStyle().margin ? margin : CGFloat(appearance.style.margin))
+            .modifier(ReaderTextLayout(style: appearance.style, paired: panel && layout.inline))
             .frame(maxWidth: .infinity)
         }
         .scrollPosition(id: followed, anchor: anchor)
-        .opacity(placed ? 1 : 0)
+        .opacity(placed && (page.episodes == nil || offersReady) ? 1 : 0)
+        .task(id: page.document?.rev) {
+            guard let episodes = page.episodes, let rev = page.document?.rev, offersRevision != rev else { return }
+            await episodes.look(page.item.id)
+            if !Task.isCancelled { offersRevision = rev }
+            if !Task.isCancelled { offersReady = true }
+        }
+        .task {
+            // A slow local metadata lookup must never block reading.
+            try? await Task.sleep(for: .milliseconds(180))
+            if !Task.isCancelled { offersReady = true }
+        }
         .task(id: landing) { await land() }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             // The first one of a page that comes back from the transcript is no new one.
