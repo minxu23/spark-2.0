@@ -20,7 +20,7 @@ struct ArticleTranslationInput {
     private let revision: Data
     private let session: UUID
 
-    init?(_ content: Substring, path: String = "", original: String? = nil, session: UUID = UUID()) {
+    init?(_ content: Substring, isClip: Bool = false, path: String = "", original: String? = nil, session: UUID = UUID()) {
         self.session = session
         var digest = SHA256()
         digest.update(data:Data(path.utf8))
@@ -41,12 +41,14 @@ struct ArticleTranslationInput {
         let latin = source.unicodeScalars.count { $0.isASCII && $0.properties.isAlphabetic }
         let han = source.unicodeScalars.count { (0x4E00...0x9FFF).contains($0.value) }
         // The translation threshold is independent of the 300-character summary threshold.
-        guard source.unicodeScalars.count >= 200, latin > 9 * han else { return nil }
+        guard isClip || (source.unicodeScalars.count >= 200 && latin > 9 * han) else { return nil }
         let parts = ArticleTranslation.pieces(body)
         let needed = parts.indices.filter { index in
             let part = parts[index]
             guard part.wants else { return false }
             let source = Self.modelText(part.source)
+            // Clips include short posts and non-Latin text. Keep the shared paragraph eligibility check.
+            if isClip { return !source.isEmpty && ArticleTranslation.missing(source) > 0 }
             return source.unicodeScalars.count > 40
                 && source.unicodeScalars.count { $0.isASCII && $0.properties.isAlphabetic } * 5 > source.unicodeScalars.count * 3
         }

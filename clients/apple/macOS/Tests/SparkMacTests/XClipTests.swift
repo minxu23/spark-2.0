@@ -90,6 +90,17 @@ import Testing
         #expect(doc.clipText?.trimmingCharacters(in: .whitespacesAndNewlines) == body)
     }
 
+    @Test func shortClipKeepsNoteGuardAndInformationThreshold() throws {
+        let body = "This English sample should be translated only on request."
+        let doc = try ContentProcessing.Document(path: "post.md", original: body)
+        #expect(doc.translationInput(kind: "剪藏") != nil)
+        #expect(doc.translationInput(kind: "信息") == nil)
+        for heading in ["## 读后感", "## 我的笔记"] {
+            let marked = try ContentProcessing.Document(path: "post.md", original: body + "\n\n" + heading + "\nPrivate")
+            #expect(marked.translationInput(kind: "剪藏") == nil)
+        }
+    }
+
     @Test func requestsConsentBeforeSendingForeignClip() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("clip-menu-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -107,7 +118,7 @@ import Testing
         #expect(menu.actions(for: article, in: workspace).contains(.translate))
         menu.request(.translate, articleID: article.id, in: workspace)
         let confirmation = try #require(menu.confirmation)
-        #expect(confirmation.clip && !confirmation.rewrite && !jobs.busy)
+        #expect(confirmation.isArticle && confirmation.action == .translate && confirmation.articleID == article.id && !confirmation.rewrite && !jobs.busy)
         #expect(try LibraryWriter.latest(location, path: "剪藏/测试.md") == original)
     }
 

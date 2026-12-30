@@ -68,7 +68,8 @@ struct ContentProcessing {
         func translationInput(kind: String, session: UUID = UUID()) -> ArticleTranslationInput? {
             guard kind == "信息" || kind == "剪藏" else { return nil }
             let content = kind == "信息" ? ArticleBody.supplementedContent(body) ?? body[...] : body[...]
-            return ArticleTranslationInput(content,path:path,original:original,session:session)
+            if kind == "剪藏", clipText == nil { return nil }
+            return ArticleTranslationInput(content, isClip: kind == "剪藏", path: path, original: original, session: session)
         }
 
         init(path: String, original: String) throws {
