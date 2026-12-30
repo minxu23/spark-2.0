@@ -25,8 +25,8 @@ import org.junit.Test
 /** A Mac that answers from memory. Everything in it is made up. */
 private inline fun <reified T> reply(value: T) = Transport.Reply(200, MacShare.format.encodeToString(value))
 
-private class FakeMac : Transport {
-    class Article(var body: String, var title: String = "合成文章", val files: MutableMap<String, ByteArray> = linkedMapOf())
+internal class FakeMac : Transport {
+    class Article(var body: String, var title: String = "合成文章", val files: MutableMap<String, ByteArray> = linkedMapOf(), val link: String? = null)
 
     var downloadOnly = false
     var library = "one"
@@ -45,6 +45,12 @@ private class FakeMac : Transport {
     val changes = mutableListOf<MacShare.Change>()
     val notes = mutableListOf<MacShare.Note>()
     val received = mutableMapOf<String, ByteArray>()
+    /** The subscriptions. Null for a Spark that does not know them yet. */
+    var feeds: MutableList<MacShare.Feed>? = null
+    val feedsGone = mutableListOf<String>()
+    /** As with a source that the Mac cannot read. */
+    var refusesFeeds = false
+    val feedChanges = mutableListOf<MacShare.FeedChange>()
     /** The logs of the research projects. Null for a Spark that does not know them yet. */
     var studies: MutableMap<String, MutableList<String>>? = null
     val texts = mutableMapOf<String, MutableMap<String, ByteArray>>()
@@ -52,7 +58,7 @@ private class FakeMac : Transport {
     private fun made(id: String): MacShare.Article? = articles[id]?.let { one ->
         val files = one.files.map { MacShare.File(it.key, fingerprint(it.value), it.value.size.toLong()) }
         val new = MacShare.Article(id, "", one.title, "剪藏", "", one.body.take(20), one.body, files, created = 1_790_000_000, updated = 1_790_000_000)
-        MacShare.Article(id, fingerprint((new.known.content + new.known.files).toByteArray()).take(32), one.title, "剪藏", "", new.summary, one.body, files, created = new.created, updated = new.updated)
+        MacShare.Article(id, fingerprint((new.known.content + new.known.files).toByteArray()).take(32), one.title, "剪藏", "", new.summary, one.body, files, created = new.created, updated = new.updated, published = one.link?.let { new.created }, link = one.link)
     }
 
     private fun token(state: MacShare.State?) = if (state == null) "" else fingerprint(MacShare.format.encodeToString(state).toByteArray()).take(32)
@@ -110,6 +116,17 @@ private class FakeMac : Transport {
                 notes += note
                 reply(MacShare.Noted())
             }
+            "feeds" -> feeds?.let { all ->
+                val change = MacShare.format.decodeFromString<MacShare.FeedChange>(message.body)
+                if (change != MacShare.FeedChange()) feedChanges += change
+                for (addresses in change.remove) {
+                    val keys = addresses.map(FeedKey::of).toSet()
+                    feedsGone += addresses
+                    all.removeAll { one -> one.addresses.any { FeedKey.of(it) in keys } }
+                }
+                if (!refusesFeeds) all += change.add
+                reply(MacShare.Feeds(all.toList(), feedsGone.toList(), 1))
+            } ?: refuse(404, "unknown_operation")
             "research" -> studies?.let { all ->
                 reply(MacShare.Studies(all.map { (id, lines) ->
                     MacShare.Study(id, ResearchLog.lines(lines.joinToString("\n").toByteArray()).associate { it.id to ResearchLog.mark(it.data) }, texts[id]?.keys?.sorted().orEmpty())
@@ -169,6 +186,7 @@ class MacSyncTest {
         mac.articles["mac-a"] = FakeMac.Article("keep")
         sync(session)
         mac.downloadOnly = true
+        session.mac!!.setSyncsFeeds(true)
         mac.articles.clear()
         mac.gone += "mac-a"
         mac.articles["mac-b"] = FakeMac.Article("receive")
@@ -178,7 +196,7 @@ class MacSyncTest {
         assertTrue(session.library!!.entry("mac-a")?.archived == false)
         assertTrue(session.library!!.entry("mac-b") != null)
         assertEquals(2, mac.asked.count { it == "download_done" })
-        assertTrue(mac.asked.none { it in listOf("research", "change", "put", "note") })
+        assertTrue(mac.asked.none { it in listOf("research", "change", "put", "note", "feeds") })
     }
 
     @Test fun aLibraryArrivesWithItsMarksAndIsAskedForOnlyOnce() = runTest {

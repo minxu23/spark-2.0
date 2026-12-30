@@ -172,7 +172,7 @@ struct SubscriptionDesk:View {
         .confirmationDialog("刷新 \(batch.count) 个订阅？只检查更新，不写入文章或启动转写。",isPresented:$confirm) {
             Button("开始刷新"){jobs.checkSubscriptions(batch,workspace:workspace)}
         }
-        .confirmationDialog("从本机订阅中移除该来源？已收录文章和旧版设置都会保留。",isPresented:Binding(get:{removing != nil},set:{if !$0 {removing=nil}}),presenting:removing){ row in
+        .confirmationDialog("从本机订阅中移除该来源？打开了「同步订阅」的手机和平板也会退订。已收录文章和旧版设置都会保留。",isPresented:Binding(get:{removing != nil},set:{if !$0 {removing=nil}}),presenting:removing){ row in
             Button("退订「"+row.title+"」",role:.destructive){jobs.subscriptions.removeAll{$0.id==row.id}}
         }
         .confirmationDialog("将 \(pendingImport.count) 个 Spark 1.0 订阅加入本资料库？导入后默认手动刷新。",isPresented:$showImport) {

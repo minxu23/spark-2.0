@@ -1,23 +1,21 @@
 import Foundation
+import enum SparkMobile.PrivateAddress
 
 /// A feed whose address is itself the key, such as the member feed of a podcast.
 /// The key stays in the subscription. Notes get exported, shared and sent to models, so it never goes there.
 extension Subscription {
     var isPrivate: Bool { privateFeed ?? Self.looksPrivate(url) }
 
-    static func looksPrivate(_ url: URL) -> Bool {
-        guard !YouTubeGate.handles(url), let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
-        return parts.queryItems?.contains(where: names) == true || pathParts(parts).contains { $0.lowercased() == "private" || isLong($0) }
-    }
+    static func looksPrivate(_ url: URL) -> Bool { PrivateAddress.looks(url) }
 
     /// The parts of the address that nobody else may see. `sure` ones are taken out of any text, the others,
     /// which may be ordinary words, only make a link private.
     private var secrets: (sure: [String], likely: [String]) {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return ([], []) }
         func mixed(_ text: String) -> Bool { text.count >= 6 && text.contains(where: \.isNumber) && text.contains(where: \.isLetter) }
-        let path = Self.pathParts(parts)
-        var sure = (parts.queryItems ?? []).filter { Self.names($0) || ($0.value ?? "").count >= 16 || mixed($0.value ?? "") }.compactMap(\.value)
-        sure += path.filter { Self.isLong($0) || UUID(uuidString: $0) != nil }
+        let path = PrivateAddress.path(parts)
+        var sure = (parts.queryItems ?? []).filter { PrivateAddress.names($0) || ($0.value ?? "").count >= 16 || mixed($0.value ?? "") }.compactMap(\.value)
+        sure += path.filter { PrivateAddress.isLong($0) || UUID(uuidString: $0) != nil }
         var likely = path.filter { mixed($0) && !$0.contains("-") }
         for (word, next) in zip(path, path.dropFirst()) where word.lowercased() == "private" { likely.append(next) }
         if sure.isEmpty, likely.isEmpty {
@@ -25,21 +23,6 @@ extension Subscription {
             likely = path.filter { $0.count >= 6 && !["podcast", "podcasts", "member", "members", "subscriber", "episodes"].contains($0.lowercased()) }
         }
         return (sure.filter { $0.count >= 6 }, likely.filter { $0.count >= 4 })
-    }
-
-    private static func names(_ item: URLQueryItem) -> Bool {
-        ["token", "auth", "authkey", "auth_key", "key", "apikey", "api_key", "access_token", "accesstoken", "sig", "signature", "secret",
-         "pass", "password", "pwd", "user_token", "feed_token", "hash"].contains(item.name.lowercased()) && !(item.value ?? "").isEmpty
-    }
-
-    private static func pathParts(_ parts: URLComponents) -> [String] {
-        parts.path.split(separator: "/").map { ["rss", "xml", "atom"].contains(($0 as NSString).pathExtension.lowercased()) ? ($0 as NSString).deletingPathExtension : String($0) }
-    }
-
-    /// A long run of letters and digits. Titles in an address have hyphens, public hosts use shorter names or a UUID.
-    private static func isLong(_ part: String) -> Bool {
-        part.count >= 32 && UUID(uuidString: part) == nil && part.contains(where: \.isNumber) && part.contains(where: \.isLetter)
-            && part.count(where: { $0 == "-" }) <= part.count / 16
     }
 
     /// The entry as a note may hold it. Only for a private feed.
@@ -50,7 +33,7 @@ extension Subscription {
         func holds(_ link: String) -> Bool {
             let plain = DataCleanup.Escapes.entities(link), forms = [link, plain, plain.removingPercentEncoding ?? plain]
             return forms.contains { form in (secrets.sure + secrets.likely).contains { form.contains($0) } }
-                || URLComponents(string: plain)?.queryItems?.contains(where: Self.names) == true
+                || URLComponents(string: plain)?.queryItems?.contains(where: PrivateAddress.names) == true
         }
         var result = entry
         if holds(entry.link) || entry.link == entry.enclosure {
