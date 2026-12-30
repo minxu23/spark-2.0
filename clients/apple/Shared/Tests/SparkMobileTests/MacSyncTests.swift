@@ -39,7 +39,9 @@ actor FakeMac {
     private func article(_ id: String) -> MacShare.Article? {
         copies[id].map { copy in
             var made = MacShare.Article(copy, id: id, text: "", left: left[id] ?? [])
-            made.text = String(SparkTransport.fingerprint(Data((made.known.content + made.known.files).utf8)).prefix(32))
+            // PersonalLook also revises its text token when only the summary changes.
+            let stamp = made.known.content + made.known.files + made.summary
+            made.text = String(SparkTransport.fingerprint(Data(stamp.utf8)).prefix(32))
             return made
         }
     }
@@ -273,13 +275,17 @@ actor FakeMac {
         #expect(await mac.asked == ["pair_status", "library", "research"])
     }
 
-    @Test func whatACableBroughtIsRecognisedWithoutLoadingItAgain() async throws {
+    @Test func cableImportChecksSummaryOnceAndKeepsLocalMarkDeletions() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         var copy = Self.copy("甲", "有\u{F5A0}第一处\u{F5A1}和\u{F5A0}第二处\u{F5A1}。")
+        copy.files = [.init(name: "图.png", data: Data([1, 2, 3]))]
         (copy.notes, copy.starred) = (["", "旧批注"], true)
         var phone = PhoneCopy(root: root)
         let written = try #require(try await phone.add(copy))
         try phone.finish()
+        // A current small snapshot can come from another device after
+        // only the Mac summary changed. Its body and file digests still match.
+        copy.summary = "另一台设备已收到的新摘要"
         await put([copy])
         // Since then one more mark was made on the Mac, and the person took one away on the phone.
         let before = Self.state(copy.body, notes: copy.notes) { $0.starred = true }
@@ -291,13 +297,16 @@ actor FakeMac {
         let session = session(), key = ShelfItem.Key(kind: .doc, id: written.id), store = try #require(session.local).store
         store.change(key) { $0.highlights.removeFirst(); $0.starred = nil }
         await session.mac?.run()
-        #expect(await !mac.asked.contains("article"))
+        #expect(try await session.library?.entry(written.id)?.summary == copy.summary)
+        #expect(try await session.library?.entry(written.id)?.rev == 1)
+        #expect(await !mac.asked.contains("file"))
         #expect(Set(store.record(key).highlights.compactMap(\.quote)) == ["第二处", "和"])
         #expect(store.record(key).starred == nil)
         // The note is changed on the Mac, and the mark that was gone here stays gone.
         await mac.set { $0.states[written.id]?.marks[1].note = "新批注" }
         await session.mac?.run()
         #expect(store.record(key).highlights.first { $0.quote == "第二处" }?.note == "新批注")
+        #expect(await mac.asked.filter { $0 == "article" }.count == 1)
         #expect(store.record(key).highlights.count == 2)
     }
 
@@ -416,6 +425,136 @@ actor FakeMac {
         await sync.run()
         #expect(try await library.whole(id)?.body == "Mac 上改过的。" && sync.held.isEmpty)
         #expect(await mac.changes.isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func lostPairCannotUseAnotherDevicesCurrentSnapshotAsUploadBase(edited: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = PhoneCopy.name("断配")
+        await put([Self.copy("断配", "旧稿")])
+        let first = session(), library = try #require(first.library)
+        await first.mac?.run()
+        if edited { _ = try await library.rewrite(id, "旧稿", to: "手机稿") }
+        var lost = try #require(first.mac?.contents)
+        (lost.pairs, lost.stamp) = ([:], nil)
+        try JSONEncoder().encode(lost).write(to: root.appending(path: "Mac/pairs.json"))
+
+        let remote = Self.copy("断配", "Mac 新稿")
+        let current = MacShare.Article(remote, id: id, text: "", left: []).known
+        await put([remote])
+        await mac.set { $0.known[id] = current; $0.takes = true }
+        await mac.clear()
+        for _ in 0..<2 {
+            let reopened = session(), sync = try #require(reopened.mac)
+            await sync.run()
+            #expect(sync.problem == nil)
+            #expect(sync.held.map(\.id) == [id])
+            #expect(sync.contents.pairs[id]?.text == "")
+            #expect(try await reopened.library?.whole(id)?.body == (edited ? "手机稿" : "旧稿"))
+        }
+        #expect(await !mac.asked.contains("change"))
+        #expect(await mac.changes.isEmpty)
+    }
+
+    @Test(arguments: [true, false, nil] as [Bool?])
+    func missingPairRefreshesSummary(current: Bool?) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        var copy = Self.copy("恢复摘要", "正文")
+        copy.summary = "旧摘要"
+        await put([copy])
+        let first = session(), id = PhoneCopy.name(copy.key)
+        await first.mac?.run()
+        var lost = try #require(first.mac?.contents)
+        (lost.pairs, lost.stamp) = ([:], nil)
+        try JSONEncoder().encode(lost).write(to: root.appending(path: "Mac/pairs.json"))
+        let whole = try #require(try await first.library?.whole(id))
+        if let current {
+            await mac.set { $0.known[id] = .init(content: whole.digest, files: whole.fileDigest, isCurrent: current) }
+        }
+        copy.summary = "新摘要"
+        await put([copy])
+        await mac.clear()
+        let second = session()
+        await second.mac?.run()
+        await second.mac?.run()
+        #expect(try await second.library?.entry(id)?.summary == "新摘要")
+        #expect(try await second.library?.entry(id)?.rev == 1)
+        #expect(await mac.asked.filter { $0 == "article" }.count == 1)
+    }
+
+    @Test(arguments: [true, false])
+    func historicalDeliveryDoesNotAuthorizeReplacingPhoneEdit(edited: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let copy = Self.copy("历史快照", "原文")
+        var cable = PhoneCopy(root: root)
+        let written = try #require(try await cable.add(copy))
+        try cable.finish()
+        let phone = session(), library = try #require(phone.library), id = written.id
+        if edited { _ = try await library.rewrite(id, "原文", to: "手机稿") }
+        let snapshot = try #require(try await library.whole(id))
+        await mac.set {
+            $0.known[id] = .init(content: snapshot.digest, files: snapshot.fileDigest, isCurrent: false)
+            $0.takes = true
+        }
+        await put([Self.copy(copy.key, "Mac 新稿")])
+        await phone.mac?.run()
+        await phone.mac?.run()
+        #expect(try await library.whole(id)?.body == (edited ? "手机稿" : "Mac 新稿"))
+        #expect(phone.mac?.held.map(\.id) == (edited ? [id] : []))
+        #expect(await mac.changes.isEmpty)
+    }
+
+    @Test func revisedSummaryKeepsTwoBodyNotesAndReadingAfterReopen() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = PhoneCopy.name("摘要修订"), key = ShelfItem.Key(kind: .doc, id: id)
+        let state = Self.state("一。\n\n\u{F5A0}引文甲\u{F5A1}。\n\n\u{F5A0}引文乙\u{F5A1}。\n\n四。", notes: ["甲注", "乙注"]) {
+            $0.reading = .init(fraction: 0.75, updated: 1000)
+        }
+        await mac.set { $0.supportsReading = true; $0.states[id] = state }
+        let phone = session(), sync = try #require(phone.mac), store = try #require(phone.local).store
+        for summary in ["初稿。", "新摘要也提到引文乙和引文甲。", "恢复后收到的摘要。"] {
+            if summary == "恢复后收到的摘要。" {
+                let library = try #require(phone.library)
+                _ = try await library.rewrite(id, "引文甲", to: "暂改甲")
+                _ = try await library.rewrite(id, "暂改甲", to: "引文甲")
+                let whole = try #require(try await library.whole(id))
+                await mac.set { $0.known[id] = .init(content: whole.digest, files: whole.fileDigest, isCurrent: true) }
+            }
+            var copy = Self.copy("摘要修订", "一。\n\n引文甲。\n\n引文乙。\n\n四。")
+            copy.summary = summary
+            await put([copy])
+            await sync.run()
+            await sync.run()
+            #expect(try await phone.library?.entry(id)?.summary == summary)
+            #expect(sync.problem == nil)
+        }
+        store.flush()
+        let reopened = session()
+        let record = try #require(reopened.local).store.record(key)
+        #expect(record.personalReading?.fraction == 0.75)
+        #expect(record.highlights.count == 2)
+        #expect(record.highlights.allSatisfy { $0.section == .body })
+        #expect(record.highlights.first { $0.note == "甲注" }?.paragraph == 1)
+        #expect(record.highlights.first { $0.note == "乙注" }?.paragraph == 2)
+    }
+
+    @Test func staleSummaryRequestCannotOverwriteLocalMetadata() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = PhoneCopy.name("摘要并发")
+        let copy = Self.copy("摘要并发", "正文。")
+        await put([copy])
+        let phone = session(), sync = try #require(phone.mac), library = try #require(phone.library)
+        await sync.run()
+        let baseline = try #require(try await library.entry(id))
+        var local = baseline
+        local.summary = "手动整理的摘要"
+        local.writer = "手机模型"
+        try await library.save(local)
+        var change = MacShare.Article(copy, id: id, text: "new", left: [])
+        change.summary = "迟到的摘要"
+        #expect(try await !library.receiveSummary(change, over: baseline))
+        #expect(try await library.receiveSummary(change, over: local))
+        #expect(try await library.entry(id) == local)
     }
 
     @Test func theSummaryOfTheMacStaysWhenOnlyTheTextChanged() async throws {

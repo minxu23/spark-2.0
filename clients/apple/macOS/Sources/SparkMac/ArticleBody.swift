@@ -69,11 +69,15 @@ struct ArticleBody {
     }
 
     static func supplementedText(_ markdown: String) -> String? {
-        let text = markdown.replacingOccurrences(of:"\r\n",with:"\n")
+        supplementedContent(markdown.replacingOccurrences(of:"\r\n",with:"\n")).map(String.init)
+    }
+
+    static func supplementedContent(_ text: String) -> Substring? {
         guard let marker = text.range(of:"\n\(heading)\n\n[正文来源](<https://"),
               let start = text[marker.upperBound...].range(of:">)\n\n") else {return nil}
-        let body = String(text[start.upperBound...])
-        return !plain(body).isEmpty || hasImage(body) ? body : nil
+        let body = text[start.upperBound...]
+        let markdown = String(body)
+        return !plain(markdown).isEmpty || hasImage(markdown) ? body : nil
     }
 
     private static func hasImage(_ markdown: String) -> Bool {

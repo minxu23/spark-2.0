@@ -1,4 +1,5 @@
 import Foundation
+import SparkMobile
 
 /// Recognizes paid RSS tails and preserved Markdown links that point to the source article.
 enum InformationBody {
@@ -54,17 +55,21 @@ enum InformationBody {
         return hasSelfLinkedTail(body, article:article)
     }
 
+    static func withoutReferenceDefinitions(_ body: String) -> String {
+        body.replacingOccurrences(of:#"(?m)^[ \t]*(?:>[ \t]*)*\[[^\]\n]+\]:[ \t]*(?:\n[ \t]*)?[^\n]*"#,with:"",options:.regularExpression)
+    }
+
     private static func hasSelfLinkedTail(_ body: String, article: URL) -> Bool {
         guard
-              let tail = body.firstMatch(of: #/(?i)(?:\A|\n[ \t]*\n)[ \t]*\*{0,2}\[\*{0,2}(?:read[ \t]+more|continue[ \t]+reading|read[ \t]+the[ \t]+full[ \t]+(?:article|story|post))\*{0,2}\]\((?:<([^>\s]+)>|([^\s)]+))\)\*{0,2}\s*\z/#),
+              let tail = withoutReferenceDefinitions(body).firstMatch(of: #/(?i)(?:\A|\n[ \t]*\n)[ \t]*\*{0,2}\[\*{0,2}(?:read[ \t]+more|continue[ \t]+reading|read[ \t]+the[ \t]+full[ \t]+(?:article|story|post))\*{0,2}\]\((?:<([^>\s]+)>|([^\s)]+))\)\*{0,2}\s*\z/#),
               let target = tail.1 ?? tail.2 else { return false }
         return isSameArticle(String(target), as:article)
     }
 
     static func isExcerpt(_ text: String, article: URL) -> Bool {
-        let body = text.replacingOccurrences(of:"\r\n",with:"\n")
+        let body = ArticleTranslation.original(text.replacingOccurrences(of:"\r\n",with:"\n"))
         if hasSelfLinkedTail(body,article:article) { return true }
-        let label = body.trimmingCharacters(in:.whitespacesAndNewlines)
+        let label = withoutReferenceDefinitions(body).trimmingCharacters(in:.whitespacesAndNewlines)
             .components(separatedBy:"\n\n").last ?? ""
         return label.range(of:#"(?i)^\s*(?:read more|continue reading|read the full (?:article|story|post))(?:\s+(?:on|at)\s+.{1,80})?[\s.!…→»›]*$"#,
                            options:.regularExpression) != nil

@@ -37,6 +37,19 @@ class MigrationTests(unittest.TestCase):
         self.dst = self.base / "copy"
         self.note = put(self.src, "笔记/20241231_读书.md", "==同句==[^1][^2]\r\n[^1]: 甲\r\n[^2]: 乙")
 
+    def test_unresolved_links_explain_source_evidence_without_retargeting(self):
+        put(self.src, "播客/节目/20250101_例.md",
+            '---\n节目: "[[My%20Show|节目]]"\n---\n[[My Show]] [外链](https://example.org) [旧](原链接) '
+            '![缺](missing.jpg) [文](missing.md) ![异址](wrong/same.png) [[旧目录/文章]] [普通](旧目录/文章)')
+        put(self.src, '剪藏/2025/文章.md', '不能自动重定向')
+        put(self.src, "剪藏/attachments/same.png", b"do not guess")
+        report = self.copy()
+        details = report["unresolved_link_details"]
+        self.assertEqual([[d["document"], d["target"]] for d in details], report["unresolved_links"])
+        self.assertEqual(report["unresolved_link_counts"], dict(show_metadata=1, needs_review=2,
+                         placeholder=1, source_image_absent=1, source_document_absent=1, same_name_elsewhere=2))
+        self.assertFalse(report["mirrors"])
+
     def copy(self, source=None, dest=None):
         source = source or self.src
         expected = migration.migrate(source)["source_sha256"]

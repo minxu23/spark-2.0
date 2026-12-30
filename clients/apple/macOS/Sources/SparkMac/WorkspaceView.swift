@@ -165,7 +165,7 @@ struct WorkspaceView: View {
         .tint(prefs.control)
         .sheet(item: $episodeMenu.confirmation) { request in
             VStack(alignment: .leading, spacing: 14) {
-                Text(request.rewrite || request.clip ? "允许发送文章正文？" : "允许发送节目文稿？").font(.headline)
+                Text(request.isArticle ? "允许发送文章正文？" : "允许发送节目文稿？").font(.headline)
                 Text(request.title).fontWeight(.medium)
                 Text(request.disclosure).foregroundStyle(.secondary)
                 HStack {

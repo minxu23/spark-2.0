@@ -19,17 +19,17 @@ public enum ArticleTranslation {
         """
     }
 
-    struct Piece: Equatable {
+    public struct Piece: Equatable, Sendable {
         let original: String
         /// The empty lines after it.
         var gap = ""
         /// 「## 」, 「- 」 or 「1. 」, which the translation begins with too.
         var marker = ""
         /// What a model is asked about. Empty for what is not translated.
-        var source = ""
+        public internal(set) var source = ""
         /// The translation that stands below it already, with its own empty lines.
         var isTranslated = false
-        var wants: Bool { !source.isEmpty && !isTranslated }
+        public var wants: Bool { !source.isEmpty && !isTranslated }
     }
 
     private static func has(_ text: String, _ pattern: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
@@ -44,6 +44,11 @@ public enum ArticleTranslation {
     }
     /// Whether it would be known again as the translation of this piece. Otherwise the next try would pay for it again, and add another one.
     static func fits(_ translation: String, _ piece: Piece) -> Bool { isTranslation("> " + piece.marker + translation, of: piece) }
+    public static func accepts(_ translation: String, for piece: Piece) -> Bool {
+        TranslationRule.plausible(source: piece.source, translated: translation, heading: piece.marker.hasPrefix("#"))
+            && fits(translation, piece)
+    }
+
     private static let item = #"^([-*+] |\d{1,3}[.)] )"#
 
     /// Whether a quote can be the translation of what stands above it: it has Chinese words, or it says the same letters, such as a name.
@@ -56,7 +61,7 @@ public enum ArticleTranslation {
     }
 
     /// The text in parts that make up the whole of it again when they are joined, except that every line ends in the same way.
-    static func pieces(_ text: String) -> [Piece] {
+    public static func pieces(_ text: String) -> [Piece] {
         var pieces = [Piece](), block = [Substring](), fence: String?
         func close(_ gap: String) {
             guard !block.isEmpty else {
@@ -112,7 +117,7 @@ public enum ArticleTranslation {
     public static func missing(_ text: String) -> Int { pieces(text).count(where: \.wants) }
 
     /// The same text with translations, which are named by the places of their pieces.
-    static func joined(_ pieces: [Piece], _ translations: [Int: String]) -> String {
+    public static func joined(_ pieces: [Piece], _ translations: [Int: String]) -> String {
         pieces.enumerated().map { place, piece in
             guard let words = translations[place]?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty else { return piece.original + piece.gap }
             let quote = words.replacing("<!--", with: "< !--").components(separatedBy: .newlines).map { "> " + $0 }.joined(separator: "\n").replacing("> ", with: "> " + piece.marker, maxReplacements: 1)
@@ -158,7 +163,7 @@ public enum ArticleTranslation {
     }
 
     /// The article without the translations below its paragraphs. A model gets every sentence once.
-    static func original(_ text: String) -> String {
+    public static func original(_ text: String) -> String {
         guard text.contains("\n> ") else { return text }
         let pieces = pieces(text)
         return pieces.enumerated().filter { $0.offset == 0 || !pieces[$0.offset - 1].isTranslated }.map { $0.element.original + $0.element.gap }.joined()

@@ -1069,6 +1069,19 @@ public actor LocalLibrary {
         return true
     }
 
+    /// The sync text token includes the summary, but the document digest does not.
+    /// Keep the body revision (and its reading anchors) untouched on a metadata-only update.
+    func receiveSummary(_ new: MacShare.Article, over expected: Entry) throws -> Bool {
+        try Task.checkCancellation()
+        guard var entry = try entry(new.id), entry == expected, !entry.archived else { return false }
+        guard entry.origin == PhoneCopy.origin, entry.writer == nil || entry.writer == "Spark 1.0",
+              !new.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              entry.summary.short(160) != new.summary else { return true }
+        entry.summary = new.summary.short(160)
+        try save(entry)
+        return true
+    }
+
     /// Takes in an article of the person's own Mac. Its new files lie at `arrived` and are moved from there.
     /// Nil when the article here is no longer the one it was compared with.
     func receive(_ new: MacShare.Article, files arrived: [String: URL], over rev: Int?) throws -> Int? {

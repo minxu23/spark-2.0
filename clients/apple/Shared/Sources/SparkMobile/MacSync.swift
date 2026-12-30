@@ -28,7 +28,8 @@ import SparkCore
         var isBuried: Bool?
         /// It was thrown away here, and the Mac knows.
         var isTrashed: Bool?
-        /// The digests of the title with the text and of the files when both sides had the same.
+        /// Shared title/body and file digests. With an empty token and a held
+        /// revision, only a comparison against the Mac, never an upload base.
         var content: String?
         /// A request that may have arrived without an answer, by the digest of what it says.
         var request: Request?
@@ -466,10 +467,8 @@ import SparkCore
             if !isUntouched {
                 // The article may be the Mac's text already: Spark ended after writing it and before noting that.
                 if let known = row.known, known.isCurrent, let own = try await digests(row.id), own == (known.content, known.files) {
-                    contents.pairs[row.id]?.text = row.text
-                    contents.pairs[row.id]?.rev = entry.rev
-                    contents.pairs[row.id]?.isHeld = nil
-                    contents.pairs[row.id]?.content = own.content + own.files
+                    // The digest omits the summary. Fetch metadata before accepting the new token.
+                    return true
                 } else {
                     contents.pairs[row.id]?.isHeld = true
                 }
@@ -481,14 +480,15 @@ import SparkCore
             return true
         }
         guard let own = try await digests(row.id) else { return false }
-        // Nothing was ever done with it on the Mac, so whatever comes later is new.
+        // Even a current small delivery may belong to another device.
+        // Matching body and files cannot attest to this phone's summary.
+        if own == (known.content, known.files) { return true }
+        // Never borrow the Mac's current token as an upload base. With no
+        // token, a comparison digest also prevents MacUpload treating this
+        // as a new article. A historical digest is not a current comparison.
         let beginning = row.state.isEmpty || contents.beganEmpty == true ? MacShare.State() : nil
-        if own == (known.content, known.files) {
-            guard known.isCurrent else { return true }
-            contents.pairs[row.id] = Pair(text: row.text, rev: entry.rev, base: beginning, content: own.content + own.files)
-        } else {
-            contents.pairs[row.id] = Pair(text: known.isCurrent ? row.text : "", rev: 0, base: beginning, isHeld: known.isCurrent ? nil : true)
-        }
+        contents.pairs[row.id] = Pair(text: "", rev: 0, base: beginning, isHeld: true,
+                                      content: known.isCurrent ? known.content + known.files : nil)
         return false
     }
 
@@ -506,22 +506,29 @@ import SparkCore
         guard entry?.rev == revision, entry?.archived != true else { return false }
         var pair = contents.pairs[row.id] ?? Pair(text: "", rev: 0)
         let isNew = contents.pairs[row.id] == nil
-        if isNew, contents.beganEmpty == true { pair.base = MacShare.State() }
+        if isNew, contents.beganEmpty == true || (row.known?.isCurrent == true && row.state.isEmpty) { pair.base = MacShare.State() }
         pair.left = new.left.isEmpty ? nil : new.left
         if let entry, let own = try await digests(row.id) {
             if own == (known.content, known.files) {
-                (pair.text, pair.rev, pair.isHeld) = (new.text, isNew || entry.rev == pair.rev ? entry.rev : 0, nil)
+                if isNew || (entry.rev == pair.rev && pair.isHeld != true) || row.known?.isCurrent == true {
+                    guard new.text == row.text, try await library.receiveSummary(new, over: entry) else { return false }
+                }
+                (pair.text, pair.rev, pair.isHeld) = (new.text, isNew || entry.rev == pair.rev || row.known?.isCurrent == true ? entry.rev : 0, nil)
                 pair.content = own.content + own.files
                 contents.pairs[row.id] = pair
                 return true
             }
-            // Nobody knows what it was like when it came. After the first revision somebody worked on it here.
-            if isNew, row.known == nil, entry.rev > 1 {
+            // A historical delivery may belong to another device. It cannot
+            // authorize replacing a phone revision, even if its digest matched.
+            if isNew, entry.rev > 1 || row.known?.isCurrent == true {
                 (pair.text, pair.rev, pair.isHeld) = ("", 0, true)
+                pair.content = known.content + known.files
                 contents.pairs[row.id] = pair
                 return true
             }
         }
+        // A matching snapshot in needs() must not authorize a later change over a local edit.
+        if let entry, !isNew, entry.rev != pair.rev { return false }
         let here = Set((entry?.files ?? []).map(\.digest))
         var arrived = [String: URL]()
         for file in new.files where !here.contains(file.digest) && arrived[file.digest] == nil { arrived[file.digest] = try await download(file, of: row.id, client) }

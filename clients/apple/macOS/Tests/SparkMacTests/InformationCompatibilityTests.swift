@@ -44,6 +44,25 @@ struct InformationCompatibilityTests {
         }
     }
 
+    @Test func shortBodyRequiresActualImageTextExceptForPapers() async throws {
+        let body = String(repeating:"字",count:299)
+        let markdown = body + "\n\n![](assets/blank.png)"
+        for kind in ["信息","剪藏"] {
+            let input = try #require(ArticleSummaryInput(markdown:markdown,kind:kind))
+            for empty: String? in [nil,""," \n\t"] {
+                await #expect(throws:ArticleSummaryInput.NoImageText.self) {
+                    _ = try await input.material { _ in empty }
+                }
+            }
+            let notes = try await input.material { _ in "图表文字" }
+            #expect(notes.paragraphs.joined().contains("图表文字"))
+            let full = try #require(ArticleSummaryInput(markdown:"字" + markdown,kind:kind))
+            _ = try await full.material { _ in nil }
+        }
+        let paper = try #require(ArticleSummaryInput(markdown:markdown,kind:"论文"))
+        _ = try await paper.material { _ in nil }
+    }
+
     @Test func imageAndPaperUseGroundedSummaryInputs() async throws {
         for body in ["![](assets/chart.png)", "几字\n\n![](assets/chart.png)"] {
             let input = try #require(ArticleSummaryInput(markdown:body,kind:"剪藏"))
@@ -64,7 +83,7 @@ struct InformationCompatibilityTests {
             #expect(requests == 1)
         }
         let image = try #require(ArticleSummaryInput(markdown:"![](https://images.invalid/chart.png)",kind:"剪藏"))
-        await #expect(throws:LibraryWriter.Failure.self) { _ = try await image.material { _ in nil } }
+        await #expect(throws:ArticleSummaryInput.NoImageText.self) { _ = try await image.material { _ in nil } }
         let paper = try #require(ArticleSummaryInput(markdown:"实验发现 A。\n\n## References\n\n合成参考文献",kind:"论文"))
         let notes = try await paper.material { _ in nil }
         var requests = 0
@@ -288,6 +307,8 @@ struct InformationCompatibilityTests {
         let full = String(repeating:"实验分为三个阶段，第二阶段收集了独立的数据。",count:24)
         let selfLink = WebCapture.Page(title:"仍是导语",markdown:full + "\n\n[Read more](</p/story>)",url:url)
         #expect(throws:LibraryWriter.Failure.self) { try body.appending(selfLink,to:before) }
+        let translatedTail = WebCapture.Page(title:"仍是导语",markdown:selfLink.markdown + "\n\n> 继续阅读。",url:url)
+        #expect(throws:LibraryWriter.Failure.self) { try body.appending(translatedTail,to:before) }
         let method = WebCapture.Page(title:"全文",markdown:full + "\n\nRead more about our methodology.",url:url)
         let withMethod = try body.appending(method,to:before)
         #expect(withMethod.contains("Read more about our methodology."))
@@ -307,4 +328,16 @@ struct InformationCompatibilityTests {
         try LibraryWriter.write(location,path:path,text:output,expected:supplemented)
         #expect(try LibraryWriter.latest(location,path:path).hasSuffix(document.body))
     }
+
+    @Test func unflaggedSupplementDoesNotCountSavedPreviewTowardThreshold() throws {
+        let preview = String(repeating:"旧",count:350)
+        let link = "[正文来源](<https://example.invalid/story>)"
+        for length in [299,300] {
+            let full = String(repeating:"新",count:length)
+            let original = preview + "\n\n## 补取的网页正文\n\n" + link + "\n\n" + full
+            let doc = try ContentProcessing.Document(path:"信息.md",original:original)
+            #expect(doc.summaryInput(kind:"信息")?.text == (length == 300 ? full : nil))
+        }
+    }
+
 }

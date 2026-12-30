@@ -112,17 +112,19 @@ enum Related {
     // Both local matches and server suggestions are displayed as reasons.
     static func useful(_ word: String) -> Bool {
         let term = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !term.isEmpty, !term.contains("://"), !term.contains("/"),
+        guard !term.isEmpty, !term.contains("://"), !term.contains("/"), !common.contains(term),
               !["lab", "labs", "inc", "ltd", "com", "www", "之父"].contains(term),
               !term.hasSuffix("之"), !term.hasSuffix("最") else { return false }
-        return term.wholeMatch(of: /(?:[\d.,]+)?[千万亿]*(?:美元|人民币|元|欧元|港元|英镑|日元|%|％)/) == nil
-            && term.wholeMatch(of: /(?:[\w-]+\.)+(?:com|cn|net|org|io|ai|co)/) == nil
+        if isChinese(term) && RX.sub(empty, "", term).isEmpty { return false }
+        return term.wholeMatch(of: /(?:\d[\d.,]*\s*)?(?:[千万亿]\s*)*(?:美元|人民币|元|欧元|港元|英镑|日元|%|％)/) == nil
+            && term.wholeMatch(of: /\d[\d.,]*(?:\s*(?:million|billion|trillion))?(?:\s*(?:usd|eur|cny|hkd|jpy|gbp|kw|mw|gw|kwh|mwh|gwh))?/) == nil
+            && (!term.contains(".") || RX.groups("^" + bareAddress + "\\.?$", term) == nil)
     }
 
     private static func cleaned(_ text: String) -> String {
         let stripped = RX.sub(address, " ", text.lowercased())
         guard stripped.contains(".") else { return stripped }
-        return stripped.replacing(/(?:[a-z0-9-]+\.)+(?:com|cn|net|org|io|ai|co)(?![a-z0-9-])(?:\/[^\s]*)?/, with: " ")
+        return RX.sub(bareAddress, " ", stripped)
     }
 
     /// Whether a word from one of the titles, which the other article has too, names a subject.
@@ -151,6 +153,7 @@ enum Related {
         was way ways we week weeks well went were what whatever when where whether which while who whole whose why will with within without work works
         would year years yes yet you your yours don doesn didn isn aren wasn weren won wouldn couldn shouldn hasn haven hadn ain
         article episode podcast interview review newsletter conversation daily weekly
+        million billion trillion usd eur cny hkd jpy gbp kw mw gw kwh mwh gwh
         """.split(whereSeparator: \.isWhitespace).map(String.init))
     private static let empty = """
         我们 你们 他们 它们 自己 大家 可以 一个 一些 一种 一样 一直 这个 这些 这种 这样 这里 那个 那些 那样
@@ -161,6 +164,9 @@ enum Related {
         """.split(whereSeparator: \.isWhitespace).joined(separator: "|") + "|[的了是在也都就着吗呢吧这那]"
     private static let edges = "^[的了]+(?=..)|[的了吗呢吧]+$"
     private static let address = #"(?:https?://|www\.)[^\s<>()\x{3000}-\x{9fff}]+|data:[^\s<>()]+"#
+    // A path or port can identify a URL with any suffix. For a bare dotted name,
+    // limit the suffixes to keep technical terms such as Node.js.
+    private static let bareAddress = #"(?<![a-z0-9.-])(?:[a-z0-9-]+\.)+(?:(?:com|cn|net|org|io|ai|co|app|dev|edu|gov|info|me|xyz)(?![a-z0-9-]|\.[a-z0-9-])|[a-z]{2,63}(?=:\d|[/\?#]))(?::\d+)?(?:[/\?#][^\s<>()\x{3000}-\x{9fff}]*)?"#
     /// Words of letters, and runs of Chinese characters. Japanese syllables are left out, because nothing separates words there.
     private static let word = #"[\p{L}&&[^\x{3040}-\x{30ff}\x{3400}-\x{9fff}]](?:[[\p{L}\p{N}]&&[^\x{3040}-\x{30ff}\x{3400}-\x{9fff}]]|[.+#-])+|[\x{3400}-\x{9fff}]{2,}"#
 }
