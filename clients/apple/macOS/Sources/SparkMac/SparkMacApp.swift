@@ -89,10 +89,11 @@ struct MacLibraryWindow: View {
                 .disabled(blocking || showWelcome)
                 .accessibilityHidden(blocking || showWelcome)
             }
-            if showWelcome && session.opening == nil {
+            if session.showsWelcomePage && !browsingExample {
+                let covered = paused != nil || (session.phase != nil && session.opening == nil)
                 WelcomeView(session: session, openExample: { browsingExample = true })
-                    .disabled(blocking)
-                    .accessibilityHidden(blocking)
+                    .disabled(covered)
+                    .accessibilityHidden(covered)
             }
             if let paused {
                 LibraryAccessInterrupted(
@@ -102,9 +103,9 @@ struct MacLibraryWindow: View {
                     chooseOther: { session.choose() }
                 )
             }
-            if let articles = session.opening, paused == nil {
+            if let articles = session.opening, paused == nil, session.openingSelection != nil {
                 OpeningShelf(articles: articles, selection: $session.openingSelection, paragraph: $session.openingParagraph, cancel: session.cancel)
-            } else if let phase = session.phase {
+            } else if session.opening == nil, let phase = session.phase {
                 Color.black.opacity(0.24).ignoresSafeArea()
                 MacLibraryCheck(session: session, phase: phase, cancel: {
                     reconnectingOriginal = false
