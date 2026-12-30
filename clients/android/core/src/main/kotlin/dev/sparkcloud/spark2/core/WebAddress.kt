@@ -10,6 +10,24 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Which addresses on the web Spark opens by itself. The rules are those of `FeedSource.swift`. */
 object WebAddress {
+    internal fun imageAllowed(url: String, article: String): Boolean {
+        if (!safeReference(url)) return false
+        return identity(encrypted(url) ?: url) != identity(encrypted(article) ?: article)
+    }
+
+    private val privateField = Regex("token|cookie|password|passwd|session|credential|secret|signature|authorization|api[_-]?key|^(code|auth|ticket|sid|sig|key|pass_ticket|uin|wxtoken)$", RegexOption.IGNORE_CASE)
+
+    /** Never hand a browser session link to the archive or the image loader. */
+    fun shareable(address: String) = encrypted(address) != null && safeReference(address)
+
+    // Private network references can remain as text. The network loader still refuses them on every hop.
+    private fun safeReference(address: String): Boolean {
+        val url = address.toHttpUrlOrNull() ?: return false
+        return url.username.isEmpty() && url.password.isEmpty() && url.queryParameterNames.none(privateField::containsMatchIn) &&
+            url.fragment.orEmpty().split('&', '?', ';').none { privateField.containsMatchIn(it.substringBefore('=')) } &&
+            url.pathSegments.none { privateField.containsMatchIn(it.substringBefore('=')) && '=' in it }
+    }
+
     /** Spark looks for nothing but the paired computer in the network at home. OkHttp has already written every form of an IPv4 address with four numbers. */
     internal fun isPrivate(host: String): Boolean {
         val name = host.lowercase().removeSuffix(".")
@@ -142,6 +160,8 @@ object WebAddress {
 
 /** Addresses inside shared or pasted text, after `LinkText.swift`. Many apps share 「标题… 链接 提示语」. */
 object LinkText {
+    fun containsPrivateLink(text: String) = ADDRESS.findAll(text).any { !WebAddress.shareable(trimmed(it.value)) }
+
     class Found(val address: String, val rest: String)
 
     /** No address holds these as they are. */

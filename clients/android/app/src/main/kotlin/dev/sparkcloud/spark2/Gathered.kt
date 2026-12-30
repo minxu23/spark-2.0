@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -127,23 +128,56 @@ internal fun GatheredPages(connection: Connection, place: Place, category: Strin
                 BackHandler(!covered) { back() }
                 val tab = remember { place.tab }
                 Picking(place, choice, category + name, covered) { place.tab == tab && place.gathering == name }
-                SubTop("", back)
+                SubTop(if (category == "会议") "会议" else "", back)
                 if (group == null) Inset { if (groups == null) Working("正在读取…") else Note(if (category == "会议") "这场会议已经不在资料库里。" else "这个节目已经不在资料库里。") }
                 else if (category == "会议" && track != null) TrackPage(connection, place, group, track)
                 else key(group.name) {
                     val directory = index
+                    val editions = remember(groups, group) {
+                        if (category == "会议") group.editionsIn(groups.orEmpty()) else emptyList()
+                    }
+                    val openEditions = editions.size > 1 && place.picks["editions"] == group.name && choice.picked == null
+                    BackHandler(openEditions && !covered) { place.picks.remove("editions") }
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                        val side = mediaSidebarWidth(maxWidth, LocalDensity.current.fontScale)
-                        val compactAside: (@Composable () -> Unit)? = if (side != null || directory == null) null else ({
+                        val fold = place.shape == Shape.OPEN && Spark.colors.isCloudPalette
+                        val side = if (fold) detailRailWidth.takeIf { place.aside } else mediaSidebarWidth(maxWidth, LocalDensity.current.fontScale)
+                        val compactAside: (@Composable () -> Unit)? = if (side != null || directory == null || fold) null else ({
                             MediaSidebar(connection, place, category, directory, current = group, compact = true)
                         })
                         Row(Modifier.fillMaxSize()) {
                             Column(Modifier.weight(1f)) {
-                                if (category == "会议") MeetingPage(connection, place, group, compactAside)
+                                if (category == "会议") MeetingPage(connection, place, group, compactAside, editions, side != null)
                                 else ShowPage(connection, place, group, compactAside)
                             }
-                            if (side != null && directory != null) Column(Modifier.width(side).padding(top = 8.dp).verticalScroll(rememberScrollState())) {
-                                MediaSidebar(connection, place, category, directory, current = group)
+                            if (side != null) Row(Modifier.width(side)) {
+                                androidx.compose.material3.VerticalDivider(color = Spark.colors.rule)
+                                val scope = RailScope(place.tab, if (openEditions) RailKind.EDITIONS else RailKind.MEDIA, group.name)
+                                Column(Modifier.weight(1f).padding(top = 8.dp)) {
+                                    val shelf = fold && !openEditions && RailTabs(place, if (category == "会议") "本场" else "节目", scope)
+                                    val scroll = place.railScroll.getOrPut(scope.copy(shelf = shelf)) { androidx.compose.foundation.ScrollState(0) }
+                                    if (shelf) Column(Modifier.verticalScroll(scroll).padding(horizontal = 16.dp).padding(bottom = railBottom())) {
+                                        ShelfLinks(connection, place) { destination ->
+                                            place.tab = Place.Tab.REVIEW
+                                            place.open = null
+                                            place.leaveLooks()
+                                            place.look(destination)
+                                        }
+                                    } else if (openEditions) Column(Modifier.verticalScroll(scroll).padding(bottom = railBottom())) {
+                                        EditionList(place, group, editions)
+                                    } else {
+                                        val list = place.mediaRailRows.getOrPut(scope) { LazyListState() }
+                                        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = railBottom())) {
+                                            if (fold && category == "会议") {
+                                                items(group.talks) { talk ->
+                                                    BrainBlock { SideLine("议题 · " + talk.title) { openMedia(connection, place, talk) } }
+                                                }
+                                            }
+                                            if (directory != null) item {
+                                                MediaSidebar(connection, place, category, directory, current = group)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -182,7 +216,7 @@ internal fun openMedia(connection: Connection, place: Place, talk: Talk) {
 
 @Composable
 private fun Heading(title: String) = Text(title, Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 20.dp, bottom = 2.dp).semantics { heading() },
-                                          Spark.colors.muted, style = Spark.meta, fontWeight = FontWeight.SemiBold)
+                                          Spark.colors.muted, style = Spark.meta, fontWeight = FontWeight.Medium)
 
 /** Local collections can sort complete groups. The cloud keeps its paged source list. */
 @Composable
@@ -247,7 +281,7 @@ private fun ColumnScope.MediaCollection(
                 .padding(horizontal = 21.dp, vertical = 12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
                 MediaCover(group.media, meeting, Modifier.size(58.dp))
                 Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
-                    Text(group.media.title, style = Spark.row, fontWeight = FontWeight.SemiBold)
+                    Text(group.media.title, style = Spark.strongRow)
                     if (!meeting && recent != null) Text(recent.title, style = Spark.note, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Meta(info.filter(String::isNotBlank).joinToString(" · "))
                 }
@@ -298,7 +332,7 @@ internal fun TalkRow(connection: Connection, place: Place, talk: Talk, extra: Li
                 if (picks) PickMark(choice!!.has(listOf(talk.item)))
                 if (number != null) Text("$number", Modifier.widthIn(min = 22.dp).padding(top = 3.dp), Spark.colors.muted, style = Spark.status)
                 Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-                    Text(talk.title, style = Spark.row, fontWeight = if (isRead) FontWeight.Normal else FontWeight.SemiBold, color = if (isRead) Spark.colors.muted else Spark.colors.ink,
+                    Text(talk.title, style = Spark.row, fontWeight = if (isRead) FontWeight.Normal else FontWeight.Medium, color = if (isRead) Spark.colors.muted else Spark.colors.ink,
                          maxLines = if (LocalDensity.current.fontScale >= 1.3f) Int.MAX_VALUE else if (recentSource == null) 3 else 2, overflow = TextOverflow.Ellipsis)
                     if (talk.by.isNotEmpty()) Text(talk.by, color = Spark.colors.muted, style = Spark.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (recentSource != null) Meta(listOfNotNull(recentSource, talk.track, day, facts.takeIf { it.isNotBlank() },
@@ -327,7 +361,7 @@ private fun TrackRow(place: Place, name: String, items: List<ShelfItem>) {
                .padding(horizontal = 21.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 14.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             if (picks) PickMark(choice.has(items))
-            Text(name, Modifier.weight(1f), style = Spark.row, fontWeight = FontWeight.SemiBold)
+            Text(name, Modifier.weight(1f), style = Spark.strongRow)
             Meta(moving?.let { "正在下载${it.first} / ${it.second}" } ?: if (picks && isDone) "已下载" else "${items.size}")
             if (!picks) Icon(painterResource(R.drawable.chevron), null, Modifier.size(14.dp), Spark.colors.muted)
         }
@@ -360,7 +394,7 @@ private fun Segments(all: List<String>, chosen: Int, choose: (Int) -> Unit) {
             Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).selectable(at == chosen, role = Role.Tab) { choose(at) }.padding(vertical = 3.dp), Alignment.Center) {
                 val chip = if (at != chosen) Modifier else Modifier.floating(2.dp).background(colors.segment, CircleShape)
                 Box(Modifier.fillMaxWidth().then(chip).heightIn(min = 42.dp), Alignment.Center) {
-                    Text(title, style = Spark.note, fontWeight = if (at == chosen) FontWeight.SemiBold else FontWeight.Normal)
+                    Text(title, style = Spark.note, fontWeight = if (at == chosen) FontWeight.Medium else FontWeight.Normal)
                 }
             }
         }
@@ -368,14 +402,43 @@ private fun Segments(all: List<String>, chosen: Int, choose: (Int) -> Unit) {
 }
 
 @Composable
-private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group: Gathering, aside: (@Composable () -> Unit)?) {
+private fun EditionList(place: Place, group: Gathering, editions: List<Gathering>) {
+    BrainBlock {
+        SideTitle("历届") { PlainLink("收起") { place.picks.remove("editions") } }
+        Meta(group.media.series)
+        editions.forEach { other ->
+            SideLine(other.media.year + " 年", other.talks.size.toString() + " 篇", isNow = other.name == group.name) {
+                place.picks.remove("editions")
+                place.gathering = other.name
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group: Gathering, aside: (@Composable () -> Unit)?,
+                                    editions: List<Gathering>, wide: Boolean) {
     val words = place.picks["words " + group.name].orEmpty()
     val type = { typed: String -> place.picks["words " + group.name] = typed }
     val byDate = place.picks["days " + group.name] != null
     val found = remember(group, words) { group.found(words) }
     val tracks = remember(group) { group.tracks }
     MediaListing(connection, place, "会议 " + group.name) {
-        item("card") { MediaHeader(group, true) { openMedia(connection, place, it) } }
+        item("card") {
+            if (editions.size < 2) MediaHeader(group, true) { openMedia(connection, place, it) }
+            else {
+                BrainBlock {
+                    BrainLine(group.media.series, if (place.choice.picked == null) group.media.year + " 年" else null) {
+                        if (place.picks["editions"] == group.name) place.picks.remove("editions")
+                        else place.picks["editions"] = group.name
+                    }
+                    group.overview?.let { PlainLink("阅读大会总结") { openMedia(connection, place, it) } }
+                    if (group.introduction.focus.isBlank() && group.about.isNotBlank()) Meta(group.about)
+                }
+                if (!wide && place.picks["editions"] == group.name && place.choice.picked == null)
+                    EditionList(place, group, editions)
+            }
+        }
         if (aside != null) item("sidebar") { aside() }
         val details = listOf(group.whenAndWhere, group.introduction.about, group.introduction.focus).filter(String::isNotBlank)
         if (details.isNotEmpty()) item("introduction") { IntroductionDetails("会议", details) }
@@ -387,8 +450,13 @@ private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group:
         }
         items(group.general, { "page ${it.key}" }) { PageRow(it.title) { openMedia(connection, place, it) } }
         item("search") {
-            Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 14.dp)) {
-                SearchCapsule(words, type, "搜索这场会议")
+            Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { SearchCapsule(words, type, "搜索这场会议") }
+                if (connection.isLocal && place.choice.picked == null) PlainLink("选材") {
+                    place.picks.remove("editions")
+                    place.over = Place.Over.Materials(meeting = group.name)
+                }
             }
         }
         when {
@@ -476,6 +544,7 @@ private fun ColumnScope.ShowPage(connection: Connection, place: Place, group: Ga
     ).joinToString(" · ")
     MediaListing(connection, place, "节目 " + group.name) {
         item("card") { MediaHeader(group, false) { openMedia(connection, place, it) } }
+        if (connection.isLocal && group.name.isNotBlank()) item("subscription") { PodcastActions(place, group.name) }
         if (aside != null) item("sidebar") { aside() }
         item("search") {
             Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp, vertical = 8.dp)) {

@@ -80,6 +80,26 @@ class PhoneResearchTest {
     private fun change(type: String, id: String, base: Int = 0, vararg data: Pair<String, Any?>) = ResearchChange(type, id, base, jsonOf(mapOf(*data)).jsonObject)
     private suspend fun refused(reason: String, run: suspend () -> Unit) = try { run(); fail("not refused: $reason") } catch (problem: ReadingProblem) { assertEquals(reason, problem.reason) }
 
+    @Test fun reschedulePreservesReasonAndRejectsStaleEdits() = runTest {
+        val research = alone().research!!
+        research.load()
+        val file = made(research)
+        val day = file.state.value.reviewDay()
+        assertNull(file.addJudgement("并行实验会更快", day))
+        assertNull(file.review(file.state.value.judgements.single(), "partial", day, "仅计算部分有效"))
+        val initial = file.state.value.judgements.single()
+        assertTrue(file.reschedule(initial, day) != null)
+        assertNull(file.reschedule(initial, day.plusDays(7)))
+        val shifted = file.state.value.judgements.single()
+        assertEquals(initial.data!! - "nextReview", shifted.data!! - "nextReview")
+        assertTrue(file.reschedule(initial, day.plusDays(1)) != null)
+        assertTrue(file.keepJudgement(initial, "旧页面") != null)
+        assertTrue(file.keepJudgement(shifted, " ") != null)
+        assertNull(file.keepJudgement(shifted, "再次测量"))
+        assertEquals(shifted, file.state.value.judgements.single())
+        assertEquals(1, file.state.value.diary.size)
+    }
+
     @Test fun aProjectIsStartedAndWrittenWithoutAService() = runTest {
         val research = alone().research!!
         assertFalse(research.isRead)
@@ -99,6 +119,14 @@ class PhoneResearchTest {
         // The old version may not be written over.
         assertTrue(file.review(thesis, "pending", null, "迟了")!!.contains("别处改过"))
         assertEquals("看过了", file.state.value.confirmed!!.text("reason"))
+        val current = file.state.value.confirmed!!
+        assertNull(file.review(current, "pending", null, "新证据", "修订后的判断"))
+        val versions = file.judgementHistory(thesis.id)!!
+        assertEquals(listOf(3, 2, 1), versions.map { it.rev })
+        assertEquals("修订后的判断", versions.first().text("statement"))
+        assertNull(file.review(versions.first(), "pending", null, "恢复", versions.last().text("statement")))
+        assertEquals(4, file.judgementHistory(thesis.id)!!.size)
+        assertEquals(thesis.text("statement"), file.state.value.confirmed!!.text("statement"))
         assertNull(file.closeTask(file.state.value.tasks.single(), "对过"))
         assertEquals(0, file.state.value.tasks.size)
         assertEquals(0, service.asked.size)

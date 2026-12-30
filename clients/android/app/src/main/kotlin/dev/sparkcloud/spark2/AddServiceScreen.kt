@@ -79,7 +79,7 @@ fun AddServiceScreen(session: MobileSession, close: () -> Unit) {
     Sheet("连接服务", "取消", close) {
         CameraPart(session::open)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("不能扫码时", fontWeight = FontWeight.SemiBold)
+            Text("不能扫码时", fontWeight = FontWeight.Medium)
             Text("在电脑上点「复制配对信息」，传到这台设备后粘贴。", color = Spark.colors.muted)
             PlainButton("粘贴配对信息") {
                 scope.launch {

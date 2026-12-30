@@ -268,15 +268,15 @@ private fun ColumnScope.Noted(connection: Connection, place: Place, top: @Compos
         if (said.isNotEmpty()) item("card") { AnnotatedCard(connection, place, said) }
         item("head") {
             Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 10.dp).heightIn(min = 48.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                Text(if (isRemarked) "有批注的文章" else "有划线的文章", Modifier.semantics { heading() }, fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
+                Text(if (isRemarked) "有批注的文章" else "有划线的文章", Modifier.semantics { heading() }, fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium)
                 Text(count?.let { "${it}篇" }.orEmpty(), Modifier.weight(1f), Spark.colors.muted, style = Spark.meta)
                 if (connection.isLocal) Box {
                     Row(Modifier.heightIn(min = 48.dp).clickable(onClickLabel = "换一种显示", role = Role.DropdownList) { menu = true }, Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-                        Text(if (isRemarked) "有批注" else "全部", color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.SemiBold)
+                        Text(if (isRemarked) "有批注" else "全部", color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.Medium)
                         Icon(painterResource(R.drawable.chevron), null, Modifier.size(12.dp).rotate(90f), Spark.colors.accent)
                     }
                     DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.bar) {
-                        for ((name, value) in listOf("全部" to false, "有批注" to true)) DropdownMenuItem({ Text(name, fontWeight = if (value == isRemarked) FontWeight.SemiBold else FontWeight.Normal) }, { menu = false; place.showsAllNotes = !value })
+                        for ((name, value) in listOf("全部" to false, "有批注" to true)) DropdownMenuItem({ Text(name, fontWeight = if (value == isRemarked) FontWeight.Medium else FontWeight.Normal) }, { menu = false; place.showsAllNotes = !value })
                     }
                 }
             }
@@ -322,10 +322,10 @@ private fun AnnotatedCard(connection: Connection, place: Place, all: List<LookBa
                    .drawBehind { if (dark) drawRect(Color(0xFF101216).copy(alpha = 0.45f)) else topLight() }.heightIn(min = 212.dp).padding(horizontal = 20.dp, vertical = 18.dp)) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Text("我批注过的一句", color = faint, style = Spark.meta)
-                if (all.size > 1) Text("换一条", Modifier.clickable(role = Role.Button) { place.quote = all[(at + 1) % all.size].let { it.article.id to it.id } }.padding(vertical = 6.dp), words, style = Spark.meta, fontWeight = FontWeight.SemiBold)
+                if (all.size > 1) Text("换一条", Modifier.clickable(role = Role.Button) { place.quote = all[(at + 1) % all.size].let { it.article.id to it.id } }.padding(vertical = 6.dp), words, style = Spark.meta, fontWeight = FontWeight.Medium)
             }
             Column(Modifier.fillMaxWidth().padding(top = 28.dp).clickable(onClickLabel = "打开这一处", role = Role.Button) { session.show(connection, quote, place) }) {
-                Text(QuoteMarkup.plain(quote.words), color = words, fontSize = 18.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(QuoteMarkup.plain(quote.words), color = words, fontSize = 18.sp, lineHeight = 28.sp, fontFamily = readingQuoteFamily(), fontWeight = FontWeight.Normal, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 Text(quote.note.replace('\n', ' '), Modifier.padding(top = 6.dp), faint, style = Spark.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(quote.title, Modifier.padding(top = 12.dp), faint, style = Spark.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -350,11 +350,11 @@ private fun NoteCard(connection: Connection, place: Place, item: ShelfItem, know
             // Without what the person wrote, only a service has it, and the article itself shows it.
             if (known == null) { connection.page(item); place.open = item.key } else place.look(Side.Noted(item.key))
         }.padding(horizontal = 15.dp, vertical = 14.dp)) {
-            Text(item.title, fontSize = 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(item.title, fontSize = 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val line = known?.line.orEmpty()
             if (line.isNotEmpty()) Text(line.replace('\n', ' '), Modifier.padding(top = 6.dp), style = Spark.note, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(Modifier.fillMaxWidth().padding(top = 9.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                if (known?.reflection?.isNotEmpty() == true) Text("读后感", Modifier.clip(CircleShape).background(Spark.colors.side).padding(horizontal = 7.dp, vertical = 2.dp), Spark.colors.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                if (known?.reflection?.isNotEmpty() == true) Text("读后感", Modifier.clip(CircleShape).background(Spark.colors.side).padding(horizontal = 7.dp, vertical = 2.dp), Spark.colors.accent, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 val counts = if (known == null) connection.jottings(item).toString() else listOfNotNull("${known.quotes.size}处划线", "${known.remarks}条批注".takeIf { known.remarks > 0 }).joinToString("，")
                 Text(counts, Modifier.weight(1f), Spark.colors.muted, fontSize = 12.sp)
                 known?.latest?.let { Text(if (isToday(it)) "今天" else shortDay(it), color = Spark.colors.muted, fontSize = 12.sp) }
@@ -395,7 +395,7 @@ private fun ColumnScope.ArticleNotesPage(connection: Connection, place: Place, a
         if (isRead && row == null && now == null) item("gone") { Inset { Note("这一篇已经不在资料库里。") } }
         else item("head") {
             Wide {
-                Text(title, Modifier.padding(top = 6.dp).semantics { heading() }, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold)
+                Text(title, Modifier.padding(top = 6.dp).semantics { heading() }, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium)
                 val from = listOfNotNull(row?.source, row?.category).firstOrNull { it.isNotEmpty() }
                 Meta(listOfNotNull(from, row?.updated?.let { if (isToday(it)) "今天" else shortDay(it) }, "${all.size}处划线".takeIf { now != null }, now?.remarks?.takeIf { it > 0 }?.let { "${it}条批注" }).joinToString("，"),
                      Modifier.padding(top = 6.dp))
@@ -410,7 +410,7 @@ private fun ColumnScope.ArticleNotesPage(connection: Connection, place: Place, a
                 if (reflection.isEmpty()) Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(16.dp)).dashed(Spark.colors.accent)
                                                   .clickable(role = Role.Button) { noted()?.let { place.over = Place.Over.Notes(it) } }.padding(horizontal = 15.dp, vertical = 14.dp)) {
                     Column {
-                        Text("写读后感", style = Spark.body, fontWeight = FontWeight.SemiBold)
+                        Text("写读后感", style = Spark.body, fontWeight = FontWeight.Medium)
                         Meta("这篇读完，最想记住的是什么")
                     }
                 } else Column(Modifier.fillMaxWidth().padding(top = 8.dp).noteBox().padding(horizontal = 15.dp, vertical = 8.dp)) {
@@ -458,7 +458,7 @@ private fun Ways(choose: (Review.Kind) -> Unit) {
                     Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(Spark.colors.soft).clickable(role = Role.Button, onClickLabel = about) { choose(kind) }.heightIn(min = 52.dp).padding(horizontal = 14.dp),
                         Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                         Icon(painterResource(icon), null, Modifier.size(20.dp), Spark.colors.accent)
-                        Text(kind.title, style = Spark.body, fontWeight = FontWeight.SemiBold)
+                        Text(kind.title, style = Spark.body, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -606,7 +606,7 @@ private fun ColumnScope.Alike(connection: Connection, place: Place, top: @Compos
         items(topics.alike, { it.one.name + "\n" + it.other.name }) { pair ->
             val (one, other) = pair
             Wide {
-                Text(one.name, Modifier.padding(top = 13.dp), style = Spark.row, fontWeight = FontWeight.Medium)
+                Text(one.name, Modifier.padding(top = 13.dp), style = Spark.strongRow)
                 Meta("${one.count}篇，另有「${other.name}」${other.count}篇", Modifier.padding(top = 3.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                     PlainLink("合并") {
@@ -663,7 +663,7 @@ private fun ColumnScope.Marks(connection: Connection, place: Place, top: @Compos
         itemsIndexed(articles, { _, all -> all.first().article.toString() }) { index, all ->
             Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp)) {
                 if (index > 0) HorizontalDivider(color = Spark.colors.rule)
-                Text(all.first().title, Modifier.padding(top = 20.dp).semantics { heading() }, style = Spark.body, fontWeight = FontWeight.Bold)
+                Text(all.first().title, Modifier.padding(top = 20.dp).semantics { heading() }, style = Spark.body, fontWeight = FontWeight.Medium)
                 val remarks = all.count { it.note.isNotBlank() }
                 Meta("${all.size}处划线" + if (remarks > 0) "，${remarks}条批注" else "", Modifier.padding(top = 4.dp, bottom = 8.dp))
                 Column(Modifier.padding(bottom = 20.dp), Arrangement.spacedBy(12.dp)) {
@@ -712,7 +712,7 @@ fun TagsScreen(connection: Connection, page: ReaderPage, place: Place, close: ()
             if (name != null && name !in tags) PlainButton("加上「$name」") { add(name); words = "" }
             val others = used.filter { it !in tags && (name == null || it.contains(name, ignoreCase = true)) }.take(30)
             if (others.isNotEmpty()) {
-                Text("已有的标签", fontWeight = FontWeight.SemiBold)
+                Text("已有的标签", fontWeight = FontWeight.Medium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { others.forEach { tag -> Pill(tag, "加上标签 $tag") { add(tag); words = "" } } }
             }
         }

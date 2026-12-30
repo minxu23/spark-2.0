@@ -28,6 +28,63 @@ import kotlinx.serialization.encodeToString
  * The rules are those of `Subscriptions.swift`.
  */
 class Subscriptions internal constructor(private val library: LocalLibrary, load: FeedSource.Load, private val session: MobileSession) {
+    /** Android asks for an explicit selection. Legacy callers can still use direct ingestion. */
+    fun requireSelection() { selection = true }
+    private var selection = false
+    private val confirmations = Mutex()
+    /** Preserve exactly the feed entry that was previewed. The same stamp may be reused for edited text. */
+    class Candidate internal constructor(val source: String, private val entry: FeedItem) {
+        val stamp get() = entry.stamp
+        // Do not restore a checkmark onto changed content with the same feed GUID.
+        val selectionKey get() = fingerprint((source.length.toString() + ":" + source + entry.toString()).toByteArray())
+        val title get() = entry.title
+        val preview get() = entry.text.take(500).trim().let {
+            if (it.codePointCount(0, it.length) <= 160) it else it.substring(0, it.offsetByCodePoints(0, 160)) + "…"
+        }
+        internal fun matches(item: FeedItem) = item == entry
+        override fun equals(other: Any?) = other is Candidate && source == other.source && entry == other.entry
+        override fun hashCode() = 31 * source.hashCode() + stamp.hashCode()
+    }
+    fun candidates(feed: Feed) = feed.pending.map { Candidate(feed.id, it) }
+
+    /** Keep the seen stamps so a skipped item stays out of subsequent checks. */
+    suspend fun skip(chosen: Set<Candidate>) = confirmations.withLock {
+        for ((id, choices) in chosen.groupBy { it.source }) {
+            val current = feed(id) ?: continue
+            val remaining = current.pending.filterNot { Candidate(id, it) in choices }
+            if (remaining.size < current.pending.size && !save(current.copy(pending = remaining))) break
+        }
+    }
+
+    /** Recheck membership after every suspension. Never restore a removed subscription. */
+    suspend fun confirm(chosen: Set<Candidate>): Int = collectSelected(chosen).size
+
+    data class Collected(val id: String, val title: String, val source: String, val category: String, val textGroup: String? = null)
+    fun collectedGroups(records: List<Collected>) = records.groupBy { it.textGroup ?: it.id }.values.toList()
+
+    suspend fun collectSelected(chosen: Set<Candidate>): List<Collected> = collectSnapshot(chosen.toList())
+
+    private suspend fun collectSnapshot(chosen: List<Candidate>): List<Collected> = confirmations.withLock {
+        withContext(NonCancellable) {
+            val added = mutableListOf<Collected>()
+            for (choice in chosen) {
+                val source = feed(choice.source) ?: continue
+                val item = source.pending.firstOrNull(choice::matches) ?: continue
+                try {
+                    library.take(item, source, session.now())?.let { id -> added += Collected(id, item.title, source.title, source.kind,
+                        item.text.trim().takeIf { item.isWhole && !item.isEpisode && it.length >= 80 }?.let { fingerprint(it.toByteArray()) }) }
+                } catch (problem: LocalLibrary.Problem) {
+                    _state.update { it.copy(problem = problem.words) }
+                    break
+                }
+                val current = feed(source.id) ?: continue
+                if (!save(current.copy(pending = current.pending - item))) break
+            }
+            if (added.isNotEmpty()) { finish(); count() }
+            added
+        }
+    }
+
     data class Progress(val done: Int, val total: Int)
 
     data class State(
@@ -46,7 +103,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         /** Whether opening Spark asks the sources when an hour has passed. */
         val isAutomatic: Boolean = true,
     ) {
-        val failed get() = feeds.filter { it.failure != null }
+        val failed get() = feeds.filter { !it.paused && it.failure != null }
         /** All sources were asked since then. Null while one was never asked. */
         val lastChecked get() = if (feeds.any { it.attempted == null }) null else feeds.minOfOrNull { it.attempted!! }
         val groups: List<String> get() = feeds.map { it.group }.filter { it.isNotEmpty() }.distinct().sortedWith(NameOrder())
@@ -219,10 +276,10 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         val feed = new(title.ifBlank { offer.title }, if (kind in Feed.KINDS) kind else offer.kind, group, offer.address, start).copy(feed = offer.found.address, attempted = session.now())
         if (!open() || known(feed.address) != null || known(offer.found.address) != null || !save(feed)) return@withContext false
         try { follow() } catch (_: LocalLibrary.Problem) {}
-        val new = take(offer.found, feed.id)
+        val new = receive(offer.found, feed.id)
         if (new.problem != null) _state.update { it.copy(problem = new.problem) }
-        tell(summary(new.count, 0, emptyList(), 1))
-        finish()
+        tell(if (selection) "已添加订阅，${new.count} 项待选。" else summary(new.count, 0, emptyList(), 1))
+        if (!selection) finish()
         true
     }
 
@@ -246,10 +303,10 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         session.work { ask(state.value.feeds.filter { it.checked == null }.map { it.id }.toSet()) }
     }
 
-    suspend fun change(id: String, title: String, kind: String, group: String, skipsShorts: Boolean) = withContext(NonCancellable) {
+    suspend fun change(id: String, title: String, kind: String, group: String, skipsShorts: Boolean, paused: Boolean? = null) = withContext(NonCancellable) {
         val old = feed(id) ?: return@withContext
         val name = title.trim().firstPoints(TITLE).ifEmpty { old.title }
-        if (!save(old.copy(title = name, kind = if (kind in Feed.KINDS) kind else old.kind, group = group.trim(), skipsShorts = skipsShorts))) return@withContext
+        if (!save(old.copy(title = name, kind = if (kind in Feed.KINDS) kind else old.kind, group = group.trim(), skipsShorts = skipsShorts, paused = paused ?: old.paused))) return@withContext
         try { follow() } catch (problem: LocalLibrary.Problem) { _state.update { it.copy(problem = problem.words) } }
         val folded = session.openLibrary()?.folded
         if (folded != null && old.title in folded.names.value) {
@@ -282,7 +339,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         fun isRecent(moment: Long?) = moment != null && abs(now - moment) < HOUR
         // A round that is going on asks them, or was stopped on purpose.
         if (round != null || isRecent(stopped) || !open() || !state.value.isAutomatic || round != null) return
-        val due = state.value.feeds.filter { !isRecent(it.attempted) && !isRecent(tried[it.id]) }.map { it.id }.toSet()
+        val due = state.value.feeds.filter { !it.paused && !isRecent(it.attempted) && !isRecent(tried[it.id]) }.map { it.id }.toSet()
         if (due.isEmpty()) return
         val (times, last) = disk { begun() }
         if (round != null) return
@@ -346,7 +403,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     }
 
     private suspend fun run(ids: Set<String>, round: Round) {
-        val asked = state.value.feeds.filter { it.id in ids }
+        val asked = state.value.feeds.filter { !it.paused && it.id in ids }
         if (asked.isEmpty()) return
         _state.update { it.copy(progress = Progress(0, asked.size)) }
         withContext(NonCancellable) {
@@ -367,10 +424,11 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
                     launch {
                         while (!isOffline && problem == null && rest.hasNext()) {
                             val feed = rest.next()
+                            if (feed(feed.id)?.paused != false) continue
                             try {
                                 val found = withContext(session.background) { source.read(feed) }
                                 // What was begun is finished, or articles would come without being remembered.
-                                val taken = withContext(NonCancellable) { take(found, feed.id) }
+                                val taken = withContext(NonCancellable) { receive(found, feed.id) }
                                 new += taken.count
                                 left += taken.left
                                 taken.problem?.let { problem = it }
@@ -401,8 +459,8 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
             problem?.let { words -> _state.update { it.copy(problem = words) } }
             val begin = if (isStopped) "已停止。" else if (isOffline) "没有网络，连上后再检查。" else if (problem != null) "空间不足，新内容没有存完。" else ""
             val name = if (asked.size == 1 && state.value.feeds.size > 1) "「${asked[0].title}」" else ""
-            tell(begin + if ((isOffline || isStopped || problem != null) && new == 0) "" else if (failed.size == asked.size && asked.size == 1) "没有打开「${asked[0].title}」。" else name + summary(new, left, failed, asked.size))
-            if (new > 0) finish()
+            tell(begin + if ((isOffline || isStopped || problem != null) && new == 0) "" else if (failed.size == asked.size && asked.size == 1) "没有打开「${asked[0].title}」。" else if (selection) "${new} 项新增待选，${failed.size} 个来源检查失败。" else name + summary(new, left, failed, asked.size))
+            if (new > 0 && !selection) finish()
         }
     }
 
@@ -431,9 +489,35 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         return Plan(new.take(count), new.drop(count), passed, found.items.any { it.stamps.any(old::contains) })
     }
 
+    private suspend fun receive(found: FeedSource.Found?, id: String): Taken {
+        if (!selection || found == null) return take(found, id)
+        val old = feed(id)?.takeUnless { it.paused } ?: return Taken(0, 0)
+        val plan = withContext(session.background) { plan(found, old) }
+        val fresh = try {
+            library.uncollected(plan.wanted, old)
+        } catch (problem: LocalLibrary.Problem) { return Taken(0, 0, problem.words) }
+        val current = feed(id)?.takeUnless { it.paused } ?: return Taken(0, 0)
+        if (current.kind != old.kind || current.skipsShorts != old.skipsShorts) return Taken(0, 0)
+        val pending = (current.pending + fresh).distinctBy { it.stamp }
+        // Do not advance the cursor past an item we could not retain.
+        if (pending.size > 200 || pending.sumOf { it.text.length.toLong() } > 4_000_000L)
+            return Taken(0, 0, "待选内容过多，请先处理已有待选，再刷新。")
+        val first = old.checked == null
+        val now = session.now()
+        val dates = found.items.mapNotNull { it.published }
+        val seen = (plan.passed + (if (first) found.items else plan.wanted).flatMap { it.stamps } +
+            current.pending.flatMap { it.stamps } + old.seen.take(400)).distinct()
+        val stored = save(current.copy(pending = pending, seen = seen, feed = found.address,
+            checked = now, attempted = now, failure = null,
+            since = if (first) (plan.wanted.mapNotNull { it.published }.minOrNull() ?: dates.maxOrNull())?.coerceAtMost(now) else old.since,
+            latest = (dates.filter { it <= now } + listOfNotNull(old.latest)).maxOrNull(),
+            mark = found.mark.takeIf { first || plan.rest.isEmpty() }))
+        return if (stored) Taken(pending.size - current.pending.size, 0) else Taken(0, 0, UNSAVED)
+    }
+
     /** Puts what is new into the library and then remembers it. If the app ends in between, the library knows the articles by their names. */
     private suspend fun take(found: FeedSource.Found?, id: String): Taken {
-        val old = feed(id) ?: return Taken(0, 0)
+        val old = feed(id)?.takeUnless { it.paused } ?: return Taken(0, 0)
         if (found == null) return Taken(0, 0, if (save(old.copy(checked = session.now(), attempted = session.now(), failure = null))) null else UNSAVED)
         val isFirst = old.checked == null
         val plan = withContext(session.background) { plan(found, old) }
@@ -441,7 +525,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         var count = 0
         plan.wanted.forEachIndexed { place, item ->
             // Left meanwhile.
-            val feed = feed(id) ?: return Taken(count, 0)
+            val feed = feed(id)?.takeUnless { it.paused } ?: return Taken(count, 0)
             try {
                 // What was there before the subscription is not new today.
                 val at = session.now() - place

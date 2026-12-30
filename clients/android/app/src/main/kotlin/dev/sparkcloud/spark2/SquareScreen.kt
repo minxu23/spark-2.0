@@ -122,7 +122,7 @@ private fun LatestRow(connection: Connection, item: PublicDirectory.Item, place:
     LaunchedEffect(item.id, changes) { known = connection.known(item.url)?.key }
     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Column(Modifier.weight(1f).clickable(onClickLabel = if (known == null) "打开原网页" else "阅读", role = Role.Button) { known?.let { place.open = it } ?: context.browse(item.url) }, Arrangement.spacedBy(4.dp)) {
-            Text(item.title, style = Spark.row, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(item.title, style = Spark.strongRow, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Meta("${item.sourceName}，${shortDay(item.at)}")
         }
         val there = known
@@ -161,7 +161,7 @@ private fun ColumnScope.Sources(square: Square, place: Place) {
             Wide {
                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-                        Text(source.name, style = Spark.row, fontWeight = FontWeight.Medium)
+                        Text(source.name, style = Spark.strongRow)
                         if (source.about.isNotEmpty()) Text(source.about, style = Spark.note, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         Meta(listOfNotNull(source.kindTitle, if (!source.active) "已从目录移除，不再更新" else if (source.error.isNotEmpty()) "最近检查失败" else if (source.checked > 0) "${agoText(source.checked)}检查" else "尚未检查",
                                            if (source.limited) "正文可能抓不到" else null).joinToString("，"))
@@ -236,7 +236,7 @@ private fun Post(square: Square, post: Publication, isOwn: Boolean) = Wide {
     var busy by remember(post.id) { mutableStateOf(false) }
     val isLong = post.text.length > FOLD || post.pictures > 0
     Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), Arrangement.spacedBy(8.dp)) {
-        Text(post.title, style = Spark.row, fontWeight = FontWeight.SemiBold)
+        Text(post.title, style = Spark.strongRow)
         Meta(listOfNotNull(post.nickname, shortDay(post.created), post.kindTitle, if (post.withdrawn != 0L) "已撤回" else if (post.isHidden) "管理员已下架" else null).joinToString("，"))
         if (isLong && !isOpen) Text(remember(post.text) { PublicPictures.beginning(post.text, post.pictures, FOLD) }, maxLines = 6, overflow = TextOverflow.Ellipsis)
         else PublicText(post.text, post.pictures) { square.pictures(post) }
@@ -316,7 +316,7 @@ private fun Writing(draft: PublicDraft, state: PublicDraft.State) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Meta("正文"); Field(state.text, draft::setText, "正文", lines = 14) }
     if (state.pictures.isNotEmpty()) {
         Column {
-            Text("图片", fontWeight = FontWeight.SemiBold)
+            Text("图片", fontWeight = FontWeight.Medium)
             Meta("位置信息会去掉，图上的人脸和文字不会处理。")
             state.pictures.forEachIndexed { index, picture ->
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
@@ -334,7 +334,7 @@ private fun Writing(draft: PublicDraft, state: PublicDraft.State) {
 private fun Preview(square: Square, state: PublicDraft.State, publish: () -> Unit) {
     var isSure by remember { mutableStateOf(state.isSent) }
     Panel {
-        Text(state.title, style = Spark.row, fontWeight = FontWeight.SemiBold)
+        Text(state.title, style = Spark.strongRow)
         Meta("公开昵称：${state.nickname}")
         if (state.url.isNotBlank()) Meta(state.url.trim())
         val chosen = state.chosen.mapNotNull { it.data }
@@ -380,7 +380,7 @@ fun PublicMarksScreen(page: ReaderPage, there: ShelfItem.Key, close: () -> Unit)
                     }
                 }
                 val loose = about.marks.notes.filter { it.paragraph == null }
-                if (loose.isNotEmpty()) { Text("原文已改动的批注", fontWeight = FontWeight.SemiBold); loose.forEach { Panel { PublicNote(it) } } }
+                if (loose.isNotEmpty()) { Text("原文已改动的批注", fontWeight = FontWeight.Medium); loose.forEach { Panel { PublicNote(it) } } }
                 if (about.passages.isEmpty() && loose.isEmpty()) Meta("还没有公开的划线或批注。")
             }
         }

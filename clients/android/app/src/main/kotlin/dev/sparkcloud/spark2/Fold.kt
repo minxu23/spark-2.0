@@ -136,11 +136,23 @@ internal fun asideWidth(whole: Dp) = if (whole < 800.dp) 232.dp else 248.dp
 
 /** Only pages that can display the navigation rail reserve its column. */
 internal fun Place.canShowOverviewRail(connection: Connection): Boolean {
-    if (tab == Place.Tab.MINE || find != null) return false
+    find?.let { return !searchingDetail && !it.filtering && !it.focused && !it.isForTopics }
+    if (tab == Place.Tab.MINE) return true
     val page = look
-    if (page != null) return page == Side.Notes || page == Side.RecentReads || page == Side.Reports || page == Side.Topics
-    // The local media directory uses the full width and places its cover rail itself.
+    if (page != null) return page.projectKey() != null || page == Side.Projects || page == Side.Notes || page == Side.RecentReads || page == Side.Reports || page == Side.Topics
+    // Exactly one contextual rail. The generic shelf returns on the article list.
+    if (tab == Place.Tab.SHELF && connection.isLocal && part == ShelfFilter(category = "信息") &&
+        picks["info.mode"] != "articles" && focusKey == null) return false
     return tab != Place.Tab.SHELF || !connection.isLocal || part?.mediaDirectory == null
+}
+
+internal fun Place.browseRailVisible(connection: Connection): Boolean {
+    if (shape != Shape.OPEN || !aside || !connection.isLocal || tab != Place.Tab.SHELF ||
+        find != null || look != null || focusKey != null) return false
+    if (part == ShelfFilter(category = "信息")) return picks["info.mode"] != "articles"
+    val category = part?.mediaDirectory ?: return false
+    if (gathering != null) return track == null && !gathered[category].isNullOrEmpty()
+    return !gathered[category].isNullOrEmpty() && listOf("media.collection", "media.featured", "media.archive", "media.directory").none { picks[it] == category }
 }
 
 internal fun Place.overviewRailWidth(connection: Connection, whole: Dp): Dp =
@@ -151,11 +163,16 @@ private val TOP = 64.dp
 
 /** A page with what is recommended and the categories beside it, on the inner screen of a phone that folds. */
 @Composable
-internal fun Beside(connection: Connection, place: Place, isShelf: Boolean, page: @Composable () -> Unit) {
+internal fun Beside(connection: Connection, place: Place, isShelf: Boolean, page: @Composable () -> Unit) =
+    BrainWindow(connection, place) { PaneColumns(connection, place, isShelf, page) }
+
+@Composable
+private fun PaneColumns(connection: Connection, place: Place, isShelf: Boolean, page: @Composable () -> Unit) {
     val shape = place.shape
     if (!shape.isInner) return page()
     val low = LocalRoom.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        val home = Spark.colors.isCloudPalette && (place.brainHome(connection) || place.tab == Place.Tab.SHELF && place.look == null || place.contextHeader(connection))
         val whole = maxWidth
         val high = maxHeight
         when (shape) {
@@ -165,11 +182,11 @@ internal fun Beside(connection: Connection, place: Place, isShelf: Boolean, page
                 val shown = wide > 0.dp
                 Row(Modifier.fillMaxSize()) {
                     Box(Modifier.weight(1f)) {
-                        CompositionLocalProvider(LocalTop provides TopRoom(wide, if (hasAside) ({ PictureButton(R.drawable.aside, if (shown) "收起右栏" else "显示右栏") { place.aside = !shown } }) else null, isCard = true), content = page)
+                        CompositionLocalProvider(LocalTop provides TopRoom(if (home) 0.dp else wide, if (hasAside && !home) ({ PictureButton(R.drawable.aside, if (shown) "收起右栏" else "显示右栏") { place.aside = !shown } }) else null, isCard = true), content = page)
                     }
                     if (shown) Row(Modifier.width(wide).background(Spark.colors.paper).testTag("overview-rail")) {
                         VerticalDivider(color = Spark.colors.rule)
-                        OverviewRail(connection, place, Modifier.padding(horizontal = 24.dp).padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + TOP), low)
+                        OverviewRail(connection, place, Modifier.padding(horizontal = 14.dp).padding(top = if (home) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + TOP), railBottom())
                     }
                 }
             }
@@ -192,7 +209,7 @@ internal fun Beside(connection: Connection, place: Place, isShelf: Boolean, page
     }
 }
 
-private val shelfEntries = listOf(
+internal val shelfEntries = listOf(
     "剪藏" to R.drawable.link,
     "随手记" to R.drawable.pen,
     "会议" to R.drawable.meeting,
@@ -203,7 +220,7 @@ private val shelfEntries = listOf(
 )
 
 @Composable
-private fun OverviewRail(connection: Connection, place: Place, modifier: Modifier, bottom: Dp) {
+internal fun OverviewRail(connection: Connection, place: Place, modifier: Modifier, bottom: Dp) {
     fun openReview(side: Side) {
         place.tab = Place.Tab.REVIEW
         place.open = null
@@ -212,23 +229,55 @@ private fun OverviewRail(connection: Connection, place: Place, modifier: Modifie
         place.look(side)
     }
 
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = bottom)) {
+    val project = place.look.projectKey()
+    val base = when {
+        place.find != null && !place.todaySearchPanel -> RailScope(place.tab, RailKind.SEARCH)
+        project != null -> RailScope(place.tab, RailKind.PROJECT, project)
+        else -> RailScope(place.tab, RailKind.HOME, place.look?.saved.orEmpty())
+    }
+    val scope = base.copy(shelf = if (base.kind == RailKind.HOME) place.shelfRail[place.tab] == true else place.railShelf[base] == true)
+    val scroll = place.railScroll.getOrPut(scope) { androidx.compose.foundation.ScrollState(0) }
+    Column(modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = bottom)) {
+        val shelf: @Composable () -> Unit = { ShelfLinks(connection, place, openReview = ::openReview) }
+        val emptyToday = place.tab == Place.Tab.TODAY && place.tracker == null && session.subscriptions?.state?.collectAsStateWithLifecycle()?.value?.feeds.orEmpty().none { !it.paused } && connection.today.state.collectAsStateWithLifecycle().value.let { it.loaded && it.items.isEmpty() && it.problem == null }
+        when {
+            place.find != null && !place.todaySearchPanel -> {
+                val find = place.find ?: return@Column
+                if (RailTabs(place, "浏览范围", base)) return@Column shelf()
+                SideLine("全部资料", isNow = find.scope == ShelfFilter()) { find.applyScope(find.scope.copy(category = "", source = ""), find.sorting) }
+                shelfEntries.forEach { (name, icon) ->
+                    SideLine(name, icon = icon, isNow = find.scope.category == name) { find.applyScope(find.scope.copy(category = name, source = ""), find.sorting) }
+                }
+            }
+            project != null -> ProjectRail(place, shelf)
+            place.look == Side.Projects -> shelf()
+            !emptyToday && (place.tab == Place.Tab.TODAY || place.tab == Place.Tab.REVIEW) -> BrainRail(place, shelf)
+            else -> shelf()
+        }
+    }
+}
+
+@Composable
+internal fun ShelfLinks(connection: Connection, place: Place, navigate: (ShelfFilter) -> Unit = { place.open(it) }, openReview: (Side) -> Unit) {
         RailHeading("收藏")
-        ShelfRailLink(place, ShelfFilter(list = ShelfFilter.Collected.STARRED), R.drawable.star, connection.hasLists)
-        ShelfRailLink(place, ShelfFilter(list = ShelfFilter.Collected.LATER), R.drawable.later, connection.hasLists)
+        ShelfRailLink(place, ShelfFilter(list = ShelfFilter.Collected.STARRED), R.drawable.star, connection.hasLists, navigate)
+        ShelfRailLink(place, ShelfFilter(list = ShelfFilter.Collected.LATER), R.drawable.later, connection.hasLists, navigate)
         val onReview = place.tab == Place.Tab.REVIEW
         SideLine("读书笔记", icon = R.drawable.notes, isNow = onReview && place.look == Side.Notes) { openReview(Side.Notes) }
         SideLine("最近阅读", icon = R.drawable.review_reading, isNow = onReview && place.look == Side.RecentReads) { openReview(Side.RecentReads) }
         HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Spark.colors.rule)
         RailHeading("书架")
-        shelfEntries.forEach { (name, icon) -> ShelfRailLink(place, ShelfFilter(category = name), icon, connection.hasFacets) }
-    }
+        shelfEntries.forEach { (name, icon) -> ShelfRailLink(place, ShelfFilter(category = name), icon, connection.hasFacets, navigate) }
+        if (connection.isLocal) {
+            HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Spark.colors.rule)
+            SideLine("保险箱", icon = R.drawable.lock) { place.over = Place.Over.Vault }
+        }
 }
 
 @Composable
-private fun ShelfRailLink(place: Place, filter: ShelfFilter, icon: Int, enabled: Boolean) {
+private fun ShelfRailLink(place: Place, filter: ShelfFilter, icon: Int, enabled: Boolean, navigate: (ShelfFilter) -> Unit) {
     val selected = place.tab == Place.Tab.SHELF && place.part == filter && place.look == null
-    SideLine(filter.title, icon = icon, isNow = selected, enabled = enabled) { place.open(filter) }
+    SideLine(filter.title, icon = icon, isNow = selected, enabled = enabled) { navigate(filter) }
 }
 
 @Composable
@@ -286,7 +335,7 @@ internal fun SideTitle(title: String, end: @Composable () -> Unit = {}) = Row(Mo
 
 @Composable
 private fun SideItem(item: ShelfItem, place: Place) = Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { place.show(item.key) }.padding(vertical = 9.dp), Arrangement.spacedBy(3.dp)) {
-    Text(item.title, style = Spark.note, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+    Text(item.title, style = Spark.note, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
     Meta(listOfNotNull(item.category?.ifEmpty { null }, item.source?.ifEmpty { null }).distinct().joinToString("，"))
 }
 
@@ -294,23 +343,31 @@ private fun SideItem(item: ShelfItem, place: Place) = Column(Modifier.fillMaxWid
 internal fun SideLine(title: String, detail: String? = null, isNow: Boolean = false, indent: Int = 0, icon: Int? = null, enabled: Boolean = true, run: () -> Unit) =
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(if (isNow) Spark.colors.chosen else Color.Transparent).clickable(enabled = enabled, role = Role.Button, onClick = run).semantics { selected = isNow }.heightIn(min = 44.dp).padding(horizontal = 10.dp, vertical = 6.dp).padding(start = 10.dp * indent),
         Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        if (icon != null) Icon(painterResource(icon), null, Modifier.size(17.dp), if (isNow) Spark.colors.accent else Spark.colors.muted)
+        if (icon != null) Icon(painterResource(if (icon == R.drawable.star) R.drawable.star_on else icon), null, Modifier.size(17.dp),
+            when (icon) {
+                R.drawable.star -> Color(0xFFFFC400)
+                R.drawable.podcast -> Color(0xFFA46BE8)
+                R.drawable.meeting -> Color(0xFFE65180)
+                R.drawable.later -> Spark.colors.control
+                R.drawable.notes -> Spark.colors.warm
+                else -> if (isNow) Spark.colors.accent else Spark.colors.muted
+            })
         val color = if (!enabled) Spark.colors.muted else if (isNow) Spark.colors.accent else Spark.colors.ink
         Text(title, Modifier.weight(1f), color, style = if (icon == null) Spark.note else Spark.body,
-            fontWeight = if (isNow) FontWeight.SemiBold else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            fontWeight = if (isNow) FontWeight.Medium else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis)
         detail?.let { Meta(it) }
     }
 
 /** The chapters beside the article. The one that is being read is marked. */
 @Composable
-internal fun ContentsBeside(state: ReaderPage.State, language: Bilingual.Language, /** What [Article] says of its place. */ now: String?, hasEnd: Boolean, hasRelated: Boolean, go: (Goal) -> Unit, show: (ReadingSection, Int, Int) -> Unit) {
+internal fun ContentsBeside(state: ReaderPage.State, language: Bilingual.Language, /** What [Article] says of its place. */ now: ReadingPosition?, hasEnd: Boolean, hasRelated: Boolean, go: (Goal) -> Unit, show: (ReadingSection, Int, Int) -> Unit) {
     val headings = remember(state, language) { state.text.outline(language) }
     val top = headings.minOfOrNull { it.level } ?: 1
     SideTitle("目录")
-    if (state.digest != null) SideLine("摘要", isNow = now == "摘要") { go(Goal(Goal.Kind.SUMMARY)) }
-    if (headings.isEmpty()) SideLine("正文", isNow = now == "目录") { go(Goal(Goal.Kind.TEXT)) }
-    headings.forEachIndexed { index, one -> SideLine(one.title, isNow = now == "第 ${index + 1} 节", indent = (one.level - top).coerceIn(0, 3)) { show(state.text.section, one.block, 0) } }
-    if (hasEnd) SideLine("读后感和笔记", isNow = now == "文末") { go(Goal(Goal.Kind.NOTES)) }
+    if (state.digest != null) SideLine("摘要", isNow = now == ReadingPosition.Summary) { go(Goal(Goal.Kind.SUMMARY)) }
+    if (headings.isEmpty()) SideLine("正文", isNow = now == ReadingPosition.Body) { go(Goal(Goal.Kind.TEXT)) }
+    headings.forEachIndexed { index, one -> SideLine(one.title, isNow = now == ReadingPosition.Chapter(index + 1), indent = (one.level - top).coerceIn(0, 3)) { show(state.text.section, one.block, 0) } }
+    if (hasEnd) SideLine("读后感和笔记", isNow = now == ReadingPosition.End) { go(Goal(Goal.Kind.NOTES)) }
     if (hasRelated) SideLine("相关推荐") { go(Goal(Goal.Kind.RELATED)) }
 }
 
@@ -340,10 +397,13 @@ internal fun NotesBeside(page: ReaderPage, state: ReaderPage.State, write: () ->
     if (state.record.reflection.isNotEmpty()) Text(state.record.reflection, style = Spark.row)
 }
 
+@Composable
+internal fun railBottom() = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
+
 /** A column beside the article that scrolls by itself. */
 @Composable
 internal fun SideColumn(modifier: Modifier, content: @Composable () -> Unit) =
-    Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp)) { content() }
+    Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = railBottom())) { content() }
 
 /** Turns the pages of an article from outside of it. */
 class Turner { var turn: (Int) -> Unit = {} }

@@ -79,6 +79,9 @@ data class ShelfItem(
     /** Set in the lists of this phone, for what only the connected service has. */ val away: Away? = null,
     /** Of a talk at a meeting: its track, and its place in the agenda. Older services leave them out. */ val track: String? = null, val number: Int? = null,
     /** About how many bytes it takes to keep it, without any audio. Older services do not say. */ val size: Long? = null,
+    val pdfName: String? = null,
+    @kotlinx.serialization.Transient val singleEpisode: Boolean = false,
+    @kotlinx.serialization.Transient val studyPlaylist: Boolean = false,
 ) {
     enum class Away {
         /** The person's own article, whose text is not on this phone yet. */

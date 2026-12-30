@@ -56,7 +56,7 @@ data class ResearchDue(val key: String, val date: String, val type: String, val 
 
 /** What the projects ask for today. */
 @Serializable
-data class ResearchAgenda(val id: String, val name: String, val due: List<ResearchDue> = emptyList()) {
+data class ResearchAgenda(val id: String, val name: String, val due: List<ResearchDue> = emptyList(), val upcoming: List<ResearchDue> = emptyList()) {
     val reviews get() = due.filter { it.type == "thesis" }
 }
 
@@ -202,6 +202,12 @@ internal object ResearchPlaces {
 /** The text of a material as it was when it was put into the project. */
 @Serializable
 class ResearchText(val id: String, val title: String, val origin: String = "", val body: String, val summary: String = "") {
+    fun insights(): String {
+        val lines = body.lines()
+        val start = lines.indexOfFirst { it.trim().trimStart('#').trim() in setOf("洞见", "主要洞见", "关键洞见") }
+        return if (start < 0) "" else lines.drop(start + 1).takeWhile { !it.startsWith("#") }.joinToString("\n").trim()
+    }
+
     /** The parts of the text that [place] belongs to, or of the whole when it is null. */
     fun parts(place: ResearchPlace?): List<String> = ResearchPlaces.parts(this, place?.field)
     /** Which of the parts are quoted. */
@@ -241,6 +247,9 @@ data class ResearchOvertaken(val lost: ResearchRecord, val current: ResearchReco
 class Research internal constructor(internal val session: MobileSession) {
     data class State(val projects: List<ResearchProject>? = null, val agenda: List<ResearchAgenda> = emptyList(), val loading: Boolean = false, val problem: String? = null) {
         /** One line for each project, the one that has waited longest. */
+        val tasks get() = agenda.flatMap { project ->
+            (project.due + project.upcoming).filter { it.type == "task" }.map { project to it }
+        }.sortedBy { it.second.date }
         val reviews get() = agenda.mapNotNull { project -> project.reviews.minByOrNull { it.date }?.let { project to it } }.sortedBy { it.second.date }
     }
 
@@ -507,6 +516,7 @@ class ResearchFile internal constructor(private val research: Research, val id: 
         /** Those that wait for a review first, then the ones changed last. */
         val judgements by lazy { current("thesis").sortedWith(compareBy<ResearchRecord> { if (isActive(it)) 0 else 1 }.thenBy { if (isDue(it)) 0 else 1 }.thenByDescending { it.seq }) }
         fun isActive(thesis: ResearchRecord) = thesis.text("status") !in listOf("refuted", "retired")
+        fun reviewDay() = runCatching { LocalDate.parse(today) }.getOrElse { LocalDate.now() }
         fun isDue(thesis: ResearchRecord) = isActive(thesis) && thesis.text("nextReview").let { it.isNotEmpty() && it <= today }
         /** The judgement that somebody reviewed last. The first version says only that it was written. */
         val confirmed by lazy { current("thesis").filter { it.rev > 1 }.maxByOrNull { it.seq } }
@@ -576,7 +586,12 @@ class ResearchFile internal constructor(private val research: Research, val id: 
     }
 
     /** Only the lead and whoever is responsible may review a judgement or close a task that blocks. */
-    fun mayReview(record: ResearchRecord) = state.value.project?.let { it.isOpen && (it.lead == research.me(id) || record.text("owner") == research.me(id)) } == true
+    fun mayReview(record: ResearchRecord): Boolean {
+        val now = state.value
+        val project = now.project ?: return false
+        return project.isOpen && (project.lead == research.me(id) || record.text("owner") == research.me(id)) &&
+            (record.type != "thesis" || now.proofs("thesis", record.id).all { it.material?.readable == true })
+    }
 
     /** Reads what came since the last time. One after the other, so whoever waited has the latest. */
     suspend fun load() = turns.withLock { read() }
@@ -615,7 +630,8 @@ class ResearchFile internal constructor(private val research: Research, val id: 
             }
             view = shown
             seen = records.values.maxOfOrNull { it.seq } ?: 0
-            texts.keys.retainAll(last.materials.filter { it.readable }.mapTo(HashSet()) { it.id })
+            val previous = state.value.materials.associate { it.id to it.digest }
+            texts.keys.retainAll(last.materials.filter { it.readable && previous[it.id] == it.digest }.mapTo(HashSet()) { it.id })
             val clashes = last.conflicts.filter { it.isNotEmpty() }.map { Clash(it) } + last.overtaken.map { Clash(listOf(it.lost, it.current), it) }
             _state.value = State(last.project, records, last.materials, last.members.filter { it.active }.associate { it.member to it.name }, last.today, last.due, last.locked.toSet(), loaded = true, clashes = clashes)
         } catch (stopped: CancellationException) {
@@ -648,13 +664,17 @@ class ResearchFile internal constructor(private val research: Research, val id: 
     suspend fun text(material: String): Result = readings.withLock { fetch(material) }
 
     private suspend fun fetch(material: String): Result {
-        texts[material]?.let { return Result(it) }
         val connection = research.live(id) ?: return Result(problem = Research.GONE)
+        val allowed = state.value.materials.firstOrNull { it.id == material && it.readable }
+            ?: return Result(problem = "这份材料不可用，或你无权查看。")
+        texts[material]?.let { return Result(it) }
         val mine = round
         return try {
             val text = connection.client.researchText(id, material)
             if (connection.ended || text.id != material) return Result(problem = Research.GONE)
-            if (mine == round) texts[material] = text
+            if (mine != round || state.value.materials.none { it.id == material && it.readable && it.digest == allowed.digest })
+                return Result(problem = Research.GONE)
+            texts[material] = text
             Result(text)
         } catch (problem: ReadingProblem) {
             session.check(problem, connection)
@@ -666,8 +686,34 @@ class ResearchFile internal constructor(private val research: Research, val id: 
     /** The words that a proof stands for, read from the material. */
     suspend fun quote(proof: Proof): String? {
         val material = proof.material ?: return null
-        if (!material.readable) return material.excerpts[proof.evidence.id]
+        if (!material.readable) return null
         return text(material.id).text?.let { ResearchPlaces.quote(it, proof.position) }
+    }
+
+    data class Match(val link: String, val words: String)
+
+    /** Literal local retrieval, ranked by shared words. Never fall through to service material. */
+    suspend fun matchQuotes(thesis: String, query: String, scope: String, opposing: Boolean): List<Match> {
+        if (!Research.isOnPhone(id) || query.isBlank()) return emptyList()
+        val words = Regex("[一-龥]+|[A-Za-z0-9]+").findAll(query.take(240).lowercase()).flatMap {
+            val token = it.value
+            if (token.first() in '一'..'龥' && token.length > 1) token.windowed(2).asSequence() else sequenceOf(token)
+        }.distinct().toList()
+        if (words.isEmpty()) return emptyList()
+        val matches = mutableListOf<Pair<Int, Match>>()
+        for (proof in state.value.proofs("thesis", thesis)) {
+            val source = proof.material?.takeIf { it.readable } ?: continue
+            if (opposing && proof.relation != "opposes") continue
+            if (!(source.title + " " + source.origin).contains(scope.trim(), true)) continue
+            val quote = quote(proof) ?: continue
+            val score = withContext(session.background) {
+                val content = (source.title + " " + quote).lowercase()
+                words.count { it in content }
+            }
+            if (score > 0) matches.add(score to Match(proof.link.id, quote))
+        }
+        val live = state.value.proofs("thesis", thesis).filter { it.material?.readable == true }.mapTo(hashSetOf()) { it.link.id }
+        return matches.sortedByDescending { it.first }.map { it.second }.filter { it.link in live }.take(10)
     }
 
     // Changes
@@ -726,12 +772,46 @@ class ResearchFile internal constructor(private val research: Research, val id: 
     }
 
     /** Keeps the status, the next day and the reason of a review together. Everything else stays as the latest version has it. */
-    suspend fun review(thesis: ResearchRecord, status: String, next: LocalDate?, reason: String): String? {
+    suspend fun judgementHistory(thesis: String): List<ResearchRecord>? {
+        if (!Research.isOnPhone(id)) return null
+        return withContext(session.background) { session.library?.studies?.judgementHistory(id, thesis) }
+    }
+
+    /** Change just the review date. A reschedule must preserve reasons, signals and ownership. */
+    suspend fun reschedule(thesis: ResearchRecord, date: LocalDate?): String? {
+        val now = state.value
+        if (!Research.isOnPhone(id) || !mayReview(thesis) || !now.isActive(thesis) ||
+            now.record("thesis", thesis.id)?.rev != thesis.rev) return "判断已变化，请重新打开。"
+        if (date != null && date.toString() <= now.today) return "请选以后的日期。"
+        val data = thesis.data ?: return "判断已删除。"
+        if (thesis.text("nextReview") == date?.toString().orEmpty()) return null
+        // PhoneResearch requires a reason on every update, including an initial date-only edit.
+        val kept = if ("reason" in data) data else data + ("reason" to JsonPrimitive("调整复核日期"))
+        return write("reschedule\u0000${thesis.id}\u0000${thesis.rev}\u0000$date") {
+            listOf(ResearchChange("thesis", thesis.id, thesis.rev, if (date == null) kept - "nextReview" else kept + ("nextReview" to JsonPrimitive(date.toString()))))
+        }
+    }
+
+    suspend fun keepJudgement(thesis: ResearchRecord, reason: String): String? {
+        val now = state.value
+        if (!Research.isOnPhone(id) || !mayReview(thesis) || now.record("thesis", thesis.id)?.rev != thesis.rev ||
+            now.project?.hasDiary != true) return "当前判断无法记录日记，请重新打开。"
+        if (reason.isBlank() || isTooLong(reason, 2000)) return "请写 1 至 2000 字的理由。"
+        return addDiary("保留判断 · ${thesis.text("statement")}\n${reason.trim()}", now.project.actions.first())
+    }
+
+    suspend fun review(thesis: ResearchRecord, status: String, next: LocalDate?, reason: String, statement: String? = null): String? {
+        if (!mayReview(thesis)) return "当前判断或引用已经不可用。"
+        if (statement != null) {
+            if (!Research.isOnPhone(id) || !mayReview(thesis)) return "这条判断暂时不能修订。"
+            if (words(statement) == null || isTooLong(statement, 2000)) return "请填写 1 至 2000 字的判断。"
+        }
         val why = words(reason) ?: return "请写下理由。"
         if (isTooLong(reason, 2000)) return "理由最多2000字。"
         val data = thesis.data ?: return "判断已被删除。"
-        return write(listOf("review", thesis.id, thesis.rev, status, next, reason.trim()).joinToString("\u0000")) {
-            val rest = data - setOf("signal", "nextReview")
+        return write(listOf("review", thesis.id, thesis.rev, status, next, reason.trim(), statement?.trim()).joinToString("\u0000")) {
+            val revised = if (statement == null) data else data + ("statement" to JsonPrimitive(statement.trim()))
+            val rest = revised - setOf("signal", "nextReview")
             listOf(ResearchChange("thesis", thesis.id, thesis.rev, rest + tidy("status" to JsonPrimitive(status), "reason" to why, "nextReview" to next?.let { JsonPrimitive(it.toString()) })))
         }
     }

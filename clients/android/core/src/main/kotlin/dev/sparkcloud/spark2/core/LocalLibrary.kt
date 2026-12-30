@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -38,23 +39,30 @@ class Clip(
     val id: String = UUID.randomUUID().toString(),
     /** The title is only what stood beside the link, so the one of the page is better. */
     val isGuess: Boolean = false,
+    /** Explicit manual episode capture, independent of subscription status. */
+    val podcast: String? = null,
+    val selection: Boolean = false,
+    val studyPlaylist: Boolean = false,
 ) {
+    val linkOnly get() = !selection && address != null && text.isEmpty() && files.isEmpty() && podcast == null
     /** The text of the document. A page that was not read says so, so its link is never taken for the whole article. */
     internal val body: String
         get() {
             val parts = mutableListOf<String>()
             if (remark.isNotEmpty()) parts += remark
-            if (text.isNotEmpty()) parts += if (address == null) text else text.split("\n").joinToString("\n") { "> $it" }
+            if (text.isNotEmpty()) parts += if (address == null || !selection && text.length > 200) text else text.split("\n").joinToString("\n") { "> $it" }
             if (address != null) {
                 parts += "原网页：$address"
-                if (text.isEmpty()) parts += LocalLibrary.PLACEHOLDER
+                if (text.isEmpty() && files.isEmpty()) parts += LocalLibrary.PLACEHOLDER
             }
             parts += files.map { "![[${it.name}]]" }
             return parts.joinToString("\n\n")
         }
 }
 
-class NamedFile(val name: String, val data: ByteArray)
+class NamedFile(val name: String, val data: ByteArray) {
+    val isPdf get() = name.endsWith(".pdf", true) && Paper.isPdf(data)
+}
 
 /**
  * 「本机资料库」: the person's own materials on this phone, for which no service is needed.
@@ -67,6 +75,7 @@ class NamedFile(val name: String, val data: ByteArray)
 class LocalLibrary(val root: File, private val context: CoroutineContext = Dispatchers.IO, private val relatedBoundaries: (String) -> Set<Int> = Related::boundaries, private val clock: () -> Long = { System.currentTimeMillis() / 1000 }) {
     class Problem(val kind: Kind) : Exception(kind.words) {
         enum class Kind(val words: String) {
+            DUPLICATE("这个网页已收录，请打开已存文章。"),
             CLOSED("本机资料库暂时读不出来，内容仍在这台设备上。请稍后再试。"),
             DISK("没有存进本机资料库。请检查剩余空间后重试。"),
             MISSING("这一篇在这台设备上的文件不完整。"),
@@ -115,8 +124,11 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val published: Long? = null,
         /** The digest of the collected item that it was made of. */
         val collected: String? = null,
+        val excerptOnly: Boolean = false,
         /** The subscription that brought it, and what the source says about it. */
         val feed: String? = null,
+        val singleEpisode: Boolean = false,
+        val studyPlaylist: Boolean = false,
         val seconds: Int? = null,
         val audio: String? = null,
         val video: String? = null,
@@ -292,9 +304,22 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     // Collecting
 
     /** The article that came from the same page, unless it lies in the trash. */
+    private fun matchingPaper(file: NamedFile): Entry? {
+        val sum = fingerprint(file.data)
+        return entries.values.firstOrNull { row ->
+            !row.archived && row.isPaper && row.files.firstOrNull { it.name.endsWith(".pdf", true) }?.digest == sum &&
+                File(File(folder(row.id), "files"), sum).isFile
+        }
+    }
+
+    suspend fun existingPaper(file: NamedFile): ShelfItem? = work {
+        if (!file.isPdf) null else matchingPaper(file)?.let { row(it, null) }
+    }
+
     suspend fun known(address: String): ShelfItem? = work {
         val page = WebAddress.identity(address)
-        entries.values.firstOrNull { !it.archived && it.link != null && WebAddress.identity(it.link) == page }?.let { row(it, null) }
+        entries.values.asSequence().filter { !it.archived && !it.excerptOnly && it.link != null && WebAddress.identity(it.link) == page }
+            .maxWithOrNull(compareBy<Entry> { it.page == null }.thenBy { it.updated })?.let { row(it, null) }
     }
 
     internal suspend fun item(id: String, state: State? = null): ShelfItem? = work { entries[id]?.takeIf { !it.archived }?.let { row(it, state) } }
@@ -303,15 +328,41 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     suspend fun collect(clip: Clip): String = collect(clip, keepBody = false)
 
     /** Restores a complete article whose body already describes its attachments. */
-    internal suspend fun collect(clip: Clip, keepBody: Boolean): String {
+    internal data class Original(val id: String, val rev: Int, val address: String)
+
+    internal suspend fun collect(clip: Clip, keepBody: Boolean, original: Original? = null, protectLink: Boolean = false): String {
+        if (clip.selection && !SparkText.hasVisibleText(clip.text)) throw Problem(Problem.Kind.EMPTY)
         if (clip.files.size > MOST_FILES) throw Problem(Problem.Kind.TOO_MANY)
         if (clip.files.sumOf { it.data.size.toLong() } + clip.text.length > MOST_BYTES) throw Problem(Problem.Kind.TOO_LARGE)
         if (clip.address == null && clip.files.isEmpty() && !SparkText.hasVisibleText(clip.text)) throw Problem(Problem.Kind.EMPTY)
         val names = safeNames(clip.files.map { it.name })
-        val named = Clip(clip.title, clip.address, clip.text, clip.remark, clip.files.zip(names) { file, name -> NamedFile(name, file.data) }, clip.id, clip.isGuess)
+        val named = Clip(clip.title, clip.address, clip.text, clip.remark, clip.files.zip(names) { file, name -> NamedFile(name, file.data) }, clip.id, clip.isGuess, selection = clip.selection)
         return work {
+            if (original != null) {
+                val old = entries[original.id]
+                if (old == null || old.archived || old.rev != original.rev || old.category != "剪藏" ||
+                    old.link?.let(WebAddress::encrypted) != original.address || clip.address != original.address)
+                    throw Problem(Problem.Kind.CHANGED)
+            }
+            if (protectLink && clip.address != null && clip.linkOnly) {
+                val key = WebAddress.identity(clip.address)
+                if (entries.values.any { !it.archived && !it.excerptOnly && it.link != null && WebAddress.identity(it.link) == key && it.id != clip.id })
+                    throw Problem(Problem.Kind.DUPLICATE)
+            }
             // A PDF alone is a paper, as in Spark 1.0. Beside words or other files it belongs to a note.
             val paper = names.singleOrNull()?.takeIf { clip.address == null && clip.text.isEmpty() && it.endsWith(".pdf", ignoreCase = true) }
+            if (paper != null && named.files.single().isPdf) {
+                matchingPaper(named.files.single())?.let {
+                    if (clip.remark.isNotBlank()) throw Problem(Problem.Kind.DUPLICATE)
+                    return@work it.id
+                }
+            }
+            val podcast = clip.podcast?.trim()?.take(200)?.takeIf { it.isNotEmpty() && clip.address != null && clip.files.isEmpty() }
+            if (podcast != null) entries.values.firstOrNull { !it.excerptOnly && !it.archived && it.link != null &&
+                WebAddress.identity(it.link) == WebAddress.identity(clip.address!!) }?.let {
+                if (it.singleEpisode && it.source == podcast && it.title == clip.title.trim()) return@work it.id
+                throw Problem(Problem.Kind.DUPLICATE)
+            }
             val title = clip.title.trim().firstPoints(TITLE_LIMIT)
             val words = if (keepBody && names == clip.files.map { it.name }) clip.text else named.body
             val mark = digest(title, words)
@@ -325,9 +376,10 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             }
             create(Entry(id = id, title = title, rev = 1, created = clock(), updated = clock(),
                          // The words of a video are not on its page.
-                         category = if (paper != null) Paper.CATEGORY else if (clip.address == null) "随手记" else "剪藏", source = clip.address?.let(WebAddress::host).orEmpty().take(200),
-                         summary = excerpt(body), files = named.files.map(::attached), page = (paper?.let { "file:$it" } ?: clip.address?.takeIf { clip.text.isEmpty() && WebAddress.video(it) == null })?.let { Entry.Page(it, guess = title.takeIf { clip.isGuess }) },
-                         link = clip.address, collected = mark), body, named.files.map { it.data })
+                         category = if (podcast != null) "播客" else if (paper != null) Paper.CATEGORY else if (clip.address == null) "随手记" else "剪藏",
+                         source = podcast ?: clip.address?.let(WebAddress::host).orEmpty().take(200), singleEpisode = podcast != null, studyPlaylist = podcast != null && clip.studyPlaylist,
+                         summary = excerpt(body), files = named.files.map(::attached), page = (paper?.let { "file:$it" } ?: clip.address?.takeIf { clip.text.isEmpty() && clip.files.isEmpty() && WebAddress.video(it) == null })?.let { Entry.Page(it, guess = title.takeIf { clip.isGuess }) },
+                         link = clip.address, collected = mark, excerptOnly = !keepBody && (clip.selection || clip.files.isNotEmpty() && clip.text.isEmpty())), body, named.files.map { it.data })
             id
         }
     }
@@ -344,8 +396,11 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                (listOf(WORDS) + MADE).mapNotNull { name -> try { File(folder(id), name).contents() } catch (_: IOException) { null }?.let { name to it } }.toMap()).id
     }
 
-    /** Takes in what a subscription brought. Null when it is there already. */
-    internal suspend fun take(item: FeedItem, of: Feed, at: Long): String? = work {
+    internal suspend fun uncollected(items: List<FeedItem>, of: Feed): List<FeedItem> = work {
+        items.filterNot { alreadyCollected(it, of) }
+    }
+
+    private fun alreadyCollected(item: FeedItem, of: Feed): Boolean {
         val id = "feed-" + FeedItem.stamp(of.id + "\n" + item.stamp)
         val link = item.link.ifEmpty { null }
         val title = item.title.firstPoints(TITLE_LIMIT)
@@ -353,12 +408,21 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         fun isFrom(old: Entry, site: String?) = old.feed == null || old.feed == of.id || old.from.isEmpty() || old.from.any { WebAddress.owner(it) == site }
         fun isTrue(old: Entry) = WebAddress.owner(link!!).let { WebAddress.owner(of.address) != it || isFrom(old, it) }
         // The person may have collected the page before, or had the same subscription. One that cannot be read is there too.
-        val isKnown = id in entries || folder(id).exists() || entries.values.any {
+        return  id in entries || folder(id).exists() || entries.values.any {
+            (item.uniqueEpisodePage && link != null && it.singleEpisode && it.link == link &&
+                it.source.trim().equals(of.title.trim(), ignoreCase = true)) ||
             item.hasOwnLink && link != null && it.link == link && isTrue(it) || item.audio.isNotEmpty() && it.audio == item.audio && isFrom(it, WebAddress.owner(of.address)) ||
                 // A show that moves gives its episodes new marks and new addresses.
                 item.isEpisode && item.published != null && it.feed == of.id && it.published == item.published && it.title == title
         }
-        if (isKnown) return@work null
+    }
+
+    /** Takes in what a subscription brought. Null when it is there already. */
+    internal suspend fun take(item: FeedItem, of: Feed, at: Long): String? = work {
+        val id = "feed-" + FeedItem.stamp(of.id + "\n" + item.stamp)
+        val link = item.link.ifEmpty { null }
+        val title = item.title.firstPoints(TITLE_LIMIT)
+        if (alreadyCollected(item, of)) return@work null
         val page = link?.takeIf { !item.isWhole }
         // Many shows name themselves as the author.
         val facts = ArticleFacts(item.author.takeIf { it.isNotEmpty() && it != of.title }, item.published, item.seconds.takeIf { it > 0 })
@@ -391,6 +455,38 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     internal suspend fun unread(sources: Set<String>, own: Map<String, State>, guests: Guests.Snapshot?): List<String> = work {
         val states = lists(own, guests).second
         present().filter { it.source in sources && states[it.id]?.read != true }.map { it.id }
+    }
+
+    data class BrowsingOptions(val years: List<Int>, val sources: List<ShelfFacets.Count>, val count: Int, val limited: Boolean = false)
+
+    private fun Entry.collectedOn(): java.time.LocalDate {
+        val time = created.coerceIn(-62135596800L, 253402300799L)
+        return java.time.Instant.ofEpochSecond(time).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    }
+
+    private fun Entry.inScope(year: Int?, month: Int?, opened: Boolean?, state: State?): Boolean {
+        if (opened != null && opened != (state?.opened != null)) return false
+        if (year == null && month == null) return true
+        val date = collectedOn()
+        return (year == null || date.year == year) && (month == null || date.monthValue == month)
+    }
+
+    internal suspend fun browsingOptions(own: Map<String, State>, guests: Guests.Snapshot?, scope: ShelfFilter): BrowsingOptions = work {
+        val (library, states) = lists(own, guests)
+        val input = JsonObject(scope.copy(year = null, month = null, opened = null, source = "").payload.mapValues { JsonPrimitive(it.value) })
+        val rows = chosen(input, library, states, ShelfOrder.NEWEST)
+        val years = rows.map { it.collectedOn().year }.distinct().sortedDescending()
+        val matching = rows.filter { it.inScope(scope.year, scope.month, scope.opened, states[it.id]) }
+        val sources = matching.asSequence().filter { it.source.isNotBlank() }
+            .groupingBy { it.source }.eachCount().map { ShelfFacets.Count(it.key, it.value) }
+            .sortedWith(compareByDescending<ShelfFacets.Count> { it.count }.thenBy { it.name })
+        BrowsingOptions(years, sources, matching.count { scope.source.isEmpty() || it.source == scope.source })
+    }
+
+    internal suspend fun informationSources(own: Map<String, State>, guests: Guests.Snapshot?): List<ShelfFacets.Count> = work {
+        val (library, states) = lists(own, guests)
+        library.present().filter { it.category == "信息" && it.source.isNotBlank() }.groupBy { it.source }
+            .map { (name, rows) -> ShelfFacets.Count(name, rows.size, rows.count { states[it.id]?.read != true }) }
     }
 
     internal suspend fun tallies(own: Map<String, State>, guests: Guests.Snapshot?): Map<String, Tally> = work {
@@ -1410,7 +1506,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         // Seen in the list, or an empty article would only be found days later.
         summary = entry.page?.let { page -> page.reason?.let { "没有取到正文：$it" } ?: "正文还没有取到" } ?: entry.summary,
         read = state?.read == true, starred = state?.starred == true, later = state?.later == true, notes = state?.notes ?: 0,
-        author = entry.author, published = entry.published, link = entry.link, track = entry.track, number = entry.number)
+        author = entry.author, published = entry.published, link = entry.link, track = entry.track, number = entry.number,
+        singleEpisode = entry.singleEpisode, studyPlaylist = entry.singleEpisode && entry.studyPlaylist, pdfName = entry.files.firstOrNull { it.name.endsWith(".pdf", true) }?.name)
 
     private fun present(order: ShelfOrder = ShelfOrder.NEWEST): List<Entry> = ordered.getOrPut(order) { entries.values.filter { !it.archived }.sortedWith(sorting(order)) }
 
@@ -1431,10 +1528,15 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val source = input.word("source")
         val list = input.word("list")
         val tag = input.word("tag")
+        val year = input.word("year").toIntOrNull()
+        val month = input.word("month").toIntOrNull()
+        val opened = input.word("opened").toBooleanStrictOrNull()
+        val format = input.word("paperFormat")
         val fold = input.word("fold").takeIf { it.isNotEmpty() }?.let { decodeOrNull<Where>(it) }
         return lists.present(order).filter { entry ->
             val state = states[entry.id]
-            entry.updated >= today && (category.isEmpty() || entry.category == if (category == ShelfFilter.UNCATEGORIZED) "" else category) &&
+            entry.inScope(year, month, opened, state) && (format.isEmpty() || (entry.files.any { it.name.endsWith(".pdf", true) } == (format == "PDF"))) &&
+                entry.updated >= today && (category.isEmpty() || entry.category == if (category == ShelfFilter.UNCATEGORIZED) "" else category) &&
                 (source.isEmpty() || entry.source == source) && (fold == null || fold.matches(Organizer.subject(entry, null))) &&
                 // As the topics count them.
                 (tag.isEmpty() || tag in state?.tags.orEmpty() && entry.page == null && entry.category !in SUMMARIES && !Guests.key(entry.id).isAway) && when (list) {
@@ -1478,7 +1580,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         // The service looked through its own texts.
         val also = (input["also"] as? JsonArray)?.mapNotNullTo(HashSet()) { lists.names[it.jsonPrimitive.content] }.orEmpty()
         // The best results come first, whatever the list was sorted by. Otherwise the newest could be cut off.
-        val (named, rest) = work { chosen(input, lists, states, ShelfOrder.NEWEST) }.partition { words.stand(it.title) }
+        val order = ShelfOrder.entries.firstOrNull { it.key == input.word("order") } ?: ShelfOrder.NEWEST
+        val (named, rest) = work { chosen(input, lists, states, order) }.partition { words.stand(it.title) || words.stand(it.source) }
         val found = mutableListOf<Pair<Entry, ShelfHit?>>()
         fun look(entry: Entry, body: String?): ShelfHit? {
             val state = states[entry.id]

@@ -124,6 +124,19 @@ class Connection internal constructor(
     val hasLists get() = info.library?.lists == true
     val hasBrief get() = info.library?.brief == true
 
+    /** A reader must not replace the search, sort or paging state of its parent shelf. */
+    fun contextList(filter: ShelfFilter) = ShelfList(this, filter)
+
+    suspend fun browsingOptions(scope: ShelfFilter, term: String): LocalLibrary.BrowsingOptions? {
+        val base = library?.browsingOptions(store.freshStates(), guests?.snapshot(), scope) ?: return null
+        if (term.isBlank()) return base
+        val page = client.shelf(query = term.trim(), filter = scope.copy(source = ""))
+        val counts = page.items.mapNotNull { it.source?.takeIf(String::isNotBlank) }.groupingBy { it }.eachCount()
+        val sources = counts.map { ShelfFacets.Count(it.key, it.value) }.sortedByDescending { it.count }
+        val count = if (scope.source.isBlank()) page.items.size else counts[scope.source] ?: 0
+        return base.copy(sources = sources, count = count, limited = page.isCut || page.next != null || guests != null)
+    }
+    suspend fun informationSources() = library?.informationSources(store.freshStates(), guests?.snapshot()).orEmpty()
     fun list(filter: ShelfFilter): ShelfList = lists.getOrPut(filter) { ShelfList(this, filter) }
 
     private val searches = mutableMapOf<Pair<String, ShelfFilter>, ShelfList>()
@@ -325,6 +338,14 @@ class Connection internal constructor(
     /** A change that has begun is finished, also when its screen closes meanwhile. */
     internal suspend fun <T> whole(run: suspend CoroutineScope.() -> T): T = withContext(NonCancellable, run)
 
+    suspend fun focusExcerpt(item: ShelfItem): String {
+        item.summary?.takeIf { it.isNotBlank() }?.let { return it }
+        if (item.key.isAway || item.kind != ResourceKind.DOC || library == null) return ""
+        return try {
+            LocalLibrary.excerpt(library.content(item.id).body)
+        } catch (_: LocalLibrary.Problem) { "" }
+    }
+
     /** An item with the choices made on this phone since the list was read. */
     fun merged(item: ShelfItem): ShelfItem {
         val guests = guests
@@ -373,7 +394,7 @@ class Connection internal constructor(
     /** Stores something and starts to read its page. Returns the new article. */
     suspend fun collect(clip: Clip, later: Boolean = false): String = whole {
         val library = library ?: throw LocalLibrary.Problem(LocalLibrary.Problem.Kind.CLOSED)
-        val id = library.collect(clip)
+        val id = library.collect(clip, keepBody = false, protectLink = true)
         if (later) set(ReadingFlag.LATER, true, ShelfItem.Key(ResourceKind.DOC, id))
         refreshLists()
         clipper?.run()
@@ -465,8 +486,8 @@ class Standalone internal constructor(val library: LocalLibrary, val reader: Pag
                                       /** Null when this device cannot write down what is said. */ internal val listener: Listener? = null,
                                       internal val tools: SiteTools = SiteTools.None) {
     /** [isOffline] tells a missing network from a site that does not answer. */
-    constructor(library: LocalLibrary, reader: PageReader, fitter: PictureFitter, keys: ModelKeys, listener: Listener?, tools: SiteTools, isOffline: () -> Boolean) :
-        this(library, reader, WebLoader.network, fitter, Web(isOffline), keys, ModelClient.network(isOffline), listener, tools)
+    constructor(library: LocalLibrary, reader: PageReader, fitter: PictureFitter, keys: ModelKeys, listener: Listener?, tools: SiteTools, feedReader: WebLoader? = null, isOffline: () -> Boolean) :
+        this(library, reader, WebLoader.network, fitter, feedReader?.let { reader -> FeedSource.Load { url, _, _ -> WebLoader.Answer(reader.load(url, null), url) } } ?: Web(isOffline), keys, ModelClient.network(isOffline), listener, tools)
 
     private class Web(private val isOffline: () -> Boolean) : FeedSource.Load {
         override suspend fun load(address: String, body: String?, mark: String?) = load(address, body, mark, emptyMap())

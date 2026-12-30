@@ -21,13 +21,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -144,12 +141,12 @@ internal fun VersionCapsule(/** Null when there is only the edited text. */ isSa
     Box {
         Row(Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = "换一个版本") { open = true }.heightIn(min = 48.dp).padding(vertical = 8.dp).floating(5.dp).heightIn(min = 32.dp).padding(horizontal = 14.dp),
             Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-            Text(if (isSaid != null) (if (isSaid) "文字记录" else "整理稿") else if (parts.isNotEmpty()) "原文" else (versions.firstOrNull { it.key == now } ?: versions[0]).title, style = Spark.meta, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (isSaid != null) (if (isSaid) "文字记录" else "整理稿") else if (parts.isNotEmpty()) "原文" else (versions.firstOrNull { it.key == now } ?: versions[0]).title, style = Spark.meta, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon(painterResource(R.drawable.down), null, Modifier.size(13.dp), Spark.colors.muted)
         }
         DropdownMenu(open, { open = false }, containerColor = Spark.colors.bar) {
             @Composable
-            fun entry(title: String, isChosen: Boolean, run: () -> Unit) = DropdownMenuItem({ Text(title, fontWeight = if (isChosen) FontWeight.SemiBold else FontWeight.Normal) }, { open = false; run() }, Modifier.semantics { selected = isChosen },
+            fun entry(title: String, isChosen: Boolean, run: () -> Unit) = DropdownMenuItem({ Text(title, fontWeight = if (isChosen) FontWeight.Medium else FontWeight.Normal) }, { open = false; run() }, Modifier.semantics { selected = isChosen },
                 trailingIcon = if (isChosen) ({ Icon(painterResource(R.drawable.check), null, Modifier.size(18.dp), Spark.colors.accent) }) else null)
             if (isSaid != null) {
                 entry("整理稿", !isSaid) { say(false) }
@@ -178,17 +175,17 @@ internal fun StarButton(connection: Connection, page: ReaderPage) {
 @Composable
 internal fun StyleButton(run: () -> Unit) = Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = run).semantics { contentDescription = "阅读与外观" }, Alignment.Center) {
     // The letters are a picture here, and do not grow with the others.
-    Text("Aa", Modifier.clearAndSetSemantics {}, fontSize = 18.sp / LocalDensity.current.fontScale, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    Text("Aa", Modifier.clearAndSetSemantics {}, fontSize = 18.sp / LocalDensity.current.fontScale, fontWeight = FontWeight.Medium, maxLines = 1)
 }
 
 /** The three things that are needed while reading. Everything else is behind 「更多操作」. */
 @Composable
 internal fun ToolBar(connection: Connection, page: ReaderPage, /** Null where the text has no parts. */ middle: String?, style: () -> Unit, contents: () -> Unit, modifier: Modifier) {
-    val bottom = maxOf(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(), 12.dp)
+    val bottom = maxOf(readerBottomInset(), 12.dp)
     Row(modifier.widthIn(max = 562.dp).fillMaxWidth().padding(start = 21.dp, end = 21.dp, bottom = bottom), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Box(Modifier.floating(9.dp)) { StyleButton(style) }
         if (middle != null) Box(Modifier.floating(9.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "打开目录", onClick = contents).heightIn(min = 48.dp).padding(horizontal = 22.dp), Alignment.Center) {
-            Text(middle, style = Spark.note, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(middle, style = Spark.note, fontWeight = FontWeight.Medium, maxLines = 1)
         }
         if (connection.canChoose(page.listed)) Box(Modifier.floating(9.dp)) { StarButton(connection, page) } else Box(Modifier.size(48.dp))
     }
@@ -200,7 +197,7 @@ internal fun MarkCapsule(joined: ReaderPage.Joined, canNote: Boolean, modifier: 
     Row(modifier.floating(9.dp).pointerInput(Unit) { detectTapGestures {} }.semantics { liveRegion = LiveRegionMode.Polite }.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         @Composable
         fun entry(name: String, run: () -> Unit) = Box(Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = run).heightIn(min = 48.dp).padding(horizontal = 14.dp), Alignment.Center) {
-            Text(name, color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.SemiBold)
+            Text(name, color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.Medium)
         }
         if (canNote) entry(if (joined.note.isEmpty()) "写批注" else "看批注", note)
         if (joined.quote != null) entry("拷贝", copy)
@@ -213,9 +210,9 @@ internal fun digestStyle(look: ReadingLook, font: FontFamily?) = TextStyle(fontS
 @Composable
 internal fun DigestBar(/** Null when it cannot be folded. */ isOpen: Boolean?, turn: () -> Unit) =
     Row((if (isOpen == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = if (isOpen) "收起摘要" else "展开摘要", onClick = turn)).fillMaxWidth().heightIn(min = BAR), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        Heading("摘要", Spark.note.copy(fontWeight = FontWeight.SemiBold))
+        Heading("摘要", Spark.note.copy(fontWeight = FontWeight.Medium))
         if (isOpen != null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (isOpen) "收起" else "展开", color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.SemiBold)
+            Text(if (isOpen) "收起" else "展开", color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.Medium)
             Icon(painterResource(R.drawable.down), null, Modifier.size(14.dp).rotate(if (isOpen) 180f else 0f), Spark.colors.accent)
         }
     }
@@ -223,7 +220,7 @@ internal fun DigestBar(/** Null when it cannot be folded. */ isOpen: Boolean?, t
 /** One sentence and four lines of what follows. */
 @Composable
 internal fun FoldedDigest(digest: Digest, style: TextStyle, open: () -> Unit) = Column(Modifier.fillMaxWidth().clickable(onClickLabel = "展开摘要", onClick = open), Arrangement.spacedBy(10.dp)) {
-    digest.sentence?.let { Text(it, style = style, fontWeight = FontWeight.SemiBold) }
+    digest.sentence?.let { Text(it, style = style, fontWeight = FontWeight.Medium) }
     if (digest.rest.isNotEmpty()) Text(digest.rest, style = style, maxLines = 4, overflow = TextOverflow.Ellipsis)
 }
 
@@ -234,7 +231,7 @@ internal fun HalfSheet(title: String, close: () -> Unit, content: @Composable ()
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.5f).pointerInput(Unit) {}.background(Spark.colors.paper).navigationBarsPadding()) {
             HorizontalDivider(color = Spark.colors.rule)
             Row(Modifier.fillMaxWidth().padding(horizontal = 21.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Text(title, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold)
+                Text(title, Modifier.semantics { heading() }, fontWeight = FontWeight.Medium)
                 PlainButton("完成", run = close)
             }
             content()
@@ -321,7 +318,7 @@ internal fun Recommended(kin: List<Kin>, open: (ShelfItem.Key) -> Unit) = Column
     Box(Modifier.padding(top = 24.dp, bottom = 4.dp)) { Heading("相关推荐") }
     kin.forEach { one ->
         Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { open(one.item.key) }.padding(top = 13.dp)) {
-            Text(one.item.title, style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(one.item.title, style = Spark.strongRow, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Text("同样涉及" + one.words.joinToString("、"), Modifier.padding(top = 3.dp), Spark.colors.muted, style = Spark.note)
             Meta(listOfNotNull(one.item.category, one.item.source, shortDay(one.item.updated)).filter { it.isNotEmpty() }.distinct().joinToString("，"), Modifier.padding(top = 6.dp, bottom = 14.dp))
             HorizontalDivider(color = Spark.colors.rule)
@@ -340,7 +337,7 @@ internal fun <T> Segments(all: List<T>, now: T, title: (T) -> String, choose: (T
             Box(Modifier.heightIn(min = 48.dp).selectable(chosen, role = Role.Tab) { choose(one) }.padding(3.dp)
                     .clip(RoundedCornerShape(6.dp)).background(if (chosen) Spark.colors.segment else Spark.colors.side)
                     .heightIn(min = 42.dp).padding(horizontal = 18.dp), Alignment.Center) {
-                Text(title(one), color = if (chosen) Spark.colors.accent else Spark.colors.muted, fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium)
+                Text(title(one), color = if (chosen) Spark.colors.accent else Spark.colors.muted, fontWeight = if (chosen) FontWeight.Medium else FontWeight.Normal)
             }
         }
     }

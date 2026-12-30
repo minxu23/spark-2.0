@@ -8,7 +8,6 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
-import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -29,13 +28,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import dev.sparkcloud.spark2.core.LocalLibrary
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,26 +61,9 @@ fun WebScreen(page: ReaderPage, /** Always an encrypted one. The browser gets th
     val context = LocalContext.current
     val app = context.applicationContext as SparkApp
     val appearance = app.appearance
-    // Null until the text was read, and the whole page stands in for one that has none.
-    var text by remember(address) { mutableStateOf<Pair<String, ReaderPage.State>?>(null) }
-    var why by remember(address) { mutableStateOf<String?>(null) }
-    var isWhole by rememberSaveable(address) { mutableStateOf(false) }
-    var tries by remember(address) { mutableIntStateOf(0) }
-    LaunchedEffect(address, tries) {
-        why = null
-        try {
-            val found = PageCapture(app).read(address)
-            text = found.title to page.glance(found)
-        } catch (_: PageReader.Offline) {
-            why = "没有网络，联网后再打开。"
-        } catch (_: PageReader.Refused) {
-            isWhole = true
-            why = "没有提取到正文，可以看「网页」。"
-        } catch (_: IOException) {
-            isWhole = true
-            why = "没有提取到正文，可以看「网页」。"
-        }
-    }
+    var offline by remember(page, address) { mutableStateOf(PageCapture(app).isOffline) }
+    var browser by remember(page, address) { mutableStateOf<WebView?>(null) }
+    var navigation by remember(page, address) { mutableIntStateOf(0) }
     BackHandler(onBack = close)
     val dark = isNight()
     val colors = colors(appearance.palette, appearance.style.sheet, dark)
@@ -87,13 +72,18 @@ fun WebScreen(page: ReaderPage, /** Always an encrypted one. The browser gets th
         Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.paper).safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 21.dp, end = 21.dp, top = 6.dp, bottom = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Buttons { BackButton(close) }
-                Segments(listOf(false, true), isWhole, { if (it) "网页" else "正文" }) { isWhole = it }
+                Segments(listOf(false, true), true, { if (it) "网页" else "正文" }) { if (!it) close() }
                 Buttons { PictureButton(R.drawable.out, "在浏览器中打开") { context.browse(page.state.value.original ?: address) } }
             }
-            val read = text
-            if (isWhole) SitePage(address)
-            else if (read == null) Page { why?.let { Note(it, "重试") { tries += 1 } } ?: Working("正在提取正文…") }
-            else CompositionLocalProvider(LocalReadingLook provides ReadingLook(appearance.style)) { Extracted(page, ArticleBlock.host(address) ?: address, read.first, read.second) }
+            val shown = browser
+            if (shown != null && page.canCapture && WebAddress.shareable(address)) {
+                val generation = navigation
+                key(page, shown, generation) {
+                    VersionBar(page, address, shown) { browser === shown && navigation == generation }
+                }
+            }
+            if (offline) Note("没有网络", "重试") { offline = PageCapture(app).isOffline }
+            else key(page, address) { SitePage(address, changed = { navigation++ }) { browser = it } }
         }
     }
 }
@@ -109,7 +99,7 @@ internal fun Extracted(page: ReaderPage, /** Where it comes from. */ about: Stri
         item {
             Column(column.padding(bottom = 24.dp), Arrangement.spacedBy(16.dp)) {
                 Meta(about)
-                SelectionContainer { Heading(title.ifEmpty { page.item.title }, Spark.article.copy(fontSize = look.title(1.42f).size.sp, lineHeight = (look.title(1.42f).size * 1.4f).sp)) }
+                SelectionContainer { Heading(title.ifEmpty { page.item.title }, look.titleStyle()) }
             }
         }
         items(rows) { Box(column) { RowView(it, state, page, Bilingual.Language.BOTH, touch) {} } }
@@ -120,10 +110,11 @@ internal fun Extracted(page: ReaderPage, /** Where it comes from. */ about: Stri
 /** The page as its site made it, in its own colours. Nothing of it stays on this phone. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun SitePage(address: String, /** The page asks for a proof, so it keeps its cookies until it closes. */ isProof: Boolean = false, shown: (WebView?) -> Unit = {}) {
+internal fun SitePage(address: String, /** The page asks for a proof, so it keeps its cookies until it closes. */ isProof: Boolean = false, changed: () -> Unit = {}, shown: (WebView?) -> Unit = {}) {
     var isBroken by remember { mutableStateOf(false) }
     if (isBroken) return Page { Note("这个网页在这里打不开。可以重试，或用右上角的按钮在浏览器中打开。", "重试") { isBroken = false } }
     var view by remember { mutableStateOf<WebView?>(null) }
+    val session = remember { mutableStateOf<String?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
     /** In hundredths. Such a page can stay white for half a minute. */
     var progress by remember { mutableIntStateOf(0) }
@@ -132,10 +123,12 @@ internal fun SitePage(address: String, /** The page asks for a proof, so it keep
     AndroidView({ context ->
         try {
             WebView(context).apply {
+                session.value = ArticleBrowser.prepare(this)
+                if (session.value == null) CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 settings.run {
                     javaScriptEnabled = true
-                    domStorageEnabled = true
+                    domStorageEnabled = session.value != null
                     allowFileAccess = false
                     allowContentAccess = false
                     useWideViewPort = true
@@ -156,12 +149,11 @@ internal fun SitePage(address: String, /** The page asks for a proof, so it keep
                         WebAddress.encrypted(url)?.let(view::loadUrl)
                         return true
                     }
-                    override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) { canGoBack = view.canGoBack() }
-                    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) { if (request.isForMainFrame) isBroken = true }
+                    override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) { changed() }
+                    override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) { changed(); canGoBack = view.canGoBack() }
+                    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) { if (request.isForMainFrame) { changed(); isBroken = true } }
                     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { isBroken = true; return true }
                 }
-                if (isProof) ProofCookies.begin() else ProofCookies.apply()
-                CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                 // Without the name of this app, as `PageCapture` does.
                 loadUrl(address, mapOf("X-Requested-With" to ""))
                 view = this
@@ -173,7 +165,53 @@ internal fun SitePage(address: String, /** The page asks for a proof, so it keep
         }
     }, Modifier.fillMaxSize(), onRelease = { old ->
         shown(null)
-        (old as? WebView)?.run { stopLoading(); destroy(); if (isProof) ProofCookies.end() }
-        WebStorage.getInstance().deleteAllData()
+        if (old is WebView) ArticleBrowser.release(old, session.value)
     })
+}
+
+@Composable
+private fun VersionBar(page: ReaderPage, address: String, view: WebView, active: () -> Boolean) {
+    val original = remember { page.state.value.document } ?: return
+    val scope = rememberCoroutineScope()
+    var preview by remember { mutableStateOf<PageReader.Page?>(null) }
+    var message by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val capture = remember { PageCapture(view.context.applicationContext) }
+    fun current() = active() && view.url == address && view.progress == 100 && page.state.value.document?.rev == original.rev
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+        if (message.isNotBlank()) Meta(message)
+        val before = preview
+        if (before != null) {
+            Meta("来自当前页面 · 仅保存已显示部分。原文 ${original.body.length} 字，新版 ${before.text.length} 字。标记留在原文。")
+            val prior = original.body.substringAfter("原网页：" + address, original.body).trim()
+            val offset = prior.commonPrefixWith(before.text).length
+            if (prior == before.text) Meta("正文没有变化") else {
+                Meta("原文 · " + prior.drop(offset).take(70).ifBlank { "（结束）" })
+                Meta("新版 · " + before.text.drop(offset).take(70).ifBlank { "（结束）" })
+            }
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+            if (busy) Meta("处理中…") else {
+                PlainLink(if (before == null) "更新正文" else "另存网页版本") {
+                    if (!busy) scope.launch {
+                        busy = true
+                        message = ""
+                        preview = null
+                        try {
+                            if (!current()) throw PageReader.Refused("请等原网页加载完成后重试。")
+                            val after = capture.visible(view, address)
+                            if (!current() || before != null && (after.title != before.title || after.text != before.text || after.facts != before.facts))
+                                throw PageReader.Refused("网页已变化，请重新预览。")
+                            if (before == null) preview = after
+                            else message = page.saveVersion(address, original.rev, before, ::current)
+                        } catch (e: LocalLibrary.Problem) { message = e.words }
+                        catch (e: PageReader.Refused) { message = e.message.orEmpty() }
+                        catch (_: IOException) { message = "页面暂时无响应，请重试。" }
+                        finally { busy = false }
+                    }
+                }
+                if (before != null) PlainLink("取消") { preview = null }
+            }
+        }
+    }
 }

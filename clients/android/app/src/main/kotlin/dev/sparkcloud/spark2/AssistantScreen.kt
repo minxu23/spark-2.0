@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
 
 /** Which model writes the summaries. The key is stored encrypted and not shown again. [saved] runs after a choice was saved. */
 @Composable
-fun AssistantScreen(assistant: Assistant, saved: () -> Unit, close: () -> Unit) {
+fun AssistantScreen(place: Place, assistant: Assistant, saved: () -> Unit, close: () -> Unit) {
     val state by assistant.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var provider by remember { mutableStateOf(assistant.state.value.choice?.provider ?: ModelChoice.Provider.OPEN_ROUTER) }
@@ -68,7 +68,7 @@ fun AssistantScreen(assistant: Assistant, saved: () -> Unit, close: () -> Unit) 
     }
 
     BackHandler(onBack = close)
-    Sheet("助手与模型", "关闭", close, {
+    PreferencePage(place, "助手与模型", "关闭", close, {
         PlainButton("保存", if (isSame) Spark.colors.muted else Spark.colors.accent) {
             if (isSame) return@PlainButton
             changed()
@@ -79,7 +79,7 @@ fun AssistantScreen(assistant: Assistant, saved: () -> Unit, close: () -> Unit) 
             note = Assistant.Test(problem == null, problem ?: "已保存。")
             if (problem == null) saved()
         }
-    }) {
+    }, enabled = key.isEmpty() && test == null && !removing && !rewriting && (isSame || state.choice == null && model.isBlank() && base.isBlank())) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Heading("模型服务")
             Pills(ModelChoice.Provider.entries.map { it to it.title }, provider) { if (it != provider) fill(it) }
@@ -154,7 +154,7 @@ fun <T> Pills(choices: List<Pair<T, String>>, chosen: T, choose: (T) -> Unit) =
             val on = value == chosen
             Box(Modifier.heightIn(min = 48.dp).selectable(on, role = Role.RadioButton) { choose(value) }.padding(vertical = 5.dp)
                     .chip(on).heightIn(min = 38.dp).padding(horizontal = 14.dp), Alignment.Center) {
-                Text(name, color = if (on) Spark.colors.accent else Spark.colors.ink, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+                Text(name, color = if (on) Spark.colors.accent else Spark.colors.ink, fontWeight = if (on) FontWeight.Medium else FontWeight.Normal)
             }
         }
     }

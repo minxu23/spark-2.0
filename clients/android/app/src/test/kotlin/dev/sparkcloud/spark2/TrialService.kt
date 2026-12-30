@@ -23,6 +23,7 @@ class TrialService : Transport {
     var hasResearch = false
     var takesResearch = false
     private val research = Research()
+    fun revokeTestMaterial() { research.revoked = true }
     private val articles = java.util.Collections.synchronizedMap(sortedMapOf<String, Article>())
 
     fun put(id: String, title: String, body: String, isShared: Boolean = false, owner: String = "owner") { articles[id] = Article(title, body, isShared, owner) }
@@ -101,9 +102,10 @@ class TrialService : Transport {
 
     /** One project of a research, without the rules of the real service. */
     private class Research {
+        @Volatile var revoked = false
         private val today = java.time.LocalDate.now()
         private val records = mutableListOf<JSONObject>()
-        private val texts = mutableMapOf("m1" to "第一季度出货平稳。\n\n主要客户把两家供应商增加到三家，**新供应商**的份额约一成。\n\n后面还有几段。")
+        private val texts = mutableMapOf("m2" to "## 洞见\n份额增长不等于完成认证。\n\n## 核对清单\n交叉检查供货名单。", "m1" to "第一季度出货平稳。\n\n主要客户把两家供应商增加到三家，**新供应商**的份额约一成。\n\n后面还有几段。")
         private val projects = mutableListOf(project("p1", "供应链重组", "competition"))
         private var seq = 0
 
@@ -122,7 +124,7 @@ class TrialService : Transport {
             add("metric", "q1", """{"name":"新供应商份额","unit":"%","scope":"consolidated","span":"single"}""")
             for ((n, value) in listOf(2 to "8.5", 3 to "10.2")) add("observation", "o$n", """{"metric":"q1","period":{"type":"quarter","year":${today.year - 1},"n":$n,"end":"${today.year - 1}-0${n * 3}-30"},"kind":"actual","value":"$value","confirmed":${n == 2}}""")
             add("event", "v1", """{"title":"客户公布年度供应商名单","date":"${today.plusDays(20)}","status":"expected"}""")
-            add("report", "r1", """{"title":"第三季度复核","material":"m1","materials":["m1"],"asOf":"$today"}""")
+            add("report", "r1", """{"title":"第三季度复核","material":"m2","materials":["m1"],"asOf":"$today"}""")
             add("decision", "d1", """{"kind":"diary","action":"track","reason":"等年度名单公布后再看一次。"}""")
         }
 
@@ -130,9 +132,9 @@ class TrialService : Transport {
             "investment_list" -> JSONObject().put("items", JSONArray(projects)).put("next", JSONObject.NULL)
             "investment_today" -> JSONObject().put("items", JSONArray(projects.map { one -> JSONObject().put("id", one.getString("id")).put("name", one.getJSONObject("data").getString("name")).put("due", JSONArray(if (one.getString("id") == "p1") due() else emptyList<Any>())) })).put("next", JSONObject.NULL)
             "investment_get" -> JSONObject().put("project", projects.first { it.getString("id") == input.getString("id") }).put("records", JSONArray(if (input.getString("id") == "p1") records.filter { it.getInt("seq") > input.getInt("since") } else emptyList<Any>())).put("next", JSONObject.NULL).put("view", "")
-                .put("members", JSONArray("""[{"member":"owner","name":"我","active":true},{"member":"other","name":"青禾","active":true}]""")).put("materials", JSONArray(texts.keys.map { JSONObject().put("id", it).put("owner", "owner").put("title", if (it == "m1") "行业周报：供应商名单" else "服务上的文章").put("digest", it).put("readable", true) }))
+                .put("members", JSONArray("""[{"member":"owner","name":"我","active":true},{"member":"other","name":"青禾","active":true}]""")).put("materials", JSONArray(texts.keys.map { JSONObject().put("id", it).put("owner", "owner").put("title", if (it == "m1") "行业周报：供应商名单" else "服务上的文章").put("digest", it).put("readable", !revoked).put("excerpts", JSONObject().put("e1", "不得显示的旧摘录")) }))
                 .put("today", "$today").put("due", JSONArray(due())).put("locked", JSONArray())
-            "investment_material_read" -> JSONObject().put("id", input.getString("material")).put("title", "行业周报：供应商名单").put("body", texts[input.getString("material")]).put("summary", "")
+            "investment_material_read" -> JSONObject().put("id", input.getString("material")).put("title", "行业周报：供应商名单").put("body", texts[input.getString("material")]).put("summary", if (input.getString("material") == "m2") "两家客户启动了新一轮认证。" else "")
             "investment_create" -> { projects += project("p${projects.size + 1}", input.getJSONObject("data").getString("name"), input.getString("kind")); JSONObject().put("id", "p${projects.size}").put("rev", 1) }
             else -> {
                 input.optJSONObject("material")?.let { texts[it.getString("id")] = it.optString("text").ifEmpty { body(it.getJSONObject("source").getString("id")) } }

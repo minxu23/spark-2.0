@@ -34,7 +34,7 @@ fun LibrarySyncQuestion(session: MobileSession) {
     val sync = session.librarySync.collectAsStateWithLifecycle().value ?: return
     val service = session.connection.collectAsStateWithLifecycle().value?.service?.title ?: return
     Panel {
-        Text("让这台手机和 $service 保持一致？", fontWeight = FontWeight.SemiBold)
+        Text("让这台手机和 $service 保持一致？", fontWeight = FontWeight.Medium)
         Text("你收录、改过、整理过的，以及加了星标、稍后再读或笔记的资料，会存到 $service，只有你自己能看到。$service 上你自己的文章也会存到这台手机，先取最近的${LibrarySync.LIMIT}篇，含图片和附件，建议连着无线网络开始。以后联网时自动同步，断开服务后这些资料仍留在本机资料库。")
         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             PlainButton("开始同步") { sync.turn(true) }
@@ -97,7 +97,7 @@ fun NoteSyncQuestion(service: Connection) {
     service.store.stamp.collectAsStateWithLifecycle().value
     if (!service.sync.asks) return
     Panel {
-        Text("现在可以在你的设备之间同步", fontWeight = FontWeight.SemiBold)
+        Text("现在可以在你的设备之间同步", fontWeight = FontWeight.Medium)
         Text("这台手机上有${service.store.noted}篇的划线和笔记。同步后会存到 ${service.service.title}，用同一个账号的手机和平板都能接着读，其他成员看不到。")
         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             PlainButton("开始同步") { service.sync.turn(true) }

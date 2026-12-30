@@ -52,6 +52,24 @@ class LocalLibraryTest {
         fail("not refused: $kind")
     }
 
+    @Test fun independentPdfRetainsOriginalWhenRenamed() = runTest {
+        val library = library()
+        val pdf = NamedFile("source.pdf", "%PDF-1.4\nfirst".toByteArray())
+        val rename = NamedFile("renamed.pdf", pdf.data)
+        val id = library.collect(Clip("资料原文", files = listOf(pdf)))
+        assertEquals(id, library.existingPaper(rename)?.id)
+        assertEquals("source.pdf", library.existingPaper(rename)?.pdfName)
+        assertEquals(id, library.collect(Clip("另一标题", files = listOf(rename))))
+        assertEquals("资料原文", library.item(id)?.title)
+        refused(LocalLibrary.Problem.Kind.DUPLICATE) {
+            library.collect(Clip("资料原文", remark = "这段备注不能丢", files = listOf(rename)))
+        }
+        val other = NamedFile("source.pdf", "%PDF-1.4\nsecond".toByteArray())
+        assertNull(library.existingPaper(other))
+        assertTrue(id != library.collect(Clip("另一份", files = listOf(other))))
+        assertNull(library.existingPaper(NamedFile("empty.pdf", byteArrayOf())))
+    }
+
     @Test fun onlyWhatNothingUsesCanBeTidiedAway() = runTest {
         val library = library()
         val connection = connection(library)

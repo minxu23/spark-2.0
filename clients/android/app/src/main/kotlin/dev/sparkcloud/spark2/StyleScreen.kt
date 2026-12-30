@@ -53,15 +53,21 @@ import kotlinx.coroutines.launch
 
 /** The same choices from the settings, where no article stands behind them. */
 @Composable
-fun StyleScreen(close: () -> Unit) {
+fun StyleScreen(place: Place, close: () -> Unit) {
     val appearance = (LocalContext.current.applicationContext as SparkApp).appearance
     BackHandler(onBack = close)
-    Sheet("阅读与外观", "完成", close) {
+    PreferencePage(place, "阅读与外观", "完成", close) {
         val style = appearance.style
         fun family(id: String) = if (id == ReadingStyle.SYSTEM) null else FontFamily(appearance.fonts.typeface(id))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Spark.colors.side).padding(16.dp).semantics(mergeDescendants = true) { contentDescription = "版式示例" }, Arrangement.spacedBy(10.dp)) {
-            Text("海边书房", color = if (style.tinted) Spark.colors.accent else Spark.colors.ink, fontFamily = family(style.heading), fontWeight = FontWeight.SemiBold, fontSize = (24 * style.headings.scale).sp)
-            Text("窗外是海，桌上是昨天没读完的那一页。风翻过几页，又翻回来。", fontFamily = family(style.body), fontSize = style.size.sp, lineHeight = (style.size * style.line).sp)
+            Text("海边书房", style = ReadingLook(style).titleStyle())
+            val gap = with(androidx.compose.ui.platform.LocalDensity.current) { ReadingLook(style).gap.sp.toDp() }
+            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                for (sample in listOf("窗外是海，桌上是昨天没读完的那一页。", "风翻过几页，又翻回来。")) {
+                    Text(sample, style = Spark.body, fontFamily = family(style.body), fontSize = style.size.sp,
+                        lineHeight = (style.size * style.line).sp, fontWeight = FontWeight.Normal)
+                }
+            }
         }
         StyleChoices(appearance)
         IconChoice()
@@ -99,7 +105,7 @@ fun StyleChoices(appearance: Appearance) {
         Amount("字号", style.size, ReadingStyle.sizes, 1.0, { "${it.roundToInt()}" }) { appearance.style = style.copy(size = it) }
         Amount("行距", style.line, ReadingStyle.lines, 0.05, { "%.2f".format(java.util.Locale.ROOT, it) }) { appearance.style = style.copy(line = it) }
         Amount("段间距", style.paragraphGap, ReadingStyle.paragraphGaps, 0.05,
-               { "${(it * 100).roundToInt()}%" }) { appearance.style = style.copy(customGap = it) }
+               { "%.2f 字".format(java.util.Locale.ROOT, it * 1.2) }) { appearance.style = style.copy(customGap = it) }
         Amount("页边距", style.margin, ReadingStyle.margins, 1.0, { "${it.roundToInt()}" }) { appearance.style = style.copy(margin = it) }
         Amount("最大栏宽", style.width, ReadingStyle.widths, 2.0, { "${it.roundToInt()}" }) { appearance.style = style.copy(width = it) }
         Choices("标题大小", style.headings.title, ReadingStyle.Level.entries, { it.title }) { appearance.style = style.copy(headings = it) }

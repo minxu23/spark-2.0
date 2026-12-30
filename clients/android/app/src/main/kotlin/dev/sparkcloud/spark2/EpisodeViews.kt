@@ -188,7 +188,7 @@ private fun clock(seconds: Double): String = seconds.toInt().let { if (it < 3600
 
 /** 「整理任务」: what is being worked on, what waits and what came of the rest. */
 @Composable
-fun JobsScreen(episodes: Episodes, place: Place, close: () -> Unit) {
+fun JobsScreen(episodes: Episodes, place: Place, embedded: Boolean = false, close: () -> Unit) {
     val session = session
     val state by episodes.state.collectAsStateWithLifecycle()
     var listening by rememberSaveable { mutableStateOf<String?>(null) }
@@ -196,10 +196,12 @@ fun JobsScreen(episodes: Episodes, place: Place, close: () -> Unit) {
         episodes.resume()
         episodes.state.value.jobs.filter { (it.isWordless || it.isHeard) && it.id !in episodes.state.value.offers }.forEach { episodes.look(it.id) }
     }
-    BackHandler(onBack = close)
+    if (!embedded) BackHandler(onBack = close)
     val ended = state.jobs.filter { !it.isOpen }.reversed()
-    SheetFrame("整理任务", "关闭", close, if (ended.isEmpty()) null else ({ PlainButton("清除已结束的", run = episodes::clearDone) })) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val clear: (@Composable () -> Unit)? = if (ended.isEmpty()) null else ({ PlainButton("清除已结束的", run = episodes::clearDone) })
+    val content: @Composable () -> Unit = {
+        LazyColumn(Modifier.fillMaxSize(), state = if (embedded) place.jobRows else androidx.compose.foundation.lazy.rememberLazyListState(), contentPadding = PaddingValues(bottom = if (embedded) LocalRoom.current else 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (embedded && clear != null) item { clear() }
             state.problem?.let { item("problem") { Inset { Note(it) } } }
             state.halt?.let { item("halt") { Inset { Note(it, "继续", episodes::goOn) } } }
             if (state.jobs.isEmpty()) item("empty") { Inset { Note("还没有整理任务。打开一篇节目或文章，点「整理」「写小结」或「翻译成中文」，也可以在「复盘」里写一篇。") } }
@@ -224,6 +226,7 @@ fun JobsScreen(episodes: Episodes, place: Place, close: () -> Unit) {
             }
         }
     }
+    if (embedded) content() else SheetFrame("整理任务", "关闭", close, clear) { content() }
     listening?.let(state::job)?.let { job -> ListenQuestion(state.offers[job.id], { listening = null }) { language -> session.work { episodes.start(job.id, job.title, language) } } }
 }
 

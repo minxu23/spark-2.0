@@ -15,7 +15,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -56,6 +60,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontSynthesis
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -91,12 +97,12 @@ data class SparkColors(
 }
 
 private val cloud = SparkColors(
-    paper = Color(0xFFF9F8F7), side = Color(0xFFE4EDFE), soft = Color(0xFFFAFBFE), bar = Color(0xFFFEFEFE), sheet = Color(0xFFF9F8F7),
-    ink = Color(0xFF15243D), muted = Color(0xFF475B78), rule = Color(0xFFD7DFEB), accent = Color(0xFF254783), control = Color(0xFF155BD7),
+    paper = Color(0xFFFAF8F2), side = Color(0xFFEEEAE4), soft = Color(0xFFFFFEFA), bar = Color(0xFFFFFDF8), sheet = Color(0xFFFFFEFA),
+    ink = Color(0xFF252521), muted = Color(0xFF67655D), rule = Color(0xFFE3DFD6), accent = Color(0xFF1265D8), control = Color(0xFF1265D8),
     track = Color(0xFFBBC9DE), hit = Color(0xFFD5E3FA), swipe = Color(0xFF254783))
 private val cloudNight = SparkColors(
-    paper = Color(0xFF202227), side = Color(0xFF363A40), soft = Color(0xFF2B2E34), bar = Color(0xFF363A40), sheet = Color(0xFF2B2E34),
-    ink = Color(0xFFEBEBEE), muted = Color(0xFFB6BAC2), rule = Color(0xFF40444B), accent = Color(0xFF8DAEF0), control = Color(0xFF779CE0),
+    paper = Color(0xFF1B1D22), side = Color(0xFF232732), soft = Color(0xFF282B31), bar = Color(0xFF22252C), sheet = Color(0xFF282B31),
+    ink = Color(0xFFF4F3ED), muted = Color(0xFFC0C2C8), rule = Color(0xFF373A41), accent = Color(0xFF6EAAFF), control = Color(0xFF6EAAFF),
     track = Color(0xFF50545C), hit = Color(0xFF2F3F5E), swipe = Color(0xFF33507F), segment = Color(0xFF4A4E56), isDark = true)
 private val pine = SparkColors(
     paper = Color(0xFFF0EEE9), side = Color(0xFFE2E0D9), soft = Color(0xFFFBFAF6), bar = Color(0xFFFBFAF6), sheet = Color(0xFFF0EEE9),
@@ -124,8 +130,9 @@ private val forestNight = SparkColors(
     track = Color(0xFF465C56), hit = Color(0xFF285043), swipe = Color(0xFF2C6650), segment = Color(0xFF3B534D), isDark = true)
 
 // Separate grouped surfaces from the page without changing the reader or sheets.
-private val cloudOverview = cloud.copy(paper = Color(0xFFEBEFF5), soft = Color.White)
-private val nightOverview = cloudNight.copy(paper = Color(0xFF171A20), soft = Color(0xFF30343C), rule = Color(0xFF484E58))
+private val cloudOverview = cloud.copy(soft = Color(0xFFFFFEFA))
+internal val SparkColors.minePaper: Color get() = overview.paper
+private val nightOverview = cloudNight.copy()
 internal val SparkColors.overview: SparkColors get() = when (this) {
     cloud -> cloudOverview
     cloudNight -> nightOverview
@@ -160,19 +167,21 @@ private val LocalColors = staticCompositionLocalOf { cloud }
 
 object Spark {
     val colors: SparkColors @Composable get() = LocalColors.current
+    private val ui = TextStyle(fontFamily = FontFamily.SansSerif, fontSynthesis = FontSynthesis.None, localeList = LocaleList("zh-Hans-CN"))
     /** The four main pages. */
-    val title = TextStyle(fontSize = 34.sp, lineHeight = 44.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.sp)
+    val title = ui.copy(fontSize = 34.sp, lineHeight = 44.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp)
     /** An article. */
-    val article = TextStyle(fontSize = 28.sp, lineHeight = 39.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.sp)
+    val article = ui.copy(fontSize = 28.sp, lineHeight = 39.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp)
     /** A page behind a main one. */
-    val sub = TextStyle(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
-    val heading = TextStyle(fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.sp)
+    val sub = ui.copy(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp)
+    val heading = ui.copy(fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp)
     /** The title of an article in a list. */
-    val row = TextStyle(fontSize = 17.sp, lineHeight = 26.sp, letterSpacing = 0.sp)
-    val note = TextStyle(fontSize = 14.5.sp, lineHeight = 22.sp, letterSpacing = 0.sp)
-    val status = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp)
-    val body = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, letterSpacing = 0.sp)
-    val meta = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp)
+    val row = ui.copy(fontSize = 17.sp, lineHeight = 26.sp, letterSpacing = 0.sp)
+    val strongRow = row.copy(fontWeight = FontWeight.Medium)
+    val note = ui.copy(fontSize = 14.5.sp, lineHeight = 22.sp, letterSpacing = 0.sp)
+    val status = ui.copy(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp)
+    val body = ui.copy(fontSize = 16.sp, lineHeight = 24.sp, letterSpacing = 0.sp)
+    val meta = ui.copy(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp)
 }
 
 @Composable
@@ -202,7 +211,7 @@ fun Themed(colors: SparkColors, content: @Composable () -> Unit) {
 /** Simplified forms of the characters, whatever language the phone uses. */
 private fun simplifiedChinese(base: Typography): Typography {
     val language = LocaleList("zh-Hans-CN")
-    fun TextStyle.simplified() = copy(localeList = language)
+    fun TextStyle.simplified() = copy(localeList = language, fontSynthesis = FontSynthesis.None)
     return Typography(
         base.displayLarge.simplified(), base.displayMedium.simplified(), base.displaySmall.simplified(),
         base.headlineLarge.simplified(), base.headlineMedium.simplified(), base.headlineSmall.simplified(),
@@ -221,7 +230,7 @@ fun Meta(text: String, modifier: Modifier = Modifier) = Text(text, modifier, col
 fun PrimaryButton(text: String, enabled: Boolean = true, run: () -> Unit) = Button(
     run, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled, CircleShape,
     ButtonDefaults.buttonColors(Spark.colors.side, Spark.colors.accent, Spark.colors.side, Spark.colors.muted),
-) { Text(text, style = Spark.body, fontWeight = FontWeight.SemiBold) }
+) { Text(text, style = Spark.body, fontWeight = FontWeight.Medium) }
 
 @Composable
 fun PlainButton(text: String, color: Color = Spark.colors.accent, run: () -> Unit) =
@@ -264,10 +273,13 @@ fun Sheet(title: String, close: String, onClose: () -> Unit, action: (@Composabl
 
 /** The same for a page that scrolls by itself. */
 @Composable
-fun SheetFrame(title: String, close: String, onClose: () -> Unit, action: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) =
+fun SheetFrame(title: String, close: String, onClose: () -> Unit, action: (@Composable () -> Unit)? = null, header: (@Composable () -> Unit)? = null, edgeBottom: Boolean = false, content: @Composable ColumnScope.() -> Unit) =
     // Without the pointer input a finger beside the words would reach the page below.
-    Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.paper).safeDrawingPadding().imePadding()) {
-        Top(title, { if (close == "关闭" || close == "返回") Buttons { BackButton(onClose) } else PlainButton(close, run = onClose) }, action)
+    Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.paper).windowInsetsPadding(
+        if (edgeBottom) WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+        else WindowInsets.safeDrawing
+    ).imePadding()) {
+        if (header != null) header() else Top(title, { if (close == "关闭" || close == "返回") Buttons { BackButton(onClose) } else PlainButton(close, run = onClose) }, action)
         content()
     }
 
@@ -303,7 +315,17 @@ private val shade = Color(0x66292A28)
 fun Modifier.floating(height: Dp) = then(if (Spark.colors.isDark) Modifier else Modifier.shadow(height, CircleShape, ambientColor = shade, spotColor = shade)).background(Spark.colors.bar, CircleShape)
 
 @Composable
-fun PictureButton(icon: Int, name: String, run: () -> Unit) = IconButton(run, Modifier.size(48.dp)) { Icon(painterResource(icon), name, Modifier.size(22.dp), Spark.colors.ink) }
+fun PictureButton(icon: Int, name: String, run: () -> Unit) = PictureButton(icon, name, true, run)
+
+@Composable
+internal fun PictureButton(icon: Int, name: String, enabled: Boolean, run: () -> Unit) {
+    val size = Modifier.size(48.dp)
+    val picture: @Composable () -> Unit = {
+        Icon(painterResource(icon), name.takeIf { enabled }, Modifier.size(22.dp), Spark.colors.ink)
+    }
+    if (enabled) IconButton(run, size, content = picture)
+    else Box(size, contentAlignment = Alignment.Center) { picture() }
+}
 
 /** What the bar at the bottom covers of a page. */
 val LocalRoom = compositionLocalOf { 0.dp }

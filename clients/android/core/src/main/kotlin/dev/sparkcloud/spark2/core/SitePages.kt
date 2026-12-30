@@ -188,13 +188,20 @@ internal object XPost {
 }
 
 /**
- * A note on Xiaohongshu. The page shows only its frame, and the note lies in a script beside it. After Spark 1.0 (`XHS.swift`).
+ * A note on Xiaohongshu. Only rendered note content is eligible. After Spark 1.0 (`XHS.swift`).
  * Without an account and without cookies. A page that asks for one is reported as closed.
  */
 internal object RedNote : SitePages.Site.Browser(listOf("xhslink.com", "xiaohongshu.com", "rednote.com"), """
-    const meta = name => [...document.querySelectorAll(`meta[property="${'$'}{name}"],meta[name="${'$'}{name}"]`)].map(e => e.content || '')
-    const state = ([...document.scripts].find(s => s.textContent.includes('window.__INITIAL_STATE__')) || {}).textContent || ''
-    return [state.slice(0,3000000), meta('og:title')[0] || '', meta('og:description')[0] || meta('description')[0] || '', meta('og:type')[0] || '', ...meta('og:image').slice(0,30)]
+    ${VisibleArticle.SCRIPT}
+    const root = document.querySelector('#noteContainer,.note-container,article')
+    if (!root || [...document.querySelectorAll('dialog[open],[aria-modal=true],.login-container,.login-modal')].some(e => e.getClientRects().length)) return []
+    const shown = visibleCopy(root)
+    if (!shown) return []
+    const title = shown.querySelector('#detail-title,.title,h1')?.textContent?.trim()
+    const body = shown.querySelector('#detail-desc,.desc,.note-content')?.textContent?.trim()
+    if (!title || !body) return []
+    const images = [...shown.querySelectorAll('img')].map(e => e.getAttribute('src')).filter(src => src && publicLink(src))
+    return ['', title, body, '', ...images.slice(0,30)]
 """) {
     private const val CLOSED = "这条小红书笔记打不开：可能已删除、链接过期，或者需要登录、验证。"
     private val NAME = Regex("/([0-9a-f]{24})(?:/|$)")
@@ -282,12 +289,10 @@ internal object RedNote : SitePages.Site.Browser(listOf("xhslink.com", "xiaohong
 
 /** An article of an official account. A page that asks for a proof is reported and not answered. */
 internal object WeChatPage : SitePages.Site.Browser(listOf("mp.weixin.qq.com"), """
-    const text = e => ((e && e.textContent) || '').trim()
-    const meta = name => (document.querySelector(`meta[property="${'$'}{name}"],meta[name="${'$'}{name}"]`) || {}).content || ''
-    const scripts = [...document.scripts].map(s => s.textContent)
-    const first = pattern => { for (const s of scripts) { const m = s.match(pattern); if (m) return m[1] } return '' }
+    ${VisibleArticle.SCRIPT}
+    const text = e => ((e && e.innerText) || '').trim()
     const found = document.querySelector('#js_content')
-    const root = found && found.cloneNode(true)
+    const root = found && visibleCopy(found)
     let html = ''
     if (root) {
       root.querySelectorAll('script,style,svg,iframe,mp-common-profile,[style*="display: none"],[style*="display:none"]').forEach(e => e.remove())
@@ -295,14 +300,14 @@ internal object WeChatPage : SitePages.Site.Browser(listOf("mp.weixin.qq.com"), 
         const source = e.tagName === 'IMG' ? e.dataset.src || e.getAttribute('src') || '' : ''
         const link = e.tagName === 'A' ? e.getAttribute('href') || '' : ''
         for (const name of e.getAttributeNames()) if (name !== 'alt') e.removeAttribute(name)
-        if (/^(https?:)?\/\//.test(source)) e.setAttribute('src', source)
-        if (/^https?:/.test(link)) e.setAttribute('href', link)
+        if (publicLink(source) && /^(https?:)?\/\//.test(source)) e.setAttribute('src', source)
+        if (publicLink(link) && /^https?:/.test(link)) e.setAttribute('href', link)
       }
       html = root.innerHTML
     }
-    const pictures = [...new Set(scripts.flatMap(s => [...s.matchAll(/cdn_url["']?\s*[:=]\s*["'](https?:[^"']+)["']/g)].map(m => m[1])))].slice(0,30)
-    return [html.length > 990000 ? 'long' : '', html.length > 990000 ? '' : html, meta('og:title') || document.title, text(document.querySelector('#js_name')) || first(/var nickname\s*=\s*htmlDecode\("([^"]+)"\)/),
-      first(/var ct\s*=\s*"(\d{10,13})"/) || first(/"?create_time"?\s*[:=]\s*["']?(\d{10,13})/), meta('og:description'), text(document.body).slice(0,2000), ...pictures]
+    return [html.length > 990000 ? 'long' : '', html.length > 990000 ? '' : html,
+      text(document.querySelector('#activity-name')) || document.title, text(document.querySelector('#js_name')),
+      '', '', (/环境异常/.test(text(document.body)) ? '环境异常' : '')]
 """) {
     private val PICTURE = Regex("!\\[[^\\[\\]]*]\\(<[^<>]*>\\)")
     private val MARK = Regex("\\\\x26lt;[\\s\\S]{0,500}?\\\\x26gt;")

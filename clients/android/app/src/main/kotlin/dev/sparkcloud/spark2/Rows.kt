@@ -156,7 +156,7 @@ fun ListMenu(connection: Connection, list: ShelfList, place: Place, work: RowWor
     val words = listOfNotNull("未读".takeIf { isUnread }, filter.source.take(12).takeIf { it.isNotEmpty() && base.source.isEmpty() }, look.shelfOrder.title)
     Box {
         Row(Modifier.clickable(role = Role.Button) { open = true }.heightIn(min = 48.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-            Text(words.joinToString("，"), color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.SemiBold)
+            Text(words.joinToString("，"), color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.Medium)
             Icon(painterResource(R.drawable.down), null, Modifier.size(15.dp), Spark.colors.accent)
         }
         DropdownMenu(open, { open = false }, containerColor = Spark.colors.bar) {
@@ -202,7 +202,7 @@ fun ListMenu(connection: Connection, list: ShelfList, place: Place, work: RowWor
 
 @Composable
 fun <T> OrderItems(all: List<T>, chosen: T, title: (T) -> String, choose: (T) -> Unit) = all.forEach { order ->
-    DropdownMenuItem({ Text(title(order), color = if (order == chosen) Spark.colors.accent else Spark.colors.ink, fontWeight = if (order == chosen) FontWeight.SemiBold else FontWeight.Normal) },
+    DropdownMenuItem({ Text(title(order), color = if (order == chosen) Spark.colors.accent else Spark.colors.ink, fontWeight = if (order == chosen) FontWeight.Medium else FontWeight.Normal) },
                      { choose(order) }, Modifier.semantics { selected = order == chosen })
 }
 
@@ -288,7 +288,7 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
         }, Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), rows, PaddingValues(bottom = if (picked == null) LocalRoom.current else 21.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 // Whoever stands at the top stays there when something new appears above the articles.
-                item("top") { Box(Modifier.size(1.dp)) }
+                item("top") { if (!Spark.colors.isCloudPalette) Box(Modifier.size(1.dp)) }
                 if (picked == null) above()
                 state.problem?.let { problem ->
                     item("problem") {
@@ -329,8 +329,8 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
 /** A title that opens and closes what stands under it. */
 @Composable
 fun FoldingTitle(title: String, detail: String, isOpen: Boolean, modifier: Modifier = Modifier, turn: () -> Unit) =
-    Row(modifier.widthIn(max = 708.dp).fillMaxWidth().clickable(onClickLabel = if (isOpen) "收起" else "展开", role = Role.Button, onClick = turn)
-            .semantics(mergeDescendants = true) { heading(); stateDescription = if (isOpen) "已展开" else "已收起" }.padding(horizontal = 21.dp).padding(top = 14.dp).heightIn(min = 48.dp),
+    Row(modifier.widthIn(max = Blue.listWidth).fillMaxWidth().clickable(onClickLabel = if (isOpen) "收起" else "展开", role = Role.Button, onClick = turn)
+            .semantics(mergeDescendants = true) { heading(); stateDescription = if (isOpen) "已展开" else "已收起" }.padding(horizontal = if (Spark.colors.isCloudPalette) Blue.margin else 21.dp).padding(top = 14.dp).heightIn(min = 48.dp),
         Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), style = Spark.heading)
         if (detail.isNotEmpty()) Meta(detail)
@@ -379,7 +379,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
     val canAct = picked == null && connection.canChoose(item)
     var finger by remember { mutableStateOf(DpOffset.Zero) }
     val isOpen = place.isRoomy && place.open == item.key
-    Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().finger { finger = it }) {
+    Box(Modifier.widthIn(max = Blue.listWidth).fillMaxWidth().finger { finger = it }) {
         Swiped(place, item.key, if (!canAct) emptyList() else listOf(
             Swipe(if (item.starred == true) "取消星标" else "星标") { connection.set(ReadingFlag.STARRED, item.starred != true, item.key) },
             Swipe(if (item.later == true) "移出" else "稍后再读") { connection.later(item, item.later != true, place) },
@@ -393,7 +393,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
                     Column(Modifier.weight(1f)) {
                         val hit = look.hit
                         Text(marked(item.title, look.words), Modifier.semantics { item.read?.let { stateDescription = if (it) "已读" else "未读" } }, style = Spark.row,
-                             fontWeight = if (item.read == true) FontWeight.Normal else FontWeight.SemiBold,
+                             fontWeight = if (item.read == true) FontWeight.Normal else FontWeight.Medium,
                              color = if (item.read == true) Spark.colors.muted else Spark.colors.ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
                         val note = look.note ?: if (look.hasNote) item.lead else ""
                         if (hit != null) Text(marked(hit.excerpt, look.words, hit.place.label), Modifier.padding(top = 3.dp), style = Spark.note, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -406,6 +406,9 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
                             if (item.later == true) Icon(painterResource(R.drawable.later_on), "稍后再读", Modifier.size(14.dp), Spark.colors.muted)
                             if ((item.notes ?: 0) > 0) Icon(painterResource(R.drawable.notes), "有笔记", Modifier.size(14.dp), Spark.colors.muted)
                             if (item.away == ShelfItem.Away.OWN) Icon(painterResource(R.drawable.cloud), "还没有下载", Modifier.size(14.dp), Spark.colors.muted)
+                            if (picked == null && item.category == "论文" && connection.isLocal) item.pdfName?.let { name ->
+                                PlainLink("PDF") { place.over = Place.Over.File(connection.page(item), name) }
+                            }
                             Meta(moment(item, look))
                         }
                     }
@@ -497,10 +500,10 @@ internal fun FoldedRow(connection: Connection, item: ShelfItem, rule: FoldRule?,
     val tally = remember(facets.value, source, rule) { facets.value?.run { if (rule != null) groups.firstOrNull { it.name == rule.id } else sources.firstOrNull { it.name == source } } }
     var menu by remember { mutableStateOf(false) }
     var finger by remember { mutableStateOf(DpOffset.Zero) }
-    Box(Modifier.widthIn(max = 708.dp).fillMaxWidth().background(if (place.isRoomy && place.open == item.key) Spark.colors.side else Color.Transparent).finger { finger = it }) {
+    Box(Modifier.widthIn(max = Blue.listWidth).fillMaxWidth().background(if (place.isRoomy && place.open == item.key) Spark.colors.side else Color.Transparent).finger { finger = it }) {
         Column(Modifier.combinedClickable(role = Role.Button, onClickLabel = "打开其中的全部文章", onLongClickLabel = "更多操作", onLongClick = { menu = true }, onClick = open).padding(horizontal = LocalRowSurface.current.inset)) {
             Column(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 14.dp)) {
-                Text(rule?.name ?: source, style = Spark.row, fontWeight = if ((tally?.unread ?: 1) > 0) FontWeight.SemiBold else FontWeight.Normal)
+                Text(rule?.name ?: source, style = Spark.row, fontWeight = if ((tally?.unread ?: 1) > 0) FontWeight.Medium else FontWeight.Normal)
                 Text(item.title, Modifier.padding(top = 3.dp), color = Spark.colors.muted, style = Spark.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 tally?.let { Meta("${it.count}篇" + if ((it.unread ?: 0) > 0) "，${it.unread}篇未读" else "", Modifier.padding(top = 6.dp)) }
             }

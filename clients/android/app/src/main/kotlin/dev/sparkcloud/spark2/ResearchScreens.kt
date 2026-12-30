@@ -1,6 +1,14 @@
 package dev.sparkcloud.spark2
 
 import androidx.activity.compose.BackHandler
+import dev.sparkcloud.spark2.core.ReviewSchedule
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +43,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -92,14 +101,14 @@ private fun dueText(date: String, today: String) = if (date <= today) "今天复
 internal fun ReviewRow(project: String, due: ResearchDue, count: Int, open: () -> Unit) = LineRow("研究，$project", if (count > 1) "${count}项待复核" else "今天复核", due.label, open = open)
 
 @Composable
-private fun LineRow(kind: String, state: String, title: String, isWarm: Boolean = false, about: String = "", open: (() -> Unit)?) =
+private fun LineRow(kind: String, state: String, title: String, isWarm: Boolean = false, about: String = "", quoted: Boolean = false, open: (() -> Unit)?) =
     Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().then(if (open == null) Modifier else Modifier.clickable(role = Role.Button, onClick = open)).padding(horizontal = LocalRowSurface.current.inset)) {
         Column(Modifier.padding(vertical = 14.dp), Arrangement.spacedBy(7.dp)) {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-                Text(kind, Modifier.weight(1f), if (isWarm) Spark.colors.warm else Spark.colors.ink, style = Spark.meta, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(kind, Modifier.weight(1f), if (isWarm) Spark.colors.warm else Spark.colors.ink, style = Spark.meta, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Meta(state)
             }
-            Text(title, style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            Text(title, style = Spark.row, fontFamily = if (quoted) readingQuoteFamily() else null, fontWeight = if (quoted) FontWeight.Normal else FontWeight.Medium, maxLines = 4, overflow = TextOverflow.Ellipsis)
             if (about.isNotEmpty()) Meta(about)
         }
         RowDivider()
@@ -141,6 +150,17 @@ internal fun ColumnScope.ProjectPage(place: Place, look: Side.Project, back: () 
         if (look.part == Side.Project.Part.OVERVIEW) clashes(state, file, state.clashes)
         when (look.part) {
             Side.Project.Part.OVERVIEW -> {
+                if (state.isOnPhone && project.isOpen) item("local-materials") {
+                    Wide {
+                        PlainLink("研究材料") { place.over = Place.Over.Materials(project.id) }
+                        if (state.judgements.size == 1) PlainLink("研究框架与提问") {
+                            place.over = Place.Over.Evidence(project.id, state.judgements.single().id, EvidencePage.RESEARCH)
+                        }
+                        if (state.judgements.size == 1) PlainLink("证据和资料") {
+                            place.over = Place.Over.Evidence(project.id, state.judgements.single().id, EvidencePage.MATERIALS)
+                        }
+                    }
+                }
                 overview(state, place, file)
                 if (state.isOnPhone) item("upload") { UploadRow(look.id) }
             }
@@ -255,11 +275,11 @@ private fun UploadRow(project: String) {
 private fun FigureRow(state: ResearchFile.State, figure: ResearchFile.Figure) = Wide {
     var isOpen by remember(figure.metric.id) { mutableStateOf(false) }
     Column((if (figure.values.size > 1) Modifier.clickable(onClickLabel = if (isOpen) "收起" else "展开各期", role = Role.Button) { isOpen = !isOpen } else Modifier).padding(vertical = 12.dp), Arrangement.spacedBy(6.dp)) {
-        Text(figure.metric.text("name"), style = Spark.row, fontWeight = FontWeight.Medium)
+        Text(figure.metric.text("name"), style = Spark.strongRow)
         if (figure.values.isEmpty()) Meta("尚未记录")
         for (one in if (isOpen) figure.values else figure.values.take(1)) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
             Meta(one.period + if (one.text("confirmed") == "true") "" else "，未核对", Modifier.weight(1f))
-            Text(state.value(one), fontWeight = FontWeight.SemiBold)
+            Text(state.value(one), fontWeight = FontWeight.Medium)
         }
         if (figure.values.size > 1 && !isOpen) Meta("共${figure.values.size}期")
     }
@@ -275,6 +295,7 @@ internal fun ColumnScope.JudgementPage(place: Place, look: Side.Judgement, back:
     if (file == null || state == null) return Inset { Note("连接支持研究项目的服务后可以使用。") }
     LaunchedEffect(file) { file.load() }
     val scope = rememberCoroutineScope()
+    var selected by remember(file, look.id) { mutableStateOf<String?>(null) }
     ResearchLines(file::load) {
         state.problem?.let { item("problem") { Inset { if (state.isGone) Note(it) else Note(it, "重试") { scope.launch { file.load() } } } } }
         val project = state.project ?: return@ResearchLines run { if (state.problem == null) item("loading") { Inset { Working("正在读取…") } } }
@@ -287,10 +308,16 @@ internal fun ColumnScope.JudgementPage(place: Place, look: Side.Judgement, back:
                 Text(one.text("statement"), Modifier.padding(top = 10.dp, bottom = 12.dp), style = Spark.heading)
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-                        Text(ResearchWords.status(one.text("status")), fontWeight = FontWeight.SemiBold)
+                        Text(ResearchWords.status(one.text("status")), fontWeight = FontWeight.Medium)
                         Meta("下次复核：" + if (next.isEmpty() || !state.isActive(one)) "未设定" else if (next <= state.today) "今天" else dayText(next))
                     }
                     if (file.mayReview(one)) Pill("复核") { place.over = Place.Over.Review(look.project, look.id) }
+                }
+                if (place.kept?.let { it.project == file.id && it.id == one.id } == true)
+                    Meta("保留理由已记入研究日记")
+                if (Research.isOnPhone(file.id) && project.isOpen) {
+                    PlainLink("证据和资料") { place.over = Place.Over.Evidence(file.id, one.id, EvidencePage.MATERIALS) }
+                    History(file, one) { old -> place.over = Place.Over.Review(file.id, one.id, old, one.rev) }
                 }
                 if (project.isOpen && !file.mayReview(one)) Meta("由负责人或${state.name(one.text("owner"))}复核", Modifier.padding(top = 4.dp))
                 HorizontalDivider(Modifier.padding(top = 12.dp), color = Spark.colors.rule)
@@ -298,23 +325,59 @@ internal fun ColumnScope.JudgementPage(place: Place, look: Side.Judgement, back:
             }
         }
         val proofs = state.proofs("thesis", one.id)
-        item("proofs title") { SectionTitle("证据") { Meta("${proofs.size}条") } }
+        item("proofs title") { ProofNavigator(proofs, file, selected, { selected = it }) { proof, material ->
+            place.over = Place.Over.ProjectText(look.project, material, proof.place)
+        } }
+        if (proofs.any { it.link.id == selected }) item("proof actions") {
+            BrainBlock {
+                if (file.mayReview(one)) PlainLink("记录判断") { place.over = Place.Over.Review(file.id, one.id) }
+                if (Research.isOnPhone(file.id)) PlainLink("查看全部材料") { place.over = Place.Over.Materials(file.id) }
+            }
+        }
         if (proofs.isEmpty()) item("no proofs") { Wide { Text("尚未记录"); Meta("阅读时选中文字，点「加入研究」。", Modifier.padding(top = 4.dp)) } }
-        items(proofs, { it.link.id }) { proof -> ProofRow(file, proof) { place.over = Place.Over.ProjectText(look.project, it, proof.place) } }
+        if (proofs.none { it.link.id == selected }) items(proofs, { it.link.id }) { proof -> ProofRow(file, proof) { place.over = Place.Over.ProjectText(look.project, it, proof.place) } }
     }
 }
 
 @Composable
-private fun ProofRow(file: ResearchFile, proof: ResearchFile.Proof, open: (String) -> Unit) {
+private fun ProofNavigator(proofs: List<ResearchFile.Proof>, file: ResearchFile, selected: String?, select: (String?) -> Unit,
+                           open: (ResearchFile.Proof, String) -> Unit) {
+    val i = proofs.indexOfFirst { it.link.id == selected }
+    SectionTitle("证据") {
+        if (proofs.isNotEmpty()) PlainLink(if (i < 0) "逐条核对" else "全部证据") {
+            select(if (i < 0) proofs.first().link.id else null)
+        }
+        Meta("${proofs.size}条")
+    }
+    if (i < 0) return
+    val proof = proofs[i]
+    BrainBlock {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            if (i > 0) PlainLink("上一条") { select(proofs[i - 1].link.id) } else Meta("上一条")
+            Meta("${i + 1} / ${proofs.size}")
+            if (i < proofs.lastIndex) PlainLink("下一条") { select(proofs[i + 1].link.id) } else Meta("下一条")
+        }
+    }
+    key(proof.link.id) { ProofRow(file, proof) { open(proof, it) } }
+}
+
+@Composable
+internal fun ProofRow(file: ResearchFile, proof: ResearchFile.Proof, open: (String) -> Unit) {
     val material = proof.material
-    // Only what stands on the screen is read, and nothing of it is kept beyond the project.
-    val quote by produceState<String?>(null, proof.evidence.id, proof.evidence.rev, material?.readable) { value = file.quote(proof).orEmpty() }
-    val words = quote
-    val relation = ResearchWords.relations[proof.relation] ?: proof.relation
-    val title = material?.title.orEmpty()
-    val state = listOfNotNull(proof.place.title.ifEmpty { null }, if (material != null && !material.readable) "原文已撤回" else null).joinToString("，")
-    LineRow(relation, shortDay(proof.link.at), when { material == null -> "依据的材料你无权查看"; words == null -> "…"; words.isEmpty() -> title; else -> remember(words) { ArticleText.plain(words) } },
-            isWarm = proof.relation == "opposes", about = if (material == null) "" else if (words.isNullOrEmpty()) state else "$title，$state", open = if (material?.readable == true) ({ open(material.id) }) else null)
+    if (material?.readable != true) {
+        Inset { Note("访问已变更，原文和摘录已隐藏。") }
+        return
+    }
+    key(file, material.id, material.digest, proof.evidence.id, proof.evidence.rev) {
+        val quote by produceState<String?>(null) { value = file.quote(proof).orEmpty() }
+        val words = quote
+        val relation = ResearchWords.relations[proof.relation] ?: proof.relation
+        LineRow(relation, shortDay(proof.link.at),
+            when { words == null -> "…"; words.isEmpty() -> material.title; else -> remember(words) { ArticleText.plain(words) } },
+            quoted = !words.isNullOrEmpty(), isWarm = proof.relation == "opposes",
+            about = listOfNotNull(material.title.takeUnless { words.isNullOrEmpty() }, proof.place.title).filter { it.isNotBlank() }.joinToString("，"),
+            open = { open(material.id) })
+    }
 }
 
 /** The stored text of a material, at the place that was quoted. */
@@ -322,16 +385,36 @@ private fun ProofRow(file: ResearchFile, proof: ResearchFile.Proof, open: (Strin
 internal fun ProjectTextScreen(over: Place.Over.ProjectText, close: () -> Unit) {
     val file = research?.let { remember(it, over.project) { it.file(over.project) } }
     BackHandler(onBack = close)
-    val answer by produceState<ResearchFile.Result?>(null, file, over.material) { value = file?.text(over.material) }
     SheetFrame("原文", "返回", close) {
+        if (file == null) return@SheetFrame Inset { Note("这份材料已不可用。") }
+        ProjectPassage(file, over.material, over.position)
+    }
+}
+
+internal class PassagePosition(val rows: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.LazyListState()) { var positioned = false }
+
+@Composable
+internal fun ColumnScope.ProjectPassage(file: ResearchFile, id: String, position: dev.sparkcloud.spark2.core.ResearchPlace?,
+                                         list: PassagePosition? = null) {
+    val current by file.state.collectAsStateWithLifecycle()
+    val allowed = current.materials.firstOrNull { it.id == id && it.readable }
+    if (allowed == null) return Inset { Note("访问已变更，原文和摘录已隐藏。") }
+    key(file, id, allowed.digest) {
+        val answer by produceState<ResearchFile.Result?>(null) { value = file.text(id) }
         val text = answer?.text
-        if (text == null) return@SheetFrame Inset { answer?.problem?.let { Note(it) } ?: Working("正在读取…") }
-        val parts = remember(text) { text.parts(over.position) }
-        val chosen = remember(text) { text.quoted(over.position) }
-        val rows = rememberLazyListState(chosen?.let { it.first + 1 } ?: 0)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), rows, PaddingValues(bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            item { Wide { Text(text.title, Modifier.padding(vertical = 14.dp), style = Spark.heading) } }
-            itemsIndexed(parts) { index, part -> Wide { Column(Modifier.padding(vertical = 7.dp).then(if (chosen != null && index in chosen) Modifier.background(Spark.colors.mark) else Modifier)) { PlainArticle(part) } } }
+        if (text == null) { Inset { answer?.problem?.let { Note(it) } ?: Working("正在读取…") } } else {
+            val parts = remember(text, position) { text.parts(position) }
+            val chosen = remember(text, position) { text.quoted(position) }
+            val saved = list ?: remember { PassagePosition() }
+            val rows = saved.rows
+            LaunchedEffect(saved) {
+                if (!saved.positioned && chosen != null && chosen.first > 0) rows.scrollToItem(chosen.first + 1)
+                saved.positioned = true
+            }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), rows, PaddingValues(bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                item { Wide { Text(text.title, Modifier.padding(vertical = 14.dp), style = Spark.heading) } }
+                itemsIndexed(parts) { index, part -> Wide { Column(Modifier.padding(vertical = 7.dp).then(if (chosen != null && index in chosen) Modifier.background(Spark.colors.mark) else Modifier)) { PlainArticle(part, Spark.body.copy(fontFamily = readingQuoteFamily(), fontWeight = FontWeight.Normal)) } } }
+            }
         }
     }
 }
@@ -368,12 +451,12 @@ private fun Saving.Bottom(title: String, enabled: Boolean = true, run: () -> Uni
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun <T> Choices(title: String, all: Collection<T>, now: T?, name: (T) -> String, choose: (T) -> Unit) = Column {
+internal fun <T> Choices(title: String, all: Collection<T>, now: T?, name: (T) -> String, choose: (T) -> Unit) = Column {
     if (title.isNotEmpty()) Meta(title)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { all.forEach { one -> Choice(name(one), one == now) { choose(one) } } }
 }
 
-private enum class Later(val title: String, val months: Long?) { MONTH("1个月后", 1), QUARTER("3个月后", 3), HALF("半年后", 6), NONE("不设定", null);
+internal enum class Later(val title: String, val months: Long?) { MONTH("1个月后", 1), QUARTER("3个月后", 3), HALF("半年后", 6), NONE("不设定", null);
     fun day(today: String): LocalDate? = months?.let { (runCatching { LocalDate.parse(today) }.getOrNull() ?: LocalDate.now()).plusMonths(it) }
 }
 
@@ -384,8 +467,9 @@ internal fun NewProjectScreen(done: (String) -> Unit, close: () -> Unit) {
     var kind by remember { mutableStateOf(ResearchWords.kinds.keys.first()) }
     var onService by remember { mutableStateOf(false) }
     val saving = rememberSaving()
-    BackHandler(onBack = close)
-    Sheet("新建研究项目", "取消", close) {
+    val cancel = { if (!saving.busy) close() }
+    BackHandler(onBack = cancel)
+    CapturePanel("新建研究项目", cancel) {
         Field(name, { name = it }, "名称", hint = "名称")
         Choices("类型", ResearchWords.kinds.keys, kind, { ResearchWords.kinds.getValue(it) }) { kind = it }
         val service = session.connection.collectAsStateWithLifecycle().value
@@ -399,24 +483,217 @@ internal fun NewProjectScreen(done: (String) -> Unit, close: () -> Unit) {
     }
 }
 
-/** Status, next day and reason are kept together. */
 @Composable
-internal fun ReviewResearchScreen(over: Place.Over.Review, close: () -> Unit) {
+private fun History(file: ResearchFile, one: ResearchRecord, restore: (ResearchRecord) -> Unit) {
+    var showing by remember(file, one.rev) { mutableStateOf(false) }
+    PlainButton(if (showing) "收起版本记录" else "版本记录") { showing = !showing }
+    if (!showing) return
+    val versions by produceState<List<ResearchRecord>?>(null, file, one.id, one.rev) {
+        value = file.judgementHistory(one.id).orEmpty()
+    }
+    val records = versions ?: return Working("正在读取…")
+    if (records.firstOrNull()?.rev != one.rev) return Note("版本已变化或暂时无法读取，请刷新判断。")
+    var opened by remember(one.id, one.rev) { mutableStateOf<Int?>(null) }
+    for (record in records) {
+        val current = record.rev == one.rev
+        PlainButton("第 ${record.rev} 版" + if (current) " · 当前" else "") {
+            opened = if (opened == record.rev) null else record.rev
+        }
+        if (opened == record.rev) {
+            Text(record.text("statement"), style = Spark.body)
+            Meta(listOf(shortDay(record.at), record.text("reason")).filter { it.isNotBlank() }.joinToString(" · "))
+            if (!current && file.mayReview(one)) PlainButton("恢复这版判断") { restore(record) }
+        }
+    }
+}
+
+/** Status, next day and reason are kept together. */
+internal enum class ReviewAction(val title: String) {
+    EDIT("复核判断"), KEEP("保留原判断"), DEFER("安排复核")
+}
+
+/** One draft per route. A refresh cannot silently rebase an edit on a newer judgement. */
+internal class ReviewDraft(val base: Int, initial: String, initialStatus: String, rescheduling: Boolean, waiting: Boolean) {
+    val status = mutableStateOf(initialStatus.ifEmpty { "pending" })
+    val later = mutableStateOf(Later.QUARTER)
+    val reason = mutableStateOf("")
+    val statement = mutableStateOf(initial)
+    val checking = mutableStateOf(false)
+    val action = mutableStateOf(if (rescheduling) ReviewAction.DEFER else ReviewAction.EDIT)
+    val schedule = mutableStateOf(if (waiting) ReviewSchedule.EVIDENCE else ReviewSchedule.TOMORROW)
+    val keepReason = mutableStateOf("")
+    val proof = mutableStateOf<String?>(null)
+    val passages = mutableMapOf<String, PassagePosition>()
+    val scrolls = mutableMapOf<Pair<ReviewAction, Boolean>, androidx.compose.foundation.ScrollState>()
+    val range = mutableStateOf("")
+    val timing = mutableStateOf<List<String>?>(null)
+    val originalVersion = mutableStateOf<Int?>(null)
+    val invalid = mutableStateOf(false)
+}
+
+@Composable
+internal fun ReviewResearchScreen(over: Place.Over.Review, place: Place, close: () -> Unit) {
     val file = research?.let { remember(it, over.project) { it.file(over.project) } }
     val state = file?.state?.collectAsStateWithLifecycle()?.value
     val one = state?.record("thesis", over.id)
-    var status by remember { mutableStateOf(one?.text("status") ?: "pending") }
-    var later by remember { mutableStateOf(Later.QUARTER) }
-    var reason by remember { mutableStateOf("") }
     val saving = rememberSaving()
-    BackHandler(onBack = close)
-    Sheet("复核", "取消", close) {
-        if (one == null) return@Sheet Note(state?.problem ?: "这条判断不可用。")
-        Text(one.text("statement"), fontWeight = FontWeight.Medium)
-        Choices("状态，目前为${ResearchWords.status(one.text("status"))}", ResearchWords.statuses.keys, status, { ResearchWords.status(it) }) { status = it }
-        if (status !in listOf("refuted", "retired")) Choices("下次复核", Later.entries, later, { it.title }) { later = it }
-        LimitedField(reason, { reason = it }, "理由", "理由", 2000)
-        saving.Bottom("保存") { saving.run(close) { file.review(one, status, if (status in listOf("refuted", "retired")) null else later.day(state.today), reason) } }
+    val local = Research.isOnPhone(over.project)
+    val tracking = trackStore()
+    LaunchedEffect(file) { if (one == null) file?.load() }
+    if (one == null) {
+        BackHandler(onBack = close)
+        Sheet("复核判断", "返回", close) { Note(state?.problem ?: "这条判断不可用。") }
+        return
+    }
+    val form = over.form ?: ReviewDraft(over.expected ?: one.rev, over.restore?.text("statement") ?: one.text("statement"),
+        one.text("status"), over.rescheduling, tracking.waiting(over.project, over.id)).also {
+        it.originalVersion.value = over.restore?.rev
+        over.form = it
+    }
+    var range by form.range
+    var status by form.status
+    var later by form.later
+    var reason by form.reason
+    var timing by form.timing
+    val comparison = timing?.let { CycleComparison.from(it) }
+    val explanation = listOfNotNull(comparison?.lines(), range.trim().takeIf { it.isNotBlank() }?.let { "测量范围 · $it" }, reason.trim()).joinToString("\n")
+    var draft by form.statement
+    var checking by form.checking
+    var action by form.action
+    var schedule by form.schedule
+    var keepReason by form.keepReason
+    var proofId by form.proof
+    val available = form.base == one.rev && file.mayReview(one)
+    val proofs = remember(state, available) { if (available) state.proofs("thesis", one.id) else emptyList() }
+    val selected = proofs.firstOrNull { it.link.id == proofId }
+    val back = {
+        if (!saving.busy) when {
+            proofId != null -> proofId = null
+            checking -> checking = false
+            action != ReviewAction.EDIT && !over.rescheduling -> action = ReviewAction.EDIT
+            else -> close()
+        }
+    }
+    BackHandler(onBack = back)
+    val title = when { proofId != null -> "原文"; checking -> "确认新版本"; else -> action.title }
+    val exit = if (checking || proofId != null || action != ReviewAction.EDIT) "返回" else "取消"
+    val links: @Composable () -> Unit = {
+        proofs.forEach { proof ->
+            val material = proof.material?.takeIf { it.readable }
+            SideLine(material?.title ?: "原文已撤回", ResearchWords.relations[proof.relation],
+                isNow = proof.link.id == proofId, enabled = material != null) { proofId = proof.link.id }
+        }
+    }
+    BrainDetail(place, title, exit, back, enabled = !saving.busy, sidebar = {
+        SideTitle("核对原文")
+        if (proofs.isEmpty()) Meta(if (available) "当前判断还没有关联原段。" else "判断或访问权限已变更。")
+        links()
+    }) {
+        if (!available) return@BrainDetail Inset { Note("判断已变化或无法编辑，请重新打开。") }
+        if (proofId != null) {
+            if (selected?.material?.readable != true) Inset { Note("访问已变更，原文和摘录已隐藏。") }
+            else key(selected.link.id, selected.material?.digest) {
+                ProjectPassage(file, selected.material!!.id, selected.place, form.passages.getOrPut(selected.link.id) { PassagePosition() })
+            }
+            return@BrainDetail
+        }
+        val scroll = form.scrolls.getOrPut(action to checking) { androidx.compose.foundation.ScrollState(0) }
+        Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal = Blue.margin, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if ((place.shape != Shape.OPEN || !place.aside) && proofs.isNotEmpty()) {
+                SideTitle("核对原文")
+                links()
+            }
+            val next = if (status in listOf("refuted", "retired")) null else later.day(state.today)
+            if (action != ReviewAction.EDIT) {
+                val keep = action == ReviewAction.KEEP
+                Meta("第 ${one.rev} 版 · ${ResearchWords.status(one.text("status"))}")
+                Text(one.text("statement"), style = Spark.body)
+                Meta(if (keep) "只记录到研究日记，保留原判断和复核日期。" else "只更改下次复核日期。")
+                if (keep) {
+                    LimitedField(keepReason, { keepReason = it }, "暂时保留的理由", "理由", 2000)
+                    saving.Bottom("确认保留", keepReason.isNotBlank()) {
+                        saving.run({ place.kept = over; close() }) { file.keepJudgement(one, keepReason) }
+                    }
+                } else {
+                    Choices("何时再检查这项判断？", ReviewSchedule.entries, schedule, { it.label }) { schedule = it }
+                    val date = schedule.date(state.reviewDay())
+                    Meta(date?.let { "下次复核 · $it" } ?: "在本机等待新证据，取消日期提醒。")
+                    saving.Bottom("确认暂缓") {
+                        saving.run({
+                            place.reminder = Place.Over.Review(over.project, one.id, rescheduling = true)
+                            close()
+                        }) { tracking.schedule(file, over.project, one, date) }
+                    }
+                }
+                return@Column
+            }
+            if (checking) {
+                Meta("当前判断")
+                Text(one.text("statement"), style = Spark.body)
+                Meta("修订后 · 第 ${one.rev + 1} 版")
+                Text(draft.trim(), style = Spark.sub)
+                Meta("测量范围 · " + range.trim().ifEmpty { "未另行指定" })
+                comparison?.let { CycleChart(it) }
+                Meta("理由 · " + reason.trim())
+                Meta(listOfNotNull(ResearchWords.status(status), next?.toString() ?: "不设复核日期").joinToString(" · "))
+                saving.Bottom("保存新版本") { saving.run({ tracking.reviewed(over.project, one)
+                    if (place.reminder?.let { it.project == over.project && it.id == one.id } == true) place.reminder = null
+                    close() }) { file.review(one, status, next, explanation, if (local) draft else null) } }
+                return@Column
+            }
+            if (local) {
+                if (timing == null && form.originalVersion.value == null) {
+                    CycleComparison.read(one.text("reason"))?.let {
+                        Meta("当前版本 · " + one.text("reason").lineSequence().drop(2).first())
+                        CycleChart(it)
+                    }
+                }
+                if (form.originalVersion.value == null && draft == one.text("statement") && reason.isBlank() && status == one.text("status") && state.isActive(one)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        if (state.project?.hasDiary == true) PlainButton("保留原判断") { action = ReviewAction.KEEP }
+                        PlainButton("安排复核") { action = ReviewAction.DEFER }
+                    }
+                }
+                form.originalVersion.value?.let { Meta("取自第 $it 版，仅恢复判断文字，保存后保留所有旧版。") }
+                if (draft != one.text("statement")) {
+                    Meta("原判断 · 第 ${one.rev} 版")
+                    Text(one.text("statement"), style = Spark.body)
+                    Meta("候选判断")
+                }
+                LimitedField(draft, { draft = it }, "判断", "判断", 2000)
+            } else Text(one.text("statement"), fontWeight = FontWeight.Medium)
+            Choices("状态，目前为${ResearchWords.status(one.text("status"))}", ResearchWords.statuses.keys, status, { ResearchWords.status(it) }) { status = it }
+            if (status !in listOf("refuted", "retired")) Choices("下次复核", Later.entries, later, { it.title }) { later = it }
+            if (local) LimitedField(range, { range = it }, "测量范围（可选）", "测量范围", 300)
+            if (local) {
+                if (timing == null) PlainLink("添加计时对照") { timing = List(CycleComparison.fields.size) { "" } }
+                else timing?.let { values ->
+                    Meta("填写同一范围内每轮平均小时数。其他包括排队、重试和验收。")
+                    CycleComparison.fields.forEachIndexed { index, label ->
+                        LimitedField(values[index], { value ->
+                            timing = timing?.mapIndexed { i, old -> if (index == i) value else old }
+                        }, label, "$label（小时）", 10)
+                    }
+                    comparison?.let { CycleChart(it) }
+                    PlainLink("移除计时对照") { timing = null }
+                }
+            }
+            LimitedField(reason, { reason = it }, "理由", "理由", 2000)
+            val problem = when {
+                timing != null && range.isBlank() -> "请填写两个方案共同的测量范围。"
+                timing != null && comparison == null -> "请填写四个非负小时数，最多三位小数，每个方案的总时长应大于零。"
+                local && draft.isBlank() -> "请填写判断。"
+                reason.isBlank() -> "请写下理由。"
+                explanation.codePointCount(0, explanation.length) > 2000 -> "测量范围和理由合计最多 2000 字。"
+                else -> null
+            }
+            if (form.invalid.value && problem != null) Note(problem)
+            PlainButton("核对新版本") {
+                form.invalid.value = problem != null
+                if (problem == null) checking = true
+            }
+        }
     }
 }
 
@@ -494,7 +771,7 @@ private fun FigureForm(file: ResearchFile, state: ResearchFile.State, saving: Sa
     Choices("期间", ResearchWords.periods.keys, type, { ResearchWords.periods.getValue(it) }) { type = it; steps = 0 }
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         PlainButton("前一期") { steps -= 1 }
-        Text(period.title, fontWeight = FontWeight.SemiBold)
+        Text(period.title, fontWeight = FontWeight.Medium)
         PlainButton("后一期") { steps += 1 }
     }
     Field(value, { value = it }, "数值", hint = "数值" + (chosen?.text("unit")?.let { "（$it）" } ?: ""), keyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal))
@@ -540,7 +817,7 @@ internal fun GatherScreen(over: Place.Over.Gather, add: (String) -> Unit, close:
             Meta("判断")
             all.forEach { one ->
                 Row(Modifier.fillMaxWidth().selectable(one.id == chosen.id, role = Role.RadioButton) { thesis = one.id }.heightIn(min = 52.dp).padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    Text(one.text("statement"), Modifier.weight(1f), fontWeight = if (one.id == chosen.id) FontWeight.SemiBold else FontWeight.Normal)
+                    Text(one.text("statement"), Modifier.weight(1f), fontWeight = if (one.id == chosen.id) FontWeight.Medium else FontWeight.Normal)
                     if (one.id == chosen.id) Icon(painterResource(R.drawable.check), null, Modifier.size(18.dp), Spark.colors.accent)
                 }
                 HorizontalDivider(color = Spark.colors.rule)
@@ -550,5 +827,37 @@ internal fun GatherScreen(over: Place.Over.Gather, add: (String) -> Unit, close:
         Meta(if (state.others) "加入后，项目的其他参与人可以阅读这篇文章的全文。" else if (state.isOnPhone) "这篇文章现在的全文会存进项目。" else "服务会把这篇文章的全文存进项目。")
         val saving = rememberSaving()
         saving.Bottom("加入") { saving.run({ close(); tell(context, "已加入研究") }) { file.addEvidence(source, over.section, over.passage.paragraphs, over.passage.words.takeIf { over.passage.isOne }.orEmpty(), chosen, relation) } }
+    }
+}
+
+@Composable
+internal fun QuickReviewPanel(place: Place, over: Place.Over.QuickReview) {
+    val close = { place.over = null }
+    BackHandler(onBack = close)
+    val agenda = research?.state?.collectAsStateWithLifecycle()?.value?.reviews.orEmpty()
+    val current = agenda.any { it.first.id == over.project && it.second == over.due }
+    CapturePanel("复核我的判断", close) {
+        if (current) {
+            Text(over.due.label, style = Spark.body)
+            listOf("仍然成立", "有待验证", "不再成立").forEach { choice ->
+                HorizontalDivider(color = Spark.colors.rule)
+                PlainButton(choice) { place.verdict = over to choice; close() }
+            }
+            Meta("只在本次复盘中记录你的选择。")
+        } else Note("判断已更新，请返回重新打开。")
+    }
+}
+
+@Composable
+internal fun ReviewReminder(place: Place) {
+    val request = place.reminder ?: return
+    val file = research?.file(request.project) ?: return
+    val state by file.state.collectAsStateWithLifecycle()
+    val one = state.record("thesis", request.id) ?: return
+    if (!file.mayReview(one) || !state.isActive(one) || one.text("nextReview") <= state.today) return
+    BrainBlock {
+        BrainLine("已暂缓", "改期") { place.over = request }
+        Text(one.text("statement"), style = Spark.body)
+        Meta("下次复核 · " + one.text("nextReview"))
     }
 }

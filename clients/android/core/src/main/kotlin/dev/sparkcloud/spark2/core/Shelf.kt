@@ -4,12 +4,14 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
 /** What a list keeps to. The names are those of `contracts/api/书架列表与简报.md`. */
-data class ShelfFilter(val category: String = "", val source: String = "", val list: Collected = Collected.ALL, /** Only the articles that belong to the person. */ val isMine: Boolean = false, /** The articles with this tag, in the library of this phone. */ val tag: String = "", /** The articles of a folded group, in the library of this phone. */ val fold: FoldRule? = null) {
+data class ShelfFilter(val category: String = "", val source: String = "", val list: Collected = Collected.ALL, /** Only the articles that belong to the person. */ val isMine: Boolean = false, /** The articles with this tag, in the library of this phone. */ val tag: String = "", /** The articles of a folded group, in the library of this phone. */ val fold: FoldRule? = null, val paperFormat: PaperFormat? = null, val year: Int? = null,
+    val month: Int? = null, val opened: Boolean? = null) {
+    enum class PaperFormat { PDF, TEXT }
     enum class Collected(val key: String) { ALL(""), STARRED("starred"), LATER("later"), UNREAD("unread"), NOTES("notes"), /** What others shared. Only the lists of this phone know it. */ SHARED("shared"), /** Those of [NOTES] with words of the person. Only this phone knows them. */ REMARKED("remarked"), /** Everything of the person on the service. Only the lists of this phone know it. */ CLOUD("cloud") }
 
     /** Only what is chosen, because an older service would ignore a filter and send everything. */
     internal val payload: Map<String, String>
-        get() = mapOf("category" to category, "source" to source, "list" to list.key, "owned" to if (isMine) "mine" else "", "tag" to tag, "fold" to fold?.let { json.encodeToString(it.where) }.orEmpty()).filterValues { it.isNotEmpty() }
+        get() = mapOf("year" to year?.toString().orEmpty(), "month" to month?.toString().orEmpty(), "opened" to opened?.toString().orEmpty(), "paperFormat" to paperFormat?.name.orEmpty(), "category" to category, "source" to source, "list" to list.key, "owned" to if (isMine) "mine" else "", "tag" to tag, "fold" to fold?.let { json.encodeToString(it.where) }.orEmpty()).filterValues { it.isNotEmpty() }
 
     val title: String
         get() = when (list) {

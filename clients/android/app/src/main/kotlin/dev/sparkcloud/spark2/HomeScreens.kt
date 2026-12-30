@@ -84,6 +84,7 @@ import androidx.compose.runtime.key
 import dev.sparkcloud.spark2.core.ResearchProject
 
 /** A row of a page below its blue top, at most as wide as the others. */
+@Composable
 private fun Modifier.row() = widthIn(max = Blue.widest).fillMaxWidth()
 
 @Composable
@@ -118,7 +119,7 @@ private fun Card(content: @Composable ColumnScope.() -> Unit) =
 @Composable
 private fun CardRow(title: String, detail: String = "", isLast: Boolean = false, open: () -> Unit) = Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(horizontal = Blue.cardInset)) {
     Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = Spark.row, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(title, Modifier.weight(1f), style = Spark.strongRow, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (detail.isNotEmpty()) Text(detail, color = Spark.colors.muted, style = Spark.status)
         Icon(painterResource(R.drawable.chevron), null, Modifier.size(14.dp), Spark.colors.muted)
     }
@@ -131,7 +132,7 @@ internal enum class RowSurface {
 
     val inset: androidx.compose.ui.unit.Dp
         @Composable get() = when {
-            this == LIST -> 21.dp
+            this == LIST -> if (Spark.colors.isCloudPalette) Blue.margin else 21.dp
             Spark.colors.isCloudPalette -> Blue.opticalInset
             else -> Blue.cardInset
         }
@@ -151,7 +152,7 @@ private fun <T> LazyListScope.cardRows(rows: List<T>, key: (T) -> Any, content: 
         val last = index == rows.lastIndex
         val bottom = if (last) 16.dp else 0.dp
         Box(Modifier.row().padding(horizontal = Blue.margin)
-            .clip(RoundedCornerShape(top, top, bottom, bottom)).background(Spark.colors.soft)) {
+            .then(if (Spark.colors.isCloudPalette) Modifier else Modifier.clip(RoundedCornerShape(top, top, bottom, bottom)).background(Spark.colors.soft))) {
             CompositionLocalProvider(LocalRowSurface provides if (last) RowSurface.CARD_END else RowSurface.CARD) {
                 content(row)
             }
@@ -190,7 +191,8 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
     var begun by remember(connection) { mutableStateOf<List<ShelfItem>>(emptyList()) }
     var arrived by remember(connection) { mutableStateOf(connection.lately) }
     var edition by remember(connection) { mutableStateOf<Edition?>(null) }
-    val hasInlinePicks = place.isRoomy || place.shape == Shape.OPEN
+    val brain = Spark.colors.isCloudPalette
+    val hasInlinePicks = brain || place.isRoomy || place.shape == Shape.OPEN
     // It may have been read to its end or moved to the trash.
     LaunchedEffect(connection, stamp, changes, shown.items, place.today, hasInlinePicks, names, rules) {
         begun = connection.begun().ifEmpty { listOfNotNull(connection.resumed()) }
@@ -202,22 +204,34 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
     LaunchedEffect(list) { if (!list.state.value.loaded) list.reload() }
     val unread = facets.value?.lists?.unread
     // The unfolded menu leaves room for recommendations in the main list.
-    val chosen = if (hasInlinePicks) picks.orEmpty() else emptyList()
+    val tracking = trackStore()
+    val chosen = if (hasInlinePicks) picks.orEmpty().filter { !brain || tracking.allows(it.item) } else emptyList()
     val isDone = unread == 0 && (facets.value?.total ?: 0) > 0
     LaunchedEffect(isDone, stamp) { if (isDone) connection.list(LATER).let { if (!it.state.value.loaded || it.isStale) it.reload() } }
     val isEmpty = shown.loaded && shown.items.isEmpty()
+    val focusItems = remember(begun, edition, shown.items) {
+        (begun + listOfNotNull(edition?.item) + shown.items).distinctBy { it.key }.take(5)
+    }
     // A library of its own is read at once. Its rows are not shown one by one first.
     val news: List<Arrival> = arrived ?: if (connection.isLocal) emptyList() else shown.items.map { Arrival.Article(it) }
     val asks = session.episodes != null && connection.isLocal
     val research = research
     RefreshResearch(research)
-    val reviews = research?.state?.collectAsStateWithLifecycle()?.value?.reviews.orEmpty()
+    val researchState = research?.state?.collectAsStateWithLifecycle()?.value
+    val reviews = researchState?.reviews.orEmpty()
+    val feeds = session.subscriptions?.state?.collectAsStateWithLifecycle()?.value
+    val hasPlan = feeds?.feeds.orEmpty().any { !it.paused } || researchState?.tasks.orEmpty().isNotEmpty() ||
+        researchState?.projects.orEmpty().any { tracking.watching(it.id) }
     var pulled by remember { mutableStateOf(false) }
     val buttons: @Composable RowScope.() -> Unit = {
         PictureButton(R.drawable.search, "搜索") { place.search() }
         PictureButton(R.drawable.add, "收录") { place.over = Place.Over.Add }
     }
-    BluePage(place.todayRows, covered, "今天", buttons, washOffsets = place.todayWash) {
+    if (brain && place.focusKey != null && focusItems.isNotEmpty()) {
+        FocusReading(place, connection, focusItems)
+        return
+    }
+    BluePage(place.todayRows, covered, "今天", buttons) {
         PullToRefreshBox(pulled, {
             pulled = true
             // Goes on by itself when the person leaves the page.
@@ -228,7 +242,15 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
         }, Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), place.todayRows, contentPadding = PaddingValues(bottom = if (picked == null) LocalRoom.current else 100.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 item("top") {
-                    BlueTop("今天", buttons, bar = if (asks) ({ BlueField("提问，或交代一件事", send = true) { place.tidy() } }) else null) {
+                    if (brain) {
+                        BrainToday(place, edition, reviews.firstOrNull(), isEmpty, focusItems.firstOrNull(), hasPlan) {
+                            Status(connection, place, unread?.takeUnless { isEmpty }?.let { if (it > 0) "${it}篇未读" else "全部已读" }, hasBrief = edition?.kind == Edition.Kind.BRIEF, showDate = false)
+                        }
+                        TrackingToday(place, session, tracking, shown.items, edition != null || reviews.isNotEmpty())
+                        ReviewReminder(place)
+                        RecentReceipt(place)
+                        if (asks && !isEmpty) BrainBlock { PlainLink("提问，或交代一件事") { place.tidy() } }
+                    } else BlueTop("今天", buttons, bar = if (asks) ({ BlueField("提问，或交代一件事", send = true) { place.tidy() } }) else null) {
                         Status(connection, place, if (isEmpty) "暂无资料" else unread?.let { if (it > 0) "${it}篇未读" else "全部已读" }, hasBrief = edition?.kind == Edition.Kind.BRIEF)
                         Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp, bottom = 8.dp).clipToBounds()) {
                             if (isEmpty) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -250,9 +272,9 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
                 taskService?.takeIf { it.tasks.available }?.let { remote -> item("serviceJobs") { TaskProgress(remote, place, covered) } }
                 shown.problem?.let { item("problem") { Inset { Note(it, "重新读取") { scope.launch { list.reload() } } } } }
                 if (asksLibrary) item("sync") { Inset { LibrarySyncQuestion(session) } }
-                if (isEmpty) {
+                if (isEmpty && !brain) {
                     section(place.todayRows, "begin", "开始", first = true)
-                    item("begin feed") { Entry("添加订阅", R.drawable.feed, overview = true) { place.want = Place.Want.FEED; place.over = Place.Over.Feeds } }
+                    item("begin feed") { Entry("添加订阅", R.drawable.feed, overview = true) { place.want = Place.Want.FEED; place.over = Place.Over.Feeds() } }
                     item("begin link") { Entry("粘贴链接", R.drawable.link, overview = true) { place.want = Place.Want.LINK; place.over = Place.Over.Add } }
                     item("begin note") { Entry("新建随手记", R.drawable.pen, overview = true) { place.want = Place.Want.NOTE; place.over = Place.Over.Add } }
                 }
@@ -261,10 +283,10 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
                     cardRows(begun, { "begun ${it.key}" }) { item -> Resumed(connection, item) { place.today = item.key } }
                 }
                 if (chosen.isNotEmpty()) {
-                    section(place.todayRows, "picks", "推荐") { if ((unread ?: 0) > 3) PlainLink("换一批") { scope.launch { connection.pick(others = true) } } }
+                    section(place.todayRows, "picks", if (brain) "值得关注" else "推荐") { if ((unread ?: 0) > 3) PlainLink("换一批") { scope.launch { connection.pick(others = true) } } }
                     cardRows(chosen, { "pick ${it.item.key}" }) { pick -> ItemRow(connection, pick.item, Listed(reason = pick.reason), work, place) { place.today = pick.item.key } }
                 }
-                if (place.isRoomy && reviews.isNotEmpty()) {
+                if ((brain || place.isRoomy) && reviews.isNotEmpty()) {
                     section(place.todayRows, "reviews", "研究复核")
                     cardRows(reviews, { "review ${it.first.id}" }) { (project, due) -> ReviewRow(project.name, due, project.reviews.size) { place.look(Side.Judgement(project.id, due.id)) } }
                 }
@@ -313,7 +335,7 @@ private fun CardWords(words: String, hasSources: Boolean, modifier: Modifier) {
     val discs = marks.map { it.groupValues[1] }.distinct().associateWith { number ->
         InlineTextContent(Placeholder(1.25.em, 1.em, PlaceholderVerticalAlign.TextCenter)) {
             Box(Modifier.padding(horizontal = 1.dp).fillMaxSize().background(Spark.colors.ink.copy(alpha = 0.22f), CircleShape), Alignment.Center) {
-                Text(number, color = Spark.colors.ink, fontSize = 10.sp, lineHeight = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text(number, color = Spark.colors.ink, fontSize = 10.sp, lineHeight = 10.sp, fontWeight = FontWeight.Medium)
             }
         }
     }
@@ -327,7 +349,7 @@ private val LATER = ShelfFilter(list = ShelfFilter.Collected.LATER)
 @Composable
 private fun BatchRow(batch: Arrival.Batch, open: () -> Unit) = Column(Modifier.row().clickable(role = Role.Button, onClick = open).padding(horizontal = LocalRowSurface.current.inset)) {
     Column(Modifier.padding(top = 13.dp, bottom = 14.dp), Arrangement.spacedBy(6.dp)) {
-        Text(batch.name + "，新增" + batch.count + if (batch.category == "会议") "个议题" else "期", style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        Text(batch.name + "，新增" + batch.count + if (batch.category == "会议") "个议题" else "期", style = Spark.strongRow, maxLines = 4, overflow = TextOverflow.Ellipsis)
         Row { Text(batch.category, Modifier.weight(1f), Spark.colors.muted, style = Spark.meta); Meta(shortDay(batch.updated)) }
     }
     RowDivider()
@@ -368,8 +390,54 @@ fun ShelfOverview(connection: Connection, place: Place, covered: Boolean) {
     val lists = facets?.lists?.takeIf { connection.hasLists }
     val buttons: @Composable RowScope.() -> Unit = { PictureButton(R.drawable.add, "收录") { place.over = Place.Over.Add } }
     val cloud = cloudWords(connection)
-    BluePage(place.shelfRows, covered, "书架", buttons, washOffsets = place.shelfWash) {
-        PullToRefreshBox(pulled, {
+    val brain = Spark.colors.isCloudPalette
+    val list = connection.shelf
+    val order = (LocalContext.current.applicationContext as SparkApp).look.shelfOrder
+    val work = remember(list) { RowWork() }
+    LaunchedEffect(list, order, stamp, brain) {
+        if (brain && (!list.answers("", order) || list.isStale)) list.reload("", order)
+    }
+    BluePage(place.shelfRows, covered, "书架", buttons) {
+        if (brain) {
+            Rows(connection, list, place, place.shelfRows, Modifier.fillMaxSize(), today = false, work = work,
+                covered = covered, reload = { list.reload("", order); connection.facets.load(); connection.refreshGuests() },
+                empty = { Note("资料库还是空的。", "收录第一篇") { place.over = Place.Over.Add } },
+                show = { place.shelf = it.key }, groupByDay = (LocalContext.current.applicationContext as SparkApp).look.shelfByDay,
+                above = {
+                    item("brain-head") {
+                        BrainShelfHead(place, facets, connection.isLocal)
+                        BrainBlock {
+                            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                PlainLink("全部资料") { place.open(ShelfFilter()) }
+                                PlainLink("收藏与分类") { place.libraryExpanded = !place.libraryExpanded }
+                                ListMenu(connection, list, place, work, place.shelfRows)
+                            }
+                        }
+                    }
+                    if (place.libraryExpanded || facets?.total == 0) item("library-links") {
+                        Card {
+                            if (lists != null) {
+                                CardRow("星标", "${lists.starred}篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.STARRED)) }
+                                CardRow("稍后再读", "${lists.later}篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.LATER)) }
+                            }
+                            if (connection.isLocal) {
+                                CardRow("保险箱", if (locked.isOpen) "已打开" else "已锁定") { place.over = Place.Over.Vault }
+                                CardRow("主题", topics?.toString().orEmpty()) { place.look(Side.Topics) }
+                            }
+                            facets?.categories?.filter { it.name !in LISTED + GATHERED }?.forEach { entry ->
+                                val filter = ShelfFilter(category = entry.name.ifEmpty { ShelfFilter.UNCATEGORIZED })
+                                CardRow(filter.title, "${entry.count}篇") { place.open(filter) }
+                            }
+                            CardRow("报告") { place.open(ShelfFilter(category = "报告")) }
+                            if (cloud != null) CardRow("云端", cloud) { place.open(ShelfFilter(list = ShelfFilter.Collected.CLOUD)) }
+                            if (cloud != null || (lists?.shared ?: 0) > 0) CardRow("别人分享") { place.open(ShelfFilter(list = ShelfFilter.Collected.SHARED)) }
+                            if (square != null) CardRow("公共订阅与广场") { place.look(Side.Public.LATEST) }
+                            CardRow("废纸篓", isLast = true) { place.over = Place.Over.Trash }
+                        }
+                    }
+                    if (!connection.isLocal) item("offline") { ShelfOfflineEntry(connection, place, state.problem != null) }
+                })
+        } else PullToRefreshBox(pulled, {
             pulled = true
             scope.launch { try { connection.facets.load(); connection.refreshGuests() } finally { pulled = false } }
         }, Modifier.fillMaxSize()) {
@@ -483,6 +551,7 @@ private class Lead(val name: String, val note: String, val words: String, val be
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
+    DisposableEffect(place, connection) { onDispose { place.verdict = null } }
     val session = session
     val research = research
     RefreshResearch(research)
@@ -496,7 +565,7 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
     val reports = connection.list(ShelfFilter(category = "报告"))
     val written by reports.state.collectAsStateWithLifecycle()
     LaunchedEffect(reports, stamp) { if (!reports.state.value.loaded || reports.isStale) reports.reload() }
-    val rows = rememberLazyListState()
+    val rows = place.reviewRows
     val total = facets.value?.total
     val lead = when {
         research == null && service == null -> Lead("研究项目", "去连接 ›", "写下一个判断，用读过的文章检验它") { place.tab = Place.Tab.MINE }
@@ -516,7 +585,26 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
     BluePage(rows, covered, "复盘", buttons) {
         LazyColumn(Modifier.fillMaxSize(), rows, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
             item("top") {
-                BlueTop("复盘", buttons, open = lead.open, openName = "打开${lead.name}",
+                if (Spark.colors.isCloudPalette) BrainBlock {
+                    BrainLine("研究主题", research?.let { "新建" }, brainFirstLine) { place.over = Place.Over.NewProject() }
+                    if (lead.isDue) Text("待复核", color = Spark.colors.warm, style = Spark.meta)
+                    Column(Modifier.fillMaxWidth().then(lead.open?.let { Modifier.clickable(role = Role.Button, onClick = it) } ?: Modifier)
+                        .padding(vertical = 12.dp), Arrangement.spacedBy(8.dp)) {
+                        Text(lead.name, color = Spark.colors.muted, style = Spark.note)
+                        Text(lead.words, style = if (lead.isDue) brainHeadline(place) else Spark.heading, color = Spark.colors.ink)
+                        if (lead.isDue && counts.isNotEmpty()) Meta(counts)
+                    }
+                    study?.reviews?.firstOrNull()?.let { (project, due) ->
+                        val result = place.verdict?.takeIf { it.first.project == project.id && it.first.due == due }?.second
+                        if (result != null) Meta("本次选择 · $result")
+                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                            PlainLink("复核判断") { place.over = Place.Over.QuickReview(project.id, due) }
+                            PlainLink("打开研究主题") { place.look(Side.Project(project.id)) }
+                        }
+                    }
+                    HorizontalDivider(color = Spark.colors.rule)
+                    BrainLine("继续研究", if (session.episodes != null) "向 Spark 提问" else null) { place.talk() }
+                } else BlueTop("复盘", buttons, open = lead.open, openName = "打开${lead.name}",
                         bar = if (session.episodes != null) ({ BlueField(total?.takeIf { it > 0 }?.let { "向${it}篇资料提问" } ?: "向资料库提问", send = true) { place.talk() } }) else null) {
                     Column(Modifier.fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
@@ -590,7 +678,7 @@ private fun evidenceLine(research: Research, project: String, thesis: String): S
 private fun Recent(title: String, add: String?, onAdd: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.row().padding(horizontal = Blue.margin).padding(top = 12.dp).clip(RoundedCornerShape(18.dp)).background(Spark.colors.soft).padding(horizontal = Blue.cardInset)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.Bold, style = if (Spark.colors.isCloudPalette) sectionStyle() else Spark.row)
+            Text(title, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.Medium, style = if (Spark.colors.isCloudPalette) sectionStyle() else Spark.row)
             if (add != null) Box(Modifier.size(44.dp).clickable(role = Role.Button, onClick = onAdd), Alignment.Center) { Icon(painterResource(R.drawable.add), add, Modifier.size(20.dp), Spark.colors.accent) }
         }
         HorizontalDivider(color = Spark.colors.rule)
@@ -621,9 +709,9 @@ private fun RecentRow(title: String, note: String, about: String, isNew: Boolean
     // With very large letters what is said of a row goes below its name, and both may take more lines.
     val isLarge = LocalDensity.current.fontScale >= 1.6f
     @Composable
-    fun Name(modifier: Modifier) = Text(title, modifier, style = Spark.body, fontWeight = FontWeight.SemiBold, maxLines = if (isLarge) 3 else 1, overflow = TextOverflow.Ellipsis)
+    fun Name(modifier: Modifier) = Text(title, modifier, style = Spark.body, fontWeight = FontWeight.Medium, maxLines = if (isLarge) 3 else 1, overflow = TextOverflow.Ellipsis)
     @Composable
-    fun Note() = if (isNew) Text(note, color = Spark.colors.accent, style = Spark.meta, fontWeight = FontWeight.SemiBold) else Meta(note)
+    fun Note() = if (isNew) Text(note, color = Spark.colors.accent, style = Spark.meta, fontWeight = FontWeight.Medium) else Meta(note)
     Column(Modifier.heightIn(min = 70.dp).padding(vertical = 12.dp), Arrangement.spacedBy(4.dp)) {
         if (isLarge) { Name(Modifier); if (note.isNotEmpty()) Note() }
         else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Name(Modifier.weight(1f)); Note() }
@@ -640,7 +728,7 @@ private fun RecentNone(words: String) = Column {
 
 @Composable
 private fun AllRow(title: String, count: Int?, open: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).heightIn(min = 50.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-    Text(title, Modifier.weight(1f), Spark.colors.accent, style = Spark.body, fontWeight = FontWeight.SemiBold)
+    Text(title, Modifier.weight(1f), Spark.colors.accent, style = Spark.body, fontWeight = FontWeight.Medium)
     if (count != null) Text("$count", color = Spark.colors.accent, style = Spark.status)
     Icon(painterResource(R.drawable.chevron), null, Modifier.size(14.dp), Spark.colors.accent)
 }

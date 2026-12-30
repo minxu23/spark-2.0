@@ -64,6 +64,15 @@ data class Gathering(
     val tracks: List<Pair<String, List<Talk>>>
         get() = talks.filter { it.track != null }.groupBy { it.track!! }.toList().sortedWith(compareByDescending<Pair<String, List<Talk>>> { it.second.size }.thenBy { it.first })
 
+    fun editionsIn(meetings: List<Gathering>): List<Gathering> {
+        if (media.year.isBlank() || name.isBlank() || media.series.isBlank()) return emptyList()
+        return meetings.filter { it.media.series == media.series && it.media.year.isNotBlank() }
+            .sortedByDescending { it.media.year }
+    }
+
+    fun materials(query: String): List<Talk> =
+        (if (query.isBlank()) talks else found(query)).filter { it.item.canBeMaterial }.distinctBy { it.item.id }
+
     /** What a search in a meeting finds. */
     fun found(words: String): List<Talk> = words.trim().let { wanted ->
         if (wanted.isEmpty()) emptyList() else talks.filter { talk -> listOf(talk.title, talk.by, talk.track.orEmpty()).any { it.contains(wanted, ignoreCase = true) } }
@@ -261,3 +270,5 @@ suspend fun Connection.gathered(category: String): List<Gathering>? {
     val library = library ?: return null
     return try { library.gathered(category, store.freshStates(), guests?.snapshot()) } catch (_: LocalLibrary.Problem) { null }
 }
+
+val ShelfItem.canBeMaterial: Boolean get() = kind == ResourceKind.DOC && !key.isAway && away == null

@@ -95,7 +95,7 @@ fun OrganizerScreen(organizer: Organizer, episodes: Episodes, place: Place, cove
     Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.paper).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 9.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
             BackButton(back)
-            Text(record?.title ?: TITLE, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(record?.title ?: TITLE, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (record == null) Box {
                 PictureButton(R.drawable.more, "更多操作") { menu = true }
                 DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.bar) {
@@ -132,7 +132,7 @@ fun OrganizerScreen(organizer: Organizer, episodes: Episodes, place: Place, cove
                             Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
                                 val open = { id: String -> place.open = ShelfItem.Key(ResourceKind.DOC, id) }
                                 if (message.turn != null) TurnView(message.turn!!, showsQuestion = false, open = open)
-                                else if (message.text.isNotEmpty()) SelectionContainer { Text(message.text, fontWeight = if (message.isMine) FontWeight.SemiBold else FontWeight.Normal) }
+                                else if (message.text.isNotEmpty()) SelectionContainer { Text(message.text, fontWeight = if (message.isMine) FontWeight.Medium else FontWeight.Normal) }
                                 message.cards.forEach { card -> CardView(card, state.operations.firstOrNull { it.id == card.operation }, organizer, work, open) }
                             }
                         }
@@ -186,7 +186,7 @@ private fun ColumnScope.Records(empty: String?, content: LazyListScope.() -> Uni
 
 @Composable
 private fun RecordRow(title: String, about: String, end: @Composable () -> Unit) = Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).padding(top = 13.dp), Arrangement.spacedBy(3.dp)) {
-    Text(title, style = Spark.row, fontWeight = FontWeight.Medium)
+    Text(title, style = Spark.strongRow)
     Meta(about)
     end()
     HorizontalDivider(color = Spark.colors.rule)
@@ -212,7 +212,7 @@ private fun CardView(card: Organizer.Card, done: Organizer.Operation?, organizer
     val preview = card.preview
     if (preview == null) return@Column Text(card.problem.orEmpty(), Modifier.padding(bottom = 8.dp), Spark.colors.warm, style = Spark.note)
     var isWhole by rememberSaveable(card.id) { mutableStateOf(false) }
-    Text(preview.title, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold)
+    Text(preview.title, Modifier.semantics { heading() }, fontWeight = FontWeight.Medium)
     Text(preview.words, Modifier.padding(top = 4.dp), Spark.colors.muted, style = Spark.note)
     if (!card.isDismissed) {
         val rows = preview.rows.take(if (isWhole) MANY else FEW)
@@ -250,6 +250,6 @@ private fun CardView(card: Organizer.Card, done: Organizer.Operation?, organizer
 private fun SampleView(sample: Organizer.Sample) = Text(buildAnnotatedString {
     append(sample.before)
     withStyle(SpanStyle(color = Spark.colors.muted, textDecoration = TextDecoration.LineThrough)) { append(sample.old) }
-    if (sample.new.isNotEmpty()) { append(" "); withStyle(SpanStyle(color = Spark.colors.accent, fontWeight = FontWeight.SemiBold)) { append(sample.new) }; append(" ") }
+    if (sample.new.isNotEmpty()) { append(" "); withStyle(SpanStyle(color = Spark.colors.accent, fontWeight = FontWeight.Medium)) { append(sample.new) }; append(" ") }
     append(sample.after)
 }, style = Spark.note, maxLines = 3, overflow = TextOverflow.Ellipsis)

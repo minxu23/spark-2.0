@@ -51,7 +51,8 @@
     [...live.querySelectorAll('h1,h2,h3,button,[role="status"],[aria-busy="true"]')].some(e =>
       (e.matches('[aria-busy="true"]') || placeholder.test(clean(e.textContent))) && visible(e))
   if (loading || placeholder.test(titleText)) return [titleText, '', '', '']
-  const d = document.body.cloneNode(true)
+  const d = visibleCopy(document.body)
+  if (!d) return []
   // Older web views know neither :has() nor at().
   for (const e of d.querySelectorAll('aside')) if (!e.querySelector('address')) e.remove()
   d.querySelectorAll('style,script,noscript,template,nav,footer,form,button,label[role="button"],[hidden],[inert],[aria-hidden="true"],[role="navigation"],[role="dialog"],.advertisement,.cookie-banner,.share,.mw-editsection,.mw-cite-backlink').forEach(e=>e.remove())
@@ -94,7 +95,7 @@
   const link = (s,plain) => {
     // An authenticated document can embed temporary access in paths as well as query strings.
     if (privateSession) return ''
-    if (!s || !s.trim()) return ''
+    if (!s || !s.trim() || !publicLink(s)) return ''
     try {
       const u = new URL(s,base)
       return (u.protocol === 'https:' || plain && u.protocol === 'http:') && !u.username && !u.password ? u.href : ''
@@ -171,7 +172,7 @@
     if(picture(n)){
       const src=link(source(n)), alt=(n.getAttribute('alt')||'').replace(/[\[\]\s]+/g,' ').trim()
       if(src)return '\n\n!['+alt+'](<'+src+'>)\n\n'+(t==='IMG'?'':body())
-      if(t==='IMG')return ''
+      if(t==='IMG')return '〔图片未保存〕'
     }
     if(t==='A'&&n.hasAttribute('href')&&link(n.getAttribute('href'),wantsArticle)) {
       const text = body(), end = '](<'+link(n.getAttribute('href'),wantsArticle)+'>)'

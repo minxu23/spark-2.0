@@ -74,6 +74,54 @@ class SubscriptionTest {
         return feeds
     }
 
+    @Test fun editedItemMustBeSelectedAgainEvenIfTheFeedReusesItsKey() {
+        val original = FeedItem(key = "one", title = "第一次记录", text = "🧪".repeat(161))
+        val choice = Subscriptions.Candidate("feed", original)
+        val edited = original.copy(text = "改后的记录")
+        assertEquals(choice.stamp, edited.stamp)
+        assertFalse(choice.matches(edited))
+        assertFalse(choice == Subscriptions.Candidate("feed", edited))
+        assertEquals("🧪".repeat(160) + "…", choice.preview)
+    }
+
+    @Test fun stagedChecksNeverCollectWithoutConfirmation() = runTest {
+        val first = opened()
+        first.feeds.requireSelection()
+        val feeds = first.subscribed()
+        assertTrue(first.titles().isEmpty())
+        val choices = feeds.candidates(feeds.now.feeds.single())
+        assertEquals(listOf("c", "b"), choices.map { it.title })
+        val session = opened()
+        val restored = session.feeds
+        restored.requireSelection()
+        restored.open()
+        assertEquals(choices, restored.candidates(restored.now.feeds.single()))
+        val receipt = restored.collectSelected(setOf(choices.last()))
+        assertEquals("b", receipt.single().title)
+        assertEquals(session.items().single().id, receipt.single().id)
+        assertTrue(restored.collectSelected(setOf(choices.last())).isEmpty())
+        assertEquals(0, restored.confirm(setOf(choices.last())))
+        assertEquals(listOf("b"), session.titles())
+        val source = restored.now.feeds.single()
+        restored.change(source.id, source.title, source.kind, "", false, paused = true)
+        val before = visits.size
+        restored.check()
+        assertEquals(before, visits.size)
+        restored.change(source.id, source.title, source.kind, "", false, paused = false)
+        web[FEED] = rss(listOf("d" to 4, "c" to 3, "b" to 2))
+        restored.check()
+        assertEquals(setOf("d", "c"), restored.candidates(restored.now.feeds.single()).map { it.title }.toSet())
+        restored.skip(choices.toSet())
+        restored.check()
+        assertEquals(listOf("d"), restored.candidates(restored.now.feeds.single()).map { it.title })
+        assertEquals(listOf("b"), session.titles())
+        restored.remove(source.id)
+        assertEquals(0, restored.confirm(choices.toSet()))
+        assertEquals(listOf("b"), session.titles())
+        restored.take(FEED)
+        assertFalse(restored.candidates(restored.now.feeds.single()).any { it.title == "b" })
+    }
+
     @Test fun theLatestComeFirstAndOnlyNewOnesAfterwards() = runTest {
         val session = opened()
         val feeds = session.subscribed()
@@ -629,6 +677,19 @@ class SubscriptionTest {
         assertTrue(list.isStale)
         list.reload()
         assertEquals(1, list.state.value.items.size)
+    }
+
+    @Test fun audioEpisodesSharingPagesKeepDistinctIdentities() {
+        fun episode(number: Int, path: String) = """<item><title>录音$number</title><link>https://audio.example.org/$path</link><enclosure type="audio/mpeg" url="https://audio.example.org/$number.mp3"/></item>"""
+        val items = read("""<rss version="2.0"><channel><title>节目</title>
+            ${episode(1, "shared")}${episode(2, "shared")}${episode(3, "")}${episode(4, "unique")}
+            </channel></rss>""")!!.items
+        assertEquals(listOf(false, false, false, true), items.map { it.uniqueEpisodePage })
+        assertTrue(items.none { it.hasOwnLink })
+        for (n in 1..2) {
+            val rolling = read("""<rss version="2.0"><channel><title>节目</title>${episode(n, "shared")}</channel></rss>""")!!
+            assertFalse(rolling.items.single().uniqueEpisodePage)
+        }
     }
 
     private fun read(text: String) = FeedReader.read(text.toByteArray(), FEED.toHttpUrl())

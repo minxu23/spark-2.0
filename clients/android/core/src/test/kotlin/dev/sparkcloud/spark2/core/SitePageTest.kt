@@ -24,7 +24,8 @@ import org.junit.Test
 /** Papers, PDFs, Xiaohongshu, X and WeChat, after `SitePageTests.swift`. Everything comes from made pages. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SitePageTest {
-    private val root: File = Files.createTempDirectory("spark-pages").toFile()
+    private val root: File = System.getenv("SPARK_TEST_VAULT")?.let { Files.createTempDirectory(File(it).toPath(), "spark-pages-") }
+        ?.toFile() ?: Files.createTempDirectory("spark-pages").toFile()
 
     /** What the web answers. A number refuses, and an address that is not here is unknown. */
     private val web = mutableMapOf<String, Any>()
@@ -413,5 +414,68 @@ class SitePageTest {
     private companion object {
         val PDF = "%PDF-1.4 made".toByteArray()
         const val LONG = "This sentence of the paper is long enough to fill a line of the page almost to"
+    }
+
+    @Test fun snapshotSurvivesSiteChangeRestartAndOfflineReading() = runTest {
+        val address = "https://example.org/a"
+        val image = "https://example.org/one.png"
+        val bytes = byteArrayOf(3, 4, 5)
+        val library = library()
+        val connection = connection(library)
+        val id = connection.collect(Clip("A", address, text = "分享时的 A", remark = "备注"))
+        read = { PageReader.Page("B", "替换后的 B") }
+        connection.clipper!!.settled()
+        assertTrue(asked.isEmpty())
+        val duplicate = runCatching { connection.collect(Clip("再次分享", address)) }.exceptionOrNull()
+        assertTrue(duplicate is LocalLibrary.Problem)
+        val requests = mutableListOf<String>()
+        val worker = Clipper(library, reader, { url, _ -> requests += url; bytes }, { PictureFitter.Answer.Picture(it, "png") },
+            tools, backgroundScope, StandardTestDispatcher(testScheduler)) {}
+        val original = LocalLibrary.Original(id, library.content(id).rev, address)
+        val page = PageReader.Page("标题", "## 结构\n\n> 引用\n\n![图](<$image>)\n\n图注\n\n![同址](<$address>)\n\n![临时](<$image?token=sample>)")
+        worker.version(original, page) { true }
+        assertEquals(listOf(image), requests)
+        val saved = library.all().single { it.id != id }
+        isOffline = true
+        read = { throw PageReader.Offline() }
+        val reopened = library()
+        connection(reopened).clipper!!.settled()
+        repeat(2) {
+            assertTrue("分享时的 A" in reopened.content(id).body)
+            val body = reopened.content(saved.id).body
+            assertTrue(listOf("## 结构", "> 引用", "图注", "图片未保存").all { it in body })
+            assertFalse("token=" in body)
+            assertTrue(bytes.contentEquals(reopened.file(saved.id, saved.files.single().name)))
+        }
+        assertTrue(asked.isEmpty())
+        reopened.save(id, original.rev, "已编辑", "新内容")
+        val fresh = connection(reopened).clipper!!
+        assertTrue(runCatching { fresh.version(original, PageReader.Page("A", "过期")) { true } }.exceptionOrNull() is LocalLibrary.Problem)
+        assertEquals("新内容", reopened.content(id).body)
+        assertEquals(2, reopened.all().size)
+    }
+
+    @Test fun selectionDoesNotBlockFullTextAndNavigationRevokesPreview() = runTest {
+        val url = "https://example.org/story"
+        val local = library()
+        val phone = connection(local)
+        val excerpt = phone.collect(Clip("选文", url, "只选了一段", selection = true))
+        assertNull(local.known(url))
+        assertTrue(asked.isEmpty())
+        read = { PageReader.Page("正文", "这是全文") }
+        val full = phone.collect(Clip("完整网页", url))
+        val worker = phone.clipper!!
+        worker.settled()
+        assertEquals(listOf(url), asked)
+        assertEquals(full, local.known(url)?.id)
+        assertTrue("只选了一段" in local.content(excerpt).body)
+        val original = LocalLibrary.Original(full, local.content(full).rev, url)
+        var checks = 0
+        val failure = runCatching { worker.version(original, PageReader.Page("新版", "内容")) { ++checks == 1 } }
+        assertTrue(failure.exceptionOrNull() is LocalLibrary.Problem)
+        assertEquals(2, local.all().size)
+        assertFalse(WebAddress.imageAllowed(url + "?utm_source=a", url))
+        assertFalse(WebAddress.imageAllowed("https://example.org/chart#id=1&token=x", url))
+        assertFalse(WebAddress.imageAllowed("https://example.org/chart?%74oken=x", url))
     }
 }

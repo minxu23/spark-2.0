@@ -72,7 +72,7 @@ fun PairingScreen(session: MobileSession, pairing: Pairing) {
                 val digits = pairing.status.digits.orEmpty()
                 Text(digits, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Spark.colors.soft).padding(vertical = 12.dp)
                     .semantics { contentDescription = digits.toList().joinToString(" ") },
-                     fontSize = 56.sp, lineHeight = 68.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center)
+                     fontSize = 56.sp, lineHeight = 68.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center)
                 Text("到${if (pairing.status.service == ServiceMode.PERSONAL.key) " Mac 上" else "电脑上"}确认显示的数字和这里一致，再点「允许」。数字不同就点「拒绝」。")
                 Working("${timeText(pairing.status.expires)}前有效")
             }

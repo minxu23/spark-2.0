@@ -122,6 +122,17 @@ class PhoneResearch internal constructor(internal val root: File, private val no
 
     private val turns = Mutex()
 
+    internal suspend fun judgementHistory(id: String, thesis: String): List<ResearchRecord>? = turns.withLock {
+        try {
+            val project = read(id).first
+            val key = "thesis:$thesis"
+            if (project.isArchived || project.record(key) == null) emptyList()
+            else project.versions(key).asReversed().takeWhile { it.data != null }
+        } catch (_: IOException) { null }
+          catch (_: ResearchRefusal) { null }
+          catch (_: SerializationException) { null }
+    }
+
     /** Answers one request, with its fields. */
     internal suspend fun answer(operation: String, input: JsonObject): Transport.Reply = turns.withLock {
         try {
@@ -138,7 +149,11 @@ class PhoneResearch internal constructor(internal val root: File, private val no
     private fun value(operation: String, input: JsonObject): JsonObject = when (operation) {
         "investment_list" -> JsonObject(mapOf("items" to JsonArray(all().filter { !it.isArchived }.map { format.encodeToJsonElement(shown(it)) }), "next" to JsonNull))
         "investment_today" -> JsonObject(mapOf("items" to JsonArray(all().filter { !it.isArchived }.mapNotNull { project ->
-            project.due(today(project)).takeIf { it.isNotEmpty() }?.let { JsonObject(mapOf("id" to JsonPrimitive(project.id), "name" to JsonPrimitive(project.name), "due" to format.encodeToJsonElement(it))) }
+            val day = today(project)
+            val due = project.due(day)
+            val upcoming = project.due(java.time.LocalDate.parse(day).plusDays(7).toString()).filter { it.type == "task" && it.date > day }
+            if (due.isEmpty() && upcoming.isEmpty()) null else JsonObject(mapOf("id" to JsonPrimitive(project.id), "name" to JsonPrimitive(project.name),
+                "due" to format.encodeToJsonElement(due), "upcoming" to format.encodeToJsonElement(upcoming)))
         }), "next" to JsonNull))
         "investment_get" -> page(read(input.text("id")).first)
         "investment_material_read" -> {

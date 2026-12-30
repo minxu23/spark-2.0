@@ -94,21 +94,25 @@ fun SubTop(title: String, back: () -> Unit, siblings: List<Sibling> = emptyList(
     }
     Row(topOfPage().padding(start = 21.dp, end = 21.dp, top = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Buttons { BackButton(back) }
-        val rows = rememberLazyListState(siblings.indexOfFirst { it.isOpen }.minus(1).coerceAtLeast(0))
+        val selected = siblings.indexOfFirst { it.isOpen }.coerceAtLeast(0)
+        val firstIndex = (selected - 1).coerceAtLeast(0)
+        val rows = rememberLazyListState(firstIndex)
         // With large letters the open one may reach beyond the end.
         val edge = with(LocalDensity.current) { 18.dp.roundToPx() }
-        LaunchedEffect(rows) {
+        LaunchedEffect(rows, selected) {
+            if (rows.layoutInfo.visibleItemsInfo.none { it.index == selected })
+                rows.scrollToItem(firstIndex)
             val shown = snapshotFlow { rows.layoutInfo }.first { it.visibleItemsInfo.isNotEmpty() }
             val open = shown.visibleItemsInfo.firstOrNull { siblings.getOrNull(it.index)?.isOpen == true } ?: return@LaunchedEffect
             // Its beginning is worth more than its end.
             val more = minOf(open.offset + open.size - (shown.viewportEndOffset - edge), open.offset - (shown.viewportStartOffset + edge))
             if (more > 0) rows.scrollBy(more.toFloat())
         }
-        LazyRow(Modifier.weight(1f).selectableGroup().faded(), rows, PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+        LazyRow(Modifier.weight(1f).testTag("sibling-tabs").selectableGroup().faded(), rows, PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
             itemsIndexed(siblings, { _, one -> one.title }) { _, one ->
                 Box(Modifier.heightIn(min = 48.dp).selectable(one.isOpen, role = Role.Tab, onClick = one.open), Alignment.Center) {
                     Text(one.title, Modifier.clip(CircleShape).background(if (one.isOpen) Spark.colors.chosen else Color.Transparent).padding(horizontal = 12.dp, vertical = 7.dp),
-                         if (one.isOpen) Spark.colors.accent else Spark.colors.muted, fontSize = 15.5.sp, lineHeight = 22.sp, fontWeight = if (one.isOpen) FontWeight.SemiBold else FontWeight.Normal)
+                         if (one.isOpen) Spark.colors.accent else Spark.colors.muted, fontSize = 15.5.sp, lineHeight = 22.sp, fontWeight = if (one.isOpen) FontWeight.Medium else FontWeight.Normal)
                 }
             }
         }
@@ -136,25 +140,32 @@ fun hasDueReview(): Boolean {
 @Composable
 fun DueDot(modifier: Modifier) = Box(modifier.size(7.dp).background(Spark.colors.warm, CircleShape).semantics { contentDescription = "有到期的复核" })
 
+internal fun dockBottom(shape: Shape, cloud: Boolean, system: androidx.compose.ui.unit.Dp) =
+    maxOf(system, if (cloud && shape == Shape.OPEN) 19.5.dp else 12.dp)
+
+internal fun dockHeight(fold: Boolean) = if (fold) 57.dp else 62.dp
+
 /** The four main pages, over the end of the list. */
 @Composable
-fun TabBar(place: Place, modifier: Modifier) {
+fun TabBar(place: Place, modifier: Modifier, enabled: Boolean = true, choose: (Place.Tab) -> Unit = place::choose) {
     val isDue = hasDueReview()
-    Row(modifier.widthIn(max = 460.dp).fillMaxWidth().testTag("main-dock").floating(9.dp)
-            .pointerInput(Unit) { detectTapGestures {} }.heightIn(min = 62.dp).padding(4.dp).selectableGroup()) {
+    val fold = Spark.colors.isCloudPalette && place.shape == Shape.OPEN
+    val width = when { fold -> 294.dp; Spark.colors.isCloudPalette -> 520.dp; else -> 460.dp }
+    Row(modifier.widthIn(max = width).fillMaxWidth().testTag("main-dock").floating(9.dp)
+            .pointerInput(Unit) { detectTapGestures {} }.heightIn(min = dockHeight(fold)).padding(4.dp).selectableGroup()) {
         // Large letters would push each other out. The picture and the place say the same.
         val small = LocalDensity.current.fontScale.coerceAtMost(1.3f) / LocalDensity.current.fontScale
         val labelSize = if (Spark.colors.isCloudPalette) 10.sp else 10.5.sp
         Place.Tab.entries.forEach { tab ->
             val on = place.tab == tab
             Column(Modifier.weight(1f).clip(CircleShape).background(if (on) Spark.colors.chosen else Color.Transparent)
-                       .selectable(on, role = Role.Tab) { place.choose(tab) }.heightIn(min = 54.dp), Arrangement.spacedBy(2.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+                       .selectable(on, enabled = enabled, role = Role.Tab) { choose(tab) }.heightIn(min = dockHeight(fold) - 8.dp), Arrangement.spacedBy(2.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
                 val color = if (on) Spark.colors.accent else Spark.colors.ink
                 Box {
                     Icon(painterResource(if (on) tab.chosen else tab.icon), null, Modifier.size(24.dp), color)
                     if (isDue && tab == Place.Tab.REVIEW) DueDot(Modifier.align(Alignment.TopEnd).offset(x = 5.dp, y = 1.dp))
                 }
-                Text(tab.title, color = color, fontSize = labelSize * small, lineHeight = 13.sp * small, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+                Text(tab.title, color = color, fontSize = labelSize * small, lineHeight = 13.sp * small, fontWeight = if (on) FontWeight.Medium else FontWeight.Normal, maxLines = 1)
             }
         }
     }
@@ -175,7 +186,7 @@ fun UndoCapsule(undo: Undo, modifier: Modifier, close: () -> Unit) {
             .pointerInput(Unit) { detectTapGestures {} }.semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 20.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(undo.words, Modifier.weight(1f, fill = false).padding(vertical = 10.dp), style = Spark.note)
         if (undo.run == null) Box(Modifier.size(20.dp)) else Box(Modifier.clip(CircleShape).clickable(role = Role.Button) { close(); undo.run() }.heightIn(min = 48.dp).padding(horizontal = 20.dp), Alignment.Center) {
-            Text("撤销", color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.SemiBold)
+            Text("撤销", color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.Medium)
         }
     }
 }
@@ -210,7 +221,7 @@ fun Swiped(place: Place, key: Any, start: List<Swipe>, end: List<Swipe>, content
         if (shift.value != 0f) Row(Modifier.matchParentSize().clearAndSetSemantics {}, if (shift.value > 0) Arrangement.Start else Arrangement.End) {
             (if (shift.value > 0) start else end).forEachIndexed { index, one ->
                 Box(Modifier.width(WIDTH).fillMaxHeight().background(if (one.isGrave) Spark.colors.grave else if (index == 0) Spark.colors.swipe else Spark.colors.beside).clickable { close(); one.run() }, Alignment.Center) {
-                    Text(one.title, color = Color.White, style = Spark.status, fontWeight = FontWeight.SemiBold)
+                    Text(one.title, color = Color.White, style = Spark.status, fontWeight = FontWeight.Medium)
                 }
             }
         }
