@@ -3,6 +3,10 @@ package dev.sparkcloud.spark2
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color as Paint
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
@@ -44,6 +48,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,7 +59,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -92,7 +97,10 @@ fun FilesScreen(page: ReaderPage, open: (String) -> Unit, close: () -> Unit) {
     val state by page.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     BackHandler(onBack = close)
-    LaunchedEffect(state.document?.rev) { page.loadFiles() }
+    LaunchedEffect(page, state.document?.rev) {
+        if (state.document == null) page.open()
+        page.loadFiles()
+    }
     Sheet("附件", "关闭", close) {
         when {
             state.pictures == ReaderPage.Pictures.FAILED -> Note("附件没有取到。", "重试") { scope.launch { page.loadFiles() } }
@@ -113,27 +121,34 @@ fun FilesScreen(page: ReaderPage, open: (String) -> Unit, close: () -> Unit) {
 
 /** One file over the article: a picture or a PDF. Everything else goes to the app for it. */
 @Composable
-fun FileScreen(page: ReaderPage, name: String, close: () -> Unit) {
+fun FileScreen(page: ReaderPage, name: String, readText: (() -> Unit)?, close: () -> Unit) {
     val state by page.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     BackHandler(onBack = close)
-    LaunchedEffect(state.document?.rev) { page.loadFiles() }
+    LaunchedEffect(page, state.document?.rev) {
+        if (state.document == null) page.open()
+        page.loadFiles()
+    }
     val data = state.files[name]
     val type = remember(name) { MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream" }
+    val nightPdf = Spark.colors.isDark && Spark.colors.isCloudPalette && data != null && isPDF(name, data)
+    var original by rememberSaveable(name, page.item.id) { mutableStateOf(false) }
     val keeper = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(type)) { place ->
         if (place != null && data != null) scope.launch { tell(context, if (context.keep(data, place)) "已存到手机" else "没有存下，请检查剩余空间。") }
     }
     Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.side).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 21.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             PlainButton("关闭", run = close)
-            Text(name, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (nightPdf) PlainButton(if (original) "夜间" else "原色") { original = !original }
+            if (readText != null && name.endsWith(".pdf", true)) PlainButton("文字稿", run = readText)
         }
         Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
             when {
-                data != null -> if (isPDF(name, data)) Pages(page, name, data) else Picture(data)
+                data != null -> if (isPDF(name, data)) Pages(page, name, data, nightPdf && !original) else Picture(data)
                 state.pictures == ReaderPage.Pictures.FAILED -> Inset { Note("附件没有取到。", "重试") { scope.launch { page.loadFiles() } } }
-                state.pictures == ReaderPage.Pictures.READY || state.document == null -> Inset { Note("这个附件缺失或已损坏。") }
+                state.pictures == ReaderPage.Pictures.READY || state.problem != null -> Inset { Note("这个附件缺失或已损坏。") }
                 else -> Working("正在读取附件…")
             }
         }
@@ -152,9 +167,9 @@ fun PrivateFileScreen(page: ReaderPage, name: String, data: ByteArray, close: ()
     Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.side).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 21.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             PlainButton("关闭", run = close)
-            Text(name, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { if (isPDF(name, data)) Pages(page, name, data) else Picture(data, "手机上还不能预览这种文件。") }
+        Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { if (isPDF(name, data)) Pages(page, name, data, night = false) else Picture(data, "手机上还不能预览这种文件。") }
     }
 }
 
@@ -281,7 +296,7 @@ private class Paper(private val file: ParcelFileDescriptor, private val renderer
 }
 
 @Composable
-private fun Pages(page: ReaderPage, name: String, data: ByteArray) {
+private fun Pages(page: ReaderPage, name: String, data: ByteArray, night: Boolean) {
     val context = LocalContext.current
     val session = (context.applicationContext as SparkApp).session
     var paper by remember(data) { mutableStateOf<Paper?>(null) }
@@ -294,21 +309,86 @@ private fun Pages(page: ReaderPage, name: String, data: ByteArray) {
     problem?.let { return Inset { Note(it) } }
     val now = paper ?: return Working("正在打开…")
     val rows = rememberLazyListState(page.page(name).coerceIn(0, now.count - 1))
-    LaunchedEffect(rows) { 
-        // The page that fills the middle, not the one whose last line can still be seen.
-        snapshotFlow { rows.layoutInfo.run { visibleItemsInfo.lastOrNull { it.offset <= (viewportStartOffset + viewportEndOffset) / 2 }?.index } }.collect { if (it != null) page.keepPage(name, it) }
+    val scope = rememberCoroutineScope()
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 650.dp
+        var openWide by rememberSaveable(name, page.item.id) { mutableStateOf(true) }
+        var openNarrow by rememberSaveable(name, page.item.id) { mutableStateOf(false) }
+        val directory = if (wide) openWide else openNarrow
+        fun directory(show: Boolean) { if (wide) openWide = show else openNarrow = show }
+        val current by remember(rows) { derivedStateOf { rows.firstVisibleItemIndex } }
+        fun goToPage(index: Int) {
+            if (!wide) directory(false)
+            scope.launch { rows.scrollToItem(index.coerceIn(0, now.count - 1)) }
+        }
+        LaunchedEffect(rows, current) { page.keepPage(name, current) }
+        BackHandler(directory && !wide) { directory(false) }
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                PlainButton(if (directory) "收起目录" else "目录") { directory(!directory) }
+                if (current > 0) PlainButton("上一页") { goToPage(current - 1) }
+                else Meta("上一页")
+                Meta("${current + 1} / ${now.count}")
+                if (current + 1 < now.count) PlainButton("下一页") { goToPage(current + 1) }
+                else Meta("下一页")
+            }
+            Box(Modifier.fillMaxSize()) {
+                val menu: @Composable (Modifier) -> Unit = { modifier ->
+                    val directoryRows = rememberLazyListState(current)
+                    LaunchedEffect(current, directoryRows) {
+                        if (directoryRows.layoutInfo.visibleItemsInfo.none { it.index == current }) directoryRows.scrollToItem(current)
+                    }
+                    LazyColumn(modifier.padding(horizontal = 20.dp), state = directoryRows) {
+                        items(now.count) { index ->
+                            SideLine("第 ${index + 1} 页", isNow = current == index) { goToPage(index) }
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxSize()) {
+                    Column(Modifier.weight(1f)) {
+                        if (!wide && directory) menu(Modifier.fillMaxWidth().heightIn(max = 180.dp))
+                        RenderPages(now, rows, night)
+                    }
+                    if (wide && directory) menu(Modifier.width(208.dp))
+                }
+            }
+        }
     }
-    var zoom by remember { mutableFloatStateOf(1f) }
+}
+
+@Composable
+private fun RenderPages(now: Paper, rows: LazyListState, night: Boolean) {
+    // Invert luminance, retaining chroma for plots. Never change the source or the cached bitmap.
+    val tint = remember(night) {
+        if (!night) null else ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+            .45f, -1.1f, -.11f, 0f, 232f,
+            -.33f, -.32f, -.11f, 0f, 232f,
+            -.33f, -1.1f, .67f, 0f, 236f,
+            0f, 0f, 0f, 1f, 0f
+        )))
+    }
+    var zoom by rememberSaveable { mutableFloatStateOf(1f) }
     val side = rememberScrollState()
     // Where the left edge belongs, so that what lies between the fingers stays there.
-    var edge by remember { mutableFloatStateOf(0f) }
+    var edge by rememberSaveable { mutableFloatStateOf(0f) }
     LaunchedEffect(zoom) {
         // The pages must have their new width first.
         withFrameNanos {}
         side.scrollTo(edge.roundToInt())
     }
     val sizes = remember(now) { mutableMapOf<Int, Float>() }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    var previousWidth by rememberSaveable { mutableFloatStateOf(0f) }
+    BoxWithConstraints(Modifier.fillMaxSize().onSizeChanged { size ->
+        if (size.width > 0) {
+            if (previousWidth > 0f && previousWidth != size.width.toFloat()) {
+                val scale = size.width / previousWidth
+                rows.requestScrollToItem(rows.firstVisibleItemIndex, (rows.firstVisibleItemScrollOffset * scale).roundToInt())
+                edge = side.value * scale
+                side.dispatchRawDelta(edge - side.value)
+            }
+            previousWidth = size.width.toFloat()
+        }
+    }) {
         val width = maxWidth * zoom
         val pixels = with(LocalDensity.current) { maxWidth.roundToPx() }
         LazyColumn(Modifier.fillMaxSize().pointerInput(Unit) {
@@ -332,8 +412,8 @@ private fun Pages(page: ReaderPage, name: String, data: ByteArray) {
                     }
                 } while (event.changes.any { it.pressed })
             }
-        }.horizontalScroll(side).width(width), rows, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items((0 until now.count).toList()) { index ->
+        }.horizontalScroll(side).width(width), rows, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = (maxHeight - 48.dp).coerceAtLeast(0.dp)), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(now.count) { index ->
                 var shape by remember { mutableFloatStateOf(sizes[index] ?: sizes.values.firstOrNull() ?: 0.707f) }
                 var shown by remember { mutableStateOf<Bitmap?>(null) }
                 // Sharp letters again once the fingers have left, in steps so that not every movement draws.
@@ -342,8 +422,8 @@ private fun Pages(page: ReaderPage, name: String, data: ByteArray) {
                     now.size(index)?.let { (wide, high) -> shape = wide.toFloat() / max(1, high); sizes[index] = shape }
                     now.draw(index, pixels * steps)?.let { shown = it }
                 }
-                Box(Modifier.fillMaxWidth().aspectRatio(shape).background(androidx.compose.ui.graphics.Color.White), Alignment.Center) {
-                    shown?.let { Image(it.asImageBitmap(), "第${index + 1}页，共${now.count}页", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) } ?: Meta("${index + 1}")
+                Box(Modifier.fillMaxWidth().aspectRatio(shape).background(if (night) Spark.colors.paper else androidx.compose.ui.graphics.Color.White), Alignment.Center) {
+                    shown?.let { Image(it.asImageBitmap(), "第${index + 1}页，共${now.count}页", Modifier.fillMaxSize(), contentScale = ContentScale.Fit, colorFilter = tint) } ?: Meta("${index + 1}")
                 }
             }
         }

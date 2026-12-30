@@ -59,9 +59,7 @@ fun QuoteRecord(
     val all = remember(source) { if (marked) QuoteMarkup.blocks(source) else QuoteMarkup.literal(source) }
     val (short, isCut) = remember(all) { QuoteMarkup.folded(all) }
     var isUnfolded by rememberSaveable(source) { mutableStateOf(false) }
-    val app = LocalContext.current.applicationContext as SparkApp
-    val face = app.appearance.style.body
-    val family = remember(face) { if (face == ReadingStyle.SYSTEM) null else FontFamily(app.appearance.fonts.typeface(face)) }
+    val family = readingQuoteFamily()
     Column(modifier.fillMaxWidth()) {
         val press = when {
             open == null -> Modifier
@@ -75,18 +73,18 @@ fun QuoteRecord(
                 (if (isUnfolded) all else short).forEach { block ->
                     val line = buildAnnotatedString {
                         if (!marked) append(block.text) else QuoteMarkup.runs(block.text).forEach { run ->
-                            withStyle(SpanStyle(fontWeight = if (run.isBold) FontWeight.SemiBold else null, fontStyle = if (run.isItalic) FontStyle.Italic else null)) { append(run.text) }
+                            withStyle(SpanStyle(fontFamily = if (run.isBold) FontFamily.SansSerif else null, fontSynthesis = androidx.compose.ui.text.font.FontSynthesis.None, fontWeight = if (run.isBold) FontWeight.SemiBold else null, fontStyle = if (run.isItalic) FontStyle.Italic else null)) { append(run.text) }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         block.marker?.let { Text(it, Modifier.widthIn(min = 12.dp), fontSize = 16.sp, lineHeight = 26.sp) }
-                        Text(line, fontFamily = family, fontSize = 16.sp, lineHeight = 26.sp, fontWeight = if (block.isHeading) FontWeight.SemiBold else null)
+                        Text(line, style = Spark.body, fontFamily = if (block.isHeading) FontFamily.SansSerif else family, fontSize = 16.sp, lineHeight = 26.sp, fontWeight = if (block.isHeading) FontWeight.Medium else FontWeight.Normal)
                     }
                 }
             }
         }
         if (isCut) Box(Modifier.padding(start = 19.dp).heightIn(min = 40.dp).clickable(role = Role.Button) { isUnfolded = !isUnfolded }, Alignment.CenterStart) {
-            Text(if (isUnfolded) "收起" else "展开", color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.SemiBold)
+            Text(if (isUnfolded) "收起" else "展开", color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.Medium)
         }
         if (note.isNotEmpty()) Row(
             Modifier.padding(start = 19.dp, top = 4.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Spark.colors.ink.copy(alpha = 0.06f))
@@ -96,4 +94,11 @@ fun QuoteRecord(
             Text(note, Modifier.weight(1f), fontSize = 14.5.sp, lineHeight = 22.sp)
         }
     }
+}
+
+@Composable
+internal fun readingQuoteFamily(): FontFamily? {
+    val app = LocalContext.current.applicationContext as SparkApp
+    val face = app.appearance.style.body
+    return remember(face, app.appearance.fonts.added) { if (face == ReadingStyle.SYSTEM) null else FontFamily(app.appearance.fonts.typeface(face)) }
 }

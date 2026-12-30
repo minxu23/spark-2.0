@@ -84,7 +84,7 @@ internal fun MediaCover(source: MediaSource, meeting: Boolean, modifier: Modifie
             .size(maxWidth * 0.72f))
         Column(Modifier.padding(maxWidth * 0.08f)) {
             val size = (if (name.length > 12) 18 else if (name.length > 7) 20 else 24) * factor
-            Text(name, color = ink, fontWeight = FontWeight.Bold, fontSize = size.sp, lineHeight = (size * 1.1f).sp,
+            Text(name, color = ink, fontWeight = FontWeight.Medium, fontSize = size.sp, lineHeight = (size * 1.1f).sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (meeting) Text(if (source.year.isEmpty()) "年份未知" else "${source.year} 年", color = ink,
                 fontSize = (15 * factor).sp, lineHeight = (18 * factor).sp)
@@ -101,7 +101,7 @@ internal fun MediaHeader(group: Gathering, meeting: Boolean, open: (Talk) -> Uni
         Arrangement.spacedBy(18.dp), Alignment.CenterVertically) {
         MediaCover(group.media, meeting, Modifier.testTag("media-detail-cover").size(if (LocalDensity.current.fontScale > 1.25f) 82.dp else 104.dp), true)
         Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
-            Text(group.media.series, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(group.media.series, fontSize = 20.sp, fontWeight = FontWeight.Medium)
             val count = if (meeting) "${group.talks.size}个议题" else "${group.talks.size + group.shorts.size}期"
             Meta(listOf(group.media.year, count, if (meeting) group.whenAndWhere else group.showWords(System.currentTimeMillis()/1000))
                 .filter(String::isNotBlank).joinToString(" · "))
@@ -128,7 +128,7 @@ internal fun ArchiveCard(group: Gathering, meeting: Boolean, open: () -> Unit, r
         }
         if (episode != null) Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { read(episode) }
             .padding(horizontal = 16.dp).padding(bottom = 16.dp).heightIn(min = 48.dp), Arrangement.spacedBy(6.dp)) {
-            Text(episode.title, style = Spark.row, fontWeight = FontWeight.SemiBold)
+            Text(episode.title, style = Spark.strongRow)
             Meta(listOf(Gatherings.day(episode.moment), Gatherings.length(episode.seconds)).filter(String::isNotBlank).joinToString(" · "))
         }
     }
@@ -151,10 +151,10 @@ private fun LeadCard(lead: MediaIndex.Lead, meeting: Boolean, wide: Boolean, ope
             .padding(end = if (large) 0.dp else if (wide) 100.dp else 48.dp), Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
             Text((if (lead.resumed) "接着读" else "最新发布") + "  |  " + source.title, color = colors.ink, style = Spark.meta,
                 maxLines = if (large) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
-            Text(lead.row.talk.title, fontSize = if (wide) 21.sp else 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold,
+            Text(lead.row.talk.title, fontSize = if (wide) 21.sp else 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium,
                 maxLines = if (large) Int.MAX_VALUE else if (wide) 2 else 3, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(if (lead.resumed) "继续阅读" else "开始阅读", color = colors.accent, style = Spark.meta, fontWeight = FontWeight.Bold)
+                Text(if (lead.resumed) "继续阅读" else "开始阅读", color = colors.accent, style = Spark.meta, fontWeight = FontWeight.Medium)
                 lead.percent?.let {
                     Box(Modifier.width(if (wide) 90.dp else 60.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(colors.rule)) {
                         Spacer(Modifier.fillMaxWidth(it / 100f).fillMaxHeight().background(colors.control))
@@ -180,7 +180,7 @@ private fun Tiles(groups: List<Gathering>, columns: Int, meeting: Boolean, capti
                     .hoverable(source).clickable(source, null, role = Role.Button) { open(group) }) {
                     MediaCover(group.media, meeting, Modifier.fillMaxWidth(), pressed || hovered)
                     if (caption) {
-                        Text(group.media.title, Modifier.padding(top = 6.dp), style = Spark.body, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(group.media.title, Modifier.padding(top = 6.dp), style = Spark.body, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Meta(count)
                     }
                 }
@@ -221,7 +221,7 @@ internal fun MediaSidebar(connection: Connection, place: Place, category: String
     fun suggested() {
         if (recommendations.isEmpty()) return
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Text(if (current == null) "相关推荐" else "推荐阅读", Modifier.weight(1f), style = Spark.row, fontWeight = FontWeight.Bold)
+            Text(if (current == null) "相关推荐" else "推荐阅读", Modifier.weight(1f), style = Spark.strongRow)
             if (recommendations.size > 3) PlainButton("换一批") { batch = (batch + 3) % recommendations.size }
         }
         for (offset in 0 until minOf(3, recommendations.size)) {
@@ -252,7 +252,7 @@ internal fun MediaSidebar(connection: Connection, place: Place, category: String
                 else -> "我的播客"
             }
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f), style = Spark.row, fontWeight = FontWeight.Bold)
+                Text(title, Modifier.weight(1f), style = Spark.strongRow)
                 PlainButton("全部 ›", run = ::directory)
             }
             if (compact && current == null) {
@@ -290,9 +290,10 @@ internal fun ColumnScope.MediaShelf(connection: Connection, place: Place, catego
     val meeting = category == "会议"
     val title = if (meeting) "我的会议" else "我的节目"
     val directory = place.picks["media.directory"] == category
-    val back = { if (directory) place.picks.remove("media.directory") else place.open(null); Unit }
+    val featured = place.picks["media.featured"] == category
+    val back = { if (directory) place.picks.remove("media.directory") else if (featured) place.picks.remove("media.featured") else place.open(null); Unit }
     BackHandler(!covered, onBack = back)
-    if (directory) SubTop(title, back) else top()
+    if (directory) SubTop(title, back) else if (featured) SubTop("推荐", back) else top()
     val open: (Gathering) -> Unit = { place.gathering = it.name; place.shown = PAGE }
     if (data == null || data.sources.isEmpty()) {
         MediaListing(connection, place, category) {
@@ -304,6 +305,7 @@ internal fun ColumnScope.MediaShelf(connection: Connection, place: Place, catego
         }
         return
     }
+    if (Spark.colors.isCloudPalette && !directory && !featured) return BrainMedia(connection, place, category, data, open)
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
         val side = mediaSidebarWidth(maxWidth, LocalDensity.current.fontScale)
         val wide = side != null
@@ -333,7 +335,7 @@ internal fun ColumnScope.MediaShelf(connection: Connection, place: Place, catego
                         if (!wide) item("covers") { MediaSidebar(connection, place, category, data, lead = lead?.row?.talk?.key, compact = true) }
                         item("recent") {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                                Text("最近更新", style = Spark.row, fontWeight = FontWeight.Bold)
+                                Text("最近更新", style = Spark.strongRow)
                                 PlainButton(if (meeting) "全部会议" else "全部单集") {
                                     place.picks["media.collection"] = category
                                     place.shown = PAGE

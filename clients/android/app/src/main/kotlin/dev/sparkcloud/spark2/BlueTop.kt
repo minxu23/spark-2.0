@@ -45,6 +45,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -76,13 +79,17 @@ object Blue {
     const val FOOT = 20
     const val MARGIN = 21
     val wide: Boolean @Composable get() = LocalTop.current.isCard || LocalConfiguration.current.screenWidthDp >= 600
-    val margin: Dp @Composable get() = if (wide) 36.dp else MARGIN.dp
+    val margin: Dp @Composable get() = if (wide) 26.dp else MARGIN.dp
     /** How far down the colour reaches. */
     const val WASH = 640
-    /** The widest a page gets: 660 between its margins. */
-    val widest = 702.dp
+    val widest: Dp @Composable get() = when {
+        !Spark.colors.isCloudPalette -> 702.dp
+        wide -> 690.dp
+        else -> 680.dp
+    }
+    val listWidth: Dp @Composable get() = if (Spark.colors.isCloudPalette) widest else 708.dp
     // Text above rounded surfaces starts slightly inside their outer tangent.
-    val opticalInset = 6.dp
+    val opticalInset = 0.dp
 
     @Composable
     fun titleTop(isWide: Boolean): Dp {
@@ -92,7 +99,7 @@ object Blue {
     }
 
     val cardInset = 14.dp
-    private val originalTitle = Spark.title.copy(fontWeight = FontWeight.SemiBold, fontSynthesis = FontSynthesis.None)
+    private val originalTitle = Spark.title.copy(fontWeight = FontWeight.Medium, fontSynthesis = FontSynthesis.None)
     val title @Composable get() = if (Spark.colors.isCloudPalette) originalTitle.copy(fontSize = 28.sp, lineHeight = 38.sp) else originalTitle
 }
 
@@ -101,44 +108,35 @@ private val blueField: Color @Composable get() = if (Spark.colors.isDark) Spark.
 private fun wash(colors: SparkColors): Array<Pair<Float, Color>> {
     val stops = when {
         colors.isCloudPalette && colors.isDark -> listOf(0xFF2C4274, 0xFF222D47, 0xFF1B202E)
-        colors.isCloudPalette -> listOf(0xFFDBE8FD, 0xFFE4ECF9, 0xFFE8EEF6)
         colors.isDark -> listOf(0xFF2C4274, 0xFF283557, 0xFF232A3C)
         else -> listOf(0xFFDBE8FD, 0xFFEAF1FC, 0xFFF2F5FA)
     }
     return arrayOf(0f to Color(stops[0]), 0.45f to Color(stops[1]), 0.75f to Color(stops[2]), 1f to colors.paper)
 }
 
+internal val LocalDockFade = compositionLocalOf { 0.dp }
+
+// Fade only scrolling content. The moving background remains visible through the dock.
+private fun Modifier.fadeAboveDock(room: Dp): Modifier {
+    if (room <= 0.dp) return this
+    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithCache {
+        val start = (size.height - room.toPx()).coerceAtLeast(0f)
+        val mask = Brush.verticalGradient(listOf(Color.Black, Color.Transparent),
+            startY = start, endY = start + 28.dp.toPx())
+        onDrawWithContent {
+            drawContent()
+            drawRect(mask, blendMode = BlendMode.DstIn)
+        }
+    }
+}
+
 // Height already reserved outside the list, including status bars and scaled text.
 internal val LocalPinnedHeader = compositionLocalOf { 0.dp }
 private fun pinnedGap(isWide: Boolean) = if (isWide) 6.dp else 4.dp
 
-/** LazyListState reports the offset within a row. Keep the measured starts of
- * just the rows under the wash so it scrolls continuously past the first row.
- * The cache lives with the list, including while another tab is open. */
-class WashOffsets {
-    private val starts = mutableListOf(0)
-
-    fun pixels(rows: LazyListState, height: Float): Float {
-        val first = rows.firstVisibleItemIndex
-        val start = starts.getOrNull(first) ?: return height
-        val offset = start + rows.firstVisibleItemScrollOffset
-        for (item in rows.layoutInfo.visibleItemsInfo) {
-            val next = offset + item.offset + item.size
-            if (next >= height) {
-                while (starts.size > item.index + 1) starts.removeAt(starts.lastIndex)
-                break
-            }
-            if (item.index + 1 == starts.size) starts.add(next)
-            else if (item.index + 1 < starts.size) starts[item.index + 1] = next
-        }
-        return offset.toFloat()
-    }
-}
-
 @Composable
 fun BluePage(
     rows: LazyListState, covered: Boolean, title: String, buttons: @Composable RowScope.() -> Unit, modifier: Modifier = Modifier,
-    washOffsets: WashOffsets = remember(rows) { WashOffsets() },
     content: @Composable BoxScope.() -> Unit,
 ) = BoxWithConstraints(modifier.fillMaxSize()) {
     val colors = Spark.colors.overview
@@ -146,7 +144,6 @@ fun BluePage(
     val bar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val room = LocalTop.current
     val isWide = maxWidth >= 600.dp || room.isCard
-    val pageHeight = maxHeight
     val pinned = colors.isCloudPalette
     val fixedLarge = !colors.isCloudPalette && isWide
     val titleTop = Blue.titleTop(isWide)
@@ -173,23 +170,8 @@ fun BluePage(
     val backdrop = if (pinned) Modifier.background(colors.paper).clipToBounds() else Modifier.ground(0.dp)
     Box(Modifier.fillMaxSize().then(backdrop)) {
         if (pinned) OverviewColors {
-            // One full-height layer behind both the title and the list. Only its
-            // translation changes, even in a window shorter than the gradient.
-            val brush = remember(colors) { Brush.verticalGradient(*wash(colors)) }
-            Box(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true)
-                .height(Blue.WASH.dp)
-                .graphicsLayer { translationY = -washOffsets.pixels(rows, size.height) }
-                .testTag("overview-wash")
-                .background(brush))
-            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.widthIn(max = Blue.widest).fillMaxWidth()
-                    .padding(start = Blue.margin, end = Blue.margin, top = titleTop, bottom = pinnedGap(isWide))) {
-                    OverviewTitle(title, buttons)
-                }
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-                    CompositionLocalProvider(LocalPinnedHeader provides (pageHeight - maxHeight)) { content() }
-                }
-            }
+            val fade = if (rows.canScrollForward) LocalDockFade.current else 0.dp
+            Box(Modifier.fillMaxSize().clipToBounds().fadeAboveDock(fade), content = content)
         } else Box(Modifier.fillMaxSize(), content = content)
         if (!pinned && showTools) Column(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures {} }) {
@@ -200,7 +182,7 @@ fun BluePage(
                     Row(Modifier.testTag("compact-title-bar").widthIn(max = Blue.widest).fillMaxWidth().heightIn(min = 51.dp).padding(start = Blue.margin + Blue.opticalInset, end = Blue.margin),
                         Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                         Text(title, Modifier.weight(1f).semantics { heading() }, colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                             style = if (fixedLarge) Blue.title else Blue.title.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold))
+                             style = if (fixedLarge) Blue.title else Blue.title.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium))
                         Buttons(buttons)
                         room.button?.let { Buttons { it() } }
                     }
@@ -214,6 +196,13 @@ fun BluePage(
     val window = (view.context as? Activity)?.window
     val light = !colors.isDark
     if (window != null && !covered) {
+        if (pinned && android.os.Build.VERSION.SDK_INT >= 29) {
+            DisposableEffect(window) {
+                val previous = window.isNavigationBarContrastEnforced
+                window.isNavigationBarContrastEnforced = false
+                onDispose { window.isNavigationBarContrastEnforced = previous }
+            }
+        }
         SideEffect { WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = light }
         DisposableEffect(window, colors.isDark) { onDispose { WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !colors.isDark } }
     }
@@ -279,7 +268,7 @@ fun PaperTile(title: String, icon: Int, words: String, modifier: Modifier, isOff
     Row(modifier.clip(RoundedCornerShape(16.dp)).background(colors.soft).clickable(role = Role.Button, onClick = run).heightIn(min = 50.dp).padding(horizontal = Blue.cardInset),
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Icon(painterResource(icon), null, Modifier.size(21.dp), if (isOffline) colors.muted else colors.accent)
-        Text(title, Modifier.weight(1f), style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(title, Modifier.weight(1f), style = Spark.strongRow, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (words.isNotEmpty()) Text(words, color = colors.muted, style = Spark.status, maxLines = 1)
     }
 }

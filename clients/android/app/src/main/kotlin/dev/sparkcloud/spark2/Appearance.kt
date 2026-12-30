@@ -83,7 +83,7 @@ class FontShelf(private val folder: File, private val assets: AssetManager) {
         private set
     var problem by mutableStateOf<String?>(null)
         private set
-    private val faces = mutableMapOf<String, Typeface>()
+    private val faces = java.util.concurrent.ConcurrentHashMap<String, Typeface>()
 
     init { added = folder.listFiles().orEmpty().sortedBy { it.name }.mapNotNull(::face) }
 
@@ -98,7 +98,10 @@ class FontShelf(private val folder: File, private val assets: AssetManager) {
         else -> faces[id] ?: bundled(id) ?: Typeface.DEFAULT
     }
 
-    private fun bundled(id: String): Typeface? = BUNDLED[id]?.let { name -> Typeface.createFromAsset(assets, name).also { faces[id] = it } }
+    private fun bundled(id: String): Typeface? = BUNDLED[id]?.let { name ->
+        try { Typeface.createFromAsset(assets, name).also { faces[id] = it } }
+        catch (_: RuntimeException) { null } // A missing asset must not replace a saved choice.
+    }
 
     private fun face(file: File): Face? {
         val title = title(file) ?: return null
@@ -139,7 +142,12 @@ class FontShelf(private val folder: File, private val assets: AssetManager) {
             problem = "没有加入这个字体。请选择 32 MB 以内、没有损坏的 TTF 或 OTF 文件。"
             return null
         }
-        added.firstOrNull { it.title == face.title }?.let { same -> faces.remove(file.name); file.delete(); return same.id }
+        if (all.any { it.title.trim().equals(face.title.trim(), ignoreCase = true) }) {
+            faces.remove(file.name)
+            file.delete()
+            problem = "已有同名字体「${face.title}」，已保留原来的字体和选择。"
+            return null
+        }
         added = added + face
         return face.id
     }

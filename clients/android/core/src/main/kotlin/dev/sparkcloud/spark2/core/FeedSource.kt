@@ -48,6 +48,8 @@ data class Feed internal constructor(
     internal val mark: String? = null,
     /** The marks of what was taken or left out. */
     internal val seen: List<String> = emptyList(),
+    val paused: Boolean = false,
+    internal val pending: List<FeedItem> = emptyList(),
 ) {
     internal val places get() = listOfNotNull(address, feed).distinct()
 

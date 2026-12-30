@@ -43,6 +43,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -119,7 +122,7 @@ class ShareActivity : ComponentActivity() {
                             }
                             else -> CollectForm(library, now, close = ::finish, name = "Spark", pinned = true) {
                                 (application as SparkApp).session.stored()
-                                saved = now.address != null && now.text.isEmpty()
+                                saved = now.linkOnly
                             }
                         }
                     }
@@ -141,19 +144,19 @@ private fun Receipt(isReading: Boolean) = Column(Modifier.fillMaxWidth().padding
     Box(Modifier.size(64.dp).background(Spark.colors.accent, CircleShape), Alignment.Center) {
         Icon(painterResource(R.drawable.check), null, Modifier.size(30.dp), onAccent())
     }
-    Text("已保存到这台手机", fontWeight = FontWeight.SemiBold)
+    Text("已保存到这台手机", fontWeight = FontWeight.Medium)
     if (isReading) Meta("正在取网页的正文。")
 }
 
 /** White on the accent, and dark where the accent is light. */
 @Composable
-private fun onAccent() = if (Spark.colors.isDark) Color(0xFF14213D) else Color.White
+internal fun onAccent() = if (Spark.colors.isDark) Color(0xFF14213D) else Color.White
 
 /** 「取消」 and the name in the middle. */
 @Composable
 private fun SheetHead(name: String, close: () -> Unit) = Box(Modifier.fillMaxWidth()) {
     Box(Modifier.align(Alignment.CenterStart)) { PlainButton("取消", run = close) }
-    Text(name, Modifier.align(Alignment.Center).padding(horizontal = 56.dp).semantics { heading() }, style = Spark.body.copy(fontWeight = FontWeight.SemiBold))
+    Text(name, Modifier.align(Alignment.Center).padding(horizontal = 56.dp).semantics { heading() }, style = Spark.body.copy(fontWeight = FontWeight.Medium))
 }
 
 /** The one button that is filled. */
@@ -161,19 +164,19 @@ private fun SheetHead(name: String, close: () -> Unit) = Box(Modifier.fillMaxWid
 internal fun SaveButton(words: String, enabled: Boolean, run: () -> Unit) =
     Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).alpha(if (enabled) 1f else 0.4f).clip(RoundedCornerShape(16.dp)).background(Spark.colors.accent)
             .clickable(enabled, role = Role.Button, onClick = run), Alignment.Center) {
-        Text(words, color = onAccent(), style = Spark.body, fontWeight = FontWeight.SemiBold)
+        Text(words, color = onAccent(), style = Spark.body, fontWeight = FontWeight.Medium)
     }
 
 private const val PAPER = "会取出文字，记成论文。第一页印着 arXiv 编号的，会用编号向 arXiv 查作者和日期。"
 
 /** What will be stored, before it is. With [pinned], what was shared scrolls and the buttons stay where they are. */
 @Composable
-fun CollectForm(library: Connection, incoming: Incoming, close: () -> Unit, name: String = "收录到 Spark", pinned: Boolean = false, done: (String) -> Unit) =
+fun CollectForm(library: Connection, incoming: Incoming, close: () -> Unit, name: String? = "收录到 Spark", pinned: Boolean = false, done: (String) -> Unit) =
     // What was written is kept over a new start, but only for the same content.
     key(incoming.address, incoming.text, incoming.files.map { it.name to it.data.size }) { Form(library, incoming, close, name, pinned, done) }
 
 @Composable
-private fun Form(library: Connection, incoming: Incoming, close: () -> Unit, name: String, pinned: Boolean, done: (String) -> Unit) {
+private fun Form(library: Connection, incoming: Incoming, close: () -> Unit, name: String?, pinned: Boolean, done: (String) -> Unit) {
     // The same item twice is stored once, also when the first answer is not seen.
     val id = rememberSaveable { java.util.UUID.randomUUID().toString() }
     var title by rememberSaveable { mutableStateOf(incoming.title) }
@@ -181,28 +184,57 @@ private fun Form(library: Connection, incoming: Incoming, close: () -> Unit, nam
     var later by rememberSaveable { mutableStateOf(false) }
     var problem by remember(incoming) { mutableStateOf<String?>(null) }
     var saving by remember(incoming) { mutableStateOf(false) }
-    var known by remember(incoming) { mutableStateOf<ShelfItem?>(null) }
+    var known by remember(library, incoming) { mutableStateOf<ShelfItem?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(incoming) { known = incoming.address?.let { library.known(it) } }
+    var reading by remember(library, incoming) { mutableStateOf<ShelfItem?>(null) }
+    LaunchedEffect(library, incoming, problem) { known = incoming.address?.let { library.known(it) } }
+    reading?.let { item ->
+        BackHandler { reading = null }
+        val page = remember(library, item) { library.page(item) }
+        val state by page.state.collectAsState()
+        val worker = library.clipper
+        val status = worker?.states?.collectAsState()?.value?.get(item.id)
+        LaunchedEffect(page) { page.open(); page.loadPictures() }
+        LaunchedEffect(status?.step) { if (status?.step == dev.sparkcloud.spark2.core.Clipper.State.Step.READY) page.open() }
+        val appearance = (LocalContext.current.applicationContext as SparkApp).appearance
+        Column(Modifier.fillMaxWidth()) {
+            SheetHead("已存文章") { reading = null }
+            if (worker != null && status?.step == dev.sparkcloud.spark2.core.Clipper.State.Step.FAILED)
+                Note(status.reason ?: "没有取到正文", "重试") { scope.launch { worker.retry(item.id) } }
+            if (state.document == null) Note(state.problem ?: "正在读取…")
+            else CompositionLocalProvider(LocalReadingLook provides ReadingLook(appearance.style)) {
+                Extracted(page, item.source.orEmpty(), item.title, state)
+            }
+        }
+        return
+    }
     val session = (LocalContext.current.applicationContext as SparkApp).session
 
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-        SheetHead(name, close)
+        if (name != null) SheetHead(name, close)
         Column((if (pinned) Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()) else Modifier).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
             problem?.let { Note(it) }
-            if (incoming.isEmpty) Box(Modifier.fillMaxWidth().heightIn(min = 160.dp), Alignment.Center) { Text("没有可以收录的内容。", color = Spark.colors.muted) }
+            if (incoming.blocked) Note("链接包含私密参数或无法安全保存，请分享选文。")
+            else if (incoming.isEmpty) Box(Modifier.fillMaxWidth().heightIn(min = 160.dp), Alignment.Center) { Text("没有可以收录的内容。", color = Spark.colors.muted) }
             else Preview(incoming, title) { title = it }
-            known?.let { Note("资料库里已有「${it.title}」，来自同一个网页。仍可再存一份。") }
-            if (!incoming.isEmpty) {
+            when {
+                incoming.selection -> Meta("保存选文")
+                incoming.linkOnly && known == null -> Meta("从链接读取")
+                incoming.files.isNotEmpty() -> Meta("来自分享文件")
+                incoming.text.isNotBlank() -> Meta("来自分享文本")
+            }
+            known?.let { item -> Note("资料库里已有「${item.title}」。", "打开已存文章") { reading = item } }
+            if (!incoming.isEmpty && !(incoming.linkOnly && known != null)) {
                 Field(remark, { remark = it }, "备注", hint = "备注（可选）", lines = 4, shape = RoundedCornerShape(16.dp))
                 Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Spark.colors.soft).padding(horizontal = 16.dp, vertical = 2.dp)) { Toggle("稍后再读", "", later) { later = it } }
             }
         }
-        SaveButton(if (saving) "正在保存…" else "保存", !incoming.isEmpty && !saving) {
+        if (incoming.linkOnly && known != null) return@Column
+        SaveButton(if (saving) "正在保存…" else if (incoming.selection) "保存选文" else "保存", !incoming.isEmpty && !saving) {
             saving = true
             scope.launch {
                 try {
-                    done(library.collect(Clip(title.trim().ifEmpty { incoming.title }, incoming.address, incoming.text, remark.trim(), incoming.files, id, incoming.isGuess && title == incoming.title), later))
+                    done(library.collect(Clip(title.trim().ifEmpty { incoming.title }, incoming.address, incoming.text, remark.trim(), incoming.files, id, incoming.isGuess && title == incoming.title, selection = incoming.selection), later))
                 } catch (failed: LocalLibrary.Problem) {
                     problem = failed.words
                     saving = false
@@ -215,7 +247,7 @@ private fun Form(library: Connection, incoming: Incoming, close: () -> Unit, nam
                 scope.launch {
                     try {
                         inbox.collect(Clip(title.trim().ifEmpty { incoming.title }, incoming.address, incoming.text,
-                            remark.trim(), incoming.files, id))
+                            remark.trim(), incoming.files, id, selection = incoming.selection))
                         close()
                     } catch (failure: Exception) {
                         if (failure is kotlinx.coroutines.CancellationException) throw failure
@@ -236,7 +268,7 @@ private fun Form(library: Connection, incoming: Incoming, close: () -> Unit, nam
 @Composable
 private fun Preview(incoming: Incoming, title: String, change: (String) -> Unit) =
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Spark.colors.soft).padding(16.dp), Arrangement.spacedBy(8.dp)) {
-        Text(if (incoming.isPaper) "论文" else "剪藏", color = Spark.colors.accent, style = Spark.meta, fontWeight = FontWeight.SemiBold)
+        Text(if (incoming.isPaper) "论文" else "剪藏", color = Spark.colors.accent, style = Spark.meta, fontWeight = FontWeight.Medium)
         BasicTextField(title, change, Modifier.fillMaxWidth().semantics { contentDescription = "标题" }, maxLines = 4,
                        textStyle = Spark.heading.copy(color = Spark.colors.ink), cursorBrush = SolidColor(Spark.colors.accent),
                        decorationBox = { field -> if (title.isEmpty()) Text("标题", color = Spark.colors.muted, style = Spark.heading); field() })
@@ -259,7 +291,7 @@ private fun Origin(address: String) {
     Row(Modifier.clearAndSetSemantics { text = AnnotatedString(address) }, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         // The box grows with the letters, and a line as high as a letter keeps it in the middle.
         Box(Modifier.size(with(LocalDensity.current) { 22.sp.toDp() }).background(Spark.colors.accent, RoundedCornerShape(6.dp)), Alignment.Center) {
-            Text(host.take(1).uppercase(), color = onAccent(), fontSize = 12.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold)
+            Text(host.take(1).uppercase(), color = onAccent(), fontSize = 12.sp, lineHeight = 12.sp, fontWeight = FontWeight.Medium)
         }
         Text(host, color = Spark.colors.muted, style = Spark.meta, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
     }
@@ -276,7 +308,7 @@ private fun Attached(incoming: Incoming) {
         val shown = if (pictures.size > 8) 7 else pictures.size
         for (row in (0 until minOf(pictures.size, 8)).chunked(4)) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
             for (at in row) Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Spark.colors.side), Alignment.Center) {
-                if (at < shown) Thumbnail(pictures[at]) else Text("+${pictures.size - shown}", color = Spark.colors.muted, fontWeight = FontWeight.SemiBold)
+                if (at < shown) Thumbnail(pictures[at]) else Text("+${pictures.size - shown}", color = Spark.colors.muted, fontWeight = FontWeight.Medium)
             }
             repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
         }
@@ -284,7 +316,7 @@ private fun Attached(incoming: Incoming) {
     } else {
         for (file in incoming.files) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.widthIn(min = 44.dp).heightIn(min = 56.dp).background(Spark.colors.paper, RoundedCornerShape(6.dp)).border(1.dp, Spark.colors.rule, RoundedCornerShape(6.dp)), Alignment.Center) {
-                Text(file.name.substringAfterLast('.', "").uppercase().take(4), color = Spark.colors.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(file.name.substringAfterLast('.', "").uppercase().take(4), color = Spark.colors.accent, fontSize = 11.sp, fontWeight = FontWeight.Medium)
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(file.name, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)

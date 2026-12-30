@@ -22,6 +22,7 @@ import android.text.style.RelativeSizeSpan
 import android.text.style.ReplacementSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
+import android.text.style.MetricAffectingSpan
 import android.text.style.SuperscriptSpan
 import android.text.style.TypefaceSpan
 import android.text.style.UnderlineSpan
@@ -53,6 +54,25 @@ import dev.sparkcloud.spark2.core.ReadingStyle
 import dev.sparkcloud.spark2.core.firstPoints
 import java.util.Locale
 import kotlin.math.roundToInt
+
+/** WenKai Regular has no bold face. Use a real system weight for emphasis in both layout and paint. */
+internal val systemSemiBold: Typeface by lazy {
+    if (android.os.Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.SANS_SERIF, 600, false)
+    else Typeface.create("sans-serif-medium", Typeface.NORMAL)
+}
+
+internal val systemMedium: Typeface by lazy {
+    Typeface.create("sans-serif-medium", Typeface.NORMAL)
+}
+
+internal class NativeEmphasis : MetricAffectingSpan() {
+    override fun updateDrawState(tp: TextPaint) = applyFace(tp)
+    override fun updateMeasureState(tp: TextPaint) = applyFace(tp)
+    private fun applyFace(tp: TextPaint) {
+        tp.typeface = systemSemiBold
+        tp.isFakeBoldText = false
+    }
+}
 
 /** How one text of an article looks. [size] is in sp, [line] counts from the size of the letters to the next line. */
 data class Look(val size: Float, val line: Float, val font: String = ReadingStyle.SYSTEM, val bold: Boolean = false, val tone: Tone = Tone.INK, val justified: Boolean = false, val isHeading: Boolean = false) {
@@ -243,7 +263,7 @@ private fun styled(piece: TextPiece, colors: SparkColors, density: Density, app:
     for (span in found.spans) {
         val address = span.address
         when (span.style) {
-            ArticleText.Style.BOLD -> add(span.start, span.end, StyleSpan(Typeface.BOLD))
+            ArticleText.Style.BOLD -> add(span.start, span.end, NativeEmphasis())
             ArticleText.Style.ITALIC -> add(span.start, span.end, StyleSpan(Typeface.ITALIC))
             ArticleText.Style.STRIKE -> add(span.start, span.end, StrikethroughSpan())
             ArticleText.Style.CODE -> add(span.start, span.end, TypefaceSpan("monospace"), Shade(colors.side.toArgb()))
@@ -339,7 +359,12 @@ private class MarkableView(context: Context, private val touch: () -> TextTouch)
         }
         setTextSize(TypedValue.COMPLEX_UNIT_PX, new.size)
         val face = new.face
-        typeface = if (look.bold) Typeface.create(face, Typeface.BOLD) else face
+        paint.isFakeBoldText = false
+        typeface = when {
+            !look.bold -> face
+            look.isHeading && look.font != ReadingStyle.SYSTEM && face != Typeface.DEFAULT -> face
+            else -> systemMedium
+        }
         // The same words with other marks must not end a selection that somebody is making.
         val keeps = hasSelection() && written?.text?.toString() == plain
         written = new

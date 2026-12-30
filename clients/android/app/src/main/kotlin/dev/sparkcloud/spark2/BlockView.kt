@@ -71,8 +71,22 @@ data class ReadingLook(val style: ReadingStyle = ReadingStyle()) {
     val cell get() = body.copy(size = size * 0.9f, line = maxOf(1.25f, body.line * 0.82f), justified = false)
     val small get() = body.copy(size = size * 0.8f, line = maxOf(1.25f, body.line * 0.85f), tone = Look.Tone.MUTED, justified = false)
 
-    fun heading(level: Int) = title(if (level <= 2) 1.21f else 1.08f)
-    fun title(times: Float) = Look(size * times * style.headings.scale.toFloat(), 1.36f, style.heading, bold = true, tone = if (style.tinted) Look.Tone.ACCENT else Look.Tone.INK, isHeading = true)
+    fun heading(level: Int) = Look((if (level <= 2) size else size * 0.94f) * style.headings.scale.toFloat(),
+        1.44f, style.heading, bold = true, tone = if (style.tinted) Look.Tone.ACCENT else Look.Tone.INK, isHeading = true)
+
+    val titleSize get() = size * (4f / 3f) * style.headings.scale.toFloat()
+
+    @Composable
+    fun titleStyle(): androidx.compose.ui.text.TextStyle {
+        val fonts = (LocalContext.current.applicationContext as SparkApp).appearance.fonts
+        val face = fonts.typeface(style.heading)
+        val system = style.heading == ReadingStyle.SYSTEM || face == android.graphics.Typeface.DEFAULT
+        return Spark.article.copy(
+            color = if (style.tinted) Spark.colors.accent else Spark.colors.ink,
+            fontSize = titleSize.sp, lineHeight = (titleSize * 1.43f).sp,
+            fontFamily = if (system) FontFamily.SansSerif else FontFamily(face),
+            fontWeight = if (system) androidx.compose.ui.text.font.FontWeight.Medium else androidx.compose.ui.text.font.FontWeight.Normal)
+    }
 }
 
 // Words that are no article keep the type of the system.

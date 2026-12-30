@@ -9,6 +9,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** One article or episode as its feed names it. */
+@kotlinx.serialization.Serializable
 internal data class FeedItem(
     val title: String = "",
     val link: String = "",
@@ -27,6 +28,7 @@ internal data class FeedItem(
     val seconds: Int = 0,
     /** False when the address belongs to the whole show or site and not to this item alone. */
     val hasOwnLink: Boolean = true,
+    val uniqueEpisodePage: Boolean = false,
 ) {
     val isEpisode get() = audio.isNotEmpty() || video.isNotEmpty()
     val isShort get() = "youtube.com/shorts/" in link
@@ -173,7 +175,13 @@ internal class FeedReader private constructor(private val source: HttpUrl) : Xml
             if (!reader.isFeed || !isComplete && reader.items.isEmpty()) return null
             val links = reader.items.groupingBy { it.link }.eachCount()
             // Many shows name their own page for every episode, and an old one may be alone in the feed.
-            return Feed(reader.title, reader.items.map { it.copy(hasOwnLink = it.audio.isEmpty() && links[it.link] == 1 && it.link.toHttpUrlOrNull()?.encodedPath !in listOf(null, "", "/")) })
+            // A rolling feed with one entry can expose the same show page for every episode.
+            val multiplePages = reader.items.asSequence().filter { it.isEpisode && it.link.isNotBlank() }
+                .map { it.link }.distinct().take(2).count() == 2
+            return Feed(reader.title, reader.items.map {
+                val unique = links[it.link] == 1 && it.link.toHttpUrlOrNull()?.encodedPath !in listOf(null, "", "/")
+                it.copy(hasOwnLink = it.audio.isEmpty() && unique, uniqueEpisodePage = multiplePages && it.isEpisode && unique && it.link != from.toString())
+            })
         }
 
         private val TAG = Regex("<[^<>]*>")

@@ -161,19 +161,35 @@ class Clipper internal constructor(
         }
     }
 
-    private suspend fun store(page: PageReader.Page, id: String, site: String?) {
+    private suspend fun store(page: PageReader.Page, id: String, site: String?, current: () -> Boolean = { true }) {
         val entry = library.entry(id) ?: return
         // A service takes no more than this for one article. The paper itself goes before the pictures of its web page.
         val file = page.files.firstOrNull()?.takeIf { file -> entry.files.none { it.name == file.name } && entry.files.size < LocalLibrary.MOST_FILES && entry.files.sumOf { it.size } + file.data.size <= LocalLibrary.MOST_BYTES }
         val beside = entry.files + listOfNotNull(file?.let { LocalLibrary.Entry.Attached(it.name, "", it.data.size) })
         // A subscription brings many articles that nobody may open, so their pictures wait until the person asks.
-        val taken = if (entry.feed != null) PagePictures.Taken(page.text) else withContext(background) { pictures.take(page.text, beside, isNew = true, site = site) }
+        val taken = if (entry.feed != null) PagePictures.Taken(page.text) else withContext(background) { pictures.take(page.text, beside, isNew = true, site = site, article = entry.link) }
         val told = if (page.category == null && (page.facts.author == null || page.facts.published == null)) ArticleFacts.ofPage(page.text) else page.facts
         val facts = ArticleFacts(page.facts.author ?: told.author, page.facts.published ?: told.published)
         val text = if (file == null) taken.text else "![[${file.name}]]\n\n${taken.text}"
+        if (!current()) throw LocalLibrary.Problem(LocalLibrary.Problem.Kind.CHANGED)
         val new = library.arrived(id, page.title, text, facts, taken.files + listOfNotNull(file), page.category)
         set(id) { it.copy(pictures = taken.note) }
         if (new != null) changed(new)
+    }
+
+    internal suspend fun version(original: LocalLibrary.Original, page: PageReader.Page, current: () -> Boolean): String {
+        if (!WebAddress.shareable(original.address) || page.text.isBlank() || !current())
+            throw LocalLibrary.Problem(LocalLibrary.Problem.Kind.CHANGED)
+        val taken = withContext(background) {
+            pictures.take(page.text, emptyList(), isNew = true, site = original.address, article = original.address)
+        }
+        if (!current()) throw LocalLibrary.Problem(LocalLibrary.Problem.Kind.CHANGED)
+        val body = listOfNotNull("来自当前页面 · 仅保存已显示部分", page.facts.line.takeIf { it.isNotBlank() },
+            "原网页：" + original.address, taken.text, taken.note).joinToString("\n\n")
+        val clip = Clip(page.title + "（网页版本）", original.address, body, files = taken.files)
+        val id = library.collect(clip, keepBody = true, original = original)
+        library.entry(id)?.let { changed(it) }
+        return taken.note ?: "已保存网页版本，原文和标记已保留。"
     }
 
     // Pages that ask for a proof
@@ -185,7 +201,9 @@ class Clipper internal constructor(
      * Reads the text of a page that the person opened. [look] runs the script for its site there and says where the page lies.
      * Returns why it could not be read.
      */
-    suspend fun read(id: String, look: suspend (script: String) -> SiteTools.Look): String? {
+    suspend fun read(id: String, look: suspend (script: String) -> SiteTools.Look): String? = read(id, { true }, look)
+
+    suspend fun read(id: String, current: () -> Boolean, look: suspend (script: String) -> SiteTools.Look): String? {
         if (_states.value[id]?.step == State.Step.READING) return "正在读取这一篇，请稍等。"
         val before = _states.value[id] ?: State()
         return try {
@@ -193,7 +211,7 @@ class Clipper internal constructor(
             val script = SitePages.script(address) ?: return "这个网页不能这样读取。"
             set(id) { it.copy(step = State.Step.READING, reason = null) }
             val found = look(script)
-            store(withContext(background) { SitePages.read(found.values, found.address, address) }, id, address)
+            store(withContext(background) { SitePages.read(found.values, found.address, address) }, id, address, current)
             set(id) { it.copy(step = State.Step.READY, reason = null) }
             wanted -= id
             null
@@ -212,7 +230,7 @@ class Clipper internal constructor(
         try {
             val entry = library.entry(id) ?: return
             val body = library.content(id).body
-            val taken = withContext(background) { pictures.take(body, entry.files, isNew = false, site = entry.link) }
+            val taken = withContext(background) { pictures.take(body, entry.files, isNew = false, site = entry.link, article = entry.link) }
             note = taken.note
             if (taken.text != body) {
                 val new = library.illustrate(id, entry.rev, taken.text, taken.files)

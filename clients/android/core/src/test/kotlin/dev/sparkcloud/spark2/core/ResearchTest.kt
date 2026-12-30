@@ -49,13 +49,13 @@ class ResearchTest {
     }
 
     companion object {
-        fun project(id: String) = mapOf("id" to id, "kind" to "security", "state" to "active", "lead" to "me", "rev" to 1, "seq" to 1, "created" to 1, "updated" to 2, "data" to mapOf("name" to "项目", "timezone" to "UTC"), "access" to "lead", "readonly" to false)
+        fun project(id: String) = mapOf("id" to id, "kind" to "security", "state" to "active", "lead" to "owner", "rev" to 1, "seq" to 1, "created" to 1, "updated" to 2, "data" to mapOf("name" to "项目", "timezone" to "UTC"), "access" to "lead", "readonly" to false)
     }
 
-    private fun record(type: String, id: String, seq: Int, rev: Int = 1, data: Any?) = mapOf("type" to type, "id" to id, "rev" to rev, "at" to seq, "author" to "me", "seq" to seq, "data" to data)
-    private fun thesis(seq: Int, rev: Int, status: String = "pending") = record("thesis", "t", seq, rev, mapOf("statement" to "判断", "status" to status, "owner" to "me", "nextReview" to "2026-01-02", "signal" to "s", "conditions" to listOf("c")))
+    private fun record(type: String, id: String, seq: Int, rev: Int = 1, data: Any?) = mapOf("type" to type, "id" to id, "rev" to rev, "at" to seq, "author" to "owner", "seq" to seq, "data" to data)
+    private fun thesis(seq: Int, rev: Int, status: String = "pending") = record("thesis", "t", seq, rev, mapOf("statement" to "判断", "status" to status, "owner" to "owner", "nextReview" to "2026-01-02", "signal" to "s", "conditions" to listOf("c")))
     private fun answer(vararg records: Any, view: String = "", next: Int? = null, reset: Boolean? = null) =
-        mapOf("project" to project("p"), "records" to records.toList(), "next" to next, "view" to view, "members" to listOf(mapOf("member" to "me", "name" to "我", "active" to true)), "materials" to emptyList<Any>(), "today" to "2026-02-01", "due" to emptyList<Any>(), "locked" to listOf("o")) +
+        mapOf("project" to project("p"), "records" to records.toList(), "next" to next, "view" to view, "members" to listOf(mapOf("member" to "owner", "name" to "我", "active" to true)), "materials" to emptyList<Any>(), "today" to "2026-02-01", "due" to emptyList<Any>(), "locked" to listOf("o")) +
             if (reset == null) emptyMap() else mapOf("reset" to reset)
 
     private val service = Projects().also { it.base.state = "allowed"; it.base.abilities = mapOf("investment" to mapOf("available" to false, "phone" to true)) }
@@ -79,7 +79,7 @@ class ResearchTest {
 
     @Test fun aShortListOfProjectsSaysWhatElseIsToBeDone() = runTest {
         val file = research().file("p")
-        fun judgement(id: String, seq: Int, rev: Int, next: String) = record("thesis", id, seq, rev, mapOf("statement" to id, "status" to "pending", "owner" to "me", "nextReview" to next))
+        fun judgement(id: String, seq: Int, rev: Int, next: String) = record("thesis", id, seq, rev, mapOf("statement" to id, "status" to "pending", "owner" to "owner", "nextReview" to next))
         val link = record("link", "l", 9, data = mapOf("evidence" to "e", "relation" to "supports", "target" to mapOf("type" to "thesis", "id" to "later")))
         service.get = { answer(judgement("shown", 5, 2, "2026-01-02"), judgement("later", 4, 1, "2026-03-01"), judgement("undated", 3, 1, ""),
                                record("evidence", "old", 2, data = emptyMap<String, Any>()), record("evidence", "e", 8, data = emptyMap<String, Any>()), link) }
@@ -133,6 +133,11 @@ class ResearchTest {
         val file = research.file("p")
         service.get = { answer(thesis(5, 1)) }
         research.load()
+        file.load()
+        // An absent material must not be fetched, even if the service would return it.
+        assertNull(file.text("m").text)
+        assertTrue(service.asked("investment_material_read").isEmpty())
+        service.get = { answer(thesis(5, 1)) + ("materials" to listOf(mapOf("id" to "m", "owner" to "owner", "readable" to true))) }
         file.load()
         assertEquals("一", file.text("m").text!!.body.take(1))
         service.get = { 404 to "not_found" }

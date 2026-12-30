@@ -187,7 +187,7 @@ internal fun ColumnScope.ProjectsPage(place: Place, back: () -> Unit) {
 @Composable
 private fun Head(title: String, count: String?, trailing: @Composable () -> Unit = {}) =
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(top = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        Text(title, Modifier.semantics { heading() }, style = Spark.row, fontWeight = FontWeight.Bold)
+        Text(title, Modifier.semantics { heading() }, style = Spark.strongRow)
         if (count != null) Meta(count)
         Box(Modifier.weight(1f), Alignment.CenterEnd) { trailing() }
     }
@@ -196,11 +196,11 @@ private fun Head(title: String, count: String?, trailing: @Composable () -> Unit
 @Composable
 private fun WaitingCard(one: ResearchWaiting, open: () -> Unit) =
     Column(Modifier.fillMaxWidth().noteBox().clickable(role = Role.Button, onClick = open).padding(14.dp)) {
-        Text(one.statement, style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(one.statement, style = Spark.strongRow, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Row(Modifier.fillMaxWidth().padding(top = 9.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             one.trend?.let {
                 Text(it.title, color = when (it) { ResearchWaiting.Trend.STRONGER -> Spark.colors.accent; ResearchWaiting.Trend.WEAKER -> Spark.colors.warm; else -> Spark.colors.muted },
-                     style = Spark.meta, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                     style = Spark.meta, fontWeight = FontWeight.Medium, maxLines = 1)
             }
             Text(one.project.name, Modifier.weight(1f), Spark.colors.muted, style = Spark.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
             DayMark(one.day, one.isDue, one.isToday)
@@ -211,11 +211,11 @@ private fun WaitingCard(one: ResearchWaiting, open: () -> Unit) =
 @Composable
 private fun ProjectCard(listed: ResearchListed, place: String?, open: () -> Unit) =
     Column(Modifier.fillMaxWidth().noteBox().clickable(role = Role.Button, onClick = open).padding(14.dp)) {
-        Text(listed.project.name, style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(listed.project.name, style = Spark.strongRow, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(listed.question.ifEmpty { "还没有判断" }, Modifier.padding(top = 6.dp), Spark.colors.muted, style = Spark.status, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Row(Modifier.fillMaxWidth().padding(top = 9.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             if (listed.fresh > 0) Text("新增${listed.fresh}条证据", Modifier.clip(CircleShape).background(Spark.colors.side).padding(horizontal = 7.dp, vertical = 2.dp), Spark.colors.accent,
-                                        style = Spark.meta, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                        style = Spark.meta, fontWeight = FontWeight.Medium, maxLines = 1)
             Text(listOfNotNull(if (listed.judgements != null) "${listed.judgements}个判断，${listed.evidence}条证据" else null, place).joinToString("，"), Modifier.weight(1f),
                  Spark.colors.muted, style = Spark.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (listed.day.isNotEmpty()) DayMark(listed.day, listed.isDue, listed.isToday)
@@ -226,7 +226,7 @@ private fun ProjectCard(listed: ResearchListed, place: String?, open: () -> Unit
 @Composable
 private fun DayMark(day: String, isDue: Boolean, isToday: Boolean) = Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
     if (isDue) Box(Modifier.size(7.dp).background(Color(0xFFD64532), CircleShape).semantics { contentDescription = "到期" })
-    Text(if (isToday) "今天" else dayText(day), color = if (isDue) Spark.colors.ink else Spark.colors.muted, style = Spark.meta, fontWeight = if (isDue) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+    Text(if (isToday) "今天" else dayText(day), color = if (isDue) Spark.colors.ink else Spark.colors.muted, style = Spark.meta, fontWeight = if (isDue) FontWeight.Medium else FontWeight.Normal, maxLines = 1)
 }
 
 // The blue cards
@@ -310,7 +310,7 @@ private fun Blue(card: BlueCard, modifier: Modifier, open: () -> Unit) {
             Text(card.label, color = faint, style = Spark.meta)
             Text(card.aside, color = faint, style = Spark.meta)
         }
-        Text(card.name, Modifier.padding(top = 14.dp), Color.White, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold)
+        Text(card.name, Modifier.padding(top = 14.dp), Color.White, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium)
         for (line in card.lines) Text(line, Modifier.padding(top = 8.dp), Color.White, style = Spark.note)
     }
 }
@@ -345,7 +345,7 @@ private fun follower(place: Place): (link: String?, article: FocusTopic.Article?
 private fun Part(title: String, aside: String, content: @Composable ColumnScope.() -> Unit) = Inset {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Spark.colors.soft).padding(horizontal = 16.dp, vertical = 4.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 46.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.Bold, style = Spark.row)
+            Text(title, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.Medium, style = Spark.row)
             Meta(aside)
         }
         content()
@@ -410,7 +410,7 @@ internal fun ColumnScope.OrgPage(connection: dev.sparkcloud.spark2.core.Connecti
                 // As wide as the changes below, so that the count ends where they do.
                 Box(Modifier.padding(horizontal = 21.dp, vertical = 8.dp)) {
                     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                        Text(org.name, Modifier.weight(1f).semantics { heading() }, style = Spark.row, fontWeight = FontWeight.Bold)
+                        Text(org.name, Modifier.weight(1f).semantics { heading() }, style = Spark.strongRow)
                         if (org.changes.isNotEmpty()) Meta("${org.changes.size}处变化")
                     }
                 }
@@ -437,7 +437,7 @@ internal fun ColumnScope.OrgPage(connection: dev.sparkcloud.spark2.core.Connecti
 private fun Change(change: OrgChange, modifier: Modifier, follow: (String?, FocusTopic.Article?) -> Unit) =
     Column(modifier.clip(RoundedCornerShape(18.dp)).background(Spark.colors.soft).padding(16.dp), Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-            Text(change.who, Modifier.weight(1f), style = Spark.body, fontWeight = FontWeight.SemiBold)
+            Text(change.who, Modifier.weight(1f), style = Spark.body, fontWeight = FontWeight.Medium)
             Meta(change.kind)
         }
         val isSplit = change.kind == OrgChange.SPLIT
@@ -455,7 +455,7 @@ private fun Change(change: OrgChange, modifier: Modifier, follow: (String?, Focu
 
 /** 「联网与花费」: the one switch and the daily limit of what Spark asks without a tap. */
 @Composable
-internal fun SpendingScreen(close: () -> Unit) {
+internal fun SpendingScreen(place: Place, close: () -> Unit) {
     val session = session
     val spending by session.spending.state.collectAsStateWithLifecycle()
     fun plain(amount: Double) = if (amount == Math.rint(amount)) amount.toLong().toString() else amount.toString()
@@ -470,7 +470,7 @@ internal fun SpendingScreen(close: () -> Unit) {
     }
     DisposableEffect(Unit) { onDispose { keep() } }
     BackHandler(onBack = close)
-    Sheet("联网与花费", "返回", close) {
+    PreferencePage(place, "联网与花费", "返回", close) {
         Toggle("允许联网和后台花费", "", spending.isOn) { on ->
             // A limit that is still being typed counts before anything is begun.
             if (on) keep()

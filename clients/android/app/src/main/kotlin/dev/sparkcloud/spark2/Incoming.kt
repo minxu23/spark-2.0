@@ -21,8 +21,9 @@ import kotlinx.coroutines.withContext
 /** What another app hands over, or what the person chose from the files of the phone. */
 class Incoming(
     val title: String, val address: String? = null, val text: String = "", val remark: String = "", val files: List<NamedFile> = emptyList(),
-    val isGuess: Boolean = false, val missed: Int = 0, val tooLarge: Int = 0, val tooMany: Int = 0,
+    val isGuess: Boolean = false, val missed: Int = 0, val tooLarge: Int = 0, val tooMany: Int = 0, val selection: Boolean = false, val blocked: Boolean = false,
 ) {
+    val linkOnly get() = address != null && text.isEmpty() && files.isEmpty() && !selection
     /** A PDF alone. */
     val isPaper get() = address == null && text.isEmpty() && files.singleOrNull()?.name?.endsWith(".pdf", ignoreCase = true) == true
     val isEmpty get() = address == null && files.isEmpty() && !SparkText.hasVisibleText(text)
@@ -34,11 +35,19 @@ class Incoming(
                 Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
                 else -> emptyList()
             }
+            if (intent.action == Intent.ACTION_PROCESS_TEXT) {
+                val selected = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty().trim()
+                if (!SparkText.hasVisibleText(selected)) return Incoming("")
+                if (LinkText.containsPrivateLink(selected)) return Incoming("", blocked = true)
+                val source = intent.getStringExtra(Intent.EXTRA_REFERRER_NAME)?.takeIf(WebAddress::shareable)
+                return Incoming(NoteDraft.title(selected), source, selected, selection = true)
+            }
             val words = (intent.getCharSequenceExtra(Intent.EXTRA_TEXT) ?: intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT))?.toString().orEmpty().trim()
             return of(words, intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: intent.getStringExtra(Intent.EXTRA_TITLE) ?: "", files, context)
         }
 
         suspend fun of(words: String, subject: String, uris: List<Uri>, context: Context): Incoming {
+            if (LinkText.containsPrivateLink(words) || LinkText.containsPrivateLink(subject)) return Incoming("", blocked = true)
             val files = mutableListOf<NamedFile>()
             val texts = mutableListOf<String>()
             var name: String? = null
@@ -61,11 +70,22 @@ class Incoming(
                     else -> { files += file; room -= file.data.size }
                 }
             }
-            val link = LinkText.only(words)
+            val lines = words.trim().lines()
+            val edge = listOf(lines.last(), lines.first()).firstOrNull { line ->
+                line.trim().startsWith("http", true) && LinkText.only(line.trim())?.rest == ""
+            }
+            val prose = if (edge == null) "" else words.removeSuffix(edge).removePrefix(edge).trim()
+            val article = prose.length > 200 && prose.lines().count { it.trim().length >= 30 } >= 2 &&
+                !Regex("登录后|付费阅读|阅读全文|点击查看|内容摘要|sign in|log in", RegexOption.IGNORE_CASE).containsMatchIn(prose)
+            val link = if (article) LinkText.only(edge.orEmpty()) else LinkText.only(words)
+            if (link != null && !WebAddress.shareable(link.address)) return Incoming("", blocked = true)
+            if (article) texts.add(0, prose)
             var title = subject.trim()
             var remark = ""
             var isGuess = false
-            if (link != null) {
+            if (article) {
+                if (title.isBlank() || title == words) title = NoteDraft.title(prose)
+            } else if (link != null) {
                 // Many apps share a title, the address and an invitation as one text.
                 if (title.isEmpty() || title == words) {
                     title = link.rest.firstPoints(120)

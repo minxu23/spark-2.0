@@ -120,7 +120,7 @@ fun DiscussionScreen(discussion: Discussion, episodes: Episodes, place: Place, c
                 heading()
                 liveRegion = LiveRegionMode.Polite
                 if (heard.isNotEmpty()) stateDescription = heard
-            }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (state.turns.isNotEmpty()) {
                 PlainButton(if (isLibrary) "存成复盘" else "存进本文", if (state.canKeep) Spark.colors.accent else Spark.colors.muted) { if (state.canKeep) discussion.keep() }
                 IconButton({ clearing = true }, Modifier.size(48.dp), enabled = !state.isBusy) { Icon(painterResource(R.drawable.refresh), "重新开始", tint = if (state.isBusy) Spark.colors.muted else Spark.colors.accent) }
@@ -168,11 +168,11 @@ private const val ARTICLE = "根据这一篇的内容回答。每个问题都会
 
 @Composable
 internal fun TurnView(turn: Discussion.Turn, showsQuestion: Boolean = true, open: (String) -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-    if (showsQuestion) SelectionContainer { Text(turn.question, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold) }
+    if (showsQuestion) SelectionContainer { Text(turn.question, Modifier.semantics { heading() }, fontWeight = FontWeight.Medium) }
     PlainArticle(turn.answer)
     if (turn.remark.isNotEmpty()) Meta(turn.remark)
     if (turn.sources.isNotEmpty()) Column {
-        Text("出处", color = Spark.colors.muted, style = Spark.meta, fontWeight = FontWeight.SemiBold)
+        Text("出处", color = Spark.colors.muted, style = Spark.meta, fontWeight = FontWeight.Medium)
         turn.sources.forEach { source ->
             Row(Modifier.fillMaxWidth().clickable(onClickLabel = "打开这一篇", role = Role.Button) { open(source.id) }.heightIn(min = 48.dp).padding(vertical = 6.dp), Arrangement.spacedBy(10.dp)) {
                 Text("[${source.number}]", Modifier.alignByBaseline(), color = Spark.colors.muted)
@@ -185,23 +185,23 @@ internal fun TurnView(turn: Discussion.Turn, showsQuestion: Boolean = true, open
 
 /** A text that is no article of the person, so nothing in it can be marked, and no picture is loaded. */
 @Composable
-fun PlainArticle(text: String) {
+fun PlainArticle(text: String, body: TextStyle = Spark.body) {
     val blocks = remember(text) { ArticleBlock.parse(text) }
-    SelectionContainer { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { blocks.forEach { AnswerBlock(it.kind) } } }
+    SelectionContainer { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { blocks.forEach { AnswerBlock(it.kind, body) } } }
 }
 
 @Composable
-private fun AnswerBlock(kind: Kind) {
+private fun AnswerBlock(kind: Kind, body: TextStyle) {
     when (kind) {
-        is Kind.Heading -> Styled(kind.text, Modifier.padding(top = 6.dp), Spark.body.copy(fontWeight = FontWeight.SemiBold))
-        is Kind.Paragraph -> Styled(kind.text)
+        is Kind.Heading -> Styled(kind.text, Modifier.padding(top = 6.dp), Spark.body.copy(fontWeight = FontWeight.Medium))
+        is Kind.Paragraph -> Styled(kind.text, style = body)
         is Kind.Item -> Row(Modifier.padding(start = 18.dp * kind.depth), Arrangement.spacedBy(8.dp)) {
             Text(kind.marker, color = Spark.colors.muted)
-            Styled(kind.text)
+            Styled(kind.text, style = body)
         }
         is Kind.Quote -> Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(12.dp)) {
             Box(Modifier.width(2.dp).fillMaxHeight().background(Spark.colors.rule))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { kind.blocks.forEach { AnswerBlock(it.kind) } }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { kind.blocks.forEach { AnswerBlock(it.kind, body) } }
         }
         is Kind.Code -> Code(kind.text)
         is Kind.Formula -> Code(kind.text)
@@ -225,7 +225,7 @@ private fun Styled(source: String, modifier: Modifier = Modifier, style: TextSty
 private fun styled(text: ArticleText): AnnotatedString = buildAnnotatedString {
     append(text.text)
     for (span in text.spans) addStyle(when (span.style) {
-        ArticleText.Style.BOLD -> SpanStyle(fontWeight = FontWeight.SemiBold)
+        ArticleText.Style.BOLD -> SpanStyle(fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.SansSerif)
         ArticleText.Style.ITALIC -> SpanStyle(fontStyle = FontStyle.Italic)
         ArticleText.Style.STRIKE -> SpanStyle(textDecoration = TextDecoration.LineThrough)
         ArticleText.Style.CODE, ArticleText.Style.FORMULA -> SpanStyle(fontFamily = FontFamily.Monospace)

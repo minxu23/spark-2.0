@@ -149,7 +149,7 @@ private fun Titles(all: List<Vault.Item>, count: Int, open: (Vault.Item) -> Unit
             Column((if (item.problem == null) Modifier.clickable(role = Role.Button) { open(item) } else Modifier).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Wide {
                     Column(Modifier.padding(vertical = 12.dp), Arrangement.spacedBy(4.dp)) {
-                        Text(item.title, style = Spark.row, fontWeight = FontWeight.Medium)
+                        Text(item.title, style = Spark.strongRow)
                         Meta(item.problem ?: listOf(item.source, item.date, item.kind, if (item.isCopy) "另一份副本" else "").filter { it.isNotEmpty() }.joinToString("，"))
                     }
                     HorizontalDivider(color = Spark.colors.rule)

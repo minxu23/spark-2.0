@@ -88,11 +88,11 @@ fun interface WebLoader {
         }
 
         val network = WebLoader { address, site ->
-            try { ask(address).data } catch (refused: Refused) {
+            try { ask(address, imagePage = site.orEmpty()).data } catch (refused: Refused) {
                 // Some servers give their pictures only to pages of their own.
                 val origin = site?.toHttpUrlOrNull()?.takeIf { it.isHttps }?.resolve("/") ?: throw refused
                 if (refused.status !in listOf(401, 403)) throw refused
-                ask(address, referer = origin.toString()).data
+                ask(address, referer = origin.toString(), imagePage = site.orEmpty()).data
             }
         }
 
@@ -131,9 +131,10 @@ fun interface WebLoader {
          * With a [body] of JSON it is sent there, and not followed.
          * A server that knows the [mark] of the file and has nothing newer refuses with 304.
          */
-        suspend fun ask(address: String, body: String? = null, referer: String? = null, mark: String? = null, headers: Map<String, String> = emptyMap()): Answer {
+        suspend fun ask(address: String, body: String? = null, referer: String? = null, mark: String? = null, headers: Map<String, String> = emptyMap(), imagePage: String? = null): Answer {
             val first = WebAddress.host(address)
             return follow(steps, address, follows = body == null, prepare = { request, url ->
+                if (imagePage != null && !WebAddress.imageAllowed(url, imagePage)) throw IOException("unavailable picture")
                 headers.forEach(request::header)
                 // Not to another server that the picture was moved to.
                 if (referer != null && url.toHttpUrlOrNull()?.host == first) request.header("Referer", referer)
@@ -225,10 +226,16 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
      * In a text that [isNew], icons leave it and a picture in the middle of a line gets a place of its own, where the reader draws it.
      * In an article that is there already the notes count the paragraphs, so only pictures that stand alone take part.
      */
-    suspend fun take(source: String, beside: List<LocalLibrary.Entry.Attached>, isNew: Boolean, site: String? = null): Taken {
+    suspend fun take(source: String, beside: List<LocalLibrary.Entry.Attached>, isNew: Boolean, site: String? = null, article: String? = null): Taken {
         if ("![" !in source) return Taken(source)
         var text = SparkText.normalizeLineEndings(source)
         if (isNew) text = apart(text)
+        if (article != null) {
+            for (ref in references(text).asReversed()) {
+                if (!WebAddress.imageAllowed(ref.address, article))
+                    text = text.replaceRange(ref.range, "〔图片未保存〕")
+            }
+        }
         val references = references(text).filter { isNew || it.isAlone }
         val addresses = references.map { it.address }.distinct()
         val asked = addresses.take(maxOf(0, minOf(MOST, LocalLibrary.MOST_FILES - beside.size)))

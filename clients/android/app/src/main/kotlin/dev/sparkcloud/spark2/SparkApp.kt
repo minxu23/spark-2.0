@@ -43,15 +43,16 @@ open class SparkApp : Application() {
     protected open val devices: DeviceStore by lazy { KeystoreStore(this) }
     protected open val macDevices: DeviceStore by lazy { KeystoreStore(this, "mac") }
     protected open val transport: Transport by lazy { HttpsTransport() }
+    protected open val feedReader: dev.sparkcloud.spark2.core.WebLoader? = null
     protected open val keys: ModelKeys by lazy { KeystoreKeys(this) }
 
     /** Belongs to the process, so that turning the phone or closing the window does not end a pairing or the reading of a page. */
     val usb by lazy { MacAccessory(this) }
     val session by lazy {
         MobileSession(devices, transport, scope, notes = File(filesDir, "Reading"),
-                      standalone = PageCapture(this).let { capture -> Standalone(LocalLibrary(root, relatedBoundaries = ::chineseBoundaries), capture, Pictures, keys, listener(this, { capture.isOffline }) { isInFront }, SiteBrowser(this) { capture.isOffline }) { capture.isOffline } }, macStore = macDevices,
+                      standalone = PageCapture(this).let { capture -> Standalone(LocalLibrary(root, relatedBoundaries = ::chineseBoundaries), capture, Pictures, keys, listener(this, { capture.isOffline }) { isInFront }, SiteBrowser(this) { capture.isOffline }, feedReader) { capture.isOffline } }, macStore = macDevices,
                       personalTransport = dev.sparkcloud.spark2.core.PersonalTransport(transport) { usb.port })
-            .also { WorkService.follow(this, it); tidy(it) }
+            .also { it.subscriptions?.requireSelection(); WorkService.follow(this, it); tidy(it) }
     }
 
     /** Files that another app was given, and those that stayed behind when the system ended Spark. */
@@ -140,6 +141,7 @@ class SparkActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        TrackingAlarm.schedule(this)
         asked = false
         app.shown(true)
         app.usb.inspect()

@@ -3,6 +3,9 @@ package dev.sparkcloud.spark2
 import android.annotation.SuppressLint
 import android.content.Context
 import android.webkit.CookieManager
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import androidx.webkit.ProfileStore
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -130,19 +133,44 @@ internal suspend fun WebView.values(script: String): List<String> {
     return try { JSONArray(answer).let { list -> List(list.length()) { list.getString(it) } } } catch (_: JSONException) { emptyList() }
 }
 
-/** While the person answers a proof, its page needs its cookies. They are shared by all views of the app, so the others must leave them on. */
-internal object ProofCookies {
-    private var open = 0
+/** Only the visible browser can have a first-party session. Never copy its cookies into the default profile. */
+internal object ArticleBrowser {
+    private const val prefix = "spark_article_"
+    private var swept = false
 
-    fun begin() { open += 1; apply() }
-    fun end() {
-        open = maxOf(0, open - 1)
-        if (open == 0) CookieManager.getInstance().removeAllCookies(null)
-        apply()
-        WebStorage.getInstance().deleteAllData()
+    fun prepare(view: WebView): String? {
+        CookieManager.getInstance().setAcceptCookie(false)
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return null
+        val store = ProfileStore.getInstance()
+        if (!swept) {
+            swept = true
+            // A killed process might not have reached onRelease.
+            store.allProfileNames.filter { it.startsWith(prefix) }.forEach { discard(it) }
+        }
+        val name = prefix + java.util.UUID.randomUUID().toString()
+        WebViewCompat.setProfile(view, name)
+        val cookies = WebViewCompat.getProfile(view).cookieManager
+        cookies.setAcceptCookie(true)
+        cookies.setAcceptThirdPartyCookies(view, false)
+        return name
     }
 
-    fun apply() = CookieManager.getInstance().setAcceptCookie(open > 0)
+    private fun discard(name: String) {
+        try { ProfileStore.getInstance().deleteProfile(name) } catch (_: IllegalStateException) {
+            // A profile still referenced by the provider is never reused. Retry at next process start.
+        }
+    }
+
+    fun release(view: WebView, name: String?) {
+        if (name != null) {
+            val profile = WebViewCompat.getProfile(view)
+            profile.cookieManager.removeAllCookies(null)
+            profile.webStorage.deleteAllData()
+        }
+        view.stopLoading()
+        view.destroy()
+        if (name != null) discard(name)
+    }
 }
 
 /**
@@ -153,19 +181,29 @@ internal object ProofCookies {
 fun ProofScreen(clipper: Clipper, id: String, address: String, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var view by remember { mutableStateOf<WebView?>(null) }
+    var generation by remember { mutableStateOf(0) }
     var isReading by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     BackHandler { if (!isReading) view?.takeIf { it.canGoBack() }?.goBack() ?: close() }
     Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.paper).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 21.dp, vertical = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             PlainButton("取消", run = { if (!isReading) close() })
-            Text("验证", fontWeight = FontWeight.SemiBold)
+            Text("验证", fontWeight = FontWeight.Medium)
             PlainButton(if (isReading) "正在读取…" else "读取这一页", if (isReading || view == null) Spark.colors.muted else Spark.colors.accent) {
                 val shown = view ?: return@PlainButton
                 if (isReading) return@PlainButton
                 isReading = true
                 scope.launch {
-                    problem = clipper.read(id) { script -> SiteTools.Look(shown.values(script), shown.url.orEmpty()) }
+                    val start = generation
+                    val origin = shown.url.orEmpty()
+                    fun valid() = view === shown && generation == start && shown.progress == 100 && shown.url == origin &&
+                        WebAddress.shareable(origin) && WebAddress.identity(origin) == WebAddress.identity(address)
+                    problem = clipper.read(id, ::valid) { script ->
+                        if (!valid()) throw PageReader.Refused("请等待网页加载完成。")
+                        val values = shown.values(script)
+                        if (!valid()) throw PageReader.Refused("页面已切换，请重新读取。")
+                        SiteTools.Look(values, origin)
+                    }
                     isReading = false
                     if (problem == null) close()
                 }
@@ -173,6 +211,6 @@ fun ProofScreen(clipper: Clipper, id: String, address: String, close: () -> Unit
         }
         Text(problem ?: "网页可能要等半分钟才出现。完成网站要求的验证，看到正文后点「读取这一页」。关闭后不保留登录。", Modifier.padding(start = 21.dp, end = 21.dp, bottom = 10.dp),
              color = if (problem == null) Spark.colors.muted else Spark.colors.warm, style = Spark.meta)
-        SitePage(address, isProof = true, shown = { view = it })
+        SitePage(address, isProof = true, changed = { generation++ }, shown = { view = it })
     }
 }

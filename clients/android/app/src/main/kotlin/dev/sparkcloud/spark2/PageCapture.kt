@@ -41,9 +41,19 @@ import org.json.JSONObject
  * Both run the same scripts, which a test compares.
  */
 class PageCapture(private val context: Context) : PageReader {
+    internal suspend fun visible(view: WebView, address: String): PageReader.Page {
+        val origin = JSONObject.quote(address)
+        val result = view.values("if (document.readyState !== 'complete' || location.href !== $origin) return []; return " +
+            script.replaceFirst("%s", origin))
+        if (result.getOrNull(2) != "body" || !result.getOrNull(3).isNullOrEmpty() || result[1].isBlank())
+            throw PageReader.Refused("未找到可保存的可见正文。请等待页面加载或完成验证后重试。")
+        return PageReader.Page(result[0].take(500), result[1], ArticleFacts(
+            ArticleFacts.name(result.getOrNull(4).orEmpty()), ArticleFacts.moment(result.getOrNull(5).orEmpty())))
+    }
+
     private val script by lazy {
         fun raw(id: Int) = context.resources.openRawResource(id).use { String(it.readBytes()) }
-        "(() => { const articleOf = ${raw(R.raw.article)}\nreturn (${raw(R.raw.extract)})(%s, true, false) })()"
+        "(() => { ${dev.sparkcloud.spark2.core.VisibleArticle.SCRIPT}\nconst articleOf = ${raw(R.raw.article)}\nreturn (${raw(R.raw.extract)})(%s, true, false) })()"
     }
 
     val isOffline: Boolean
@@ -170,7 +180,7 @@ internal fun quietView(context: Context, width: Int, client: WebViewClient, down
         // The system part that shows web pages is missing or being updated.
         throw PageReader.Refused("这台手机的网页组件现在不可用。请稍后重试，或手动粘贴正文。")
     }
-    ProofCookies.apply()
+    CookieManager.getInstance().setAcceptCookie(false)
     CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
     view.settings.run {
         javaScriptEnabled = true

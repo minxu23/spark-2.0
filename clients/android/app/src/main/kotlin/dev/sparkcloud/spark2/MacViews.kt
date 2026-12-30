@@ -22,7 +22,7 @@ internal fun MacPanel(session: MobileSession, add: () -> Unit) {
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as SparkApp
     val usb by app.usb.state.collectAsStateWithLifecycle()
     if (usb != MacAccessory.State.ABSENT) Panel {
-        Text("USB 数据线", fontWeight = FontWeight.SemiBold)
+        Text("USB 数据线", fontWeight = FontWeight.Medium)
         when (usb) {
             MacAccessory.State.CONNECTED -> {
                 Meta("USB 配件已授权。请在 Mac 的「同步到手机和平板」中连接 Fold 7。")
@@ -37,14 +37,14 @@ internal fun MacPanel(session: MobileSession, add: () -> Unit) {
     var unheard by remember { mutableStateOf(false) }
     // Before the return below: the phone is no longer paired by the time the Mac fails to answer.
     if (unheard) Question({ unheard = false }, { PlainButton("知道了") { unheard = false } }, title = { Text("Mac 没有收到") }, text = { Text("手机这边已经断开。请在 Mac 上的设备列表里移除这部手机。") })
-    if (!state.isPaired) return Panel {
-        Text("我的 Mac", fontWeight = FontWeight.SemiBold)
-        Meta("在 Mac 上的 Spark 打开「与手机和平板同步」，扫那里的二维码。资料库、划线笔记和研究项目会在两边保持一致。" + if (usb == MacAccessory.State.CONNECTED) "可以通过已授权的数据线同步。" else "请连接同一局域网。")
-        state.problem?.let { Note(it) }
-        PlainButton("扫码连接 Mac", run = add)
-    }
     Panel {
-        Text("我的 Mac", fontWeight = FontWeight.SemiBold)
+        if (!Spark.colors.isCloudPalette) Text("我的 Mac", fontWeight = FontWeight.Medium)
+        if (!state.isPaired) {
+            Meta("在 Mac 上的 Spark 打开「与手机和平板同步」，扫那里的二维码。资料库、划线笔记和研究项目会在两边保持一致。" + if (usb == MacAccessory.State.CONNECTED) "可以通过已授权的数据线同步。" else "请连接同一局域网。")
+            state.problem?.let { Note(it) }
+            PlainButton("扫码连接 Mac", run = add)
+            return@Panel
+        }
         if (state.name.isNotEmpty()) Meta(state.name)
         Fact("上次同步", state.last?.let { (if (isToday(it)) "今天" else shortDay(it)) + timeText(it) } ?: "还没有完成过")
         val progress = state.progress
@@ -69,7 +69,7 @@ internal fun MacPanel(session: MobileSession, add: () -> Unit) {
         PlainButton("立即同步") { if (!state.isWorking) scope.launch { mac.run() } }
         PlainButton("断开这台 Mac", Spark.colors.warm) { leaving = true }
     }
-    if (leaving) Question({ leaving = false }, { PlainButton("断开", Spark.colors.warm) { leaving = false; session.work { if (!mac.disconnect()) unheard = true } } },
+    if (state.isPaired && leaving) Question({ leaving = false }, { PlainButton("断开", Spark.colors.warm) { leaving = false; session.work { if (!mac.disconnect()) unheard = true } } },
                           dismissButton = { PlainButton("取消") { leaving = false } }, title = { Text("断开这台 Mac？") }, text = { Text("已经同步到手机上的文章和笔记都留着。再次同步需要重新扫码。") })
 }
 

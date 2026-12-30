@@ -288,6 +288,15 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
 
     internal val store get() = connection.store
     private val _state = MutableStateFlow(State(record = connection.store.record(item.key)))
+    val canCapture get() = connection.isLocal && item.category == "剪藏" && connection.clipper != null
+
+    /** Keep edits, marks and reading coordinates on the original, even for a partial capture. */
+    suspend fun saveVersion(address: String, revision: Int, snapshot: PageReader.Page, current: () -> Boolean): String {
+        val clipper = connection.clipper
+        if (!canCapture || clipper == null) throw LocalLibrary.Problem(LocalLibrary.Problem.Kind.CLOSED)
+        return clipper.version(LocalLibrary.Original(item.id, revision, address), snapshot, current)
+    }
+
     val state: StateFlow<State> = _state.asStateFlow()
     /** The first visible row of each draft. */
     private val places = mutableMapOf<ReadingSection, Int>()

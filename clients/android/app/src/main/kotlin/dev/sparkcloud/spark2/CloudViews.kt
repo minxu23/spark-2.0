@@ -150,7 +150,7 @@ internal fun DownloadBar(choice: DownloadChoice, /** Everything that can be chos
                 // Filled, as on the iPhone: it is what the page is for while something is ticked.
                 Button({ sync.take(chosen); choice.picked = null }, Modifier.heightIn(min = 44.dp).alpha(if (chosen.isEmpty()) 0.4f else 1f), chosen.isNotEmpty(), CircleShape,
                        ButtonDefaults.buttonColors(Spark.colors.accent, Spark.colors.paper, Spark.colors.accent, Spark.colors.paper), contentPadding = PaddingValues(horizontal = 18.dp)) {
-                    Text("下载到本机", style = Spark.body, fontWeight = FontWeight.SemiBold)
+                    Text("下载到本机", style = Spark.body, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -180,7 +180,7 @@ private fun Bar(picking: Boolean, title: String, detail: String, buttons: @Compo
         // Large letters need two lines.
         FlowRow(Modifier.fillMaxWidth().padding(horizontal = 21.dp, vertical = 6.dp).heightIn(min = 48.dp), Arrangement.spacedBy(14.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).widthIn(min = 140.dp), Arrangement.spacedBy(1.dp)) {
-                Text(title, fontWeight = FontWeight.SemiBold)
+                Text(title, fontWeight = FontWeight.Medium)
                 if (detail.isNotEmpty()) Meta(detail)
             }
             buttons()
@@ -277,7 +277,7 @@ internal fun CloudPage(connection: Connection, place: Place, covered: Boolean, s
             Row(Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 14.dp), Arrangement.spacedBy(12.dp)) {
                 if (picks) PickMark(choice.has(batch.items))
                 Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-                    Text(if (batch.isSingle) item.title else batch.name, style = Spark.row, fontWeight = if (isRead) FontWeight.Normal else FontWeight.SemiBold,
+                    Text(if (batch.isSingle) item.title else batch.name, style = Spark.row, fontWeight = if (isRead) FontWeight.Normal else FontWeight.Medium,
                          color = if (isRead) Spark.colors.muted else Spark.colors.ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     val about = if (batch.isSingle) item.summary.orEmpty() else batch.about
                     if (about.isNotEmpty()) Text(about, color = Spark.colors.muted, style = Spark.note, maxLines = if (batch.isSingle) 2 else 1, overflow = TextOverflow.Ellipsis)

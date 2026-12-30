@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -157,17 +158,30 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
     val open: () -> Unit = { scope.launch { page.open() } }
     var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
     var goal by remember { mutableStateOf<Goal?>(null) }
+    var selectedPair by remember(state.document?.rev) { mutableStateOf<PassagePair?>(null) }
+    var quoting by remember(state.document?.rev) { mutableStateOf(false) }
     val kin by produceState(emptyList<Kin>(), page, state.document?.rev) { if (state.document != null) value = connection.related(page) }
     // What was said stands in the place of the text, from this part on. Null shows the text.
     var words by rememberSaveable { mutableStateOf<Int?>(null) }
     val appearance = (LocalContext.current.applicationContext as SparkApp).appearance
+    val navigationPalette = Spark.colors
     BackHandler(!covered) { if (panel != null) panel = null else back() }
     val shape = place.shape
+    LaunchedEffect(shape) {
+        if (shape == Shape.OPEN && panel == Panel.CONTENTS) { panel = null; place.aside = true }
+    }
     val turner = remember { Turner() }
     // The chapter at the top, for the contents beside the article.
-    var now by remember { mutableStateOf<String?>(null) }
+    var now by remember { mutableStateOf<ReadingPosition?>(null) }
+    val contextual = host.relatedScope(page.item) != null
+    val railState = remember(place, place.tab, page.item.key) { place.readerRail(page.item) }
+    fun side(tab: ContextTab) {
+        railState.tab = tab
+        if (shape == Shape.OPEN) { place.beside = false; place.aside = true }
+        else panel = Panel.CONTENTS
+    }
     val write = { panel = null; place.over = Place.Over.Notes(page) }
-    val notes = { panel = null; if (shape == Shape.TABLE) write() else if (place.isRoomy || shape.isInner) place.beside = !place.beside else place.over = Place.Over.Notes(page) }
+    val notes = { panel = null; if (contextual && shape in listOf(Shape.OPEN, Shape.PHONE, Shape.WIDE)) side(ContextTab.NOTES) else if (shape == Shape.TABLE) write() else if (place.isRoomy || shape.isInner) place.beside = !place.beside else place.over = Place.Over.Notes(page) }
     // Also when the app comes back, because the article may have been changed or withdrawn.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { open() }
     val session = (LocalContext.current.applicationContext as SparkApp).session
@@ -212,15 +226,16 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
             val body: @Composable (Modifier, Paging?) -> Unit = { modifier, paging ->
                 val problem = state.problem
                 Box(modifier) {
-                    val tools: @Composable (String?) -> Unit = {
-                        if (shape.isInner) SideEffect { now = it } else ToolBar(connection, page, it, { panel = Panel.STYLE }, { panel = Panel.CONTENTS }, Modifier.align(Alignment.BottomCenter))
+                    val tools: @Composable (ReadingPosition?) -> Unit = {
+                        SideEffect { now = it }
+                        if (!shape.isInner) ToolBar(connection, page, it?.label, { panel = Panel.STYLE }, { panel = Panel.CONTENTS }, Modifier.align(Alignment.BottomCenter))
                     }
                     when {
-                        state.document != null && said != null && episodes != null -> CompositionLocalProvider(LocalRoom provides (if (shape.isInner) 24.dp else 110.dp) + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()) {
+                        state.document != null && said != null && episodes != null -> CompositionLocalProvider(LocalRoom provides (if (shape.isInner) 24.dp else 110.dp) + readerBottomInset()) {
                             WordsList(page, episodes, said.takeIf { it > 0 })
                             tools(null)
                         }
-                        state.document != null -> Article(connection, page, state, place, language, choose, { showsBoth = true }, { id, made -> place.over = Place.Over.Mark(page, id, made) }, if (shape.isInner) write else notes, open, goal, { goal = null }, kin, covered, turner, paging, tools)
+                        state.document != null -> Article(connection, page, state, place, language, choose, { showsBoth = true }, { id, made -> place.over = Place.Over.Mark(page, id, made) }, if (shape.isInner) write else notes, open, goal, { goal = null }, kin, covered, turner, paging, { pair, cite -> selectedPair = pair; quoting = cite }, tools)
                         problem != null -> Page { Note(problem, "重试", open) }
                         else -> Box(Modifier.fillMaxSize(), Alignment.Center) { Working("正在读取…") }
                     }
@@ -231,6 +246,22 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
             }
             val written: @Composable () -> Unit = { NotesBeside(page, state, write) { place.over = Place.Over.Mark(page, it, emptyList()) } }
             val showsNotes = place.beside && page.canNote
+            val sections: @Composable () -> Unit = {
+                if (page.item.singleEpisode && host.isLocal && !page.item.source.isNullOrBlank()) {
+                    PodcastActions(place, page.item.source.orEmpty(), reader = true)
+                }
+                if (state.digest != null && state.paper == null && said == null && state.document != null) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 21.dp),
+                        Arrangement.spacedBy(18.dp), Alignment.CenterVertically) {
+                        BrainTab("小结", now == ReadingPosition.Summary) { goal = Goal(Goal.Kind.SUMMARY) }
+                        BrainTab(if (page.item.category in listOf("播客", "会议")) "整理稿" else "正文", now != ReadingPosition.Summary) { goal = Goal(Goal.Kind.TEXT) }
+                        if (shape == Shape.PHONE || shape == Shape.WIDE) {
+                            PlainLink("章节目录") { side(ContextTab.CHAPTERS) }
+                            if (page.canNote) PlainLink("笔记", notes)
+                        }
+                    }
+                }
+            }
             val buttons: @Composable () -> Unit = {
                 if (state.document != null) Buttons {
                     if (shape == Shape.TABLE) {
@@ -249,6 +280,22 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
             BoxWithConstraints(Modifier.fillMaxSize().background(Spark.colors.paper).statusBarsPadding()) {
                 val whole = maxWidth
                 val high = maxHeight
+                val showDock = navigationPalette.isCloudPalette && (shape == Shape.PHONE || shape == Shape.OPEN) &&
+                    high >= 460.dp && WindowInsets.ime.getBottom(LocalDensity.current) == 0
+                val readingArea: @Composable (Modifier) -> Unit = { modifier ->
+                    CompositionLocalProvider(LocalReaderDock provides showDock) { body(modifier, null) }
+                }
+                val dock: @Composable () -> Unit = {
+                    if (showDock) Themed(navigationPalette) {
+                        val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        Box(Modifier.fillMaxWidth(), Alignment.Center) {
+                            TabBar(place, Modifier.padding(start = 21.dp, end = 21.dp,
+                                bottom = dockBottom(shape, true, bottom))) {
+                                if (it != place.tab) place.choose(it)
+                            }
+                        }
+                    }
+                }
                 when (shape) {
                     Shape.PHONE, Shape.WIDE -> Column(Modifier.fillMaxSize()) {
                         Row(top, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
@@ -256,19 +303,30 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
                             Box(Modifier.weight(1f), Alignment.Center) { version() }
                             if (state.document != null) Buttons { Actions(connection, page, state, place, notes, back) } else Box(Modifier.size(48.dp))
                         }
-                        body(Modifier.weight(1f).fillMaxWidth(), null)
+                        sections()
+                        readingArea(Modifier.weight(1f).fillMaxWidth())
+                        dock()
                     }
                     Shape.OPEN -> Column(Modifier.fillMaxSize()) {
                         Row(top, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                            if (Spark.colors.isCloudPalette && whole >= 700.dp && LocalDensity.current.fontScale <= 1.35f) {
+                                BrainBrand()
+                            }
                             Buttons { BackButton(back) }
                             Box(Modifier.weight(1f), Alignment.Center) { version() }
                             buttons()
                         }
                         Row(Modifier.weight(1f)) {
-                            body(Modifier.weight(1f).fillMaxHeight(), null)
+                            Column(Modifier.weight(1f).fillMaxHeight()) {
+                                sections()
+                                readingArea(Modifier.weight(1f).fillMaxWidth())
+                                dock()
+                            }
                             if (place.aside || showsNotes) {
                                 VerticalDivider(color = Spark.colors.rule)
-                                SideColumn(Modifier.width(asideWidth(whole)).fillMaxHeight().padding(horizontal = 12.dp)) { if (showsNotes) written() else contents() }
+                                val rail = Modifier.width(asideWidth(whole)).fillMaxHeight().padding(horizontal = 12.dp)
+                                if (showsNotes) SideColumn(rail, written)
+                                else ReaderContext(host, place, page.item, rail, contents, if (page.canNote) written else null)
                             }
                         }
                     }
@@ -292,6 +350,9 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
                         body(Modifier.height((high + above) * place.crease - above - GAP / 2).fillMaxWidth(), null)
                         CreaseLine(isUpright = false)
                         Row(top, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                            if (Spark.colors.isCloudPalette && whole >= 700.dp && LocalDensity.current.fontScale <= 1.35f) {
+                                BrainBrand()
+                            }
                             Buttons { BackButton(back) }
                             Box(Modifier.weight(1f), Alignment.Center) { version() }
                             buttons()
@@ -308,9 +369,67 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
     // In the colours of Spark, over the lower half, so that the text above shows every change.
     when (panel) {
         Panel.STYLE -> HalfSheet("阅读与外观", { panel = null }) { Page { StyleChoices(appearance) } }
-        Panel.CONTENTS -> HalfSheet("目录", { panel = null }) { Contents(state, language, kin.isNotEmpty(), { panel = null; words = null; goal = it }, { section, block, start -> panel = null; page.go(section, block, start) }, if (page.canNote) notes else null) }
+        Panel.CONTENTS -> if (contextual) {
+            BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding(), contentAlignment = Alignment.CenterEnd) {
+                Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.28f))
+                    .clickable(onClickLabel = "关闭目录") { panel = null })
+                val width = minOf(292.dp, (maxWidth - 50.dp).coerceAtLeast(1.dp))
+                val rail = Modifier.width(width).fillMaxHeight().background(Spark.colors.paper).pointerInput(Unit) {}.padding(horizontal = 14.dp)
+                val outline: @Composable () -> Unit = {
+                    ContentsBeside(state, language, now, page.canNote, kin.isNotEmpty(), {
+                        panel = null; words = null; goal = it
+                    }) { section, block, start -> panel = null; words = null; page.go(section, block, start) }
+                }
+                val written: @Composable () -> Unit = {
+                    NotesBeside(page, state, write) { panel = null; place.over = Place.Over.Mark(page, it, emptyList()) }
+                }
+                ReaderContext(host, place, page.item, rail, outline, if (page.canNote) written else null) { panel = null }
+            }
+        } else HalfSheet("目录", { panel = null }) {
+            val outline: @Composable () -> Unit = { Contents(state, language, kin.isNotEmpty(), { panel = null; words = null; goal = it }, { section, block, start -> panel = null; page.go(section, block, start) }, if (page.canNote) notes else null) }
+            outline()
+        }
         null -> Unit
     }
+    val pair = selectedPair
+    if (pair != null) {
+        val dismiss = { selectedPair = null }
+        BackHandler(onBack = dismiss)
+        CapturePanel(if (quoting) "引用到复盘" else "查看原话", dismiss) {
+            Meta(page.item.title)
+            if (!quoting) Text(pair.original, style = Spark.body, fontFamily = readingQuoteFamily(), fontWeight = FontWeight.Normal)
+            Text(pair.translation, style = Spark.body, fontFamily = readingQuoteFamily(), fontWeight = FontWeight.Normal)
+            if (!quoting) {
+                PlainLink("回到对应段落") { dismiss(); page.go(state.text.section, pair.block) }
+                if (research != null && host.isLocal) PlainLink("引用到复盘") { quoting = true }
+            } else {
+                val passage = remember(pair, state.document?.rev) {
+                    val length = pair.translation.codePointCount(0, pair.translation.length)
+                    page.selected(listOf(ReaderPage.Range(listOf(pair.translatedBlock, 0), 0, length)), state.text.section)
+                        ?.takeIf { it.words == pair.translation }
+                }
+                if (passage == null) Note("原段已变动，请回到正文重新选择。")
+                else SaveButton("选择研究主题", true) {
+                    dismiss()
+                    place.over = Place.Over.Gather(page, state.text.section, passage)
+                }
+            }
+        }
+    }
+
+}
+
+private data class PassagePair(val block: Int, val translatedBlock: Int, val original: String, val translation: String)
+
+private fun ReaderPage.State.pairAt(block: Int): PassagePair? {
+    val mapping = bilingual ?: return null
+    val original = mapping.visible(block, Bilingual.Language.ORIGINAL)
+    val translated = mapping.visible(original, Bilingual.Language.CHINESE)
+    if (original == translated) return null
+    val source = current.getOrNull(original)?.kind as? ArticleBlock.Kind.Paragraph ?: return null
+    val quote = current.getOrNull(translated)?.kind as? ArticleBlock.Kind.Quote ?: return null
+    val target = quote.blocks.singleOrNull()?.kind as? ArticleBlock.Kind.Paragraph ?: return null
+    return PassagePair(original, translated, ArticleText.plain(source.text), ArticleText.plain(target.text))
 }
 
 private enum class Panel { STYLE, CONTENTS }
@@ -401,7 +520,7 @@ private data class Layout(val look: ReadingLook, val language: Bilingual.Languag
 
 @Composable
 private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State, place: Place, wanted: Bilingual.Language, choose: (Bilingual.Language) -> Unit, showBoth: () -> Unit,
-                    mark: (String, List<String>) -> Unit, notes: () -> Unit, open: () -> Unit, goal: Goal?, reached: () -> Unit, kin: List<Kin>, covered: Boolean, turner: Turner, /** Two pages beside each other that are turned, not scrolled. */ paging: Paging?, tools: @Composable (String?) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+                    mark: (String, List<String>) -> Unit, notes: () -> Unit, open: () -> Unit, goal: Goal?, reached: () -> Unit, kin: List<Kin>, covered: Boolean, turner: Turner, /** Two pages beside each other that are turned, not scrolled. */ paging: Paging?, showPair: (PassagePair, Boolean) -> Unit, tools: @Composable (ReadingPosition?) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val connection = page.host
     val text = remember(state) { state.text }
     val digest = state.digest
@@ -560,10 +679,41 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     var tapped by remember { mutableStateOf<String?>(null) }
     BackHandler(!covered && tapped != null) { tapped = null }
     LaunchedEffect(rows) { snapshotFlow { rows.isScrollInProgress }.collect { if (it) tapped = null } }
+    var lastBody by rememberSaveable(page.item.id, state.document?.rev) { mutableIntStateOf(-1) }
+    var lastSummary by rememberSaveable(page.item.id, state.document?.rev) { mutableIntStateOf(-1) }
+    // Pixel offsets belong to this layout only. Keep logical lines across reflow.
+    var bodyOffset by remember(page.item.id, layout) { mutableIntStateOf(0) }
+    var summaryOffset by remember(page.item.id, layout) { mutableIntStateOf(0) }
     LaunchedEffect(goal) {
         when (goal?.kind) {
-            Goal.Kind.SUMMARY -> rows.scrollToItem(if (now.value.contains(Entry.Summary)) 1 else 0)
-            Goal.Kind.TEXT -> rows.scrollToItem(now.value.indexOfFirst { it is Entry.Words && !it.inDigest }.coerceAtLeast(0))
+            Goal.Kind.SUMMARY, Goal.Kind.TEXT -> {
+                val summary = goal.kind == Goal.Kind.SUMMARY
+                val index = rows.firstVisibleItemIndex
+                val current = now.value.getOrNull(index) as? Entry.Words
+                if (current != null) {
+                    val offset = rows.firstVisibleItemScrollOffset
+                    val piece = tops[index]?.find()?.indexOfLast { it <= offset } ?: -1
+                    val at = current.row.pieces?.getOrNull(piece)?.line ?: current.row.lines.first()
+                    if (current.inDigest) {
+                        lastSummary = at
+                        summaryOffset = offset
+                    } else {
+                        lastBody = at
+                        bodyOffset = offset
+                    }
+                }
+                if (summary) unfolded = true
+                if (current?.inDigest != summary) {
+                    val draft = if (summary) front else text
+                    val saved = if (summary) lastSummary else lastBody
+                    if (draft != null && saved in draft.lines.indices && (!summary || isUnfolded)) {
+                        val target = draft.visible(saved, language)
+                        val offset = if (target != saved) 0 else if (summary) summaryOffset else bodyOffset
+                        rows.scrollToItem(rowOf(Spot(summary, target)), offset)
+                    } else if (summary) rows.scrollToItem(if (page.item.category == "播客" || Entry.Summary !in now.value) 0 else 1)
+                    else rows.scrollToItem(now.value.indexOfFirst { it is Entry.Words && !it.inDigest }.coerceAtLeast(0))
+                }
+            }
             Goal.Kind.NOTES, Goal.Kind.RELATED -> {
                 isLed[0] = true
                 rows.scrollToItem(now.value.lastIndexOf(if (goal?.kind == Goal.Kind.RELATED && Entry.Related in now.value) Entry.Related else Entry.End))
@@ -589,7 +739,7 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     }
     val touchText = remember(page, text.section, gathers) { touch(text.section) }
     val touchDigest = remember(page, front?.section, gathers) { touch(front?.section ?: text.section) }
-    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottom = readerBottomInset()
     val foot = maxOf(bottom, 12.dp)
     // On the inner screen of a phone that folds the buttons stand at the top.
     val barHeight = if (place.shape.isInner) 0.dp else 48.dp
@@ -603,21 +753,21 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
             val below = info.visibleItemsInfo.firstOrNull { it.index >= end }
             val entry = entries.getOrNull(rows.firstVisibleItemIndex)
             when {
-                rows.canScrollBackward && below != null && below.offset < info.viewportEndOffset / 2 || rows.canScrollBackward && !rows.canScrollForward -> "文末"
-                entry is Entry.Words && entry.inDigest || (entry == Entry.Head || entry == Entry.Summary) && unfolded -> "摘要"
-                chapters.isEmpty() -> "目录"
-                else -> "第${maxOf(1, reading?.let { block -> chapters.count { it <= block } } ?: 1)}节"
+                rows.canScrollBackward && below != null && below.offset < info.viewportEndOffset / 2 || rows.canScrollBackward && !rows.canScrollForward -> ReadingPosition.End
+                entry is Entry.Words && entry.inDigest || (entry == Entry.Head || entry == Entry.Summary) && unfolded -> ReadingPosition.Summary
+                chapters.isEmpty() -> ReadingPosition.Body
+                else -> ReadingPosition.Chapter(maxOf(1, reading?.let { block -> chapters.count { it <= block } } ?: 1))
             }
         }
     }
     val scope = rememberCoroutineScope()
-    val article: @Composable (LazyListState, MutableMap<Int, Tops>, PaddingValues) -> Unit = { list, tops, room -> LazyColumn(Modifier.fillMaxSize(), list, room, horizontalAlignment = Alignment.CenterHorizontally, userScrollEnabled = paging == null) {
+    val pairRoom = if (text.bilingual != null && paging == null) 52.dp else 0.dp
+    val article: @Composable (LazyListState, MutableMap<Int, Tops>, PaddingValues) -> Unit = { list, tops, room -> LazyColumn(Modifier.fillMaxSize().padding(bottom = pairRoom), list, room, horizontalAlignment = Alignment.CenterHorizontally, userScrollEnabled = paging == null) {
         itemsIndexed(entries) { index, entry ->
             Box(column) {
                 when (entry) {
                     Entry.Head -> Column(Modifier.padding(top = 20.dp), Arrangement.spacedBy(16.dp)) {
                         val document = state.document
-                        val title = look.title(1.42f)
                         val facts = state.facts
                         val row by produceState(page.item, page) { if (page.item.category == null) connection.row(page.item.key)?.let { value = it } }
                         val origin = state.origin
@@ -626,14 +776,13 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
                                            origin?.collected, facts.seconds?.let(ArticleFacts::duration))
                                  .distinct().joinToString("，"))
                         SelectionContainer {
-                            Heading(document?.title ?: page.item.title, Spark.article.copy(
-                                color = if (title.tone == Look.Tone.ACCENT) Spark.colors.accent else Spark.colors.ink, fontSize = title.size.sp, lineHeight = (title.size * 1.4f).sp, fontFamily = typeface(title)))
+                            Heading(document?.title ?: page.item.title, look.titleStyle())
                         }
                         if (canFoldDetails) {
                             val caption = details.values.filter(String::isNotEmpty).joinToString(" · ")
                             PlainButton(if (showDetails) "收起会议信息" else caption.ifBlank { "查看会议信息" }) { showDetails = !showDetails }
                         }
-                        if (text.bilingual != null) Segments(Bilingual.Language.entries, language, { it.title }, choose)
+                        if (text.bilingual != null && paging != null) Segments(Bilingual.Language.entries, language, { it.title }, choose)
                         state.problem?.let { Note(it, "重试", open) }
                         Trouble(page)
                         if (connection.isLocal && page.item.kind == ResourceKind.DOC) {
@@ -664,9 +813,42 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     if (holds) Box(Modifier.fillMaxWidth().background(Spark.colors.paper).padding(horizontal = margin), Alignment.TopCenter) {
         Box(column) { DigestBar(true) { scope.launch { rows.scrollToItem(1) }; unfolded = false } }
     }
+    val paired by remember(rows, entries, text.bilingual, covered, paging, foot, barHeight, density) {
+        derivedStateOf {
+            if (text.bilingual == null || covered || paging != null) null else rows.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { info ->
+                if (info.offset + info.size <= 0 || info.offset >= rows.layoutInfo.viewportEndOffset - barHeight.value * density.density) return@firstNotNullOfOrNull null
+                val entry = entries.getOrNull(info.index) as? Entry.Words ?: return@firstNotNullOfOrNull null
+                if (entry.inDigest) return@firstNotNullOfOrNull null
+                val pieces = entry.row.pieces
+                if (pieces == null) text.lines.getOrNull(entry.row.lines.first())?.block?.let { text.pairAt(it) }
+                else {
+                    val starts = tops[info.index]?.find().orEmpty()
+                    val bottom = rows.layoutInfo.viewportEndOffset - (foot + barHeight).value * density.density
+                    pieces.indices.firstNotNullOfOrNull { i ->
+                        val top = info.offset + (starts.getOrNull(i) ?: 0)
+                        val end = info.offset + (starts.getOrNull(i + 1) ?: info.size)
+                        if (end > 0 && top < bottom) text.pairAt(pieces[i].block) else null
+                    }
+                }
+            }
+        }
+    }
     val paper = Spark.colors.paper
     if (!place.shape.isInner) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(foot + 48.dp + 24.dp).background(Brush.verticalGradient(0f to paper.copy(alpha = 0f), 0.4f to paper)))
     tools(middle)
+    if (pairRoom > 0.dp && tapped == null && undo == null) {
+        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = foot + barHeight)
+            .background(paper).heightIn(min = pairRoom).horizontalScroll(rememberScrollState()).padding(horizontal = 21.dp),
+            Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {
+            if (paired != null) PlainButton("查看原话") { paired?.let { showPair(it, false) } }
+            else Meta("双语阅读")
+            if (paired != null && lists.isLocal && research != null)
+                PlainButton("引用到复盘") { paired?.let { showPair(it, true) } }
+            Bilingual.Language.entries.forEach { option ->
+                BrainTab(option.title, option == language) { choose(option) }
+            }
+        }
+    }
     val above = Modifier.align(Alignment.BottomCenter).padding(horizontal = 21.dp).padding(bottom = foot + barHeight + 12.dp)
     undo?.let { now -> UndoCapsule(now, above) { if (undo === now) undo = null } }
     tapped?.let { id ->
@@ -685,6 +867,12 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
                     text = { SelectionContainer(Modifier.verticalScroll(rememberScrollState())) { Text((if (section == text.section) text else front ?: text).footnote(label)?.let(ArticleText::plain) ?: "文中没有这条注释。") } })
     }
 }
+
+private val LocalReaderDock = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+@Composable
+internal fun readerBottomInset() = if (LocalReaderDock.current) 0.dp
+    else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
 private val PAGE_TOP = 12.dp
 
@@ -916,7 +1104,7 @@ fun MarkScreen(page: ReaderPage, id: String, made: List<String>, /** Shows what 
     BackHandler(onBack = leave)
     Sheet("划线", "完成", leave) {
         if (highlight == null) return@Sheet
-        quote?.let { Text(it.take(600), Modifier.background(Spark.colors.mark)) }
+        quote?.let { Text(it.take(600), Modifier.background(Spark.colors.mark), style = Spark.body, fontFamily = readingQuoteFamily(), fontWeight = FontWeight.Normal) }
         Trouble(page)
         if (id in state.moved) Moved(page, id)
         else trouble(state, present)?.let { Text(it, color = Spark.colors.warm) }
