@@ -185,6 +185,7 @@ struct CatalogShelf: View {
                 Text(work.picked == nil ? words("选材", "Select") : words("取消", "Cancel"))
                     .lineLimit(1).foregroundStyle(Color.tone(.accent))
                     .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("catalog.select")
@@ -288,6 +289,7 @@ struct CatalogShelf: View {
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(Color.tone(active ? .accent : .ink))
                 .frame(width: 44, height: 44)
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(words("筛选与排序", "Filter and sort"))

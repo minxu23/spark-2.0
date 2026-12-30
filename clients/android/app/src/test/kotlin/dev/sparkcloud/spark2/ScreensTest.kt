@@ -4068,7 +4068,7 @@ let x = 1
                 screen.onNodeWithText("选材").performClick()
                 waitFor("节目研究")
                 screen.onNodeWithText("节目研究").performClick()
-                waitFor("搜索本节目单集")
+                waitFor("工程师")
                 waitFor("节目资料 · 1 篇")
                 screen.onNodeWithText(episodes.first()).assertDoesNotExist()
                 screen.onNodeWithText("芯片公司的工程师").performClick()

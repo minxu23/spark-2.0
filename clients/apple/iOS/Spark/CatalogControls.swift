@@ -18,6 +18,7 @@ struct CatalogSearch: View {
             if !text.isEmpty {
                 Button { text = "" } label: {
                     Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(catalogWords(locale, "清除搜索", "Clear search"))
@@ -35,6 +36,8 @@ struct CatalogSearch: View {
     private var input: some View {
         TextField(prompt, text: $text, prompt: Text(verbatim: prompt).foregroundStyle(Color.tone(.muted)))
             .font(.subheadline)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
             .foregroundStyle(Color.tone(.ink))
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()

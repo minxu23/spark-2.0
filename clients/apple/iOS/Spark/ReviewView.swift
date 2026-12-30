@@ -86,7 +86,7 @@ struct ReviewView: View {
                         Button { starting = true } label: {
                             HStack(spacing: 5) {
                                 Text(t("新建", "New")).lineLimit(1).fixedSize()
-                                if form == .duo { Image(systemName: "plus").accessibilityHidden(true) }
+                                if form != .phone { Image(systemName: "plus").accessibilityHidden(true) }
                             }
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(Color.tone(.accent))
@@ -305,7 +305,7 @@ struct ReviewView: View {
             ProgressView().padding(.vertical)
         } else {
             StudyLead(label: t("本机研究", "Local research"), title: t("想查证什么问题？", "What would you like to verify?"),
-                      summary: t("写下问题，从书架查找原段，再对照材料梳理判断。", "Start with a question and check it against passages in your library.")) {
+                      summary: t("写下问题，查找书架原文，再核对判断。", "Start with a question and check it against passages in your library.")) {
                 Button(t("新建研究主题", "New topic")) { start() }.buttonStyle(StudyAction())
                 Button(t("从书架选材", "Find sources")) { chooseStudySources() }.buttonStyle(RoomyButton())
             }

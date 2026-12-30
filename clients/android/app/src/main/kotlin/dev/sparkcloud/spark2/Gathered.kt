@@ -128,7 +128,15 @@ internal fun GatheredPages(connection: Connection, place: Place, category: Strin
                 BackHandler(!covered) { back() }
                 val tab = remember { place.tab }
                 Picking(place, choice, category + name, covered) { place.tab == tab && place.gathering == name }
-                SubTop(if (category == "会议" || Spark.colors.isCloudPalette) category else "", back)
+                if (Spark.colors.isCloudPalette && LocalTop.current.button == null) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = Blue.margin), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.clickable(role = Role.Button, onClick = back).heightIn(min = 48.dp),
+                            Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+                            Icon(painterResource(R.drawable.back), "返回", Modifier.size(17.dp), Spark.colors.accent)
+                            Text(category, style = Spark.status, color = Spark.colors.accent)
+                        }
+                    }
+                } else SubTop(if (category == "会议" || Spark.colors.isCloudPalette) category else "", back)
                 if (group == null) Inset { if (groups == null) Working("正在读取…") else Note(if (category == "会议") "这场会议已经不在资料库里。" else "这个节目已经不在资料库里。") }
                 else if (category == "会议" && track != null) TrackPage(connection, place, group, track)
                 else key(group.name) {
@@ -323,7 +331,7 @@ internal fun TalkRow(connection: Connection, place: Place, talk: Talk, extra: Li
     val isDone = onPhone(talk.item)
     val canAct = !picks && connection.canChoose(item)
     val compact = Spark.colors.isCloudPalette && recentSource == null
-    val details = if (compact) listOfNotNull(number?.toString(), talk.by) + extra else extra
+    val details = if (compact) (listOfNotNull(talk.track, number?.toString(), talk.by) + extra).distinct() else extra
     val facts = (details + Gatherings.length(talk.seconds) + if (picks && isDone) "已下载" else "").filter { it.isNotEmpty() }.joinToString("，")
     Box((if (recentSource == null) Modifier.widthIn(max = Blue.widest) else Modifier).fillMaxWidth().background(if (place.isRoomy && place.open == item.key) Spark.colors.side else Color.Transparent).finger { finger = it }) {
         Column(Modifier.alpha(if (picks && isHere) 0.55f else 1f)
@@ -342,7 +350,7 @@ internal fun TalkRow(connection: Connection, place: Place, talk: Talk, extra: Li
                     else if (compact) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (facts.isNotEmpty()) Text(facts, Modifier.weight(1f), Spark.colors.muted, style = Spark.meta,
                             maxLines = if (LocalDensity.current.fontScale >= 1.3f) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
-                        if (item.starred == true) androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(R.drawable.star_on), "已加星标", Modifier.size(14.dp), Color.Unspecified)
+                        if (item.starred == true) Icon(painterResource(R.drawable.star_on), "已加星标", Modifier.size(14.dp), Color.Unspecified)
                     } else if (facts.isNotEmpty()) Meta(facts)
                 }
             }
