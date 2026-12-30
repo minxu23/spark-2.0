@@ -38,10 +38,11 @@ def check(cases, logs):
         else:
             matches = re.findall(r"✔ Test (\w+)\([^\n]*?\)(?: with \d+ test cases?)? passed after", text)
             done = re.search(r"✔ Test run with .* passed after", text)
-            bad = re.search(r"✘ Test |error: (?:Process|fatalError)|targets reported failures", text)
+            bad = re.search(r"✘ Test |error: (?:Process|fatalError)|^error:|targets reported failures", text, re.M)
         if not done or bad:
             print(f"{target} 未通过或日志不完整，见 {path}")
             complete = False
+            continue
         passed.update(target + ":" + name for name in matches)
     missing = {code: tests - passed for code, tests in cases.items() if tests - passed}
     for code, tests in missing.items():

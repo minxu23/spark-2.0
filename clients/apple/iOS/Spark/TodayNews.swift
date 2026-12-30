@@ -85,7 +85,7 @@ struct TodayAsk: View {
                 Image(systemName: "arrow.up").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.tone(scheme == .dark ? .paper : .soft))
                     .frame(width: 38, height: 38).background(Color.tone(.accent), in: Circle()).accessibilityHidden(true)
             }
-            .padding(.leading, 20).padding(.trailing, 7).frame(maxWidth: .infinity, minHeight: BlueTopMeasure.barHeight)
+            .padding(.leading, scheme == .dark ? BlueTopMeasure.textInset : 20).padding(.trailing, 7).frame(maxWidth: .infinity, minHeight: BlueTopMeasure.barHeight)
             .background(Color.askField, in: Capsule()).contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityHint("提问，或让 Spark 整理资料库").disabled(isPicking)

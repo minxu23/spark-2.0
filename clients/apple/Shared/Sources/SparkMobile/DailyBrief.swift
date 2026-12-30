@@ -156,13 +156,16 @@ enum PhoneBrief {
     /// As many whole sentences as the card has room for, and the others. Of a first sentence that is too long nothing fits.
     static func fit(_ lead: String) -> (card: String, others: String) {
         let sentences = lead.replacing(/\s+\[/, with: "[").matches(of: /[^。！？]+[。！？]*(?:\[\d{1,3}\])*/).map { String($0.output) }
+        // Collapse exact repeats only. A shared source can describe different events.
+        var seen = Set<String>()
+        let distinct = sentences.filter { seen.insert($0.trimmingCharacters(in: .whitespaces)).inserted }
         var card = "", count = 0
-        for sentence in sentences {
+        for sentence in distinct {
             guard width(card + sentence) <= room else { break }
             card += sentence
             count += 1
         }
-        return (card, sentences.dropFirst(count).joined())
+        return (card, distinct.dropFirst(count).joined())
     }
 
     /// The beginning of words that nobody wrote for the card.

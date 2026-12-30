@@ -4,7 +4,28 @@ import SwiftUI
 /// How this device shows Spark. Every colour below follows it.
 let appearance = Appearance()
 
+/// The same personal state on the page, in lists and in single-item actions.
+struct ArticleStar: View {
+    let selected: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Image(systemName: selected ? "star.fill" : "star")
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(selected ? Color.starFill : Color.tone(.muted))
+            .overlay {
+                if selected && scheme == .light {
+                    Image(systemName: "star").fontWeight(.ultraLight)
+                        .foregroundStyle(Color.starEdge).accessibilityHidden(true)
+                }
+            }
+    }
+}
+
 extension Color {
+    static let starFill = Color(uiColor: UIColor { UIColor(hex: $0.userInterfaceStyle == .dark ? 0xFFD60A : 0xFFCC00) })
+    static let starEdge = Color(uiColor: UIColor(hex: 0x946000))
+
     static func tone(_ tone: Tone) -> Color { .tone(tone, of: appearance.palette) }
 
     /// Lies under what is chosen, and is the ground of a button.

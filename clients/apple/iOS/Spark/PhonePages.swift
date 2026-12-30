@@ -5,7 +5,7 @@ extension EnvironmentValues {
     /// Whether the window shows one page at a time, with the new look of the phone. Said once for the window, because a column on an iPad is always compact.
     @Entry var isPhone = false
     /// The controls of the system stand in a bar at the side of a tall window of one page, such as a closed Duo. Its three
-    /// main pages have the card of the wider windows, with their title above it and their buttons in that bar.
+    /// main pages have the card of the wider windows, with their buttons in that bar.
     @Entry var hasRail = false
     /// The height of the status bar, for a `BlueTop` that reaches under it.
     @Entry var topRoom: CGFloat = 0
@@ -26,7 +26,7 @@ extension EnvironmentValues {
     @Entry var tabRoom = 0.0
 }
 
-/// The top of one of the four main pages: a large title and round buttons that stay where they are, while the page runs under them.
+/// The top of one of the four main pages: navigation controls that stay where they are, while the page runs under them.
 private struct MainPage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
     let title: String
     @ViewBuilder let buttons: Buttons
@@ -43,7 +43,6 @@ private struct MainPage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
     func body(content: Content) -> some View {
         // A Duo is a phone, whose own rail of four entries is enough.
         let isPad = !isPhone && UIDevice.current.userInterfaceIdiom == .pad
-        // A Duo that is open: the title stands in the page, under a bar, as on the three other pages.
         let isOpen = !isPhone && !isPad
         content
             .environment(\.isPadTop, isPad)
@@ -54,7 +53,7 @@ private struct MainPage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if isOpen {
-                    // As on the three other pages: the bar stays, so the titles stand at one height.
+                    // As on the three other pages: the bar stays, without repeating the selected tab.
                     ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
                     tools
                 }
@@ -62,23 +61,15 @@ private struct MainPage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
             .toolbar(isPhone || isPad ? .hidden : .automatic, for: .navigationBar)
             .onScrolled { isScrolled = $0 }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if isPhone { PageTop(title: title, isScrolled: isScrolled) { buttons } }
                 if isPad { Color.clear.frame(height: PadTop<EmptyView>.height).accessibilityHidden(true) }
-                if isOpen {
-                    Text(title).lettered(.page).foregroundStyle(Color.tone(.ink)).padding(.top, 7).accessibilityAddTraits(.isHeader)
-                        .frame(maxWidth: .infinity, minHeight: BlueTopMeasure.titleRow, alignment: .topLeading)
-                        .padding(.horizontal, BlueTopMeasure.margin + (isOpen ? BlueTopMeasure.duoSide : 0))
-                        .padding(.top, BlueTopMeasure.openTop)
-                }
             }
-            .ignoresSafeArea(.container, edges: isOpen ? .top : [])
             .overlay(alignment: .top) { if isPad { PadTop(isScrolled: isScrolled, hasColumn: hasColumn) { buttons } } }
             .aboveTabs()
     }
 }
 
 /// A page whose list begins with a `BlueTop`. The list runs under the status bar; once the blue has left it, the page
-/// colour and the title take that place.
+/// colour and the actions take that place.
 private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
     let title: String
     /// The same as on the blue, for the bar that stays on a phone once the blue has left.
@@ -111,8 +102,7 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
             let room = isPhone ? space.safeAreaInsets.top : 0
             // Under the status bar: nothing while the top stands, the blue while it passes, the page after it.
             let isPassing = isPhone && moved > 1, isGone = isPhone && moved >= height - room - 4
-            // An open Duo has nothing on the left of its upper edge, so the title stands there.
-            let isOpen = !isPhone && !isPad
+            let isOpen = isDuo
             content
                 .padding(.horizontal, isOpen ? BlueTopMeasure.duoSide : 0)
                 .environment(\.topRoom, room)
@@ -120,11 +110,10 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
                 .environment(\.blueWash, isWash)
                 .environment(\.isPadTop, isPad)
                 .modifier(Moved { moved = $0 })
-                .ignoresSafeArea(.container, edges: isPhone || isOpen ? .top : [])
+                .ignoresSafeArea(.container, edges: isPhone ? .top : [])
                 .overlay(alignment: .top) {
                     if isGone {
                         HStack(spacing: 12) {
-                            Text(title).font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(1).accessibilityAddTraits(.isHeader)
                             Spacer(minLength: 0)
                             HStack(spacing: 0) { buttons }.buttonStyle(RoundButton()).floating().fixedSize()
                         }
@@ -180,7 +169,6 @@ private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !isPhone, !isPad {
-                // The title stands on the card below.
                 ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
                 tools
             }
@@ -310,34 +298,6 @@ private struct PadToolbar<Buttons: View>: View {
                     .ignoresSafeArea(edges: .top)
             }
         }
-    }
-}
-
-/// How the top of a main page of the phone looks. One place to change it for all of them.
-private struct PageTop<Buttons: View>: View {
-    let title: String
-    let isScrolled: Bool
-    @ViewBuilder let buttons: Buttons
-    @Environment(\.hasRail) private var hasRail
-    /// Where this row stands on the screen: under the status bar, which ends at different heights.
-    @State private var top = BlueTopMeasure.titleTop
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Text(title).lettered(.page).foregroundStyle(Color.tone(.ink)).lineLimit(1)
-                .padding(.top, 7).accessibilityAddTraits(.isHeader)
-                // The top takes its height from the page for as long as the page is open.
-                .dynamicTypeSize(...DynamicTypeSize.accessibility1).accessibilityShowsLargeContentViewer()
-            Spacer(minLength: 0)
-            HStack(spacing: 0) { buttons }.buttonStyle(RoundButton()).floating().fixedSize()
-        }
-        .padding(.horizontal, 21)
-        .frame(minHeight: 51)
-        // Where the other titles are, also under a status bar that ends sooner. The colour behind it grows along.
-        .padding(.top, hasRail ? 0 : max(0, BlueTopMeasure.titleTop - top))
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top = $0 }
-        .background(Color.tone(.paper).ignoresSafeArea())
-        .overlay(alignment: .bottom) { PaperFade(edge: .top).frame(height: 12).offset(y: 12).opacity(isScrolled ? 1 : 0) }
     }
 }
 

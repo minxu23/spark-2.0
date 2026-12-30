@@ -4,6 +4,8 @@ import SwiftUI
 
 /// The two buttons under the blue of 「复盘」: 「读书笔记」 and 「复盘报告」, each with its number.
 struct ReviewDoors: View {
+    static let inset = BlueTopMeasure.textInset
+    @Environment(\.colorScheme) private var scheme
     let connection: Connection
     let open: (ReviewChoice) -> Void
     @Environment(MobileSession.self) private var session
@@ -32,15 +34,17 @@ struct ReviewDoors: View {
     }
 
     private func door(_ name: String, _ icon: String, _ count: String?, isNew: Bool, _ choice: ReviewChoice) -> some View {
-        Button { open(choice) } label: {
+        let symbol = Image(icon).renderingMode(.template).resizable().scaledToFit().frame(width: 20, height: 20).foregroundStyle(Color.tone(.accent)).accessibilityHidden(true)
+        return Button { open(choice) } label: {
             HStack(spacing: 9) {
-                Image(icon).renderingMode(.template).resizable().scaledToFit().frame(width: 20, height: 20).foregroundStyle(Color.tone(.accent)).accessibilityHidden(true)
+                if scheme != .dark { symbol }
                 Text(name).lettered(.tag).fontWeight(.semibold).foregroundStyle(Color.tone(.ink)).lineLimit(1).minimumScaleFactor(0.7).layoutPriority(1)
                 // The number is never cut off; on a narrow button the name gets smaller first.
                 Text(count ?? "").lettered(.tally).fontWeight(isNew ? .semibold : nil).foregroundStyle(Color.tone(isNew ? .accent : .muted))
                     .monospacedDigit().fixedSize().frame(maxWidth: .infinity, alignment: .trailing)
+                if scheme == .dark { symbol }
             }
-            .padding(.horizontal, 15).frame(maxWidth: .infinity, minHeight: 54)
+            .padding(.horizontal, scheme == .dark ? Self.inset : 15).frame(maxWidth: .infinity, minHeight: 54)
             .background(Color.tone(.soft), in: .rect(cornerRadius: 16, style: .continuous)).contentShape(.rect)
         }
         // Two buttons in one row of a list would otherwise be pressed together.

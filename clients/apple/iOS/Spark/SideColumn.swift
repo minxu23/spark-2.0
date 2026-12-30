@@ -61,7 +61,13 @@ private struct BesideColumn<Column: View>: ViewModifier {
                 .frame(minWidth: fold?.start, maxWidth: fold?.start ?? .infinity)
             if shows {
                 if isPad {
-                    Color.clear.frame(width: 1).anchorPreference(key: PadDividerKey.self, value: .bounds) { $0 }
+                    Color.clear.frame(width: 1)
+                        .background {
+                            if isWash || (washed && scheme == .dark) {
+                                Color.tone(.paper).overlay(alignment: .top) { BlueWash() }.ignoresSafeArea()
+                            }
+                        }
+                        .anchorPreference(key: PadDividerKey.self, value: .bounds) { $0 }
                 } else {
                     Color.tone(.rule).frame(width: 1).ignoresSafeArea()
                 }

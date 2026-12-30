@@ -141,7 +141,7 @@ struct ShelfView: View {
                     if !connection.isLocal, connection.hasLists { row(ShelfFilter(list: .notes), facets.lists.map { "\($0.notes.words)篇" } ?? "") }
                     row(ShelfFilter(), "\(facets.total.words)篇", isLast: true)
                 } header: {
-                    SectionTitle("分类", isFirst: true)
+                    SectionTitle("分类", isFirst: true, textInset: BlueTopMeasure.cardInset)
                 }
             }
             // What a service adds lies under the categories.
@@ -174,7 +174,7 @@ struct ShelfView: View {
             tiles(connection.facets.value)
                 // The design puts them 31 below the title of a phone, and 35 below the edge of a card.
                 .padding(.top, isPhone && !hasRail ? 31 : 15)
-                .padding(.horizontal, isPhone && !hasRail ? 0 : -4)
+                .padding(.horizontal, scheme == .dark || (isPhone && !hasRail) ? 0 : -4)
                 // There is room for two rows of them above the box.
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         } bar: {

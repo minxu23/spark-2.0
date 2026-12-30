@@ -24,6 +24,9 @@ struct BlueTop<Buttons: View, Lines: View, Content: View, Bar: View>: View {
     @ViewBuilder let bar: Bar
 
     private var whole: BlueTopWhole?
+    private var textInset: CGFloat {
+        isWash && (title == Place.Tab.review.name || title == Place.Tab.today.name) ? BlueTopMeasure.textInset : 0
+    }
 
     /// The whole blue is one button, and what the title and the content say is heard as its name. The buttons and the box stay their own.
     func opening(_ whole: BlueTopWhole) -> Self {
@@ -46,21 +49,18 @@ struct BlueTop<Buttons: View, Lines: View, Content: View, Bar: View>: View {
     @Environment(\.isPadTop) private var isPadTop
 
     var body: some View {
-        // In the light a wider window has a card with its title above it. In the dark no window has one.
+        // In the light a wider window has a card. In the dark no window has one.
         let isCard = !isPhone && !isWash
         let height = BlueTopMeasure.height(isPhone: isPhone, size: size)
         VStack(spacing: 0) {
             if isPadTop {
-                // The title stands in the row of `PadTop`, which stays.
+                // The floating iPad navigation needs clearance even without an in-page heading.
                 Color.clear.frame(height: BlueTopMeasure.titleRow + BlueTopMeasure.cardGap + BlueTopMeasure.padGap).accessibilityHidden(true)
-            } else if !isPhone {
-                titleRow.foregroundStyle(Color.tone(.ink)).padding(.horizontal, BlueTopMeasure.margin)
-                    .padding(.top, BlueTopMeasure.openTop).padding(.bottom, BlueTopMeasure.cardGap + 2)
             }
             VStack(alignment: .leading, spacing: 0) {
-                if isPhone { titleRow.foregroundStyle(Color.onBlue) }
+                if isPhone { actionRow.foregroundStyle(Color.onBlue) }
                 // Given no more than what is left, so that it can not push the box down.
-                content.frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading).foregroundStyle(Color.onBlue)
+                content.padding(.horizontal, textInset).frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading).foregroundStyle(Color.onBlue)
                     // What stands on a card is laid out for one, on a closed Duo too.
                     .environment(\.isPhone, isPhone)
                     // Touches go through to the button behind.
@@ -68,7 +68,7 @@ struct BlueTop<Buttons: View, Lines: View, Content: View, Bar: View>: View {
                 bar.environment(\.isPhone, isPhone)
             }
             // The same without a card, in the dark.
-            .padding(.horizontal, isPhone ? BlueTopMeasure.margin : 22)
+            .padding(.horizontal, isPhone ? BlueTopMeasure.margin : (isWash ? 0 : 22))
             // The design starts the title 54 below the edge, also where the status bar ends sooner.
             .padding(.top, isPhone ? max(room, BlueTopMeasure.titleTop) : 20)
             .padding(.bottom, BlueTopMeasure.foot)
@@ -100,16 +100,9 @@ struct BlueTop<Buttons: View, Lines: View, Content: View, Bar: View>: View {
         .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(PageRowGround())
     }
 
-    private var titleRow: some View {
-        HStack(spacing: 12) {
-            Text(title).lettered(.page).lineLimit(1).accessibilityAddTraits(.isHeader).allowsHitTesting(whole == nil)
-                .dynamicTypeSize(...DynamicTypeSize.accessibility1).accessibilityShowsLargeContentViewer()
-                .padding(.top, 7)
-            Spacer(minLength: 0)
-            // A row of a list with plain buttons would press all of them at once.
-            if isPhone { HStack(spacing: 0) { buttons }.buttonStyle(RoundButton()).floating().fixedSize() }
-        }
-        .frame(minHeight: BlueTopMeasure.titleRow, alignment: .top)
+    private var actionRow: some View {
+        HStack(spacing: 0) { buttons }.buttonStyle(RoundButton()).floating().fixedSize()
+            .frame(maxWidth: .infinity, minHeight: BlueTopMeasure.titleRow, alignment: .topTrailing)
     }
 }
 
@@ -149,6 +142,10 @@ enum BlueTopMeasure {
     static let barHeight: CGFloat = 52, foot: CGFloat = 20
     /// At both sides of a page, and of the card.
     static let margin: CGFloat = 21
+    static let textInset: CGFloat = 16
+    static let cardInset: CGFloat = 14
+    static let startIcon: CGFloat = 24
+    static let startGap: CGFloat = 12
     /// Above the title on an open Duo.
     static let openTop: CGFloat = 12
     /// What the pages of a Duo add to the margins: they are 24 from the sides.
@@ -231,7 +228,7 @@ extension Color {
     /// Words of less weight there.
     static var onBlueFaint: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.muted, of: appearance.palette) : UIColor(white: 1, alpha: 0.78) }) }
     /// The ground of a button or a card that lies on the blue.
-    static var onBlueFill: Color { Color.white.opacity(0.17) }
+    static var onBlueFill: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.soft, of: appearance.palette) : UIColor(white: 1, alpha: 0.17) }) }
     /// A field to write or search in: white in the light.
     static var blueField: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.bar, of: appearance.palette) : .white }) }
     /// The icon of a button there: in the dark the accent.
@@ -239,7 +236,7 @@ extension Color {
     /// The disc of a source in the brief.
     static var sourceMark: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.accent, of: appearance.palette) : UIColor(white: 1, alpha: 0.92) }) }
     /// The box to ask in on 「今天」.
-    static var askField: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.soft, of: appearance.palette) : .white }) }
+    static var askField: Color { Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.tone(.bar, of: appearance.palette) : .white }) }
 }
 
 /// Five wide rings around a point near the upper right buttons, for 「今天」. None in the dark.

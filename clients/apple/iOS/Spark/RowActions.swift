@@ -50,6 +50,12 @@ struct ItemActions: ViewModifier {
     var reason: String?
     @Environment(Place.self) private var place
 
+    private func starAction(_ starred: Bool) -> some View {
+        Button { connection.set(.starred, !starred, of: item) } label: {
+            Label { Text(starred ? "取消星标" : "加星标") } icon: { ArticleStar(selected: starred) }
+        }
+    }
+
     /// Whoever takes it off by mistake may not find it again.
     private func setLater(_ on: Bool) {
         connection.set(.later, on, of: item)
@@ -60,7 +66,7 @@ struct ItemActions: ViewModifier {
         let starred = item.starred == true, later = item.later == true, read = item.read == true
         content
             .swipeActions(edge: .leading) {
-                Button(starred ? "取消星标" : "星标", image: .star) { connection.set(.starred, !starred, of: item) }.tint(Color.tone(.swipe))
+                starAction(starred).tint(Color.tone(.swipe))
                 Button(later ? "移出" : "稍后再读", image: .later) { setLater(!later) }.tint(Color.tone(.swipe))
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -68,7 +74,7 @@ struct ItemActions: ViewModifier {
             }
             .contextMenu {
                 if let reason { Section("推荐理由：\(reason)") {} }
-                Button(starred ? "取消星标" : "加星标") { connection.set(.starred, !starred, of: item) }
+                starAction(starred)
                 Button(later ? "移出稍后再读" : "稍后再读") { setLater(!later) }
                 Button(read ? "标为未读" : "标为已读") { connection.set(.read, !read, of: item) }
                 if let work {

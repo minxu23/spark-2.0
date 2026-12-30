@@ -12,6 +12,7 @@ import argparse
 from contextlib import contextmanager, ExitStack
 import ctypes
 import datetime
+from collections import Counter
 import hashlib
 import json
 import os
@@ -157,8 +158,11 @@ def digest(stream, outputs=()):
     return h.hexdigest()
 
 
+FRONT = re.compile(r"\ufeff?---[ \t]*\r?\n(.*?)^---[ \t]*\r?$", re.M | re.S)
+
+
 def metadata(text):
-    header = re.match(r"\ufeff?---[ \t]*\r?\n(.*?)^---[ \t]*\r?$", text, re.M | re.S)
+    header = FRONT.match(text)
     values = {}
     if header:
         for field, raw in re.findall(r"^([\w-]+):[ \t]*(.*?)\r?$", header[1], re.M):
@@ -239,7 +243,14 @@ def outside_fences(text):
 
 
 def links(text):
-    for match in LINK.finditer("\n".join(outside_fences(text.replace("\r\n", "\n")))):
+    for target, wiki, _ in link_occurrences(text):
+        yield target, wiki
+
+
+def link_occurrences(text):
+    visible = "\n".join(outside_fences(text.replace("\r\n", "\n")))
+    header = FRONT.match(visible)
+    for match in LINK.finditer(visible):
         raw = next(x for x in match.groups() if x).strip()
         if match[4] and re.fullmatch(r"[\w-]+", raw) and re.match(
                 r"^ {0,3}\[(?:主持人|嘉宾|Host|Guest|Speaker)(?:[ 0-9一二三]*)\]:", match[0], re.I):
@@ -258,7 +269,31 @@ def links(text):
             continue
         target = unquote(re.split(r"[?#]", raw)[0])
         if target:
-            yield target, bool(match[2])
+            is_show = False
+            if match[2] and header and match.start() < header.end(1):
+                line_start = visible.rfind("\n", 0, match.start()) + 1
+                is_show = visible[line_start:match.start()].rstrip(" \t'\"") == "节目:"
+            yield target, bool(match[2]), is_show
+
+
+def unresolved_details(missing, mapping):
+    """Explain the original evidence. Never use a basename to retarget a link."""
+    names = {key(posixpath.basename(path)) for path in mapping}
+    for doc, target, wiki, is_show in missing:
+        name = posixpath.basename(target)
+        if is_show:
+            reason = "show_metadata"
+        elif target == "原链接":
+            reason = "placeholder"
+        elif key(name) in names or (wiki and key(name + ".md") in names):
+            reason = "same_name_elsewhere"
+        elif name.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".heic")):
+            reason = "source_image_absent"
+        elif name.lower().endswith(".md"):
+            reason = "source_document_absent"
+        else:
+            reason = "needs_review"
+        yield dict(document=doc, target=target, reason=reason)
 
 
 def protect_links(mapping, references, prefix):
@@ -275,14 +310,14 @@ def protect_links(mapping, references, prefix):
                 yield base + ".md"
 
     for doc, targets in references.items():
-        for target, wiki in targets:
+        for target, wiki, is_show in targets:
             old = next((index[key(x)] for x in candidates(doc, target, wiki) if key(x) in index), None)
             after = list(candidates(mapping[doc], target, wiki))
             hit = next((outputs[key(x)] for x in after if key(x) in outputs), None)
             if not old:
                 if hit:
                     raise ValueError(f"原有缺失链接会误指 {doc}")
-                missing.append([doc, target])
+                missing.append((doc, target, wiki, is_show))
                 continue
             checked += 1
             if hit == old:
@@ -297,7 +332,7 @@ def protect_links(mapping, references, prefix):
     if mirrors:
         # A later attachment mirror must not shadow an earlier link.
         for doc, targets in references.items():
-            for target, wiki in targets:
+            for target, wiki, is_show in targets:
                 old = next((index[key(x)] for x in candidates(doc, target, wiki) if key(x) in index), None)
                 hit = next((outputs[key(x)] for x in candidates(mapping[doc], target, wiki) if key(x) in outputs), None)
                 if hit != old:
@@ -380,7 +415,7 @@ def plan(root):
     for path, text in documents.items():
         if path.startswith(prefix) and path not in protected:
             mapping[path] = prefix + destination(path[len(prefix):], text)
-    checked, missing, mirrors = protect_links(mapping, {p: list(links(t)) for p, t in documents.items()}, prefix)
+    checked, missing, mirrors = protect_links(mapping, {p: list(link_occurrences(t)) for p, t in documents.items()}, prefix)
     aliases, ambiguous = {}, set()
     for old, new in mapping.items():
         if not old.startswith(prefix):
@@ -412,6 +447,7 @@ def plan(root):
     for ref in missing_refs:
         if key(ref["path"]) in files:
             raise ValueError(f"原有缺失清单引用会误指 {ref['manifest']}")
+    details = list(unresolved_details(missing, mapping))
     report = dict(manifest_redirects={}, missing_manifest_refs=missing_refs,
                   protected_drafts=sorted(protected.intersection(documents)),
                   version=1, status="preview", source_sha256=hashlib.sha256(encode(snapshot)).hexdigest(),
@@ -419,7 +455,9 @@ def plan(root):
                   unresolved_history=unresolved, history_exports=list(extra), mirrors=mirrors,
                   markdown=len(documents), manifests=sum(Path(p).name == ".manifest.json" for p in hashes),
                   moved=sum(k != v for k, v in mapping.items()), links_checked=checked,
-                  unresolved_links=missing, files=len(hashes))
+                  unresolved_links=[[doc, target] for doc, target, _, _ in missing], files=len(hashes),
+                  unresolved_link_counts=dict(Counter(d["reason"] for d in details)),
+                  unresolved_link_details=details)
     return snapshot, report, extra
 
 

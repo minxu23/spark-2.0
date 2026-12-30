@@ -148,6 +148,9 @@ struct ReadingColumn: View {
 
 /// The rows of one list with its title, search and choices.
 struct ShelfListing: View {
+    @Environment(\.colorScheme) private var todayScheme
+    private var alignsToday: Bool { list.onlyToday && search == nil && todayScheme == .dark }
+
     let connection: Connection
     let list: ShelfList
     var title = "书架"
@@ -214,6 +217,7 @@ struct ShelfListing: View {
         if search != nil { rows } else if list.onlyToday {
             // Holding a row down leads to choosing several, so there is no third button.
             rows
+                .environment(\.todayTextInset, alignsToday ? BlueTopMeasure.textInset : 0)
                 .besideColumn { todayColumn }
                 .columnButton()
                 .bluePage("今天", hasColumn: true) {
@@ -464,7 +468,9 @@ struct ShelfListing: View {
 
     /// Ten lines of what came lately. A folded source stands once, and what the column beside already offers not again.
     private func newest(_ picks: [Pick]) -> [Arrival] {
-        let offered = hasColumn && recommends ? Set(picks.map(\.item.key)) : []
+        var offered = hasColumn && recommends ? Set(picks.map(\.item.key)) : []
+        // Multi-select hides Continue Reading, so its items must remain selectable here.
+        if work.picked == nil { offered.formUnion(connection.begun.map(\.item.key)) }
         var groups = Set<String>()
         return Array((news ?? []).compactMap { one -> Arrival? in
             guard case .article(let found) = one else { return one }
@@ -651,18 +657,20 @@ struct ShelfListing: View {
                 ForEach(Adding.first) { start in
                     if start != .feed || session.subscriptions != nil {
                         Button { adding = start } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: start.symbol).foregroundStyle(Color.tone(.accent)).frame(width: 24).accessibilityHidden(true)
+                            let symbol = Image(systemName: start.symbol).foregroundStyle(Color.tone(.accent))
+                                .frame(width: BlueTopMeasure.startIcon).accessibilityHidden(true)
+                            HStack(spacing: BlueTopMeasure.startGap) {
+                                if !alignsToday { symbol }
                                 Text(start.title).lettered(.shelf).foregroundStyle(Color.tone(.ink))
                                 Spacer(minLength: 0)
-                                Chevron()
+                                if alignsToday { symbol } else { Chevron() }
                             }
                             .frame(minHeight: 44).contentShape(.rect)
                         }
                         .buttonStyle(.plain).linedRow(top: 5, bottom: 5, isLast: start == Adding.first.last)
                     }
                 }
-            } header: { SectionTitle("开始") }
+            } header: { SectionTitle("开始", textInset: alignsToday ? 0 : BlueTopMeasure.startIcon + BlueTopMeasure.startGap) }
         } else if offersLater {
             // Reports and notes may still be unread, but nothing is left to recommend.
             let later = connection.list(ShelfFilter(list: .later)), items = laters
@@ -822,6 +830,19 @@ struct PlaceMenu: View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var todayTextInset: CGFloat = 0
+}
+
+private struct PageRowInsets: ViewModifier {
+    @Environment(\.todayTextInset) private var inset
+    let top, bottom: CGFloat
+    func body(content: Content) -> some View {
+        content.listRowInsets(EdgeInsets(top: top, leading: BlueTopMeasure.margin + inset,
+                                        bottom: bottom, trailing: BlueTopMeasure.margin))
+    }
+}
+
 extension View {
     func columns(_ columns: Binding<NavigationSplitViewVisibility>, fitting: NavigationSplitViewVisibility, article: AnyHashable?) -> some View {
         modifier(FittingColumns(columns: columns, fitting: fitting, article: article))
@@ -840,19 +861,19 @@ extension View {
 
     func plainRow() -> some View {
         listRowBackground(PageRowGround()).listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 8, leading: 21, bottom: 8, trailing: 21))
+            .modifier(PageRowInsets(top: 8, bottom: 8))
     }
 
     /// Like `itemRow`, for a row that is a button of its own.
     func linedRow(top: CGFloat = 13, bottom: CGFloat = 14, isLast: Bool = false) -> some View {
         selectionDisabled().listRowBackground(RowBackground(selected: false, isLast: isLast)).listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: top, leading: 21, bottom: bottom, trailing: 21))
+            .modifier(PageRowInsets(top: top, bottom: bottom))
     }
 
     func itemRow(_ key: some Hashable, selected: Bool, top: CGFloat = 13, bottom: CGFloat = 14, isLast: Bool = false) -> some View {
         tag(key)
             .listRowBackground(RowBackground(selected: selected, isLast: isLast)).listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: top, leading: 21, bottom: bottom, trailing: 21))
+            .modifier(PageRowInsets(top: top, bottom: bottom))
     }
 }
 

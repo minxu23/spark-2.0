@@ -30,12 +30,17 @@ struct ItemRow: View {
             } else if style == .shelf || style == .mixed, let summary = item.summary, !summary.isEmpty {
                 Text(simplified: summary).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(2).padding(.top, 3)
             }
-            RowFacts(origin, date, isAway: item.away == .own).padding(.top, 6)
+            HStack(spacing: 6) {
+                if item.starred == true {
+                    ArticleStar(selected: true).font(.footnote).accessibilityHidden(true)
+                }
+                RowFacts(origin, date, isAway: item.away == .own)
+            }.padding(.top, 6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         // The weight of the title alone says nothing to a listener.
-        .accessibilityValue([item.read.map { $0 ? "已读" : "未读" }, item.away == .own ? "还没下载到手机" : nil].compactMap { $0 }.joined(separator: "，"))
+        .accessibilityValue([item.starred == true ? "已星标" : nil, item.read.map { $0 ? "已读" : "未读" }, item.away == .own ? "还没下载到手机" : nil].compactMap { $0 }.joined(separator: "，"))
         .accessibilityAddTraits(.isButton)
     }
 
@@ -193,7 +198,7 @@ extension Int {
 
 extension View {
     /// A row of a card that holds several, such as the categories of 「书架」: `inner` from the edges of the card to the words.
-    func cardRow(isFirst: Bool = false, isLast: Bool = false, selected: Bool = false, radius: CGFloat = 16, inner: CGFloat = 14) -> some View {
+    func cardRow(isFirst: Bool = false, isLast: Bool = false, selected: Bool = false, radius: CGFloat = 16, inner: CGFloat = BlueTopMeasure.cardInset) -> some View {
         listRowInsets(EdgeInsets(top: 0, leading: BlueTopMeasure.margin + inner, bottom: 0, trailing: BlueTopMeasure.margin + inner))
             .listRowSeparator(.hidden)
             .listRowBackground(CardRowGround(isFirst: isFirst, isLast: isLast, selected: selected, radius: radius, inner: inner))

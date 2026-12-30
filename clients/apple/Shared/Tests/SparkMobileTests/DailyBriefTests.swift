@@ -132,8 +132,12 @@ import Testing
     /// The card has four lines, whatever the model writes.
     @Test func theCardHoldsWholeSentences() {
         let sentence = "电网接入成了新建机房的主要限制 [1]。"
-        let (card, others) = PhoneBrief.fit(String(repeating: sentence, count: 6))
-        #expect(card == String(repeating: "电网接入成了新建机房的主要限制[1]。", count: 3) && others == card && PhoneBrief.width(card) <= PhoneBrief.room)
+        let (card, others) = PhoneBrief.fit(String(repeating: sentence, count: 2) + "另一家公司交付了首批设备[2]。")
+        #expect(card == "电网接入成了新建机房的主要限制[1]。另一家公司交付了首批设备[2]。" && others.isEmpty)
+        let six = (1...6).map { "第\($0)个项目正在等待电网接入[1]。" }
+        let split = PhoneBrief.fit(six.joined())
+        #expect(split.card + split.others == six.joined() && !split.others.isEmpty)
+        #expect(PhoneBrief.width(split.card) <= PhoneBrief.room)
         // The number may stand behind the full stop.
         #expect(PhoneBrief.fit("甲变了。[1]乙没变。[2]").card == "甲变了。[1]乙没变。[2]")
         let long = String(repeating: "很长", count: 60)

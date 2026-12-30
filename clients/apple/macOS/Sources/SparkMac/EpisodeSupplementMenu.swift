@@ -10,10 +10,14 @@ import SwiftUI
         let generation: UUID
         let jobs: LibraryJobs
         let target: ModelConnection
-        var rewrite = false
+        let isArticle: Bool
+
+        var rewrite: Bool { isArticle && action == .summary }
+        var role: ModelRole { rewrite ? .quality : action.role }
 
         var disclosure: String {
             if rewrite { return "将正文和已保存在资料库中的图片识别文字分批发送至 \(target.description) 重写摘要，可能产生费用。" }
+            if isArticle { return "将待翻译的原文段落分批发送至 \(target.description)，可能产生费用。" }
             let input = switch action {
             case .summary: "本集字幕或转写正文"
             case .translate: "本集待翻译的原文字幕或转写正文"
@@ -30,15 +34,18 @@ import SwiftUI
     func actions(for article: Article, in workspace: Workspace) -> [EpisodeSupplement] {
         guard workspace.isLocal, workspace.jobs != nil else { return [] }
         if article.kind != "播客" {
-            guard let doc = try? ContentProcessing.Document(article), doc.summaryInput(kind:article.kind) != nil else { return [] }
-            return [.summary]
+            guard let doc = try? ContentProcessing.Document(article) else { return [] }
+            var actions = [EpisodeSupplement]()
+            if doc.summaryInput(kind:article.kind) != nil { actions.append(.summary) }
+            if doc.translationInput(kind:article.kind) != nil { actions.append(.translate) }
+            return actions
         }
         return EpisodeSupplement.available(article)
     }
 
     @ViewBuilder func buttons(for article: Article, in workspace: Workspace) -> some View {
         ForEach(actions(for: article, in: workspace), id: \.rawValue) { [self] action in
-            Button(article.kind == "播客" ? action.title : "重写摘要", systemImage: action == .summary ? "text.badge.star" : "character.book.closed") {
+            Button(article.kind != "播客" && action == .summary ? "重写摘要" : action.title, systemImage: action == .summary ? "text.badge.star" : "character.book.closed") {
                 self.request(action, articleID: article.id, in: workspace)
             }
             .disabled(workspace.jobs?.hasServiceWork == true || self.running != nil || self.confirmation != nil)
@@ -51,9 +58,9 @@ import SwiftUI
               let article = library.articles.first(where: { $0.id == articleID }),
               actions(for: article, in: workspace).contains(action) else { return }
         result = nil
-        let rewrite = article.kind != "播客"
-        let target = jobs.target(rewrite ? .quality : action.role)
-        if !rewrite, target.provider != .local, (try? EpisodeSupplement.Manuscript(article))?.verified != true {
+        let isArticle = article.kind != "播客"
+        let target = jobs.target(isArticle && action == .summary ? .quality : action.role)
+        if !isArticle, target.provider != .local, (try? EpisodeSupplement.Manuscript(article))?.verified != true {
             result = "节目文稿尚未核验，请在「我的 → 内容处理」改用本机模型。"
             return
         }
@@ -65,7 +72,7 @@ import SwiftUI
             start(action, article: article, in: workspace, jobs: jobs, approvedCloud: nil)
         } else {
             confirmation = .init(action: action, articleID: articleID, title: article.title,
-                                 generation: library.generation, jobs: jobs, target: target, rewrite: rewrite)
+                                 generation: library.generation, jobs: jobs, target: target, isArticle: isArticle)
         }
     }
 
@@ -73,7 +80,7 @@ import SwiftUI
         guard confirmation?.id == request.id else { return }
         confirmation = nil
         guard running == nil, workspace.jobs === request.jobs, !request.jobs.hasServiceWork,
-              request.jobs.target(request.rewrite ? .quality : request.action.role) == request.target,
+              request.jobs.target(request.role) == request.target,
               let library = workspace.local, library.generation == request.generation,
               let article = library.articles.first(where: { $0.id == request.articleID }),
               actions(for: article, in: workspace).contains(request.action) else {
@@ -95,7 +102,7 @@ import SwiftUI
         if article.kind == "播客" {
             jobs.supplement(action, article: article, workspace: workspace, approvedCloud: approvedCloud)
         } else {
-            jobs.rewriteSummary(article,workspace:workspace,approval:approvedCloud)
+            jobs.processArticle(action,article:article,workspace:workspace,approval:approvedCloud)
         }
         finishIfIdle()
     }

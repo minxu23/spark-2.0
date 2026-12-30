@@ -111,10 +111,11 @@ struct ResearchTop: View {
 
 /// Match the brief on Today while retaining the full statement for VoiceOver.
 private struct Verdict: View {
+    @Environment(\.colorScheme) private var scheme
     let statement: String
 
     var body: some View {
-        Text(simplified: statement).lettered(.brief)
+        Text(simplified: statement).lettered(.brief).fontWeight(scheme == .dark ? .semibold : .regular)
             .lineLimit(4).multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityLabel(Text(simplified: statement))
@@ -292,13 +293,15 @@ struct ResearchAsk: View {
     var body: some View {
         Button { place.review = .discussion } label: {
             HStack(spacing: 11) {
-                Image(systemName: "bubble.left").font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).accessibilityHidden(true)
+                if scheme != .dark {
+                    Image(systemName: "bubble.left").font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).accessibilityHidden(true)
+                }
                 Text(articles.map { "向\($0.words)篇资料提问" } ?? "提问").lettered(.field).foregroundStyle(Color.tone(.muted)).lineLimit(1).minimumScaleFactor(0.5)
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.tone(scheme == .dark ? .paper : .soft))
                     .frame(width: 38, height: 38).background(Color.tone(.accent), in: Circle()).accessibilityHidden(true)
             }
-            .padding(.leading, 17).padding(.trailing, 7).frame(maxWidth: .infinity, minHeight: BlueTopMeasure.barHeight)
+            .padding(.leading, scheme == .dark ? ReviewDoors.inset : 17).padding(.trailing, 7).frame(maxWidth: .infinity, minHeight: BlueTopMeasure.barHeight)
             .background(Color.blueField, in: Capsule()).contentShape(.rect)
         }
         .buttonStyle(.plain).dynamicTypeSize(...DynamicTypeSize.accessibility2)
