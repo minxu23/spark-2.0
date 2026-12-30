@@ -1,0 +1,54 @@
+<!doctype html><html lang="zh-Hans"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Spark Brain · 移动端设计标注</title>
+<style>
+*{box-sizing:border-box}body{font:14px/1.55 system-ui,sans-serif;background:#faf8f2;color:#252521;margin:0}main{max-width:1480px;margin:auto;padding:24px clamp(16px,3vw,56px)}header,form,.tokens{display:flex;gap:12px;flex-wrap:wrap;align-items:center}h1{font:600 23px Georgia,serif;margin:0 auto 0 0}h1 b{font:500 16px system-ui;color:#67655d}h2{font-size:16px}a{color:#1758bb;text-underline-offset:4px}form{margin:24px 0 12px}input,select,button{font:inherit;padding:8px 12px;border:1px solid #dad6cd;border-radius:9px;color:inherit;background:#fffefa;max-width:100%}button,select{cursor:pointer}input{flex:auto}.tokens{margin:14px 0 22px}small{font-size:12px;color:#67655d}.tokens span{display:flex;gap:6px;align-items:center;font:12px ui-monospace,monospace}i{display:inline-block;width:14px;height:14px;border:1px solid #9994;border-radius:4px}section{display:grid;grid-template-columns:minmax(340px,1.25fr) minmax(344px,1fr);gap:22px}article,aside{overflow:auto;max-height:66vh;background:#fffefa;border:1px solid #e3dfd6;border-radius:12px}article button{border-radius:0;border:none;border-bottom:1px solid #e3dfd6;display:grid;width:100%;gap:8px;grid-template-columns:1fr auto;text-align:left;overflow-wrap:anywhere;min-height:44px;align-items:center}button:hover{background:#f5f4ee}button[aria-pressed=true]{color:#1758bb;background:#eaf1fc}aside{padding:16px}code{font:12px/1.5 ui-monospace,monospace}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.65 ui-monospace,monospace}p{margin:8px 0;color:#67655d}.link{display:block;color:#1758bb}#box{font-size:16px;font-variant-numeric:tabular-nums}dl{display:grid;grid-template-columns:auto 1fr;gap:6px 18px}dt{color:#67655d}dd{margin:0;overflow-wrap:anywhere;font:13px/1.6 ui-monospace,monospace}summary{cursor:pointer;color:#1758bb}@media(max-width:770px){section{grid-template-columns:1fr}article{max-height:38vh}aside{max-height:none}}
+</style>
+<main><header><h1>Spark Brain　<b>移动端设计标注</b></h1><a href="开发设计说明.md">设计说明</a><a href="字体与版式.md">字体与版式</a><a href="组件与场景索引.md">场景索引</a><a href="版本继承与验收.md">版本继承</a><a href="网页剪藏与离线重读.md">网页剪藏</a><a href="tokens.json">基础参数</a><a href="layouts.zip" download>下载全部 JSON</a></header>
+<form onsubmit="return false"><select aria-label="设备" id="device"><option value="pad">iPad</option><option value="phone">iPhone</option><option value="duo">iPhone Duo</option><option value="fold">Fold 7</option></select>
+<select id="mode" aria-label="外观"><option value="light">浅色</option><option value="dark">深色</option></select><select id="scene" aria-label="场景"></select><input id="query" placeholder="搜索文字、组件名或动作" aria-label="筛选组件"></form>
+<p id="status" role="status">正在载入离线标注…</p><div id="colors" class="tokens"></div>
+<section><article aria-label="组件列表"></article><aside aria-label="详细参数"><h2 id="name"></h2><div id="box"></div><p id="action"></p><dl></dl><details><summary>原始数据及矢量图标</summary><pre></pre></details></aside></section>
+<p>默认字号下的逻辑单位，坐标原点在设备画布左上角。横纵坐标和宽高供核对，动态内容按布局规则流动。列表含滚动区外的已布局组件，原生安全区取运行时数值。</p></main>
+<script src="layouts.js"></script>
+<script>
+const $=s=>document.querySelector(s),dev=$('#device'),mode=$('#mode'),scene=$('#scene'),query=$('#query'),list=$('article'),details=$('aside');
+const arg=new URLSearchParams(location.search);
+if(tokens.devices[arg.get('device')])dev.value=arg.get('device');
+if(arg.get('mode')==='dark')mode.value='dark';
+let part,frame,seq=0;
+function show(i){
+ const r=frame.rows[i];if(!r)return;
+ list.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.i===i)));
+ $('#name').textContent=r.name||r.role;
+ $('#box').textContent='X '+r.bounds[0]+'　Y '+r.bounds[1]+'　宽 '+r.bounds[2]+'　高 '+r.bounds[3];
+ $('#action').textContent=[r.role,r.action,r.parent>=0?'父层 '+frame.rows[r.parent].role:''].filter(Boolean).join('　·　');
+ const style=part.styles[r.style];$('dl').replaceChildren();
+ for(const [k,v] of Object.entries(style)){const a=document.createElement('dt'),b=document.createElement('dd');a.textContent=k;b.textContent=v;$('dl').append(a,b)}
+ $('pre').textContent=JSON.stringify({...r,style,icon:part.icons[r.icon]},null,2);details.scrollTop=0;
+}
+function update(){
+ frame=part.scenes[scene.value];const q=query.value.toLowerCase().trim(),device=dev.value,canvas=tokens.devices[device];
+ list.replaceChildren();let first=-1;
+ frame.rows.forEach((r,i)=>{
+ if(q&&![r.name,r.role,r.action].some(v=>v.toLowerCase().includes(q)))return;
+ const b=document.createElement('button'),s=document.createElement('span'),c=document.createElement('code'),role=document.createElement('small');
+ s.textContent=r.name||r.action||r.role;role.textContent='　'+(s.textContent!==r.role?r.role:'');s.append(role);
+ c.textContent=r.bounds[2]+' × '+r.bounds[3];b.append(s,c);b.dataset.i=i;b.onclick=()=>show(i);list.append(b);if(first<0)first=i;
+ });
+ list.scrollTop=0;details.hidden=first<0;
+ $('#status').textContent=canvas.canvas.join(' × ')+'　·　页边距 '+canvas.g+'　·　'+frame.group+'　·　'+list.children.length+' 个组件　'+(frame.steps.length?'操作路径　'+frame.steps.join(' → '):'');
+ show(first)
+}
+async function load(){
+ const n=++seq,key=dev.value+'-'+mode.value;
+ const bytes=Uint8Array.from(atob(encoded[key]),c=>c.charCodeAt(0));
+ const data=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
+ if(n!==seq)return;part=data;
+ if(!scene.options.length){Object.values(part.scenes).forEach((f,i)=>scene.add(new Option(String(i+1).padStart(3,'0')+'　'+f.title,f.key)));if(part.scenes[arg.get('scene')])scene.value=arg.get('scene')}
+ $('#colors').replaceChildren();
+ for(const k of ['bg','paper','ink','sub','line','accent','blue','jade','violet','amber','lemon']){
+ const v=tokens.colors[mode.value][k],s=document.createElement('span'),i=document.createElement('i');i.style.background=v;s.append(i,k+' '+v);$('#colors').append(s)}
+ update()
+}
+function reload(){load().catch(e=>$('#status').textContent='本浏览器无法加载压缩标注，请使用上方 JSON 数据包。'+e.message)}
+dev.onchange=mode.onchange=reload;scene.onchange=update;query.oninput=()=>{if(part)update()};reload()
+</script></html>

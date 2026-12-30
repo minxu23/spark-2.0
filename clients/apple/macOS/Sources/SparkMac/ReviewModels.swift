@@ -1,4 +1,5 @@
 import enum SparkMobile.ForeignJSON
+import class SparkCore.ResearchPipeline
 import SwiftUI
 
 enum ModelService: String, Codable, CaseIterable, Sendable {
@@ -32,9 +33,16 @@ enum ModelService: String, Codable, CaseIterable, Sendable {
     ])
     return req
   }
-  func parse(_ data: Data) throws -> String {
+  func parse(_ data: Data, requireComplete: Bool = false) throws -> String {
     let dict = try ForeignJSON.object(data) as? [String: Any]
     let choices = dict?["choices"] as? [[String: Any]]
+    if requireComplete {
+      let reason = (dict?["stop_reason"] as? String) ?? (choices?.first?["finish_reason"] as? String)
+      if reason == "length" || reason == "max_tokens" { throw ResearchPipeline.OutputTruncated() }
+      if let reason, !["stop", "end_turn", "stop_sequence"].contains(reason) {
+        throw LibraryWriter.Failure("模型未正常完成输出，已停止研究。")
+      }
+    }
     let message = choices?.first?["message"] as? [String: Any]
     let blocks = dict?["content"] as? [[String: Any]]
     let result =

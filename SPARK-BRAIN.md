@@ -1,0 +1,45 @@
+# Spark Brain 1.0
+
+[功能清单](docs/产品规格/Spark%20Brain/能力清单.md)　·　[架构图](docs/产品规格/Spark%20Brain/Spark%20Brain.html)　·　[开发计划](docs/产品规格/Spark%20Brain/后续规划.md)　·　[移动端交互原型](design/prototypes/移动端交互重构/Brain/Spark%20Brain.html)　·　[设计规格](design/system/mobile-brain/开发设计说明.md)
+
+这个工作树从本机主线 `eb17eb04` 建立。新增引擎与测试沿用现有 Swift 包目录。主线的书架、服务端研究项目、快速复盘和洞察长报告继续保留。未来对研究主题、选材、证据、校准和主动跟踪的开发集中在此处。
+
+## 从一篇材料到修订一条判断
+
+| 工作 | 实现位置 | 入口或边界 |
+|---|---|---|
+| 旧库增量、文档体检 | [迁移工具](tools/spark_delta/) · [使用说明](docs/使用与迁移/旧库增量迁移.md) · [文档检查](clients/apple/macOS/Sources/SparkMac/ResearchInspection.swift) | 手动迁移。保留旧库和目标库中的人工修改。工具不会随应用启动 |
+| 检索与选材 | [本机索引](clients/apple/macOS/Sources/SparkMac/ResearchIndex.swift) · [检索](clients/apple/macOS/Sources/SparkMac/ResearchRetrieval.swift) · [候选融合](clients/apple/macOS/Sources/SparkMac/ResearchFusion.swift) | 文档与原段按授权范围进入研究。原文、转述和整理稿应区分 |
+| 来源与证据 | [原段](clients/apple/Shared/Sources/SparkCore/ResearchCorpus.swift) · [证据库](clients/apple/Shared/Sources/SparkCore/ResearchEvidenceStore.swift) · [独立观测](clients/apple/Shared/Sources/SparkCore/ObservationReview.swift) | 区分文章、独立证据和研究命题。相同事件被多次转述，不能直接增加独立性 |
+| 框架、澄清和思辨 | [研究对话](clients/apple/Shared/Sources/SparkCore/ResearchDialogue.swift) · [框架](clients/apple/macOS/Sources/SparkMac/BrainFraming.swift) | 定方向后组织研究，区分研究主题和项目问题 |
+| 精读、反证、写作 | [角色与断点](clients/apple/Shared/Sources/SparkCore/ResearchTeam.swift) · [编排](clients/apple/Shared/Sources/SparkCore/ResearchEditor.swift) · [研究主题](clients/apple/Shared/Sources/SparkCore/ResearchTopic.swift) | 可选并行精读。已验证的回答可从断点恢复 |
+| 主编与审阅 | [逐条核查](clients/apple/Shared/Sources/SparkCore/ResearchChallenge.swift) · [分批核查](clients/apple/Shared/Sources/SparkCore/ResearchGroupedReview.swift) · [退修](clients/apple/Shared/Sources/SparkCore/ResearchRepair.swift) · [复核](clients/apple/Shared/Sources/SparkCore/ResearchEditorialAudit.swift) | 分批属于实验选项。漏项、错引需补核，未解决的问题保留在案 |
+| 分阶段交付 | [实时进度](clients/apple/Shared/Sources/SparkCore/ResearchStream.swift) · [版本与异议](clients/apple/Shared/Sources/SparkCore/ResearchVersions.swift) · [签发](clients/apple/Shared/Sources/SparkCore/ResearchPublication.swift) | 展示章节、初稿、修订和结论变化。保留草稿、阶段报告和正式报告之间的区分 |
+| 持续跟踪 | [统一入口](clients/apple/Shared/Sources/SparkCore/SparkBrain.swift) · [变化](clients/apple/Shared/Sources/SparkCore/BrainChanges.swift) · [今天](clients/apple/Shared/Sources/SparkCore/BrainToday.swift) · [校准](clients/apple/macOS/Sources/SparkMac/ResearchCalibration.swift) | 支持回查历史判断。已读、已处理、证据已改变和用户已确认是不同状态 |
+
+## 客户端交接
+
+**Mac**　从「复盘 → 概览 → 研究主题」进入[研究入口](clients/apple/macOS/Sources/SparkMac/BrainResearchEntry.swift)，可以新建、继续、查看进度、查阅最近交付和研究档案。由资料库持有任务。点击[今天的变化](clients/apple/macOS/Sources/SparkMac/BrainTodayPanel.swift)可以回到研究档案。原有快写和长报告仍在主线入口。
+
+**iPhone 与 iPad**　打开本机资料库，从「复盘 → 研究主题」进入[研究工作区](clients/apple/iOS/Spark/BrainStudyView.swift)。可查找原段、保存框架、查看本机档案和结论变化。研究资料从工具栏展开。后台暂停、切换资料库和读回断点沿用[移动端权限检查](clients/apple/Shared/Sources/SparkMobile/BrainResearch.swift)。云端写作受 `SPARK_BRAIN_MODEL_PREVIEW` 控制，常规构建保持关闭。此次没有替换整个移动端外壳。
+
+移动端设计规格中的旧截图目录属于原型作者的本地验收环境。工作树提供原型源文件、合成场景、单文件原型和配套预览。其他平台保留主线功能。
+
+## 验证和边界
+
+[研究需求](docs/产品规格/研究主题与智能体开发需求.md)　·　[证据与开源选型](reports/Spark%20Brain%20证据质量与开源选型.md)　·　[V50–V57](docs/审查记录/Spark%20Brain%20V50–V57.md)　·　[V58](docs/审查记录/Spark%20Brain%20V58.md)　·　[V60](docs/审查记录/Spark%20Brain%20V60.md)　·　[V61 请求耗时](docs/审查记录/Spark%20Brain%20V61.md)　·　[离线对照工具](tools/brain_compare/README.md)
+
+在工作树根目录执行以下验证。没有显式设置实验环境时，涉及外部材料和模型的测试自动跳过。
+
+```sh
+swift test --package-path clients/apple/Shared --filter 'Brain|ObservationReview|Research(Coverage|EditorialAudit|Evidence|Repair|Triage|Versions)'
+swift test --package-path clients/apple/macOS --filter 'Brain|DeepReport|OrganizedCaption|Research|ReviewReportExcerpt|TopicSearch'
+python3 -B -m unittest discover -s tools/brain_compare -p 'test*.py'
+python3 -B -m unittest discover -s tools -p test_replay_research.py
+python3 -B -m unittest discover -s tests -p test_spark_delta.py
+python3 -B -m unittest discover -s tests -p test_vault_index_audit.py
+```
+
+迁入时执行了 180 项 Swift 测试，包括另外使用隔离样本回放的两项，以及 52 项 Python 测试。缺少适用环境的三项分别是全库可见性、离线排名和独立研究实跑。iOS 模拟器 arm64 预览构建通过，未做设备安装或页面逐项验收。测试结果不代表云端交付达标。
+
+本机资料、原文样本、研究稿、模型回执和授权额度都留在独立实验目录。此前从旧工作区编译的原生引擎正在进行的实验沿用原二进制，避免中途切换版本。工作树不继承云端调用权限，不启动任何常驻任务。

@@ -6,6 +6,7 @@ import SparkCore
 /// Writes summaries on this phone, one after the other: the words of an episode first, then what the chosen model makes of them.
 /// The list lies in a file, and every answer of the model is kept until its article is done, so an interruption costs nothing.
 @MainActor @Observable public final class Episodes {
+    public internal(set) var study: StudyRun?
     public struct Job: Codable, Sendable, Equatable, Identifiable {
         public enum State: String, Codable, Sendable { case waiting, running, failed, done }
 

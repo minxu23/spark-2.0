@@ -1,0 +1,28 @@
+.singleByline,.oneActions,.paperOpen,.paperShelfItem{display:flex;align-items:center;gap:12px}
+.singleByline,.oneActions{justify-content:space-between}
+.singleByline span{font-size:13px;color:var(--sub)}
+.singleByline{flex-direction:row-reverse;border-block:1px solid var(--line);margin:18px 0;min-height:55px}
+.singleByline .link{flex-shrink:0}
+.oneField{display:grid;gap:9px;font-size:14px;color:var(--sub)}
+.oneField input{font:inherit;border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--paper);color:var(--ink);min-width:0;width:100%}
+.oneActions{padding-top:18px}
+.oneError{font-size:14px;color:var(--error)}
+.oneInfo{margin:10px 0 17px;border-block:1px solid var(--line);padding:17px 0}
+.oneInfo span,.oneInfo p{color:var(--sub);line-height:1.6;font-size:14px}
+.oneInfo h3{font-size:19px;font-weight:600;line-height:1.45;margin:7px 0}
+.oneInfo p{margin:0}
+.paperShelfItem{border-bottom:1px solid var(--line);gap:15px}
+#screen .paperShelfItem>.item{flex:1;min-width:0;border:0}
+.formatJump{min-width:48px;min-height:48px;flex:none;display:flex;align-items:center;justify-content:flex-end;gap:1px;color:var(--blue);font-size:14px;font-weight:600}
+.formatJump svg{margin-bottom:1px}
+.paperOpen{width:100%;text-align:left;min-height:55px;margin:18px 0;padding:6px 0;border-block:1px solid var(--line);font-size:14px;color:var(--sub);gap:8px}
+.paperOpen strong{display:flex;align-items:center;margin-left:auto;flex-shrink:0;color:var(--blue);font-weight:500;gap:3px}
+.formatMark{font-size:13px;font-weight:600;color:var(--blue);letter-spacing:.02em}
+.phone .paperShelfItem{gap:8px}
+.phone .paperOpen{font-size:13px}
+
+
+#screen .item:is(.paperTitle,.episodeTitle) .head strong,#screen #sourceDocs .talkRow strong,#screen .directoryRow.item .head strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;min-width:0}
+#screen:is(.phone,.duo) .item.paperTitle .head strong{-webkit-line-clamp:3}
+#screen .item .meta .grow{overflow-wrap:anywhere}
+#screen .directoryRow .head .meta{flex:none}

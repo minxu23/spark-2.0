@@ -190,15 +190,45 @@ enum PeriodicReview {
   }
   static func related(_ focus: Article, in items: [Article],semantic:Bool=true) async -> [Related] {
     let query = String((focus.title + " " + focus.summary).prefix(400))
-    let others = items.filter { $0.id != focus.id && !ContentRelations.isMeetingPaper(focus, $0) }
+    let carrier = ResearchCarrier.identity(focus)
+    let others = items.filter {
+      $0.id != focus.id && !ContentRelations.isMeetingPaper(focus, $0)
+        && TopicSearch.eligible($0) && ResearchInspection.access($0) != .withheld
+        && ($0.documents.isEmpty || ReviewPermission.forArticle($0,localLibrary:true) == .modelAllowed)
+        && (carrier == nil || ResearchCarrier.identity($0) != carrier)
+    }
     let seeds = await LocalTasks.evidence(query, items: others)
-    let fallback = seeds.prefix(5).map { Related(item:$0,reason:"标题或正文含共同关键词") }
+    let topics = ResearchConcept.keys(focus)
+    var shared = [String:[String]]()
+    if !topics.isEmpty {
+      for item in others {
+        if Task.isCancelled { return [] }
+        let common = topics.intersection(ResearchConcept.keys(item)).sorted()
+        if !common.isEmpty { shared[item.id] = common }
+      }
+    }
+    let matches = others.filter { shared[$0.id] != nil }.sorted {
+      let a = shared[$0.id]?.count ?? 0, b = shared[$1.id]?.count ?? 0
+      return a == b ? $0.id < $1.id : a > b
+    }
+    func unique(_ candidates: [Article], semantic: Bool) -> [Related] {
+      var seen = Set<String>(), output = [Related]()
+      for item in candidates {
+        guard seen.insert(ResearchCarrier.identity(item) ?? item.id).inserted else { continue }
+        let reason = shared[item.id].map { "共同概念 " + $0.prefix(3).joined(separator:"、") }
+          ?? (semantic ? "标题与摘要语义相近" : "标题或正文含共同关键词")
+        output.append(Related(item:item, reason:reason))
+        if output.count == 5 { break }
+      }
+      return output
+    }
+    let fallback = unique(matches + seeds, semantic:false)
     guard semantic, let lang = NLLanguageRecognizer.dominantLanguage(for: query),
       let model = NLEmbedding.sentenceEmbedding(for: lang),
       let v = model.vector(for: query)
     else { return fallback }
     var ranked = [(Article, Double)]()
-    let pool = seeds + others.prefix(250).filter { item in !seeds.contains { $0.id == item.id } }
+    let pool = Array(matches.prefix(40)) + seeds + others.prefix(250).filter { item in !seeds.contains { $0.id == item.id } }
     for item in pool {
       if Task.isCancelled { return [] }
       guard let u = model.vector(for: String((item.title + " " + item.summary).prefix(400))) else {
@@ -206,9 +236,11 @@ enum PeriodicReview {
       }
       let score = zip(u, v).reduce(0.0) { $0 + $1.0 * $1.1 }
       let norm = sqrt(u.reduce(0) { $0 + $1 * $1 } * v.reduce(0) { $0 + $1 * $1 })
-      if norm > 0 && score / norm > 0.35 { ranked.append((item, score / norm)) }
+      if norm > 0 && score / norm > 0.35 && (shared[item.id] != nil || seeds.contains { $0.id == item.id } || score / norm > 0.65) {
+        ranked.append((item, score / norm + (shared[item.id] == nil ? 0 : 0.2)))
+      }
     }
     return ranked.isEmpty
-      ? fallback : ranked.sorted { $0.1 > $1.1 }.prefix(5).map { Related(item:$0.0,reason:"标题与摘要语义相近") }
+      ? fallback : unique(ranked.sorted { $0.1 > $1.1 }.map(\.0) + matches, semantic:true)
   }
 }

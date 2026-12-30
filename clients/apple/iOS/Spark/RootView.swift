@@ -101,6 +101,7 @@ struct RootView: View {
         }
         .onFold { place.fold = $0 }
         .onChange(of: phase) {
+            if phase != .active { session.episodes?.study?.pause() }
             // Access may have ended while the app was away.
             if phase == .active {
                 Task {

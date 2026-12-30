@@ -67,6 +67,7 @@ struct ReviewOverview: View {
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.isPhone) private var isPhone
     @State private var connects = false
+    @State private var studyOpen = false
 
     var body: some View {
         let research = session.research, lack = NoResearchData.now(session)
@@ -76,6 +77,18 @@ struct ReviewOverview: View {
             } else if let lack {
                 // A service without research still answers to questions about the library.
                 NoResearchRow(lack: lack, asks: lack == .notSupported && session.episodes != nil, connect: { connects = true }, buttons: find)
+            }
+            if connection.isLocal, session.current === connection, let episodes = session.episodes {
+                Button { studyOpen = true } label: {
+                    HStack {
+                        Label("研究主题", systemImage: "doc.text.magnifyingglass")
+                        Spacer()
+                        if let run = episodes.study, run.archiveID == nil {
+                            Text(run.running ? (run.stream?.draft == nil ? "研究中" : "初稿可读") : "已暂停").font(.meta)
+                        }
+                        Image(systemName: "chevron.right").font(.caption)
+                    }.frame(minHeight: 44).contentShape(.rect)
+                }.buttonStyle(.plain).listRowBackground(PageRowGround())
             }
             ReviewDoors(connection: connection) { place.review = $0 }.listRowInsets(EdgeInsets(top: isPhone ? 16 : 8, leading: 21, bottom: 0, trailing: 21))
                 .listRowSeparator(.hidden).listRowBackground(PageRowGround())
@@ -93,6 +106,11 @@ struct ReviewOverview: View {
         .pageList()
         .refreshable { await research?.load(); await research?.loadFront() }
         .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find.tint(Color.tone(.ink)) } } }
+        .sheet(isPresented: $studyOpen) {
+            if connection.isLocal, session.current === connection, let episodes = session.episodes {
+                BrainStudyView(episodes: episodes).id(ObjectIdentifier(episodes))
+            }
+        }
         .sheet(isPresented: $connects) { AddServiceView().environment(session) }
         // Counted again whenever something was marked, read or tagged.
         .task(id: connection.stamp) {

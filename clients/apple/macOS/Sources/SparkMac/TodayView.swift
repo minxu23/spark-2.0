@@ -49,6 +49,10 @@ struct TodayView: View {
                 }
             }
             if edition.pendingCount > 0, let jobs = workspace.jobs { waiting(edition, jobs) }
+            if let jobs = workspace.jobs, let library = workspace.local, workspace.isLocal {
+                BrainTodayPanel(workspace: workspace, jobs: jobs, location: library.location,
+                                ids: edition.updates.prefix(40).map(\.id)).id(library.generation)
+            }
             if let resume = edition.resume { TodayResume(workspace: workspace, article: resume) }
             if !shape.hasColumn, !workspace.picks.isEmpty {
                 PageHeading(text: "推荐") {

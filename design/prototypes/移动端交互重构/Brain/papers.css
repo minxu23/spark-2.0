@@ -1,0 +1,44 @@
+.paperBar,.paperBar>div,.formatChoice,.pdfTools,.pdfTools>div,.pdfSection,.pdfSheet header{display:flex;align-items:center}
+.paperBar{justify-content:space-between;gap:8px;min-height:58px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.paperBar>div{gap:22px}
+.formatChoice{color:var(--sub);font-size:14px;min-height:44px;gap:6px}
+.formatChoice span{font-size:13px;font-variant-numeric:tabular-nums}
+.formatChoice[aria-pressed=true]{color:var(--blue);font-weight:600}
+.phone .paperBar>div{gap:13px}
+.phone .formatChoice{font-size:13px;gap:4px}
+.phone .formatChoice span{font-size:12px}
+.phone.narrow .paperBar{gap:0}
+.phone.narrow .paperBar>div{gap:11px}
+.phone.narrow .paperBar>.link{min-width:44px}
+.phone.narrow .paperBar>.link span{display:none}
+.pdfTools{display:grid;grid-template-columns:1fr auto 1fr;min-height:48px;flex:none;gap:6px;padding:0 var(--g);border-block:1px solid var(--line);color:var(--sub);background:var(--top);font-size:14px}
+.pdfTools>div{gap:6px;font-variant-numeric:tabular-nums}
+.pdfTools>button:first-child{justify-self:start}
+.pdfTools>button:last-child{justify-self:end}
+.pdfTools button:disabled{opacity:.28}
+.pdfIndex{padding:12px 0 0}
+.pdfIndex h3{font-size:16px;line-height:1.5;font-weight:600;margin:6px 0}
+.pdfIndex .meta{padding-bottom:16px;border-bottom:1px solid var(--line)}
+.pdfSection{min-height:48px;width:100%;gap:14px;font-size:15px}
+.pdfSection span{font-variant-numeric:tabular-nums;font-size:13px;color:var(--sub)}
+.pdfSection[aria-current=page],.pdfSection[aria-current=page] span{color:var(--blue);font-weight:600}
+.pdfScroll{padding:20px var(--g) calc(var(--end) + 16px);background:var(--wash)}
+.pdfSheet{max-width:660px;min-height:765px;margin:0 auto;box-shadow:0 1px 7px #18120414;padding:32px 7% 26px;display:flex;flex-direction:column;background:var(--raised);color:var(--ink);font-size:16px;line-height:1.9}
+.dark .pdfSheet{background:var(--paper)}
+.pdfSheet header{justify-content:space-between;color:var(--sub);font-size:12px;padding:0 0 9px;border-bottom:1px solid var(--line);gap:8px;flex-wrap:wrap}
+#screen .pdfSheet h1{font-size:24px;font-weight:600;margin:36px 0 13px;line-height:1.5;text-align:center}
+.pdfAuthor{text-align:center;color:var(--sub);font-size:14px;margin:0 0 8px}
+#screen .pdfSheet h2{font-size:18px;font-weight:600;margin:26px 0 8px}
+.pdfSheet p{margin:0 0 10px;line-height:inherit;text-align:justify;font-family:"LXGW WenKai","Kaiti SC",var(--sans)}
+.pdfSheet footer{color:var(--sub);font-size:13px;text-align:center;margin-top:auto;padding:26px 0 0}
+.pdfSheet figure{padding:22px 0;margin:16px 0 22px;border-block:1px solid var(--line);font-size:13px;line-height:1.5}
+.pdfSheet figure>div{display:grid;grid-template-columns:7.3em 1fr 3em;align-items:center;min-height:34px;gap:6px}
+.pdfSheet figure i{display:block;height:11px;background:var(--blue)}
+.pdfSheet figure>div:nth-child(even) i{background:var(--jade,#25836b)}
+.pdfSheet figure b{font-weight:500;text-align:right}
+.pdfSheet figcaption{margin-top:14px;text-align:center;color:var(--sub)}
+.phone .pdfScroll{padding:12px 10px calc(var(--end) + 8px)}
+.phone .pdfSheet{font-size:15px;min-height:490px;padding:16px 6%}
+#screen.phone .pdfSheet h1{font-size:20px;margin-top:22px}
+.phone .pdfSheet figure{font-size:12px}
+

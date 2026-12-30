@@ -1,0 +1,714 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spark Brain · 交互原型</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #faf8f2;
+      --surface: #fffdf8;
+      --ink: #22272d;
+      --muted: #686761;
+      --line: #e3ded4;
+      --blue: #075ae5;
+      --blue-wash: #e6efff;
+      font: 14px/1.45 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-synthesis: none;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); }
+    button, select { font: inherit; color: inherit; }
+    button, a, select { -webkit-tap-highlight-color: transparent; }
+    button:focus-visible, a:focus-visible, select:focus-visible, iframe:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 3px;
+    }
+    button:not(:disabled), select, a { cursor: pointer; }
+    button:disabled { color: #a29d94; cursor: default; }
+    [hidden] { display: none !important; }
+    svg { display: block; flex: none; }
+    .container { width: min(100%, 1680px); margin-inline: auto; }
+    .masthead { background: var(--surface); border-bottom: 1px solid var(--line); }
+    .masthead-inner {
+      min-height: 63px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 9px 20px;
+      padding: 10px clamp(12px, 3vw, 44px);
+    }
+    .brand, .header-actions, .toolbar, .toolbar-group, .page-picker, .caption-title {
+      display: flex;
+      align-items: center;
+    }
+    .brand { flex-wrap: wrap; gap: 3px 8px; min-width: 0; }
+    .mark {
+      color: white;
+      background: #1164f3;
+      border-radius: 9px;
+      width: 30px;
+      height: 30px;
+      display: grid;
+      place-items: center;
+      box-shadow: inset 0 0 0 1px rgb(0 47 150 / 10%);
+    }
+    h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 500;
+    }
+    .wordmark { font-size: 21px; font-weight: 600; letter-spacing: -.035em; }
+    .brand-detail { white-space: nowrap; }
+    .case-label { color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .header-actions { flex-wrap: wrap; gap: 4px 12px; }
+    .status {
+      display: inline-flex;
+      gap: 6px;
+      align-items: center;
+      white-space: nowrap;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .status::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #9a948a;
+    }
+    .status[data-ready="true"] { color: #154faa; }
+    .status[data-ready="true"]::before { background: #1e6df3; }
+    .action {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      min-height: 34px;
+      padding: 0 8px;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      text-decoration: none;
+      white-space: nowrap;
+      font-size: 12px;
+    }
+    .action:not(:disabled):hover { background: #eeeae1; color: var(--ink); }
+    .action.open { border-color: #dce5fa; background: #f2f6ff; color: #1556bd; }
+    .action.open:hover { background: var(--blue-wash); color: var(--blue); }
+    .toolbar {
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px 12px;
+      padding: 8px clamp(12px, 2.2vw, 34px);
+      border-bottom: 1px solid var(--line);
+    }
+    .toolbar-group { flex-wrap: wrap; gap: 8px; min-width: 0; max-width: 100%; }
+    .segmented {
+      display: inline-flex;
+      flex-wrap: wrap;
+      padding: 3px;
+      max-width: 100%;
+      gap: 2px;
+      background: #eeebe3;
+      border-radius: 9px;
+      white-space: nowrap;
+    }
+    .segmented button {
+      padding: 0 10px;
+      min-height: 29px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: #585951;
+      font-size: 13px;
+      font-weight: 450;
+    }
+    .segmented button:hover { color: var(--ink); background: #e8e4db; }
+    .segmented [aria-pressed="true"] {
+      color: var(--blue);
+      background: var(--surface);
+      border-color: #e3e3e1;
+      box-shadow: 0 1px 2px rgb(45 33 13 / 6%);
+      font-weight: 550;
+    }
+    .page-picker {
+      flex: 1 1 245px;
+      gap: 2px;
+      min-width: 0;
+      padding: 2px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--surface);
+    }
+    .page-picker .action { min-height: 29px; flex: none; padding-inline: 5px; }
+    .scene-field {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex: 1;
+      gap: 6px;
+      min-width: 0;
+      min-height: 29px;
+      padding: 2px 3px;
+      font-size: 13px;
+      font-weight: 590;
+      overflow-wrap: anywhere;
+    }
+    .scene-field::after {
+      content: "";
+      flex: none;
+      width: 5px;
+      height: 5px;
+      border: solid var(--muted);
+      border-width: 0 1px 1px 0;
+      transform: translateY(-2px) rotate(45deg);
+      pointer-events: none;
+    }
+    .scene-field:focus-within { outline: 2px solid var(--blue); outline-offset: 1px; border-radius: 4px; }
+    #scene {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+    }
+    .workspace {
+      width: min(100%, 2320px);
+      padding-inline: clamp(8px, 2.2vw, 34px);
+      padding-bottom: 20px;
+    }
+    .stage {
+      display: grid;
+      grid-template-columns: repeat(var(--columns, 2), max-content);
+      justify-content: center;
+      align-items: start;
+      gap: var(--gap, 20px);
+      padding: 11px 0 0;
+    }
+    .stage[data-view="compact"] { max-width: 510px; margin-inline: auto; }
+    figure { margin: 0; min-width: 0; }
+    figcaption {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 2px 8px;
+      min-height: 36px;
+      padding: 1px 1px 7px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .caption-title { flex-wrap: wrap; gap: 2px 7px; }
+    .caption-title strong { font-size: 12px; color: var(--ink); font-weight: 650; }
+    .theme {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+    .theme::before {
+      content: "";
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border: 1px solid #b1a792;
+      border-radius: 50%;
+      background: #fffaf0;
+    }
+    .theme.dark::before { background: #333b49; border-color: #333b49; }
+    .metrics { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .preview {
+      position: relative;
+      width: 100%;
+      overflow: hidden;
+      border-radius: min(16px, 3vw);
+      background: #fffdf8;
+      box-shadow: 0 0 0 1px #dcd6cb, 0 6px 18px -8px rgb(59 45 21 / 25%);
+    }
+    .preview.dark { background: #181d25; box-shadow: 0 0 0 1px #333b45, 0 6px 18px -8px rgb(32 29 26 / 26%); }
+    iframe {
+      display: block;
+      position: absolute;
+      top: 0;
+      left: 0;
+      max-width: none;
+      max-height: none;
+      border: 0;
+      transform-origin: 0 0;
+    }
+    .notice { margin: 10px 4px 0; color: var(--muted); font-size: 12px; }
+    #counter{font-variant-numeric:tabular-nums;font-size:11.5px;white-space:nowrap;color:var(--muted);margin-right:5px}
+    .stage.stacked { grid-template-columns: repeat(3, max-content); grid-template-rows: repeat(2, max-content); }
+    .stacked figure:nth-child(-n+2) { grid-row: 1 / span 2; }
+    .stacked figure:nth-child(n+3) { grid-column: 3; justify-self: center; }
+    .homes{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+    .homes button{font-size:14px;min-height:36px;padding:0 14px;border:none;background:none;color:#65635e;border-radius:8px}
+    .homes button[aria-pressed=true]{font-weight:550;color:#154faa;background:#e8f0fc}
+    .homes button:hover{color:#154faa}
+    .mark{color:#155bd7;background:none;box-shadow:none}
+    .mark svg{width:27px;height:27px}
+    @media (min-width: 1100px) {
+      .masthead-inner { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+      .header-actions { justify-self: end; }
+    }
+    @media (max-width: 1099px) {
+      .masthead-inner { gap: 4px 8px; }
+      .homes { order: 3; width: 100%; justify-content: center; }
+      .homes button { min-height: 30px; }
+    }
+    @media (max-width: 650px) {
+      .masthead-inner { min-height: 53px; padding-block: 6px; }
+      .brand { gap: 3px; }
+      .wordmark { font-size: 17px; }
+      .mark svg { width: 22px; height: 22px; }
+      .header-actions { gap: 4px 8px; }
+      .segmented button { padding-inline: 7px; font-size: 12px; }
+      .metrics { display: none; }
+      .page-picker { flex-basis: 100%; }
+      .scene-field { font-size: 14px; }
+      .homes { justify-content: space-around; }
+      .homes button { padding-inline: 8px; }
+    }
+  #begin-case { color:#1758bb; font-weight:550; }
+    @media(min-width: 950px) and (max-width: 1240px){.header-actions .status{display:none}}
+    @media(max-width:640px){.header-actions .status{display:none}}
+  </style>
+</head>
+<body>
+  <header class="masthead">
+    <div class="container masthead-inner">
+      <div class="brand">
+        <span class="mark" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M11 1Q11 11 1 12Q11 13 11 23Q12 13 22 12Q12 11 11 1M20 1Q20 5 16 5Q20 5 20 9Q20 5 24 5Q20 5 20 1"/></svg>
+        </span>
+        <h1><span class="wordmark">Spark Brain</span> <span class="brand-detail">· 交互原型</span></h1>
+        <span class="case-label">模拟资料</span>
+      </div>
+      <nav class="homes" aria-label="直接预览主页">
+        <button data-home="today">今天</button><button data-home="shelf">书架</button><button data-home="review">复盘</button><button data-home="mine">我的</button>
+      </nav>
+      <div class="header-actions">
+        <span id="status" class="status" role="status" title="任一预览中的操作会同步到当前其他预览">双屏联动 · 等待预览</span>
+        <button id="begin-case" class="action" type="button" title="还原合成案例，从两份待收录资料开始">从收录开始</button>
+        <button id="reset" class="action" type="button" title="清除联动状态并重新载入当前场景">
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7a6 6 0 1 1 1 5M2 3v4h4"/></svg>
+          重置
+        </button>
+        <a id="standalone" class="action open" href="index.html?device=pad&amp;mode=light&amp;scene=today" target="_blank" rel="noopener">
+          单开原型
+          <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3h5v5M13 3 6 10m0-6H3v9h9v-3"/></svg>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <div class="container toolbar" role="group" aria-label="预览工具">
+    <div class="segmented" role="group" aria-label="设备">
+      <button type="button" data-device="phone" aria-pressed="false">iPhone</button>
+      <button type="button" data-device="duo" aria-pressed="false">Duo</button>
+      <button type="button" data-device="pad" aria-pressed="true">iPad</button>
+      <button type="button" data-device="fold" aria-pressed="false">Fold 7</button>
+    </div>
+    <div class="page-picker" role="group" aria-label="切换页面">
+      <button id="previous" class="action" type="button" aria-label="上一页" aria-keyshortcuts="ArrowLeft" title="上一页（←）">
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m10 3-5 5 5 5"/></svg>
+      </button>
+      <small id="counter"></small>
+      <span class="scene-field">
+        <span id="scene-title" aria-hidden="true"></span>
+        <select id="scene" aria-label="预览页面"></select>
+      </span>
+      <button id="next" class="action" type="button" aria-label="下一页" aria-keyshortcuts="ArrowRight" title="下一页（→）">
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3 5 5-5 5"/></svg>
+      </button>
+    </div>
+    <div class="toolbar-group">
+      <div class="segmented" role="group" aria-label="视图">
+        <button type="button" data-view="pair" aria-pressed="true">明暗并排</button>
+        <button type="button" data-view="single" aria-pressed="false">单屏</button>
+        <button type="button" data-view="light" aria-pressed="false" title="四设备 · 浅色">四机浅色</button>
+        <button type="button" data-view="dark" aria-pressed="false" title="四设备 · 深色">四机深色</button>
+        <button type="button" data-view="compact" aria-pressed="false" title="在窄评审区域内对照浅色和深色">小窗</button>
+      </div>
+      <div id="single-themes" class="segmented" role="group" aria-label="单屏主题" hidden>
+        <button type="button" data-mode="light" aria-pressed="true">浅色</button>
+        <button type="button" data-mode="dark" aria-pressed="false">深色</button>
+      </div>
+      <button id="zoom" class="action" type="button" aria-pressed="false" title="按可用宽度放大预览">
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6V3h3m4 0h3v3m0 4v3h-3m-4 0H3v-3"/></svg>
+        <span>放大</span>
+      </button>
+    </div>
+  </div>
+
+  <main class="container workspace">
+    <p id="scene-notice" class="notice" role="status" hidden>页面列表未加载，可先查看「今天」。</p>
+    <div id="stage" class="stage" role="region" aria-label="原型预览"></div>
+  </main>
+
+  <script src="scenes.js"></script>
+  <script>
+    'use strict';
+
+    const devices = {
+      phone: { label: 'iPhone', width: 390, height: 844 },
+      duo: { label: 'Duo', width: 466, height: 678 },
+      pad: { label: 'iPad', width: 1100, height: 820 },
+      fold: { label: 'Fold 7', width: 810, height: 760 }
+    };
+    const themes = { light: '浅色', dark: '深色' };
+    const homeKeys = ['today', 'shelf', 'review', 'mine'];
+    const groupHomes = new Map([
+      ['今天', 'today'], ['晨读', 'today'], ['今日发现', 'today'],
+      ['书架', 'shelf'], ['播客单集','shelf'], ['播客书架','shelf'], ['论文原页','shelf'], ['大库测试','shelf'], ['订阅管理','mine'], ['节目阅读', 'shelf'], ['资料与原段', 'shelf'],
+      ['复盘', 'review'], ['研究与复盘', 'review'], ['研究与校准', 'review'],
+      ['我的', 'mine'], ['我的与订阅', 'mine'], ['持续跟踪', 'mine']
+    ]);
+    const suppliedScenes = Array.isArray(window.SPARK_SCENES) ? window.SPARK_SCENES : [];
+    const scenes = suppliedScenes.filter(row => Array.isArray(row) && row.length >= 3 &&
+      row.slice(0, 3).every(value => typeof value === 'string' && value.length > 0));
+    const hasScenes = scenes.length > 0;
+    if (!scenes.some(([key]) => key === 'today')) scenes.unshift(['today', '今天', '今日发现', []]);
+
+    const params = new URLSearchParams(location.search);
+    const requestedDevice = params.get('device');
+    const requestedScene = scenes.findIndex(([key]) => key === params.get('scene'));
+    const requestedView = params.get('view');
+    let device = Object.hasOwn(devices, requestedDevice) ? requestedDevice : 'pad';
+    let sceneIndex = requestedScene >= 0 ? requestedScene : scenes.findIndex(([key]) => key === 'today');
+    let view = ['dark', 'light', 'compact', 'single'].includes(requestedView) ? requestedView : 'pair';
+    if (requestedView === 'solo') view = 'single';
+    let enlarged = false;
+    const embedded = params.get('return')==='1' && parent!==window;
+    let soloMode = params.get('mode') === 'dark' ? 'dark' : 'light';
+    let latestSync = null;
+    let previews = [];
+    let layoutRequest = 0;
+    const activeWindows = new Map();
+
+    const byId = id => document.getElementById(id);
+    const stage = byId('stage');
+    const sceneSelect = byId('scene');
+    const status = byId('status');
+    const previous = byId('previous');
+    const next = byId('next');
+    const zoom = byId('zoom');
+    const standalone = byId('standalone');
+    const sceneTitle = byId('scene-title');
+    const singleThemes = byId('single-themes');
+    const deviceButtons = document.querySelectorAll('button[data-device]');
+    const viewButtons = document.querySelectorAll('button[data-view]');
+    const homeButtons = document.querySelectorAll('button[data-home]');
+    const modeButtons = singleThemes.querySelectorAll('button[data-mode]');
+    const isMatrix = () => view === 'light' || view === 'dark';
+
+    const sceneGroups = new Map();
+    for (const [key, title, group] of scenes) {
+      if (!sceneGroups.has(group)) {
+        const options = document.createElement('optgroup');
+        options.label = group;
+        sceneSelect.append(options);
+        sceneGroups.set(group, options);
+      }
+      sceneGroups.get(group).append(new Option(title, key));
+    }
+    byId('scene-notice').hidden = hasScenes;
+
+    function prototypeURL(key, mode, embedded) {
+      const query = new URLSearchParams();
+      if (embedded) query.set('only', '1');
+      query.set('device', key);
+      query.set('mode', mode);
+      query.set('scene', scenes[sceneIndex][0]);
+      if (embedded) query.set('mirror', '1');
+      return 'index.html?' + query;
+    }
+
+    function createPreview(key, mode) {
+      const { label, width, height } = devices[key];
+      const figure = document.createElement('figure');
+      const caption = document.createElement('figcaption');
+      const captionTitle = document.createElement('span');
+      captionTitle.className = 'caption-title';
+      const name = document.createElement('strong');
+      name.textContent = label;
+      const theme = document.createElement('span');
+      theme.className = 'theme ' + mode;
+      theme.textContent = themes[mode];
+      const metrics = document.createElement('span');
+      metrics.className = 'metrics';
+      metrics.textContent = width + ' × ' + height;
+      captionTitle.append(name, theme);
+      caption.append(captionTitle, metrics);
+
+      const surface = document.createElement('div');
+      surface.className = 'preview ' + mode;
+      const frame = document.createElement('iframe');
+      frame.title = label + ' · ' + themes[mode] + ' · ' + scenes[sceneIndex][1];
+      frame.width = String(width);
+      frame.height = String(height);
+      frame.src = prototypeURL(key, mode, true);
+      surface.append(frame);
+      figure.append(caption, surface);
+      return { key, mode, figure, surface, frame, width, height, ready: false };
+    }
+
+    function layout() {
+      const space = stage.clientWidth;
+      if (!space || !previews.length) return;
+      const matrix = isMatrix();
+      const single = view === 'single';
+      const large = enlarged && view !== 'compact';
+      const gap = space < 590 ? 12 : 20;
+      let columns = single ? 1 : 2;
+      if (matrix && !large && space >= 1060) columns = 4;
+      if (large && space < (matrix ? 950 : 2.15 * devices[device].width + gap)) columns = 1;
+      const rows = Math.ceil(previews.length / columns);
+      const columnWidth = Math.max(1, (space - (columns - 1) * gap) / columns);
+      const stageTop = stage.getBoundingClientRect().top + window.scrollY;
+      const availableHeight = window.innerHeight - stageTop - 31;
+      const stacked = matrix && !large && space >= 960 && availableHeight >= 380 && space / availableHeight < 2.45;
+      stage.classList.toggle('stacked', stacked);
+      stage.style.setProperty('--columns', columns);
+      stage.style.setProperty('--gap', gap + 'px');
+
+      let stackedWidths;
+      if (stacked) {
+        const [phoneRatio, duoRatio, padRatio, foldRatio] = previews.map(p => p.width / p.height);
+        const combinedRatio = 1 / (1 / padRatio + 1 / foldRatio);
+        const rowChrome = gap + 36;
+        const height = Math.min(availableHeight - 36,
+          (space - 2 * gap + combinedRatio * rowChrome) / (phoneRatio + duoRatio + combinedRatio));
+        const landscapeWidth = (height - rowChrome) * combinedRatio;
+        stackedWidths = [height * phoneRatio, height * duoRatio, landscapeWidth, landscapeWidth];
+      }
+
+      const heightPerFrame = Math.max(matrix ? 145 : 235, (availableHeight - (rows - 1) * gap) / rows - 36);
+      for (const [index, preview] of previews.entries()) {
+        const width = stackedWidths?.[index] ?? columnWidth;
+        const heightScale = large || single || stacked ? Infinity : heightPerFrame / preview.height;
+        const scale = Math.min(large ? 1.5 : 1, width / preview.width, heightScale);
+        preview.figure.style.width = Math.min(width, preview.width * scale) + 'px';
+        preview.surface.style.height = preview.height * scale + 'px';
+        preview.frame.style.transform = 'scale(' + scale + ')';
+      }
+    }
+
+    function scheduleLayout() {
+      if (layoutRequest) return;
+      layoutRequest = requestAnimationFrame(() => {
+        layoutRequest = 0;
+        layout();
+      });
+    }
+
+    function updateStatus() {
+      const ready = previews.every(preview => preview.ready);
+      const label = view === 'single' ? '单屏预览' : isMatrix() ? '四屏联动' : '双屏联动';
+      status.dataset.ready = String(ready);
+      const text = ready ? label + '已开启' : label + ' · 等待预览';
+      if (status.textContent !== text) status.textContent = text;
+    }
+
+    function updateZoom() {
+      zoom.disabled = view === 'compact';
+      const active = enlarged && !zoom.disabled;
+      zoom.setAttribute('aria-pressed', String(active));
+      zoom.querySelector('span').textContent = active ? '适合窗口' : '放大';
+      zoom.setAttribute('aria-label',active?'适合窗口':'放大');
+      zoom.title = zoom.disabled ? '小窗视图保持窄幅' : active ? '缩放至适合窗口' : '按可用宽度放大预览';
+    }
+
+    function updatePageLabel() {
+      const [key, title, group] = scenes[sceneIndex];
+      sceneSelect.value = key;
+      sceneTitle.textContent = title;
+      const activeHome = homeKeys.includes(key) ? key : group==='异常与边界' ? 'today' : groupHomes.get(group);
+      for (const button of homeButtons) button.setAttribute('aria-pressed', String(button.dataset.home === activeHome));
+      byId('counter').textContent = String(sceneIndex + 1).padStart(2,'0') + ' / ' + scenes.length;
+      previous.disabled = sceneIndex === 0;
+      next.disabled = sceneIndex === scenes.length - 1;
+      const mode = view === 'single' ? soloMode : view === 'dark' ? 'dark' : 'light';
+      standalone.href = prototypeURL(device, mode, false);
+      for (const p of previews) p.frame.title = devices[p.key].label + ' · ' + themes[p.mode] + ' · ' + title;
+
+      params.set('scene', key);
+      params.set('device', device);
+      params.set('view', view);
+      if (view === 'single') params.set('mode', soloMode);
+      try { history.replaceState(null, '', '?' + params + location.hash); } catch (_) {}
+    }
+
+    function render({ sceneChanged = false, reset = false } = {}) {
+      const targets = isMatrix()
+        ? Object.keys(devices).map(key => [key, view])
+        : (view === 'single' ? [soloMode] : ['light', 'dark']).map(mode => [device, mode]);
+      const oldPreviews = previews;
+      previews = targets.map(([key, mode]) => {
+        const existing = !reset && oldPreviews.find(p => p.key === key && p.mode === mode &&
+          p.frame.isConnected && (!sceneChanged || p.ready));
+        if (!existing) return createPreview(key, mode);
+        if (sceneChanged) {
+          sendSync(existing, { type: 'spark:scene', key: scenes[sceneIndex][0], mode });
+          existing.ready = false;
+        }
+        return existing;
+      });
+      for (const p of oldPreviews) {
+        if (previews.includes(p)) continue;
+        activeWindows.delete(p.frame.contentWindow);
+        p.figure.remove();
+      }
+      // 只插入新节点，移动已有 iframe 会让 WebKit 重新载入它。
+      let anchor = null;
+      for (let i = previews.length - 1; i >= 0; i--) {
+        const p = previews[i];
+        if (!p.figure.isConnected) {
+          stage.insertBefore(p.figure, anchor);
+          activeWindows.set(p.frame.contentWindow, p);
+        }
+        anchor = p.figure;
+      }
+
+      standalone.firstChild.nodeValue = embedded ? '返回原型 ' : view === 'single'
+        ? (soloMode === 'light' ? '切到深色 ' : '切到浅色 ') : '单开原型 ';
+      stage.dataset.view = view;
+      updatePageLabel();
+      for (const button of deviceButtons) button.setAttribute('aria-pressed', String(button.dataset.device === device));
+      for (const button of viewButtons) button.setAttribute('aria-pressed', String(button.dataset.view === view));
+      singleThemes.hidden = view !== 'single';
+      for (const button of modeButtons) button.setAttribute('aria-pressed', String(button.dataset.mode === soloMode));
+      updateZoom();
+      updateStatus();
+      layout();
+    }
+
+    function pickScene(index) {
+      if (index === sceneIndex || index < 0 || index >= scenes.length) return;
+      sceneIndex = index;
+      latestSync = null;
+      render({ sceneChanged: true });
+    }
+
+    function resetScene() {
+      latestSync = null;
+      render({ reset: true });
+    }
+
+    function sendSync(target, message) {
+      // file:// 页面无法使用固定来源，目标始终限定为当前已就绪的 iframe。
+      if (target?.ready && target.frame.isConnected && activeWindows.get(target.frame.contentWindow) === target) {
+        target.frame.contentWindow.postMessage(message, '*');
+      }
+    }
+
+    function returnToHost() {
+      parent.postMessage({ type: 'spark:return', snapshot: latestSync?.snapshot, scene: scenes[sceneIndex][0], device }, '*');
+    }
+
+    function adoptSync(message) {
+      latestSync = message;
+      const viewed = scenes.findIndex(([key]) => key === message.snapshot.visible);
+      if (viewed < 0 || viewed === sceneIndex) return;
+      sceneIndex = viewed;
+      updatePageLabel();
+      scheduleLayout();
+    }
+
+    standalone.addEventListener('click', event => {
+      if (event.metaKey || event.ctrlKey) return;
+      event.preventDefault();
+      if (embedded) {
+        returnToHost();
+        return;
+      }
+      if (view === 'single') soloMode = soloMode === 'light' ? 'dark' : 'light';
+      else if (isMatrix()) soloMode = view;
+      view = 'single';
+      render();
+    });
+    window.addEventListener('message', event => {
+      if(location.protocol==='file:'?!['null','file://'].includes(event.origin):event.origin!==location.origin)return;
+      if(embedded&&event.source===parent){
+        if (event.data?.type === 'spark:start' && event.data.snapshot && typeof event.data.snapshot === 'object') {
+          adoptSync({ type: 'spark:sync', snapshot: event.data.snapshot });
+          for (const p of previews) sendSync(p, latestSync);
+        }
+        if(event.data?.type==='spark:finish')returnToHost();
+        return
+      }
+      const sender = activeWindows.get(event.source);
+      if (!sender?.frame.isConnected || sender.frame.contentWindow !== event.source) return;
+      const message = event.data;
+      if (message?.type === 'spark:ready') {
+        if (sender.ready) return;
+        sender.ready = true;
+        if (latestSync) sendSync(sender, latestSync);
+        updateStatus();
+        return;
+      }
+      if (!sender.ready || message?.type !== 'spark:sync' || !message.snapshot ||
+          typeof message.snapshot !== 'object') return;
+      adoptSync(message);
+      for (const preview of previews) {
+        if (preview !== sender) sendSync(preview, message);
+      }
+    });
+
+    for (const button of deviceButtons) button.addEventListener('click', () => {
+      const selected = button.dataset.device;
+      if (selected === device && !isMatrix()) return;
+      device = selected;
+      if (isMatrix()) view = 'pair';
+      render();
+    });
+    for (const button of viewButtons) button.addEventListener('click', () => {
+      const selected = button.dataset.view;
+      if (view === selected) return;
+      if (selected === 'single' && isMatrix()) soloMode = view;
+      view = selected;
+      render();
+    });
+    for (const button of modeButtons) button.addEventListener('click', () => {
+      if (soloMode === button.dataset.mode) return;
+      soloMode = button.dataset.mode;
+      render();
+    });
+    for (const button of homeButtons) button.addEventListener('click', () => {
+      const index = scenes.findIndex(([key]) => key === button.dataset.home);
+      if (index === sceneIndex) resetScene();
+      else pickScene(index);
+    });
+    sceneSelect.addEventListener('change', () => pickScene(scenes.findIndex(([key]) => key === sceneSelect.value)));
+    previous.addEventListener('click', () => pickScene(sceneIndex - 1));
+    next.addEventListener('click', () => pickScene(sceneIndex + 1));
+    byId('begin-case').addEventListener('click', () => {
+      const start = scenes.findIndex(([key])=>key==='intakeB');
+      if(sceneIndex===start)resetScene();else pickScene(start);
+    });
+    byId('reset').addEventListener('click', resetScene);
+    window.addEventListener('keydown', event => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.target.closest?.('select, input, textarea, [contenteditable], iframe')) return;
+      const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+      const index = sceneIndex + step;
+      if (!step || index < 0 || index >= scenes.length) return;
+      event.preventDefault();
+      pickScene(index);
+    });
+    zoom.addEventListener('click', () => {
+      enlarged = !enlarged;
+      updateZoom();
+      layout();
+    });
+    window.addEventListener('resize', scheduleLayout);
+    render();
+    new ResizeObserver(scheduleLayout).observe(stage);
+    if(embedded)parent.postMessage({type:'spark:hostReady'},'*');
+  </script>
+</body>
+</html>

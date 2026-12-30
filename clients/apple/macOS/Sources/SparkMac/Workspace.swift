@@ -359,6 +359,8 @@ final class Workspace {
         briefRead = true
         go(.today)
     }
+    var brainSource: String?
+    var brainReview: UUID?
     var selection: Set<String> = []
     var selectedMaterials: [Article] { articles.filter { selection.contains($0.id) } }
     var previewMaterials: [Article] { selection.isEmpty && !isLocal ? [evidence, Article.samples[4]] : selectedMaterials }

@@ -48,6 +48,7 @@ extension MobileSession {
     public func showService() {
         guard showsLocal else { return }
         local?.store.flush()
+        episodes?.study?.pause()
         showsLocal = false
         library?.wasOpen = false
     }

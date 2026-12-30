@@ -1,9 +1,20 @@
+import Foundation
 import Observation
+import SparkCore
 
 /// A question, deep research or report run. The library owns it, so leaving the review page does not end it.
 @MainActor @Observable final class ReviewRun {
     private(set) var pending = false
-    var step = ""
+    var brainError = ""
+    var lastBrainScope: DeepReportScope?
+    var lastVersions: ResearchVersions?
+    var lastDelivery: String?
+    var lastNotebook: String?
+    var deepSession: DeepReportSession?
+    private(set) var stepStarted = Date()
+    var step = "" {
+        didSet { stepStarted = Date() }
+    }
     var failure = ""
     let ask = ReviewAsk()
     /// Reports that are being chosen for, written, or not saved yet. The newest comes first.
