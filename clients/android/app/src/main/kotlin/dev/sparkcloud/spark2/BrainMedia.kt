@@ -111,11 +111,8 @@ internal fun ColumnScope.BrainMedia(connection: Connection, place: Place, catego
     val topics = remember(index, state?.feeds, meeting) {
         if (meeting) emptyMap() else index.podcastTopics(state?.feeds.orEmpty())
     }
-    val prefs = LocalContext.current.getSharedPreferences("brain-podcasts", android.content.Context.MODE_PRIVATE)
-    val pinKey = session.library?.root?.absolutePath?.takeIf { connection.isLocal && !meeting }
-    var pins by remember(category, connection, pinKey) {
-        mutableStateOf(pinKey?.let { prefs.getStringSet(it, emptySet()).orEmpty().toSet() }.orEmpty())
-    }
+    val pinnedShows = rememberPins(connection.isLocal && !meeting)
+    val pins = pinnedShows.names
     val pinned = place.picks.containsKey(prefix + "pinned")
     val topic = place.picks[prefix + "topic"]?.takeIf { it in topics.values }
     val caption = if (pinned) "已固定" else topic
@@ -197,10 +194,7 @@ internal fun ColumnScope.BrainMedia(connection: Connection, place: Place, catego
                                     (group.latest ?: group.shorts.firstOrNull() ?: group.overview)?.let { Meta(it.title) }
                                     topics[group.name]?.let { Meta(it) }
                                 }
-                                if (!meeting && group.name.isNotBlank()) PlainLink(if (group.name in pins) "取消固定" else "固定") {
-                                    pins = if (group.name in pins) pins - group.name else pins + group.name
-                                    if (pinKey != null) prefs.edit().putStringSet(pinKey, pins).apply()
-                                }
+                                if (!meeting) pinnedShows.Action(group.name)
                             }
                         }
                         HorizontalDivider(color = Spark.colors.rule)
@@ -275,4 +269,26 @@ internal fun PodcastScopePanel(connection: Connection, place: Place, scope: Plac
             place.over = Place.Over.Add
         }
     }
+}
+
+internal class PodcastPins(private val prefs: android.content.SharedPreferences, private val key: String?) {
+    var names by mutableStateOf(key?.let { prefs.getStringSet(it, emptySet()).orEmpty().toSet() }.orEmpty())
+        private set
+
+    @Composable
+    fun Action(name: String) {
+        if (key == null || name.isBlank()) return
+        PlainLink(if (name in names) "取消固定" else "固定") {
+            val current = prefs.getStringSet(key, emptySet()).orEmpty()
+            names = if (name in current) current - name else current + name
+            prefs.edit().putStringSet(key, names).apply()
+        }
+    }
+}
+
+@Composable
+internal fun rememberPins(local: Boolean): PodcastPins {
+    val prefs = LocalContext.current.getSharedPreferences("brain-podcasts", android.content.Context.MODE_PRIVATE)
+    val key = session.library?.root?.absolutePath?.takeIf { local }
+    return remember(prefs, key) { PodcastPins(prefs, key) }
 }

@@ -56,7 +56,7 @@ internal fun Place.Over.anchor(): Bundle? {
             if (selectedProject?.let { !Research.isOnPhone(it) } == true) return null
             box.putString("type", "materials")
             box.putString("project", selectedProject)
-            box.putString("meeting", edition)
+            box.putString(if (podcast == null) "meeting" else "podcast", edition)
             box.putBoolean("select", drafts[selectedProject]?.editing?.value ?: resumeSelection)
             box.putBundle("parent", back?.anchor())
             box.saveRows("links", links)
@@ -147,7 +147,7 @@ internal fun Bundle.detail(): Place.Over? {
             page
         }
         "materials" -> Place.Over.Materials(project, getString("meeting"), rows("links"),
-            getBundle("parent")?.detail() as? Place.Over.Evidence).also { it.resumeSelection = getBoolean("select") }
+            getBundle("parent")?.detail() as? Place.Over.Evidence, podcast = getString("podcast")).also { it.resumeSelection = getBoolean("select") }
         "feeds" -> Place.Over.Feeds().also { page ->
             page.position = FeedDesk(null, rows("feeds")).apply {
                 kind.value = getString("kind").orEmpty()

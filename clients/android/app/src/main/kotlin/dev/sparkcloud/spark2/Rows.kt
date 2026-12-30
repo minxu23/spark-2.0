@@ -395,10 +395,10 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
                         Text(marked(item.title, look.words), Modifier.semantics { item.read?.let { stateDescription = if (it) "已读" else "未读" } }, style = Spark.row,
                              fontWeight = if (item.read == true) FontWeight.Normal else FontWeight.Medium,
                              color = if (item.read == true) Spark.colors.muted else Spark.colors.ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                        val note = look.note ?: if (look.hasNote) item.lead else ""
+                        val note = look.note ?: if (look.hasNote && !Spark.colors.isCloudPalette) item.lead else ""
                         if (hit != null) Text(marked(hit.excerpt, look.words, hit.place.label), Modifier.padding(top = 3.dp), style = Spark.note, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         else if (note.isNotEmpty()) Text(note, Modifier.padding(top = 3.dp), Spark.colors.muted, style = Spark.note, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Row(Modifier.padding(top = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                        Row(Modifier.padding(top = if (Spark.colors.isCloudPalette) 4.dp else 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                             val category = item.category ?: item.kind.title
                             val origin = listOfNotNull(category.takeIf { !look.isCategorized }, "别人分享".takeIf { item.away == ShelfItem.Away.SHARED }, item.source, item.author).filter { it.isNotEmpty() }.distinct()
                             Text(origin.joinToString("，"), Modifier.weight(1f), Spark.colors.muted, style = Spark.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
