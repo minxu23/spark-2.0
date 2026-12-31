@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
@@ -69,10 +70,40 @@ internal fun BrainBlock(content: @Composable ColumnScope.() -> Unit) {
 internal val brainFirstLine = Modifier.testTag("brain-first-line")
 
 @Composable
-internal fun BrainLine(title: String, action: String? = null, modifier: Modifier = Modifier, run: () -> Unit = {}) {
+internal fun BrainLine(title: String, action: String? = null, modifier: Modifier = Modifier, focus: (() -> Unit)? = null, run: () -> Unit = {}) {
     Row(modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f).semantics { heading() }, Spark.colors.ink, style = Spark.body.copy(fontSize = 15.sp), fontWeight = FontWeight.Medium)
+        if (focus != null) {
+            FocusLink(focus)
+            if (action != null) Spacer(Modifier.width(14.dp))
+        }
         if (action != null) PlainLink(action, run)
+    }
+}
+
+internal const val FOCUS_LIMIT = 5
+
+@Composable
+internal fun Modifier.brainSearchSurface(): Modifier = this
+    .drawBehindField(Spark.colors.overview.soft, Spark.colors.rule)
+
+// Paint a 46 dp field while keeping a 48 dp touch target at normal font scale.
+private fun Modifier.drawBehindField(fill: Color, outline: Color) = drawBehind {
+    val stroke = 1.dp.toPx()
+    val radius = androidx.compose.ui.geometry.CornerRadius(13.dp.toPx())
+    val origin = androidx.compose.ui.geometry.Offset(stroke / 2, stroke * 1.5f)
+    val field = androidx.compose.ui.geometry.Size((size.width - stroke).coerceAtLeast(0f), (size.height - 3 * stroke).coerceAtLeast(0f))
+    drawRoundRect(fill, origin, field, radius)
+    drawRoundRect(outline, origin, field, radius, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+}
+
+@Composable
+internal fun FocusLink(run: () -> Unit) {
+    val tint = if (Spark.colors.isDark) Color(0xFF5EE2B6) else Color(0xFF007252)
+    Row(Modifier.clickable(role = Role.Button, onClick = run).heightIn(min = 48.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(R.drawable.brain_focus), null, Modifier.size(16.dp), tint)
+        Text("专注阅读", color = tint, style = Spark.status)
     }
 }
 
@@ -86,7 +117,7 @@ internal fun BrainToday(place: Place, edition: Edition?, due: Pair<ResearchAgend
                         empty: Boolean, first: ShelfItem?, hasPlan: Boolean, status: @Composable () -> Unit) = BrainBlock {
     val date = LocalDate.now()
     val focus = first
-    BrainLine("${date.monthValue} 月 ${date.dayOfMonth} 日", focus?.let { "专注阅读" }, brainFirstLine) { focus?.let { place.focusKey = it.key } }
+    BrainLine("${date.monthValue} 月 ${date.dayOfMonth} 日", modifier = brainFirstLine, focus = focus?.let { item -> { place.focusKey = item.key } })
     if (hasPlan && due == null && edition == null) return@BrainBlock
     if (empty && due == null && edition == null) {
         Spacer(Modifier.height(42.dp))
@@ -133,17 +164,21 @@ internal fun BrainToday(place: Place, edition: Edition?, due: Pair<ResearchAgend
 }
 
 @Composable
-internal fun BrainShelfHead(place: Place, facets: ShelfFacets?, local: Boolean) = BrainBlock {
+internal fun BrainShelfHead(place: Place, facets: ShelfFacets?, local: Boolean, items: List<ShelfItem>) = BrainBlock {
     BrainLine(facets?.let { if (it.total == 0) "暂无资料" else "%,d 篇".format(java.util.Locale.CHINA, it.total) } ?: "书架",
-        if (local) "选材" else null, brainFirstLine) { place.over = Place.Over.Materials() }
-    Row(Modifier.fillMaxWidth().background(Spark.colors.soft, RoundedCornerShape(14.dp))
-        .border(1.dp, Spark.colors.rule, RoundedCornerShape(14.dp)).clickable(role = Role.Button) { place.search() }
-        .heightIn(min = 48.dp).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        if (local) "选材" else null, brainFirstLine, focus = if (items.isEmpty()) null else ({ place.startShelfFocus(items) })) { place.over = Place.Over.Materials() }
+}
+
+@Composable
+internal fun BrainShelfSearch(place: Place, local: Boolean) {
+    val inset = Blue.margin - if (place.shape == Shape.OPEN) 10.dp else 0.dp
+    Row(Modifier.widthIn(max = Blue.widest).fillMaxWidth().padding(horizontal = inset).brainSearchSurface().clickable(role = Role.Button) { place.search() }
+        .heightIn(min = 48.dp).padding(horizontal = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Icon(painterResource(R.drawable.search), null, Modifier.size(18.dp), Spark.colors.muted)
         Text("搜索标题、正文或来源", Modifier.weight(1f), color = Spark.colors.muted, style = Spark.note)
         if (local) PlainLink("筛选与排序") { place.search(filtering = true) }
     }
-    ShelfCategories("") { category -> place.open(ShelfFilter(category = category)) }
+    BrainBlock { ShelfCategories("") { category -> place.open(ShelfFilter(category = category)) } }
 }
 
 internal val shelfCategories = listOf("", "剪藏", "随手记", "播客", "会议", "论文", "信息", "简报")
@@ -237,7 +272,15 @@ internal fun BrainRail(place: Place, shelf: @Composable () -> Unit) {
 
 @Composable
 internal fun FocusReading(place: Place, connection: Connection, items: List<ShelfItem>, close: () -> Unit = { place.focusKey = null }) {
-    val index = items.indexOfFirst { it.key == place.focusKey }.coerceAtLeast(0)
+    val index = items.indexOfFirst { it.key == place.focusKey }
+    if (index < 0) {
+        androidx.activity.compose.BackHandler(enabled = place.open == null && place.over == null && place.find == null) { close() }
+        BrainBlock {
+            Meta("这篇文章已不在当前列表中。")
+            PlainLink("返回列表", close)
+        }
+        return
+    }
     val current = items[index]
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
     val row = remember(current, stamp) { connection.merged(current) }

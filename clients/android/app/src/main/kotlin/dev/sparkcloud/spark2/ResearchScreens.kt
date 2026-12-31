@@ -647,6 +647,7 @@ internal fun ReviewResearchScreen(over: Place.Over.Review, place: Place, close: 
             if (local) {
                 if (timing == null && form.originalVersion.value == null) {
                     CycleComparison.read(one.text("reason"))?.let {
+                        if (draft == one.text("statement")) Text(draft, style = Spark.heading, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         Meta("当前版本 · " + it.scope)
                         CycleChart(it.chart)
                     }

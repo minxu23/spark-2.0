@@ -288,7 +288,7 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
         list.reload("", order = order)
         rows.scrollToItem(0)
     }
-    val focused = state.items.take(5)
+    val focused = state.items.take(FOCUS_LIMIT)
     if (place.focusKey != null && focused.isNotEmpty() && state.filter == part) {
         FocusReading(place, connection, focused)
         return
@@ -306,9 +306,9 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
             }
             if (bySource) return@Column InformationSources(connection, place)
         }
-        Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Row(Modifier.widthIn(max = Blue.listWidth).fillMaxWidth().padding(horizontal = Blue.margin).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text(if (state.filter == part && part.paperFormat == null) facets.value?.let { count(part, it) }.orEmpty() else "", color = Spark.colors.muted, style = Spark.status)
-            if (state.filter == part && focused.isNotEmpty()) PlainLink("专注阅读") { place.focusKey = focused.first().key }
+            if (state.filter == part && focused.isNotEmpty()) FocusLink { place.focusKey = focused.first().key }
             ListMenu(connection, list, place, work, rows)
         }
         if (connection.isLocal && part.category == "论文") {
@@ -365,7 +365,7 @@ private fun SearchScreen(connection: Connection, place: Place, find: Place.Find,
     val work = remember(list) { RowWork() }
     val words = find.words.trim()
     var opened by remember { mutableStateOf<List<ShelfItem>>(emptyList()) }
-    val focus = state.items.take(5)
+    val focus = state.items.take(FOCUS_LIMIT)
     if (inShelf && find.focused && focus.isNotEmpty()) {
         BackHandler(!covered && place.open == null) { find.focused = false; place.focusKey = null }
         FocusReading(place, connection, focus) { find.focused = false; place.focusKey = null }
@@ -387,7 +387,7 @@ private fun SearchScreen(connection: Connection, place: Place, find: Place.Find,
                 if (state.hasMore || state.isCut) "以上" else "" else "书架"
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
                 Text(if (recent) "书架" else count, Modifier.weight(1f), style = Spark.note)
-                if (!recent && state.query == words && !state.loading && focus.isNotEmpty()) PlainLink("专注阅读") {
+                if (!recent && state.query == words && !state.loading && focus.isNotEmpty()) FocusLink {
                     place.focusKey = focus.first().key
                     find.focused = true
                 }
@@ -463,10 +463,13 @@ internal fun SearchCapsule(words: String, change: (String) -> Unit, hint: String
         keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
     ) { input ->
         val empty = words.isEmpty()
-        Row(Modifier.fillMaxWidth().clip(CircleShape).background(Spark.colors.side)
-            .heightIn(min = Blue.BAR.dp).padding(start = 16.dp, end = if (empty) 16.dp else 0.dp),
-            Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            Icon(painterResource(R.drawable.search), null, Modifier.size(21.dp), Spark.colors.muted)
+        val compact = Spark.colors.isCloudPalette
+        val field = if (compact) Modifier.brainSearchSurface()
+        else Modifier.clip(CircleShape).background(Spark.colors.side)
+        Row(Modifier.fillMaxWidth().then(field)
+            .heightIn(min = if (compact) 48.dp else Blue.BAR.dp).padding(start = if (compact) 10.dp else 16.dp, end = if (!empty) 0.dp else if (compact) 10.dp else 16.dp),
+            Arrangement.spacedBy(if (compact) 8.dp else 10.dp), Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.search), null, Modifier.size(if (compact) 18.dp else 21.dp), Spark.colors.muted)
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 if (empty) Text(hint, color = Spark.colors.muted, style = Spark.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 input()

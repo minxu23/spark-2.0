@@ -210,7 +210,7 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
     LaunchedEffect(isDone, stamp) { if (isDone) connection.list(LATER).let { if (!it.state.value.loaded || it.isStale) it.reload() } }
     val isEmpty = shown.loaded && shown.items.isEmpty()
     val focusItems = remember(begun, edition, shown.items) {
-        (begun + listOfNotNull(edition?.item) + shown.items).distinctBy { it.key }.take(5)
+        (begun + listOfNotNull(edition?.item) + shown.items).distinctBy { it.key }.take(FOCUS_LIMIT)
     }
     // A library of its own is read at once. Its rows are not shown one by one first.
     val news: List<Arrival> = arrived ?: if (connection.isLocal) emptyList() else shown.items.map { Arrival.Article(it) }
@@ -397,46 +397,59 @@ fun ShelfOverview(connection: Connection, place: Place, covered: Boolean) {
     LaunchedEffect(list, order, stamp, brain) {
         if (brain && (!list.answers("", order) || list.isStale)) list.reload("", order)
     }
+    val shelfState by list.state.collectAsStateWithLifecycle()
+    val candidates = if (brain && shelfState.loaded && shelfState.query.isEmpty()) shelfState.items else emptyList()
+    if (brain && place.shelfQueue.isNotEmpty() && place.focusKey != null) {
+        if (shelfState.loading || !shelfState.loaded && shelfState.problem == null) {
+            BackHandler(!covered && place.open == null) { place.focusKey = null }
+            Working("正在读取…")
+        }
+        else FocusReading(place, connection, place.shelfQueue.mapNotNull { key -> candidates.firstOrNull { it.key == key } })
+        return
+    }
     BluePage(place.shelfRows, covered, "书架", buttons) {
         if (brain) {
-            Rows(connection, list, place, place.shelfRows, Modifier.fillMaxSize(), today = false, work = work,
-                covered = covered, reload = { list.reload("", order); connection.facets.load(); connection.refreshGuests() },
-                empty = { Note("资料库还是空的。", "收录第一篇") { place.over = Place.Over.Add } },
-                show = { place.shelf = it.key }, groupByDay = (LocalContext.current.applicationContext as SparkApp).look.shelfByDay,
-                above = {
-                    item("brain-head") {
-                        BrainShelfHead(place, facets, connection.isLocal)
-                        BrainBlock {
-                            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                                PlainLink("全部资料") { place.open(ShelfFilter()) }
-                                PlainLink("收藏与分类") { place.libraryExpanded = !place.libraryExpanded }
-                                ListMenu(connection, list, place, work, place.shelfRows)
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                BrainShelfHead(place, facets, connection.isLocal, candidates)
+                Rows(connection, list, place, place.shelfRows, Modifier.weight(1f), today = false, work = work,
+                    covered = covered, reload = { list.reload("", order); connection.facets.load(); connection.refreshGuests() },
+                    empty = { Note("资料库还是空的。", "收录第一篇") { place.over = Place.Over.Add } },
+                    show = { place.shelf = it.key }, groupByDay = (LocalContext.current.applicationContext as SparkApp).look.shelfByDay,
+                    above = {
+                        item("brain-head") {
+                            BrainShelfSearch(place, connection.isLocal)
+                            BrainBlock {
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                    PlainLink("全部资料") { place.open(ShelfFilter()) }
+                                    PlainLink("收藏与分类") { place.libraryExpanded = !place.libraryExpanded }
+                                    ListMenu(connection, list, place, work, place.shelfRows)
+                                }
                             }
                         }
-                    }
-                    if (place.libraryExpanded || facets?.total == 0) item("library-links") {
-                        Card {
-                            if (lists != null) {
-                                CardRow("星标", "${lists.starred}篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.STARRED)) }
-                                CardRow("稍后再读", "${lists.later}篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.LATER)) }
+                        if (place.libraryExpanded || facets?.total == 0) item("library-links") {
+                            Card {
+                                if (lists != null) {
+                                    CardRow("星标", "${lists.starred}篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.STARRED)) }
+                                    CardRow("稍后再读", "${lists.later}篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.LATER)) }
+                                }
+                                if (connection.isLocal) {
+                                    CardRow("保险箱", if (locked.isOpen) "已打开" else "已锁定") { place.over = Place.Over.Vault }
+                                    CardRow("主题", topics?.toString().orEmpty()) { place.look(Side.Topics) }
+                                }
+                                facets?.categories?.filter { it.name !in LISTED + GATHERED }?.forEach { entry ->
+                                    val filter = ShelfFilter(category = entry.name.ifEmpty { ShelfFilter.UNCATEGORIZED })
+                                    CardRow(filter.title, "${entry.count}篇") { place.open(filter) }
+                                }
+                                CardRow("报告") { place.open(ShelfFilter(category = "报告")) }
+                                if (cloud != null) CardRow("云端", cloud) { place.open(ShelfFilter(list = ShelfFilter.Collected.CLOUD)) }
+                                if (cloud != null || (lists?.shared ?: 0) > 0) CardRow("别人分享") { place.open(ShelfFilter(list = ShelfFilter.Collected.SHARED)) }
+                                if (square != null) CardRow("公共订阅与广场") { place.look(Side.Public.LATEST) }
+                                CardRow("废纸篓", isLast = true) { place.over = Place.Over.Trash }
                             }
-                            if (connection.isLocal) {
-                                CardRow("保险箱", if (locked.isOpen) "已打开" else "已锁定") { place.over = Place.Over.Vault }
-                                CardRow("主题", topics?.toString().orEmpty()) { place.look(Side.Topics) }
-                            }
-                            facets?.categories?.filter { it.name !in LISTED + GATHERED }?.forEach { entry ->
-                                val filter = ShelfFilter(category = entry.name.ifEmpty { ShelfFilter.UNCATEGORIZED })
-                                CardRow(filter.title, "${entry.count}篇") { place.open(filter) }
-                            }
-                            CardRow("报告") { place.open(ShelfFilter(category = "报告")) }
-                            if (cloud != null) CardRow("云端", cloud) { place.open(ShelfFilter(list = ShelfFilter.Collected.CLOUD)) }
-                            if (cloud != null || (lists?.shared ?: 0) > 0) CardRow("别人分享") { place.open(ShelfFilter(list = ShelfFilter.Collected.SHARED)) }
-                            if (square != null) CardRow("公共订阅与广场") { place.look(Side.Public.LATEST) }
-                            CardRow("废纸篓", isLast = true) { place.over = Place.Over.Trash }
                         }
-                    }
-                    if (!connection.isLocal) item("offline") { ShelfOfflineEntry(connection, place, state.problem != null) }
-                })
+                        if (!connection.isLocal) item("offline") { ShelfOfflineEntry(connection, place, state.problem != null) }
+                    })
+            }
         } else PullToRefreshBox(pulled, {
             pulled = true
             scope.launch { try { connection.facets.load(); connection.refreshGuests() } finally { pulled = false } }

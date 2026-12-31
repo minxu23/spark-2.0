@@ -171,10 +171,23 @@ class Place {
 
     var tab by mutableStateOf(Tab.TODAY)
     var informationScope by mutableStateOf<InformationScope>(InformationScope.All)
+    internal var shelfQueue by mutableStateOf(emptyList<ShelfItem.Key>())
+        private set
+
+    internal fun startShelfFocus(items: List<ShelfItem>) {
+        shelfQueue = items.take(FOCUS_LIMIT).map { it.key }
+        focusKeys[Tab.SHELF] = shelfQueue.firstOrNull() ?: return
+    }
+
     private val focusKeys = mutableStateMapOf<Tab, ShelfItem.Key>()
     var focusKey: ShelfItem.Key?
         get() = focusKeys[tab]
-        set(value) { if (value == null) focusKeys.remove(tab) else focusKeys[tab] = value }
+        set(value) {
+            if (value == null) {
+                focusKeys.remove(tab)
+                if (tab == Tab.SHELF) shelfQueue = emptyList()
+            } else focusKeys[tab] = value
+        }
     var today by mutableStateOf<ShelfItem.Key?>(null)
     class Tracker(val page: TrackPage, val key: ShelfItem.Key? = null) {
         var settings by mutableStateOf(false)
@@ -445,6 +458,10 @@ class Place {
         }
         // What came from a service is not there after a new start.
         fun put(name: String, key: ShelfItem.Key?) = key?.takeIf { !it.isAway }?.let { box.putStringArray(name, arrayOf(it.kind.name, it.id)) }
+        if (shelfQueue.isNotEmpty() && finds[Tab.SHELF] == null) {
+            put("shelfFocus", focusKeys[Tab.SHELF])
+            shelfQueue.forEachIndexed { index, item -> put("shelfFocus$index", item) }
+        }
         for ((key, query) in finds) detailSearches[query]?.let { origin ->
             val prefix = "origin-${key.name}"
             box.putBundle(prefix, origin.page.anchor())
@@ -509,6 +526,11 @@ class Place {
         fun key(name: String) = box.getStringArray(name)?.let { (kind, id) -> ShelfItem.Key(ResourceKind.valueOf(kind), id) }
         today = key("today")
         shelf = key("shelf")
+        val queue = (0 until FOCUS_LIMIT).mapNotNull { key("shelfFocus$it") }
+        key("shelfFocus")?.takeIf { it in queue }?.let {
+            shelfQueue = queue
+            focusKeys[Tab.SHELF] = it
+        }
         review = key("review")
         talking = box.getStringArray("talks")?.let { Talk(Tab.valueOf(it[0]), it[1].ifEmpty { null }, it.getOrNull(2) == "tidy") }
         quote = box.getStringArray("quote")?.let { (article, mark) -> article to mark }
@@ -687,6 +709,7 @@ class Place {
 
     fun open(filter: ShelfFilter?) {
         focusKeys.remove(Tab.SHELF)
+        shelfQueue = emptyList()
         part = filter
         cloudCategory = ""
         choice.picked = null
