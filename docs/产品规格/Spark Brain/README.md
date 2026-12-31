@@ -1,6 +1,6 @@
 # Spark Brain
 
-[架构演示稿](Spark%20Brain.html)　·　[统一开发计划](后续规划.md)　·　[能力清单](能力清单.md)　·　[证据质量与开源选型](../../../reports/Spark%20Brain%20证据质量与开源选型.md)　·　[原生代码](../../../clients/apple/Shared/Sources/SparkCore/SparkBrain.swift)　·　[测试](../../../clients/apple/Shared/Tests/SparkCoreTests/SparkBrainTests.swift)
+[架构演示稿](Spark%20Brain.html)　·　[统一开发计划](后续规划.md)　·　[能力清单](能力清单.md)　·　[已否决方案清单](已否决方案清单.md)　·　[证据质量与开源选型](../../../reports/Spark%20Brain%20证据质量与开源选型.md)　·　[原生代码](../../../clients/apple/Shared/Sources/SparkCore/SparkBrain.swift)　·　[测试](../../../clients/apple/Shared/Tests/SparkCoreTests/SparkBrainTests.swift)
 
 **每收录一篇文章，Spark 都应该能告诉我，它和已有知识有什么关系，带来了什么新证据，过去的哪些判断值得改变。**
 

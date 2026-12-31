@@ -27,7 +27,7 @@ extension ResearchPipeline {
             // Only redundant footnotes at a punctuation boundary may be normalized.
             // Never derive evidence from the prose or discard an unlisted reference.
             let refs = evidence
-            text = original.replacing(/\[E([1-9][0-9]*)\](?=\[E|[ \t]*[。，、；：！？,.!;?]|[ \t]*$)/) { match in
+            text = original.replacing(/\[E([1-9][0-9]*)\](?=\[E|[ \t]*[。，、；：！？—,.!;?]|[ \t]*$)/) { match in
                 guard let n = Int(match.1), refs.contains(n) else { return String(match.0) }
                 return ""
             }.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -131,6 +131,8 @@ extension ResearchPipeline {
         let passages = corpus.batches.flatMap { $0 }
         guard !question.isEmpty, !passages.isEmpty else { throw ResearchFailure("需要研究问题及已授权材料。") }
         traceStart(passages)
+        if policy == .atomic { return try await atomicReport(passages,ask:ask,progress:progress) }
+        if policy == .directed || policy == .convergent { return try await directedReport(passages,ask:ask,progress:progress) }
         let originals = tracePassages
         func evidence(_ ids:[Int]) -> String {
             ids.compactMap { originals[$0]?.citation }.joined(separator:"\n")
@@ -211,7 +213,10 @@ extension ResearchPipeline {
                     for i in stride(from:0,to:entries.count,by:4) {
                         let group = entries[i..<min(i+4,entries.count)]
                         if group.count == 1 { reduced.append(group.first!); continue }
-                        reduced.append(try await request(stage,"综合各批笔记。保留关键反例、分歧和待核条件。"+schema,
+                        reduced.append(try await request(stage,"""
+                            综合各批笔记。按影响结论的争议点合并同类项，避免逐篇重抄。保留关键反例、分歧和待核条件。
+                            每条优先写判断、适用范围和最强反例，标注各自的原段号。建议 12 至 18 条，每条约 120 字，宁可少写背景也不删反例。
+                            """ + schema,
                             group.joined(separator:"\n"),ask,progress,detail:"汇合各批",validate:memo))
                     }
                     entries = reduced

@@ -137,6 +137,9 @@ public struct ResearchTrace: Codable, Sendable, Equatable {
     public internal(set) var resolutions: [ResearchPipeline.Resolution]?
     public internal(set) var deliveries = [Delivery]()
     public internal(set) var retained = [Int]()
+    public internal(set) var origins:[Int:Origin]?
+    public internal(set) var locations:[Int:Location]?
+    public internal(set) var followUps:[Search]?
     public internal(set) var windows = [Window]()
     public struct Window: Codable, Sendable, Equatable {
         public let id, source, paragraph, offset, length: Int

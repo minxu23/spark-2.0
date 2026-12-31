@@ -25,6 +25,8 @@ public struct BrainTopicPage: Sendable {
         public let shared: [[Int]]
         public let parts: [ResearchTrace.Support]
         public let coverageComplete: Bool
+        public var confidence: ResearchVersions.ConfidenceGrade? = nil
+        public var counterAnchors: [ResearchVersions.SentenceAnchor]? = nil
         /// A lost set is a reason to check, not proof that the assertion is false.
         public func unsupported(removing removed:Set<Int>) -> [Int] {
             let unavailable = removed.union(invalid)
@@ -124,13 +126,15 @@ public struct BrainTopicPage: Sendable {
             }
             entries.append(Entry(claim:claim,affected:false,groups:ordered(groups),unknown:unknown,
                                  invalid:invalid,shared:ordered(shared).filter { $0.count > 1 },
-                                 parts:proof ?? [],coverageComplete:proof != nil))
+                                 parts:proof ?? [],coverageComplete:proof != nil,
+                                 confidence:match?.confidence,counterAnchors:match?.counterAnchors))
         }
         let impacted = item.versions?.current?.affected(by:invalidated) ?? invalidated
         self.impacted = impacted
         self.entries = entries.map {
             Entry(claim:$0.claim,affected:impacted.contains($0.id),groups:$0.groups,unknown:$0.unknown,
-                  invalid:$0.invalid,shared:$0.shared,parts:$0.parts,coverageComplete:$0.coverageComplete)
+                  invalid:$0.invalid,shared:$0.shared,parts:$0.parts,coverageComplete:$0.coverageComplete,
+                  confidence:$0.confidence,counterAnchors:$0.counterAnchors)
         }
         self.counterpoints = item.trace?.resolutions ?? []
         var pending = item.versions?.current?.pending ?? []

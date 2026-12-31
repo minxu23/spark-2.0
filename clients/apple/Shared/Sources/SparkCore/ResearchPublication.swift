@@ -7,7 +7,7 @@ extension ResearchPipeline {
         let chapters: [Int]
         var targets: [String]? = nil
 
-        func located(in version:Journal.Version, visible:String, lead:String) -> Bool {
+        func located(in version:Journal.Version, visible:String, lead:String, unique:Bool = false) -> Bool {
             guard status == "revise" else { return targets?.isEmpty != false }
             let numbers = chapters.isEmpty ? [0] : chapters
             guard let targets, targets.count == numbers.count, Set(numbers).count == numbers.count else { return false }
@@ -19,6 +19,7 @@ extension ResearchPipeline {
                 } else if let chapter = version.sections.first(where:{ $0.number == number }) {
                     fields = [chapter.title] + chapter.items.map(\.text)
                 } else { return false }
+                if unique && number != 0 && fields.filter({ $0.contains(quote) }).count != 1 { return false }
                 guard !quote.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, quote.count <= 120,
                       visible.contains(quote), fields.contains(where:{ $0 == quote || (quote.count >= 4 && $0.contains(quote)) }) else { return false }
             }
@@ -50,13 +51,14 @@ extension ResearchPipeline {
                       Set(result.chapters).isSubset(of:chapters),result.status != "pass" || result.chapters.isEmpty else {
                     throw ResearchFailure("按给定章节和复核结果填写。")
                 }
-                guard result.located(in:version,visible:text,lead:lead) else {
-                    throw ResearchFailure("退修必须定位到待交付文字。只在内部线索中出现的内容不能作为改稿对象，请按本轮实际交付稿重审。")
+                guard result.located(in:version,visible:text,lead:lead,unique:policy == .directed) else {
+                    throw ResearchFailure("退修须唯一定位到待交付的原句或标题，短引有歧义时请加长。只在内部线索中出现的内容不能作为改稿对象，请按本轮实际交付稿重审。")
                 }
                 return result
             }
         }
-        let base = scope+"\n内部核查线索（不交付，不可退修）\n"+challenge+"\n以下才是本期交付内容\n待核摘要和洞见\n"+lead+"\n已逐项复核正文\n"
+        let provenance = policy == .directed ? relationships(version.sections.flatMap(\.items)) : ""
+        let base = scope+provenance+"\n内部核查线索（不交付，不可退修）\n"+challenge+"\n以下才是本期交付内容\n待核摘要和洞见\n"+lead+"\n已逐项复核正文\n"
         let used = Set(version.lead.flatMap(\.dependencies))
         let focus = version.sections.flatMap(\.items).filter { used.contains($0.id) }
         var full = base+body

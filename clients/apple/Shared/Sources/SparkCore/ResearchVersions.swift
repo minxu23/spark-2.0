@@ -5,6 +5,17 @@ public struct ResearchVersions: Codable, Sendable {
     public enum Status: String, Codable, Sendable {
         case draft = "研究草稿", partial = "阶段报告", published = "正式报告"
     }
+    public enum ConfidenceGrade: String, Codable, Sendable {
+        case verified = "已核实", conditional = "有条件推论", contested = "存在未决反证"
+    }
+    public struct SentenceAnchor: Codable, Sendable, Equatable, Hashable {
+        public let passage: Int
+        public let sentence: Int
+        public init(passage: Int, sentence: Int) {
+            self.passage = passage
+            self.sentence = sentence
+        }
+    }
     public struct Item: Codable, Sendable, Equatable {
         public let id: String
         public let section: Int
@@ -13,8 +24,30 @@ public struct ResearchVersions: Codable, Sendable {
         public let evidence: [Int]
         public let dependencies: [String]
         public let revision: Int
+        public var observations: [String]? = nil
+        public var analysis: String? = nil
+        public var anchors: [SentenceAnchor]? = nil
+        public var counterAnchors: [SentenceAnchor]? = nil
+        public var confidence: ConfidenceGrade? = nil
 
-        var line: String { "【\(kind)】\(text) " + evidence.map { "[E\($0)]" }.joined() }
+        public init(id: String, section: Int, kind: String, text: String, evidence: [Int],
+                    dependencies: [String], revision: Int, observations: [String]? = nil,
+                    analysis: String? = nil, anchors: [SentenceAnchor]? = nil,
+                    counterAnchors: [SentenceAnchor]? = nil, confidence: ConfidenceGrade? = nil) {
+            self.id = id; self.section = section; self.kind = kind; self.text = text
+            self.evidence = evidence; self.dependencies = dependencies; self.revision = revision
+            self.observations = observations; self.analysis = analysis
+            self.anchors = anchors; self.counterAnchors = counterAnchors; self.confidence = confidence
+        }
+
+        var line: String {
+            let base = "【\(kind)】\(text) " + evidence.map { "[E\($0)]" }.joined()
+            if confidence == .contested {
+                let refs = Set((counterAnchors ?? []).map(\.passage)).sorted().map { "[E\($0)]" }.joined()
+                return base + (refs.isEmpty ? "（存在未决反证）" : "（存在未决反证：\(refs)）")
+            }
+            return base
+        }
         var proof: String { id + " " + line }
     }
     public struct Section: Codable, Sendable {
@@ -64,6 +97,8 @@ public struct ResearchVersions: Codable, Sendable {
         public let result: String
         public let closed: Bool
     }
+    public internal(set) var propositions:[Proposition]?
+    public internal(set) var omissions:[Omission]?
     public var versions: [Version] = []
     public var issues: [Issue] = []
     public var conditionReviews: [ConditionReview]?
