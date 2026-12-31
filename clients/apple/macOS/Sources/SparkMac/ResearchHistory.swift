@@ -407,6 +407,11 @@ struct ResearchHistory: View {
         candidates = selection.candidates.filter { !cloud || loaded.contains($0.article.id) }.map {
             Candidate(article:$0.article, key:$0.key, claims:$0.claims, target:jobs.target(.report), excerpt:$0.passage)
         }
+        if let preferred, approval == nil, let match = candidates.first(where: { $0.article.id == preferred }) {
+            alsoDiscover = false
+            approval = match
+            workspace.brainSource = nil
+        }
     }
     private func discover(_ review:ResearchArchive.Review) {
         guard let note = notes.first(where:{ $0.id == selected }),

@@ -18,6 +18,7 @@ struct DeepReportScope: Equatable {
     var policy: ResearchPipeline.ReviewPolicy = .baseline
     var parallelReading = false
     var parallelBatches = false
+    var lightweightCards = false
     var retrieval: ResearchTrace.Selection?
     var tracking = false
     var branchReview: UUID?
@@ -61,7 +62,7 @@ struct DeepReportScope: Equatable {
     }
 
     @MainActor static func capture(_ workspace: Workspace, jobs: LibraryJobs, question: String,
-                                   ids: [String], separateReviewer: Bool, chapterLimit: Int = 9, references: [ResearchReference] = [], archive: Bool = false, tracking: Bool = false, branchReview: UUID? = nil, parent: UUID? = nil, standbyRole: ModelRole? = nil, vaultIDs: Set<String> = [], assessments: [String:[Int:String]] = [:], retrieval: ResearchTrace.Selection? = nil, policy: ResearchPipeline.ReviewPolicy = .baseline, parallelReading:Bool = false, parallelBatches:Bool = false) -> Self? {
+                                   ids: [String], separateReviewer: Bool, chapterLimit: Int = 9, references: [ResearchReference] = [], archive: Bool = false, tracking: Bool = false, branchReview: UUID? = nil, parent: UUID? = nil, standbyRole: ModelRole? = nil, vaultIDs: Set<String> = [], assessments: [String:[Int:String]] = [:], retrieval: ResearchTrace.Selection? = nil, policy: ResearchPipeline.ReviewPolicy = .baseline, parallelReading:Bool = false, parallelBatches:Bool = false, lightweightCards:Bool = false) -> Self? {
         guard let library = workspace.local,
               (try? LibraryLocation(library.location.folder)) == library.location else { return nil }
         let index = Dictionary(workspace.articles.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -75,7 +76,7 @@ struct DeepReportScope: Equatable {
         return Self(generation: library.generation, selection: workspace.selection, chapterLimit: chapterLimit, question: question,
                     materials: items.map { .init($0, localLibrary: true) },
                     targets: .init(planner: separateReviewer ? jobs.target(.planner) : nil,
-                                   response: jobs.target(.report)), references:references, archive:archive, vaultIDs:vaultIDs, assessments:assessments.filter { vaultIDs.contains($0.key) }, policy:policy, parallelReading:parallelReading, parallelBatches:parallelBatches, retrieval:retrieval, tracking:tracking, branchReview:branchReview, parent:parent,
+                                   response: jobs.target(.report)), references:references, archive:archive, vaultIDs:vaultIDs, assessments:assessments.filter { vaultIDs.contains($0.key) }, policy:policy, parallelReading:parallelReading, parallelBatches:parallelBatches, lightweightCards:lightweightCards, retrieval:retrieval, tracking:tracking, branchReview:branchReview, parent:parent,
                     critic:separateReviewer ? jobs.target(.quality) : nil, editor:separateReviewer ? jobs.target(.answer) : nil,
                     standbyRole:standbyRole,standby:standbyRole.map { jobs.target($0) })
     }
@@ -83,7 +84,7 @@ struct DeepReportScope: Equatable {
     @MainActor func validate(_ workspace: Workspace, jobs: LibraryJobs) throws {
         try Task.checkCancellation()
         guard allowed, Self.capture(workspace, jobs: jobs, question: question, ids: materials.map(\.id),
-                                    separateReviewer: targets.planner != nil, chapterLimit: chapterLimit, references:references, archive:archive, tracking:tracking, branchReview:branchReview, parent:parent, standbyRole:standbyRole, vaultIDs:vaultIDs, assessments:assessments, retrieval:retrieval, policy:policy, parallelReading:parallelReading, parallelBatches:parallelBatches) == self else {
+                                    separateReviewer: targets.planner != nil, chapterLimit: chapterLimit, references:references, archive:archive, tracking:tracking, branchReview:branchReview, parent:parent, standbyRole:standbyRole, vaultIDs:vaultIDs, assessments:assessments, retrieval:retrieval, policy:policy, parallelReading:parallelReading, parallelBatches:parallelBatches, lightweightCards:lightweightCards) == self else {
             throw ResearchFailure("资料、权限、选材或模型已改变。任务已停止，请重新确认。")
         }
     }
@@ -131,14 +132,24 @@ struct DeepReportScope: Equatable {
         }
         // Both inputs are independent. Keep local and custom transports serial.
         let overlap = scope.canOverlap
-        let report = try await pipeline.runTeam(team,directory:folder,identity:identity,updating:previous,sourceIDs:ids,
-                                               parallelReading:overlap,parallelBatches:scope.canBatch,send: { name,request in
-            try self.scope.validate(workspace, jobs: jobs)
-            guard let target = channels.first(where: { $0.description == name }) else { throw LibraryIssue.changed }
-            let answer = try await self.send(target,request)
-            try self.scope.validate(workspace, jobs: jobs)
-            return answer
-        }, progress: progress)
+        let report: ResearchPipeline.Report
+        if scope.lightweightCards && scope.tracking {
+            report = try await ResearchPipeline.buildTopicCards(question: scope.question, corpus: pipeline.corpus, maxCards: 8, ask: { request in
+                try self.scope.validate(workspace, jobs: jobs)
+                let answer = try await self.send(channels[1], request)
+                try self.scope.validate(workspace, jobs: jobs)
+                return answer
+            }, progress: progress)
+        } else {
+            report = try await pipeline.runTeam(team,directory:folder,identity:identity,updating:previous,sourceIDs:ids,
+                                                parallelReading:overlap,parallelBatches:scope.canBatch,send: { name,request in
+                try self.scope.validate(workspace, jobs: jobs)
+                guard let target = channels.first(where: { $0.description == name }) else { throw LibraryIssue.changed }
+                let answer = try await self.send(target,request)
+                try self.scope.validate(workspace, jobs: jobs)
+                return answer
+            }, progress: progress)
+        }
         try scope.validate(workspace, jobs: jobs)
         let index = report.citedSources.sorted().map { i in
             if i > scope.materials.count {
@@ -207,6 +218,7 @@ struct DeepReportSheet: View {
     @State private var sectionRoutes = false
     @State private var parallelReading = false
     @State private var parallelBatches = false
+    @State private var lightweightCards = false
     @State private var reviewPolicy = ResearchPipeline.ReviewPolicy.baseline
     @State private var retrievalIndex: ResearchIndex?
     @State private var scanCoverage: TopicSearch.Coverage?
@@ -245,7 +257,7 @@ struct DeepReportSheet: View {
         initialIDs = ids
         orderedBase = update?.orderedIDs ?? []
         _chosen = State(initialValue:ids)
-        _reviewPolicy = State(initialValue:prior?.policy ?? .baseline)
+        _reviewPolicy = State(initialValue:prior?.policy ?? ((update?.tracking ?? true) ? .atomic : .baseline))
         _parallelBatches = State(initialValue:prior?.parallelBatches ?? false)
         _parallelReading = State(initialValue:prior?.parallelReading ?? false)
         _retrieval = State(initialValue:prior?.retrieval)
@@ -289,7 +301,7 @@ struct DeepReportSheet: View {
         let topic = tracking, full = tracking && wholeVault
         let library = workspace.local
         let expand = full && followup
-        let titles = questionRoutes, sections = sectionRoutes
+        let titles = questionRoutes, sections = sectionRoutes, directed = reviewPolicy == .directed
         let target = jobs.target(.report)
         let counter = separate ? jobs.target(.quality) : target
         searchTask = Task {
@@ -318,13 +330,22 @@ struct DeepReportSheet: View {
                     }
                     let index = try await ResearchIndex.build(candidates, previous:retrievalIndex, inspection:coverage?.inspection ?? .init())
                     nextIndex = index
+                    var hybridBoost = [Article]()
+                    if let library, let dbFolder = try? ResearchFiles.folder(library.location) {
+                        let persistent = BrainPersistentIndex(folder: dbFolder)
+                        if (try? await persistent.sync(articles: candidates, hidden: hidden)) != nil,
+                           let hits = try? await persistent.hybridSearch(query, limit: 12) {
+                            let byID = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                            hybridBoost = hits.compactMap { byID[$0.docID] }
+                        }
+                    }
                     let result: ResearchRetrieval.Selection
                     if expand {
                         let study = try await ResearchRetrieval.investigate(query, index:index, coordinator:{ prompt, context in
                             try await LocalTasks.ask(prompt,context:context,model:target.model,reportOutput:6144)
                         }, critic:{ prompt, context in
                             try await LocalTasks.ask(prompt,context:context,model:counter.model,reportOutput:4096)
-                        },questionRoutes:titles,sectionRoutes:sections,previewSelection:{ plan, rows in
+                        },questionRoutes:titles,sectionRoutes:sections,directed:directed,previewSelection:{ plan, rows in
                             guard !Task.isCancelled, tracking && wholeVault && followup, questionRoutes == titles, sectionRoutes == sections,
                                   query == question.trimmingCharacters(in:.whitespacesAndNewlines),
                                   library?.generation == workspace.local?.generation,
@@ -359,7 +380,9 @@ struct DeepReportSheet: View {
                         result = try await ResearchRetrieval.select(query, index:index, limit:12)
                     }
                     questions = (result.plan + result.checks).map(\.question)
-                    matches = result.suggestions.map(\.article)
+                    let baseMatches = result.suggestions.map(\.article)
+                    let baseIDs = Set(baseMatches.map(\.id))
+                    matches = baseMatches + hybridBoost.filter { !baseIDs.contains($0.id) }
                     count = result.selected.count
                     for (n,hit) in result.suggestions.enumerated() {
                         let excerpts = (windows[hit.article.id] ?? [hit.passage]).map { p in
@@ -510,8 +533,12 @@ struct DeepReportSheet: View {
                     }
                 }
                 if tracking {
+                    Toggle("快速立项（2–3 次调用生成 5–10 条可跟踪判断卡）", isOn: $lightweightCards)
                     Picker("研究审阅",selection:$reviewPolicy) {
+                        Text("原子证据与分级交付（推荐）").tag(ResearchPipeline.ReviewPolicy.atomic)
+                        Text("收敛分型审阅").tag(ResearchPipeline.ReviewPolicy.convergent)
                         Text("常规审阅").tag(ResearchPipeline.ReviewPolicy.baseline)
+                        Text("分类型审阅与增量复核（实验）").tag(ResearchPipeline.ReviewPolicy.directed)
                         Text("加查逐条命题").tag(ResearchPipeline.ReviewPolicy.propositions)
                         Text("联合证据与独立反证（实验）").tag(ResearchPipeline.ReviewPolicy.evidenceSetsWithCounter)
                         Text("联合证据核查（实验）").tag(ResearchPipeline.ReviewPolicy.evidenceSets)
@@ -520,7 +547,13 @@ struct DeepReportSheet: View {
                         Text("逐条命题与反证").tag(ResearchPipeline.ReviewPolicy.combined)
                         Text("分批核查命题与反证（实验）").tag(ResearchPipeline.ReviewPolicy.groupedCombined)
                     }
-                    if reviewPolicy == .evidenceSets || reviewPolicy == .evidenceSetsWithCounter {
+                    if reviewPolicy == .atomic {
+                        Text("先提取句子级原子证据卡与盲读反证卡，写作分离观测与推论，单轮核查后按置信度分级交付，不再删段或循环退修。").font(.caption).foregroundStyle(.secondary)
+                    } else if reviewPolicy == .convergent {
+                        Text("允许按句编号对齐与自动裁剪未用引文，同模型团队最多 1 轮退修，降低无限返工。").font(.caption).foregroundStyle(.secondary)
+                    } else if reviewPolicy == .directed {
+                        Text("按事实、观点和假设分别核查，联动复核受改动影响的结论。全库补查时先确定研究方向。").font(.caption).foregroundStyle(.secondary)
+                    } else if reviewPolicy == .evidenceSets || reviewPolicy == .evidenceSetsWithCounter {
                         Text("逐句核对联合引文，检查移除同源材料后还有哪些依据。原文不匹配将补核。").font(.caption)
                     } else if reviewPolicy == .groupedCombined {
                         Text("保留独立反证，逐句核对各自引文，每批最多 4 项。").font(.caption).foregroundStyle(.secondary)
@@ -587,7 +620,7 @@ struct DeepReportSheet: View {
             }
             if !error.isEmpty { Text(error).foregroundStyle(.red) }
         }.padding(24).frame(width: 640, height: 710)
-        .onChange(of:[tracking,wholeVault,followup,questionRoutes,sectionRoutes]) { _,_ in
+        .onChange(of:[tracking,wholeVault,followup,questionRoutes,sectionRoutes,reviewPolicy == .directed]) { _,_ in
             searchTask?.cancel()
             retrieval = nil
             retrievalIndex = nil
@@ -640,7 +673,7 @@ struct DeepReportSheet: View {
                 question: question.trimmingCharacters(in: .whitespacesAndNewlines), ids: ids, separateReviewer: separate, chapterLimit: chapterLimit, references:external ? references : [], archive:archive, tracking:tracking, branchReview:branchReview, parent:parent, standbyRole:standbyRole, vaultIDs:Set(raw.map(\.id)),
                 assessments:assessmentQuery == question.trimmingCharacters(in:.whitespacesAndNewlines) ? assessments : [:],
                 retrieval:tracking && wholeVault && followup && assessmentQuery == question.trimmingCharacters(in:.whitespacesAndNewlines) ? retrieval : nil,
-                policy:tracking ? reviewPolicy : .baseline, parallelReading:tracking && separate && parallelReading, parallelBatches:tracking && parallelBatches)
+                policy:tracking ? reviewPolicy : .baseline, parallelReading:tracking && separate && parallelReading, parallelBatches:tracking && parallelBatches, lightweightCards:tracking && lightweightCards)
         else { error = "请在本机资料库中重新选材。"; return }
         if !raw.isEmpty {
             guard !scope.usesCloud else { error = "整库检索的原文仅可交给本机模型。请检查各角色和备用模型。"; return }

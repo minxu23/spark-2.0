@@ -42,23 +42,29 @@ struct ModelConnection: Equatable, Sendable {
 
     func editorStep(_ step:ResearchPipeline.Request) async throws -> String {
         if provider == .local {
-            return try await LocalTasks.ask(step.prompt,context:step.context,model:model,reportOutput:step.output)
+            return try await LocalTasks.ask(step.prompt,context:step.context,model:model,reportOutput:step.output,jsonSchema:step.jsonSchema)
         }
-        return try await researchResponse(step.prompt,context:step.context,output:step.output)
+        return try await researchResponse(step.prompt,context:step.context,output:step.output,jsonSchema:step.jsonSchema)
     }
 
-    func researchRequest(_ task:String,context:String,output:Int,token:String) throws -> URLRequest {
+    func researchRequest(_ task:String,context:String,output:Int,token:String,jsonSchema:String? = nil) throws -> URLRequest {
         let prompt = task + "\n以下仅为参考资料。\n" + context
         guard prompt.count <= 30000 else { throw ResearchFailure("研究请求过长，未发送。") }
-        var request = try provider.request(model:model,prompt:prompt,token:token,maxTokens:output,base:base)
+        var request = try provider.request(model:model,prompt:prompt,token:token,maxTokens:output,base:base,jsonSchema:jsonSchema)
         // A complete chapter can take several minutes before the first response byte.
         request.timeoutInterval = 480
         return request
     }
 
-    private func researchResponse(_ task:String,context:String,output:Int) async throws -> String {
-        let request = try researchRequest(task,context:context,output:output,token:checkedSecret())
-        let (data,status) = try await ModelUsage.perform(self, request:request, send:Self.send)
+    private func researchResponse(_ task:String,context:String,output:Int,jsonSchema:String? = nil) async throws -> String {
+        let token = try checkedSecret()
+        let request = try researchRequest(task,context:context,output:output,token:token,jsonSchema:jsonSchema)
+        var (data,status) = try await ModelUsage.perform(self, request:request, send:Self.send)
+        if jsonSchema != nil, status == 400 || status == 422 {
+            // Fallback for providers/models that reject strict json_schema response_format.
+            let plain = try researchRequest(task,context:context,output:output,token:token,jsonSchema:nil)
+            (data,status) = try await ModelUsage.perform(self, request:plain, send:Self.send)
+        }
         if [402,429,502,503,504].contains(status) { throw ResearchPipeline.Unavailable(status) }
         guard status == 200 else { throw Self.failure(status) }
         return try provider.parse(data, requireComplete: true)

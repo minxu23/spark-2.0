@@ -17,6 +17,69 @@ struct ResearchInvestigationTests {
       item, s.article("independent", "独立复现", "falsification during storms"),
     ])
   }
+  @Test func completePairSequenceAndBoundedSplit() async throws {
+    #expect(R.directedPairs("[12,1],[3,2]") == [[12,1],[3,2]])
+    #expect(R.directedPairs("[12,1],[3,") == nil)
+    #expect(R.directedPairs("[[3,2]]\n[[1,2]]") == nil)
+    #expect(R.directedPairs("推荐第1，2篇") == nil)
+    let choices = try await R.nominate(["甲","乙","丙","丁"],start:1,topics:2,prompt:"选材",focus:"",ask:{ _,c in
+      if c.contains("甲") && c.contains("丁") { return "格式不符" }
+      return c.contains("甲") ? #"{"picks":[[1,1],[4,2]]}"# : "[3,2],[2,1]"
+    })
+    #expect(choices == [[1,1],[3,2]])
+  }
+
+  @Test func stableTopicPreviewsSurviveDifferentModelVocabulary() async throws {
+    let factory = ResearchRetrievalTests()
+    let index = try await ResearchIndex.build((1...9).map { n in
+      factory.article("record\(n)", "turbine report \(n)", "Turbine sample number \(n)。shutdown under load。control during storms。")
+    })
+    func firstList(_ keyword:String) async throws -> [String] {
+      actor Capture {
+        var rows = [String]()
+        func accept(_ text:String) {
+          if rows.isEmpty { rows = text.components(separatedBy:"\n").filter { $0.contains("《") } }
+        }
+      }
+      let listing = Capture()
+      _ = try await R.investigate("turbine",index:index,coordinator:{ prompt,context in
+        if prompt.contains("三个问题") {
+          return #"[{"question":"实验条件","terms":["\#(keyword)"]},{"question":"何时成立","terms":["\#(keyword)"]}]"#
+        }
+        await listing.accept(context)
+        return "[[1,1]]"
+      },critic:{ prompt,_ in
+        if prompt.contains("独立提出") { return #"[{"question":"怎样复现","terms":["sample"]}]"# }
+        return "[[1,2]]"
+      },questionRoutes:true,sectionRoutes:true,directed:true)
+      return await listing.rows
+    }
+    let before = try await firstList("control"), after = try await firstList("shutdown")
+    #expect(!before.isEmpty && before == after)
+  }
+
+  @Test func directedSearchFreezesTheQuestionAndRejectsForeignIDs() async throws {
+    let index = try await makeIndex()
+    let study = try await R.investigate("面向风场的turbine",index:index,coordinator:{ prompt,context in
+      if prompt.contains("三个问题") {
+        #expect(context == "面向风场的turbine")
+        #expect(prompt.contains("「turbine」服务于「风场」"))
+        return #"[{"question":"何时停机","terms":["shutdown"]},{"question":"如何对照","terms":["turbine"]}]"#
+      }
+      return "[[1,1],[1,2],[999,1],[1,123]]"
+    },critic:{ prompt,context in
+      if prompt.contains("独立提出") {
+        #expect(!context.contains("运行日志"))
+        return #"[{"question":"是否失效","terms":["falsification"]}]"#
+      }
+      return "[[1,2]]"
+    },questionRoutes:true,sectionRoutes:true,directed:true)
+    #expect(Set(study.records.map { $0.hit.article.id }).count == study.records.count)
+    #expect(!study.records.isEmpty)
+    #expect(study.records.allSatisfy { $0.windows.first == $0.hit.passage && $0.assessment.origin == .unverified })
+    #expect(study.rounds.last?.missing == [1,2])
+  }
+
   @Test func windowsIncludeDistinctPositionsInTheOriginal() async throws {
     let index = try await makeIndex()
     let hit = try #require(try await index.search("turbine", rerank: 0).first)
@@ -79,6 +142,39 @@ struct ResearchInvestigationTests {
     #expect(run.stop == "没有新增检索方向")
     #expect(run.rounds.last?.missing == [1])
     #expect(run.summary.contains("Q1"))
+  }
+
+  @Test func repeatedDocumentKeepsOneRankedLeadAndAllItsWindows() async throws {
+    let run = try await R.investigate(
+      "turbine", index: makeIndex(),
+      coordinator: { prompt, _ in
+        if prompt.contains("分解成") { return #"[{"question":"效率","terms":["turbine"]}]"# }
+        guard prompt.contains("主题检索") else { return #"{"picks":[],"next":[]}"# }
+        return #"{"picks":[{"id":1,"part":2,"topic":1,"origin":"观点","direction":"边界","reason":"重点"},{"id":1,"part":1,"topic":1,"origin":"作者陈述","direction":"支持","reason":"补充"}],"next":[]}"#
+      }, critic: { _, _ in #"[{"question":"复查","terms":["falsification"]}]"# })
+    #expect(run.records.count == 1)
+    let record = try #require(run.records.first)
+    #expect(record.windows.count == 3)
+    #expect(record.hit.passage == record.windows.first)
+    #expect(record.assessment.part == 2)
+    #expect(record.assessment.origin == .opinion)
+    #expect(run.rounds.first?.nominated == ["log"])
+    #expect(run.rounds.first?.added == 1)
+    #expect(run.rounds.first?.missing == [1])
+  }
+
+  @Test func extraPickCannotHideAnInvalidPartOrAmbiguousAssessment() async throws {
+    for part in [1, 4] {
+      do {
+        _ = try await R.investigate(
+          "turbine", index: makeIndex(),
+          coordinator: { prompt, _ in
+            if prompt.contains("分解成") { return #"[{"question":"效率","terms":["turbine"]}]"# }
+            return #"{"picks":[{"id":1,"part":1,"topic":1,"origin":"观点","direction":"支持","reason":"有效"},{"id":1,"part":\#(part),"topic":1,"origin":"作者陈述","direction":"反证","reason":"冲突或越界"}],"next":[]}"#
+          }, critic: { _, _ in #"[{"question":"复查","terms":["falsification"]}]"# })
+        Issue.record("重复条目的冲突或无效编号被忽略")
+      } catch is LibraryWriter.Failure {}
+    }
   }
 
   @Test func rejectInventedPassageNumber() async throws {
