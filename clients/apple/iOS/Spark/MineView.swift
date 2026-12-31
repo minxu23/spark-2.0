@@ -250,7 +250,7 @@ struct MineView: View {
     private func link(_ route: AccountRoute, _ label: String, _ icon: String, value: String? = nil,
                       color: Color = .tone(.muted)) -> some View {
         NavigationLink(value: route) {
-            AccountRow(label: label, icon: icon, value: value, color: color, chevron: true)
+            AccountRow(label: label, icon: form == .duo ? nil : icon, value: value, color: color, chevron: true)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("spark.mine." + route.rawValue)
@@ -523,10 +523,11 @@ private struct AllSettingsView: View {
 }
 
 private struct PageMargins: ViewModifier {
+    @Environment(\.sparkMargin) private var margin
     @Environment(\.sparkForm) private var form
 
     func body(content: Content) -> some View {
-        content.contentMargins(.horizontal, form == .duo ? form.margin : BlueTopMeasure.margin, for: .scrollContent)
+        content.contentMargins(.horizontal, form == .duo ? margin : BlueTopMeasure.margin, for: .scrollContent)
     }
 }
 

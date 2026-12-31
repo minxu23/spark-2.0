@@ -30,6 +30,16 @@ struct FocusReadingTests {
         #expect(visits == 7)
     }
 
+    @Test func focusSkipsMediaOverviewsBeforeApplyingLimit() {
+        let overviews = ["播客", "会议"].map {
+            ShelfItem(kind: .doc, id: $0, title: $0 == "播客" ? "节目总结" : "大会总结",
+                      rev: 1, updated: 1, category: $0, source: "测试副本")
+        }
+        let article = ShelfItem(kind: .doc, id: "clip", title: "大会总结", rev: 1, updated: 1, category: "剪藏")
+        let picked = FocusReading.queue([overviews, [article], (1...6).map(row)]) { $0 }
+        #expect(picked.map(\.id) == ["clip", "1", "2", "3", "4"])
+    }
+
     @Test func progressRequiresAValidDenominator() {
         var record = ReadingRecord()
         record.section = .body

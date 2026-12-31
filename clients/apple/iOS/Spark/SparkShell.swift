@@ -25,6 +25,10 @@ struct SparkShell: View {
             let form = SparkForm.resolve(size: full, tablet: UIDevice.current.userInterfaceIdiom == .pad,
                                          fold: place.fold, sideControls: height == .regular && full.width >= 448 && full.height < full.width * 1.87)
             let wide = form == .pad
+            let railWidth = wide && chrome.rail ? SparkForm.padRailWidth(g.size.width) : 0
+            let contentWidth = form == .duo
+                ? max(0, full.width - g.safeAreaInsets.leading - SparkForm.railWidth)
+                : max(0, g.size.width - railWidth)
             let rail = wide && chrome.rail && !place.readingArticle
             let drawer = !wide && chrome.drawer && !place.readingArticle
             VStack(spacing: 0) {
@@ -46,7 +50,10 @@ struct SparkShell: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if rail { panel(form: form).frame(width: min(324, max(260, g.size.width - 480))) }
+                    // Reserve the system strip exactly once, even during a pop
+                    // when UIKit hands the navigation stack a temporary safe area.
+                    .frame(width: form == .duo ? contentWidth : nil)
+                    if rail { panel(form: form).frame(width: railWidth) }
                     if form == .duo {
                         SparkRail(insets: g.safeAreaInsets)
                             // The rail's 34 pt bottom clearance already includes the home indicator.
@@ -59,9 +66,18 @@ struct SparkShell: View {
             .overlay {
                 if place.sidebar && wide { Sidebar(connection: connection) }
             }
+            .sheet(isPresented: $chrome.focusStyle) {
+                NavigationStack {
+                    StyleView().toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { chrome.focusStyle = false }
+                        }
+                    }
+                }
+            }
             .sheet(item: $place.finding) { finding in
                 SearchView(connection: connection, scope: finding.part)
-                    .modifier(ContentToolbar(horizontal: form == .duo))
+                    .modifier(ModalReadingTools())
                     .presentationDetents([.fraction(0.84), .large])
                     .presentationBackground(Color.tone(.paper))
             }
@@ -77,7 +93,8 @@ struct SparkShell: View {
             .environment(\.isPhone, !wide)
             .environment(\.hasRail, form == .duo)
             .environment(\.sparkForm, form)
-            .environment(\.sparkMargin, g.size.width <= 359 ? 19 : form.margin)
+            .environment(\.sparkHomeWidth, wide ? contentWidth : nil)
+            .environment(\.sparkMargin, form.margin(contentWidth: contentWidth))
             .onChange(of: form, initial: true) {
                 chrome.changeForm(form)
                 if !wide { place.sidebar = false }
@@ -182,14 +199,13 @@ private struct BasicShelf: View {
     let connection: Connection
     @Environment(Place.self) private var place
     @Environment(\.sparkMargin) private var margin
-    @Environment(\.sparkForm) private var form
     var body: some View {
         @Bindable var place = place
         NavigationStack {
             VStack(spacing: 0) {
                 SparkPageHeader("书架")
                 ShelfListing(connection: connection, list: connection.shelf, marks: false, selection: $place.shelf)
-                    .padding(.horizontal, form == .duo ? margin - 21 : 0)
+                    .padding(.horizontal, margin - 21)
             }
             .sparkHomeColumn(.shelf)
             .navigationDestination(item: $place.shelf) { key in
@@ -225,7 +241,7 @@ private struct SparkRail: View {
     // the top. Subtract it once so the three tools stay at the same height.
     private var top: CGFloat {
         guard insets.trailing > 0 || insets.top > 0 else { return 12 }
-        return max(12, 120 - insets.top)
+        return max(12, 146 - insets.top)
     }
 
     var body: some View {
@@ -258,7 +274,7 @@ private struct SparkNavigation: View {
     @Environment(MobileSession.self) private var session
 
     var body: some View {
-        let layout = form == .duo ? AnyLayout(VStackLayout(spacing: 3)) : AnyLayout(HStackLayout(spacing: 1))
+        let layout = form == .duo ? AnyLayout(VStackLayout(spacing: 5)) : AnyLayout(HStackLayout(spacing: 1))
         layout {
             ForEach(tabs, id: \.self) { tab in
                 Button {
@@ -324,14 +340,34 @@ private struct SparkNavigation: View {
                     .lineLimit(1)
             }
         }
-        .frame(width: form == .duo ? 48 : form == .pad ? 83 : nil,
-               height: form == .duo ? 48 : form == .phone ? 47 : 44)
+        .frame(width: form == .duo ? 44 : form == .pad ? 83 : nil,
+               height: form == .duo ? 44 : form == .phone ? 47 : 44)
         .frame(maxWidth: form == .phone ? .infinity : nil)
         .background(chosen ? Color.tone(.signal).opacity(0.095) : .clear, in: Capsule())
         .contentShape(.rect)
     }
 }
 
+
+/// A sheet covers the Duo rail. Keep reader controls inside its own navigation
+/// stack, without replacing the owner of tools on the page below.
+struct ModalReadingTools: ViewModifier {
+    @Environment(\.sparkForm) private var form
+    @State private var local = SparkChrome()
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if form == .duo {
+            content.environment(local)
+                .environment(\.sparkForm, SparkForm.phone)
+                .environment(\.sparkHomeWidth, nil)
+                .environment(\.sparkMargin, 21)
+                .environment(\.hasRail, false)
+                .modifier(ContentToolbar(horizontal: true))
+        } else {
+            content
+        }
+    }
+}
 
 /// The system's vertical navigation items would share the same strip as SparkRail.
 /// Keep the navigation stack intact when the window changes shape.

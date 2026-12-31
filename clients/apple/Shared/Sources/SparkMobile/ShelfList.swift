@@ -101,7 +101,7 @@ import SparkCore
     }
 
     func remove(_ key: ShelfItem.Key) {
-        if mediaKind != nil, loading { removedWhileLoading.insert(key) }
+        if loading || searching { removedWhileLoading.insert(key) }
         let count = items.count
         items.removeAll { $0.key == key }
         if items.count != count { regroupMedia() }
@@ -214,27 +214,52 @@ import SparkCore
     /// The moment that decides the place of a row.
     public func moment(of item: ShelfItem) -> Int { order == .published ? item.published ?? item.updated : item.updated }
 
+    /// Only the main All tab. Global search, category directories, and the
+    /// source reader must keep their own complete copy of the results.
+    private func visibleRows(_ rows: [ShelfItem], in connection: Connection) async -> [ShelfItem] {
+        guard self === connection.shelf else { return rows }
+        if connection.isLocal, let library = connection.session?.library {
+            return await library.excludingMediaOverviews(rows)
+        }
+        return rows.filter { !Gatherings.remoteSummary($0) }
+    }
+
+    public func visibleOffline(_ entries: [OfflineShelf.Entry]) -> [OfflineShelf.Entry] {
+        guard self === connection?.shelf else { return entries }
+        return entries.filter { $0.mediaOverview != true }
+    }
+
     private func load(query: String, order: ShelfOrder, after: String, day: Int, round: Int) async {
         guard let connection, !connection.ended else { return }
         let asked = Date(), guests = connection.guests
         loading = true
         problem = nil
         accessLost = false
-        if after.isEmpty { searching = false }
+        if after.isEmpty {
+            searching = false
+            removedWhileLoading.removeAll()
+        }
         do {
             let page = try await connection.client.shelf(query: query, after: after, filter: filter, order: order)
-            var rows = page.items, following = page.next
+            var rows = await visibleRows(page.items, in: connection)
+            var following = page.next
+            var visited = Set([after])
             // Something arrived in the library of this phone while the person was further down. The place must not be lost.
             let shown = after.isEmpty && connection.isLocal && loaded && query == self.query && order == self.order ? items.count : 0
-            while rows.count < shown, let next = following, round == self.round {
-                let more = try await connection.client.shelf(query: query, after: next, filter: filter, order: order)
-                rows += more.items
-                following = more.next == next ? nil : more.next
+            // A whole page may be overviews. Advance to real material without
+            // fetching the whole remote library or looping on a repeated cursor.
+            while rows.count < shown || (self === connection.shelf && rows.isEmpty && visited.count <= 8) {
+                guard let cursor = following, !cursor.isEmpty, round == self.round,
+                      !connection.ended, !Task.isCancelled else { break }
+                guard visited.insert(cursor).inserted else { following = nil; break }
+                let more = try await connection.client.shelf(query: query, after: cursor, filter: filter, order: order)
+                rows += await visibleRows(more.items, in: connection)
+                following = more.next
             }
             guard round == self.round else { return }
             guard !connection.ended else { return loading = false }
             // The service may have gone since. Nothing of it may come back.
-            rows.removeAll { !connection.stays($0) }
+            rows.removeAll { removedWhileLoading.contains($0.key) || !connection.stays($0) }
             // Whoever asked for it does not want it any more.
             if after.isEmpty { try Task.checkCancellation() }
             if after.isEmpty {
@@ -260,7 +285,9 @@ import SparkCore
             guard round == self.round else { return }
             searching = false
             guard let own else { return }
-            (hits, noted, unlisted) = (own.hits, own.items, own.left)
+            hits = own.hits
+            noted = own.items.filter { !removedWhileLoading.contains($0.key) && (self !== connection.shelf || !Gatherings.remoteSummary($0)) }
+            unlisted = own.left
         } catch {
             guard round == self.round else { return }
             loading = false
@@ -291,8 +318,10 @@ import SparkCore
             guard round == self.round, connection.guests === guests, !found.names.isEmpty else { return }
             let page = try await connection.client.shelf(query: query, filter: filter, order: order, also: found.names)
             guard round == self.round, connection.guests === guests else { return }
+            let rows = await visibleRows(page.items, in: connection)
+            guard round == self.round, !connection.ended, connection.guests === guests else { return }
             var seen = Set<ShelfItem.Key>()
-            items = page.items.filter { connection.stays($0) && seen.insert($0.key).inserted }
+            items = rows.filter { !removedWhileLoading.contains($0.key) && connection.stays($0) && seen.insert($0.key).inserted }
             connection.know(items)
             (hits, isCut) = (places(page, isWhole: true), page.isCut == true || found.isCut)
         } catch {

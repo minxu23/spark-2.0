@@ -30,6 +30,7 @@ struct StatusSheet: View {
             }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
         }
+        .modifier(ModalReadingTools())
     }
 }
 
@@ -408,7 +409,7 @@ struct SubscriptionsView: View {
     private func open(_ feed: Feed) {
         guard let connection = session.local, session.current === connection else { return }
         leave()
-        place.open(source: feed.title)
+        place.open(source: feed.title, category: feed.kind, feedID: feed.id)
     }
 
     private func read(_ choice: Result<URL, any Error>) {

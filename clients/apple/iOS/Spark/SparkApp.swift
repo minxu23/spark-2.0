@@ -151,21 +151,46 @@ private struct SceneView: View {
     /// The last step that can be taken back.
     var undo: Undo?
     /// All articles of one source, on the shelf.
-    func open(source: String) { open(ShelfFilter(source: source)) }
+    func open(source: String, category: String?, feedID: UUID? = nil) {
+        if let category, !source.isEmpty, MediaIndex.Kind(rawValue: category) != nil {
+            openGathering(category, source, feedID: feedID)
+        } else {
+            open(ShelfFilter(source: source))
+        }
+    }
     /// Opens all research projects, or one of them or a judgement alone.
     func study(_ spot: ResearchSpot? = nil) {
         review = .research
         (studies, studied) = ([], spot)
     }
-    func open(_ part: ShelfFilter) { (tab, shelf, visit, base, finding) = (.shelf, nil, nil, part, nil); (topics, vault) = (false, false) }
+    func open(_ part: ShelfFilter) {
+        mediaLink = nil
+        (tab, shelf, visit, base, finding) = (.shelf, nil, nil, part, nil)
+        (topics, vault) = (false, false)
+    }
+
+    struct MediaLink: Equatable {
+        let category: String
+        let name: String
+        let feedID: UUID?
+    }
+    var mediaLink: MediaLink?
 
     /// One meeting or one programme, on the shelf.
-    func openGathering(_ category: String, _ name: String) {
-        let part = ShelfFilter(category: category)
-        open(part)
+    func openGathering(_ category: String, _ name: String, feedID: UUID? = nil) {
+        open(ShelfFilter(category: category))
+        search = ""
+        searching = false
         steps = GatheredSteps()
-        if category == "会议" { steps.meeting = name } else { steps.show = name }
-        keptSteps = part
+        keptSteps = nil
+        mediaLink = MediaLink(category: category, name: name, feedID: feedID)
+    }
+
+    /// Keep the current stack (including Cloud), but leave the previous reader and track.
+    func selectGathering(_ category: String, _ name: String) {
+        shelf = nil
+        visit = nil
+        steps = category == "会议" ? GatheredSteps(meeting: name) : GatheredSteps(show: name)
     }
 
     /// Room for three columns: the overview, the list and an article, or the list, an article and its notes.
@@ -232,6 +257,7 @@ private struct SceneView: View {
     }
 
     func reset() {
+        mediaLink = nil
         (tab, today, shelf, visit, search, searching) = (.today, nil, nil, nil, "", false)
         (base, review, finding, undo, sidebar, steps, parts) = (nil, nil, nil, nil, false, GatheredSteps(), [:])
         (topics, vault) = (false, false)

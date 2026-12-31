@@ -8,6 +8,31 @@ struct MediaIndexTests {
         ShelfItem(kind: .doc, id: id, title: id, rev: 1, updated: 123, category: category, source: source)
     }
 
+    @Test func summaryIsNotTheFirstEpisodeOrTalk() throws {
+        for kind in [MediaIndex.Kind.podcast, .meeting] {
+            let source = "AI Now"
+            let label = kind == .podcast ? "节目总结" : "会议总结"
+            var summary = row("summary", source, category: kind.rawValue)
+            summary.title = "AI Now · " + label
+            summary.updated = 900
+            let episode = row("第一期", source, category: kind.rawValue)
+            let legacy = row(source, source, category: kind.rawValue)
+            #expect(MediaIndex.remoteGroups([legacy], kind: kind).first?.overview?.id == legacy.key)
+            #expect(!Gatherings.remoteSummary(title: source, source: source, category: kind.rawValue,
+                                              seconds: 200, number: nil, track: nil, link: nil))
+            let other = row("AI Now 第五期 " + label, source, category: kind.rawValue)
+            let groups = MediaIndex.remoteGroups([summary, episode, summary, other], kind: kind)
+            let group = try #require(groups.first)
+            #expect(group.overview?.id == summary.key)
+            #expect(Set(group.talks.map(\.id)) == [episode.key, other.key])
+            #expect(!MediaIndex.recent(groups, kind: kind).contains { $0.id == summary.key })
+            let alone = try #require(MediaIndex.remoteGroups([summary], kind: kind).first)
+            #expect(alone.talks.isEmpty)
+            #expect(alone.overview?.id == summary.key)
+            #expect(MediaIndex.recent([alone], kind: kind).isEmpty)
+        }
+    }
+
     @Test func editionAndTrack() {
         let a = row("local:会议/2026/OCP Global Summit/speech/001.md", "Keynote")
         let b = row("2", "2026 OCP Global Summit")

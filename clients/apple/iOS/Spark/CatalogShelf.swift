@@ -14,7 +14,7 @@ struct CatalogShelf: View {
     @Environment(\.locale) private var locale
     @Environment(\.sparkMargin) private var margin
     @Environment(\.sparkForm) private var form
-    @State private var focusing = false
+
     @State private var trashing = false
     @State private var following = false
     @State private var intake: CatalogIntake?
@@ -37,6 +37,7 @@ struct CatalogShelf: View {
 
     var body: some View {
         @Bindable var place = place
+        @Bindable var window = chrome
         @Bindable var catalog = catalog
         let list = connection.list(base)
         let kind = CatalogKind(rawValue: base.category)
@@ -71,9 +72,8 @@ struct CatalogShelf: View {
             }
             .sparkHomeColumn(.shelf)
             .background(Color.tone(.paper))
-            .navigationDestination(isPresented: $focusing) {
-                FocusQueue(connection: connection)
-                    .toolbar(.visible, for: .navigationBar)
+            .navigationDestination(isPresented: $window.shelfFocusing) {
+                FocusQueue(connection: connection, origin: .shelf, shelfList: list)
             }
             .navigationDestination(isPresented: $place.vault) {
                 VaultPage().toolbar(.visible, for: .navigationBar)
@@ -126,6 +126,12 @@ struct CatalogShelf: View {
                   study.featured == nil, !study.loading, let episodes = session.episodes else { return }
             await study.load(episodes)
         }
+        .onChange(of: place.mediaLink, initial: true) { _, link in
+            guard link != nil else { return }
+            organizing = false
+            catalog.source = nil
+            catalog.original = nil
+        }
         .onChange(of: base) { _, base in
             catalog.source = nil
             catalog.original = nil
@@ -165,7 +171,7 @@ struct CatalogShelf: View {
     @ViewBuilder private func shelfActions(inDirectory: Bool) -> some View {
         if base.list != .recent {
             Button {
-                focusing = true
+                chrome.shelfFocusing = true
             } label: {
                 HStack(spacing: 5) {
                     if form == .duo { Image(systemName: "viewfinder").accessibilityHidden(true) }
@@ -235,12 +241,8 @@ struct CatalogShelf: View {
 
     private func header(kind: CatalogKind?) -> String {
         if let kind, let tally = catalog.tallies[kind] { return tally }
-        let list = connection.list(base)
         if let tally = catalog.documentTallies[base] {
             return base.list == .all ? tally : base.catalogTitle(locale) + " · " + tally
-        }
-        if base == ShelfFilter(), list.query.isEmpty, let count = connection.facets.value?.total {
-            return words("\(count.formatted()) 篇", "\(count.formatted()) materials")
         }
         return base.catalogTitle(locale)
     }
@@ -252,16 +254,15 @@ struct CatalogShelf: View {
                 Spacer()
                 filterButton
             }
-            .padding(.horizontal, searchInset)
+            .padding(.horizontal, margin)
             .padding(.top, 6)
         } else {
             inlineSearch(kind)
-                .padding(.horizontal, searchInset)
+                .padding(.horizontal, margin)
                 .padding(.top, 6)
         }
     }
 
-    private var searchInset: CGFloat { form == .pad ? margin : margin - 10 }
 
     private func inlineSearch(_ kind: CatalogKind?) -> some View {
         @Bindable var place = place
@@ -513,7 +514,7 @@ private struct OpenedListing: View {
                     .accessibilityElement(children: .combine)
                 }
                 .buttonStyle(.plain)
-                .catalogRow(margin)
+                .catalogRow(margin, separated: item.key != connection.opened.last?.key)
                 .accessibilityIdentifier("catalog.recent.article")
             }
         }

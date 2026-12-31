@@ -597,6 +597,25 @@ private actor PersonalService {
         return session
     }
 
+    @Test func offlineOverviewRemainsReadableOutsideTheAllTab() async throws {
+        let service = PersonalService(), store = MemoryStore()
+        let connection = try await phone(service, store: store, remember: true)
+        connection.offline.turn(true)
+        let summary = ShelfItem(kind: .doc, id: "a", title: "节目总结", rev: 1, updated: 1,
+                                category: "播客", source: "测试节目")
+        await connection.page(summary).open()
+        let saved = try #require(connection.offline.document(summary.key))
+        #expect(connection.shelf.visibleOffline(connection.offline.entries).isEmpty)
+        #expect(connection.today.visibleOffline(connection.offline.entries).map(\.id) == ["a"])
+        connection.offline.keep(saved.document)
+        #expect(connection.shelf.visibleOffline(connection.offline.entries).isEmpty)
+        await service.set { $0.away = true }
+        let session = await restart(service, store)
+        let offline = try #require(session.connection)
+        #expect(offline.shelf.visibleOffline(offline.offline.entries).isEmpty)
+        #expect(offline.offline.document(summary.key)?.document.id == "a")
+    }
+
     @Test func ownArticlesOpenWithoutANetwork() async throws {
         let service = PersonalService(), store = MemoryStore()
         let connection = try await phone(service, store: store, remember: true)

@@ -32,10 +32,10 @@ struct CloudListing: View {
         NavigationStack {
             list
                 .navigationDestination(item: Bindable(place).steps.meeting) {
-                    MeetingPage(connection: connection, model: meetings, name: $0, marks: marks, selection: $selection).gathers(meetings, "会议", of: connection, rows: 0)
+                    MeetingPage(connection: connection, model: meetings, name: $0, marks: false, selection: $selection).gathers(meetings, "会议", of: connection, rows: 0)
                 }
                 .navigationDestination(item: Bindable(place).steps.show) {
-                    ShowPage(connection: connection, model: shows, name: $0, marks: marks, selection: $selection).gathers(shows, "播客", of: connection, rows: 0)
+                    ShowPage(connection: connection, model: shows, name: $0, marks: false, selection: $selection).gathers(shows, "播客", of: connection, rows: 0)
                 }
                 .opensTalks(at: .list, connection: connection, model: meetings)
         }
@@ -118,8 +118,8 @@ struct CloudListing: View {
 
     private func open(_ batch: CloudBatch) {
         switch batch.sort {
-        case .meeting where !batch.isSingle: place.steps.meeting = batch.name
-        case .show where !batch.isSingle: place.steps.show = batch.name
+        case .meeting where !batch.isSingle: place.selectGathering("会议", batch.name)
+        case .show where !batch.isSingle: place.selectGathering("播客", batch.name)
         default: place.open(batch.items[0], at: .list, of: connection, beside: marks ? $selection : nil)
         }
     }

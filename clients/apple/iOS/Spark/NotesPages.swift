@@ -5,6 +5,7 @@ import SwiftUI
 /// Every article with highlights, notes or thoughts.
 struct NotedPage: View {
     let connection: Connection
+    @Environment(\.sparkMargin) private var margin
     @Environment(Place.self) private var place
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.hasRail) private var hasRail
@@ -31,21 +32,21 @@ struct NotedPage: View {
         let rows = list.items.map { connection.merged($0) }.map { ($0, connection.jottings($0)) }.filter { !onlyRemarked || $0.1.hasWords }
         let said = (back?.quotes ?? []).filter { !$0.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         List {
-            if !said.isEmpty { card(said).listRowInsets(EdgeInsets(top: cardTop, leading: 21, bottom: 4, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround()) }
-            head(count(rows.count, more: list.hasMore)).listRowInsets(EdgeInsets(top: 10, leading: 21, bottom: 1, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
-            if let problem = list.problem { Note(text: problem, action: ("重试", { Task { await list.reload() } })).plainRow() }
+            if !said.isEmpty { card(said).listRowInsets(EdgeInsets(top: cardTop, leading: margin, bottom: 4, trailing: margin)).listRowSeparator(.hidden).listRowBackground(PageRowGround()) }
+            head(count(rows.count, more: list.hasMore)).listRowInsets(EdgeInsets(top: 10, leading: margin, bottom: 1, trailing: margin)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
+            if let problem = list.problem { Note(text: problem, action: ("重试", { Task { await list.reload() } })).plainRow(margin: margin) }
             ForEach(rows, id: \.0.key) { item, jottings in
                 Button {
                     if notes[item.key] == nil { opened = connection.page(item) } else { article = Chosen(item: item) }
                 } label: { entry(item, jottings) }
-                .buttonStyle(.plain).selectionDisabled()
-                .listRowInsets(EdgeInsets(top: 5, leading: 21, bottom: 5, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
+                .buttonStyle(.plain)
+                .linedRow(isLast: item.key == rows.last?.0.key, margin: margin)
                 .modifier(ItemActions(connection: connection, item: item, work: work, choosesMany: false))
             }
             if list.hasMore, list.problem == nil {
-                HStack { Spacer(); ProgressView(); Spacer() }.plainRow().id(list.items.count).onAppear { Task { await list.loadMore() } }
+                HStack { Spacer(); ProgressView(); Spacer() }.plainRow(margin: margin).id(list.items.count).onAppear { Task { await list.loadMore() } }
             }
-            if list.loaded, rows.isEmpty, !list.hasMore { Note(text: onlyRemarked ? "暂无批注。" : "暂无笔记。阅读时选中文字，可以划线和写批注。").plainRow() }
+            if list.loaded, rows.isEmpty, !list.hasMore { Note(text: onlyRemarked ? "暂无批注。" : "暂无笔记。阅读时选中文字，可以划线和写批注。").plainRow(margin: margin) }
         }
         .pageList().centred().solidTop()
         .modifier(RowQuestions(connection: connection, work: work, items: list.items))
@@ -147,6 +148,7 @@ struct NotedPage: View {
 /// What was marked and written about one article.
 struct ArticleNotesPage: View {
     let connection: Connection
+    @Environment(\.sparkMargin) private var margin
     let item: ShelfItem
     @State private var page: ReaderPage?
     @State private var notes: ArticleNotes?
@@ -191,10 +193,10 @@ struct ArticleNotesPage: View {
                     .frame(minHeight: 44).padding(.top, 21)
                 }
             }
-            .listRowInsets(EdgeInsets(top: 0, leading: 21, bottom: 0, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
+            .listRowInsets(EdgeInsets(top: 0, leading: margin, bottom: 0, trailing: margin)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
             ForEach(quotes) { quote in
                 passage(quote)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 21, bottom: 0, trailing: 21)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
+                    .listRowInsets(EdgeInsets(top: 0, leading: margin, bottom: 0, trailing: margin)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
             }
         }
         .pageList().centred().solidTop()

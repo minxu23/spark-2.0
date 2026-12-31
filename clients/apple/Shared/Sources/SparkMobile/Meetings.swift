@@ -102,13 +102,49 @@ public enum Gatherings {
         var singlePlaylist = false
     }
 
+    fileprivate static func legacyOverview(_ title: String, seconds: Int?, number: Int?, track: String?) -> Bool {
+        guard number == nil, (seconds ?? 0) <= 0, (track ?? "").isEmpty else { return false }
+        let label = "大会总结"
+        guard title.hasPrefix(label) else { return false }
+        let suffix = title.dropFirst(label.count).drop(while: { $0.isWhitespace })
+        return suffix.first.map { "·:：—–-|｜".contains($0) } ?? true
+    }
+
+    /// Old service lists can lack both the body and the role. Never promote a
+    /// numbered or timed talk to an overview on the strength of its title.
+    static func remoteSummary(title: String, source: String, category: String, seconds: Int?,
+                              number: Int?, track: String?, link: String?) -> Bool {
+        guard (seconds ?? 0) <= 0, number == nil else { return false }
+        if category == "会议", legacyOverview(title, seconds: seconds, number: number, track: track) { return true }
+        let name = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty, title.trimmingCharacters(in: .whitespacesAndNewlines) == name {
+            return (link ?? "").isEmpty && (track ?? "").isEmpty
+        }
+        return summaryTitle(title, source: source, category: category)
+    }
+
+    static func summaryTitle(_ title: String, source: String, category: String) -> Bool {
+        guard title.contains("总结") else { return false }
+        func key(_ value: String) -> String { value.filter { $0.isLetter || $0.isNumber }.lowercased() }
+        let name = key(source), heading = key(title)
+        let labels = category == "播客" ? ["节目总结"] : ["大会总结", "会议总结"]
+        return labels.contains { heading == $0 || heading == name + $0 || heading == $0 + name }
+            || (!name.isEmpty && heading == name + "总结")
+    }
+
+    public static func remoteSummary(_ item: ShelfItem) -> Bool {
+        guard let category = item.category, category == "播客" || category == "会议" else { return false }
+        return remoteSummary(title: item.title, source: item.source ?? "", category: category,
+                             seconds: item.seconds, number: item.number, track: item.track, link: item.link)
+    }
+
     static func make(_ pieces: [Piece], category: String) -> [Gathering] {
         let meetings = category == "会议"
         return Dictionary(grouping: pieces) { $0.item.source ?? "" }.map { name, pieces -> Gathering in
             var talks = [Talk](), shorts = [Talk](), pages = [Talk](), roundups = [Talk](), overviews = [(talk: Talk, about: String)]()
             for piece in pieces {
                 // A programme has no lists, only its summary and what Spark 1.0 wrote about one theme of several episodes.
-                let role = meetings ? piece.role.flatMap(MeetingRole.init(rawValue:)) ?? (piece.isSummary || piece.item.title.hasPrefix("大会总结") ? .overview : nil)
+                let role = meetings ? piece.role.flatMap(MeetingRole.init(rawValue:)) ?? (piece.isSummary || legacyOverview(piece.item.title, seconds: piece.seconds, number: piece.number, track: piece.track) ? .overview : nil)
                     : piece.isSummary ? .overview : piece.role == MeetingRole.theme.rawValue ? .theme : nil
                 let (title, by) = meetings && role == nil ? said(piece.item.title) : (piece.item.title, "")
                 let talk = Talk(item: piece.item, title: title, by: by, track: piece.track.flatMap { $0.isEmpty ? nil : $0 }, number: piece.number, role: role,
@@ -262,6 +298,13 @@ extension LocalLibrary {
     /// Spark 1.0 wrote the summary of a programme as `节目名/节目名.md`, with the heading 「节目总结」 in it.
     func isAbout(_ entry: Entry, away: Bool) -> Bool {
         guard !entry.source.isEmpty, ["会议", "播客"].contains(entry.category) else { return false }
+        if entry.role == MeetingRole.overview.rawValue { return true }
+        if entry.category == "会议", entry.role != nil { return true }
+        if away {
+            return Gatherings.remoteSummary(title: entry.title, source: entry.source, category: entry.category,
+                                            seconds: entry.seconds, number: entry.number, track: entry.track, link: entry.link)
+        }
+        let explicit = Gatherings.summaryTitle(entry.title, source: entry.source, category: entry.category)
         let named = entry.title == entry.source
         // A folder cannot bear every sign of a name, so only letters and numbers are compared.
         func letters(_ text: String) -> String { text.filter { $0.isLetter || $0.isNumber } }
@@ -269,12 +312,26 @@ extension LocalLibrary {
         let rest = letters(entry.title).replacingOccurrences(of: letters(entry.source), with: "")
         let summarizes = named || ["", "节目总结", "总结"].contains(rest)
         func says(_ words: String) -> Bool {
-            // What lies only on a service cannot be read here, so its name decides.
-            if away { return entry.category == "播客" ? summarizes : named }
             return (try? text(entry))?.split(whereSeparator: \.isNewline).contains { Gatherings.heading($0) == words } == true
         }
-        if entry.category == "会议" { return entry.role != nil || entry.title.hasPrefix("大会总结") || named && says("大会总结") }
-        return summarizes && says("节目总结")
+        guard entry.number == nil, (entry.seconds ?? 0) <= 0 else { return false }
+        if entry.category == "会议" {
+            return Gatherings.legacyOverview(entry.title, seconds: entry.seconds, number: entry.number, track: entry.track)
+                || (named || explicit) && (says("大会总结") || says("会议总结"))
+        }
+        return (summarizes || explicit) && says("节目总结")
+    }
+
+    /// Classify just the page returned by the local shelf, before it is folded
+    /// or counted. A meeting index or thematic page is not a meeting overview.
+    func excludingMediaOverviews(_ items: [ShelfItem]) -> [ShelfItem] {
+        items.filter { row in
+            guard row.kind == .doc, row.category == "播客" || row.category == "会议" else { return true }
+            guard row.away == nil, let entry = entries[row.id] else { return !Gatherings.remoteSummary(row) }
+            if entry.role == MeetingRole.overview.rawValue { return false }
+            if entry.role == MeetingRole.theme.rawValue || (entry.category == "会议" && entry.role != nil) { return true }
+            return !isAbout(entry, away: false)
+        }
     }
 
     /// The meetings or the programmes of one category, with those of a service.
@@ -291,7 +348,7 @@ extension LocalLibrary {
                 piece.singlePlaylist = playlist
                 piece.singleEpisode = playlist || entry.singleEpisode == true || ["单集收录", "零星收录"].contains(entry.source)
             }
-            if category == "会议", piece.role == MeetingRole.overview.rawValue || piece.role == nil && (piece.isSummary || entry.title.hasPrefix("大会总结")),
+            if category == "会议", piece.role == MeetingRole.overview.rawValue || piece.role == nil && piece.isSummary,
                !lists.isAway(entry.id), let body = try? text(entry) {
                 piece.about = Gatherings.focus(body)
             }

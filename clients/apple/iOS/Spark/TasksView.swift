@@ -46,7 +46,7 @@ struct TasksView: View {
                     actions(task)
                     if let failure, failure.task == task.id { Note(text: failure.text).padding(.top, 6) }
                 }
-                .itemRow(task.id, selected: false)
+                .itemRow(task.id, selected: false, isLast: task.id == shown.last?.id)
             }
             if connection.info.episode {
                 Text("连接时，24小时内还能提交\(connection.info.remaining)次。重试也算一次。")

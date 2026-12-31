@@ -182,6 +182,7 @@ private struct CitationLink: View {
         }
         .sheet(isPresented: $showing) {
             CitationReview(episodes: episodes, access: access, target: target)
+                .modifier(ModalReadingTools())
         }
     }
 }

@@ -308,6 +308,7 @@ struct FoldedRow: View {
     /// The one that stands first.
     let item: ShelfItem
     var isLast = false
+    var margin: CGFloat = 21
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
 
@@ -320,7 +321,7 @@ struct FoldedRow: View {
         let rule = connection.foldRule(of: item)
         let tally = rule.map { connection.folded.tallies[$0.id] } ?? (connection.isLocal ? session.subscriptions?.tallies[source] : nil)
         let count = tally?.count ?? (rule != nil ? nil : connection.facets.value?.sources.first { $0.name == source }?.count)
-        Button { if let rule { place.open(ShelfFilter(fold: rule.filter)) } else { place.open(source: source) } } label: {
+        Button { if let rule { place.open(ShelfFilter(fold: rule.filter)) } else { place.open(source: source, category: item.category) } } label: {
             VStack(alignment: .leading, spacing: 0) {
                 Text(verbatim: rule?.name ?? source).lettered(.title).foregroundStyle(Color.tone(.ink))
                 Text(verbatim: item.title).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(1).padding(.top, 3)
@@ -333,7 +334,7 @@ struct FoldedRow: View {
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityHint(rule == nil ? "打开这个来源的全部文章" : "打开这一组的全部文章")
-        .linedRow(isLast: isLast)
+        .linedRow(isLast: isLast, margin: margin)
         .contextMenu { Button("不再折成一行") { unfold(rule) } }
         .swipeActions(edge: .leading) { Button("展开") { unfold(rule) }.tint(Color.tone(.swipe)) }
     }

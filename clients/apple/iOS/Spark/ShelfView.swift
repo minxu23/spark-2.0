@@ -2,8 +2,8 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
-/// Only one navigation hierarchy owns Place at a time. Existing gathering links
-/// and cloud downloads still use their original split view and reader routes.
+/// Only one navigation hierarchy owns Place at a time. The legacy media and
+/// cloud lists already carry a navigation stack, including the article reader.
 struct ShelfView: View {
     let connection: Connection
     @Environment(Place.self) private var place
@@ -13,9 +13,26 @@ struct ShelfView: View {
     @Environment(\.sparkMargin) private var margin
     @State private var organizing = false
 
+    // A second split view inside the iPad main column leaves a floating sidebar
+    // over the detail. Its invisible rows can intercept touches on the summary.
+    @ViewBuilder private var management: some View {
+        @Bindable var place = place
+        if let base = place.base, base.list == .cloud {
+            CloudListing(connection: connection, marks: false, selection: $place.shelf)
+        } else if let base = place.base, base.list == .all, base.source.isEmpty,
+                  ShelfFilter.gathered.contains(base.category), !place.topics, !place.vault {
+            let list = connection.list(base)
+            ShelfListing(connection: connection, list: list, title: base.title, marks: false, selection: $place.shelf)
+                .id(base)
+                .reads(list, of: connection)
+        } else {
+            ShelfOrganization(connection: connection)
+        }
+    }
+
     var body: some View {
         Group {
-            if organizing || place.base?.list == .cloud || place.keptSteps != nil {
+            if (organizing || place.base?.list == .cloud || place.keptSteps != nil) && place.mediaLink == nil {
                 VStack(spacing: 0) {
                     Button(catalogWords(locale, "返回书架", "Back to library"), systemImage: "chevron.left") {
                         place.steps = GatheredSteps()
@@ -26,7 +43,7 @@ struct ShelfView: View {
                     .buttonStyle(RoomyButton())
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, margin)
-                    ShelfOrganization(connection: connection)
+                    management
                 }
                 .onAppear {
                     organizing = true

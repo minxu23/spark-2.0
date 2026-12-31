@@ -82,7 +82,8 @@ public enum MediaIndex {
         let parts = items.compactMap { item -> Gatherings.Piece? in
             guard item.category == kind.rawValue, seen.insert(item.key).inserted else { return nil }
             return Gatherings.Piece(item: item, seconds: item.seconds ?? 0, published: item.published, updated: item.updated,
-                                    track: item.track, number: item.number)
+                                    track: item.track, number: item.number,
+                                    isSummary: Gatherings.remoteSummary(item))
         }
         return Gatherings.make(parts, category: kind.rawValue)
     }

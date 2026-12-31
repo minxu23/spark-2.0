@@ -40,7 +40,17 @@ public struct ReadingStyle: Codable, Sendable, Equatable {
     public var size = 18.0
     public var line = 1.80
     public var width = 666.0
-    public var margin = 21.0
+    public var margin = 21.0 { didSet { followsShelfMargin = false } }
+    public private(set) var followsShelfMargin = true
+
+    public mutating func resetMargin() {
+        margin = Self().margin
+        followsShelfMargin = true
+    }
+
+    public func resolvedMargin(_ shelf: Double) -> Double {
+        followsShelfMargin ? shelf : margin
+    }
     public var headings = Level.normal
     public var gaps = Level.normal
     public var customGap: Double?
@@ -53,7 +63,7 @@ public struct ReadingStyle: Codable, Sendable, Equatable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case body, heading, size, line, width, margin, headings, gaps, customGap, justified, tinted, sheet
+        case body, heading, size, line, width, margin, followsShelfMargin, headings, gaps, customGap, justified, tinted, sheet
     }
 
     /// A value that is missing or out of range falls back on its own.
@@ -71,6 +81,7 @@ public struct ReadingStyle: Codable, Sendable, Equatable {
         line = number(.line, Self.lines, line)
         width = number(.width, Self.widths, width)
         margin = number(.margin, Self.margins, margin)
+        followsShelfMargin = read(.followsShelfMargin, margin == Self().margin)
         headings = read(.headings, headings)
         gaps = read(.gaps, gaps)
         if fields.contains(.customGap) { customGap = number(.customGap, 0.25...2, gaps.gap) }

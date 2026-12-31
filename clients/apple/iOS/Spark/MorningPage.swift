@@ -19,9 +19,6 @@ struct MorningPage: View {
     }
 
     private var list: ShelfList { connection.today }
-    private var pageLimit: CGFloat {
-        form == .pad ? .infinity : 680
-    }
 
     private var navigation: some View {
         @Bindable var place = place
@@ -43,7 +40,7 @@ struct MorningPage: View {
                 ShelfListing(connection: connection, list: list, marks: false, selection: $place.today)
                     .padding(.horizontal, margin - 21)
             }
-            .sparkHomeColumn(.today, maxWidth: pageLimit)
+            .sparkHomeColumn(.today)
             .background(Color.tone(.paper))
             .navigationDestination(for: MorningRoute.self) { route in
                 MorningDetail(connection: connection, route: route, desk: desk)
@@ -222,7 +219,7 @@ struct MorningSource: Equatable {
         } else { elsewhere = nil }
         let items = connection.isLocal ? connection.picks?.map(\.item) : brief?.items
         suggestions = (items ?? []).map(connection.merged).filter {
-            present($0) && $0.read != true && !connection.isFolded($0) && seen.insert(Self.identity($0, in: connection)).inserted
+            present($0) && $0.read != true && !Gatherings.remoteSummary($0) && !connection.isFolded($0) && seen.insert(Self.identity($0, in: connection)).inserted
         }
         excluded = seen
     }

@@ -87,6 +87,76 @@ import Testing
         ReadingTests.row(id).merging(["category": category, "source": source]) { $1 }
     }
 
+    @Test func allShelfResumesAfterNinePagesOfMediaOverviews() async throws {
+        let service = FakeService()
+        await service.set {
+            for page in 0..<10 {
+                let cursor = page == 0 ? "" : String(page)
+                let category = page.isMultiple(of: 2) ? "会议" : "播客"
+                let title = category == "会议" ? "大会总结" : "节目总结"
+                let overview = Self.mediaRow("overview-\(page)", category: category).merging(["title": title]) { $1 }
+                $0.shelfPages["|" + cursor] = ["items": [overview], "next": String(page + 1)]
+            }
+            $0.shelfPages["|10"] = ["items": [ReadingTests.row("article")], "next": NSNull()]
+        }
+        let session = await connect(service)
+        let shelf = try #require(session.connection).shelf
+        let before = await service.calls.count
+        func cursors() async throws -> [String] {
+            try await service.calls.dropFirst(before).filter { $0.operation == "shelf" }.map {
+                let input = try #require(JSONSerialization.jsonObject(with: $0.body) as? [String: Any])
+                return try #require(input["after"] as? String)
+            }
+        }
+
+        await shelf.reload()
+        #expect(shelf.loaded && shelf.problem == nil && shelf.items.isEmpty && shelf.hasMore)
+        #expect(try await cursors() == [""] + (1...8).map(String.init))
+
+        await shelf.loadMore()
+        #expect(shelf.items.map(\.id) == ["article"] && !shelf.hasMore && shelf.problem == nil)
+        #expect(try await cursors() == [""] + (1...10).map(String.init))
+    }
+
+    @Test func allShelfDoesNotRestoreAnItemRemovedDuringLoadMore() async throws {
+        let service = FakeService()
+        await service.set {
+            $0.state = "allowed"
+            $0.shelfPages["|"] = ["items": [ReadingTests.row("keep"), ReadingTests.row("remove")], "next": "2"]
+            $0.shelfPages["|2"] = ["items": [ReadingTests.row("remove"), ReadingTests.row("older")], "next": NSNull()]
+        }
+        let (permission, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        let session = MobileSession(store: MemoryStore(), send: { request, certificate, limits in
+            let reply = try await service.send(request, certificate, limits)
+            if request.url?.lastPathComponent == "shelf", let body = request.httpBody,
+               let input = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+               input["after"] as? String == "2" {
+                // Keep the stale page in flight until the removal has happened.
+                for await _ in permission {}
+            }
+            return reply
+        }, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: false)
+        try #require(await until { session.connection != nil })
+        let shelf = try #require(session.connection).shelf
+        await shelf.reload()
+        let removed = try #require(shelf.items.first { $0.id == "remove" }?.key)
+        let before = await service.calls.filter { $0.operation == "shelf" }.count
+
+        let more = Task { await shelf.loadMore() }
+        let asked = await until { await service.calls.filter { $0.operation == "shelf" }.count > before }
+        #expect(asked && shelf.loading)
+        shelf.remove(removed)
+        #expect(shelf.items.map(\.id) == ["keep"])
+        release.finish()
+        await more.value
+
+        #expect(shelf.items.map(\.id) == ["keep", "older"])
+        #expect(!shelf.hasMore && !shelf.loading && shelf.problem == nil)
+    }
+
     @Test(arguments: [MediaIndex.Kind.meeting, .podcast])
     func mediaCatalogReadsThroughEmptyPagesAndKeepsSearchSeparate(_ kind: MediaIndex.Kind) async throws {
         let service = FakeService()

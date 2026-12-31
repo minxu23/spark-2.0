@@ -25,6 +25,7 @@ struct CatalogMediaShelf: View {
 
     var body: some View {
         let directory = catalog.directory(connection, kind)
+        let pending = resolvedLink(directory)
         let groups = options.groups
         let snapshot = groups ? directory.snapshot : directory.snapshot.documents(list, connection: connection,
                                                                                  options: options, kind: kind)
@@ -51,6 +52,22 @@ struct CatalogMediaShelf: View {
         .sheet(isPresented: $podcastScope) { scopeSheet(directory.snapshot, metadata: metadata) }
         .onChange(of: options) { page = 1 }
         .onChange(of: tally, initial: true) { _, value in catalog.tallies[kind] = value }
+        .task(id: pending) {
+            // A cached directory can resolve in the same update that clears the
+            // previous reader. Finish that navigation reset before pushing.
+            guard let result = pending else { return }
+            await Task.yield()
+            guard !Task.isCancelled, session.current === connection,
+                  place.mediaLink == result.link, place.tab == .shelf,
+                  place.base == ShelfFilter(category: kind.rawValue) else { return }
+            place.mediaLink = nil
+            if let target = result.source {
+                catalog.show(target, in: place)
+            } else {
+                // A renamed or recategorized subscription can still have older articles.
+                place.open(ShelfFilter(source: result.link.name))
+            }
+        }
         .task(id: directory.revision) {
             if connection.isLocal { session.subscriptions?.open() }
             await directory.load()
@@ -59,6 +76,25 @@ struct CatalogMediaShelf: View {
                 catalog.resolveLegacyPins(directory.snapshot, metadata: current, kind: kind)
             }
         }
+    }
+
+    private struct ResolvedLink: Equatable {
+        let link: Place.MediaLink
+        let source: CatalogSource?
+    }
+
+    private func resolvedLink(_ directory: CatalogDirectory) -> ResolvedLink? {
+        guard let link = place.mediaLink, link.category == kind.rawValue,
+              directory.loaded, !directory.loading, !directory.hasMore, directory.problem == nil else { return nil }
+        let groups = directory.snapshot.groups
+        if let feed = link.feedID, let target = groups.first(where: { $0.source.feedID == feed }) {
+            return ResolvedLink(link: link, source: target.source)
+        }
+        let matches = groups.filter { group in
+            if let feed = link.feedID, let actual = group.source.feedID, feed != actual { return false }
+            return group.source.title == link.name || group.all.contains { $0.source == link.name }
+        }
+        return ResolvedLink(link: link, source: matches.count == 1 ? matches[0].source : nil)
     }
 
     private var controls: some View {
@@ -240,8 +276,9 @@ struct CatalogMediaShelf: View {
                 if let problem = directory.problem {
                     Note(text: problem, action: (words("重试", "Retry"), { Task { await directory.load(refresh: true) } }))
                 }
-                ForEach(pages.rows(groups)) { group in
-                    sourceRow(group, metadata: metadata, partial: directory.hasMore)
+                let pageGroups = pages.rows(groups)
+                ForEach(pageGroups) { group in
+                    sourceRow(group, metadata: metadata, partial: directory.hasMore, separated: group.id != pageGroups.last?.id)
                 }
                 if pages.last > 1 { CatalogPager(pages: pages, page: $page) }
                 if directory.loading {
@@ -261,12 +298,12 @@ struct CatalogMediaShelf: View {
         .accessibilityIdentifier("catalog.directory")
     }
 
-    private func sourceRow(_ group: CatalogGroup, metadata: CatalogFeedMetadata, partial: Bool) -> some View {
+    private func sourceRow(_ group: CatalogGroup, metadata: CatalogFeedMetadata, partial: Bool, separated: Bool) -> some View {
         let source = group.source
         let pinned = catalog.pins.contains(source)
         let topic = metadata.group(source)
-        let latest = group.items.first ?? group.supplemental.first
-        return Button { catalog.source = source } label: {
+        let latest = group.items.first
+        return Button { catalog.show(source, in: place) } label: {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(verbatim: source.name)
@@ -306,13 +343,16 @@ struct CatalogMediaShelf: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .bottom) { Rule().allowsHitTesting(false) }
+        .overlay(alignment: .bottom) { if separated { Rule().allowsHitTesting(false) } }
         .contextMenu {
             if kind != .information {
                 let names = Set(group.all.map { $0.source ?? "" })
-                if names.count == 1, let name = names.first {
+                if names.count == 1, let name = names.first, !name.isEmpty {
                     Button(kind == .meeting ? words("会议专题", "Conference agenda") : words("节目主页", "Show home")) {
-                        place.openGathering(kind.rawValue, name)
+                        let part = ShelfFilter(category: kind.rawValue)
+                        place.open(part)
+                        place.selectGathering(kind.rawValue, name)
+                        place.keptSteps = part
                     }
                 }
             }

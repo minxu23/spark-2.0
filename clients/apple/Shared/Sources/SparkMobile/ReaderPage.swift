@@ -460,7 +460,7 @@ import SparkCore
         let isReport = await loadOrigin()
         if let connection, !connection.ended, let document, let isReport {
             // What a report quotes may belong to others, who can take it back.
-            if isReport { connection.offline.remove(item.key) } else { connection.offline.keep(saved ?? document) }
+            if isReport { connection.offline.remove(item.key) } else { connection.offline.keep(saved ?? document, item: item) }
         }
         await connection?.sync.settle(item.key, on: self)
     }

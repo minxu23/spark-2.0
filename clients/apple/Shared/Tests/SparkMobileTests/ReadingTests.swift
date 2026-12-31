@@ -7,6 +7,19 @@ import Testing
     /// Lists and pages do not keep their connection alive. The app's session does.
     private var held = [MobileSession]()
 
+    @Test func shelfMarginsAndExplicitPhoneWidthSurviveRestoringSettings() throws {
+        let decoder = JSONDecoder()
+        var style = try decoder.decode(ReadingStyle.self, from: Data(#"{"margin":21}"#.utf8))
+        #expect([19.0, 21, 24, 44].map(style.resolvedMargin) == [19, 21, 24, 44])
+        style.margin = 21
+        let saved = try decoder.decode(ReadingStyle.self, from: JSONEncoder().encode(style))
+        #expect(saved.resolvedMargin(44) == 21)
+        style.resetMargin()
+        #expect(style.resolvedMargin(44) == 44)
+        let legacy = try decoder.decode(ReadingStyle.self, from: Data(#"{"margin":28}"#.utf8))
+        #expect(legacy.resolvedMargin(24) == 28)
+    }
+
     func connection(_ service: FakeService) async throws -> Connection {
         let session = await connect(service)
         held.append(session)

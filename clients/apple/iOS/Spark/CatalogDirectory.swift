@@ -6,6 +6,7 @@ struct CatalogGroup: Identifiable {
     let source: CatalogSource
     let items: [ShelfItem]
     var supplemental: [ShelfItem] = []
+    var overviewKeys = Set<ShelfItem.Key>()
     var singles = Set<ShelfItem.Key>()
     var playlist = Set<ShelfItem.Key>()
     func selected(_ scope: CatalogScope) -> [ShelfItem] {
@@ -50,6 +51,7 @@ struct CatalogSnapshot {
         var order = [CatalogSource]()
         var rows = [CatalogSource: [ShelfItem]]()
         var extras = [CatalogSource: [ShelfItem]]()
+        var overviews = [CatalogSource: Set<ShelfItem.Key>]()
         var singles = [CatalogSource: Set<ShelfItem.Key>]()
         var playlists = [CatalogSource: Set<ShelfItem.Key>]()
         var seen = Set<ShelfItem.Key>()
@@ -77,6 +79,7 @@ struct CatalogSnapshot {
                 if rows[source] == nil { order.append(source); rows[source] = [] }
                 if talk.singleEpisode { singles[source, default: []].insert(item.key) }
                 if talk.singlePlaylist { playlists[source, default: []].insert(item.key) }
+                if talk.role == .overview { overviews[source, default: []].insert(item.key) }
                 if supplemental { extras[source, default: []].append(item) }
                 else { rows[source, default: []].append(item) }
             }
@@ -86,7 +89,7 @@ struct CatalogSnapshot {
             for talk in gathering.roundups { append(talk, supplemental: true) }
             for talk in gathering.pages { append(talk, supplemental: true) }
         }
-        groups = order.map { CatalogGroup(source: $0, items: rows[$0] ?? [], supplemental: extras[$0] ?? [],
+        groups = order.map { CatalogGroup(source: $0, items: rows[$0] ?? [], supplemental: extras[$0] ?? [], overviewKeys: overviews[$0] ?? [],
                                           singles: singles[$0] ?? [], playlist: playlists[$0] ?? []) }
     }
 

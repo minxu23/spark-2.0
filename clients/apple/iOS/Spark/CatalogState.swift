@@ -47,6 +47,14 @@ import SwiftUI
         original = nil
     }
 
+    /// A new source never inherits an article selection from the previous one.
+    func show(_ destination: CatalogSource, in place: Place) {
+        place.shelf = nil
+        place.visit = nil
+        original = nil
+        source = destination
+    }
+
     var source: CatalogSource?
     var original: ShelfItem.Key?
     var tallies = [CatalogKind: String]()

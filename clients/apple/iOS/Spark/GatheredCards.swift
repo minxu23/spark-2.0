@@ -121,22 +121,15 @@ struct HomeCard: View {
     }
 
     var body: some View {
-        if let open {
-            Button(action: open) { card }.buttonStyle(.plain)
-        } else {
-            card.accessibilityElement(children: .combine)
-        }
-    }
-
-    private var card: some View {
         let isLong = gathering.title.count > 20
         let tablet = UIDevice.current.userInterfaceIdiom == .pad
-        return HStack(spacing: 16) {
+        HStack(spacing: 16) {
             MediaArtwork(source: .init(name: gathering.title, kind: kind), kind: kind, permanent: true)
                 .frame(width: isNarrowest ? 80 : tablet ? 146 : 104)
             VStack(alignment: .leading, spacing: 4) {
                 Text(simplified: gathering.title).font(.system(size: (isLong ? 21 : 25) * unit, weight: .bold))
                     .lineLimit(unit > 1.4 ? nil : 2).multilineTextAlignment(.leading)
+                    .accessibilityAddTraits(.isHeader)
                 if tablet {
                     if kind == .podcast {
                         Text("\(gathering.talks.count + gathering.shorts.count) 期")
@@ -147,13 +140,21 @@ struct HomeCard: View {
                     }
                 }
                 if !words.isEmpty { paragraph.padding(.top, 4) }
-                if open != nil {
-                    HStack(spacing: 4) { Text(summary); Image(systemName: "chevron.right").imageScale(.small).accessibilityHidden(true) }
-                        .font(.system(size: 14 * unit, weight: .semibold)).foregroundStyle(Color.tone(.accent)).padding(.top, 6)
+                if let open {
+                    Button(action: open) {
+                        HStack(spacing: 4) {
+                            Text(summary).multilineTextAlignment(.leading)
+                            Image(systemName: "chevron.right").imageScale(.small).accessibilityHidden(true)
+                        }
+                        .font(.system(size: 14 * unit, weight: .semibold))
+                    }
+                    .buttonStyle(RoomyButton())
                 }
             }
             .foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading)
-        }.contentShape(.rect).padding(.vertical, 10).padding(.top, tablet ? 7 : 0).accessibilityIdentifier("media.detail")
+        }
+        .padding(.vertical, 10).padding(.top, tablet ? 7 : 0)
+        .accessibilityElement(children: .contain).accessibilityIdentifier("media.detail")
     }
 }
 

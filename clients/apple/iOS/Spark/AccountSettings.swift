@@ -49,11 +49,10 @@ struct AccountGroup<Content: View>: View {
                     .accessibilityAddTraits(.isHeader)
             }
             VStack(alignment: .leading, spacing: 0) { content }
-                .padding(.horizontal, form == .pad ? 16 : 10)
+                .padding(.horizontal, form == .duo ? 0 : (form == .pad ? 16 : 10))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 12))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .padding(.horizontal, form == .phone ? -10 : 0)
+                .background(form == .duo ? Color.clear : Color.tone(.side), in: RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: form == .duo ? 0 : 12))
         }
     }
 }

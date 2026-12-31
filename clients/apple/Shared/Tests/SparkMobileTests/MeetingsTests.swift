@@ -21,6 +21,27 @@ import Testing
         return Gatherings.Piece(item: item, link: link, seconds: seconds, published: moment, updated: moment, track: track, number: number, role: role)
     }
 
+    @Test func archiveAndDirectoryAgreeOnLegacyMeetingTitles() throws {
+        for (seconds, number, isSummary) in [(0, nil as Int?, true), (0, 3, false), (600, nil, false)] {
+            let title = "大会总结 · 年度回顾"
+            let part = piece("item", title, of: "示例大会", seconds: seconds, number: number)
+            let meeting = try #require(Gatherings.make([part], category: "会议").first)
+            #expect((meeting.overview != nil) == isSummary)
+            #expect(Gatherings.remoteSummary(title: title, source: "示例大会", category: "会议",
+                                             seconds: seconds, number: number, track: nil, link: nil) == isSummary)
+        }
+    }
+
+    @Test func overviewPrefixAloneDoesNotHideAnArticleOrTrackTalk() throws {
+        for (title, track) in [("大会总结方法与实践", nil as String?), ("大会总结：工程闭幕", "分会")] {
+            let part = piece("talk", title, of: "示例大会", track: track)
+            let group = try #require(Gatherings.make([part], category: "会议").first)
+            #expect(group.talks.map(\.item.id) == ["talk"])
+            #expect(!Gatherings.remoteSummary(title: title, source: "示例大会", category: "会议",
+                                              seconds: nil, number: nil, track: track, link: nil))
+        }
+    }
+
     @Test func previousSummariesAreNotTopics() throws {
         let group = try #require(Gatherings.make([
             piece("old", "示例", of: "示例", role: "overview"),
@@ -48,6 +69,18 @@ import Testing
         let detail = try #require(groups.first { $0.name == "示例大会" })
         #expect(detail.talks.map(\.item.id) == ["open", "close"])
         #expect(detail.overview?.item.id == "summary")
+    }
+
+    @Test func agendaMetadataOutweighsSummaryLikeTitles() throws {
+        let group = try #require(Gatherings.make([
+            piece("intro", "大会总结：展望", of: "示例大会", number: 1),
+            piece("closing", "大会总结答疑", of: "示例大会", seconds: 480),
+            piece("overview", "示例大会", of: "示例大会", role: "overview"),
+            piece("track", "分会总结", of: "示例大会", track: "甲", role: "overview")
+        ], category: "会议").first)
+        #expect(group.overview?.item.id == "overview")
+        #expect(Set(group.talks.map(\.item.id)) == ["intro", "closing"])
+        #expect(group.pages.map(\.item.id) == ["track"])
     }
 
     @Test func meetingsKeepTheirListsAndPages() throws {

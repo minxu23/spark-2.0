@@ -62,10 +62,10 @@ struct GatheredListing: View {
             if let picked = selection, wasRemoved(picked) { selection = nil }
         }
         .navigationDestination(item: Bindable(place).steps.meeting) { name in
-            detail(name) { MeetingPage(connection: connection, model: model, name: name, marks: marks, selection: $selection) }
+            detail(name) { MeetingPage(connection: connection, model: model, name: name, marks: false, selection: $selection) }
         }
         .navigationDestination(item: Bindable(place).steps.show) { name in
-            detail(name) { ShowPage(connection: connection, model: model, name: name, marks: marks, selection: $selection) }
+            detail(name) { ShowPage(connection: connection, model: model, name: name, marks: false, selection: $selection) }
         }
         .opensTalks(at: .list, connection: connection, model: model)
     }
@@ -114,12 +114,12 @@ struct GatheredListing: View {
 
     @ViewBuilder private var meetings: some View {
         if let first = groups.first {
-            Button { place.steps.meeting = first.name } label: { MeetingCard(gathering: first) }
+            Button { place.selectGathering(category, first.name) } label: { MeetingCard(gathering: first) }
                 .buttonStyle(.plain).cardRow()
             figures("\(groups.count)场，\(groups.reduce(0) { $0 + $1.talks.count })个议题",
                     choice: $byUpdate, off: "按会议时间", on: "最近更新")
             ForEach(groups.dropFirst()) { group in
-                Button { place.steps.meeting = group.name } label: {
+                Button { place.selectGathering(category, group.name) } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(simplified: group.title).lettered(.title).foregroundStyle(Color.tone(.ink)).lineLimit(2)
                         Text([group.held(), "\(group.talks.count)个议题"].filter { !$0.isEmpty }.joined(separator: "，")).lettered(.meta).foregroundStyle(Color.tone(.muted))
@@ -143,13 +143,13 @@ struct GatheredListing: View {
     @ViewBuilder private var podcasts: some View {
         let first = newest
         if let first {
-            ShowCard(show: first.show, talk: first.talk) { place.steps.show = first.show.name } read: { open(first.talk) }.cardRow()
+            ShowCard(show: first.show, talk: first.talk) { place.selectGathering(category, first.show.name) } read: { open(first.talk) }.cardRow()
         }
         figures("\(groups.count)个节目，\(count)期", choice: $byTime, off: "按节目", on: "按时间")
         if byTime { times(without: first?.talk.id) } else {
             let others = groups.filter { $0.name != first?.show.name }
             ForEach(others) { group in
-                Button { place.steps.show = group.name } label: {
+                Button { place.selectGathering(category, group.name) } label: {
                     let latest = group.latest ?? group.shorts.first
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(alignment: .firstTextBaseline) {
@@ -422,6 +422,46 @@ struct MoreRow: View {
     }
 }
 
+/// Supporting material follows the agenda or episode list, with summaries grouped separately.
+private struct GatheredExtras: View {
+    let pages: [Talk]
+    let kind: MediaIndex.Kind
+    let historyTitle: String
+    let open: (Talk) -> Void
+
+    var body: some View {
+        ForEach(pages.filter { $0.role != .overview }) { page in row(page) }
+        let summaries = pages.filter { $0.role == .overview }
+        if !summaries.isEmpty {
+            DisclosureGroup {
+                ForEach(summaries) { page in
+                    let action = kind == .podcast ? "阅读节目总结" : page.track == nil ? "阅读大会总结" : "阅读分会总结"
+                    row(page, action: action)
+                }
+            } label: {
+                Text(historyTitle).font(.subheadline).frame(minHeight: 44, alignment: .leading)
+            }
+            .selectionDisabled().plainRow()
+        }
+    }
+
+    private func row(_ page: Talk, action: String? = nil) -> some View {
+        Button { open(page) } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    if let action { Text(action).font(.subheadline.weight(.semibold)).foregroundStyle(Color.tone(.accent)) }
+                    Text(simplified: page.title).lettered(.summary).foregroundStyle(Color.tone(.ink))
+                }
+                Spacer(minLength: 8)
+                Chevron()
+            }
+            .multilineTextAlignment(.leading)
+            .frame(minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain).linedRow(top: 4, bottom: 4)
+    }
+}
+
 // MARK: One meeting
 
 struct MeetingPage: View {
@@ -444,14 +484,13 @@ struct MeetingPage: View {
         List {
             if let group = model.group(name) {
                 HomeCard(gathering: group, kind: .meeting, words: group.meetingWords(), summary: "阅读大会总结", open: group.overview.map { overview in { open(overview) } }).cardRow()
-                if !group.previousOverviews.isEmpty {
-                    DisclosureGroup("往期大会总结") {
-                        ForEach(group.previousOverviews) { page in pageRow(page) }
-                    }
-                }
-                ForEach(group.general) { page in pageRow(page) }
                 MediaSearchField(title: "搜索这场会议", words: $words)
-                if !words.trimmingCharacters(in: .whitespaces).isEmpty { results(group) } else { talks(group) }
+                let query = words.trimmingCharacters(in: .whitespaces)
+                let extras = (group.general + group.previousOverviews).filter { query.isEmpty || $0.title.localizedStandardContains(query) }
+                if query.isEmpty { talks(group) } else { results(group, extraCount: choice.picked == nil ? extras.count : 0) }
+                if choice.picked == nil {
+                    GatheredExtras(pages: extras, kind: .meeting, historyTitle: "往期大会总结", open: open)
+                }
             } else if model.groups != nil {
                 Note(text: "这场会议已经不在资料库里。").plainRow()
             }
@@ -465,21 +504,9 @@ struct MeetingPage: View {
         .gatheredPage(model.group(name)?.title ?? "会议", tabletTitle: "会议详情")
     }
 
-    private func pageRow(_ page: Talk) -> some View {
-        Button { open(page) } label: {
-            HStack {
-                Text(simplified: page.title).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(2)
-                Spacer(minLength: 8)
-                Chevron()
-            }
-            .frame(minHeight: 30).contentShape(.rect)
-        }
-        .buttonStyle(.plain).linedRow(top: 8, bottom: 8)
-    }
-
-    @ViewBuilder private func results(_ group: Gathering) -> some View {
+    @ViewBuilder private func results(_ group: Gathering, extraCount: Int) -> some View {
         let found = group.found(words)
-        Gathered.heading("\(found.count)个结果")
+        Gathered.heading("\(found.count + extraCount)个结果")
         ForEach(found.prefix(100)) { talk in
             TalkRow(connection: connection, talk: talk, work: work, extra: [talk.track ?? ""], isLast: talk.id == found.prefix(100).last?.id, chosen: marks && selection == talk.id) { open(talk) }
         }
@@ -584,13 +611,10 @@ private struct TrackPage: View {
             }
             .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 12 : 0)
             .plainRow()
-            ForEach(group?.pages.filter { $0.track == track } ?? []) { page in
-                Button { open(page) } label: { HStack { Text(simplified: page.title).lettered(.summary).foregroundStyle(Color.tone(.ink)); Spacer(); Chevron() }.contentShape(.rect) }
-                    .buttonStyle(.plain).linedRow(top: 8, bottom: 8)
-            }
             ForEach(Array(talks.enumerated()), id: \.element.id) { place, talk in
                 TalkRow(connection: connection, talk: talk, work: work, number: place + 1, isLast: talk.id == talks.last?.id, chosen: marks && selection == talk.id) { open(talk) }
             }
+            GatheredExtras(pages: group?.pages.filter { $0.track == track } ?? [], kind: .meeting, historyTitle: "分会总结", open: open)
         }
         .pageList()
         .centred(widest: UIDevice.current.userInterfaceIdiom == .pad ? BlueTopMeasure.widest : .infinity)
@@ -626,11 +650,6 @@ struct ShowPage: View {
                 if UIDevice.current.userInterfaceIdiom == .pad {
                     MediaSearchField(title: "搜索节目内容", words: $words)
                 }
-                // A second summary, as of an earlier run, stays within reach.
-                ForEach(group.pages) { page in
-                    Button { open(page) } label: { HStack { Text(simplified: page.title).lettered(.summary).foregroundStyle(Color.tone(.ink)); Spacer(); Chevron() }.contentShape(.rect) }
-                        .buttonStyle(.plain).linedRow(top: 8, bottom: 8)
-                }
                 let parts: [(title: String, value: Part, talks: [Talk])] = [("播客", .episodes, group.talks), ("简讯", .shorts, group.shorts), ("综述", .roundups, group.roundups)]
                     .filter { !$0.talks.isEmpty }
                 // What was chosen may be gone, such as after the last short was deleted.
@@ -641,7 +660,8 @@ struct ShowPage: View {
                 let selected = chosen?.talks ?? parts.flatMap(\.talks).sorted { ($0.moment, $1.item.id) > ($1.moment, $0.item.id) }
                 let query = words.trimmingCharacters(in: .whitespacesAndNewlines)
                 let talks = query.isEmpty ? selected : selected.filter { $0.title.localizedCaseInsensitiveContains(query) }
-                if !query.isEmpty && talks.isEmpty { Text("没有匹配的内容").plainRow() }
+                let extras = group.pages.filter { query.isEmpty || $0.title.localizedStandardContains(query) }
+                if !query.isEmpty && talks.isEmpty && extras.isEmpty { Text("没有匹配的内容").plainRow() }
                 ForEach(Gathered.months(Array(talks.prefix(shown))), id: \.title) { month in
                     Gathered.heading(month.title)
                     ForEach(month.talks) { talk in
@@ -650,6 +670,7 @@ struct ShowPage: View {
                     }
                 }
                 if talks.count > shown { MoreRow(left: talks.count - shown, unit: "期") { shown += Gathered.page } }
+                GatheredExtras(pages: extras, kind: .podcast, historyTitle: "往期节目总结", open: open)
             } else if model.groups != nil {
                 Note(text: "这个节目已经不在资料库里。").plainRow()
             }

@@ -60,24 +60,19 @@ struct ReadingDrawer<Panel: View>: ViewModifier {
     }
 }
 
-/// Follow the shelf by default. Only an explicit earlier setting can narrow the text further.
-struct ReaderTextLayout: ViewModifier {
-    let style: ReadingStyle
-    var paired = false
-    @Environment(\.sparkForm) private var form
-    @Environment(\.sparkMargin) private var margin
+struct ReadingStar: View {
+    let page: ReaderPage
+    @ReadingLanguage private var label
 
-    func body(content: Content) -> some View {
-        let inset = style.margin == ReadingStyle().margin ? margin : CGFloat(style.margin)
-        let limit: CGFloat = switch form {
-        case .phone: .infinity
-        case .duo: SparkForm.duoColumnWidth
-        case .pad: paired ? .infinity : SparkForm.padColumnWidth
+    var body: some View {
+        let star = page.state.starred == true
+        Button { page.set(.starred, !star) } label: {
+            Image(systemName: star ? "star.fill" : "star").font(.system(size: 19))
+                .frame(width: 44, height: 44).contentShape(.rect)
         }
-        content
-            .frame(maxWidth: style.width == ReadingStyle().width ? .infinity : style.width)
-            .padding(.horizontal, inset)
-            .frame(maxWidth: limit)
+        .foregroundStyle(star ? Color.sparkStar : Color.tone(.muted))
+        .accessibilityLabel(star ? label("取消星标", "Unstar") : label("加星标", "Star"))
+        .accessibilityAddTraits(star ? .isSelected : [])
     }
 }
 
@@ -103,7 +98,7 @@ struct ReadingActions: View {
     }
 
     private func buttons(expanded: Bool) -> some View {
-        let item = page.state, star = item.starred == true, later = item.later == true
+        let item = page.state, later = item.later == true
         return HStack(spacing: 8) {
             if expanded {
                 Button(action: style) {
@@ -118,13 +113,7 @@ struct ReadingActions: View {
                     .accessibilityLabel(label("目录", "Contents")).accessibilityValue(whereabouts.words)
                 }
             }
-            Button { page.set(.starred, !star) } label: {
-                Image(systemName: star ? "star.fill" : "star").font(.system(size: 19))
-                    .frame(width: 44, height: 44).contentShape(.rect)
-            }
-            .foregroundStyle(star ? Color.sparkStar : Color.tone(.muted))
-            .accessibilityLabel(star ? label("取消星标", "Unstar") : label("加星标", "Star"))
-            .accessibilityAddTraits(star ? .isSelected : [])
+            ReadingStar(page: page)
             Button { page.set(.later, !later) } label: {
                 Image(systemName: later ? "bookmark.fill" : "bookmark").font(.system(size: 19))
                     .frame(width: 44, height: 44).contentShape(.rect)
@@ -322,7 +311,7 @@ struct ReadingTranscript: View {
                     .id(n)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading).modifier(ReaderTextLayout(style: look.style)).padding(.vertical, margin).frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, margin).padding(.vertical, margin).frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
     }

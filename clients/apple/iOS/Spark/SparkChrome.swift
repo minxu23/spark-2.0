@@ -14,11 +14,84 @@ enum SparkForm: Equatable {
     }
 
     static let railWidth: CGFloat = 84
-    static let duoColumnWidth: CGFloat = 680
-    static let padColumnWidth: CGFloat = 804
+    static let duoColumnWidth: CGFloat = .infinity
 
-    var margin: CGFloat {
-        switch self { case .phone: 21; case .duo: 24; case .pad: 44 }
+    // Includes the separator, whether it overlays the shelf or sits next to the reader.
+    static func padRailWidth(_ width: CGFloat) -> CGFloat {
+        min(324, max(260, width - 480))
+    }
+
+    // Resolve once in the shell. A navigation transition or a drawer may
+    // briefly resize its children, but must not change the reading column.
+    func margin(contentWidth: CGFloat) -> CGFloat {
+        min(52, max(24, (contentWidth * 0.06).rounded()))
+    }
+}
+
+/// A normal pop moves the previous page behind the stationary Duo rail.
+/// Pop only the navigation controller that owns this visible page. Never
+/// search the window for a stack: it may belong to a different tab or sheet.
+@MainActor final class ColumnReturn {
+    weak var anchor: UIView?
+
+    struct Anchor: UIViewRepresentable {
+        let owner: ColumnReturn
+        func makeUIView(context: Context) -> UIView {
+            let view = UIView()
+            owner.anchor = view
+            return view
+        }
+        func updateUIView(_ view: UIView, context: Context) { owner.anchor = view }
+    }
+
+    func callAsFunction(_ dismiss: DismissAction) {
+        guard let anchor, anchor.window != nil else { dismiss(); return }
+        var next: UIResponder? = anchor
+        while let responder = next {
+            if let host = responder as? UIViewController, let stack = host.navigationController,
+               let top = stack.topViewController, stack.viewControllers.count > 1,
+               anchor.isDescendant(of: top.view) {
+                guard stack.transitionCoordinator == nil else { return }
+                if stack.popViewController(animated: false) != nil { return }
+                break
+            }
+            next = responder.next
+        }
+        dismiss()
+    }
+}
+
+/// Inline headers replace the system back affordance. A short drag cancels.
+struct ColumnEdgeReturn: ViewModifier {
+    let enabled: Bool
+    let action: () -> Void
+    @Environment(\.layoutDirection) private var direction
+    @State private var width: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .overlay(alignment: .leading) {
+                if enabled {
+                    // Keep edge drags out of the system's expanded button hit
+                    // areas, even when a short drag ends over “Read more”.
+                    Color.clear.frame(width: 18)
+                        .contentShape(.rect)
+                        .gesture(gesture)
+                        .accessibilityHidden(true)
+                        .padding(.top, 62)
+                }
+            }
+    }
+
+    private var gesture: some Gesture {
+        DragGesture(minimumDistance: 18, coordinateSpace: .local).onEnded { drag in
+            let rtl = direction == .rightToLeft
+            let travel = rtl ? -drag.translation.width : drag.translation.width
+            guard enabled, width > 0,
+                  travel > min(122, width * 0.3), travel > 2 * abs(drag.translation.height) else { return }
+            action()
+        }
     }
 }
 
@@ -53,18 +126,19 @@ struct InlineHeader: ViewModifier {
     }
 }
 
-/// Limit only tab roots. Pushed readers and their toolbars own their own width.
+extension EnvironmentValues {
+    // The reader replaces the iPad rail. Keep the underlying page at its
+    // final width even while its navigation stack occupies the whole window.
+    @Entry var sparkHomeWidth: CGFloat? = nil
+}
+
 private struct HomeColumn: ViewModifier {
-    @Environment(\.sparkForm) private var form
-    @Environment(SparkChrome.self) private var chrome
+    @Environment(\.sparkHomeWidth) private var homeWidth
     let tab: Place.Tab
-    let limit: CGFloat
 
     func body(content: Content) -> some View {
-        let available = form == .pad && !chrome.rail ? min(limit, SparkForm.padColumnWidth) : limit
-        content.frame(maxWidth: form == .duo ? SparkForm.duoColumnWidth : available)
-            .frame(maxWidth: .infinity)
-            .padding(.top, form == .duo ? 14 : 0)
+        content.frame(width: homeWidth)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(InlineHeader(tab: tab))
     }
 }
@@ -79,6 +153,7 @@ enum SparkDetailInsets {
 private struct DetailColumn: ViewModifier {
     @Environment(\.sparkForm) private var form
     @Environment(\.inMineStack) private var inMineStack
+    @Environment(\.sparkMargin) private var margin
     let insets: SparkDetailInsets
 
     func body(content: Content) -> some View {
@@ -87,8 +162,8 @@ private struct DetailColumn: ViewModifier {
         Group {
             switch insets {
             case .page: content
-            case .plainRows: content.padding(.horizontal, expanded ? form.margin - BlueTopMeasure.margin : 0)
-            case .form: content.contentMargins(.horizontal, expanded ? form.margin : nil, for: .scrollContent)
+            case .plainRows: content.padding(.horizontal, inMineStack ? margin - BlueTopMeasure.margin : 0)
+            case .form: content.contentMargins(.horizontal, expanded ? margin : nil, for: .scrollContent)
             }
         }
         .frame(maxWidth: expanded ? SparkForm.duoColumnWidth : nil)
@@ -104,8 +179,8 @@ extension View {
 
     func sparkInlineHeader() -> some View { modifier(InlineHeader(tab: nil)) }
 
-    func sparkHomeColumn(_ tab: Place.Tab, maxWidth: CGFloat = .infinity) -> some View {
-        modifier(HomeColumn(tab: tab, limit: maxWidth))
+    func sparkHomeColumn(_ tab: Place.Tab) -> some View {
+        modifier(HomeColumn(tab: tab))
     }
 }
 
@@ -139,6 +214,17 @@ extension EnvironmentValues {
     var drawer = false
     var rail = true
     var readerPanelOpen = false
+    enum ReaderTool { case contents, appearance, notes }
+    struct ToolRequest {
+        let id = UUID()
+        let reader: UUID
+        let tool: ReaderTool
+    }
+    // Store identifiers only. The shell must never retain a reader or its document.
+    var readerOwners: [Place.Tab: UUID] = [:]
+    var readerRequest: ToolRequest?
+    var focusStyle = false
+    var shelfFocusing = false
     var shelfPanel = false
     var form: SparkForm = .phone
     enum Header: Equatable { case inline(UUID), native }
@@ -190,7 +276,7 @@ struct SparkPageHeader<Actions: View>: View {
             : AnyLayout(HStackLayout(spacing: 4))
         layout {
             HStack(spacing: compact ? 6 : 7) {
-                if form != .pad && margin > 19 && !size.isAccessibilitySize {
+                if form == .phone && margin > 19 && !size.isAccessibilitySize {
                     SparkMark()
                 }
                 Text(verbatim: title)
@@ -208,7 +294,10 @@ struct SparkPageHeader<Actions: View>: View {
             .padding(.trailing, compact ? -10 : 0)
         }
         .padding(.horizontal, margin)
-        .frame(minHeight: form == .pad ? 48 : compact ? 56 : 44)
+        .frame(minHeight: form == .pad ? 48 : compact ? 56 : 58)
+        .overlay(alignment: .bottom) {
+            if form == .duo { Color.tone(.rule).frame(height: 1) }
+        }
     }
 }
 
@@ -237,7 +326,7 @@ struct SparkTools: View {
         let vertical = form == .duo
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 3)) : AnyLayout(HStackLayout(spacing: form == .phone ? 0 : 1))
         layout {
-            if vertical { toggle }
+            if vertical { duoTools }
             tool("全库搜索", "magnifyingglass") {
                 chrome.drawer = false
                 place.search(ShelfFilter(), isPhone: true)
@@ -257,6 +346,41 @@ struct SparkTools: View {
             if !vertical { toggle }
         }
         .buttonStyle(.plain)
+    }
+
+    // Reserve all three positions on every page. Search, add and the tab bar
+    // never move when a document arrives or the previous view reappears.
+    private var duoTools: some View {
+        VStack(spacing: 2) {
+            if let owner = chrome.readerOwners[place.tab] {
+                tool("目录", "list.bullet", active: open) { send(.contents, to: owner) }
+                typeButton { send(.appearance, to: owner) }
+                tool("笔记", "square.and.pencil") { send(.notes, to: owner) }
+            } else {
+                if (place.tab == .today && chrome.focusing) || (place.tab == .shelf && chrome.shelfFocusing) {
+                    typeButton { chrome.focusStyle = true }
+                } else {
+                    toggle
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(height: 136, alignment: .top)
+        .padding(.bottom, 23)
+        .overlay(alignment: .bottom) {
+            Color.tone(.rule).frame(width: 24, height: 1).padding(.bottom, 11)
+        }
+    }
+
+    private func typeButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(verbatim: "Aa").font(.system(size: 18, weight: .medium))
+                .frame(width: 44, height: 44).contentShape(.rect)
+        }.accessibilityLabel("阅读与外观")
+    }
+
+    private func send(_ tool: SparkChrome.ReaderTool, to owner: UUID) {
+        chrome.readerRequest = .init(reader: owner, tool: tool)
     }
 
     private var toggle: some View {
@@ -284,7 +408,7 @@ struct SparkTools: View {
 @MainActor extension Place {
     var readingArticle: Bool {
         switch tab {
-        case .today: today != nil
+        case .today: today != nil || readers > 0
         case .shelf: shelf != nil || visit != nil || steps.article != nil || readers > 0
         case .review: review?.showsReader == true || readers > 0
         case .mine: readers > 0

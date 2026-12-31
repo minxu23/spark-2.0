@@ -135,7 +135,7 @@ struct ReadingColumn: View {
     @ViewBuilder private var article: some View {
         if let selection, let page = connection.page(selection) {
             // An article opens others on top of itself. Without a stack of its own the column would ignore that.
-            NavigationStack { ReaderView(page: page) }
+            NavigationStack { ReaderView(page: page, columnRoot: true) }
                 .id(selection)
         } else {
             ContentUnavailableView("选一篇开始读", systemImage: Place.Tab.shelf.symbol).foregroundStyle(Color.tone(.muted))
@@ -190,8 +190,10 @@ struct ShelfListing: View {
     /// 「会议」 and 「播客」 show meetings and programmes, not their texts one by one. A search and a filter list the texts.
     private var gathered: String? {
         let part = list.base
-        guard part.list == .all, part.source.isEmpty, ["会议", "播客"].contains(part.category),
-              list.filter == part, list.query.isEmpty, place.search.isEmpty else { return nil }
+        guard part.list == .all, part.source.isEmpty, ["会议", "播客"].contains(part.category) else { return nil }
+        // A link to a specific programme or meeting takes precedence over a cached search.
+        if (part.category == "会议" ? place.steps.meeting : place.steps.show) != nil { return part.category }
+        guard list.filter == part, list.query.isEmpty, place.search.isEmpty else { return nil }
         return part.category
     }
 
@@ -203,7 +205,7 @@ struct ShelfListing: View {
     private var gathers: Bool { ShelfFilter.gathered.contains(list.base.category) }
 
     @ViewBuilder private var part: some View {
-        if let gathered, !serviceArticles {
+        if let gathered, !serviceArticles || place.steps.deepest != .list {
             GatheredListing(connection: connection, list: list, category: gathered, marks: marks, selection: $selection) {
                 serviceArticles = true
             }
@@ -341,7 +343,11 @@ struct ShelfListing: View {
         // Read once, because a long list is long to go through.
         let morning = list.onlyToday ? MorningItems(connection: connection, local: currentNews ? edition : nil) : nil
         let excluded = (morning?.excluded ?? []).union(offersLater ? laters.map { MorningItems.identity($0, in: connection) } : [])
-        let shown = excluded.isEmpty ? self.shown : self.shown.filter { !excluded.contains(MorningItems.identity($0, in: connection)) }
+        let archive = serviceArticles && gathered != nil && search == nil
+        let shown = !archive && excluded.isEmpty ? self.shown : self.shown.filter { item in
+            (!archive || !Gatherings.remoteSummary(item)) &&
+                (excluded.isEmpty || !excluded.contains(MorningItems.identity(item, in: connection)))
+        }
         let days = days(of: shown), open = open(shown, days)
         let lines = folds ? connection.fold(open) : open
         let local = excluded.isEmpty ? self.local : self.local.filter { !excluded.contains(MorningItems.identity($0, in: connection)) }
@@ -411,8 +417,8 @@ struct ShelfListing: View {
                     if list.unlisted > 0 { Text("还有\(list.unlisted)篇的笔记里有这个词，没有列出。多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
                 } header: { SectionTitle("这台设备上的笔记里") }
             }
-            if list.problem != nil, list.query.isEmpty, !connection.offline.entries.isEmpty {
-                TitledSection { savedRows(connection.offline.entries) } header: { SectionTitle("离线可读") }
+            if list.problem != nil, list.query.isEmpty, case let saved = list.visibleOffline(connection.offline.entries), !saved.isEmpty {
+                TitledSection { savedRows(saved) } header: { SectionTitle("离线可读") }
             }
             if !local.isEmpty {
                 TitledSection {
@@ -538,7 +544,7 @@ struct ShelfListing: View {
         }
         let before = count(), rows = list.items.count
         await list.loadMore()
-        hides = list.items.count > rows && count() == before
+        hides = list.hasMore && (list.items.count == rows || count() == before)
     }
 
     /// Found only in the notes of this phone.
@@ -555,7 +561,7 @@ struct ShelfListing: View {
 
     @ViewBuilder private var savedThere: some View {
         // At the end of thousands of others nobody would find them.
-        if list.query.isEmpty, list.onlyToday || list.base == ShelfFilter(), let service = connection.guests, case let saved = connection.savedOfGuests, !saved.isEmpty {
+        if list.query.isEmpty, list.onlyToday || list.base == ShelfFilter(), let service = connection.guests, case let saved = list.visibleOffline(connection.savedOfGuests), !saved.isEmpty {
             TitledSection {
                 if showsSaved { savedRows(saved) }
             } header: {
@@ -796,18 +802,18 @@ extension View {
         }
     }
 
-    func plainRow() -> some View {
+    func plainRow(margin: CGFloat = BlueTopMeasure.margin) -> some View {
         listRowBackground(PageRowGround()).listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 8, leading: 21, bottom: 8, trailing: 21))
+            .listRowInsets(EdgeInsets(top: 8, leading: margin, bottom: 8, trailing: margin))
     }
 
     /// Like `itemRow`, for a row that is a button of its own.
-    func linedRow(top: CGFloat = 13, bottom: CGFloat = 14, isLast: Bool = false) -> some View {
-        selectionDisabled().listRowBackground(RowBackground(selected: false, isLast: isLast)).listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: top, leading: 21, bottom: bottom, trailing: 21))
+    func linedRow(top: CGFloat = ArticleListSpacing.top, bottom: CGFloat = ArticleListSpacing.bottom, isLast: Bool = false, margin: CGFloat = 21) -> some View {
+        selectionDisabled().listRowBackground(RowBackground(selected: false, isLast: isLast, margin: margin)).listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: top, leading: margin, bottom: bottom, trailing: margin))
     }
 
-    func itemRow(_ key: some Hashable, selected: Bool, top: CGFloat = 13, bottom: CGFloat = 14, isLast: Bool = false) -> some View {
+    func itemRow(_ key: some Hashable, selected: Bool, top: CGFloat = ArticleListSpacing.top, bottom: CGFloat = ArticleListSpacing.bottom, isLast: Bool = false) -> some View {
         tag(key)
             .listRowBackground(RowBackground(selected: selected, isLast: isLast)).listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: top, leading: 21, bottom: bottom, trailing: 21))
@@ -819,6 +825,7 @@ struct RowBackground: View {
     let selected: Bool
     /// The title of the next section needs no line above it.
     var isLast = false
+    var margin: CGFloat = 21
 
     var body: some View {
         PageRowGround()
@@ -829,6 +836,6 @@ struct RowBackground: View {
                         .padding(.horizontal, 9)
                 }
             }
-            .overlay(alignment: .bottom) { if !isLast { Color.tone(.rule).frame(height: 1).padding(.horizontal, 21) } }
+            .overlay(alignment: .bottom) { if !isLast { Rule().padding(.horizontal, margin) } }
     }
 }

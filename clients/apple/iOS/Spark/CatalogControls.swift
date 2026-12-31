@@ -116,7 +116,7 @@ struct CatalogFilters: View {
     private var current: Draft { draft ?? Draft(filter: list.filter, options: catalog.options(list.base.category), order: orders[list.base]) }
     private var orderAvailable: Bool { connection.isLocal && list.query.isEmpty }
     private var dateAvailable: Bool { kind != .meeting }
-    private var contentInset: CGFloat { form.margin }
+    @Environment(\.sparkMargin) private var contentInset
     private var searchInset: CGFloat { form == .pad ? contentInset : contentInset - 10 }
     private var sourceAvailable: Bool { list.base.source.isEmpty && current.filter.owned != .others }
     private var years: [Int] {

@@ -63,7 +63,7 @@ struct MediaSidebar: View {
         let source = MediaIndex.Source(name: group.title, kind: kind)
         let count = meetings ? "\(group.talks.count) 个议题" : "\(group.talks.count + group.shorts.count) 期"
         return Button {
-            if meetings { place.steps.meeting = group.name } else { place.steps.show = group.name }
+            place.selectGathering(kind.rawValue, group.name)
         } label: {
             ViewThatFits(in: .horizontal) {
                 if !meetings || !narrow {

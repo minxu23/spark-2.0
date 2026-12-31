@@ -60,6 +60,7 @@ struct CatalogListing: View {
         let folds = list.base == ShelfFilter() && list.filter == list.base && list.query.isEmpty && options.year == nil && options.month == nil && !options.opened && work.picked == nil
         let rows = folds ? connection.fold(shown) : shown
         let pages = CatalogPages(page, total: rows.count)
+        let pageRows = pages.rows(rows)
         let visibleScans = mode == .all ? Array(pages.rows(scans)) : scans
         let request = PDFRequest(mode: mode, keys: visibleScans.map(PDFKey.init), retry: pdfRetry)
         let tally = documentTally(shown.count + shownNotes.count)
@@ -68,11 +69,12 @@ struct CatalogListing: View {
             if let problem = list.problem {
                 Note(text: problem, action: (words("重试", "Retry"), { Task { await list.reload() } })).catalogRow(margin, separated: false)
             }
-            ForEach(pages.rows(rows), id: \.key) { item in
+            ForEach(pageRows, id: \.key) { item in
+                let isLast = item.key == pageRows.last?.key
                 if folds, connection.isFolded(item) {
-                    FoldedRow(connection: connection, item: item)
+                    FoldedRow(connection: connection, item: item, isLast: isLast, margin: margin)
                 } else {
-                    row(item)
+                    row(item, separated: !isLast)
                 }
             }
             if pages.last > 1 {
@@ -80,14 +82,16 @@ struct CatalogListing: View {
             }
             if !shownNotes.isEmpty, pages.current == 1 {
                 Section {
-                    ForEach(shownNotes, id: \.key) { row($0) }
+                    ForEach(shownNotes, id: \.key) { item in
+                        row(item, separated: item.key != shownNotes.last?.key)
+                    }
                 } header: {
                     Text(words("这台设备上的笔记", "Notes on this device"))
                 }
             }
-            if list.query.isEmpty, list.base == ShelfFilter(), !connection.savedOfGuests.isEmpty {
+            if list.query.isEmpty, list.base == ShelfFilter(), case let savedGuests = list.visibleOffline(connection.savedOfGuests), !savedGuests.isEmpty {
                 Section {
-                    ForEach(connection.savedOfGuests, id: \.key) { entry in
+                    ForEach(savedGuests, id: \.key) { entry in
                         Button { place.shelf = entry.key.away } label: {
                             Text(verbatim: entry.title).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         }
@@ -95,9 +99,9 @@ struct CatalogListing: View {
                     }
                 } header: { Text(words("云端离线可读", "Cloud materials available offline")) }
             }
-            if list.problem != nil, list.query.isEmpty, !connection.offline.entries.isEmpty {
+            if list.problem != nil, list.query.isEmpty, case let savedLocal = list.visibleOffline(connection.offline.entries), !savedLocal.isEmpty {
                 Section {
-                    ForEach(connection.offline.entries, id: \.key) { entry in
+                    ForEach(savedLocal, id: \.key) { entry in
                         Button { place.shelf = entry.key } label: {
                             Text(verbatim: entry.title).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         }
@@ -164,7 +168,8 @@ struct CatalogListing: View {
             && !options.opened && mode == .all && options.scope == .all && options.topic == nil
         let facets = connection.facets.value
         let total: Int? = if !unfiltered { nil }
-        else if list.base == ShelfFilter() { facets?.total }
+        // The library total also counts media summaries. Count only visible documents.
+        else if list.base == ShelfFilter() { nil }
         else if list.base == ShelfFilter(category: list.base.category) {
             facets?.categories.first { $0.name == list.base.category }?.count
         } else { nil }
@@ -202,7 +207,7 @@ struct CatalogListing: View {
         await list.loadMore()
     }
 
-    private func row(_ item: ShelfItem) -> some View {
+    private func row(_ item: ShelfItem, separated: Bool) -> some View {
         let attachment = checked[PDFKey(item)]
         let pages: Int? = if case .present(let pages) = attachment { pages } else { nil }
         let canCheckOriginal = papers && work.picked == nil && (pages != nil || attachment == .unavailable)
@@ -215,7 +220,7 @@ struct CatalogListing: View {
             catalog.original = original ? item.key : nil
             place.shelf = item.key
         }
-        .catalogRow(margin)
+        .catalogRow(margin, separated: separated)
     }
 
     private func matchesPDF(_ item: ShelfItem) -> Bool {
@@ -320,22 +325,27 @@ struct CatalogArticleRow: View {
                 .accessibilityIdentifier("catalog.paper.pdf")
             }
         }
-        .padding(.vertical, 15)
+        .padding(.top, followsToday ? ArticleListSpacing.top : 15)
+        .padding(.bottom, followsToday ? ArticleListSpacing.bottom : 15)
         .modifier(ItemActions(connection: connection, item: item, work: work,
                               choosesMany: true))
     }
 
+    // Keep the compact directory and the other form factors unchanged.
+    private var followsToday: Bool { form == .duo && !compact }
+
     private var details: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: followsToday ? 0 : 5) {
             HStack(alignment: .firstTextBaseline, spacing: 9) {
                 Text(verbatim: item.title)
-                    .font(.system(size: titleSize, weight: .semibold))
+                    .catalogText(.title, followsToday: followsToday, fallback: .system(size: titleSize, weight: .semibold))
                     .foregroundStyle(Color.tone(.ink))
                     .lineLimit(size.isAccessibilitySize ? nil : item.category == "论文" && form != .pad ? 3 : 2)
                     .layoutPriority(1)
                 Spacer(minLength: 0)
                 if !compact, let date = dateLabel {
-                    Text(date).font(.footnote).foregroundStyle(Color.tone(.muted)).fixedSize()
+                    Text(date).catalogText(.meta, followsToday: followsToday, fallback: .footnote)
+                        .foregroundStyle(Color.tone(.muted)).fixedSize()
                 }
             }
             if compact {
@@ -359,11 +369,17 @@ struct CatalogArticleRow: View {
                     if item.later == true {
                         Image(systemName: "bookmark.fill").foregroundStyle(Color.tone(.signal)).accessibilityLabel(catalogWords(locale, "稍后再读", "Read later"))
                     }
-                }.font(.footnote).foregroundStyle(Color.tone(.muted))
+                }
+                .catalogText(.meta, followsToday: followsToday, fallback: .footnote)
+                .foregroundStyle(Color.tone(.muted))
+                .padding(.top, followsToday ? ArticleListSpacing.metadata : 0)
             }
             if let summary = hit?.excerpt ?? (compact ? nil : item.summary), !summary.isEmpty {
-                Text(verbatim: summary).font(.subheadline).foregroundStyle(Color.tone(.muted))
+                Text(verbatim: summary)
+                    .catalogText(.summary, followsToday: followsToday, fallback: .subheadline)
+                    .foregroundStyle(Color.tone(.muted))
                     .lineLimit(size.isAccessibilitySize ? nil : 2)
+                    .padding(.top, followsToday ? ArticleListSpacing.summary : 0)
             }
         }
         .accessibilityElement(children: .combine)
@@ -395,10 +411,15 @@ struct CatalogArticleRow: View {
 }
 
 extension View {
+    @ViewBuilder fileprivate func catalogText(_ role: Lettering, followsToday: Bool, fallback: Font) -> some View {
+        if followsToday { lettered(role) } else { font(fallback) }
+    }
+
     func catalogRow(_ margin: CGFloat, separated: Bool = true) -> some View {
         listRowInsets(EdgeInsets(top: 0, leading: margin, bottom: 0, trailing: margin))
-            .listRowBackground(Color.tone(.paper))
-            .listRowSeparator(separated ? .visible : .hidden)
-            .listRowSeparatorTint(Color.tone(.rule))
+            .listRowSeparator(.hidden, edges: .all)
+            .listRowBackground(Color.tone(.paper).overlay(alignment: .bottom) {
+                if separated { Rule().padding(.horizontal, margin) }
+            })
     }
 }

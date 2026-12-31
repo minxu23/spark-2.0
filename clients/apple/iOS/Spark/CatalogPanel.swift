@@ -57,8 +57,7 @@ struct CatalogPanel: View {
             let year = edition.source.year
             let title = year.isEmpty ? words("年份未知", "Unknown year") : words("\(year) 年", year)
             row(title, count: edition.items.count, active: current == edition.source, unit: .meeting) {
-                place.shelf = nil
-                catalog.source = edition.source
+                catalog.show(edition.source, in: place)
             }
             .accessibilityIdentifier("catalog.edition." + year)
         }
@@ -100,7 +99,7 @@ struct CatalogPanel: View {
             section(kind == .podcast ? words("固定节目", "Pinned shows") : words("固定订阅源", "Pinned sources"))
             ForEach(pinned) { group in
                 row(group.source.name, count: group.items.count, active: catalog.source == group.source, unit: kind) {
-                    catalog.source = group.source
+                    catalog.show(group.source, in: place)
                 }
             }
         }

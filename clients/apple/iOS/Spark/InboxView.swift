@@ -373,6 +373,7 @@ struct AddView: View {
             .onChange(of: files) { problem = nil }
             .sheet(item: $submitting, onDismiss: { dismiss() }) { SubmitView(connection: session.connection, id: $0.id, asEpisode: true) }
         }
+        .modifier(ModalReadingTools())
     }
 
     private var trimmed: String { inbox.draft.trimmingCharacters(in: .whitespacesAndNewlines) }

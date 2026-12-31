@@ -11,6 +11,8 @@ import SparkCore
         /// When the service last confirmed this text.
         public let saved: Date
         let bytes, rev: Int
+        /// Older caches have no category. Never suppress an unknown article by title alone.
+        var mediaOverview: Bool?
 
         public var key: ShelfItem.Key { .init(kind: kind, id: id) }
     }
@@ -70,15 +72,22 @@ import SparkCore
     }
 
     /// Checked again here, because a mistake would leave another person's text on this phone.
-    func keep(_ document: ReaderDocument) {
+    func keep(_ document: ReaderDocument, item: ShelfItem? = nil) {
         // The finished text of a task stays on the service.
         guard isOn, document.kind == .doc, let folder, OfflineCachePolicy.permitsPersistentCache(owner: document.owner, member: index.identity.member, role: index.info.parsedRole ?? .guest),
               let data = try? JSONEncoder().encode(document), data.count <= Self.limits.bytes / 4 else { return }
         let key = ShelfItem.Key(kind: document.kind, id: document.id)
         // Written before the index names it. The folder is not made anew, because it may have been erased on purpose.
         guard write(data, to: folder.appending(path: Self.name(key))) else { return }
+        let previous = index.entries.first { $0.key == key }
+        let overview = if let item, item.key == key, item.category != nil {
+            Optional(Gatherings.remoteSummary(item))
+        } else {
+            previous?.title == document.title ? previous?.mediaOverview : nil
+        }
         index.entries.removeAll { $0.key == key }
-        index.entries.insert(Entry(kind: key.kind, id: key.id, title: document.title, saved: Date(), bytes: data.count, rev: document.rev), at: 0)
+        index.entries.insert(Entry(kind: key.kind, id: key.id, title: document.title, saved: Date(),
+                                   bytes: data.count, rev: document.rev, mediaOverview: overview), at: 0)
         var size = 0
         let kept = index.entries.enumerated().filter { number, entry in
             size += entry.bytes

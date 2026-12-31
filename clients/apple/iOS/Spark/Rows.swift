@@ -2,6 +2,14 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
+/// Vertical rhythm is independent of the shelf's proportional horizontal margins.
+enum ArticleListSpacing {
+    static let top: CGFloat = 13
+    static let bottom: CGFloat = 14
+    static let metadata: CGFloat = 6
+    static let summary: CGFloat = 3
+}
+
 /// An article in a list: its title, what it says, and at the end where it comes from and when.
 struct ItemRow: View {
     /// `today` leaves out what the article says. `mixed` and `today` name the category, because all of them stand together.
@@ -24,13 +32,13 @@ struct ItemRow: View {
             Text(marked(item.title)).lettered(item.read == true ? .readTitle : .title).fontWeight(selected ? .bold : item.read == true ? .regular : .semibold)
                 .foregroundStyle(Color.tone(item.read == true ? .muted : .ink))
             if let hit {
-                Text(marked(hit.place.label, inside: false) + marked(hit.excerpt)).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(3).padding(.top, 3)
+                Text(marked(hit.place.label, inside: false) + marked(hit.excerpt)).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(3).padding(.top, ArticleListSpacing.summary)
             } else if let about {
-                if !about.isEmpty { Text(simplified: about).lettered(.summary).foregroundStyle(Color.tone(.muted)).padding(.top, 3) }
+                if !about.isEmpty { Text(simplified: about).lettered(.summary).foregroundStyle(Color.tone(.muted)).padding(.top, ArticleListSpacing.summary) }
             } else if style == .shelf || style == .mixed, let summary = item.summary, !summary.isEmpty {
-                Text(simplified: summary).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(2).padding(.top, 3)
+                Text(simplified: summary).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(2).padding(.top, ArticleListSpacing.summary)
             }
-            RowFacts(origin, date, isAway: item.away == .own).padding(.top, 6)
+            RowFacts(origin, date, isAway: item.away == .own).padding(.top, ArticleListSpacing.metadata)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)

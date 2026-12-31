@@ -9,7 +9,7 @@ public enum FocusReading {
         for group in groups {
             for original in group {
                 let item = merging(original)
-                guard item.read != true, seen.insert(item.key).inserted else { continue }
+                guard item.read != true, !Gatherings.remoteSummary(item), seen.insert(item.key).inserted else { continue }
                 result.append(item)
                 if result.count == 5 { return result }
             }

@@ -42,8 +42,13 @@ struct CatalogSourceDetail: View {
         let hits = ready ? search.hits : [:]
         let rows = matching(exact, found: found)
         let supplements = matching(extras, found: found)
+        let overviewKeys = group?.overviewKeys ?? []
+        let summaries = supplements.filter { overviewKeys.contains($0.key) }
+        let choosing = work.picked != nil || download.picked != nil
+        let other = choosing ? supplements : supplements.filter { !overviewKeys.contains($0.key) }
         let all = rows + supplements
         let pages = CatalogPages(page, total: rows.count)
+        let pageRows = pages.rows(rows)
         let busy = directory.loading || (!text.isEmpty && (search.loading || search.searching))
         let metadata = CatalogFeedMetadata(feeds: connection.isLocal ? session.subscriptions?.feeds ?? [] : [], kind: source.kind)
         let selected = Binding<ShelfItem.Key?>(
@@ -83,24 +88,37 @@ struct CatalogSourceDetail: View {
                 .padding(.horizontal, margin)
                 .padding(.vertical, 6)
             }
-            Text(sourceLabel(exact.count))
-                .font(.footnote).foregroundStyle(Color.tone(.muted))
-                .padding(.horizontal, margin).padding(.vertical, 9)
+            HStack(spacing: 8) {
+                Text(sourceLabel(exact.count)).foregroundStyle(Color.tone(.muted))
+                Spacer(minLength: 0)
+                if !choosing { summaryAction(summaries, hits: hits) }
+            }
+            .font(.footnote)
+            .frame(minHeight: 44)
+            .padding(.horizontal, margin)
             List {
                 if let problem = directory.problem ?? (text.isEmpty ? nil : search.problem) {
                     Note(text: problem, action: (words("重试", "Retry"), {
                         Task { await refresh(search) }
                     })).catalogRow(margin, separated: false)
                 }
-                if !supplements.isEmpty, pages.current == 1 {
+                ForEach(pageRows, id: \.key) { item in
+                    article(item, hit: hits[item.key], separated: item.key != pageRows.last?.key)
+                }
+                if rows.isEmpty, !summaries.isEmpty, text.isEmpty, !busy, !directory.hasMore {
+                    Text(source.kind == .meeting ? words("暂无议题", "No talks yet") : words("暂无单集", "No episodes yet"))
+                        .foregroundStyle(Color.tone(.muted)).catalogRow(margin, separated: false)
+                }
+                if !other.isEmpty, pages.current == 1 {
                     Section {
-                        ForEach(supplements, id: \.key) { article($0, hit: hits[$0.key]) }
+                        ForEach(other, id: \.key) { item in
+                            article(item, hit: hits[item.key], separated: item.key != other.last?.key)
+                        }
                     } header: {
-                        Text(source.kind == .meeting ? words("总结与会议资料", "Summaries and materials")
-                             : words("节目总结与综述", "Show summaries and roundups"))
+                        Text(source.kind == .meeting ? words("会议资料", "Conference materials")
+                             : words("节目资料", "Show materials"))
                     }
                 }
-                ForEach(pages.rows(rows), id: \.key) { article($0, hit: hits[$0.key]) }
                 if pages.last > 1 {
                     CatalogPager(pages: pages, page: $page).catalogRow(margin, separated: false)
                 }
@@ -213,7 +231,7 @@ struct CatalogSourceDetail: View {
             .map(connection.merged)
     }
 
-    @ViewBuilder private func article(_ item: ShelfItem, hit: ShelfHit?) -> some View {
+    @ViewBuilder private func article(_ item: ShelfItem, hit: ShelfHit?, separated: Bool) -> some View {
         if download.picked != nil {
             Button { download.toggle([item]) } label: {
                 HStack {
@@ -224,15 +242,52 @@ struct CatalogSourceDetail: View {
             .buttonStyle(.plain)
             .disabled(!LibrarySync.canTake(item))
             .accessibilityAddTraits(download.has([item]) ? .isSelected : [])
-            .catalogRow(margin)
+            .catalogRow(margin, separated: separated)
         } else {
             CatalogArticleRow(connection: connection, item: item, hit: hit, compact: true, work: work) { _ in
-                let page = connection.page(item)
-                if !text.isEmpty { page.seek(text, hit) }
-                catalog.original = nil
-                place.shelf = item.key
+                read(item, hit: hit)
             }
-            .catalogRow(margin)
+            .catalogRow(margin, separated: separated)
+        }
+    }
+
+    private func read(_ item: ShelfItem, hit: ShelfHit?) {
+        let page = connection.page(item)
+        if !text.isEmpty { page.seek(text, hit) }
+        catalog.original = nil
+        place.shelf = item.key
+    }
+
+    private func summaryLabel(_ summaries: [ShelfItem]) -> String {
+        guard source.kind == .meeting else { return words("阅读节目总结", "Read show summary") }
+        let tracks = summaries.filter { !($0.track ?? "").isEmpty }.count
+        if tracks == 0 { return words("阅读大会总结", "Read conference summary") }
+        if tracks == summaries.count { return words("阅读分会总结", "Read track summary") }
+        return words("阅读总结", "Read summary")
+    }
+
+    @ViewBuilder private func summaryAction(_ summaries: [ShelfItem], hits: [ShelfItem.Key: ShelfHit]) -> some View {
+        let title = summaryLabel(summaries)
+        if let first = summaries.first {
+            Group {
+                if summaries.count == 1 {
+                    Button { read(first, hit: hits[first.key]) } label: {
+                        Text(title).frame(minHeight: 44).contentShape(.rect)
+                    }
+                } else {
+                    Menu {
+                        ForEach(summaries, id: \.key) { item in
+                            Button { read(item, hit: hits[item.key]) } label: {
+                                Text(verbatim: summaryLabel([item]) + " · " + item.title)
+                                if item.updated > 0 { Text(Date(timeIntervalSince1970: Double(item.updated)), style: .date) }
+                            }
+                        }
+                    } label: { Text(title).frame(minHeight: 44) }
+                }
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.tone(.accent))
+            .accessibilityIdentifier("catalog.source.summary")
         }
     }
 

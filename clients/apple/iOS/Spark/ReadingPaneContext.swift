@@ -9,8 +9,8 @@ struct ReadingPaneLayout {
     let fold: Fold?
     var width: CGFloat { frame.width }
 
-    var inline: Bool { form != .phone && (width >= 680 || hinge != nil) }
-    var rail: CGFloat { form == .pad ? min(323, max(266, width - 480)) : min(284, max(244, width * 0.32)) }
+    var inline: Bool { (form == .pad && width >= 680) || (form != .phone && hinge != nil) }
+    var rail: CGFloat { form == .pad ? SparkForm.padRailWidth(width) - 1 : min(284, max(244, width * 0.32)) }
     var hinge: Fold? {
         // Duo reserves a rail beyond this view. Its trailing edge is not the window edge.
         guard let fold else { return nil }
@@ -21,16 +21,17 @@ struct ReadingPaneLayout {
 }
 
 struct ReadingTab: View {
+    @Environment(\.sparkForm) private var form
     let title: String
     let selected: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text(title).font(.subheadline.weight(.semibold))
+            Text(title).font(.subheadline.weight(form == .duo ? (selected ? .medium : .regular) : .semibold))
                 .foregroundStyle(Color.tone(selected ? .accent : .muted))
                 .fixedSize(horizontal: true, vertical: false)
-                .frame(minHeight: 47)
+                .frame(minHeight: form == .duo ? 44 : 47)
                 .overlay(alignment: .bottom) {
                     if selected { Color.tone(.accent).frame(height: 2) }
                 }
@@ -145,7 +146,7 @@ private struct ReadingPeerList: View {
         let directory = catalog.directory(connection, peers.kind)
         // The source can be renamed or merged. Membership follows the same article key as the shelf.
         let group = directory.snapshot.groups.first { group in group.all.contains { $0.key == key } }
-        let all = group?.all ?? []
+        let all = group.map { group in group.all.filter { !group.overviewKeys.contains($0.key) } } ?? []
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let rows = term.isEmpty ? all : all.filter {
             $0.title.localizedCaseInsensitiveContains(term) || $0.author?.localizedCaseInsensitiveContains(term) == true
@@ -155,7 +156,7 @@ private struct ReadingPeerList: View {
                 Text(verbatim: group?.source.title ?? peers.source).font(.headline).lineLimit(3).foregroundStyle(Color.tone(.ink))
                 Spacer(minLength: 4)
                 if directory.loaded, !directory.hasMore, directory.problem == nil {
-                    Text("\(all.count) " + (peers.kind == .podcast ? label("期", "episodes") : label("篇", "items")))
+                    Text("\(group?.items.count ?? 0) " + (peers.kind == .podcast ? label("期", "episodes") : label("篇", "items")))
                         .font(.footnote).foregroundStyle(Color.tone(.muted)).fixedSize()
                 }
             }
@@ -194,7 +195,7 @@ private struct ReadingPeerList: View {
             }
         }
         .padding(.leading, form == .pad ? 28 : 18).padding(.trailing, form == .pad ? 44 : 18).padding(.top, 16)
-        .onChange(of: directory.loaded && !directory.hasMore && directory.problem == nil ? all.count : nil, initial: true) {
+        .onChange(of: directory.loaded && !directory.hasMore && directory.problem == nil ? group?.items.count : nil, initial: true) {
             count = $1
         }
         .task(id: directory.revision) {
@@ -282,6 +283,9 @@ struct ReadingShelf: View {
 
     private func navigate(_ base: ShelfFilter) {
         chrome.readerPanelOpen = false
+        // The shelf's focus queue owns a nested reader outside place.shelf.
+        // Remove that whole destination before applying a new shelf filter.
+        chrome.shelfFocusing = false
         leave()
         catalog.source = nil
         catalog.original = nil

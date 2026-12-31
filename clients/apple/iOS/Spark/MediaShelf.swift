@@ -148,7 +148,7 @@ struct MediaShelf: View {
         let source = MediaIndex.Source(name: group.title, kind: kind)
         let tally = kind == .meeting ? "\(group.talks.count)个议题" : "\(group.talks.count + group.shorts.count)期"
         return Button {
-            if kind == .meeting { place.steps.meeting = group.name } else { place.steps.show = group.name }
+            place.selectGathering(kind.rawValue, group.name)
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 MediaArtwork(source: source, kind: kind)

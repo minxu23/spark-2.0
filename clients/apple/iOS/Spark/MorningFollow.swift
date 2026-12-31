@@ -286,15 +286,33 @@ struct TodayFollowing: View {
 /// Freeze the order for this reading session. Toggling a flag must not move the current article.
 struct FocusQueue: View {
     let connection: Connection
+    var origin: Place.Tab = .today
+    var shelfList: ShelfList?
     @Environment(Place.self) private var place
     @Environment(\.dismiss) private var dismiss
     @Environment(\.sparkMargin) private var margin
     @Environment(\.sparkForm) private var form
+    @State private var returnToColumn = ColumnReturn()
+    @State private var article: ReaderPage?
     @State private var source: MorningSource?
+    private struct QueueRequest: Equatable {
+        let source: MorningSource
+        let shelfLoaded: Bool
+    }
     @State private var queueItems = [ShelfItem]()
+    @State private var shelfKeys: [ShelfItem.Key]?
+
+    // Only the order is frozen. Never reuse a cached shelf row after a
+    // revocation, failed refresh or replacement of the underlying list.
+    private var currentItems: [ShelfItem] {
+        guard let shelfKeys else { return queueItems }
+        guard let shelfList, shelfList.loaded, !shelfList.accessLost, shelfList.problem == nil else { return [] }
+        return shelfKeys.compactMap { key in shelfList.items.first { $0.key == key } }
+    }
+
     private var items: [ShelfItem] {
         let excluded = MorningAccess.forConnection(connection).excluded
-        return queueItems.filter {
+        return currentItems.filter {
             ($0.away == nil || !connection.isGone($0)) && !excluded.contains(MorningItems.identity($0, in: connection))
         }
     }
@@ -304,15 +322,42 @@ struct FocusQueue: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Button { dismiss() } label: {
-                    Label("今天", systemImage: "chevron.left").font(.subheadline)
-                        .frame(minWidth: 44, minHeight: 44)
+            if form == .duo {
+                HStack {
+                    Button { returnToColumn(dismiss) } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.backward").font(.system(size: 15))
+                            Text(origin == .shelf ? "书架" : "今天")
+                        }
+                        .padding(.leading, 10).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).padding(.leading, -12)
+                    .background { ColumnReturn.Anchor(owner: returnToColumn).allowsHitTesting(false) }
+                    Spacer()
+                    if items.indices.contains(index) {
+                        Text("\(index + 1) / \(items.count)").font(.footnote)
+                            .monospacedDigit().foregroundStyle(Color.tone(.muted))
+                    }
                 }
-                Text("专注阅读").font(.subheadline.weight(.medium))
-                Spacer(minLength: 0)
-                if form == .phone { SparkTools().padding(.trailing, -10) }
-            }.padding(.horizontal, margin).frame(minHeight: 56)
+                .overlay {
+                    Text("专注阅读").fontWeight(.medium).lineLimit(1).minimumScaleFactor(0.8)
+                        .padding(.horizontal, 72).allowsHitTesting(false)
+                }
+                .font(.subheadline).padding(.horizontal, margin).frame(minHeight: 58)
+                .overlay(alignment: .bottom) { Color.tone(.rule).frame(height: 1) }
+            } else {
+                HStack(spacing: 10) {
+                    Button { returnToColumn(dismiss) } label: {
+                        Label(origin == .shelf ? "书架" : "今天", systemImage: "chevron.left").font(.subheadline)
+                            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                            .contentShape(.rect)
+                    }
+                    .background { ColumnReturn.Anchor(owner: returnToColumn).allowsHitTesting(false) }
+                    Text("专注阅读").font(.subheadline.weight(.medium))
+                    Spacer(minLength: 0)
+                    if form == .phone { SparkTools().padding(.trailing, -10) }
+                }.padding(.horizontal, margin).frame(minHeight: 56)
+            }
             ScrollView {
                 if source != MorningSource(connection) {
                     ProgressView("正在读取…").frame(minHeight: 80)
@@ -325,14 +370,18 @@ struct FocusQueue: View {
             }
         }
         .navigationBarBackButtonHidden()
-        .sparkInlineHeader()
+        .sparkHomeColumn(origin)
         .background(Color.tone(.paper))
+        .modifier(ColumnEdgeReturn(enabled: article == nil && place.tab == origin && (origin != .today || place.today == nil)) {
+            returnToColumn(dismiss)
+        })
+        .navigationDestination(item: $article) { ReaderView(page: $0) }
         .onChange(of: items.map(\.key)) {
             if !items.indices.contains(index) { index = max(0, items.count - 1) }
         }
-        .task(id: MorningSource(connection)) {
+        .task(id: QueueRequest(source: MorningSource(connection), shelfLoaded: shelfList?.loaded == true)) {
             let requested = MorningSource(connection)
-            guard requested != source else { return }
+            guard requested != source || (queueItems.isEmpty && shelfKeys == nil) else { return }
             let previous = items.indices.contains(index) ? items[index].key : nil
             let edition = connection.isLocal ? await connection.edition() : nil
             guard !Task.isCancelled, requested == MorningSource(connection) else { return }
@@ -340,6 +389,15 @@ struct FocusQueue: View {
             let current = morning.resumes.map(\.item)
             let brief = ([morning.edition].compactMap { $0 } + morning.suggestions).filter { $0.categoryTitle != "简报" }
             let queue = FocusReading.queue([current, brief, connection.today.items.filter { $0.categoryTitle != "简报" }, connection.today.items], merging: connection.merged)
+            // A cold launch can go straight to the shelf before Today has loaded.
+            // Use the visible list only in that case. Keep the same unread, summary
+            // and duplicate filters, and never borrow a stale or revoked list.
+            if queue.isEmpty, !connection.today.loaded, let shelfList,
+               shelfList.loaded, !shelfList.accessLost, shelfList.problem == nil {
+                shelfKeys = FocusReading.queue([shelfList.items], merging: connection.merged).map(\.key)
+            } else {
+                shelfKeys = nil
+            }
             queueItems = queue
             index = items.firstIndex { $0.key == previous } ?? 0
             source = requested
@@ -352,17 +410,29 @@ struct FocusQueue: View {
                 Text(item.categoryTitle).foregroundStyle(Color.tone(.accent))
                 if let source = item.source, !source.isEmpty { Text("·  " + source).lineLimit(1) }
                 Spacer()
-                Text(String(format: "%02d  /  %d", index + 1, items.count)).monospacedDigit()
+                if form != .duo { Text(String(format: "%02d  /  %d", index + 1, items.count)).monospacedDigit() }
             }.font(.subheadline).foregroundStyle(Color.tone(.muted))
-            Text(simplified: item.title).font(.system(size: form == .pad ? padTitleSize : titleSize, weight: .semibold)).lineSpacing(6)
-                .padding(.top, 62).accessibilityAddTraits(.isHeader)
-            if let summary = item.summary, !summary.isEmpty, summary != item.title {
-                Text(simplified: summary).passageFace(form == .pad ? 24 : 22).lineSpacing(form == .pad ? 16 : 15)
-                    .frame(maxWidth: 504, alignment: .leading).padding(.top, 28)
+            if form == .duo {
+                Text(simplified: item.title)
+                    .font(Font(FontShelf.shared.font(appearance.style.heading, size: appearance.style.size * 4 / 3 * appearance.style.headings.scale, weight: .semibold)))
+                    .lineSpacing(appearance.style.size * 0.28).padding(.top, 10)
+                    .accessibilityAddTraits(.isHeader)
+                if let summary = item.summary, !summary.isEmpty, summary != item.title {
+                    Text(simplified: summary).passageFace(appearance.style.size)
+                        .lineSpacing(appearance.style.size * max(0, appearance.style.line - 1.24))
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 20)
+                }
+            } else {
+                Text(simplified: item.title).font(.system(size: form == .pad ? padTitleSize : titleSize, weight: .semibold)).lineSpacing(6)
+                    .padding(.top, 62).accessibilityAddTraits(.isHeader)
+                if let summary = item.summary, !summary.isEmpty, summary != item.title {
+                    Text(simplified: summary).passageFace(form == .pad ? 24 : 22).lineSpacing(form == .pad ? 16 : 15)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 28)
+                }
             }
             Button {
-                _ = connection.page(item)
-                place.today = item.key
+                // Push on the queue so Back restores the current item, even on Today.
+                article = connection.page(item)
             } label: {
                 HStack { Text("读全文"); Image(systemName: "arrow.right") }
                     .foregroundStyle(Color.sparkGreen).frame(minHeight: 44)
@@ -382,8 +452,8 @@ struct FocusQueue: View {
                 move(1)
             }.font(.subheadline.weight(.medium)).padding(.top, 10)
         }
-        .frame(maxWidth: 544, alignment: .leading)
-        .padding(.horizontal, margin).padding(.vertical, 24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, margin).padding(.vertical, form == .duo ? 20 : 24)
     }
 
     private func move(_ step: Int) -> some View {
