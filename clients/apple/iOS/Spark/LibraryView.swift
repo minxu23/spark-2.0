@@ -392,7 +392,7 @@ struct ShelfListing: View {
                 if list.searching { ProgressView(connection.guests.map { "正在搜索 \($0.name) 上的正文…" } ?? "正在查这台设备上的笔记…").frame(maxWidth: .infinity).plainRow() }
                 if list.isCut { Text("只列前\(list.items.count)条，多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
                 if days.isEmpty {
-                    ForEach(lines, id: \.key) { line($0, isUnderDay: false) }
+                    ForEach(lines, id: \.key) { line($0, isUnderDay: false, isLast: $0.key == lines.last?.key) }
                     following(isClosed: false)
                 }
                 if days.isEmpty, let widen = search?.widen, !list.loading { widening(widen) }
@@ -423,7 +423,7 @@ struct ShelfListing: View {
             if !local.isEmpty {
                 TitledSection {
                     ForEach(local, id: \.key) { item in
-                        line(item, isUnderDay: false)
+                        line(item, isUnderDay: false, isLast: item.key == local.last?.key)
                     }
                 } header: {
                     SectionTitle(connection.sync.isOn ? "刚在这台设备上加入" : "只在这台设备上")

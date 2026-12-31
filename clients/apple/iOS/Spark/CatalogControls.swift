@@ -289,7 +289,8 @@ struct CatalogFilters: View {
     }
 
     private var sourcePage: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let shown = sources.filter { sourceQuery.isEmpty || $0.name.localizedStandardContains(sourceQuery) }
+        return VStack(alignment: .leading, spacing: 6) {
             Button { choosingSource = false } label: {
                 HStack(spacing: 7) {
                     Text(words("返回筛选", "Back to filters"))
@@ -304,9 +305,9 @@ struct CatalogFilters: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     sourceOption(words("全部来源", "All sources"), value: "",
-                                 count: sources.isEmpty ? nil : words("\(sources.count.formatted()) 个", "\(sources.count.formatted()) sources"))
-                    ForEach(sources.filter { sourceQuery.isEmpty || $0.name.localizedStandardContains(sourceQuery) }, id: \.name) {
-                        sourceOption($0.name, value: $0.name, count: words("\($0.count.formatted()) 篇", "\($0.count.formatted()) materials"))
+                                 count: sources.isEmpty ? nil : words("\(sources.count.formatted()) 个", "\(sources.count.formatted()) sources"), separated: !shown.isEmpty)
+                    ForEach(shown, id: \.name) {
+                        sourceOption($0.name, value: $0.name, count: words("\($0.count.formatted()) 篇", "\($0.count.formatted()) materials"), separated: $0.name != shown.last?.name)
                     }
                 }
                 .padding(.horizontal, contentInset)
@@ -316,7 +317,7 @@ struct CatalogFilters: View {
         .task { if connection.facets.value == nil { await connection.facets.load() } }
     }
 
-    private func sourceOption(_ title: String, value: String, count: String?) -> some View {
+    private func sourceOption(_ title: String, value: String, count: String?, separated: Bool) -> some View {
         Button {
             update { $0.filter.source = value }
             choosingSource = false
@@ -330,7 +331,7 @@ struct CatalogFilters: View {
                         .foregroundStyle(Color.tone(.accent)).accessibilityHidden(true)
                 }
             }
-            .frame(minHeight: 51).contentShape(.rect).overlay(alignment: .bottom) { Rule() }
+            .frame(minHeight: 51).contentShape(.rect).overlay(alignment: .bottom) { if separated { Rule() } }
         }
         .buttonStyle(.plain).accessibilityAddTraits(current.filter.source == value ? .isSelected : [])
     }

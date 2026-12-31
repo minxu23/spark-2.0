@@ -110,13 +110,19 @@ struct CatalogSourceDetail: View {
                         .foregroundStyle(Color.tone(.muted)).catalogRow(margin, separated: false)
                 }
                 if !other.isEmpty, pages.current == 1 {
-                    Section {
+                    TitledSection {
                         ForEach(other, id: \.key) { item in
                             article(item, hit: hits[item.key], separated: item.key != other.last?.key)
                         }
                     } header: {
                         Text(source.kind == .meeting ? words("会议资料", "Conference materials")
                              : words("节目资料", "Show materials"))
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Color.tone(.muted))
+                            .accessibilityAddTraits(.isHeader)
+                            .padding(.top, 10)
+                            .padding(.bottom, 4)
+                            .catalogRow(margin, separated: false)
                     }
                 }
                 if pages.last > 1 {
