@@ -1,14 +1,20 @@
 # Spark Brain 1.0
 
-[功能清单](docs/产品规格/Spark%20Brain/能力清单.md)　·　[架构图](docs/产品规格/Spark%20Brain/Spark%20Brain.html)　·　[开发计划](docs/产品规格/Spark%20Brain/后续规划.md)　·　[移动端交互原型](design/prototypes/移动端交互重构/Brain/Spark%20Brain.html)　·　[设计规格](design/system/mobile-brain/开发设计说明.md)
+[功能清单](docs/产品规格/Spark%20Brain/能力清单.md)　·　[架构图](docs/产品规格/Spark%20Brain/Spark%20Brain.html)　·　[开发计划](docs/产品规格/Spark%20Brain/后续规划.md)　·　[已否决方案清单](docs/产品规格/Spark%20Brain/已否决方案清单.md)　·　[移动端交互原型](design/prototypes/移动端交互重构/Brain/Spark%20Brain.html)　·　[设计规格](design/system/mobile-brain/开发设计说明.md)
 
 这个工作树从本机主线 `eb17eb04` 建立。新增引擎与测试沿用现有 Swift 包目录。主线的书架、服务端研究项目、快速复盘和洞察长报告继续保留。未来对研究主题、选材、证据、校准和主动跟踪的开发集中在此处。
 
 ## 研究主题
 
-[最新交接与验收边界](docs/审查记录/Spark%20Brain%20V62.md)　·　[性能实测](docs/审查记录/Spark%20Brain%20V61.md)　·　[主题页](clients/apple/Shared/Sources/SparkCore/BrainTopicPage.swift)　·　[反证盲读](clients/apple/Shared/Sources/SparkCore/ResearchBlindReading.swift)　·　[逐句依据和未决问题](clients/apple/Shared/Sources/SparkMobile/TopicEvidenceView.swift)
+[最新交接与验收边界](docs/审查记录/Spark%20Brain%20V62.md)　·　[V67 收敛与混合索引实测](docs/审查记录/Spark%20Brain%20V67%20架构收敛与混合索引实测.md)　·　[性能实测](docs/审查记录/Spark%20Brain%20V61.md)　·　[主题页](clients/apple/Shared/Sources/SparkCore/BrainTopicPage.swift)　·　[反证盲读](clients/apple/Shared/Sources/SparkCore/ResearchBlindReading.swift)　·　[逐句依据和未决问题](clients/apple/Shared/Sources/SparkMobile/TopicEvidenceView.swift)
 
-在 Mac 研究主题中选择「联合证据与独立反证（实验）」。进入研究档案，展开「主题判断与证据关系」，可复查未决事项、判断所依赖的原段、反证去向和历次交付。iPad 和 iPhone 的本机档案复用同一套主题页。
+在 Mac 研究主题中新建跟踪主题默认采用「原子证据与分级发布（`.atomic`）」，也可切换为「收敛审阅（`.convergent`）」或原有「联合证据与独立反证（实验）」。进入研究档案，展开「主题判断与证据关系」，可复查未决事项、判断所依赖的原段、行内置信分级（`已核实` / `有条件推论` / `存在未决反证`）、反证去向和历次交付。iPad 和 iPhone 的本机档案复用同一套主题页。
+
+## 方案 1 / 2 / 3 架构改进（当前分支）
+
+- **阶段 1（收敛与泛化）**：新增 `.convergent` 审阅策略，移除单一主题的定向检索与质证提示词硬编码；[ResearchDirectedSearch.swift](clients/apple/macOS/Sources/SparkMac/ResearchDirectedSearch.swift) 在选材阶段通过 `ResearchRetrieval.expandedWindows` 自动补齐相邻量化窗口；同构模型团队限制最大退修轮次；新增 5 领域合成微基准（[BrainMicroBenchTests.swift](clients/apple/Shared/Tests/SparkCoreTests/BrainMicroBenchTests.swift)、[BrainSearchMicroBenchTests.swift](clients/apple/macOS/Tests/SparkMacTests/BrainSearchMicroBenchTests.swift)）。
+- **阶段 2（原子证据与分级发布）**：[ResearchAtomicCards.swift](clients/apple/Shared/Sources/SparkCore/ResearchAtomicCards.swift) 与 [ResearchAtomicPipeline.swift](clients/apple/Shared/Sources/SparkCore/ResearchAtomicPipeline.swift) 引入确定性句子库（`E<p>#S<s>` 整数锚点，零引文抄写）、结构化 `observations` / `analysis` 分离与 `ConfidenceGrade` 行内分级；JSON Schema 约束解码透传至 [LocalTasks.swift](clients/apple/macOS/Sources/SparkMac/LocalTasks.swift)、[ReviewModels.swift](clients/apple/macOS/Sources/SparkMac/ReviewModels.swift)、[ModelConnection.swift](clients/apple/macOS/Sources/SparkMac/ModelConnection.swift)（遇 HTTP 400/422 自动回退）；新增 2–3 次调用的轻量主题卡路径 [ResearchLightweightTopic.swift](clients/apple/Shared/Sources/SparkCore/ResearchLightweightTopic.swift)。
+- **阶段 3（持久混合索引与自动监控闭环）**：[BrainProvenanceExtractor.swift](clients/apple/macOS/Sources/SparkMac/BrainProvenanceExtractor.swift) 在收录时零模型提取来源（DOI/arXiv/视频/播客 ID 与外链）及归一化数值；[BrainPersistentIndex.swift](clients/apple/macOS/Sources/SparkMac/BrainPersistentIndex.swift) 提供 SQLite FTS5（中文二元分词 + 英文 + 概念别名）与 Accelerate `vDSP_dotpr` 向量三路 RRF 融合检索，支持同源转述折叠及撤回/折叠级联清除；[BrainAutoMonitor.swift](clients/apple/macOS/Sources/SparkMac/BrainAutoMonitor.swift) 实现零模型增量监控并接入 [BrainTodayPanel.swift](clients/apple/macOS/Sources/SparkMac/BrainTodayPanel.swift)、[ResearchHistory.swift](clients/apple/macOS/Sources/SparkMac/ResearchHistory.swift) 与 [DeepReport.swift](clients/apple/macOS/Sources/SparkMac/DeepReport.swift)。
 
 ## 从一篇材料到修订一条判断
 
