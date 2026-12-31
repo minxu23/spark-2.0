@@ -69,7 +69,7 @@ public struct TopicEvidenceView<Reading: View, Source: View>: View {
                 }.pickerStyle(.segmented).labelsHidden()
                 let shown = page.entries.filter {
                     focus == "all" || $0.claim.kind.rawValue == focus ||
-                        (focus == "check" && ($0.affected || $0.claim.needsReview))
+                        (focus == "check" && ($0.affected || $0.claim.needsReview || $0.confidence == .contested))
                 }
                 if shown.isEmpty { Text(t("此分类暂无判断","No claims here")).foregroundStyle(.secondary) }
                 ForEach(shown) { entry in
@@ -82,7 +82,16 @@ public struct TopicEvidenceView<Reading: View, Source: View>: View {
                             }.padding(.vertical,8)
                         }
                     } label: {
-                        Text(verbatim:entry.claim.text).lineLimit(2).multilineTextAlignment(.leading)
+                        HStack(alignment:.firstTextBaseline,spacing:6) {
+                            if let grade = entry.confidence {
+                                Text(gradeLabel(grade))
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal,6).padding(.vertical,2)
+                                    .foregroundStyle(gradeColor(grade))
+                                    .background(gradeColor(grade).opacity(0.14),in:.capsule)
+                            }
+                            Text(verbatim:entry.claim.text).lineLimit(2).multilineTextAlignment(.leading)
+                        }
                     }
                 }
             }
@@ -124,9 +133,33 @@ public struct TopicEvidenceView<Reading: View, Source: View>: View {
         }
     }
 
+    private func gradeLabel(_ value: ResearchVersions.ConfidenceGrade) -> String {
+        switch value {
+        case .verified: t("已核实","Verified")
+        case .conditional: t("有条件推论","Conditional")
+        case .contested: t("存在未决反证","Contested")
+        }
+    }
+
+    private func gradeColor(_ value: ResearchVersions.ConfidenceGrade) -> Color {
+        switch value {
+        case .verified: .green
+        case .conditional: .blue
+        case .contested: .orange
+        }
+    }
+
     private func refs(_ ids:[Int]) -> String { ids.map { "E\($0)" }.joined(separator:" + ") }
 
     @ViewBuilder private func evidence(_ entry:BrainTopicPage.Entry) -> some View {
+        if let grade = entry.confidence {
+            Text(t("置信分级","Confidence grade")+" · "+gradeLabel(grade))
+                .foregroundStyle(gradeColor(grade))
+        }
+        if let counterAnchors = entry.counterAnchors, !counterAnchors.isEmpty {
+            Text(t("未决反证句锚点","Unresolved counter-anchors")+" · "+counterAnchors.map { "E\($0.passage)#S\($0.sentence)" }.joined(separator:", "))
+                .foregroundStyle(.orange)
+        }
         if entry.affected { Text(t("本项或上游判断需要复核","Review this claim or its dependencies")).foregroundStyle(.orange) }
         if !entry.invalid.isEmpty {
             Text(t("失效或待复查","Unavailable or changed")+" · "+refs(entry.invalid)).foregroundStyle(.orange)

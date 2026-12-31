@@ -45,7 +45,16 @@ struct StudyWorkspace: View {
     @State private var limit = 40
     @State private var grouped = false
     @State private var joint = false
+    @State private var reviewMode = "atomic"
     @State private var verifiedStudy: UUID?
+
+    private var selectedPolicy: ResearchPipeline.ReviewPolicy? {
+        switch reviewMode {
+        case "atomic": .atomic
+        case "convergent": .convergent
+        default: nil
+        }
+    }
     @State private var expanded: String?
     @State private var approved: ModelChoice?
     @State private var editing = false
@@ -413,9 +422,16 @@ struct StudyWorkspace: View {
 
     @ViewBuilder private var writing: some View {
         if episodes.studyModelAvailable {
-            Toggle(t("分批核查命题并保留独立反证（实验）", "Group claim checks with independent objections (experimental)"), isOn:$grouped)
-            if grouped {
-                Toggle(t("检查联合引文与可替代来源", "Check jointly supporting and alternative sources"),isOn:$joint)
+            Picker(t("审阅策略", "Review policy"), selection: $reviewMode) {
+                Text(t("原子证据与分级发布", "Atomic & graded")).tag("atomic")
+                Text(t("收敛审阅", "Convergent")).tag("convergent")
+                Text(t("传统审阅", "Classic")).tag("legacy")
+            }.pickerStyle(.menu)
+            if reviewMode == "legacy" {
+                Toggle(t("分批核查命题并保留独立反证（实验）", "Group claim checks with independent objections (experimental)"), isOn:$grouped)
+                if grouped {
+                    Toggle(t("检查联合引文与可替代来源", "Check jointly supporting and alternative sources"),isOn:$joint)
+                }
             }
             Stepper(t("报告调用上限 \(limit) 次", "Call limit: \(limit)"), value: $limit, in: 8...256, step: 8)
             if episodes.assistant.choice == nil {
@@ -431,7 +447,7 @@ struct StudyWorkspace: View {
                 if !selected.isEmpty, let model = episodes.assistant.choice, episodes.study?.running != true {
                     Button(t("只读本机断点", "Read local checkpoint")) {
                         work(t("正在核对断点…", "Checking checkpoint…")) {
-                            let run = try await episodes.previewStudy(frame,samples:selected,model:model,limit:limit,grouped:grouped,joint:grouped && joint,parent:desk.parentReport)
+                            let run = try await episodes.previewStudy(frame,samples:selected,model:model,limit:limit,grouped:grouped,joint:grouped && joint,parent:desk.parentReport,policy:selectedPolicy)
                             try Task.checkCancellation()
                             guard available else { return }
                             verifiedStudy = run.id
@@ -587,7 +603,7 @@ struct StudyWorkspace: View {
                 try episodes.resumeStudy(live, limit:limit)
             } else {
                 guard desk.studyID == nil else { return }
-                let run = try episodes.startStudy(frame, samples:selected, model:approved, limit:limit, grouped:grouped,joint:grouped && joint,parent:desk.parentReport)
+                let run = try episodes.startStudy(frame, samples:selected, model:approved, limit:limit, grouped:grouped,joint:grouped && joint,parent:desk.parentReport,policy:selectedPolicy)
                 verifiedStudy = run.id
                 desk.studyID = run.id
             }
@@ -635,6 +651,11 @@ struct StudyWorkspace: View {
                 limit = run.limit
                 grouped = run.grouped
                 joint = run.joint
+                reviewMode = switch run.policy {
+                case .atomic: "atomic"
+                case .convergent: "convergent"
+                default: "legacy"
+                }
                 desk.parentReport = run.parent
             }
         }

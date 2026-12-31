@@ -1,5 +1,6 @@
 import Foundation
 import SparkCore
+import SwiftUI
 import Testing
 @testable import SparkMobile
 
@@ -120,5 +121,74 @@ extension BrainStudyTests {
         try episodes.resumeStudy(restored,limit:24)
         await restored.wait()
         #expect(world.asked.count == requestCount && restored.stream == nil)
+    }
+
+    @Test func topicPageExposesAtomicConfidenceGradeAndCounterAnchors() throws {
+        let versionJSON = """
+        {
+          "versions": [
+            {
+              "status": "正式报告",
+              "markdown": "report",
+              "lead": [],
+              "pending": [],
+              "sections": [
+                {
+                  "number": 1,
+                  "task": "能效",
+                  "title": "冷链实测",
+                  "items": [
+                    {
+                      "id": "C1.1", "section": 1, "kind": "事实", "text": "冷链稳态能效提升 18%。",
+                      "evidence": [1], "dependencies": [], "revision": 1,
+                      "observations": ["冷链稳态能效提升 18%。"], "analysis": "稳态实验室结果",
+                      "anchors": [{"passage": 1, "sentence": 1}],
+                      "confidence": "已核实"
+                    },
+                    {
+                      "id": "C1.2", "section": 1, "kind": "观点", "text": "该方案在夏季中转也能维持 18% 节能。",
+                      "evidence": [1], "dependencies": ["C1.1"], "revision": 1,
+                      "observations": ["中转装卸损耗率为 6.5%。"], "analysis": "受中转断链限制",
+                      "anchors": [{"passage": 1, "sentence": 1}],
+                      "counterAnchors": [{"passage": 2, "sentence": 1}],
+                      "confidence": "存在未决反证"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "issues": [],
+          "log": [],
+          "sourceKeys": []
+        }
+        """
+        let versions = try JSONDecoder().decode(ResearchVersions.self, from: Data(versionJSON.utf8))
+        let corpus = try ResearchCorpus([
+            .init(title: "实验室报告", paragraphs: ["冷链稳态能效提升 18%。"]),
+            .init(title: "中转记录", paragraphs: ["夏季中转装卸断链损耗率为 6.5%。"])
+        ])
+        let claims = [
+            ResearchArchive.Claim(id: "C1.1", chapter: "冷链实测", paragraph: "【事实】冷链稳态能效提升 18%。 [E1]", pending: false),
+            ResearchArchive.Claim(id: "C1.2", chapter: "冷链实测", paragraph: "【观点】该方案在夏季中转也能维持 18% 节能。 [E1]（存在未决反证：[E2]）", pending: false)
+        ]
+        let sources: [ResearchEvidence.Source] = [
+            .init(id: "lab", carrier: nil, paragraphs: ["冷链稳态能效提升 18%。"]),
+            .init(id: "field", carrier: nil, paragraphs: ["夏季中转装卸断链损耗率为 6.5%。"])
+        ]
+        let graph = try ResearchEvidence(corpus: corpus, sources: sources, claims: claims)
+        let archive = ResearchArchive(
+            question: "冷链能效", markdown: "report", claims: claims, baseline: [],
+            inputs: .init(ids: ["lab", "field"], references: [], chapters: 1, separate: false, parent: nil, tracking: true),
+            versions: versions, evidence: graph
+        )
+        let page = try #require(BrainTopicPage(viewing: archive.id, confirmed: archive.id, readable: [archive]))
+        #expect(page.entries.count == 2)
+        #expect(page.entries[0].confidence == .verified)
+        #expect(page.entries[0].counterAnchors == nil)
+        #expect(page.entries[1].confidence == .contested)
+        #expect(page.entries[1].counterAnchors == [.init(passage: 2, sentence: 1)])
+        let view = TopicEvidenceView(page, visit: { _ in }, source: { _ in EmptyView() }, reading: { _ in EmptyView() })
+        _ = view.body
     }
 }
