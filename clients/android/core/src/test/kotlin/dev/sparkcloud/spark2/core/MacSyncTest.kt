@@ -41,6 +41,9 @@ internal class FakeMac : Transport {
     var awaitingApproval = false
     var ended = false
     var preparing = 0
+    /** As the real one: a change of another text than the present one is laid beside it. */
+    var keepsBoth = false
+    val beside = mutableListOf<String>()
     val asked = mutableListOf<String>()
     val changes = mutableListOf<MacShare.Change>()
     val notes = mutableListOf<MacShare.Note>()
@@ -104,6 +107,12 @@ internal class FakeMac : Transport {
                 if (preparingOnChange) return refuse(503, "preparing")
                 val change = MacShare.format.decodeFromString<MacShare.Change>(message.body)
                 changes += change
+                val present = made(change.id)
+                if (keepsBoth && present != null && present.text != change.base) {
+                    if (!change.isTrash) beside += change.body
+                    return plain("""{"outcome":"${if (change.isTrash) "passed" else "copied"}"}""")
+                }
+                if (keepsBoth && !change.isTrash) gone -= change.id
                 if (change.isTrash) articles.remove(change.id) else articles[change.id] = Article(change.body, change.title)
                 if (loseNextChangeReply) {
                     loseNextChangeReply = false
