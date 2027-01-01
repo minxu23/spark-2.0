@@ -206,8 +206,9 @@ private struct PictureView: View {
                         Link("在浏览器打开", destination: address).frame(minHeight: 44)
                     }
                 }
+                .buttonStyle(RoomyButton())
                 .font(.callout).padding(.horizontal, 14).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             } else if let picture {
                 Button { if let name = ArticleBlock.attachment(source) { marking.file = .init(name: name) } } label: {
                     Image(uiImage: picture).resizable().scaledToFit()
