@@ -638,7 +638,7 @@ extension ResearchPipeline {
                 let values: [Verdict] = try await request(stage, """
                     \(direction)
                     逐条核对每一句与绑定原文。主体、指标、单位、方向、条件、对照均须一致。区分实测和归因，标明推论的前提。原句前的资料标题只用于核对主体归属。
-                    “分项”里的每一项（观测 O1… 与推论 A）都在 parts 里给一次结论，通读全段后一次列全所有问题；不通过的写明原因，通过的 reason 留空。
+                    “分项”里的每一项（观测 O1… 与推论 A）都在 parts 里给一次结论，通读全段后一次列全所有问题；parts 里不通过的写明原因，通过项的 reason 留空；每条 review 自身的 reason 必填。
                     若提供旧判断和退修理由，须验证新表述已解决原问题。每个 C 编号恰好一项。对每项逐一核对本批全部 X 卡，共 \(packet.count) 张。逐个给出简明具体理由，不添加清单以外编号。若本批无反证，counterStatus 为空数组。
                     与该判断无关的卡不要写进 counterStatus，只把编号列入 irrelevant，并在 irrelevantReason 写一句共同理由；没有则给空数组和空字符串。每张卡在两处合计恰好出现一次。
                     addressed 表示已明确处理，unclosed 表示未解决，irrelevant 仅适用于不涉及该判断且有具体理由的反证。
@@ -655,6 +655,11 @@ extension ResearchPipeline {
                                   ["addressed","unclosed","irrelevant"].contains($0.status)
                                       && !$0.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                               }) else { throw ResearchFailure("缺少判断或反证的具体核查依据。") }
+                        // Checked here so a short list is asked again, never cached.
+                        let names = paragraphs[row.id].map(Self.partNames) ?? []
+                        if let parts = row.parts, !names.isEmpty, Set(parts.map(\.part)) != Set(names), parts.allSatisfy(\.supported) {
+                            throw ResearchFailure(row.id + " 的 parts 须逐一覆盖：" + names.joined(separator: "、"))
+                        }
                     }
                     return reply.reviews
                 }
@@ -1039,7 +1044,7 @@ extension ResearchPipeline {
         if contestedNotes.isEmpty {
             do {
                 // The source sentences, not the counter reader's summary: nobody checked that.
-                let caveats = limits.mapValues { $0.map { bank.text(for:$0.anchors) }.joined(separator:"") }
+                let caveats = limits.mapValues { $0.map { bank.text(for:$0.anchors) } }
                 var note = "保持证据边界，逐项关联正文。标有局限的判断，摘要和洞见不得越过其局限。"
                 // One refusal is answered with one rewrite of titles and lead.
                 for attempt in 1...2 where !signed {
@@ -1118,7 +1123,7 @@ extension ResearchPipeline {
 
     /// Verify final editorial claims. Include headings, which are not
     /// body claims themselves, and supply the exact premise set for every lead.
-    private func signAtomic(_ edition: Journal.Version, front: Front, limits: [String:String], again: Bool, ask: @escaping Ask, progress: @escaping Progress) async throws -> String? {
+    private func signAtomic(_ edition: Journal.Version, front: Front, limits: [String:[String]], again: Bool, ask: @escaping Ask, progress: @escaping Progress) async throws -> String? {
         struct Result: Decodable {
             struct Check: Decodable { let id: String; let pass: Bool; let reason: String }
             let checks: [Check]
@@ -1141,10 +1146,21 @@ extension ResearchPipeline {
         func material(_ batch: [Target]) -> String {
             var seen = Set<String>()
             let parents = batch.flatMap(\.parents).filter { seen.insert($0.id).inserted }
-            return (batch.map(label) + parents.map { $0.proof + (limits[$0.id].map { "（局限："+$0+"）" } ?? "") }).joined(separator:"\n")
+            var named = [String:[String]](), order = [String]()
+            for parent in parents {
+                for limit in limits[parent.id] ?? [] {
+                    if named[limit] == nil { order.append(limit) }
+                    named[limit, default: []].append(parent.id)
+                }
+            }
+            let stated = order.map { "局限：" + $0 + "（适用于 " + named[$0, default: []].joined(separator:"、") + "）" }
+            return (batch.map(label) + parents.map(\.proof) + stated).joined(separator:"\n")
         }
+        let longest = targets.map { material([$0]).count + 2 }.max() ?? 0
+        guard longest <= 23500 else { return "单章材料超过终审单次上限。" }
         let batches = material(targets).count <= 22000 ? [targets] :
-            try Self.packets(targets, room:22000) { material([$0]) }
+            try Self.packets(targets, room:max(22000,longest)) { material([$0]) }
+        var objections = [String]()
         for batch in batches {
             let context = material(batch)
             let refused: [String] = try await request(.crossCheck, """
@@ -1155,17 +1171,17 @@ extension ResearchPipeline {
                 try Journal.checkTargets(result.checks.map(\.id), expected: batch.map(\.id))
                 return result.checks.filter { !$0.pass }.map { $0.id + " " + $0.reason }
             }
-            if !refused.isEmpty { return refused.joined(separator: "；") }
+            objections += refused
         }
-        return nil
+        return objections.isEmpty ? nil : objections.joined(separator: "；")
 
     }
 
 
     /// Keep the ordinary one-call path. Long reports are divided along whole
     /// claims, then each lead is checked against its own cited premises.
-    private func atomicEdition(_ body: [Part], note: String, limits: [String:String], ask: @escaping Ask, progress: @escaping Progress) async throws -> (parts: [Part], lead: Front) {
-        let packets = try Self.packets(body.flatMap(\.items), room: 18000) { $0.proof + " [有条件推论]" + (limits[$0.id] ?? "") }
+    private func atomicEdition(_ body: [Part], note: String, limits: [String:[String]], ask: @escaping Ask, progress: @escaping Progress) async throws -> (parts: [Part], lead: Front) {
+        let packets = try Self.packets(body.flatMap(\.items), room: 18000) { $0.proof + " [有条件推论]" + (limits[$0.id]?.joined() ?? "") }
         if packets.count == 1 { return try await atomicEditionPacket(body,note:note,limits:limits,ask:ask,progress:progress) }
         var summary = [Front.Line](), insights = [Front.Line]()
         var parts = body, seen = Set<Int>()
@@ -1184,7 +1200,7 @@ extension ResearchPipeline {
         return (parts,Front(title:question,summary:summary,insights:insights))
     }
 
-    private func atomicEditionPacket(_ body: [Part], note: String, limits: [String:String], ask: @escaping Ask, progress: @escaping Progress) async throws -> (parts: [Part], lead: Front) {
+    private func atomicEditionPacket(_ body: [Part], note: String, limits: [String:[String]], ask: @escaping Ask, progress: @escaping Progress) async throws -> (parts: [Part], lead: Front) {
         struct EditionMap: Decodable {
             let titles: [String]
             let summary, insights: [Front.Line]
@@ -1192,7 +1208,7 @@ extension ResearchPipeline {
         let allowed = Set(body.flatMap(\.items).map(\.id))
         let text = body.flatMap(\.items).map { item in
             let badge = item.confidence.map { "[\($0.rawValue)]" } ?? ""
-            return "\(item.id)\(badge) \(item.line)" + (limits[item.id].map { "（局限："+$0+"）" } ?? "")
+            return "\(item.id)\(badge) \(item.line)" + (limits[item.id].map { "（局限："+$0.joined()+"）" } ?? "")
         }.joined(separator: "\n")
         let reply: EditionMap = try await request(
             .summary,
@@ -1223,7 +1239,7 @@ extension ResearchPipeline {
                 let parents = body.flatMap(\.items).filter { line.claims.contains($0.id) }
                 let statement = (line.title ?? "") + "\n" + line.text
                 // A stated limit may carry its own numbers into the lead.
-                let grounds = parents.map(\.text) + parents.compactMap { limits[$0.id] }
+                let grounds = parents.map(\.text) + parents.flatMap { limits[$0.id] ?? [] }
                 guard !statement.contains("[E"), SentenceBank.ungroundedNumbers(in: statement, against: grounds).isEmpty,
                       !SentenceBank.reversesDirection(statement, against: parents.map(\.text)),
                       line.kind != "事实" || parents.allSatisfy({ $0.confidence == .verified }) else {
