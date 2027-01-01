@@ -15,6 +15,7 @@ class ShelfList internal constructor(
     val base: ShelfFilter = ShelfFilter(),
     /** 「今天」 goes by time, whatever the shelf is sorted by. */
     private val keepsOrder: Boolean = false,
+    private val isAllShelf: Boolean = false,
 ) {
     data class State(
         val items: List<ShelfItem> = emptyList(),
@@ -97,13 +98,28 @@ class ShelfList internal constructor(
         val asked = connection.session.now()
         val guests = connection.guests
         try {
-            val page = connection.client.shelf(query, 0, after, before.filter, order)
+            val hideSummaries = isAllShelf && query.isEmpty() && before.filter == base
+            suspend fun fetch(cursor: String): ShelfPage {
+                val result = connection.client.shelf(query, 0, cursor, before.filter, order,
+                    hideMediaSummaries = connection.isLocal && hideSummaries)
+                if (connection.isLocal || !hideSummaries) return result
+                // Older services have no overview filter. Keep their cursor even when a whole page disappears.
+                return result.copy(items = result.items.filterNot {
+                    it.number == null && mediaOverviewTitle(it.category, it.title, it.source) && !isMediaDetailPath(it.id)
+                })
+            }
+            val page = fetch(after)
             var rows = page.items
             var next = page.next
             // Something arrived in the library of this phone while the person was further down. The place must not be lost.
             val shown = if (after.isEmpty() && connection.isLocal && before.loaded && query == before.query && order == before.order) before.items.size else 0
-            while (rows.size < shown && next != null && round == this.round) {
-                val more = connection.client.shelf(query, 0, next, before.filter, order)
+            val visited = mutableSetOf(after)
+            while ((rows.size < shown || hideSummaries && rows.isEmpty()) && next != null && round == this.round) {
+                if (!visited.add(next) || after.isNotEmpty() && next in cursors) {
+                    next = null
+                    break
+                }
+                val more = fetch(next)
                 rows = rows + more.items
                 next = more.next?.takeIf { it != next }
             }

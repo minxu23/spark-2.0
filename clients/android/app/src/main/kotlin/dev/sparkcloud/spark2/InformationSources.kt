@@ -18,7 +18,12 @@ sealed interface InformationScope {
 }
 
 @Composable
-internal fun ColumnScope.InformationSources(connection: Connection, place: Place) {
+internal fun SourceSearch(place: Place) {
+    SearchCapsule(place.picks["info.query"].orEmpty(), { place.picks["info.query"] = it }, "搜索来源")
+}
+
+@Composable
+internal fun ColumnScope.InformationSources(connection: Connection, place: Place, showSearch: Boolean) {
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
     val change by connection.changes.collectAsStateWithLifecycle()
     val subs = session.subscriptions
@@ -54,7 +59,7 @@ internal fun ColumnScope.InformationSources(connection: Connection, place: Place
     Box(Modifier.fillMaxWidth().weight(1f)) {
         Column(Modifier.fillMaxSize().padding(end = if (wide) detailRailWidth else 0.dp)) {
             BrainBlock {
-                SearchCapsule(query, { place.picks["info.query"] = it }, "搜索来源")
+                if (showSearch) SourceSearch(place)
                 if (!wide) BrainLine("${shown.size} 个来源", if (pinnedOnly) "已固定" else active.ifEmpty { "来源分类" }) { choosing = true }
             }
             LazyColumn(Modifier.weight(1f), place.gatheredRows("信息 来源"), contentPadding = PaddingValues(bottom = LocalRoom.current)) {

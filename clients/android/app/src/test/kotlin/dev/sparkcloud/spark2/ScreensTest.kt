@@ -17,6 +17,8 @@ import android.widget.TextView
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.getOrNull
@@ -614,7 +616,7 @@ let x = 1
 
     private fun verifyMineEdge(edge: Float) {
         waitFor("本机资料库")
-        for (label in listOf("本机资料库", "内容", "订阅管理")) assertEquals(label, edge, outerLeft(label), 1f)
+        for (label in listOf("内容", "订阅管理")) assertEquals(label, edge, outerLeft(label), 1f)
     }
 
     private fun verifyDockCentres() {
@@ -1043,7 +1045,7 @@ let x = 1
         screen.onNodeWithText("不再折成一行").performClick()
         screen.onNodeWithContentDescription("搜索").performClick()
         screen.onNode(hasSetTextAction()).performTextInput("量子计算机")
-        waitFor("1篇")
+        wait { screen.onAllNodesWithText("1 篇").fetchSemanticsNodes().size == 1 }
         waitFor("这里说到量子计算机。")
         shot("43-search")
         screen.onNodeWithText("甲篇").performClick()
@@ -1052,8 +1054,13 @@ let x = 1
         // The search is still there, and what was looked for is kept.
         waitFor("这里说到量子计算机。")
         screen.onNodeWithContentDescription("清空").performClick()
-        waitFor("最近搜索")
-        shot("43b-recent")
+        // Clearing the query keeps the source filter. History is shown in global search.
+        waitFor("乙篇")
+        screen.onNodeWithText("2 篇").assertIsDisplayed()
+        screen.onNodeWithText("甲篇").assertIsDisplayed()
+        screen.onNodeWithText("丙篇").assertDoesNotExist()
+        wait { "量子计算机" in app.look.searches }
+        shot("43b-source")
         screen.onNodeWithText("取消").performClick()
         waitFor("乙篇")
         screen.onNodeWithText("最近更新").performClick()
@@ -1068,6 +1075,15 @@ let x = 1
         shot("45-question")
         screen.onAllNodesWithText("移到废纸篓").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
         waitFor("这里还没有资料")
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("丙篇")
+        shot("45b-after")
+        screen.onNodeWithContentDescription("搜索").performClick()
+        waitFor("最近搜索")
+        screen.onNodeWithText("量子计算机").assertIsDisplayed()
+        shot("43b-recent")
+        screen.onNode(hasSetTextAction()).performTextInput("第三篇")
+        waitFor("丙篇")
     }
 
     private val long = "这一段写得足够长，才值得写小结。".repeat(40)
@@ -1310,11 +1326,20 @@ let x = 1
             for ((step, dy) in listOf(0f, 80f, 420f, 1800f, -6000f).withIndex()) {
                 if (dy != 0f) scroll(dy)
                 toolbar.assertDoesNotExist()
-                screen.onAllNodesWithText("Spark").assertCountEquals(1)
+                assertSingleSparkBrand()
                 assertEquals(bounds, header.fetchSemanticsNode().boundsInRoot)
                 assertEquals(dock, screen.onNodeWithTag("main-dock").fetchSemanticsNode().boundsInRoot)
                 val image = picture()
-                for (y in listOf(12, 302, 450, image.height - 12)) assertEquals("$prefix y=$y", paper, image.getPixel(5, y))
+                val top = if (theme == DayNight.DARK) 0xFF22252C.toInt() else 0xFFFFFDF8.toInt()
+                if (step == 0 || step == 4) assertEquals("$prefix top $step", top, image.getPixel(5, 6))
+                for (y in listOf(12, 302, 450, image.height - 12)) {
+                    for (shift in listOf(0, 8, 16)) {
+                        val base = (paper shr shift) and 255
+                        val start = (top shr shift) and 255
+                        assertTrue("$prefix y=$y", ((image.getPixel(5, y) shr shift) and 255) in base..start)
+                    }
+                }
+                assertEquals("$prefix bottom", paper, image.getPixel(5, image.height - 12))
                 shot("$prefix-$step")
             }
             screen.onNodeWithContentDescription("搜索").performClick()
@@ -1345,6 +1370,34 @@ let x = 1
                 shot("short-$page-$theme")
             }
         }
+    }
+
+    private fun assertSingleSparkBrand() {
+        screen.onAllNodes(hasText("Spark") or androidx.compose.ui.test.hasContentDescription("Spark")).assertCountEquals(1)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w359dp-h760dp-xhdpi")
+    fun narrowPageUsesTextOnly() {
+        start()
+        waitFor("先放一篇想读的资料")
+        screen.onNodeWithContentDescription("Spark").assertDoesNotExist()
+        assertEquals(19f * screen.density.density, outerLeft("先放一篇想读的资料"), 1f)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h760dp-xhdpi")
+    fun compactHeaderFitsOneLine() {
+        start()
+        waitFor("先放一篇想读的资料")
+        assertSingleSparkBrand()
+        assertEquals(56f * screen.density.density, screen.onNodeWithTag("brain-header").fetchSemanticsNode().boundsInRoot.height, 1f)
+    }
+
+    @Test fun shelfExcerptRemovesTransportMetadataOnly() {
+        assertEquals("", shelfExcerpt("来源：https://example.org/a?x=1\n生成时间：2026-12-21 08:10 | 作者：测试"))
+        assertEquals("正文", shelfExcerpt("- 生成时间：2026-12-31\n- 来源：https://example.org\n正文"))
+        assertEquals("正文 保留", shelfExcerpt("来源： https://example.org/a\n正文 https://example.org/b 保留"))
+        assertEquals("生成时间：取决于输入", shelfExcerpt("生成时间：取决于输入"))
+        assertEquals("正文", shelfExcerpt("原文链接：https://example.org/a\n正文"))
     }
 
     @Test fun phoneOverviewsShareTheShelfEdge() = checkOverviews(false)
@@ -1405,6 +1458,31 @@ let x = 1
         assertEquals(last, screen.onNodeWithText("分类 35").fetchSemanticsNode().boundsInRoot)
     }
 
+    @Test @Config(qualifiers = "zh-rCN-w411dp-h960dp-xhdpi")
+    fun brainShelfActionsStayAvailableAfterScrolling() {
+        for (n in 1..28) lay("shelf$n", "实验记录第${n}篇", "剪藏", "实验室", 1800000000L - n)
+        start()
+        screen.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab) and hasText("书架")).performClick()
+        waitFor("实验记录第1篇")
+        val head = screen.onNodeWithTag("brain-first-line")
+        val before = head.fetchSemanticsNode().boundsInRoot
+        screen.onRoot().performTouchInput { swipeUp() }
+        screen.waitForIdle()
+        screen.onNodeWithText("实验记录第1篇").assertDoesNotExist()
+        assertEquals(before, head.fetchSemanticsNode().boundsInRoot)
+        screen.onNodeWithText("选材").assertIsDisplayed()
+        screen.onNodeWithText("专注阅读").performClick()
+        waitFor("1 / 5")
+        waitFor("实验记录第1篇")
+    }
+
+    @Test fun brainShelfPaperFiltersStayWithinPapers() {
+        val scope = ShelfFilter(category = "论文", source = "合成来源", paperFormat = ShelfFilter.PaperFormat.PDF, year = 2025)
+        assertEquals(scope, scope.inDirectory("论文"))
+        assertEquals(ShelfFilter(year = 2025), scope.inDirectory(""))
+        assertEquals(ShelfFilter(category = "剪藏", year = 2025), scope.inDirectory("剪藏"))
+    }
+
     @Test fun brainShelfKeepsDirectoryModesAcrossCategories() {
         assertEquals(listOf("全部", "剪藏", "随手记", "播客", "会议", "论文", "信息", "简报"),
             shelfCategories.map(::shelfCategoryTitle))
@@ -1420,6 +1498,9 @@ let x = 1
         assertNull(place.picks["info.child"])
         place.switchShelfCategory("播客")
         assertEquals("单集收录", place.picks["media.播客.filter"])
+        place.switchShelfCategory("")
+        assertNull(place.part)
+        assertEquals("articles", place.picks["info.mode"])
         place.open(null)
         assertTrue(place.picks.isEmpty())
     }
@@ -1443,9 +1524,9 @@ let x = 1
                 screen.onNode(tab and hasText(page)).performClick()
                 waitFor(labels.first())
                 assertEquals(header, screen.onNodeWithTag("brain-header").fetchSemanticsNode().boundsInRoot)
-                for (label in labels) assertEquals(label, edge, outerLeft(label), 1f)
+                for (label in labels) assertEquals(label, edge + (if (!unfolded && label in listOf("暂无资料", "研究主题", "本机资料库")) 26f * screen.density.density else 0f), outerLeft(label), 1f)
                 val line = screen.onNodeWithTag("brain-first-line").fetchSemanticsNode().boundsInRoot
-                assertEquals(header.bottom, line.top, 1f)
+                assertEquals(if (unfolded) header.bottom else header.top, line.top, 1f)
                 if (unfolded) {
                     val rail = screen.onNodeWithTag("overview-rail").fetchSemanticsNode().boundsInRoot
                     val root = screen.onRoot().fetchSemanticsNode().boundsInRoot
@@ -1466,6 +1547,7 @@ let x = 1
                 }
                 val surfaces = colors(Palette.CLOUD, theme == DayNight.DARK).overview
                 val image = picture()
+                assertEquals("$mode $theme $page top", if (theme == DayNight.DARK) 0xFF22252C.toInt() else 0xFFFFFDF8.toInt(), image.getPixel(5, 6))
                 for (y in 1280 until image.height) assertEquals("dock edge $mode $theme y=$y", surfaces.paper.toArgb(), image.getPixel(3, y))
                 if (page == "我的") {
                     verifyMineEdge(edge)
@@ -2570,6 +2652,33 @@ let x = 1
         TrackingAlarm.schedule(app)
     }
 
+    @Test fun brainTrackingFromReviewDetailKeepsDraft() {
+        val p = Place().apply { tab = Place.Tab.REVIEW; look(Side.Notes) }
+        p.openTracking(TrackPage.FOLLOW)
+        assertEquals(null, p.look)
+        p.tracker!!.topic = "光互连"
+        p.look(Side.Reports)
+        p.openTracking(TrackPage.FOLLOW)
+        assertEquals(null, p.look)
+        assertEquals("光互连", p.tracker?.topic)
+    }
+
+    @Test fun brainTrackingStaysWithItsTab() {
+        val before = Place().apply {
+            tracker = Place.Tracker(TrackPage.CHECKS)
+            tab = Place.Tab.MINE
+            tracker = Place.Tracker(TrackPage.SETTINGS)
+            tab = Place.Tab.REVIEW
+            tracker = Place.Tracker(TrackPage.FOLLOW)
+        }
+        val after = Place().apply { restore(before.saved()) }
+        assertEquals(TrackPage.FOLLOW, after.tracker?.page)
+        after.tab = Place.Tab.MINE
+        assertEquals(TrackPage.SETTINGS, after.tracker?.page)
+        after.tab = Place.Tab.TODAY
+        assertEquals(TrackPage.CHECKS, after.tracker?.page)
+    }
+
     @Test fun brainTrackRestores() {
         val item = ShelfItem.Key(ResourceKind.DOC, "lead")
         val before = Place().apply { tracker = Place.Tracker(TrackPage.DISCOVER, item) }
@@ -2664,13 +2773,20 @@ let x = 1
         waitFor("3 场会议")
         click("OCP Summit 2026")
         waitFor("2026 年")
+        if (mode == "fold") {
+            waitFor("2025 年")
+            screen.onNodeWithContentDescription("收起右栏").performClick()
+            waitFor("2025 年", gone = true)
+        }
         click("2026 年")
         waitFor("2025 年")
         screen.onNodeWithText("2024 年").assertDoesNotExist()
         captureThemePair(mode, "editions")
         click("2025 年")
-        waitFor("2026 年", gone = true)
-        click("2025 年")
+        if (mode != "fold") {
+            waitFor("2026 年", gone = true)
+            click("2025 年")
+        } else waitFor("2025 年")
         click("2026 年")
         waitFor("选材")
         click("选材")
@@ -2728,6 +2844,7 @@ let x = 1
         screen.onNode(tab and hasText("今天")).performClick()
         waitFor("继续阅读")
         screen.onAllNodesWithText("被打断的阅读")[0].performSemanticsAction(SemanticsActions.OnClick)
+        screen.waitForIdle()
         wait { texts().any { "观察记录第34段" in it.text } }
         captureThemePair(mode, "resume")
         screen.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.45f) }
@@ -2738,6 +2855,8 @@ let x = 1
         val anchor = connection.store.record(key).places.values.first().paragraph
         assertTrue(anchor > 32)
         screen.onAllNodesWithText("被打断的阅读")[0].performSemanticsAction(SemanticsActions.OnClick)
+        screen.waitForIdle()
+        shot("resume-second-$mode")
         wait { texts().any { "观察记录第${anchor + 1}段" in it.text } }
     }
 
@@ -2947,6 +3066,27 @@ let x = 1
         start()
         waitFor("关注的事项暂无新变化")
         captureThemePair(mode, "quiet")
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h720dp-xhdpi")
+    fun brainChartKeepsZeroAndTinyPartsVisible() {
+        val values = androidx.compose.runtime.mutableStateOf(listOf("0", "4", "3.9", "5.7"))
+        screen.runOnUiThread {
+            screen.activity.setContent {
+                Themed(colors(Palette.CLOUD, false)) {
+                    val density = androidx.compose.ui.platform.LocalDensity
+                    val enlarged = androidx.compose.ui.unit.Density(density.current.density, 1.6f)
+                    androidx.compose.runtime.CompositionLocalProvider(density provides enlarged) {
+                        CycleChart(requireNotNull(dev.sparkcloud.spark2.core.CycleComparison.from(values.value)))
+                    }
+                }
+            }
+        }
+        waitFor("计算 0 小时")
+        screen.onNodeWithText("计算 0 小时 · 其他 4 小时").assertIsDisplayed()
+        screen.runOnUiThread { values.value = listOf("0.001", "20", "9.25", "0") }
+        waitFor("计算 0.001 小时")
+        screen.onNodeWithText("计算 9.25 小时 · 其他 0 小时").assertIsDisplayed()
     }
 
     @Test @Config(qualifiers = "zh-rCN-w810dp-h760dp-xhdpi")
@@ -3199,6 +3339,9 @@ let x = 1
         waitFor("已经收到的文章")
         screen.onNodeWithText("确认退订").performClick()
         wait { subs.state.value.feeds.isEmpty() }
+        // Removal completes before Compose replaces the settings panel's back handler.
+        waitFor("订阅管理")
+        screen.waitForIdle()
         back()
         waitFor("订阅节目")
         waitFor("独立收录的访谈")
@@ -3364,13 +3507,13 @@ let x = 1
         }
         lay("year2023", "往年实验的等待时间", "剪藏", "往年实验室", 1687000000L, "记录了排队和验收的时间。")
         val single = File(app.filesDir, "Library/Documents/sample3/entry.json")
-        single.writeText(org.json.JSONObject(single.readText()).put("singleEpisode", true).toString())
+        single.writeText(org.json.JSONObject(single.readText()).put("singleEpisode", true).put("summary", "单集摘要：比较排队与实际运行时间。").toString())
         start()
         val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
         fun goto(name: String) {
             screen.onNode(tab and hasText(name)).performClick()
             screen.waitForIdle()
-            screen.onAllNodesWithText("Spark").assertCountEquals(1)
+            assertSingleSparkBrand()
         }
         fun capture(key: String) {
             captureThemePair(mode, key)
@@ -3378,7 +3521,7 @@ let x = 1
                 val line = screen.onNodeWithTag("brain-first-line").fetchSemanticsNode().boundsInRoot
                 val header = screen.onNodeWithTag("brain-header").fetchSemanticsNode().boundsInRoot
                 assertEquals("$mode $key left", header.left, line.left, 1f)
-                assertEquals("$mode $key top", header.bottom, line.top, 1f)
+                assertEquals("$mode $key top", if (mode == "fold") header.bottom else header.top, line.top, 1f)
                 if (key == "mine") {
                     val stats = screen.onNodeWithTag("brain-stats").fetchSemanticsNode().boundsInRoot
                     val group = screen.onNodeWithTag("brain-group-内容").fetchSemanticsNode().boundsInRoot
@@ -3444,9 +3587,17 @@ let x = 1
         goto("书架")
         waitFor(examples.first().second)
         capture("shelf")
-        screen.onNodeWithText("筛选与排序").performClick()
-        waitFor("2023")
-        screen.onNodeWithText("全年").assertDoesNotExist()
+        screen.onNodeWithText("专注阅读").performClick()
+        waitFor("1 / 5")
+        screen.onNodeWithText("下一篇").performClick()
+        waitFor("2 / 5")
+        screen.activityRule.scenario.recreate()
+        waitFor("2 / 5")
+        back()
+        waitFor("收藏与分类")
+        screen.onNodeWithContentDescription("筛选与排序").performClick()
+        waitFor("不限年份")
+        screen.onNodeWithText("全年").assertIsNotEnabled()
         back()
         waitFor("收藏与分类")
         screen.onNodeWithText("收藏与分类").performClick()
@@ -3472,6 +3623,8 @@ let x = 1
         capture("shelf-query")
         screen.onNodeWithText("筛选与排序").performClick()
         waitFor("不限年份")
+        screen.onNodeWithText("不限年份").performClick()
+        waitFor("2023")
         screen.onNodeWithText("2023").performClick()
         waitFor("未打开")
         screen.onNodeWithText("未打开").performClick()
@@ -3609,6 +3762,12 @@ let x = 1
                 assertEquals(rail.left / 2f, screen.onNodeWithTag("main-dock").fetchSemanticsNode().boundsInRoot.center.x, 2f)
             }
             capture(if (meeting) "meet" else "shows")
+            screen.onNodeWithText("最近更新").performClick()
+            screen.onNodeWithText("按标题").performClick()
+            screen.onNodeWithText("专注阅读").performClick()
+            waitFor(if (meeting) "1 / 2" else "1 / 3")
+            back()
+            waitFor(if (meeting) "按会议" else "按节目")
             if (mode == "fold") {
                 screen.onNodeWithContentDescription("收起右栏").performClick()
                 screen.onNodeWithContentDescription("显示右栏").performClick()
@@ -3628,15 +3787,23 @@ let x = 1
                 waitFor("1 场会议")
                 screen.onNodeWithTag("main-dock").assertExists()
             } else {
-                screen.onAllNodesWithText("固定")[0].performClick()
+                screen.onNodeWithText("固定").assertDoesNotExist()
+                screen.onAllNodesWithText("show.example.net")[0].performClick()
+                waitFor("固定")
+                screen.onNodeWithText("固定").performClick()
                 waitFor("取消固定")
+                back()
+                waitFor("全部收录")
                 screen.onNodeWithText("全部收录").performClick()
                 screen.onNodeWithText("按分类筛选").performClick()
                 waitFor("全部分类")
                 capture("showTopics")
                 screen.onNodeWithText("已固定").performClick()
                 waitFor("1 档节目")
+                screen.onAllNodesWithText("show.example.net")[0].performClick()
+                waitFor("取消固定")
                 screen.onNodeWithText("取消固定").performClick()
+                back()
                 waitFor("没有匹配的内容")
                 if (mode != "fold") screen.onNodeWithText("已固定").performClick()
                 screen.onNodeWithText("工程开发").performClick()
@@ -3683,8 +3850,9 @@ let x = 1
                 screen.onNodeWithText("未订阅").performClick()
                 screen.onNodeWithText("全部收录").performSemanticsAction(SemanticsActions.OnClick)
             }
-            screen.onNodeWithText(if (meeting) "按议题" else "按单集").performClick()
-            waitFor(if (meeting) "2 个议题" else "3 期单集")
+            screen.onNodeWithText(if (meeting) "按资料" else "按单集").performClick()
+            waitFor(if (meeting) "2 篇资料" else "3 期单集")
+            if (!meeting) waitFor("单集摘要：比较排队与实际运行时间。")
             capture(if (meeting) "meetingDocs" else "episodesList")
             val title = if (meeting) examples.first { it.first == category }.second else examples.last { it.first == category }.second
             screen.onAllNodesWithText(title)[0].performClick()
@@ -3843,6 +4011,12 @@ let x = 1
         for ((label, key) in listOf("阅读与外观" to "settings", "助手与模型" to "assistant", "联网与花费" to "costs")) {
             screen.onNodeWithText(label).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             if (key == "assistant") waitFor("模型服务")
+            if (key == "settings") {
+                val preview = screen.onNodeWithContentDescription("版式示例").fetchSemanticsNode().boundsInRoot
+                val appearance = screen.onNodeWithText("外观").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                val font = screen.onNodeWithText("正文字体").fetchSemanticsNode().boundsInRoot
+                assertTrue(preview.bottom <= appearance.top && appearance.bottom <= font.top)
+            }
             screen.waitForIdle()
             capture(key)
             back()
@@ -3961,6 +4135,27 @@ let x = 1
         number?.let { entry.put("number", it) }
         link?.let { entry.put("link", it) }
         File(folder, "entry.json").writeText(entry.toString())
+    }
+
+    @Test fun allShelfDoesNotCallASummaryOnlyLibraryEmpty() {
+        lay("summary", "合成节目", "播客", "合成节目", 499, "## 节目总结")
+        start()
+        screen.onNodeWithText("书架").performClick()
+        waitFor("暂无可展示的文章。节目总结和大会总结可在播客或会议中查看。")
+        screen.onNodeWithText("收录第一篇").assertDoesNotExist()
+    }
+
+    @Test fun allShelfKeepsEpisodesAndTalksWithoutOverviewRows() {
+        lay("a", "大会总结：合成大会", "会议", "", 500)
+        lay("b", "合成节目", "播客", "合成节目", 499, "## 节目总结")
+        lay("c", "合成节目第九期", "播客", "合成节目", 498, "## 节目总结")
+        lay("d", "同场发言", "会议", "合成大会", 497)
+        start()
+        screen.onNodeWithText("书架").performClick()
+        waitFor("同场发言")
+        screen.onNodeWithText("合成节目第九期").assertExists()
+        screen.onNodeWithText("合成节目").assertDoesNotExist()
+        screen.onNodeWithText("大会总结：合成大会").assertDoesNotExist()
     }
 
     @Test fun theShelfStandsInItsOrder() {
@@ -4091,23 +4286,28 @@ let x = 1
 
     @Test @Config(qualifiers = "zh-rCN-w360dp-h720dp-xhdpi")
     fun largeMediaCoversAndSearch() {
-        org.robolectric.RuntimeEnvironment.setFontScale(1.6f)
-        for (i in 1..4) lay("brief$i", "第${i}期", "播客", "节目$i", 1800000000L - i)
-        start()
-        screen.onNodeWithText("书架").performClick()
-        screen.onNodeWithText("播客").performScrollTo().performClick()
-        waitFor("按节目")
-        screen.onNodeWithText("推荐").performClick()
-        waitFor("我的节目")
-        val last = screen.onNodeWithContentDescription("节目4，1期")
-        last.performScrollTo()
-        assertTrue(last.fetchSemanticsNode().boundsInRoot.top >
-            screen.onNodeWithContentDescription("节目1，1期").fetchSemanticsNode().boundsInRoot.top)
-        shot("large-covers")
-        last.performClick()
-        waitFor("搜索节目内容")
-        screen.onNode(hasSetTextAction()).performTextInput("第4")
-        waitFor("第4期")
+        val previousScale = screen.activity.resources.configuration.fontScale
+        try {
+            org.robolectric.RuntimeEnvironment.setFontScale(1.6f)
+            for (i in 1..4) lay("brief$i", "第${i}期", "播客", "节目$i", 1800000000L - i)
+            start()
+            screen.onNodeWithText("书架").performClick()
+            screen.onNodeWithText("播客").performScrollTo().performClick()
+            waitFor("按节目")
+            screen.onNodeWithText("推荐").performScrollTo().performClick()
+            waitFor("我的节目")
+            val last = screen.onNodeWithContentDescription("节目4，1期")
+            last.performScrollTo()
+            assertTrue(last.fetchSemanticsNode().boundsInRoot.top >
+                screen.onNodeWithContentDescription("节目1，1期").fetchSemanticsNode().boundsInRoot.top)
+            shot("large-covers")
+            last.performClick()
+            waitFor("搜索节目内容")
+            screen.onNode(hasSetTextAction()).performTextInput("第4")
+            waitFor("第4期")
+        } finally {
+            org.robolectric.RuntimeEnvironment.setFontScale(previousScale)
+        }
     }
 
     @Test fun filteredMediaSelectionOnlyPicksMatches() {
@@ -4123,17 +4323,20 @@ let x = 1
         waitFor("全部资料")
         screen.onNodeWithText("播客").performScrollTo().performClick()
         waitFor("按节目")
-        screen.onNodeWithText("推荐").performClick()
-        waitFor("我的节目")
-        screen.onNodeWithContentDescription("工程笔记，2期").performClick()
+        waitFor("工程笔记")
+        screen.onNodeWithText("工程笔记").performClick()
         waitFor("搜索节目内容")
         screen.onNode(hasSetTextAction()).performTextInput("能源")
         waitFor("1期")
+        screen.onNodeWithText("数据与能源").assertIsDisplayed()
+        screen.onNodeWithText("城市与交通").assertDoesNotExist()
         click("选择")
         click("全选")
         waitFor("已选1项")
         screen.onNodeWithContentDescription("清空").performClick()
         waitFor("城市与交通")
+        screen.onNodeWithText("数据与能源").assertIsOn()
+        screen.onNodeWithText("城市与交通").assertIsOff()
         screen.onNodeWithText("已选1项").assertIsDisplayed()
         screen.onNodeWithText("下载到本机").assertIsDisplayed()
     }

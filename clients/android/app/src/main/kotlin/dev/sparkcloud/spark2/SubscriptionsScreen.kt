@@ -267,6 +267,7 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
                 Meta(if (feed.paused) "已暂停" else "订阅中")
             }) {
                 Page {
+                if (Spark.colors.isCloudPalette) Text(feed.title, style = brainHeadline(place))
                 Meta((feed.attempted ?: feed.checked)?.let { agoText(it) + "检查过。" + feed.failure.orEmpty() } ?: "还没有检查。")
                 Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                     PlainButton("看它的文章", if (isSame) Spark.colors.accent else Spark.colors.muted) { if (isSame) open(feed) }

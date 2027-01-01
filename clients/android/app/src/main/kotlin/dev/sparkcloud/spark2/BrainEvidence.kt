@@ -144,7 +144,7 @@ internal fun EvidenceScreen(place: Place, route: Place.Over.Evidence) {
                                                 Text(one.text("statement"), style = brainHeadline(place))
                                                 val reason = one.text("reason")
                                                 val comparison = CycleComparison.read(reason)
-                                                if (comparison != null) CycleChart(comparison.chart)
+                                                if (comparison != null) CycleChart(comparison.chart, barHeight = 29.dp)
                                                 val detail = comparison?.detail ?: reason
                                                 if (detail.isNotBlank()) Text(detail, style = Spark.body)
                                                 if (proofs.any { it.material?.readable != true }) Note("引用访问已变更，暂不能复核。")

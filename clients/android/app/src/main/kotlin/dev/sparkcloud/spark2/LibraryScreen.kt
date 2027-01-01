@@ -288,14 +288,33 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
         list.reload("", order = order)
         rows.scrollToItem(0)
     }
-    val focused = state.items.take(5)
+    val focused = state.items.take(FOCUS_LIMIT)
     if (place.focusKey != null && focused.isNotEmpty() && state.filter == part) {
         FocusReading(place, connection, focused)
         return
     }
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         val search: @Composable () -> Unit = { if (place.shape != Shape.OPEN || !Spark.colors.isCloudPalette) PictureButton(R.drawable.search, "搜索") { place.search(part) } }
-        if (archive) SubTop("全部资料", back, end = search)
+        val categoryPage = Spark.colors.isCloudPalette && connection.isLocal && !archive &&
+            part.category.isNotEmpty() && part.category in shelfCategories &&
+            part == ShelfFilter(category = part.category, paperFormat = part.paperFormat)
+        if (categoryPage) {
+            BrainBlock {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BackButton(back)
+                    val label = if (part.paperFormat == null) facets.value?.let { count(part, it) } else null
+                    BrainLine(label ?: part.category, "选材",
+                        focus = if (bySource || state.filter != part || focused.isEmpty()) null else ({ place.focusKey = focused.first().key })
+                    ) { place.over = Place.Over.Materials() }
+                }
+            }
+            if (bySource) {
+                BrainBlock {
+                    SourceSearch(place)
+                    ShelfDirectoryTabs(place, part.category)
+                }
+            } else BrainShelfSearch(place, local = true, scope = part)
+        } else if (archive) SubTop("全部资料", back, end = search)
         else if (connection.hasFacets) key(part.source.isEmpty()) { SubTop(part.title, back, siblings(part, connection, place, (facets.value?.lists?.shared ?: 0) > 0), search) } else MainTop("书架", search)
         if (info) {
             BrainBlock {
@@ -304,19 +323,35 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
                     BrainTab("按文章", !bySource) { place.picks["info.mode"] = "articles" }
                 }
             }
-            if (bySource) return@Column InformationSources(connection, place)
+            if (bySource) return@Column InformationSources(connection, place, showSearch = !categoryPage)
         }
-        Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        if (!categoryPage) Row(Modifier.widthIn(max = Blue.listWidth).fillMaxWidth().padding(horizontal = Blue.margin).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text(if (state.filter == part && part.paperFormat == null) facets.value?.let { count(part, it) }.orEmpty() else "", color = Spark.colors.muted, style = Spark.status)
-            if (state.filter == part && focused.isNotEmpty()) PlainLink("专注阅读") { place.focusKey = focused.first().key }
+            if (state.filter == part && focused.isNotEmpty()) FocusLink { place.focusKey = focused.first().key }
             ListMenu(connection, list, place, work, rows)
         }
-        if (connection.isLocal && part.category == "论文") {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 21.dp), Arrangement.spacedBy(18.dp)) {
-                for ((name, format) in listOf("全部" to null, "有 PDF" to ShelfFilter.PaperFormat.PDF, "仅文字" to ShelfFilter.PaperFormat.TEXT)) {
-                    BrainTab(name, part.paperFormat == format) { place.open(part.copy(paperFormat = format)) }
+        if (categoryPage || connection.isLocal && part.category == "论文") {
+            Row(Modifier.widthIn(max = Blue.listWidth).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Blue.margin), Arrangement.spacedBy(18.dp)) {
+                val counts = if (part.category == "论文" && connection.isLocal) {
+                    val changes by connection.changes.collectAsStateWithLifecycle()
+                    key(connection, changes, stamp, part) {
+                        androidx.compose.runtime.produceState<Pair<Int, Int>?>(null) {
+                            value = try { connection.paperCounts(part) } catch (_: dev.sparkcloud.spark2.core.LocalLibrary.Problem) { null }
+                        }.value
+                    }
+                } else null
+                if (part.category == "论文") for ((name, format) in listOf("全部" to null, "有 PDF" to ShelfFilter.PaperFormat.PDF, "仅文字" to ShelfFilter.PaperFormat.TEXT)) {
+                    val total = counts?.let { (all, pdf) ->
+                        when (format) {
+                            null -> all
+                            ShelfFilter.PaperFormat.PDF -> pdf
+                            ShelfFilter.PaperFormat.TEXT -> all - pdf
+                        }
+                    }
+                    BrainTab(name, part.paperFormat == format, total) { place.open(part.copy(paperFormat = format)) }
                 }
-                PlainLink("导入") { place.over = Place.Over.PaperImport() }
+                if (part.category == "论文") PlainLink("导入") { place.over = Place.Over.PaperImport() }
+                if (categoryPage) ListMenu(connection, list, place, work, rows)
             }
         }
         Rows(connection, list, place, rows, Modifier.weight(1f), today = false, work = work, covered = covered, reload = { list.reload(""); connection.refreshGuests() }, groupByDay = look.shelfByDay, empty = {
@@ -365,7 +400,7 @@ private fun SearchScreen(connection: Connection, place: Place, find: Place.Find,
     val work = remember(list) { RowWork() }
     val words = find.words.trim()
     var opened by remember { mutableStateOf<List<ShelfItem>>(emptyList()) }
-    val focus = state.items.take(5)
+    val focus = state.items.take(FOCUS_LIMIT)
     if (inShelf && find.focused && focus.isNotEmpty()) {
         BackHandler(!covered && place.open == null) { find.focused = false; place.focusKey = null }
         FocusReading(place, connection, focus) { find.focused = false; place.focusKey = null }
@@ -387,7 +422,7 @@ private fun SearchScreen(connection: Connection, place: Place, find: Place.Find,
                 if (state.hasMore || state.isCut) "以上" else "" else "书架"
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
                 Text(if (recent) "书架" else count, Modifier.weight(1f), style = Spark.note)
-                if (!recent && state.query == words && !state.loading && focus.isNotEmpty()) PlainLink("专注阅读") {
+                if (!recent && state.query == words && !state.loading && focus.isNotEmpty()) FocusLink {
                     place.focusKey = focus.first().key
                     find.focused = true
                 }
@@ -397,7 +432,7 @@ private fun SearchScreen(connection: Connection, place: Place, find: Place.Find,
         SearchField(find, showCancel = !panel) { place.endSearch() }
         if (inShelf) BrainBlock {
             ShelfCategories(find.scope.category) { category ->
-                find.applyScope(find.scope.copy(category = category, source = ""), order)
+                find.applyScope(find.scope.inDirectory(category).copy(source = ""), order)
             }
         }
         if (connection.isLocal && !find.filtering) BrainBlock {
@@ -463,10 +498,13 @@ internal fun SearchCapsule(words: String, change: (String) -> Unit, hint: String
         keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
     ) { input ->
         val empty = words.isEmpty()
-        Row(Modifier.fillMaxWidth().clip(CircleShape).background(Spark.colors.side)
-            .heightIn(min = Blue.BAR.dp).padding(start = 16.dp, end = if (empty) 16.dp else 0.dp),
-            Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            Icon(painterResource(R.drawable.search), null, Modifier.size(21.dp), Spark.colors.muted)
+        val compact = Spark.colors.isCloudPalette
+        val field = if (compact) Modifier.brainSearchSurface()
+        else Modifier.clip(CircleShape).background(Spark.colors.side)
+        Row(Modifier.fillMaxWidth().then(field)
+            .heightIn(min = if (compact) 48.dp else Blue.BAR.dp).padding(start = if (compact) 10.dp else 16.dp, end = if (!empty) 0.dp else if (compact) 10.dp else 16.dp),
+            Arrangement.spacedBy(if (compact) 8.dp else 10.dp), Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.search), null, Modifier.size(if (compact) 18.dp else 21.dp), Spark.colors.muted)
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 if (empty) Text(hint, color = Spark.colors.muted, style = Spark.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 input()

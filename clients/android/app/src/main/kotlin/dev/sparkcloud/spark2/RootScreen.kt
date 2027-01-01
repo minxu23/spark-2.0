@@ -171,16 +171,42 @@ class Place {
 
     var tab by mutableStateOf(Tab.TODAY)
     var informationScope by mutableStateOf<InformationScope>(InformationScope.All)
+    internal var shelfQueue by mutableStateOf(emptyList<ShelfItem.Key>())
+        private set
+
+    internal fun startShelfFocus(items: List<ShelfItem>) {
+        shelfQueue = items.take(FOCUS_LIMIT).map { it.key }
+        focusKeys[Tab.SHELF] = shelfQueue.firstOrNull() ?: return
+    }
+
     private val focusKeys = mutableStateMapOf<Tab, ShelfItem.Key>()
     var focusKey: ShelfItem.Key?
         get() = focusKeys[tab]
-        set(value) { if (value == null) focusKeys.remove(tab) else focusKeys[tab] = value }
+        set(value) {
+            if (value == null) {
+                focusKeys.remove(tab)
+                if (tab == Tab.SHELF) shelfQueue = emptyList()
+            } else focusKeys[tab] = value
+        }
     var today by mutableStateOf<ShelfItem.Key?>(null)
     class Tracker(val page: TrackPage, val key: ShelfItem.Key? = null) {
         var settings by mutableStateOf(false)
         var topic by mutableStateOf("")
+        val scroll = androidx.compose.foundation.ScrollState(0)
+        val settingsScroll = androidx.compose.foundation.ScrollState(0)
     }
-    var tracker by mutableStateOf<Tracker?>(null)
+
+    fun openTracking(page: TrackPage) {
+        leaveLooks()
+        open = null
+        if (tracker?.page != page) tracker = Tracker(page)
+        else tracker?.settings = false
+    }
+
+    private val trackers = mutableStateMapOf<Tab, Tracker>()
+    var tracker: Tracker?
+        get() = trackers[tab]
+        set(value) { if (value == null) trackers.remove(tab) else trackers[tab] = value }
     var shelf by mutableStateOf<ShelfItem.Key?>(null)
     var review by mutableStateOf<ShelfItem.Key?>(null)
     /** Questions to the library, or to the articles with one [tag], perhaps below an article that an answer names. */
@@ -445,6 +471,10 @@ class Place {
         }
         // What came from a service is not there after a new start.
         fun put(name: String, key: ShelfItem.Key?) = key?.takeIf { !it.isAway }?.let { box.putStringArray(name, arrayOf(it.kind.name, it.id)) }
+        if (shelfQueue.isNotEmpty() && finds[Tab.SHELF] == null) {
+            put("shelfFocus", focusKeys[Tab.SHELF])
+            shelfQueue.forEachIndexed { index, item -> put("shelfFocus$index", item) }
+        }
         for ((key, query) in finds) detailSearches[query]?.let { origin ->
             val prefix = "origin-${key.name}"
             box.putBundle(prefix, origin.page.anchor())
@@ -468,11 +498,12 @@ class Place {
         box.putString("topic order", topicOrder.name)
         box.putIntArray("topic list", intArrayOf(topicLimit, topicRows.firstVisibleItemIndex, topicRows.firstVisibleItemScrollOffset))
         for ((tab, find) in finds) if (!find.isForTopics) box.putBundle("search ${tab.name}", find.saved())
-        tracker?.let { track ->
-            box.putString("trackPage", track.page.name)
-            box.putBoolean("trackSettings", track.settings)
-            box.putString("trackTopic", track.topic)
-            track.key?.takeUnless { it.isAway }?.let { box.putStringArray("trackItem", arrayOf(it.kind.name, it.id)) }
+        for ((owner, track) in trackers) {
+            val saved = android.os.Bundle().also { box.putBundle("tracking-" + owner.name, it) }
+            saved.putString("trackPage", track.page.name)
+            saved.putBoolean("trackSettings", track.settings)
+            saved.putString("trackTopic", track.topic)
+            track.key?.takeUnless { it.isAway }?.let { saved.putStringArray("trackItem", arrayOf(it.kind.name, it.id)) }
         }
         when (val now = over) {
             is Over.PodcastScope -> box.putString("over", "podcastScope")
@@ -509,6 +540,11 @@ class Place {
         fun key(name: String) = box.getStringArray(name)?.let { (kind, id) -> ShelfItem.Key(ResourceKind.valueOf(kind), id) }
         today = key("today")
         shelf = key("shelf")
+        val queue = (0 until FOCUS_LIMIT).mapNotNull { key("shelfFocus$it") }
+        key("shelfFocus")?.takeIf { it in queue }?.let {
+            shelfQueue = queue
+            focusKeys[Tab.SHELF] = it
+        }
         review = key("review")
         talking = box.getStringArray("talks")?.let { Talk(Tab.valueOf(it[0]), it[1].ifEmpty { null }, it.getOrNull(2) == "tidy") }
         quote = box.getStringArray("quote")?.let { (article, mark) -> article to mark }
@@ -539,11 +575,14 @@ class Place {
             val prior = box.getBundle("$prefix-find")?.let { Find.restored(it, rules) }
             detailSearches[query] = SearchOrigin(owner, page, prior, key("$prefix-reader"))
         }
-        tracker = TrackPage.entries.find { it.name == box.getString("trackPage") }?.let { page ->
-            val key = box.getStringArray("trackItem")?.let { pair ->
+        trackers.clear()
+        for (owner in Tab.entries) {
+            val saved = box.getBundle("tracking-" + owner.name) ?: if (owner == Tab.TODAY) box else continue
+            val page = TrackPage.entries.find { it.name == saved.getString("trackPage") } ?: continue
+            val key = saved.getStringArray("trackItem")?.let { pair ->
                 ResourceKind.entries.find { it.name == pair.firstOrNull() }?.let { kind -> pair.getOrNull(1)?.let { ShelfItem.Key(kind, it) } }
             }
-            Tracker(page, key).apply { settings = box.getBoolean("trackSettings"); topic = box.getString("trackTopic").orEmpty() }
+            trackers[owner] = Tracker(page, key).apply { settings = saved.getBoolean("trackSettings"); topic = saved.getString("trackTopic").orEmpty() }
         }
         parked.clear()
         Tab.entries.forEach { key ->
@@ -681,12 +720,13 @@ class Place {
         val browsing = picks.filterKeys { key ->
             key == "info.mode" || key == "info.query" || key.startsWith("media.会议.") || key.startsWith("media.播客.")
         }
-        open(ShelfFilter(category = category))
+        open(category.takeIf { it.isNotEmpty() }?.let { ShelfFilter(category = it) })
         picks.putAll(browsing)
     }
 
     fun open(filter: ShelfFilter?) {
         focusKeys.remove(Tab.SHELF)
+        shelfQueue = emptyList()
         part = filter
         cloudCategory = ""
         choice.picked = null
@@ -733,7 +773,7 @@ class Place {
         }
         finds.remove(tab)
         looks.remove(tab)
-        if (tab == Tab.TODAY) tracker = null
+        tracker = null
         if (tab == Tab.MINE) mineDetail = null
         if (tab == Tab.SHELF) { part = null; gathering = null; track = null; picks.clear() }
     }
@@ -842,7 +882,11 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
                                 Place.Tab.TODAY -> TodayScreen(connection, place, covered)
                                 Place.Tab.SHELF -> ShelfScreen(connection, place, covered)
                                 Place.Tab.REVIEW -> ReviewScreen(connection, place, covered)
-                                Place.Tab.MINE -> Beside(connection, place, isShelf = false) { MineScreen(session, connection, place) { adding = true } }
+                                Place.Tab.MINE -> Beside(connection, place, isShelf = false) {
+                                    val tracker = place.tracker
+                                    if (tracker != null) TrackScreen(session, place, tracker, connection, covered)
+                                    else MineScreen(session, connection, place) { adding = true }
+                                }
                             }
                         }
                         if (hasBar && !place.filterDrawerVisible && !place.todaySearchPanel) {

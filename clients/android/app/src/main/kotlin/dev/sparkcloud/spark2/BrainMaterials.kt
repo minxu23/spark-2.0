@@ -72,7 +72,10 @@ internal fun BrainMaterials(connection: Connection, place: Place, request: Place
         val refs = remember { context.getSharedPreferences("local-reading-lists", Context.MODE_PRIVATE) }
         var stored by remember { mutableStateOf(refs.getStringSet(project.id, emptySet()).orEmpty().toSet()) }
         val search = place.find?.takeIf { !fromGroup && request.project == null && place.tab == Place.Tab.SHELF }
-        val initial = search?.scope ?: ShelfFilter()
+        val initial = search?.scope ?: place.part?.takeIf {
+            !fromGroup && request.project == null && place.tab == Place.Tab.SHELF &&
+                it.category.isNotEmpty() && it.category in shelfCategories && it.source.isEmpty()
+        } ?: ShelfFilter()
         val draft = request.drafts.getOrPut(project.id) {
             MaterialDraft(if (fromGroup) request.groupChoice - stored else stored,
                 request.project == null || request.resumeSelection, search?.words.orEmpty(), initial.category)
@@ -183,8 +186,8 @@ internal fun BrainMaterials(connection: Connection, place: Place, request: Place
                         if (collection != ShelfFilter.Collected.ALL) BrainBlock {
                             BrainLine(ShelfFilter(list = collection).title, "清除筛选") { filter("") }
                         }
-                        val list = remember(connection, category, collection) {
-                            connection.contextList(initial.copy(category = category, list = collection))
+                        val list = remember(connection, initial, category, collection) {
+                            connection.contextList(initial.inDirectory(category).copy(list = collection))
                         }
                         val results by list.state.collectAsStateWithLifecycle()
                         LaunchedEffect(list, query) { if (query.isNotEmpty()) delay(200); list.reload(query.trim(), search?.sorting ?: dev.sparkcloud.spark2.core.ShelfOrder.NEWEST) }

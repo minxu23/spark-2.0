@@ -1,8 +1,10 @@
 package dev.sparkcloud.spark2
 
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -48,7 +50,9 @@ internal fun ShelfOptions(connection: Connection, find: Place.Find, cancelDirect
     }
     var retry by remember { mutableIntStateOf(0) }
     val scope = draft
-    val options by key(scope, retry, find.words) {
+    val changes by connection.changes.collectAsStateWithLifecycle()
+    val stamp by connection.store.stamp.collectAsStateWithLifecycle()
+    val options by key(connection, changes, stamp, scope, retry, find.words) {
         produceState<Result<LocalLibrary.BrowsingOptions>?>(null) {
             value = try { Result.success(requireNotNull(connection.browsingOptions(scope, find.words))) }
             catch (failure: ReadingProblem) { Result.failure(failure) }
@@ -89,34 +93,76 @@ internal fun ShelfOptions(connection: Connection, find: Place.Find, cancelDirect
                 LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)) {
                     item {
                         SideTitle("收录时间")
-                        Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) {
-                            BrainTab("不限年份", draft.year == null) { draft = draft.copy(year = null, month = null) }
-                            values.years.forEach { year -> BrainTab(year.toString(), year == draft.year) { draft = draft.copy(year = year, month = null) } }
-                        }
-                        if (draft.year != null) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) {
-                            BrainTab("全年", draft.month == null) { draft = draft.copy(month = null) }
-                            for (month in 1..12) BrainTab("${month}月", month == draft.month) { draft = draft.copy(month = month) }
+                        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+                            DateChoice(draft.year?.let { "$it 年" } ?: "不限年份",
+                                draft.year, listOf(null) + values.years, { it?.toString() ?: "不限年份" }) {
+                                draft = draft.copy(year = it, month = null)
+                            }
+                            DateChoice(draft.month?.let { "${it}月" } ?: "全年",
+                                draft.month, if (draft.year == null) emptyList() else listOf(null) + (1..12), { it?.let { m -> "${m}月" } ?: "全年" }) {
+                                draft = draft.copy(month = it)
+                            }
                         }
                         BrainLine("来源", draft.source.ifBlank { "选择来源" }) { words = ""; picking = true }
                         SideTitle("阅读状态")
-                        Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(20.dp)) {
-                            BrainTab("不限", draft.opened == null) { draft = draft.copy(opened = null) }
-                            BrainTab("未打开", draft.opened == false) { draft = draft.copy(opened = false) }
-                            BrainTab("已打开", draft.opened == true) { draft = draft.copy(opened = true) }
-                        }
+                        FilterSegments(listOf(null, false, true), draft.opened, {
+                            when (it) { null -> "不限"; true -> "已打开"; false -> "未打开" }
+                        }) { draft = draft.copy(opened = it) }
                         SideTitle("排序")
                     }
                     item {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) {
-                            ShelfOrder.entries.forEach { order -> BrainTab(order.title, order == sort) { sort = order } }
-                        }
+                        FilterSegments(ShelfOrder.entries, sort, { it.title }) { sort = it }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
                     PlainLink("重置") { draft = find.cleared; sort = ShelfOrder.NEWEST }
-                    PlainButton(if (values.limited) "应用筛选" else "应用（${values.count} 篇）") {
-                        find.applyScope(draft, sort)
+                    androidx.compose.material3.Button(
+                        onClick = { find.applyScope(draft, sort) },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = Spark.colors.control, contentColor = Spark.colors.paper)
+                    ) {
+                        Text(if (values.limited) "应用筛选" else "应用（${values.count} 篇）", style = Spark.body)
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.DateChoice(label: String, selected: Int?, options: List<Int?>, title: (Int?) -> String, choose: (Int?) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(Modifier.weight(1f)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
+            .background(Spark.colors.side).clickable(enabled = options.isNotEmpty()) { expanded = true }.padding(horizontal = 12.dp),
+            Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Text(label, style = Spark.note, color = if (options.isEmpty()) Spark.colors.muted else Spark.colors.ink)
+            Text("⌄", color = Spark.colors.muted)
+        }
+        androidx.compose.material3.DropdownMenu(expanded, { expanded = false }, containerColor = Spark.colors.paper) {
+            options.forEach { value ->
+                androidx.compose.material3.DropdownMenuItem(text = { Text(title(value), color = if (selected == value) Spark.colors.accent else Spark.colors.ink) },
+                    trailingIcon = { if (selected == value) Text("✓", color = Spark.colors.accent) },
+                    onClick = { expanded = false; choose(value) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> FilterSegments(items: List<T>, selected: T, label: (T) -> String, select: (T) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Spark.colors.side)) {
+        val minimum = maxWidth / items.size
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            items.forEach { item ->
+                val active = item == selected
+                Box(Modifier.widthIn(min = minimum).heightIn(min = 48.dp).padding(3.dp)
+                    .clip(RoundedCornerShape(8.dp)).background(if (active) Spark.colors.segment else Color.Transparent)
+                    .selectable(active, role = androidx.compose.ui.semantics.Role.Tab) { select(item) }.padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center) {
+                    Text(label(item), style = Spark.note, color = if (active) Spark.colors.accent else Spark.colors.ink)
                 }
             }
         }

@@ -293,7 +293,7 @@ internal fun ColumnScope.MediaShelf(connection: Connection, place: Place, catego
     val featured = place.picks["media.featured"] == category
     val back = { if (directory) place.picks.remove("media.directory") else if (featured) place.picks.remove("media.featured") else place.open(null); Unit }
     BackHandler(!covered, onBack = back)
-    if (directory) SubTop(title, back) else if (featured) SubTop("推荐", back) else top()
+    if (directory) SubTop(title, back) else if (featured) SubTop("推荐", back) else if (!Spark.colors.isCloudPalette || data == null || data.sources.isEmpty()) top()
     val open: (Gathering) -> Unit = { place.gathering = it.name; place.shown = PAGE }
     if (data == null || data.sources.isEmpty()) {
         MediaListing(connection, place, category) {
@@ -363,6 +363,5 @@ internal fun MediaTitle(group: Gathering, meeting: Boolean, open: (Talk) -> Unit
             action()
         }
         group.overview?.let { PlainLink(if (meeting) "阅读大会总结" else "阅读节目总结") { open(it) } }
-        if (meeting && group.introduction.focus.isBlank() && group.about.isNotBlank()) Meta(group.about)
     }
 }

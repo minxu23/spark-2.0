@@ -136,8 +136,12 @@ class Connection internal constructor(
         val count = if (scope.source.isBlank()) page.items.size else counts[scope.source] ?: 0
         return base.copy(sources = sources, count = count, limited = page.isCut || page.next != null || guests != null)
     }
+    suspend fun paperCounts(scope: ShelfFilter) = library?.paperCounts(scope, store.freshStates(), guests?.snapshot())
+
     suspend fun informationSources() = library?.informationSources(store.freshStates(), guests?.snapshot()).orEmpty()
-    fun list(filter: ShelfFilter): ShelfList = lists.getOrPut(filter) { ShelfList(this, filter) }
+    fun list(filter: ShelfFilter): ShelfList = lists.getOrPut(filter) {
+        ShelfList(this, filter, isAllShelf = filter == ShelfFilter())
+    }
 
     private val searches = mutableMapOf<Pair<String, ShelfFilter>, ShelfList>()
 

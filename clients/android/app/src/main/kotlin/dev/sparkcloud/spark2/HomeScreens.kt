@@ -210,7 +210,7 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
     LaunchedEffect(isDone, stamp) { if (isDone) connection.list(LATER).let { if (!it.state.value.loaded || it.isStale) it.reload() } }
     val isEmpty = shown.loaded && shown.items.isEmpty()
     val focusItems = remember(begun, edition, shown.items) {
-        (begun + listOfNotNull(edition?.item) + shown.items).distinctBy { it.key }.take(5)
+        (begun + listOfNotNull(edition?.item) + shown.items).distinctBy { it.key }.take(FOCUS_LIMIT)
     }
     // A library of its own is read at once. Its rows are not shown one by one first.
     val news: List<Arrival> = arrived ?: if (connection.isLocal) emptyList() else shown.items.map { Arrival.Article(it) }
@@ -231,7 +231,10 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
         FocusReading(place, connection, focusItems)
         return
     }
-    BluePage(place.todayRows, covered, "今天", buttons) {
+    BluePage(place.todayRows, covered, "今天", buttons, pageTitle = {
+        val date = java.time.LocalDate.now()
+        BrainPageTitle("${date.monthValue} 月 ${date.dayOfMonth} 日", focus = focusItems.firstOrNull()?.let { item -> { place.focusKey = item.key } })
+    }) {
         PullToRefreshBox(pulled, {
             pulled = true
             // Goes on by itself when the person leaves the page.
@@ -243,7 +246,7 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
             LazyColumn(Modifier.fillMaxSize(), place.todayRows, contentPadding = PaddingValues(bottom = if (picked == null) LocalRoom.current else 100.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 item("top") {
                     if (brain) {
-                        BrainToday(place, edition, reviews.firstOrNull(), isEmpty, focusItems.firstOrNull(), hasPlan) {
+                        BrainToday(place, edition, reviews.firstOrNull(), isEmpty, hasPlan) {
                             Status(connection, place, unread?.takeUnless { isEmpty }?.let { if (it > 0) "${it}篇未读" else "全部已读" }, hasBrief = edition?.kind == Edition.Kind.BRIEF, showDate = false)
                         }
                         TrackingToday(place, session, tracking, shown.items, edition != null || reviews.isNotEmpty())
@@ -397,46 +400,61 @@ fun ShelfOverview(connection: Connection, place: Place, covered: Boolean) {
     LaunchedEffect(list, order, stamp, brain) {
         if (brain && (!list.answers("", order) || list.isStale)) list.reload("", order)
     }
-    BluePage(place.shelfRows, covered, "书架", buttons) {
+    val shelfState by list.state.collectAsStateWithLifecycle()
+    val candidates = if (brain && shelfState.loaded && shelfState.query.isEmpty()) shelfState.items else emptyList()
+    if (brain && place.shelfQueue.isNotEmpty() && place.focusKey != null) {
+        if (shelfState.loading || !shelfState.loaded && shelfState.problem == null) {
+            BackHandler(!covered && place.open == null) { place.focusKey = null }
+            Working("正在读取…")
+        }
+        else FocusReading(place, connection, place.shelfQueue.mapNotNull { key -> candidates.firstOrNull { it.key == key } })
+        return
+    }
+    BluePage(place.shelfRows, covered, "书架", buttons, pageTitle = { BrainShelfHead(place, facets, connection.isLocal, candidates) }) {
         if (brain) {
-            Rows(connection, list, place, place.shelfRows, Modifier.fillMaxSize(), today = false, work = work,
-                covered = covered, reload = { list.reload("", order); connection.facets.load(); connection.refreshGuests() },
-                empty = { Note("资料库还是空的。", "收录第一篇") { place.over = Place.Over.Add } },
-                show = { place.shelf = it.key }, groupByDay = (LocalContext.current.applicationContext as SparkApp).look.shelfByDay,
-                above = {
-                    item("brain-head") {
-                        BrainShelfHead(place, facets, connection.isLocal)
-                        BrainBlock {
-                            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                                PlainLink("全部资料") { place.open(ShelfFilter()) }
-                                PlainLink("收藏与分类") { place.libraryExpanded = !place.libraryExpanded }
-                                ListMenu(connection, list, place, work, place.shelfRows)
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Rows(connection, list, place, place.shelfRows, Modifier.weight(1f), today = false, work = work,
+                    covered = covered, reload = { list.reload("", order); connection.facets.load(); connection.refreshGuests() },
+                    empty = {
+                        if (facets?.total == 0) Note("资料库还是空的。", "收录第一篇") { place.over = Place.Over.Add }
+                        else Note("暂无可展示的文章。节目总结和大会总结可在播客或会议中查看。")
+                    },
+                    show = { place.shelf = it.key }, groupByDay = (LocalContext.current.applicationContext as SparkApp).look.shelfByDay,
+                    above = {
+                        item("brain-head") {
+                            BrainShelfSearch(place, connection.isLocal)
+                            BrainBlock {
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                    PlainLink("全部资料") { place.open(ShelfFilter()) }
+                                    PlainLink("收藏与分类") { place.libraryExpanded = !place.libraryExpanded }
+                                    ListMenu(connection, list, place, work, place.shelfRows)
+                                }
                             }
                         }
-                    }
-                    if (place.libraryExpanded || facets?.total == 0) item("library-links") {
-                        Card {
-                            if (lists != null) {
-                                CardRow("星标", "${lists.starred}篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.STARRED)) }
-                                CardRow("稍后再读", "${lists.later}篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.LATER)) }
+                        if (place.libraryExpanded || facets?.total == 0) item("library-links") {
+                            Card {
+                                if (lists != null) {
+                                    CardRow("星标", "${lists.starred}篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.STARRED)) }
+                                    CardRow("稍后再读", "${lists.later}篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.LATER)) }
+                                }
+                                if (connection.isLocal) {
+                                    CardRow("保险箱", if (locked.isOpen) "已打开" else "已锁定") { place.over = Place.Over.Vault }
+                                    CardRow("主题", topics?.toString().orEmpty()) { place.look(Side.Topics) }
+                                }
+                                facets?.categories?.filter { it.name !in LISTED + GATHERED }?.forEach { entry ->
+                                    val filter = ShelfFilter(category = entry.name.ifEmpty { ShelfFilter.UNCATEGORIZED })
+                                    CardRow(filter.title, "${entry.count}篇") { place.open(filter) }
+                                }
+                                CardRow("报告") { place.open(ShelfFilter(category = "报告")) }
+                                if (cloud != null) CardRow("云端", cloud) { place.open(ShelfFilter(list = ShelfFilter.Collected.CLOUD)) }
+                                if (cloud != null || (lists?.shared ?: 0) > 0) CardRow("别人分享") { place.open(ShelfFilter(list = ShelfFilter.Collected.SHARED)) }
+                                if (square != null) CardRow("公共订阅与广场") { place.look(Side.Public.LATEST) }
+                                CardRow("废纸篓", isLast = true) { place.over = Place.Over.Trash }
                             }
-                            if (connection.isLocal) {
-                                CardRow("保险箱", if (locked.isOpen) "已打开" else "已锁定") { place.over = Place.Over.Vault }
-                                CardRow("主题", topics?.toString().orEmpty()) { place.look(Side.Topics) }
-                            }
-                            facets?.categories?.filter { it.name !in LISTED + GATHERED }?.forEach { entry ->
-                                val filter = ShelfFilter(category = entry.name.ifEmpty { ShelfFilter.UNCATEGORIZED })
-                                CardRow(filter.title, "${entry.count}篇") { place.open(filter) }
-                            }
-                            CardRow("报告") { place.open(ShelfFilter(category = "报告")) }
-                            if (cloud != null) CardRow("云端", cloud) { place.open(ShelfFilter(list = ShelfFilter.Collected.CLOUD)) }
-                            if (cloud != null || (lists?.shared ?: 0) > 0) CardRow("别人分享") { place.open(ShelfFilter(list = ShelfFilter.Collected.SHARED)) }
-                            if (square != null) CardRow("公共订阅与广场") { place.look(Side.Public.LATEST) }
-                            CardRow("废纸篓", isLast = true) { place.over = Place.Over.Trash }
                         }
-                    }
-                    if (!connection.isLocal) item("offline") { ShelfOfflineEntry(connection, place, state.problem != null) }
-                })
+                        if (!connection.isLocal) item("offline") { ShelfOfflineEntry(connection, place, state.problem != null) }
+                    })
+            }
         } else PullToRefreshBox(pulled, {
             pulled = true
             scope.launch { try { connection.facets.load(); connection.refreshGuests() } finally { pulled = false } }
@@ -582,11 +600,13 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
     // How much speaks for and against the judgement that waits.
     val counts = study?.reviews?.firstOrNull()?.let { (project, due) -> research?.let { evidenceLine(it, project.id, due.id) } }.orEmpty()
     val buttons: @Composable RowScope.() -> Unit = { PictureButton(R.drawable.search, "搜索") { place.search() } }
-    BluePage(rows, covered, "复盘", buttons) {
+    BluePage(rows, covered, "复盘", buttons, pageTitle = {
+        BrainPageTitle("研究主题", research?.let { "新建" }) { place.over = Place.Over.NewProject() }
+    }) {
+        val brain = Spark.colors.isCloudPalette
         LazyColumn(Modifier.fillMaxSize(), rows, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
             item("top") {
-                if (Spark.colors.isCloudPalette) BrainBlock {
-                    BrainLine("研究主题", research?.let { "新建" }, brainFirstLine) { place.over = Place.Over.NewProject() }
+                if (brain) BrainBlock {
                     if (lead.isDue) Text("待复核", color = Spark.colors.warm, style = Spark.meta)
                     Column(Modifier.fillMaxWidth().then(lead.open?.let { Modifier.clickable(role = Role.Button, onClick = it) } ?: Modifier)
                         .padding(vertical = 12.dp), Arrangement.spacedBy(8.dp)) {
@@ -598,7 +618,9 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                         val result = place.verdict?.takeIf { it.first.project == project.id && it.first.due == due }?.second
                         if (result != null) Meta("本次选择 · $result")
                         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                            PlainLink("复核判断") { place.over = Place.Over.QuickReview(project.id, due) }
+                            Text("复核判断", Modifier.clip(RoundedCornerShape(12.dp)).background(Spark.colors.accent)
+                                .clickable(role = Role.Button) { place.over = Place.Over.QuickReview(project.id, due) }
+                                .padding(horizontal = 16.dp, vertical = 14.dp), color = Spark.colors.paper, style = Spark.note)
                             PlainLink("打开研究主题") { place.look(Side.Project(project.id)) }
                         }
                     }
@@ -627,12 +649,6 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                     }
                 }
             }
-            item("doors") {
-                Pair2 {
-                    PaperTile("读书笔记", R.drawable.notes, back?.noted?.toString().orEmpty(), Modifier.weight(1f)) { place.look(Side.Notes) }
-                    PaperTile("复盘报告", R.drawable.report, back?.reports?.toString().orEmpty(), Modifier.weight(1f)) { place.look(Side.Reports) }
-                }
-            }
             service?.takeIf { it.hasDiscussions }?.let { remote ->
                 item("syncedReviews") { SyncedDiscussions(remote, place) }
             }
@@ -647,6 +663,18 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                         key(one.id) { ProjectRow(research, one, leadReview?.takeIf { it.first.id == one.id }?.second?.id) { place.look(Side.Project(one.id)) } }
                     }
                     AllRow("全部研究项目", projects?.size) { place.look(Side.Projects) }
+                    if (brain && research != null) AllRow("待查证", study?.tasks?.size) { place.openTracking(TrackPage.DUE) }
+                }
+            }
+            item("doors") {
+                if (Spark.colors.isCloudPalette) BrainBlock {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        PlainLink("读书笔记") { place.look(Side.Notes) }
+                        PlainLink("复盘报告") { place.look(Side.Reports) }
+                    }
+                } else Pair2 {
+                    PaperTile("读书笔记", R.drawable.notes, back?.noted?.toString().orEmpty(), Modifier.weight(1f)) { place.look(Side.Notes) }
+                    PaperTile("复盘报告", R.drawable.report, back?.reports?.toString().orEmpty(), Modifier.weight(1f)) { place.look(Side.Reports) }
                 }
             }
             item("reports") {
@@ -676,7 +704,9 @@ private fun evidenceLine(research: Research, project: String, thesis: String): S
 /** A card of the latest few, with the way to all of them below. */
 @Composable
 private fun Recent(title: String, add: String?, onAdd: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.row().padding(horizontal = Blue.margin).padding(top = 12.dp).clip(RoundedCornerShape(18.dp)).background(Spark.colors.soft).padding(horizontal = Blue.cardInset)) {
+    Column(Modifier.row().padding(horizontal = Blue.margin).padding(top = 12.dp).then(
+        if (Spark.colors.isCloudPalette) Modifier else Modifier.clip(RoundedCornerShape(18.dp)).background(Spark.colors.soft).padding(horizontal = Blue.cardInset)
+    )) {
         Row(Modifier.fillMaxWidth().heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.Medium, style = if (Spark.colors.isCloudPalette) sectionStyle() else Spark.row)
             if (add != null) Box(Modifier.size(44.dp).clickable(role = Role.Button, onClick = onAdd), Alignment.Center) { Icon(painterResource(R.drawable.add), add, Modifier.size(20.dp), Spark.colors.accent) }

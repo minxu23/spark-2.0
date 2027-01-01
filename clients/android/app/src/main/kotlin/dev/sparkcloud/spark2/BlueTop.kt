@@ -79,7 +79,12 @@ object Blue {
     const val FOOT = 20
     const val MARGIN = 21
     val wide: Boolean @Composable get() = LocalTop.current.isCard || LocalConfiguration.current.screenWidthDp >= 600
-    val margin: Dp @Composable get() = if (wide) 26.dp else MARGIN.dp
+    val narrow: Boolean @Composable get() = LocalConfiguration.current.screenWidthDp <= 359
+    val margin: Dp @Composable get() = when {
+        wide -> 26.dp
+        narrow && Spark.colors.isCloudPalette -> 19.dp
+        else -> MARGIN.dp
+    }
     /** How far down the colour reaches. */
     const val WASH = 640
     val widest: Dp @Composable get() = when {
@@ -137,6 +142,7 @@ private fun pinnedGap(isWide: Boolean) = if (isWide) 6.dp else 4.dp
 @Composable
 fun BluePage(
     rows: LazyListState, covered: Boolean, title: String, buttons: @Composable RowScope.() -> Unit, modifier: Modifier = Modifier,
+    pageTitle: @Composable () -> Unit,
     content: @Composable BoxScope.() -> Unit,
 ) = BoxWithConstraints(modifier.fillMaxSize()) {
     val colors = Spark.colors.overview
@@ -167,11 +173,14 @@ fun BluePage(
         if (top + height <= 0f) return@drawBehind
         drawRect(Brush.verticalGradient(*wash(colors), startY = top, endY = top + height), Offset(0f, top), Size(size.width, height))
     }
-    val backdrop = if (pinned) Modifier.background(colors.paper).clipToBounds() else Modifier.ground(0.dp)
+    val backdrop = if (pinned) Modifier.clipToBounds() else Modifier.ground(0.dp)
     Box(Modifier.fillMaxSize().then(backdrop)) {
         if (pinned) OverviewColors {
             val fade = if (rows.canScrollForward) LocalDockFade.current else 0.dp
-            Box(Modifier.fillMaxSize().clipToBounds().fadeAboveDock(fade), content = content)
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                pageTitle()
+                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().fadeAboveDock(fade), content = content)
+            }
         } else Box(Modifier.fillMaxSize(), content = content)
         if (!pinned && showTools) Column(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures {} }) {

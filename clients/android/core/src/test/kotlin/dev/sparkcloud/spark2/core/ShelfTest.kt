@@ -263,13 +263,38 @@ class ShelfTest {
         assertTrue(today.now.order == ShelfOrder.NEWEST && today.now.hasDays && today.items.size == 1)
     }
 
-    @Test fun aCommonWordShowsTheNewestHundredFifty() = runTest {
+    @Test fun aCommonWordKeepsTheFirstHundredFiftyInTheChosenOrder() = runTest {
         val library = library()
-        repeat(160) { library.add("文章 $it", "常见的词。", at = 1000L - it) }
+        repeat(150) { library.add("文章 $it", "常见的词。", at = 1000L - it) }
         val list = connection(library).shelf
+        list.reload("常见")
+        assertEquals(150, list.items.size)
+        assertFalse(list.now.isCut)
+        assertFalse(list.now.hasMore)
+
+        library.add("文章 150", "常见的词。", at = 850L)
+        list.reload("常见")
+        assertEquals((0..149).map { "文章 $it" }, list.titles)
+        assertTrue(list.now.isCut)
+        assertFalse(list.now.hasMore)
+
+        for (i in 151..159) library.add("文章 $i", "常见的词。", at = 1000L - i)
         for (order in listOf(ShelfOrder.NEWEST, ShelfOrder.OLDEST)) {
             list.reload("常见", order = order)
-            assertTrue(list.items.size == 150 && list.now.isCut && !list.now.hasMore && list.titles.first() == "文章 0")
+            val expected = if (order == ShelfOrder.NEWEST) 0..149 else 159 downTo 10
+            assertEquals(expected.map { "文章 $it" }, list.titles)
+            assertTrue(list.now.isCut)
+            assertFalse(list.now.hasMore)
+        }
+
+        // A title match outranks body-only matches even across the cutoff.
+        library.add("常见标题", at = 500)
+        for (order in listOf(ShelfOrder.NEWEST, ShelfOrder.OLDEST)) {
+            list.reload("常见", order = order)
+            val bodyMatches = if (order == ShelfOrder.NEWEST) 0..148 else 159 downTo 11
+            assertEquals(listOf("常见标题") + bodyMatches.map { "文章 $it" }, list.titles)
+            assertTrue(list.now.isCut)
+            assertFalse(list.now.hasMore)
         }
     }
 

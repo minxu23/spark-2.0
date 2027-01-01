@@ -144,8 +144,10 @@ internal fun GatheredPages(connection: Connection, place: Place, category: Strin
                     val editions = remember(groups, group) {
                         if (category == "会议") group.editionsIn(groups.orEmpty()) else emptyList()
                     }
-                    val openEditions = editions.size > 1 && place.picks["editions"] == group.name && choice.picked == null
-                    BackHandler(openEditions && !covered) { place.picks.remove("editions") }
+                    val autoEditions = Spark.colors.isCloudPalette && place.shape == Shape.OPEN && place.aside &&
+                        editions.size > 1 && place.picks["hideEditions"] != group.name
+                    val openEditions = editions.size > 1 && (autoEditions || place.picks["editions"] == group.name) && choice.picked == null
+                    BackHandler(openEditions && !autoEditions && !covered) { place.picks.remove("editions") }
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                         val fold = place.shape == Shape.OPEN && Spark.colors.isCloudPalette
                         val side = if (fold) detailRailWidth.takeIf { place.aside } else mediaSidebarWidth(maxWidth, LocalDensity.current.fontScale)
@@ -161,7 +163,8 @@ internal fun GatheredPages(connection: Connection, place: Place, category: Strin
                                 androidx.compose.material3.VerticalDivider(color = Spark.colors.rule)
                                 val scope = RailScope(place.tab, if (openEditions) RailKind.EDITIONS else RailKind.MEDIA, group.name)
                                 Column(Modifier.weight(1f).padding(top = 8.dp)) {
-                                    val shelf = fold && !openEditions && RailTabs(place, if (category == "会议") "本场" else "节目", scope)
+                                    val label = if (openEditions) "历届" else if (category == "会议") "本场" else "同类"
+                                    val shelf = fold && RailTabs(place, label, scope)
                                     val scroll = place.railScroll.getOrPut(scope.copy(shelf = shelf)) { androidx.compose.foundation.ScrollState(0) }
                                     if (shelf) Column(Modifier.verticalScroll(scroll).padding(horizontal = 16.dp).padding(bottom = railBottom())) {
                                         ShelfLinks(connection, place) { destination ->
@@ -174,10 +177,19 @@ internal fun GatheredPages(connection: Connection, place: Place, category: Strin
                                         EditionList(place, group, editions)
                                     } else {
                                         val list = place.mediaRailRows.getOrPut(scope) { LazyListState() }
+                                        val related = if (directory != null && fold && category == "播客") relatedPrograms(directory, group) else emptyList()
                                         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = railBottom())) {
                                             if (fold && category == "会议") {
                                                 items(group.talks) { talk ->
                                                     BrainBlock { SideLine("议题 · " + talk.title) { openMedia(connection, place, talk) } }
+                                                }
+                                            }
+                                            items(related, key = { "related:" + it.name }) { other ->
+                                                BrainBlock {
+                                                    SideLine(other.media.title.ifBlank { other.title }, "${other.talks.size + other.shorts.size} 期") {
+                                                        place.gathering = other.name
+                                                        place.shown = PAGE
+                                                    }
                                                 }
                                             }
                                             if (directory != null) item {
@@ -342,12 +354,25 @@ internal fun TalkRow(connection: Connection, place: Place, talk: Talk, extra: Li
                 if (picks) PickMark(choice!!.has(listOf(talk.item)))
                 if (!compact && number != null) Text("$number", Modifier.widthIn(min = 22.dp).padding(top = 3.dp), Spark.colors.muted, style = Spark.status)
                 Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-                    Text(talk.title, style = Spark.row, fontWeight = if (isRead) FontWeight.Normal else FontWeight.Medium, color = if (isRead) Spark.colors.muted else Spark.colors.ink,
-                         maxLines = if (LocalDensity.current.fontScale >= 1.3f) Int.MAX_VALUE else if (recentSource == null) 3 else 2, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(talk.title, Modifier.weight(1f), style = Spark.row, fontWeight = if (isRead) FontWeight.Normal else FontWeight.Medium,
+                            color = if (isRead) Spark.colors.muted else Spark.colors.ink,
+                            maxLines = if (LocalDensity.current.fontScale >= 1.3f) Int.MAX_VALUE else if (recentSource == null) 3 else 2, overflow = TextOverflow.Ellipsis)
+                        if (!day.isNullOrBlank()) Meta(day)
+                    }
                     if (!compact && talk.by.isNotEmpty()) Text(talk.by, color = Spark.colors.muted, style = Spark.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (recentSource != null) Meta(listOfNotNull(recentSource, talk.track, day, facts.takeIf { it.isNotBlank() },
-                        "已星标".takeIf { item.starred == true }, "稍后再读".takeIf { item.later == true }).joinToString(" · "))
-                    else if (compact) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (recentSource != null) {
+                        Text(recentSource, color = if (item.category == "会议") Spark.colors.warm else Spark.colors.accent,
+                            style = Spark.meta)
+                        val excerpt = remember(item.summary, talk.title) {
+                            shelfExcerpt(item.summary.orEmpty()).removePrefix(talk.title).trim()
+                        }
+                        if (excerpt.isNotEmpty()) Text(excerpt, color = Spark.colors.muted, style = Spark.note,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val line = listOfNotNull(talk.track, facts.takeIf { it.isNotBlank() },
+                            "已星标".takeIf { item.starred == true }, "稍后再读".takeIf { item.later == true }).joinToString(" · ")
+                        if (line.isNotBlank()) Meta(line)
+                    } else if (compact) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (facts.isNotEmpty()) Text(facts, Modifier.weight(1f), Spark.colors.muted, style = Spark.meta,
                             maxLines = if (LocalDensity.current.fontScale >= 1.3f) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
                         if (item.starred == true) Icon(painterResource(R.drawable.star_on), "已加星标", Modifier.size(14.dp), Color.Unspecified)
@@ -416,9 +441,19 @@ private fun Segments(all: List<String>, chosen: Int, choose: (Int) -> Unit) {
 }
 
 @Composable
+private fun relatedPrograms(index: MediaIndex, current: Gathering): List<Gathering> {
+    val feeds = session.subscriptions?.state?.collectAsStateWithLifecycle()?.value?.feeds.orEmpty()
+    return remember(index, current, feeds) {
+        val topics = index.podcastTopics(feeds)
+        val topic = topics[current.name]
+        index.sources.filter { it != current && topics[it.name] == topic }
+    }
+}
+
+@Composable
 private fun EditionList(place: Place, group: Gathering, editions: List<Gathering>) {
     BrainBlock {
-        SideTitle("历届") { PlainLink("收起") { place.picks.remove("editions") } }
+        SideTitle("历届") { PlainLink("收起") { place.picks.remove("editions"); place.picks["hideEditions"] = group.name } }
         Meta(group.media.series)
         editions.forEach { other ->
             SideLine(other.media.year + " 年", other.talks.size.toString() + " 篇", isNow = other.name == group.name) {
@@ -434,6 +469,7 @@ private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group:
                                     editions: List<Gathering>, wide: Boolean) {
     val words = place.picks["words " + group.name].orEmpty()
     val type = { typed: String -> place.picks["words " + group.name] = typed }
+    val brainAgenda = Spark.colors.isCloudPalette
     val byDate = place.picks["days " + group.name] != null
     val found = remember(group, words) { group.found(words) }
     val tracks = remember(group) { group.tracks }
@@ -442,11 +478,16 @@ private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group:
             if (Spark.colors.isCloudPalette) {
                 MediaTitle(group, true, { openMedia(connection, place, it) }) {
                     if (editions.size > 1 && place.choice.picked == null) PlainLink(group.media.year + " 年") {
-                        if (place.picks["editions"] == group.name) place.picks.remove("editions")
+                        if (place.shape == Shape.OPEN) {
+                            place.picks.remove("hideEditions")
+                            place.railShelf.remove(RailScope(place.tab, RailKind.EDITIONS, group.name))
+                            place.aside = true
+                        }
+                        else if (place.picks["editions"] == group.name) place.picks.remove("editions")
                         else place.picks["editions"] = group.name
                     } else if (group.media.year.isNotBlank()) Meta(group.media.year + " 年")
                 }
-                if (!wide && editions.size > 1 && place.picks["editions"] == group.name && place.choice.picked == null)
+                if (!wide && place.shape != Shape.OPEN && editions.size > 1 && place.picks["editions"] == group.name && place.choice.picked == null)
                     EditionList(place, group, editions)
             } else if (editions.size < 2) MediaHeader(group, true) { openMedia(connection, place, it) }
             else {
@@ -463,15 +504,6 @@ private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group:
             }
         }
         if (aside != null) item("sidebar") { aside() }
-        val details = listOf(group.whenAndWhere, group.introduction.about, group.introduction.focus).filter(String::isNotBlank)
-        if (details.isNotEmpty()) item("introduction") { IntroductionDetails("会议", details) }
-        if (group.previousOverviews.isNotEmpty()) {
-            item("previous") { Inset { PlainButton(if (place.picks["previous"] == null) "往期大会总结" else "收起往期总结") {
-                if (place.picks.remove("previous") == null) place.picks["previous"] = group.name
-            } } }
-            if (place.picks["previous"] == group.name) items(group.previousOverviews, { "previous ${it.key}" }) { PageRow(it.title) { openMedia(connection, place, it) } }
-        }
-        items(group.general, { "page ${it.key}" }) { PageRow(it.title) { openMedia(connection, place, it) } }
         item("search") {
             Row(Modifier.widthIn(max = Blue.widest).fillMaxWidth().padding(horizontal = Blue.margin).padding(top = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -482,17 +514,35 @@ private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group:
                 }
             }
         }
+        val details = listOf(group.whenAndWhere, group.introduction.about, group.introduction.focus, group.about).filter(String::isNotBlank).distinct()
+        if (details.isNotEmpty()) item("introduction") { IntroductionDetails("会议", details) }
+        if (group.previousOverviews.isNotEmpty()) {
+            item("previous") { Inset { PlainButton(if (place.picks["previous"] == null) "往期大会总结" else "收起往期总结") {
+                if (place.picks.remove("previous") == null) place.picks["previous"] = group.name
+            } } }
+            if (place.picks["previous"] == group.name) items(group.previousOverviews, { "previous ${it.key}" }) { PageRow(it.title) { openMedia(connection, place, it) } }
+        }
+        items(group.general, { "page ${it.key}" }) { PageRow(it.title) { openMedia(connection, place, it) } }
         when {
             words.isNotBlank() -> {
                 item("count") { Heading("${found.size}个结果") }
                 items(found.take(100), { "found ${it.key}" }) { TalkRow(connection, place, it, listOf(it.track.orEmpty())) }
                 if (found.size > 100) item("cut") { Inset { Meta("只列前100个，多写几个字可以缩小范围。") } }
             }
+            brainAgenda && tracks.isNotEmpty() && place.choice.picked == null && place.picks["agenda " + group.name] == null -> {
+                item("agenda") { BrainBlock {
+                    BrainLine("本届议题 · ${group.talks.size} 篇", "分会与日期") { place.picks["agenda " + group.name] = "tracks" }
+                } }
+                numbered(connection, place, group.talks, place.choice)
+            }
             tracks.isEmpty() -> {
                 item("how many") { ChoosingLine(place.choice, "${group.talks.size}个议题", group.talks.count { place.choice.has(listOf(it.item)) }, group.talks.map { it.item }) }
                 numbered(connection, place, group.talks, place.choice)
             }
             else -> {
+                if (brainAgenda && place.choice.picked == null) item("all-talks") {
+                    BrainBlock { PlainLink("全部议题") { place.picks.remove("agenda " + group.name) } }
+                }
                 if (place.choice.picked == null) item("view") { Segments(listOf("分会", "按日期"), if (byDate) 1 else 0) { if (it == 1) place.picks["days " + group.name] = "" else place.picks.remove("days " + group.name); place.shown = PAGE } }
                 if (byDate) days(connection, place, group) else {
                     item("how many") {

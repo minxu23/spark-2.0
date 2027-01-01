@@ -120,6 +120,8 @@ fun FilesScreen(page: ReaderPage, open: (String) -> Unit, close: () -> Unit) {
 }
 
 /** One file over the article: a picture or a PDF. Everything else goes to the app for it. */
+private val pdfRailThreshold = 650.dp
+
 @Composable
 fun FileScreen(page: ReaderPage, name: String, readText: (() -> Unit)?, close: () -> Unit) {
     val state by page.state.collectAsStateWithLifecycle()
@@ -137,25 +139,33 @@ fun FileScreen(page: ReaderPage, name: String, readText: (() -> Unit)?, close: (
     val keeper = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(type)) { place ->
         if (place != null && data != null) scope.launch { tell(context, if (context.keep(data, place)) "已存到手机" else "没有存下，请检查剩余空间。") }
     }
-    Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.side).safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 21.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            PlainButton("关闭", run = close)
-            Text(name, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (nightPdf) PlainButton(if (original) "夜间" else "原色") { original = !original }
-            if (readText != null && name.endsWith(".pdf", true)) PlainButton("文字稿", run = readText)
-        }
-        Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
-            when {
-                data != null -> if (isPDF(name, data)) Pages(page, name, data, nightPdf && !original) else Picture(data)
-                state.pictures == ReaderPage.Pictures.FAILED -> Inset { Note("附件没有取到。", "重试") { scope.launch { page.loadFiles() } } }
-                state.pictures == ReaderPage.Pictures.READY || state.problem != null -> Inset { Note("这个附件缺失或已损坏。") }
-                else -> Working("正在读取附件…")
+    val brainPdf = Spark.colors.isCloudPalette && name.endsWith(".pdf", true)
+    BoxWithConstraints(Modifier.fillMaxSize().pointerInput(Unit) {}.background(if (brainPdf) Spark.colors.paper else Spark.colors.side).safeDrawingPadding()) {
+        val wide = maxWidth >= pdfRailThreshold
+        Column(Modifier.fillMaxSize()) {
+            if (brainPdf && wide) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = Blue.margin),
+                    verticalAlignment = Alignment.CenterVertically) { BrainBrand() }
             }
-        }
-        if (data != null) Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
-            PlainButton("分享") { context.lend(name, data, sends = true) }
-            PlainButton("存到手机") { try { keeper.launch(name.substringAfterLast('/')) } catch (_: android.content.ActivityNotFoundException) { tell(context, "这台手机没有可以选择位置的应用。") } }
-            PlainButton("用其他应用打开") { context.lend(name, data) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = Blue.margin), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                PlainButton("关闭", run = close)
+                Text(name, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (nightPdf) PlainButton(if (original) "夜间" else "原色") { original = !original }
+                if (readText != null && name.endsWith(".pdf", true)) PlainButton("文字稿", run = readText)
+            }
+            Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+                when {
+                    data != null -> if (isPDF(name, data)) Pages(page, name, data, nightPdf && !original) else Picture(data)
+                    state.pictures == ReaderPage.Pictures.FAILED -> Inset { Note("附件没有取到。", "重试") { scope.launch { page.loadFiles() } } }
+                    state.pictures == ReaderPage.Pictures.READY || state.problem != null -> Inset { Note("这个附件缺失或已损坏。") }
+                    else -> Working("正在读取附件…")
+                }
+            }
+            if (data != null) Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
+                PlainButton("分享") { context.lend(name, data, sends = true) }
+                PlainButton("存到手机") { try { keeper.launch(name.substringAfterLast('/')) } catch (_: android.content.ActivityNotFoundException) { tell(context, "这台手机没有可以选择位置的应用。") } }
+                PlainButton("用其他应用打开") { context.lend(name, data) }
+            }
         }
     }
 }
@@ -311,7 +321,7 @@ private fun Pages(page: ReaderPage, name: String, data: ByteArray, night: Boolea
     val rows = rememberLazyListState(page.page(name).coerceIn(0, now.count - 1))
     val scope = rememberCoroutineScope()
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 650.dp
+        val wide = maxWidth >= pdfRailThreshold
         var openWide by rememberSaveable(name, page.item.id) { mutableStateOf(true) }
         var openNarrow by rememberSaveable(name, page.item.id) { mutableStateOf(false) }
         val directory = if (wide) openWide else openNarrow
@@ -349,7 +359,10 @@ private fun Pages(page: ReaderPage, name: String, data: ByteArray, night: Boolea
                         if (!wide && directory) menu(Modifier.fillMaxWidth().heightIn(max = 180.dp))
                         RenderPages(now, rows, night)
                     }
-                    if (wide && directory) menu(Modifier.width(208.dp))
+                    if (wide && directory) {
+                        androidx.compose.material3.VerticalDivider(color = Spark.colors.rule)
+                        menu(Modifier.width(detailRailWidth))
+                    }
                 }
             }
         }
