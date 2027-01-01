@@ -112,7 +112,7 @@ data class ArticleBlock(val paragraph: Int, val kind: Kind) {
 
         private fun add(kind: Kind, at: Int) {
             // Some editors keep an empty line with a mark that nobody sees. It still counts as a paragraph, but it takes no room.
-            if (kind is Kind.Paragraph && SparkText.isUnseen(kind.text)) return
+            if (kind is Kind.Paragraph && SparkText.isUnseen(kind.text) || kind is Kind.Quote && kind.blocks.isEmpty()) return
             blocks += ArticleBlock(at, kind)
         }
 

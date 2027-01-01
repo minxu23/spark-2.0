@@ -297,6 +297,7 @@ class ReviewTest {
     /** Lines with nothing but a word joiner, as X keeps them. The numbers of the paragraphs stay. */
     @Test fun anUnseenLineTakesNoRoom() {
         assertEquals(listOf(0, 2), ArticleBlock.parse("一段\n\n\u2060\n\n二段").map { it.paragraph })
+        assertEquals(listOf(0, 2), ArticleBlock.parse("一段\n\n>\n\n二段").map { it.paragraph })
     }
 
     @Test fun aRefusalCostsOneQuestionAndChangesNothing() = runTest {
