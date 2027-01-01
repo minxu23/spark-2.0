@@ -152,14 +152,17 @@ struct BrainTodayPanel: View {
         defer { if epoch == run { active = false } }
         let stored = UserDefaults.standard.data(forKey:storage).flatMap { try? JSONDecoder().decode(SparkBrain.Tracking.self,from:$0) }
         prefs = stored?.scope == scope ? stored : .init(scope:scope)
-        let task = Task.detached(priority:.utility) { () throws -> ([Row],Int,Int,Int,Int) in
+        let task = Task.detached(priority:.utility) { () throws -> ([Row],Int,Int,Int,Int,Bool) in
             let folder = try ResearchFiles.folder(location)
             let notes = try ResearchArchive.load(in:folder)
             let tracked = try BrainEditions.baselines(notes,folder:folder)
-            guard !tracked.isEmpty else { return ([], 0, 0, 0, 0) }
+            guard !tracked.isEmpty else { return ([], 0, 0, 0, 0, false) }
             let recent = input.compactMap { LocalLibrary.researchNote($0, at: location) }
+            let needed = Set(tracked.flatMap { $0.inputs?.ids ?? [] }).subtracting(input).subtracting(excluded)
+            let originals = needed.sorted().compactMap { LocalLibrary.researchNote($0, at: location) }
+            let missingDocs = Set(input).union(needed).subtracting((recent + originals).map(\.id))
             let index = BrainPersistentIndex(folder: folder)
-            let report = try await BrainAutoMonitor.run(scopeSpace: space, articles: recent, hidden: excluded, baselines: tracked, index: index)
+            let report = try await BrainAutoMonitor.run(scopeSpace: space, articles: recent, hidden: excluded, baselines: tracked, index: index, originals: originals, missing: missingDocs)
             let items = report.proposals.map { stored in
                 let proposal = SparkBrain.Proposal(
                     id: stored.id, document: stored.document, revision: stored.revision,
@@ -168,23 +171,23 @@ struct BrainTodayPanel: View {
                 )
                 return Row(source: stored.sourceID, proposal: proposal)
             }
-            return (items, report.scannedNew + report.skippedCached, report.trackedArchives, report.missingEvidenceIndex, report.silencedReposts)
+            return (items, report.scannedNew + report.skippedCached, report.trackedArchives, report.missingEvidenceIndex, report.silencedReposts, report.incomplete)
         }
         do {
-            let (items,scanned,count,missing,silenced) = try await withTaskCancellationHandler {
+            let (items,scanned,count,missing,silenced,incomplete) = try await withTaskCancellationHandler {
                 try await task.value
             } onCancel: { task.cancel() }
             guard !Task.isCancelled, run == epoch, workspace.local?.location == location, workspace.local?.generation == generation, excluded == hidden else { return }
             rows = items.sorted { $0.proposal.changedCitation && !$1.proposal.changedCitation }
             if count == 0 {
                 message = ""
-            } else if items.isEmpty && missing == 0 {
+            } else if items.isEmpty && missing == 0 && !incomplete {
                 message = "已自动核对最近收录，暂无影响现有判断的新证据" + (silenced > 0 ? "（已静默归并 \(silenced) 篇同源转载）" : "")
             } else {
                 message = "核对 \(scanned)/\(input.count) 篇最近收录、\(count) 份跟踪档案 · \(items.count) 项待复核"
                 if silenced > 0 { message += " · 已归并 \(silenced) 篇同源转载" }
                 if missing > 0 { message += " · \(missing) 份旧档案缺少证据索引" }
-                if input.count > scanned { message += " · 部分资料未覆盖，请检查来源与权限。" }
+                if incomplete || input.count > scanned { message += " · 部分资料未覆盖，请检查来源与权限。" }
             }
         } catch {
             if !Task.isCancelled { message = "核对中断，请检查本机资料库和研究档案后重试。" }

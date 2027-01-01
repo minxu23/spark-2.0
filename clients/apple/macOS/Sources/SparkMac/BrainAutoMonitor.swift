@@ -3,7 +3,7 @@ import SparkCore
 
 /// Incremental ingest-to-Today monitor backed by `BrainPersistentIndex.checked_events`.
 /// - Zero model/network calls on routine refreshes.
-/// - Same-origin reposts with identical figures are silently merged.
+/// - Same-origin reposts with matching assertion text are silently merged.
 /// - Direct edits, quantitative corrections, and new relevant counter-evidence surface in Today.
 /// - Revoked/folded documents are purged and never surfaced.
 enum BrainAutoMonitor {
@@ -26,6 +26,7 @@ enum BrainAutoMonitor {
         let silencedReposts: Int
         let trackedArchives: Int
         let missingEvidenceIndex: Int
+        let incomplete: Bool
     }
 
     static func run(
@@ -33,11 +34,13 @@ enum BrainAutoMonitor {
         articles: [Article],
         hidden: Set<String>,
         baselines: [ResearchArchive],
-        index: BrainPersistentIndex
+        index: BrainPersistentIndex,
+        originals: [Article] = [],
+        missing: Set<String> = []
     ) async throws -> EvaluationResult {
-        _ = try await index.sync(articles: articles, hidden: hidden, mode: .delta)
+        _ = try await index.sync(articles: articles, hidden: hidden.union(missing), mode: .delta)
         let eligible = articles.filter {
-            !hidden.contains($0.id)
+            !hidden.contains($0.id) && !missing.contains($0.id)
                 && TopicSearch.eligible($0, includingGuides: false)
                 && ReviewPermission.forArticle($0, localLibrary: true) == .modelAllowed
                 && ResearchInspection.access($0) == .normal
@@ -53,20 +56,31 @@ enum BrainAutoMonitor {
         var skippedCached = 0
         var silencedReposts = 0
 
-        // Build lookup of known primary origin -> quantitative mentions from baseline articles
-        let baselineByID = Dictionary(eligible.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        var baselineOrigins = [UUID: [String: Set<String>]]()
-        for archive in indexedArchives {
-            var map = [String: Set<String>]()
-            for id in archive.inputs?.ids ?? [] {
-                guard let a = baselineByID[id] else { continue }
-                let prov = BrainDocumentProvenance.extract(from: a)
-                if let key = prov.originKey {
-                    map[key, default: []].formUnion(prov.quantitativeMentions)
-                }
-            }
-            baselineOrigins[archive.id] = map
+        // Inputs outside the recent window can explain an origin, but are not new events.
+        let approved = (eligible + originals).filter {
+            !hidden.contains($0.id) && !missing.contains($0.id) &&
+            TopicSearch.eligible($0, includingGuides: false) &&
+            ReviewPermission.forArticle($0, localLibrary: true) == .modelAllowed && ResearchInspection.access($0) == .normal
         }
+        let byID = Dictionary(approved.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var origins = [UUID: [String: [Article]]]()
+        var scopes = [UUID: String]()
+        var incomplete = missingCount != 0 || !missing.isEmpty || eligible.count != articles.count
+        for archive in indexedArchives {
+            var inputs = [String]()
+            for id in archive.inputs?.ids ?? [] {
+                guard let original = byID[id] else { incomplete = true; continue }
+                let prov = BrainDocumentProvenance.extract(from: original)
+                let old = ReviewScope.Material(original, localLibrary: true).evidenceSource
+                guard archive.evidence?.sources.contains(old) == true else { incomplete = true; continue }
+                if let key = prov.originKey { origins[archive.id, default: [:]][key, default: []].append(original) }
+                inputs += [old.document, old.revision, prov.originKey ?? ""]
+            }
+            let keys = archive.claims.map { $0.id + $0.text } + archive.reviews.map { $0.id.uuidString }
+            scopes[archive.id] = ResearchArchive.fingerprint("monitor-v2", [scopeSpace, archive.id.uuidString] + keys + inputs)
+        }
+        var active = [StoredProposal]()
+        var seen = Set<String>()
 
         for article in eligible {
             try Task.checkCancellation()
@@ -76,38 +90,39 @@ enum BrainAutoMonitor {
             let docRev = material.evidenceSource.revision
 
             for archive in indexedArchives {
+                guard let scopeSpace = scopes[archive.id] else { continue }
                 if try await index.hasChecked(scopeSpace: scopeSpace, archiveID: archive.id, docID: article.id, revision: docRev) {
                     skippedCached += 1
                     continue
                 }
                 scannedNew += 1
 
-                // Detect exact syndicated repost (same originKey, same or subset quantitative figures, not direct doc)
-                let archiveBaselineIDs = Set(archive.inputs?.ids ?? [])
-                if !archiveBaselineIDs.contains(article.id),
-                   let originKey = prov.originKey,
-                   let priorQuants = baselineOrigins[archive.id]?[originKey] {
-                    let currentQuants = Set(prov.quantitativeMentions)
-                    if currentQuants.isEmpty || currentQuants.isSubset(of: priorQuants) {
+                if archive.inputs?.ids.contains(article.id) != true, let key = prov.originKey,
+                   let prior = origins[archive.id]?[key], let graph = archive.evidence {
+                    let fingerprint = Self.assertion(article)
+                    if !fingerprint.isEmpty && prior.contains(where: { Self.assertion($0) == fingerprint }) {
                         silencedReposts += 1
-                        try await index.recordCheck(scopeSpace: scopeSpace, archiveID: archive.id, docID: article.id, revision: docRev, proposalJSON: nil)
+                        try await index.recordCheck(scopeSpace: scopeSpace, archiveID: archive.id, docID: article.id, revision: docRev)
                         continue
                     }
-                    // Same origin with changed quantitative numbers -> surface high-priority correction proposal!
-                    let directIDs = archive.claims.map(\.id)
-                    if !directIDs.isEmpty {
-                        let key = ResearchArchive.fingerprint("origin-correction", [archive.id.uuidString, prov.docID, docRev])
+                    let documents = Set(prior.map { ReviewScope.Material($0, localLibrary: true).evidenceSource.document })
+                    let linked = Set(graph.anchors.compactMap { anchor -> String? in
+                        guard anchor.source > 0, anchor.source <= graph.sources.count,
+                              documents.contains(graph.sources[anchor.source-1].document) else { return nil }
+                        return anchor.claim
+                    })
+                    let targets = linked.intersection(archive.claims.map(\.id))
+                    if !targets.isEmpty {
+                        let affected = archive.versions?.current?.affected(by: targets) ?? targets
+                        let values = Set(prior.flatMap { BrainDocumentProvenance.extract(from: $0).quantitativeMentions })
+                        let numeric = !Set(prov.quantitativeMentions).subtracting(values).isEmpty
                         let stored = StoredProposal(
-                            id: key,
-                            sourceID: article.id,
-                            document: material.evidenceSource.document,
-                            revision: docRev,
-                            report: archive.id,
-                            direct: Array(directIDs.prefix(4)),
-                            dependent: [],
-                            reason: "同源资料数值变化，需核对旧判断",
-                            changedCitation: true
-                        )
+                            id: ResearchArchive.fingerprint("origin-change", [scopeSpace, material.evidenceSource.document, docRev] + targets.sorted()),
+                            sourceID: article.id, document: material.evidenceSource.document,
+                            revision: docRev, report: archive.id, direct: targets.sorted(),
+                            dependent: affected.subtracting(targets).sorted(),
+                            reason: numeric ? "同源资料数值或口径有差异，需核对原始观测" : "同源表述有差异，需核对方向和条件",
+                            changedCitation: true)
                         let json = String(decoding: try encoder.encode(stored), as: UTF8.self)
                         try await index.recordCheck(scopeSpace: scopeSpace, archiveID: archive.id, docID: article.id, revision: docRev, proposalJSON: json)
                         continue
@@ -137,13 +152,18 @@ enum BrainAutoMonitor {
         }
 
         // Load active stored proposals filtered strictly to currently authorized, non-hidden docs.
-        var active = [StoredProposal]()
-        var seen = Set<String>()
-        for (docID, json) in try await index.storedProposals(scopeSpace: scopeSpace, archiveIDs: archiveIDs) {
-            guard allowedIDs.contains(docID),
-                  let proposal = try? decoder.decode(StoredProposal.self, from: Data(json.utf8)),
-                  seen.insert(proposal.id).inserted else { continue }
-            active.append(proposal)
+        let revisions = Dictionary(eligible.map { ($0.id, ReviewScope.Material($0, localLibrary: true).evidenceSource) },
+                                   uniquingKeysWith: { first, _ in first })
+        for id in archiveIDs {
+            guard let scope = scopes[id] else { continue }
+            for (docID, json) in try await index.storedProposals(scopeSpace: scope, archiveIDs: [id]) {
+                guard allowedIDs.contains(docID), let current = revisions[docID],
+                      let proposal = try? decoder.decode(StoredProposal.self, from: Data(json.utf8)),
+                      proposal.report == id, proposal.sourceID == docID,
+                      proposal.document == current.document, proposal.revision == current.revision,
+                      seen.insert(proposal.id).inserted else { continue }
+                active.append(proposal)
+            }
         }
         active.sort { a, b in
             if a.changedCitation != b.changedCitation { return a.changedCitation }
@@ -155,7 +175,16 @@ enum BrainAutoMonitor {
             skippedCached: skippedCached,
             silencedReposts: silencedReposts,
             trackedArchives: indexedArchives.count,
-            missingEvidenceIndex: missingCount
+            missingEvidenceIndex: missingCount, incomplete: incomplete
         )
+    }
+
+    /// Remove attribution wrappers only. Preserve negation, direction, qualifiers,
+    /// decimal points and units. Equal sets of numbers are not proof of repetition.
+    private static func assertion(_ article: Article) -> String {
+        article.sections.joined(separator: " ")
+            .replacing(/(?i)(?:据\s*)?(?:https?:\/\/doi\.org\/|doi:)?10\.[0-9]{4,9}\/[a-z0-9._\/-]+(?:\s*报道)?/, with: "")
+            .replacing(/^在|来源[：:]?\s*[。]?$/, with: "")
+            .replacing(/[\s，。]/, with: "")
     }
 }
