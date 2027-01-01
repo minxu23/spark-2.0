@@ -84,6 +84,12 @@ extension ResearchRetrieval {
             // Preserve a small, deterministic slice of the topic's own results.
             // Model terms may expand the pool but cannot rewrite those previews.
             let anchors = round == 0 ? merge(lanes,limit:24) : []
+            if round == 1 && titles {
+                let access = accessTerms(questions + plan)
+                if !access.isEmpty {
+                    lanes.append(try index.questionTitles(access,limit:16))
+                }
+            }
             if round < 2 {
                 for q in questions {
                     lanes.append(try await index.search(query,terms:q.terms,limit:64,rerank:8,explicitTerms:true))
@@ -109,17 +115,11 @@ extension ResearchRetrieval {
             guard !pool.isEmpty else { continue }
             let topicTerms = ResearchIndex.tokens(query+" "+direction.subject+" "+(direction.beneficiary ?? ""))
             let vocabulary = Set(questions.flatMap(\.terms).flatMap { ResearchIndex.tokens($0) })
+            let previews = try pool.enumerated().map { n,hit in
+                try CandidatePreview(hit,terms:n < anchors.count ? topicTerms : vocabulary.union(topicTerms))
+            }
             let listing = pool.enumerated().map { n,hit in
-                let terms = n < anchors.count ? topicTerms : vocabulary
-                let words = ResearchIndex.prose(hit.passage.text)
-                let lines = words.split(whereSeparator:{ "。！？\n".contains($0) })
-                let best = lines.max { a,b in
-                    func value(_ line:Substring) -> Int {
-                        ResearchIndex.tokens(String(line)).intersection(terms).count * 3 + (line.contains(where:\.isNumber) ? 2 : 0)
-                    }
-                    return value(a) < value(b)
-                }
-                return "\(n+1)《\(hit.article.title.prefix(69))》" + String((best ?? words[...]).prefix(184))
+                "\(n+1)《\(hit.article.title.prefix(69))》" + previews[n].text
             }
             let goal = ["优先闭环机制、代表性实证与能改变研究结论的基础工作，约12至16篇",
                         "优先反例、端到端实测、验证成本和外部审查受限的真实案例，约8至12篇",
@@ -153,6 +153,9 @@ extension ResearchRetrieval {
                 guard let offset = passages.firstIndex(of:hit.passage) else { continue }
                 passages.swapAt(offset,0)
                 passages = try expandedWindows(hit, selected: passages)
+                for source in previews[pair[0]-1].passages where !passages.contains(source) {
+                    passages.append(source)
+                }
                 let reason = "Q\(topic) · "+plan[topic-1].question
                 records.append(.init(hit:hit,windows:passages,
                     assessment:.init(id:pair[0],part:1,topic:topic,origin:.unverified,

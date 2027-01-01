@@ -23,22 +23,53 @@ extension ResearchPipeline {
         let counters: [RawCounter]
     }
 
-    private struct AtomicObservationInput: Decodable {
+    struct AtomicObservationInput: Codable {
         let text: String
         let cardIDs: [String]
     }
 
-    private struct AtomicParagraphInput: Decodable {
-        let kind: String
+    struct AtomicParagraphInput: Codable {
+        // Legacy replies can label the whole paragraph as a fact. Never
+        // promote their analysis to a verified observation.
+        let kind: String?
+        let analysisKind: String?
         let observations: [AtomicObservationInput]
         let analysis: String?
         let dependsOn: [Int]?
+
+        var classification: String? {
+            let hasAnalysis = analysis?.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty == false
+            if let analysisKind {
+                guard kind == nil else { return nil }
+                if analysisKind == "无" { return hasAnalysis ? nil : "事实" }
+                guard hasAnalysis, ["观点","假设"].contains(analysisKind) else { return nil }
+                return analysisKind
+            }
+            guard let kind, ["事实","观点","假设"].contains(kind) else { return nil }
+            return hasAnalysis && kind == "事实" ? "观点" : kind
+        }
     }
 
     private struct AtomicChapterReply: Decodable {
         let chapter: Int
         let title: String
         let paragraphs: [AtomicParagraphInput]
+        enum Keys: String, CodingKey { case chapter, title, paragraphs }
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy:Keys.self)
+            chapter = try container.decode(Int.self,forKey:.chapter)
+            title = try container.decode(String.self,forKey:.title)
+            var rows = try container.nestedUnkeyedContainer(forKey:.paragraphs)
+            var result = [AtomicParagraphInput]()
+            while !rows.isAtEnd {
+                let decoder = try rows.superDecoder()
+                // Reserve the exact position so one malformed row cannot
+                // discard other rows or renumber downstream dependencies.
+                result.append((try? AtomicParagraphInput(from:decoder)) ??
+                    AtomicParagraphInput(kind:nil,analysisKind:nil,observations:[],analysis:nil,dependsOn:nil))
+            }
+            paragraphs = result
+        }
     }
 
     private struct AtomicReviewReply: Decodable {
@@ -59,9 +90,12 @@ extension ResearchPipeline {
     private struct AtomicRepairReply: Decodable {
         struct Edit: Decodable {
             let id: String
-            let kind: String
-            let observations: [AtomicObservationInput]
-            let analysis: String?
+            let paragraph: AtomicParagraphInput
+            enum Keys: String, CodingKey { case id }
+            init(from decoder: Decoder) throws {
+                id = try decoder.container(keyedBy: Keys.self).decode(String.self,forKey:.id)
+                paragraph = try .init(from:decoder)
+            }
         }
         let edits: [Edit]
     }
@@ -85,11 +119,13 @@ extension ResearchPipeline {
         journal.sourceKeys = corpus.sources.map { ResearchArchive.fingerprint($0.title, $0.paragraphs) }
 
         // Group passages formatted with [S1..Sn] sentence coordinates
-        let groups = try Self.packets(passages, room: 18000) { bank.formatted([$0]) }
+        let groups = try Self.packets(passages, room: 19500) { bank.formatted([$0],includeAssessment:true) }
 
         // 1. Extract atomic fact cards (integer sentence anchors only)
         var factCards = [AtomicFactCard]()
-        for (i, group) in groups.enumerated() {
+        var cardMap = [String:AtomicFactCard]()
+        func readFacts(_ i: Int) async throws {
+            let group = groups[i]
             let allowed = Set(group.map(\.id))
             let rawCards: [AtomicFactBatchReply.RawCard] = try await request(
                 .read,
@@ -97,6 +133,7 @@ extension ResearchPipeline {
                 \(direction)
                 从下列带 [E号] 与 [S句号] 的原文中提取原子证据卡。只需填写 passage 与 sentences 整数编号，禁止抄写原文句子。
                 chapter 取 1 至 \(tasks.count)。evidenceKind 仅限：实测、一手陈述、二手转述、模拟推演。
+                优先关键对照、可重复结果、否定证据与边界，合并同义重复。每批通常 8 至 12 张，有额外关键证据可增加。每张只选最直接的句子。actor 和 metricOrScope 用简短名词，不写摘要。
                 按以下分工归章：
                 \(outline)
                 返回 JSON 对象 {"cards":[{"passage":1,"sentences":[1,2],"chapter":1,"actor":"主体","metricOrScope":"指标或范围","evidenceKind":"一手陈述"}]}。
@@ -118,6 +155,7 @@ extension ResearchPipeline {
                 }
                 return kept
             }
+            let start = factCards.count
             for c in rawCards {
                 factCards.append(AtomicFactCard(
                     id: "F\(factCards.count + 1)",
@@ -129,20 +167,20 @@ extension ResearchPipeline {
                     evidenceKind: c.evidenceKind
                 ))
             }
+            for card in factCards.dropFirst(start) { cardMap[card.id] = card }
+            let retained = Set(factCards.map(\.passage)).sorted()
+            tracePool(retained)
+            stream.select(retained)
+            stream.notes(factCards.map { $0.rendered(using:bank) }.joined(separator:"\n"))
+            stream.outline(tasks.enumerated().map { n,task in
+                .init(title:task,task:task,evidence:factCards.filter { $0.chapter == n+1 }.map(\.passage))
+            })
         }
-        guard !factCards.isEmpty else { throw ResearchFailure("没有提取出可定位的证据，无法据此写作。") }
-        let cardMap = Dictionary(uniqueKeysWithValues: factCards.map { ($0.id, $0) })
-        let usedBank = Set(factCards.map(\.passage)).sorted()
-        tracePool(usedBank)
-        stream.select(usedBank)
-        stream.notes(factCards.map { $0.rendered(using: bank) }.joined(separator: "\n"))
-        stream.outline(tasks.enumerated().map { n, task in
-            .init(title: task, task: task, evidence: factCards.filter { $0.chapter == n + 1 }.map(\.passage))
-        })
 
         // 2. Blind counter cards (stripped triage labels, integer sentence anchors only)
         var counterCards = [AtomicCounterCard]()
-        for (i, group) in groups.enumerated() {
+        func challenge(_ i: Int) async throws {
+            let group = groups[i]
             let allowed = Set(group.map(\.id))
             let rawCounters: [AtomicCounterBatchReply.RawCounter] = try await request(
                 .challenge,
@@ -150,7 +188,7 @@ extension ResearchPipeline {
                 \(direction)
                 不看任何初筛意见或作者笔记，独立盲读下列带 [E号] 与 [S句号] 的原文。
                 找出能构成反证（contradicts）、适用边界（bounds）或同源重复（sameOrigin）的关键句子。
-                只需填写 passage 与 sentences 整数编号，禁止抄写原文句子。无发现则返回 {"counters":[]}。
+                针对会改变结论的发现，每项只取必要原句，合并同义项。summary 用一句短语概括适用边界。无发现则返回 {"counters":[]}。
                 返回 JSON 对象 {"counters":[{"passage":1,"sentences":[1],"relation":"bounds","summary":"一句说明"}]}.
                 """,
                 bank.formatted(group, includeAssessment: false),
@@ -178,13 +216,11 @@ extension ResearchPipeline {
                     summary: c.summary
                 ))
             }
+            stream.notes(counterCards.map { $0.rendered(using:bank) }.joined(separator:"\n"),counterexample:true)
+            registerObjections(counterCards.map {
+                Objection(evidence:$0.passage,issue:$0.summary,chapter:0,basis:bank.text(for:$0.anchors))
+            })
         }
-        let counterMap = Dictionary(uniqueKeysWithValues: counterCards.map { ($0.id, $0) })
-        stream.notes(counterCards.map { $0.rendered(using: bank) }.joined(separator: "\n"), counterexample: true)
-
-        registerObjections(counterCards.map {
-            Objection(evidence: $0.passage, issue: $0.summary, chapter: 0, basis: bank.text(for: $0.anchors))
-        })
         func buildUnit(id: String, section: Int, revision: Int, allowed: Set<String>, dependencies: [String], input: (kind: String, observations: [AtomicObservationInput], analysis: String?)) -> (unit: Unit, ungrounded: [String], proof: [[Int]])? {
             let validObs = input.observations.compactMap { obs -> (text: String, cards: [AtomicFactCard])? in
                 let cleanText = obs.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -248,77 +284,138 @@ extension ResearchPipeline {
             return (unit, Array(Set(ungrounded)).sorted(), proof)
         }
 
-        // 3. Single-pass structured chapter assembly (observations separated from analysis)
         var parts = [Part]()
-        var numericIssues = [String: [String]]()
+        var numericIssues = [String:[String]]()
         var bindings = [String:[[Int]]]()
-        var claimCards = [String: [AtomicFactCard]]()
-        for (i, task) in tasks.enumerated() {
-            let number = i + 1
-            var chapterCards = factCards.filter { $0.chapter == number }
-            if chapterCards.isEmpty { chapterCards = factCards }
-            let completePackets = try Self.packets(chapterCards, room: 17000) { $0.rendered(using: bank) }
-            for packet in completePackets {
-                let allowed = Set(packet.map(\.id))
-                let renderedCards = packet.map { $0.rendered(using: bank) }.joined(separator: "\n")
-                let renderedCounters = counterCards.map { $0.rendered(using: bank) }.joined(separator: "\n")
-                let context = "原子证据卡\n" + renderedCards + (renderedCounters.isEmpty || renderedCounters.count > 4300 ? "" : "\n盲读反证卡（须纳入适用边界）\n" + renderedCounters)
-                let reply: (title:String, units:[Unit]) = try await request(
-                    .write,
-                    """
-                    \(direction)
-                    只写第\(number)章「\(task)」。结构上严格分离「观测」与「推论」：
-                    - observations：忠实绑定原子证据卡的事实陈述，cardIDs 只填上方 F 编号，所有数字必须来自所绑定的原句。
-                    - analysis：基于上述 observations 的机制解释、推理或建议（可为 null），不得捏造新测量数字。
-                    - kind 仅限 事实、观点、假设；含有 analysis 推论时标为 观点 或 假设。
-                    dependsOn 仅填本批中不可缺少的前提段序号，从 1 开始。独立事实不填前提。每章建议 3 至 6 段。只输出 JSON {"chapter":\(number),"title":"结论式标题","paragraphs":[{"kind":"观点","observations":[{"text":"事实观测。","cardIDs":["F1"]}],"analysis":"基于上述事实的推断。","dependsOn":[]}]}。
-                    """,
-                    context,
-                    ask, progress,
-                    detail: "原子组装第\(number)章",
-                    jsonSchema: AtomicSchemas.chapter
-                ) { raw in
-                    let parsed = try proseAnswer(AtomicChapterReply.self, raw)
-                    guard parsed.chapter == number, !parsed.paragraphs.isEmpty else { throw ResearchFailure("章节段落不可为空。") }
-                    try Self.checkHeadings([parsed.title])
-                    var newBindings = [String:[[Int]]](), newIssues = [String:[String]]()
-                    var newCards = [String:[AtomicFactCard]]()
-                    let offset = parts.last?.number == number ? parts.last?.items.count ?? 0 : 0
-                    var units = [Unit]()
-                    for (j, para) in parsed.paragraphs.enumerated() {
-                        let id = "C\(number).\(offset + j + 1)"
-                        let parents = para.kind == "事实" ? [] : (para.dependsOn ?? [])
-                        guard parents.allSatisfy({ $0 > 0 && $0 <= j }),
-                              let built = buildUnit(id: id, section: number, revision: 1, allowed: allowed,
-                                    dependencies: Set(parents).sorted().map { "C\(number).\(offset + $0)" },
-                                    input: (para.kind, para.observations, para.analysis)) else {
-                            throw ResearchFailure("判断含无效依据或依赖，禁止静默删段。")
-                        }
-                        newBindings[id] = built.proof
-                        units.append(built.unit)
-                        if !built.ungrounded.isEmpty { newIssues[id] = built.ungrounded }
-                        let cardIDs = Set(para.observations.flatMap(\.cardIDs))
-                        newCards[id] = cardIDs.sorted().compactMap { cardMap[$0] }
-                    }
-                    guard !units.isEmpty else { throw ResearchFailure("第\(number)章未引用有效的原子证据卡。") }
-                    bindings.merge(newBindings) { _, new in new }
-                    claimCards.merge(newCards) { _, new in new }
-                    numericIssues.merge(newIssues) { _, new in new }
-                    return (parsed.title, units)
+        var claimCards = [String:[AtomicFactCard]]()
+
+        // Only local structural defects are retried here. Numerical and
+        // semantic objections stay visible to the independent reviewer.
+        func defect(_ para: AtomicParagraphInput, allowed: Set<String>, number: Int) -> String? {
+            if para.kind == nil && para.analysisKind == nil { return "缺少有效的段落结构或 analysisKind，请重建本段观测和推论。" }
+            guard let kind = para.classification else { return "analysisKind 与 analysis 不符。无推论填无并置 null，有推论只选观点或假设。" }
+            if kind != "事实", !(para.dependsOn ?? []).allSatisfy({ (1..<number).contains($0) }) {
+                return "dependsOn 只能指向本批此前的必要前提，无依赖用空数组。"
+            }
+            guard !para.observations.isEmpty else { return "observations 缺失。" }
+            for (j,entry) in para.observations.enumerated() {
+                let field = "observations[\(j)]"
+                if entry.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || entry.text.contains("[E") {
+                    return field + ".text 须有观测原文且不写引文编号。"
                 }
-                let units = reply.units
-                if parts.last?.number == number { parts[parts.count - 1].items += units }
-                else { parts.append(Part(number: number, task: task, title: reply.title, items: units)) }
+                if entry.cardIDs.isEmpty || !Set(entry.cardIDs).isSubset(of:allowed) {
+                    return field + ".cardIDs 只允许本批已提供的 F 编号。"
+                }
+            }
+            if para.analysis?.contains("[E") == true { return "analysis 不得内嵌引文编号。" }
+            return nil
+        }
+
+        func write(_ number: Int, cards: [AtomicFactCard]) async throws {
+            let task = tasks[number-1]
+            let packets = try Self.writingPackets(cards,counters:counterCards,bank:bank)
+            for group in packets {
+                let allowed = Set(group.facts.map(\.id))
+                let facts = group.facts.map { $0.rendered(using:bank) }.joined(separator:"\n")
+                let counters = group.counters.map { $0.rendered(using:bank) }.joined(separator:"\n")
+                let context = "原子证据卡\n" + facts + (counters.isEmpty ? "" : "\n独立反证，写出适用边界，勿将 X 当作 F 引用\n" + counters)
+                let offset = parts.last?.number == number ? parts.last?.items.count ?? 0 : 0
+                let assignment = offset == 0 ? "形成相互衔接的判断" : "补充新的对照与边界，勿重复本章已写结论"
+                let instructions = """
+                \(direction)
+                只写第\(number)章「\(task)」，\(assignment)。依据本批一手记录和独立资料做对照，交代具体条件、实际观测和局限。每段围绕一个问题。
+                observations 中每条只写原文直接支持的观测，注明实际主体和范围，cardIDs 只能填可见 F 号，二手观点须归属原作者。任何数字和方向均须与所引原句一致。
+                分析单独写在 analysis。推论的 analysisKind 仅填观点或假设。没有分析才填无且 analysis 为 null。dependsOn 只列本批必要前提段号，从 1 开始，通常为空。
+                结论式标题，建议每批 3 至 5 段。仅输出 {"chapter":\(number),"title":"结论式标题","paragraphs":[{"observations":[{"text":"事实观测。","cardIDs":["F1"]}],"analysis":"有边界的推论。","analysisKind":"观点","dependsOn":[]}]}。
+                """
+                let reply = try await request(.write,instructions,context,ask,progress,
+                    detail:"原子组装第\(number)章", jsonSchema:AtomicSchemas.chapter) { raw in
+                    let parsed = try proseAnswer(AtomicChapterReply.self,raw)
+                    guard parsed.chapter == number, !parsed.paragraphs.isEmpty else { throw ResearchFailure("章号有误或缺少段落。") }
+                    try Self.checkHeadings([parsed.title])
+                    return parsed
+                }
+                var units = [Unit]()
+                for (j,initial) in reply.paragraphs.enumerated() {
+                    let id = "C\(number).\(offset+j+1)"
+                    var para = initial
+                    if let reason = defect(initial,allowed:allowed,number:j+1) {
+                        let encoder = JSONEncoder()
+                        encoder.outputFormatting = [.sortedKeys,.withoutEscapingSlashes]
+                        let old = String(decoding:try encoder.encode(initial),as:UTF8.self)
+                        let fix = "只修复第\(j+1)段，paragraphs 只返回此一段。保留原段号语义。错误字段：" + reason
+                        let repair = try await request(.write,instructions+"\n"+fix,
+                            "待修段\n"+old+"\n"+context,ask,progress,detail:"修复段落 "+id,jsonSchema:AtomicSchemas.chapter) { raw in
+                            let change = try proseAnswer(AtomicChapterReply.self,raw)
+                            guard change.chapter == number, change.paragraphs.count == 1,
+                                  let replacement = change.paragraphs.first else { throw ResearchFailure(fix) }
+                            if let problem = defect(replacement,allowed:allowed,number:j+1) {
+                                throw ResearchFailure(id+" "+problem)
+                            }
+                            return replacement
+                        }
+                        para = repair
+                        journal.log.append(id+" 已定向重写，仍须复核。"+reason)
+                    }
+                    guard let kind = para.classification else { throw ResearchFailure(id+" 推论类型未确定。") }
+                    let parents = kind == "事实" ? [] : (para.dependsOn ?? [])
+                    guard let built = buildUnit(id:id,section:number,revision:1,allowed:allowed,
+                        dependencies:Set(parents).sorted().map { "C\(number).\(offset+$0)" },
+                        input:(kind,para.observations,para.analysis)) else {
+                        throw ResearchFailure(id+" 观测分句无法与原句逐项对齐。")
+                    }
+                    bindings[id] = built.proof
+                    units.append(built.unit)
+                    if !built.ungrounded.isEmpty { numericIssues[id] = built.ungrounded }
+                    let cardIDs = Set(para.observations.flatMap(\.cardIDs))
+                    claimCards[id] = cardIDs.sorted().compactMap { cardMap[$0] }
+                }
+                if parts.last?.number == number { parts[parts.count-1].items += units }
+                else { parts.append(Part(number:number,task:task,title:reply.title,items:units)) }
             }
             stream.written(parts)
         }
 
-        // Save readable draft immediately before single-pass review
+        // Interleave on one local model. No concurrent mutation of the journal.
+        // The first blind read sees no draft. Later blind reads use the same
+        // original-only input after the draft checkpoint, before any verdict.
+        var early = Set<String>()
+        for i in groups.indices {
+            try await readFacts(i)
+            if i == 0 { try await challenge(i) }
+            let first = factCards.filter { $0.chapter == 1 }
+            if early.isEmpty, i+1 < groups.count, first.count >= 6,
+               Set(first.map(\.passage)).count >= 4 {
+                try await write(1,cards:first)
+                early = Set(first.map(\.id))
+            }
+        }
+        guard !factCards.isEmpty else { throw ResearchFailure("没有提取出可定位的证据，无法据此写作。") }
+        for number in 1...tasks.count {
+            let assigned = factCards.filter { $0.chapter == number }
+            let batch = (assigned.isEmpty ? factCards : assigned).filter { number != 1 || !early.contains($0.id) }
+            if !batch.isEmpty { try await write(number,cards:batch) }
+        }
+
         let allItems = parts.flatMap(\.items)
-        let draft = Self.assemble(parts, front: Front(title: question, summary: [], insights: []), status: .draft, pending: [], previous: nil)
+        var front = Self.draftFront(parts,question:question)
+        if groups.count > 1 {
+            do {
+                let edition = try await atomicEdition(parts,note:"未审初稿。摘要直接回答研究主题，洞见解释条件与反例。只写观点或假设，勿视为已核实。",ask:ask,progress:progress)
+                front = edition.lead
+                parts = edition.parts
+            } catch let failure as ResearchFailure where failure.invalidResponse {
+                journal.log.append("初稿导读未过校验，保留正文摘录。")
+            }
+        }
+        let draft = Self.assemble(parts, front:front, status:.draft,pending:[],previous:nil)
         journal.versions.append(draft)
         try remember(draft)
         stream.readDraft(draft)
+        for i in groups.indices.dropFirst() { try await challenge(i) }
+        let counterMap = Dictionary(uniqueKeysWithValues:counterCards.map { ($0.id,$0) })
+        let routes = try await routeCounters(counterCards,to:allItems,bank:bank,ask:ask,progress:progress)
+
 
         // Every packet carries the original bindings. Review packets may split by
         // claims and counters, never by substring. Missing verdicts are not approvals.
@@ -338,7 +435,13 @@ extension ResearchPipeline {
             let body = batch.map { item in
                 render(item) + (previous[item.id].map { "\n原异议与旧判断：" + $0 } ?? "")
             }.joined(separator: "\n")
-            let packets = try Self.packets(counterCards, room: 22000 - body.count) { $0.rendered(using: bank) }
+            let targets = Set(batch.map(\.id))
+            let relevant = counterCards.filter { !targets.isDisjoint(with:routes[$0.id] ?? []) }
+            let groups = try Self.packets(relevant,room:22000-body.count) { $0.rendered(using:bank) }
+            let width = max(1,44/batch.count)
+            let packets = groups.flatMap { packet in
+                stride(from:0,to:packet.count,by:width).map { Array(packet[$0..<min($0+width,packet.count)]) }
+            }
             var replies = [String:[Verdict]]()
             for packet in packets.isEmpty ? [[]] : packets {
                 let counters = packet.map { $0.rendered(using: bank) }.joined(separator: "\n")
@@ -346,7 +449,7 @@ extension ResearchPipeline {
                 let values: [Verdict] = try await request(stage, """
                     \(direction)
                     逐条核对每一句与绑定原文。主体、指标、单位、方向、条件、对照均须一致。区分实测和归因，标明推论的前提。
-                    若提供旧判断和退修理由，须验证新表述已解决原问题。每个 C 编号恰好一项。对每项逐一核对本批全部 X 卡。
+                    若提供旧判断和退修理由，须验证新表述已解决原问题。每个 C 编号恰好一项。对每项逐一核对本批全部 X 卡，共 \(packet.count) 张。逐个给出简明具体理由，不添加清单以外编号。若本批无反证，counterStatus 为空数组。
                     addressed 表示已明确处理，unclosed 表示未解决，irrelevant 仅适用于不涉及该判断且有具体理由的反证。
                     返回 {"reviews":[{"id":"C1.1","observationsSupported":true,"reason":"具体理由","counterStatus":[{"cardID":"X1","status":"addressed","reason":"理由"}]}]}。
                     """, body + "\n反证\n" + counters, ask, progress, detail: "逐项核对 " + batch.map(\.id).joined(separator: "、"),
@@ -374,7 +477,12 @@ extension ResearchPipeline {
 
         var decisions = [String: Verdict]()
         func reviewBatches(_ items: [Unit], stage: Stage, old: [String:String] = [:]) async throws {
-            for group in try Self.packets(items, room: 12500, render: { render($0) + (old[$0.id] ?? "") }) {
+            let packets = try Self.packets(items,room:12000,render:{ render($0) + (old[$0.id] ?? "") })
+            let width = counterCards.isEmpty ? 10 : 3
+            let batches = packets.flatMap { packet in
+                stride(from:0,to:packet.count,by:width).map { Array(packet[$0..<min($0+width,packet.count)]) }
+            }
+            for group in batches {
                 do {
                     let rows = try await inspect(group, stage: stage, previous: old)
                     for row in rows { decisions[row.id] = row }
@@ -386,7 +494,10 @@ extension ResearchPipeline {
         }
         func needsRepair(_ item: Unit) -> Bool {
             guard let review = decisions[item.id] else { return true }
-            return !review.observationsSupported || numericIssues[item.id] != nil ||
+            let weakFact = item.kind == "事实" && ((claimCards[item.id] ?? []).contains {
+                !["实测","一手陈述"].contains($0.evidenceKind)
+            } || ResearchArchive.Claim(id:item.id,chapter:"",paragraph:item.line,pending:false).needsReview)
+            return weakFact || !review.observationsSupported || numericIssues[item.id] != nil ||
                 review.counterStatus.contains { $0.status == "unclosed" }
         }
         var prior = [String:String]()
@@ -397,7 +508,8 @@ extension ResearchPipeline {
                 let checks = decisions[item.id]?.counterStatus ?? []
                 let notes = checks.filter { $0.status == "unclosed" }.compactMap { counterMap[$0.cardID]?.rendered(using: bank) }
                 let numeric = numericIssues[item.id]?.joined(separator:",") ?? ""
-                return ([item.id + " " + item.text, decisions[item.id]?.reason ?? "", numeric] + notes).joined(separator:"\n")
+                let scope = item.kind == "事实" ? "核对是否混入二手转述或推论。二手材料必须明确归属并将分析标为观点或假设。" : ""
+                return ([item.id + " " + item.text, decisions[item.id]?.reason ?? "", numeric, scope] + notes).joined(separator:"\n")
             }
             for batch in try Self.packets(targets, room: 19000, render: { item in
                 issue(item) + (claimCards[item.id] ?? []).map { $0.rendered(using: bank) }.joined(separator:"\n")
@@ -409,8 +521,8 @@ extension ResearchPipeline {
                 do {
                     repairs = try await request(.revise, """
                         \(direction)
-                        仅修订所列目标。保留证据与分析分离，只能引用该条列出的 F 号。无法解决时不返回该项。
-                        {"edits":[{"id":"C1.1","kind":"观点","observations":[{"text":"修正后观测。","cardIDs":["F1"]}],"analysis":"收窄后的推断。"}]}
+                        仅修订所列目标。只能引用该条列出的 F 号。仅写观测时 analysisKind 填无，analysis 为 null。含推论时填观点或假设。无法解决时不返回该项。
+                        {"edits":[{"id":"C1.1","analysisKind":"观点","observations":[{"text":"修正后观测。","cardIDs":["F1"]}],"analysis":"收窄后的推断。"}]}
                         """, repairInput, ask, progress, detail: "一次定向修订", jsonSchema: AtomicSchemas.repair) { raw in
                         let values = try proseAnswer(AtomicRepairReply.self, raw).edits
                         let ids = Set(values.map(\.id))
@@ -424,16 +536,18 @@ extension ResearchPipeline {
                     guard let index = parts.firstIndex(where: { $0.items.contains { $0.id == edit.id } }),
                           let position = parts[index].items.firstIndex(where: { $0.id == edit.id }) else { continue }
                     let item = parts[index].items[position]
+                    let correction = edit.paragraph
+                    guard let kind = correction.classification else { continue }
                     let allowed = Set((claimCards[item.id] ?? []).map(\.id))
                     guard let rebuilt = buildUnit(id: item.id, section: item.section, revision: item.revision + 1,
-                                                 allowed: allowed, dependencies: edit.kind == "事实" ? [] : item.dependencies,
-                                                 input: (edit.kind, edit.observations, edit.analysis)),
+                                                 allowed: allowed, dependencies: kind == "事实" ? [] : item.dependencies,
+                                                 input: (kind, correction.observations, correction.analysis)),
                           rebuilt.ungrounded.isEmpty, Self.substance(rebuilt.unit.text) != Self.substance(item.text) else { continue }
                     prior[item.id] = issue(item)
                     decisions[item.id] = nil
                     numericIssues[item.id] = nil
                     bindings[item.id] = rebuilt.proof
-                    claimCards[item.id] = Set(edit.observations.flatMap(\.cardIDs)).sorted().compactMap { cardMap[$0] }
+                    claimCards[item.id] = Set(correction.observations.flatMap(\.cardIDs)).sorted().compactMap { cardMap[$0] }
                     parts[index].items[position] = rebuilt.unit
                 }
             }

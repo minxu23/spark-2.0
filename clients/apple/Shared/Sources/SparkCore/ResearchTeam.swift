@@ -92,7 +92,7 @@ extension ResearchPipeline {
         if policy != .baseline { fields.append("review-v51-"+policy.rawValue) }
         if policy == .directed { fields.append("directed-v66") }
         if policy == .convergent { fields.append("convergent-v1") }
-        if policy == .atomic { fields.append("atomic-v1") }
+        if policy == .atomic { fields.append("atomic-v2") }
         isHomogeneousTeam = Set(team.models.values).count <= 1
         if let followUp {
             try validateScope(sourceIDs)

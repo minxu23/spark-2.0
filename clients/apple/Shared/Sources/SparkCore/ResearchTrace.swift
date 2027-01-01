@@ -83,7 +83,14 @@ public struct ResearchTrace: Codable, Sendable, Equatable {
                 let rest = context[m.range.lowerBound...]
                 var raw = p
                 raw.assessment = nil
-                if rest.hasPrefix(p.citation) || rest.hasPrefix(raw.citation) {
+                // A numbered delivery must contain the entire reconstructed
+                // packet, not just an E marker or a matching opening sentence.
+                let numbered = (stage == ResearchPipeline.Stage.read.rawValue ||
+                                stage == ResearchPipeline.Stage.challenge.rawValue)
+                    && rest.hasPrefix("[E\(id)] 资料\(p.source)《")
+                    && rest.hasPrefix(ResearchPipeline.SentenceBank([p]).formatted([p],
+                        includeAssessment: stage == ResearchPipeline.Stage.read.rawValue))
+                if numbered || rest.hasPrefix(p.citation) || rest.hasPrefix(raw.citation) {
                     seen[id] = .full
                 } else if rest.hasPrefix(p.citation.dropLast(p.text.count)) {
                     let piece = rest.dropFirst(p.citation.count - p.text.count)
