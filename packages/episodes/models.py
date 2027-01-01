@@ -1,6 +1,7 @@
 """Ask the model that a member chose, with that member's key. There is no other model to fall back to."""
 from http.client import HTTPException, HTTPResponse
 import json
+import math
 import random
 import socket
 import ssl
@@ -78,8 +79,29 @@ def _text(provider, content):
     return text
 
 
-def complete(choice, prompt, limit, post=None, sleep=time.sleep, wait=WAIT, once=False, end=None):
+def _usage(content):
+    """Tokens in and out, and the bill in millionths of a dollar where the provider tells it. None without the tokens."""
+    try:
+        usage = json.loads(content)["usage"]
+        found = [usage.get("input_tokens", usage.get("prompt_tokens")), usage.get("output_tokens", usage.get("completion_tokens"))]
+        found[0] += sum(usage.get(name) or 0 for name in ("cache_creation_input_tokens", "cache_read_input_tokens"))
+        if not all(type(number) is int and number >= 0 for number in found):
+            return None
+        bill = usage.get("cost")
+        if usage.get("is_byok"):
+            # Then the cost is only the fee, and the model itself is billed elsewhere.
+            upstream = usage["cost_details"]["upstream_inference_cost"]
+            bill = bill + upstream if upstream else None
+        return *found, math.ceil(bill * 1_000_000) if type(bill) in (int, float) and 0 <= bill < 10_000 else None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def complete(choice, prompt, limit, post=None, sleep=time.sleep, wait=WAIT, once=False, end=None, used=None, most=None):
     """One answer as text. Waits and asks again when the provider is busy.
+
+    `used` is told how many tokens the provider counted, in and out, and its bill, or None when it does not say.
+    `most` is the highest price for a million tokens, in and out. OpenRouter passes over whoever asks for more.
 
     With `once`, a request that was sent and not answered is not repeated, because it may be billed again.
     After `end`, on the monotonic clock, nobody waits any more, so nothing is sent shortly before it."""
@@ -93,8 +115,10 @@ def complete(choice, prompt, limit, post=None, sleep=time.sleep, wait=WAIT, once
         if end is not None and left < SHORTEST:
             raise Failure(reason if turn else "model_slow")
         pause = 5 * 2 ** turn + random.random()
-        body = json.dumps({"model": choice["model"], room: limit, "messages": [{"role": "user", "content": prompt}]},
-                          ensure_ascii=False).encode()
+        asked = {"model": choice["model"], room: limit, "messages": [{"role": "user", "content": prompt}]}
+        if most and provider == "openrouter":
+            asked["provider"] = {"max_price": {"prompt": most[0], "completion": most[1], "request": 0}}
+        body = json.dumps(asked, ensure_ascii=False).encode()
         try:
             status, answered, content = (post(address(choice), headers, body) if post else _post(address(choice), headers, body, left))
         except ValueError:
@@ -108,6 +132,8 @@ def complete(choice, prompt, limit, post=None, sleep=time.sleep, wait=WAIT, once
             reason = "model_down"
         else:
             if status == 200:
+                if used:
+                    used(_usage(content))
                 return _text(provider, content)
             if status == 400 and provider == "compatible" and room == "max_tokens" and b"max_completion_tokens" in content:
                 # The newer models of OpenAI know the limit under this name only.

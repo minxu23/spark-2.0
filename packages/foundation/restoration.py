@@ -22,6 +22,7 @@ UPDATE members SET active=p.active,expires=p.expires,token=CASE WHEN members.id=
 UPDATE member_versions SET rev=max(member_versions.rev,p.rev) FROM previous.member_versions p WHERE p.id=member_versions.id;
 UPDATE invites SET closed=1 WHERE secret NOT IN (SELECT secret FROM previous.invites WHERE NOT closed);
 INSERT INTO restores VALUES(lower(hex(randomblob(16))));
+UPDATE research_tasks SET state='refused',refusal='consent',number=number+1 WHERE state IN ('waiting','running','paused');
 DELETE FROM pairing;
 DELETE FROM pair_requests;
 DELETE FROM handoff_refs;

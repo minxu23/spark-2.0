@@ -45,7 +45,7 @@ LOG_PAUSE = 10
 GROWING = frozenset({
     "put", "submit", "publication_publish", "review_save", "report_save", "personal_patch", "topic_merge", "topic_restore", "mark_read", "reading_save", "public_collect",
     "subscription_save", "subscription_clip", "subscription_check", "subscription_plan", "subscription_confirm", "subscription_start",
-    "investment_create", "investment_write", "investment_project_save", "investment_material_add",
+    "investment_create", "investment_write", "investment_project_save", "investment_material_add", "research_start",
 })
 # The access of a guest has ended, and the audit does not say so yet.
 GUEST_ENDED = """role='guest' AND expires>0 AND expires<=?
@@ -145,6 +145,8 @@ class Workspace:
         # When YouTube last refused this server.
         self.turned_away = 0
         self.articles_first = False
+        # What the administrator allows for research while nobody is connected. None leaves it off.
+        self.research = None
         require(mode in ("local","team", "cloud") and quota > 0)
         self.path, self.mode, self.quota = path, mode, quota
         self.turns, self.callers = Turns(), {}
@@ -155,7 +157,7 @@ class Workspace:
             with closing(sqlite3.connect(path, timeout=10)) as c:
                 c.execute("PRAGMA journal_mode=WAL")
         with self.transaction() as c:
-            from . import articles, continuity, investment, library, member_models, reading, relays, reports, subscription_history, subscription_sources, tasks
+            from . import articles, continuity, investment, library, materials, member_models, reading, relays, reports, research_tasks, subscription_history, subscription_sources, tasks
             c.executescript(subscription_sources.SCHEMA + subscription_history.SCHEMA + """
             CREATE TABLE IF NOT EXISTS subscription_sources(
                 id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
@@ -195,7 +197,7 @@ class Workspace:
             CREATE TABLE IF NOT EXISTS trash(doc TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS grants(doc TEXT,member TEXT,expires INTEGER,PRIMARY KEY(doc,member));
             CREATE TABLE IF NOT EXISTS writes(owner TEXT,request TEXT,hash TEXT,result TEXT,PRIMARY KEY(owner,request));
-            """ + reading.SCHEMA + library.SCHEMA + reports.SCHEMA + continuity.SCHEMA + investment.SCHEMA + tasks.SCHEMA + relays.SCHEMA + member_models.SCHEMA + articles.SCHEMA)
+            """ + reading.SCHEMA + library.SCHEMA + reports.SCHEMA + continuity.SCHEMA + investment.SCHEMA + tasks.SCHEMA + relays.SCHEMA + member_models.SCHEMA + articles.SCHEMA + materials.SCHEMA + research_tasks.SCHEMA)
             from . import devices
             c.execute("BEGIN IMMEDIATE")
             if "frozen" not in {r[1] for r in c.execute("PRAGMA table_info(account_deletions)")}:
@@ -538,6 +540,12 @@ class Workspace:
             if op == "report_save" and self.mode == "cloud":
                 public_marks.sync(c, user, dict(kind="doc", id=data["id"]), now)
             return result
+        from . import materials, research_tasks
+        if op in materials.OPERATIONS:
+            require(self.mode in ("team", "cloud"), 403, "local_only")
+            return materials.call(c, op, user, data, now)
+        if op in research_tasks.OPERATIONS:
+            return research_tasks.call(self, c, op, user, data, now, paired=paired)
         if op in continuity.OPERATIONS:
             require(self.mode in ("team", "cloud"), 403, "local_only")
             require(role != "guest", 403, "read_only")
@@ -600,6 +608,8 @@ class Workspace:
                         continuity=continuity.capabilities(available, self.mode, role),
                         library=library.capabilities(available, self.mode, role),
                         reports=reports.capabilities(available, self.mode, role), readingEarlier=available,
+                        materials=dict(version=1, changes=available and self.mode in ("team", "cloud") and role != "guest"),
+                        research=research_tasks.capabilities(self, available, role, paired, c, me),
                         investment=investment.capabilities(can_manage_sources, self.mode, phone=paired and researches),
                         documentImport=available and not paired and role in ("owner", "member"),
                         reading=available, taskExecution=available, episodeTerms=tasks.episode_terms(self, c, me), reviewAnswers=available and review_answers.available(self, role, paired),

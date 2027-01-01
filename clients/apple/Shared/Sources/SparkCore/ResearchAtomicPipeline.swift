@@ -904,6 +904,8 @@ extension ResearchPipeline {
         let notes = "# 原子证据研究底稿\n\n"
             + factCards.map { $0.rendered(using: bank) }.joined(separator: "\n")
             + (counterCards.isEmpty ? "" : "\n\n## 盲读反证卡\n\n" + counterCards.map { $0.rendered(using: bank) }.joined(separator: "\n"))
+            // The report viewer opens a cited passage from this section.
+            + "\n\n## 原文依据\n\n" + sources.text(cited.sorted())
             + "\n\n## 审阅记录\n\n" + journal.log.joined(separator: "\n\n")
         return Report(markdown: markdown, citedSources: used, unresolved: contestedNotes, claims: claims, notebook: notes, versions: journal)
     }

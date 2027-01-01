@@ -67,6 +67,8 @@ import Testing
         #expect(c2.confidence == .conditional)
         #expect(c2.analysis != nil)
         #expect(report.markdown.contains("存在未决反证"))
+        let passages = try #require(report.notebook?.components(separatedBy: "## 原文依据").last?.components(separatedBy: "## 审阅记录").first)
+        #expect(passages.contains("[E1] 资料") && passages.contains("[E2] 资料"))
     }
 
     @Test func legacyVersionItemWithoutOptionalAtomicFieldsStillDecodes() throws {
