@@ -7,7 +7,31 @@ extension LibraryJobs {
     func shelve(_ feed: Subscription, entries: [FeedParser.Entry], rows: [FeedResult], previous: [FeedResult],
                 library: LocalLibrary, index: inout EpisodeIndex,
                 authorized: @escaping @MainActor @Sendable () -> Bool) async -> (rows: [FeedResult], stored: Int) {
-        let new = rows.pendingIDs.subtracting(previous.map(\.id))
+        // With nothing of a source saved yet, every item counts as 「older」 for want of a date to measure from.
+        // Then what was not seen before is new all the same.
+        let nothingSaved = !rows.contains { $0.status != .pending }
+            && !SubscriptionHistory(feed, library: library).records.values.contains { $0.ok }
+        let now = Date()
+        let open = rows.filter { row in
+            let isOpen = row.status == .pending && row.error == nil && row.ignored != true && row.awaitingTranscription != true
+            // A text without a date that was not there at the last check is new too.
+            let undated = !feed.isYouTube && !previous.isEmpty && row.uncertain == true
+                && FeedParser.Entry.day(row.published) == nil
+            let fresh = row.waiting || (isOpen && (undated || (nothingSaved && row.uncertain != true)))
+            // What the automatic subtitles will fetch stays for them. A link would keep them from it for good.
+            return fresh && !feed.eligible(row, now: now)
+        }
+        // What was on the shelf once does not come back by itself, also when it was moved to the trash and the
+        // source left it out for a while.
+        var shelved = shelvedIDs(feed)
+        var remembered = Set(shelved)
+        func remember(_ list: [FeedResult]) {
+            for row in list where row.status != .pending && remembered.insert(row.id).inserted { shelved.append(row.id) }
+        }
+        remember(previous)
+        remember(rows)
+        let new = Set(open.map(\.id)).subtracting(previous.map(\.id)).subtracting(remembered)
+        defer { if !shelved.isEmpty { keepShelvedIDs(shelved, of: feed) } }
         guard !new.isEmpty, authorized() else { return (rows, 0) }
         var rows = rows, stored = 0
         func failed(_ title: String, _ error: any Error) {
@@ -24,6 +48,7 @@ extension LibraryJobs {
                 for item in saved {
                     guard let i = rows.firstIndex(where: { $0.subscriptionKey == item.subscriptionKey }) else { continue }
                     rows[i] = item
+                    remember([item])
                 }
             }
             do {
@@ -68,6 +93,7 @@ extension LibraryJobs {
                     rows[i].episodeSparkID = MarkdownIdentity(saved).id
                 }
                 index.videos[video] = rows[i].path
+                remember([rows[i]])
                 stored += 1
             } catch {
                 if error is CancellationError { break }

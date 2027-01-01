@@ -166,7 +166,7 @@ private enum IsolatedWorker {
 
         @MainActor var discovered:[String] {
             let jobs=LibraryJobs(location,defaults:WorkerPreferences(root))
-            return jobs.results.values.flatMap{$0}.filter{$0.status == .pending}.map(\.id).sorted()
+            return jobs.results.values.flatMap{$0}.filter{$0.status != .pending}.map(\.id).sorted()
         }
 
         func content() async throws -> [String: String] {
@@ -278,7 +278,7 @@ private enum IsolatedWorker {
         try await IsolatedWorker.wait("等待第二项进入中断点") { fixture.has("ready") || !child.isRunning }
         try #require(fixture.has("ready") && child.isRunning)
         let before = try await fixture.content()
-        try #require(before.isEmpty && fixture.discovered.count == 1)
+        try #require(before.count == 1 && fixture.discovered.count == 1)
         #expect(fixture.unfinished == [fixture.feeds[1].id])
         try #require(kill(child.processIdentifier, stop) == 0)
         try await IsolatedWorker.wait("等待被中断的进程退出") { !child.isRunning }
@@ -295,7 +295,7 @@ private enum IsolatedWorker {
 
         _ = try await fixture.wake()
         let recovered = try await fixture.content()
-        #expect(recovered.isEmpty && fixture.discovered.count == 2)
+        #expect(recovered.count == 2 && fixture.discovered.count == 2)
         #expect(before.allSatisfy { recovered[$0.key] == $0.value })
         #expect(fixture.unfinished.isEmpty)
 
@@ -318,7 +318,7 @@ private enum IsolatedWorker {
         _ = try await fixture.wake("soak")
         let baseline = try await fixture.content()
         let initial=fixture.discovered
-        try #require(baseline.isEmpty && initial.count == 50)
+        try #require(baseline.count == 50 && initial.count == 50)
 
         let clock = ContinuousClock()
         let start = clock.now

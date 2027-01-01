@@ -23,7 +23,8 @@ import Testing
             await other.perform([feed],media:nil,automatic:false,scheduled:true,scheduledAt:now.addingTimeInterval(Double(tick)),read:{_,_ in []})
             #expect(other.completed == (tick==21600 ? 1:0))
         }
-        #expect(other.results[feed.id]?.count==1)
+        // It is saved and no longer listed by the source, so nothing of it stays in the results.
+        #expect(other.results[feed.id]?.count==0)
         jobs.subscriptions[0].automatic=false
         #expect(!other.stillScheduled(feed))
         let library=try await LocalLibrary.load(LocalLibrary.scan(location))

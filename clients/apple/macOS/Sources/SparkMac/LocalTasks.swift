@@ -548,6 +548,9 @@ enum LocalTasks {
     var presentedFeeds=[UUID]()
     var importProgress=""
     var importSummary=""
+    /// The items of a source that were on the shelf once.
+    func shelvedIDs(_ feed:Subscription)->[String] {defaults?.stringArray(forKey:key+".shelved."+feed.id.uuidString) ?? []}
+    func keepShelvedIDs(_ ids:[String],of feed:Subscription) {defaults?.set(Array(ids.suffix(5000)),forKey:key+".shelved."+feed.id.uuidString)}
     func persist(_ value:Subscription) {
         let status=Outcome(failed:value.failed ?? false,result:value.result ?? "",lastChecked:value.lastChecked,rows:results[value.id],source:value.url,attempted:value.attempted)
         if let data=try? JSONEncoder().encode(status) {defaults?.set(data,forKey:key+".outcome."+value.id.uuidString)}
@@ -1015,14 +1018,21 @@ enum LocalTasks {
                         do {entries=try await read(feed,library)}
                         catch let partial as FeedSource.IncompleteArticles {
                             guard authorized(),stillScheduled(feed) else {return}
-                            results[feed.id]=try FeedResult.checking(partial.entries,feed:feed,library:library,
-                                previous:results[feed.id] ?? [],index:index)
+                            let previous=results[feed.id] ?? []
+                            let rows=try FeedResult.checking(partial.entries,feed:feed,library:currentLibrary,
+                                previous:previous,index:index)
+                            results[feed.id]=rows
+                            // What did arrive goes to the shelf too. A later check would take it for old waiting items.
+                            let shelf=await shelve(feed,entries:partial.entries,rows:rows,previous:previous,library:currentLibrary,
+                                index:&index,authorized:{ [self] in authorized() && stillScheduled(feed) })
+                            guard authorized() else {return}
+                            results[feed.id]=shelf.rows
                             throw LibraryWriter.Failure(partial.message)
                         }
                     }
                     guard authorized(),stillScheduled(feed) else {continue}
                     let previous=results[feed.id] ?? []
-                    var rows=try FeedResult.checking(entries,feed:feed,library:library,previous:previous,index:index)
+                    var rows=try FeedResult.checking(entries,feed:feed,library:currentLibrary,previous:previous,index:index)
                     let seen=Set(previous.map(\.id))
                     let added=rows.pendingIDs.subtracting(seen).count
                     var stored=0
@@ -1049,11 +1059,15 @@ enum LocalTasks {
                         }
                     }
                     results[feed.id]=rows
-                    let shelf=await shelve(feed,entries:entries,rows:rows,previous:previous,library:library,index:&index,
+                    let shelf=await shelve(feed,entries:entries,rows:rows,previous:previous,library:currentLibrary,index:&index,
                         authorized:{ [self] in authorized() && stillScheduled(feed) })
                     guard authorized() else {return}
                     results[feed.id]=shelf.rows
-                    message="自动检查 · 新增 \(added) · 收进书架 \(shelf.stored) · 待选 \(shelf.rows.pendingIDs.count) · 字幕收录 \(stored)"
+                    if shelf.stored>0 {
+                        currentLibrary=try await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:currentLibrary)
+                        index=EpisodeIndex(currentLibrary)
+                    }
+                    message="自动检查 · 新增 \(max(added,shelf.stored)) · 收进书架 \(shelf.stored) · 待选 \(shelf.rows.pendingIDs.count) · 字幕收录 \(stored)"
                 } else if feed.isYouTube && update==nil {
                     let items: [FeedParser.Entry]
                     if let videoEntries {
@@ -1070,6 +1084,10 @@ enum LocalTasks {
                         authorized:authorized)
                     guard authorized() else {return}
                     results[feed.id]=shelf.rows
+                    if shelf.stored>0 {
+                        currentLibrary=try await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:currentLibrary)
+                        index=EpisodeIndex(currentLibrary)
+                    }
                     message=shelf.stored==0 ? list.summary : "新发现 \(list.added) · 收进书架 \(shelf.stored) · 待选 \(shelf.rows.pendingIDs.count) · 已收录 \(list.existing)"
                 } else {
                     let n:Int

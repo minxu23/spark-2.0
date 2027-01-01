@@ -121,7 +121,9 @@ struct ArticleTranslationInput {
                     let line = PodcastEdition.line(value)
                     // One paragraph that cannot be used does not lose the others. It is asked for again next time.
                     guard let index = Int(key), !["==","%%","[^note-","<!--"].contains(where:line.contains),
-                          let translation = ArticleTranslation.usable(line,for:pieces[index],settles:isRepair) else {
+                          let translation = ArticleTranslation.usable(line,for:pieces[index],settles:isRepair),
+                          // A paragraph sent back as it was is no translation. A short one such as a name may stay on a second try.
+                          translation.contains(/\p{Han}/) || (isRepair && pieces[index].source.count <= 80) else {
                         isWhole = false
                         continue
                     }
