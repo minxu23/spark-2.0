@@ -1,0 +1,66 @@
+import Foundation
+import SparkMobile
+import Testing
+@testable import SparkMac
+
+@MainActor struct MacParityFixTests {
+    private let target = ModelConnection(provider: .router, model: "fixture", podcast: true)
+    private let prose = String(repeating: "The article discusses its experimental results. ", count: 6)
+        .trimmingCharacters(in: .whitespaces)
+
+    private func translate(_ body: String, answer: @escaping @Sendable (String) -> String) async throws -> String {
+        let input = try #require(ArticleTranslationInput(body[...]))
+        return try await input.translated(selected: target, approval: target, check: {}, progress: { _ in }) { _, prompt in
+            let lines = try JSONDecoder().decode([String: String].self, from: Data(prompt.utf8))
+            return String(decoding: try JSONEncoder().encode(lines.mapValues(answer)), as: UTF8.self)
+        }
+    }
+
+    @Test func headingsAndShortParagraphsAreTranslatedAndOneBadAnswerLosesNothing() async throws {
+        let body = "## Early results\n\n" + prose + "\n\nA short closing line."
+        let output = try await translate(body) { source in
+            if source.hasPrefix("Early") { return "早期结果。" }
+            // A model that leaves one paragraph in its own language.
+            if source.hasPrefix("A short") { return "A short closing line." }
+            return "这篇文章讨论了它的实验结果。"
+        }
+        #expect(output.contains("> ## 早期结果\n"))
+        #expect(output.contains("> 这篇文章讨论了它的实验结果。"))
+        #expect(ArticleTranslation.missing(output) == 1)
+        let again = try await translate(output) { _ in "简短的结束语。" }
+        #expect(ArticleTranslation.missing(again) == 0)
+    }
+
+    @Test func oneParagraphIsAcceptedUnderAnotherNumber() async throws {
+        let input = try #require(ArticleTranslationInput(prose[...]))
+        let output = try await input.translated(selected: target, approval: target, check: {}, progress: { _ in }) { _, _ in
+            "{\"1\":\"这篇文章讨论了它的实验结果。\"}"
+        }
+        #expect(output.contains("> 这篇文章讨论了它的实验结果。"))
+    }
+
+    @Test func nothingUsableSaysSo() async throws {
+        await #expect(throws: ArticleTranslationInput.Unusable.self) { _ = try await translate(prose) { $0 } }
+    }
+
+    @Test func aPictureLeftOnTheWebIsKeptBesideTheText() async throws {
+        let location = try LibraryLocation(WorkflowTests().root())
+        let address = "https://images.example.com/a.png"
+        let path = "Spark/剪藏/带图.md"
+        let text = "---\nkind: \"剪藏\"\n---\n# 带图\n\n![图](" + address + ")\n"
+        try LibraryWriter.write(location, path: path, text: text)
+        let library = try await LocalLibrary.load(LocalLibrary.scan(location))
+        let article = try #require(library.articles.first)
+        let png = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+        await #expect(throws: (any Error).self) {
+            try await OfflineCapture.keepPicture("https://images.example.com/other.png", in: path, of: article,
+                                                 library: library, load: { _ in png }, permits: { true })
+        }
+        try await OfflineCapture.keepPicture(address, in: path, of: article, library: library,
+                                             load: { _ in png }, permits: { true })
+        let saved = try LibraryWriter.latest(location, path: path)
+        let name = OfflineCapture.Asset(data: png, ext: "png").name
+        #expect(saved == text.replacingOccurrences(of: "](" + address + ")", with: "](<" + name + ">)"))
+        #expect(FileManager.default.fileExists(atPath: location.folder.appendingPathComponent("Spark/剪藏/" + name).path))
+    }
+}

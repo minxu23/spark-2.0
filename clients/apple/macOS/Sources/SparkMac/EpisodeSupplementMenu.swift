@@ -44,6 +44,10 @@ import SwiftUI
     }
 
     @ViewBuilder func buttons(for article: Article, in workspace: Workspace) -> some View {
+        if !actions(for: article, in: workspace).isEmpty, workspace.jobs?.hasServiceWork == true || running != nil {
+            // A grey item says nothing of its reason.
+            Text("正在处理其他任务，结束后可以用")
+        }
         ForEach(actions(for: article, in: workspace), id: \.rawValue) { [self] action in
             Button(article.processingKind != "播客" && action == .summary ? "重写摘要" : action.title, systemImage: action == .summary ? "text.badge.star" : "character.book.closed") {
                 self.request(action, articleID: article.id, in: workspace)

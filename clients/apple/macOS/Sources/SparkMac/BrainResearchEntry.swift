@@ -70,7 +70,7 @@ struct BrainResearchEntry: View {
             if let stream = ongoing?.pipeline?.stream, stream.readable {
                 ResearchInProgress(stream: stream, step: review.step)
             } else {
-                Text("当前研究已结束或范围已变化，请查看最近报告或重新核对选材。").padding()
+                ClosableNotice("当前研究已结束或范围已变化，请查看最近报告或重新核对选材。")
             }
         }
         .sheet(isPresented: $reading) {
@@ -85,7 +85,7 @@ struct BrainResearchEntry: View {
                     workspace.makeReport(draft)
                 }
             } else {
-                Text("请重新核对资料库和资料权限。").padding()
+                ClosableNotice("请重新核对资料库和资料权限。")
             }
         }
     }
@@ -107,5 +107,19 @@ struct BrainResearchEntry: View {
                 review.brainError = Task.isCancelled ? "深度报告已暂停，核对研究范围后可继续。" : error.localizedDescription
             }
         }
+    }
+}
+
+/// A sheet that has only a sentence needs a way out.
+struct ClosableNotice: View {
+    let text: String
+    @Environment(\.dismiss) private var dismiss
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 16) {
+            Text(text).frame(maxWidth: .infinity, alignment: .leading)
+            Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+        }.padding(20).frame(width: 380)
     }
 }

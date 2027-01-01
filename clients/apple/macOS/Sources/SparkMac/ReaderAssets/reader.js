@@ -82,6 +82,17 @@ function attachment(node, href, part, inline) {
   if (inline && /^(?:https?:)?\/\//i.test(href)) {
     if (/^https:\/\/pbs\.twimg\.com\//i.test(href)) return request()
     placeholder.textContent = (node.alt || '图片')+' · 未加载外部图片'
+    // The label comes from the style sheet, because marks and translations count the characters of the text.
+    const load = make('button', '', 'picture-load')
+    load.type = 'button'
+    load.setAttribute('aria-label','下载图片')
+    load.onclick = async event => {
+      event.preventDefault()
+      load.disabled = true
+      try { await bridge({type:'keepPicture',part,href}) }
+      catch { load.disabled = false; load.dataset.failed = 'true' }
+    }
+    placeholder.append(load)
     return Promise.resolve()
   }
   return request()

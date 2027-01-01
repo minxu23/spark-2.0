@@ -38,8 +38,10 @@ import Testing
         let jobs=try #require(ws.jobs)
         jobs.subscriptions=[feed]
         jobs.presentedFeeds=[feed.id]
+        // These were waiting before this check. What waited stays in 「待选」.
+        jobs.results[feed.id]=try VideoRefresh(feed:feed,entries:entries,previous:[],library:lib,index:EpisodeIndex(lib)).rows
         await jobs.perform([feed],library:lib,media:nil,automatic:false,videoEntries:{_,_ in entries})
-        #expect(jobs.subscriptions.first?.result=="新发现 2 · 待选 2 · 已收录 13")
+        #expect(jobs.subscriptions.first?.result=="新发现 0 · 待选 2 · 已收录 13")
         let rows=try #require(jobs.results[feed.id])
         #expect(rows.count==15 && rows[2].status == .link)
         #expect(try await LocalLibrary.scan(loc).files.count==13)

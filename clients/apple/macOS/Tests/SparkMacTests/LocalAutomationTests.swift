@@ -15,7 +15,8 @@ import Testing
         await jobs.perform([feed],media:nil,automatic:false,scheduled:true,scheduledAt:now,read:{_,_ in
             [.init(title:"发现",body:"正文",key:"one")]
         })
-        #expect(jobs.results[feed.id]?.first?.status == .pending)
+        // What a check newly finds goes to the shelf at once.
+        #expect(jobs.results[feed.id]?.first?.status == .stored)
         #expect(jobs.subscriptions.first?.nextCheck == now.addingTimeInterval(21600))
         let other=LibraryJobs(location,defaults:prefs)
         for tick in [0,21599,21600] {
@@ -26,7 +27,7 @@ import Testing
         jobs.subscriptions[0].automatic=false
         #expect(!other.stillScheduled(feed))
         let library=try await LocalLibrary.load(LocalLibrary.scan(location))
-        #expect(library.records.isEmpty)
+        #expect(library.records.count==1)
     }
 
     @Test func futureOnly() {

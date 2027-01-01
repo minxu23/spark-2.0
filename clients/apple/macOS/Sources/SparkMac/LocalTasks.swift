@@ -1049,7 +1049,11 @@ enum LocalTasks {
                         }
                     }
                     results[feed.id]=rows
-                    message="自动检查 · 新增 \(added) · 待选 \(rows.pendingIDs.count) · 字幕收录 \(stored)"
+                    let shelf=await shelve(feed,entries:entries,rows:rows,previous:previous,library:library,index:&index,
+                        authorized:{ [self] in authorized() && stillScheduled(feed) })
+                    guard authorized() else {return}
+                    results[feed.id]=shelf.rows
+                    message="自动检查 · 新增 \(added) · 收进书架 \(shelf.stored) · 待选 \(shelf.rows.pendingIDs.count) · 字幕收录 \(stored)"
                 } else if feed.isYouTube && update==nil {
                     let items: [FeedParser.Entry]
                     if let videoEntries {
@@ -1058,10 +1062,15 @@ enum LocalTasks {
                         items = try await read(feed,library)
                     }
                     guard authorized() else {return}
-                    let list=try VideoRefresh(feed:feed,entries:items,previous:results[feed.id] ?? [],library:currentLibrary,index:index)
+                    let previous=results[feed.id] ?? []
+                    let list=try VideoRefresh(feed:feed,entries:items,previous:previous,library:currentLibrary,index:index)
                     guard authorized() else {return}
                     results[feed.id]=list.rows
-                    message=list.summary
+                    let shelf=await shelve(feed,entries:items,rows:list.rows,previous:previous,library:currentLibrary,index:&index,
+                        authorized:authorized)
+                    guard authorized() else {return}
+                    results[feed.id]=shelf.rows
+                    message=shelf.stored==0 ? list.summary : "新发现 \(list.added) · 收进书架 \(shelf.stored) · 待选 \(shelf.rows.pendingIDs.count) · 已收录 \(list.existing)"
                 } else {
                     let n:Int
                     let priorRows=(results[feed.id] ?? []).filter {

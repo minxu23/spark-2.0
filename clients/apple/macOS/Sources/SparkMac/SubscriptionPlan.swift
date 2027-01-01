@@ -176,6 +176,7 @@ extension LibraryJobs {
             defer {checkingBatch=false;checksPaused=false;checksOnly=false;busy=false;task=nil;currentFeed=nil;saveStatus()}
             do {
                 var cursor=0
+                var shelved=0
                 while cursor<feeds.count {
                     // Release the library lock between batches and while paused.
                     while checksPaused {try await Task.sleep(for:.milliseconds(200))}
@@ -187,7 +188,7 @@ extension LibraryJobs {
                     guard flock(fd,LOCK_EX | LOCK_NB)==0 else {importSummary="资料库正在更新，请稍后重试。";return}
                     readOutcomes()
                     let fresh=try await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:library)
-                    let index=EpisodeIndex(fresh)
+                    var index=EpisodeIndex(fresh)
                     while cursor<end && !checksPaused {
                         let requested=feeds[cursor]
                         cursor+=1
@@ -203,13 +204,25 @@ extension LibraryJobs {
                             let rows=try FeedResult.checking(entries,feed:feed,library:fresh,previous:previous,index:index)
                             let added=rows.pendingIDs.subtracting(previous.map(\.id)).count
                             results[feed.id]=rows
-                            finish(feed,message:"新增 \(added) · 待选 \(rows.pendingIDs.count) · 已收录 \(rows.savedCount)",failed:false)
+                            let shelf=await shelve(feed,entries:entries,rows:rows,previous:previous,library:fresh,index:&index,
+                                authorized:{ [self] in
+                                    service.permits(library.location) && workspace.jobs === self &&
+                                        subscriptions.contains{$0.id==feed.id && $0.url==feed.url}
+                                })
+                            guard service.permits(library.location),workspace.jobs === self else {return}
+                            results[feed.id]=shelf.rows
+                            shelved+=shelf.stored
+                            finish(feed,message:"新增 \(added) · 收进书架 \(shelf.stored) · 待选 \(shelf.rows.pendingIDs.count) · 已收录 \(shelf.rows.savedCount)",failed:false)
                         } catch {
                             guard service.permits(library.location),workspace.jobs === self,!Task.isCancelled else {return}
                             finish(feed,message:"检查失败，已保留上次结果",failed:true)
                         }
                     }
                     currentFeed=nil
+                }
+                if shelved>0 {
+                    let latest=try await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:library)
+                    if workspace.jobs === self,workspace.local?.location==library.location {workspace.reload(latest)}
                 }
             } catch is CancellationError {importSummary="已停止，已完成的结果已保留。"}
             catch {importSummary="请重新扫描资料库。"}

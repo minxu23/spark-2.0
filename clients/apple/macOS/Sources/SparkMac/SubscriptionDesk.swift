@@ -169,7 +169,7 @@ struct SubscriptionDesk:View {
                 }
             }
         }
-        .confirmationDialog("刷新 \(batch.count) 个订阅？只检查更新，不写入文章或启动转写。",isPresented:$confirm) {
+        .confirmationDialog("刷新 \(batch.count) 个订阅？新内容直接进书架，不调用模型，不下载音视频。",isPresented:$confirm) {
             Button("开始刷新"){jobs.checkSubscriptions(batch,workspace:workspace)}
         }
         .confirmationDialog("从本机订阅中移除该来源？打开了「同步订阅」的手机和平板也会退订。已收录文章和旧版设置都会保留。",isPresented:Binding(get:{removing != nil},set:{if !$0 {removing=nil}}),presenting:removing){ row in
@@ -266,7 +266,7 @@ private struct SubscriptionLine:View {
 
             VStack(alignment:.trailing,spacing:3){
                 if feed.automatic {
-                    Text("每\(feed.minutes/60)小时 · "+(feed.captionsSince == nil ? "仅发现":"收字幕"))
+                    Text("每\(feed.minutes/60)小时 · "+(feed.captionsSince == nil ? "收链接":"收字幕"))
                     if let date=feed.nextCheck,date>Date() {
                         Text("下次约"+date.dayAndClock)
                     } else {Text("等待下次唤醒")}
@@ -286,7 +286,7 @@ private struct SubscriptionLine:View {
                         Divider()
                         if feed.captionsSince==nil {
                             Button("自动收录新视频字幕…"){confirmCaptions=true}
-                        } else {Button("改为仅发现"){schedule(feed.minutes,captions:false)}}
+                        } else {Button("改为只收链接"){schedule(feed.minutes,captions:false)}}
                     }
                 }
                 if feed.kind=="信息" {Button("设置分组…",action:editGroup)}
@@ -369,7 +369,7 @@ private struct SubscriptionActions:View {
                         }
                     }
                 })).disabled(changing).onAppear{background=BackgroundRefresh.target(.standard)==library.location}
-                Text("默认仅发现并保留待选。未获后台权限时仅在应用运行期间检查。启用后将替换原先的后台资料库。").font(.callout).foregroundStyle(Theme.muted)
+                Text("新内容直接进书架，不调用模型。未获后台权限时仅在应用运行期间检查。启用后将替换原先的后台资料库。").font(.callout).foregroundStyle(Theme.muted)
                 if background && !changing && BackgroundRefresh.job.status != .enabled {
                     Button("在系统设置中允许后台项目"){SMAppService.openSystemSettingsLoginItems()}
                 }
