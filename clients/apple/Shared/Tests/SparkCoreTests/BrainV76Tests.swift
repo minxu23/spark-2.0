@@ -206,7 +206,7 @@ import Testing
         })
         #expect(report.versions?.current?.status == .partial)
         #expect(report.versions?.current?.items.contains(where:{ $0.confidence == .verified }) == false)
-        #expect(p.trace.deliveries.filter { $0.stage==P.Stage.recheck.rawValue }.allSatisfy { $0.counterIDs == ["X1"] })
+        #expect(p.trace.deliveries.filter { $0.stage==P.Stage.recheck.rawValue }.allSatisfy { Set($0.counterIDs ?? []) == ["X1","X2","X3","X4"] })
         #expect(report.versions?.directPending == ["C1.2"])
     }
 

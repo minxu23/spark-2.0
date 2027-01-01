@@ -594,7 +594,11 @@ extension ResearchPipeline {
             try await reviewBatches(allItems, stage: .review)
             // An objection routed to a neighbour may have changed this claim.
             // Retain those exact pairs when edits regroup the reviewed rows.
+            // Every counter the first review showed a claim, irrelevant ones
+            // included: a rewrite can change which of them apply.
+            var shown = [String:[String]]()
             for (id,verdict) in decisions {
+                shown[id] = verdict.counterStatus.map(\.cardID)
                 for relation in verdict.counterStatus where relation.status != "irrelevant" {
                     routes[relation.cardID,default:[]].insert(id)
                     formerReasons[id,default:[:]][relation.cardID] = relation.reason
@@ -694,6 +698,9 @@ extension ResearchPipeline {
                     claimCards[item.id] = Set(correction.observations.flatMap(\.cardIDs)).sorted().compactMap { cardMap[$0] }
                     parts[index].items[position] = rebuilt.unit
                 }
+            }
+            for id in prior.keys {
+                for card in shown[id] ?? [] { routes[card,default:[]].insert(id) }
             }
             let changed = draft.affected(by: Set(prior.keys))
             let recheck = parts.flatMap(\.items).filter { changed.contains($0.id) }

@@ -210,7 +210,7 @@ import Testing
         #expect(p.savedDraft?.sections.flatMap(\.items).map(\.id) == ["C1.1","C2.1"])
     }
 
-    @Test func aRevisedClaimIsCheckedAgainstUnroutedCounters() async throws {
+    @Test func aRevisedClaimRechecksCountersItHadCleared() async throws {
         let p = try engine(["单机节能。","集群节能。","跨场未知。","高载无效。"])
         var recheck = ""
         await #expect(throws:Stop.self) {
@@ -238,8 +238,6 @@ import Testing
             }
             })
         }
-        withKnownIssue("改写后的判断只复查已分配给它的反证") {
-            #expect(recheck.contains("[X4]"))
-        }
+        #expect(recheck.contains("[X4]"))
     }
 }
