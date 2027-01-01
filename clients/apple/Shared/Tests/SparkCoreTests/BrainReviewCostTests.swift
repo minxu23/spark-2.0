@@ -68,3 +68,44 @@ import Testing
         #expect(p.trace.deliveries.filter { $0.stage == P.Stage.review.rawValue }.allSatisfy { $0.outcome == .invalid })
     }
 }
+
+@MainActor struct BrainReviewOverlapTests {
+    typealias P = ResearchPipeline
+
+    private func run(parallel:Bool) async throws -> (peak:Int, notes:[String], markdown:String) {
+        let corpus = try ResearchCorpus([.init(title:"运行记录",paragraphs:(1...8).map { "样本\($0)功耗下降。" })])
+        let p = P(question:"能耗",corpus:corpus,limit:40,chapterLimit:2,tracking:true,policy:.atomic)
+        var active = 0, peak = 0, reviews = 0
+        let team = P.Team(research:"r",author:"a",critic:"c",editor:"e")
+        let report = try await p.runTeam(team,parallelBatches:parallel,send:{ _,req in
+            switch req.stage {
+            case .read:
+                let rows = (1...8).map { n in #"{"passage":\#(n),"sentences":[1],"chapter":\#(n <= 4 ? 1 : 2),"actor":"风机","metricOrScope":"功耗","evidenceKind":"实测"}"# }
+                return "{\"cards\":["+rows.joined(separator:",")+"]}"
+            case .challenge: return #"{"counters":[{"passage":8,"sentences":[1],"relation":"bounds","summary":"甲"}]}"#
+            case .write:
+                let first = req.prompt.contains("只写第1章") ? 1 : 5
+                let rows = (first..<first+4).map { n in #"{"analysisKind":"无","observations":[{"text":"样本\#(n)功耗下降。","cardIDs":["F\#(n)"]}]}"# }
+                return "{\"chapter\":\(first == 1 ? 1 : 2),\"title\":\"记录\",\"paragraphs\":["+rows.joined(separator:",")+"]}"
+            case .review:
+                reviews += 1
+                active += 1; peak = max(peak,active)
+                // The first batch answers last, so merge order differs from arrival order.
+                try await Task.sleep(for:.milliseconds(reviews == 1 ? 60 : 5))
+                active -= 1
+                let ids = ["C1.1","C1.2","C1.3","C1.4","C2.1","C2.2","C2.3","C2.4"].filter { req.context.contains($0+"【") }
+                let rows = ids.map { #"{"id":"\#($0)","observationsSupported":false,"reason":"依据\#($0)","counterStatus":[],"irrelevant":["X1"],"irrelevantReason":"无关"}"# }
+                return "{\"reviews\":["+rows.joined(separator:",")+"]}"
+            case .revise: return #"{"edits":[]}"#
+            default: throw ResearchFailure("停在签发前")
+            }
+        })
+        return (peak,report.versions?.log.filter { $0.contains("· 依据") } ?? [],report.markdown)
+    }
+
+    @Test func reviewBatchesMayRunTogetherWithoutChangingTheResult() async throws {
+        let one = try await run(parallel:false), two = try await run(parallel:true)
+        #expect(one.peak == 1 && two.peak == 2)
+        #expect(one.notes == two.notes && one.markdown == two.markdown)
+    }
+}

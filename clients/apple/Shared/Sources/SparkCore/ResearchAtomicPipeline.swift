@@ -586,14 +586,20 @@ extension ResearchPipeline {
             let packets = try Self.packets(items,room:12000,render:{ render($0) + (old[$0.id] ?? "") })
             let width = counterCards.isEmpty ? 10 : 3
             let batches = Self.verdictBatches(packets,width:width)
-            for group in batches {
+            // Batches judge different claims, so they may run together when
+            // the run allows it. Answers are applied in batch order.
+            let answers: [(rows:[Verdict], missed:[String])] = try await independent(batches, update:{ _ in }) { group in
                 do {
                     let rows = try await inspect(group, stage: stage, previous: old)
-                    for row in rows { decisions[row.id] = row }
-                    stream.checked(rows.map(\.id))
+                    self.stream.checked(rows.map(\.id))
+                    return (rows,[])
                 } catch let error where (error as? ResearchFailure)?.invalidResponse == true || error is OutputTruncated {
-                    journal.log.append("审阅返回不完整，保留待核：" + group.map(\.id).joined(separator: "、"))
+                    return ([],group.map(\.id))
                 }
+            }
+            for answer in answers {
+                for row in answer.rows { decisions[row.id] = row }
+                if !answer.missed.isEmpty { journal.log.append("审阅返回不完整，保留待核：" + answer.missed.joined(separator: "、")) }
             }
         }
         func needsRepair(_ item: Unit) -> Bool {
