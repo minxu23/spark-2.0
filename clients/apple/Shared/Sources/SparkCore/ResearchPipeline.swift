@@ -2,6 +2,7 @@ import Foundation
 
 /// Stateless model calls. An independent reviewer never sees the author's draft before proposing counterexamples.
 @MainActor public final class ResearchPipeline {
+    public struct SchemaRejected: Error { public init() {} }
     public struct OutputTruncated: LocalizedError {
         public init() {}
         public var errorDescription: String? { "模型输出被截断，未采用不完整的内容。" }
@@ -152,6 +153,7 @@ import Foundation
 
         // A last correction is still the same job when resuming a previously
         // validated answer. Do not use a format reminder as a new cache identity.
+        var schema = jsonSchema
         var correction = finalReviewHint ?? ""
         for attempt in 0...1 {
             try Task.checkCancellation()
@@ -175,7 +177,7 @@ import Foundation
             guard material.count <= 24000, rendered.count + material.count <= 29000 else {
                 throw ResearchFailure("校验提示超出模型输入范围，未发送被截断的资料。")
             }
-            let input = Request(stage: stage, prompt: rendered, context: material, output: output, jsonSchema: jsonSchema)
+            let input = Request(stage: stage, prompt: rendered, context: material, output: output, jsonSchema: schema)
             let key = try Self.digestKey([stage.rawValue,prompt,context,String(initialOutput)])
             if running, let cached = snapshot.answers[key] {
                 // Early versions cached a syntactically valid last packet before
@@ -209,6 +211,11 @@ import Foundation
             } catch {
                 finish(error is OutputTruncated ? .truncated : (error is CancellationError ? .cancelled : .interrupted))
                 try saveProgress()
+                if error is SchemaRejected, schema != nil, attempt == 0 {
+                    schema = nil
+                    correction = "\n请严格按指定 JSON 结构输出。"
+                    continue
+                }
                 guard error is OutputTruncated else { throw error }
                 if attempt == 1 {
                     if stage == .revise { throw ResearchFailure(invalidResponse:"修订内容连续截断。") }
@@ -234,7 +241,7 @@ import Foundation
                 }
                 completed[input] = result
                 if attempt == 1 {
-                    completed[Request(stage: stage, prompt: String(rendered.dropLast(correction.count)), context: material, output: output, jsonSchema: jsonSchema)] = result
+                    completed[Request(stage: stage, prompt: String(rendered.dropLast(correction.count)), context: material, output: output, jsonSchema: schema)] = result
                 }
                 return parsed
             } catch let e as CheckpointFailure { throw e.cause } catch {

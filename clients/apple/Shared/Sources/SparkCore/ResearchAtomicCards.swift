@@ -202,6 +202,9 @@ extension ResearchPipeline {
 
     /// Strict JSON Schema strings passed to Ollama/Strata (`format`) or OpenAI-compatible APIs (`response_format`).
     enum AtomicSchemas {
+        static let sign = """
+        {"type":"object","properties":{"checks":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"pass":{"type":"boolean"},"reason":{"type":"string"}},"required":["id","pass","reason"],"additionalProperties":false}}},"required":["checks"],"additionalProperties":false}
+        """
         static let factCards = """
         {"type":"object","properties":{"cards":{"type":"array","items":{"type":"object","properties":{"passage":{"type":"integer"},"sentences":{"type":"array","items":{"type":"integer"}},"chapter":{"type":"integer"},"actor":{"type":"string"},"metricOrScope":{"type":"string"},"evidenceKind":{"type":"string","enum":["实测","一手陈述","二手转述","模拟推演"]}},"required":["passage","sentences","chapter","actor","metricOrScope","evidenceKind"],"additionalProperties":false}}},"required":["cards"],"additionalProperties":false}
         """
@@ -209,7 +212,7 @@ extension ResearchPipeline {
         {"type":"object","properties":{"counters":{"type":"array","items":{"type":"object","properties":{"passage":{"type":"integer"},"sentences":{"type":"array","items":{"type":"integer"}},"relation":{"type":"string","enum":["contradicts","bounds","sameOrigin"]},"summary":{"type":"string"}},"required":["passage","sentences","relation","summary"],"additionalProperties":false}}},"required":["counters"],"additionalProperties":false}
         """
         static let chapter = """
-        {"type":"object","properties":{"chapter":{"type":"integer"},"title":{"type":"string"},"paragraphs":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string","enum":["事实","观点","假设"]},"observations":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"cardIDs":{"type":"array","items":{"type":"string"}}},"required":["text","cardIDs"],"additionalProperties":false}},"analysis":{"type":["string","null"]}},"required":["kind","observations","analysis"],"additionalProperties":false}}},"required":["chapter","title","paragraphs"],"additionalProperties":false}
+        {"type":"object","properties":{"chapter":{"type":"integer"},"title":{"type":"string"},"paragraphs":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string","enum":["事实","观点","假设"]},"observations":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"cardIDs":{"type":"array","items":{"type":"string"}}},"required":["text","cardIDs"],"additionalProperties":false}},"analysis":{"type":["string","null"]},"dependsOn":{"type":"array","items":{"type":"integer"}}},"required":["kind","observations","analysis","dependsOn"],"additionalProperties":false}}},"required":["chapter","title","paragraphs"],"additionalProperties":false}
         """
         static let review = """
         {"type":"object","properties":{"reviews":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"observationsSupported":{"type":"boolean"},"reason":{"type":"string"},"counterStatus":{"type":"array","items":{"type":"object","properties":{"cardID":{"type":"string"},"status":{"type":"string","enum":["addressed","unclosed","irrelevant"]},"reason":{"type":"string"}},"required":["cardID","status","reason"],"additionalProperties":false}}},"required":["id","observationsSupported","reason","counterStatus"],"additionalProperties":false}}},"required":["reviews"],"additionalProperties":false}
