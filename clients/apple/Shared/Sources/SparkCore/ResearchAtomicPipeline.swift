@@ -576,7 +576,7 @@ extension ResearchPipeline {
                     let rows = try await inspect(group, stage: stage, previous: old)
                     for row in rows { decisions[row.id] = row }
                     stream.checked(rows.map(\.id))
-                } catch let failure as ResearchFailure where failure.invalidResponse {
+                } catch let error where (error as? ResearchFailure)?.invalidResponse == true || error is OutputTruncated {
                     journal.log.append("审阅返回不完整，保留待核：" + group.map(\.id).joined(separator: "、"))
                 }
             }
@@ -627,6 +627,9 @@ extension ResearchPipeline {
             }
             // Every batch of a split repair was shown these cards.
             let offered = claimCards.mapValues { Set($0.map(\.id)) }
+            // An early batch may restate the claim as a fact. Later batches
+            // must not inherit that and drop the paragraph's premises.
+            let premises = Dictionary(uniqueKeysWithValues: parts.flatMap(\.items).map { ($0.id, $0.dependencies) })
             var plans = [[RevisionInput]]()
             for group in try Self.packets(inputs,room:20500,render: { $0.text }) {
                 // Never issue two simultaneous drafts for the same target.
@@ -671,7 +674,7 @@ extension ResearchPipeline {
                     }
                     guard let kind = correction.classification,
                           let rebuilt = buildUnit(id: item.id, section: item.section, revision: item.revision + 1,
-                                                 allowed: allowed, dependencies: kind == "事实" ? [] : item.dependencies,
+                                                 allowed: allowed, dependencies: kind == "事实" ? [] : premises[item.id] ?? [],
                                                  input: (kind, correction.observations, correction.analysis)) else {
                         journal.log.append(rejected + "修订后的分句与原文依据无法对应。")
                         continue
