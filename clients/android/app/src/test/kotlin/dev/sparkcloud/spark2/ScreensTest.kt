@@ -164,6 +164,8 @@ class ScreensTest {
         if (view is TextView) listOf(view) else if (view is ViewGroup) (0 until view.childCount).flatMap { texts(view.getChildAt(it)) } else emptyList()
 
     private fun start() {
+        // Done by androidx.startup on a phone. Without it nothing can tell whose site an address is.
+        Class.forName("okhttp3.OkHttp").run { getMethod("initialize", android.content.Context::class.java).invoke(getField("INSTANCE").get(null), app) }
         screen.onNodeWithText("直接使用").performClick()
         waitFor("书架")
     }
