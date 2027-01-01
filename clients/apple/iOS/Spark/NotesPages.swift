@@ -8,7 +8,6 @@ struct NotedPage: View {
     @Environment(\.sparkMargin) private var margin
     @Environment(Place.self) private var place
     @Environment(\.horizontalSizeClass) private var width
-    @Environment(\.hasRail) private var hasRail
     @State private var onlyRemarked = true
     @State private var back: LookBack?
     /// What a phone knows about each article by itself. Empty where only a service keeps them.
@@ -24,16 +23,13 @@ struct NotedPage: View {
         func hash(into hasher: inout Hasher) { hasher.combine(item.key) }
     }
 
-    /// Beside a rail or a column a Duo has more room above the card of its own.
-    private var cardTop: CGFloat { UIDevice.current.userInterfaceIdiom == .pad ? 6 : hasRail || place.showsColumn ? 0 : 20 }
-
     var body: some View {
         let list = connection.list(ShelfFilter(list: .notes))
         let rows = list.items.map { connection.merged($0) }.map { ($0, connection.jottings($0)) }.filter { !onlyRemarked || $0.1.hasWords }
         let said = (back?.quotes ?? []).filter { !$0.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         List {
-            if !said.isEmpty { card(said).listRowInsets(EdgeInsets(top: cardTop, leading: margin, bottom: 4, trailing: margin)).listRowSeparator(.hidden).listRowBackground(PageRowGround()) }
-            head(count(rows.count, more: list.hasMore)).listRowInsets(EdgeInsets(top: 10, leading: margin, bottom: 1, trailing: margin)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
+            if !said.isEmpty { remembered(said).linedRow(margin: margin) }
+            head(count(rows.count, more: list.hasMore)).listRowInsets(EdgeInsets(top: 12, leading: margin, bottom: 1, trailing: margin)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
             if let problem = list.problem { Note(text: problem, action: ("重试", { Task { await list.reload() } })).plainRow(margin: margin) }
             ForEach(rows, id: \.0.key) { item, jottings in
                 Button {
@@ -71,27 +67,29 @@ struct NotedPage: View {
         return notes.isEmpty ? nil : notes.values.count { $0.remarks > 0 || !$0.reflection.isEmpty }
     }
 
-    /// One of the sentences something was written about, to come across again.
-    private func card(_ all: [LookBack.Quote]) -> some View {
+    /// One of the sentences something was written about, to come across again. Set like the rows below it.
+    private func remembered(_ all: [LookBack.Quote]) -> some View {
         let at = all.firstIndex { $0.mark == shown } ?? 0, one = all[at]
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text("我批注过的一句").lettered(.meta)
+                Text("我批注过的一句").lettered(.meta).foregroundStyle(Color.tone(.muted))
                 Spacer(minLength: 8)
-                if all.count > 1 { Button("换一条") { shown = all[(at + 1) % all.count].mark }.buttonStyle(.plain).lettered(.meta).fontWeight(.semibold).foregroundStyle(.white) }
+                if all.count > 1 {
+                    Button("换一条") { shown = all[(at + 1) % all.count].mark }
+                        .buttonStyle(.plain).lettered(.meta).fontWeight(.semibold).foregroundStyle(Color.tone(.accent))
+                        .padding(.vertical, 12).contentShape(.rect).padding(.vertical, -12)
+                }
             }
             Button { opened = connection.page(of: one) } label: {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(simplified: Self.words(one)).lettered(.noteQuote).foregroundStyle(.white).lineLimit(3)
-                    Text(simplified: one.note.replacing("\n", with: " ")).lettered(.noteSaid).lineLimit(1).padding(.top, 6)
-                    Text(simplified: one.title).lettered(.noteFrom).lineLimit(1).padding(.top, 12)
+                    Text(simplified: Self.words(one)).font(.passage(16)).lineSpacing(6).foregroundStyle(Color.tone(.ink)).lineLimit(3)
+                    Text(simplified: one.note.replacing("\n", with: " ")).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(2).padding(.top, ArticleListSpacing.summary)
+                    RowFacts(one.title).padding(.top, ArticleListSpacing.metadata)
                 }
                 .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
             }
-            .buttonStyle(.plain).padding(.top, 34).accessibilityHint("打开这一处")
-            Spacer(minLength: 0)
+            .buttonStyle(.plain).padding(.top, 8).accessibilityHint("打开这一处")
         }
-        .blueCard()
     }
 
     static func words(_ quote: LookBack.Quote) -> String {
@@ -100,8 +98,8 @@ struct NotedPage: View {
 
     private func head(_ count: Int?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(onlyRemarked ? "有批注的文章" : "有划线的文章").lettered(.listName).foregroundStyle(Color.tone(.ink)).accessibilityAddTraits(.isHeader)
-            if let count { Text("\(count.words)篇").lettered(.byline).foregroundStyle(Color.tone(.muted)) }
+            Text(onlyRemarked ? "有批注的文章" : "有划线的文章").lettered(.section).foregroundStyle(Color.tone(.ink)).accessibilityAddTraits(.isHeader)
+            if let count { Text("\(count.words)篇").lettered(.meta).foregroundStyle(Color.tone(.muted)) }
             Spacer(minLength: 0)
             Menu {
                 Picker("显示", selection: $onlyRemarked) {
@@ -124,23 +122,17 @@ struct NotedPage: View {
         let line = known.map { one in
             !one.reflection.isEmpty ? one.reflection : one.quotes.first { !$0.note.isEmpty }?.note ?? one.quotes.first.map(Self.words) ?? ""
         } ?? ""
+        let facts = known.map { one in
+            [one.reflection.isEmpty ? nil : "读后感", one.quotes.isEmpty ? nil : "\(one.quotes.count.words)处划线", one.remarks > 0 ? "\(one.remarks.words)条批注" : nil]
+                .compactMap(\.self).joined(separator: "，")
+        } ?? jottings.description
+        // The same letters and distances as `ItemRow`, so that the notes and the reports look alike.
         return VStack(alignment: .leading, spacing: 0) {
-            Text(simplified: item.title).lettered(.cardTitle).lineLimit(2)
-            if !line.isEmpty { Text(simplified: line.replacing("\n", with: " ")).lettered(.excerpt).lineLimit(2).padding(.top, 6) }
-            HStack(spacing: 8) {
-                if known?.reflection.isEmpty == false {
-                    Text("读后感").font(.caption2.weight(.semibold)).foregroundStyle(Color.tone(.accent))
-                        .padding(.horizontal, 7).padding(.vertical, 2).background(Color.gray.opacity(0.13), in: Capsule())
-                }
-                Text(simplified: known.map { one in
-                    one.remarks > 0 ? "\(one.quotes.count.words)处划线，\(one.remarks.words)条批注" : "\(one.quotes.count.words)处划线"
-                } ?? jottings.description)
-                Spacer(minLength: 0)
-                if let date = known?.latest { Text(date.noteWords) }
-            }
-            .lettered(.fine).foregroundStyle(Color.tone(.muted)).padding(.top, 9)
+            Text(simplified: item.title).lettered(.title).fontWeight(.semibold).foregroundStyle(Color.tone(.ink)).lineLimit(2)
+            if !line.isEmpty { Text(simplified: line.replacing("\n", with: " ")).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(2).padding(.top, ArticleListSpacing.summary) }
+            RowFacts(facts, known?.latest.map(\.noteWords) ?? "").padding(.top, ArticleListSpacing.metadata)
         }
-        .foregroundStyle(Color.tone(.ink)).multilineTextAlignment(.leading)
+        .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
     }

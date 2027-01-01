@@ -176,8 +176,7 @@ struct ReviewView: View {
             case .discussion:
                 if let episodes { DiscussionView(discussion: episodes.discussion(.library)).pageBar() }
                 else { unavailable }
-            // Its pages have a stack of their own, and their own bars in it.
-            case .research: ResearchStack().modifier(InlineHeader(tab: .review, inline: chrome.form == .duo))
+            case .research: ResearchStack()
             case .notes: NotedPage(connection: connection).pageBar()
             case .reports:
                 if let episodes { ReportsPage(connection: connection, episodes: episodes).pageBar() } else { unavailable }
@@ -242,7 +241,8 @@ struct ReviewView: View {
         .modifier(NoIndicatorByTheRail())
         .background(Color.tone(.paper).ignoresSafeArea()).foregroundStyle(Color.tone(.ink))
         .modifier(RowQuestions(connection: connection, work: work, items: reports.items))
-        .sheet(item: $wish) { wish in if let episodes { ReviewSheet(wish: wish, episodes: episodes, history: reports, reader: { connection.page($0) }) } }
+        // Without the history it is a sheet with 「取消」 and 「开始」. With it, it is a page for a stack, and a sheet has no way out of that.
+        .sheet(item: $wish) { wish in if let episodes { ReviewSheet(wish: wish, episodes: episodes) } }
         .refreshable { await refresh() }
         .onChange(of: service.id) {
             showSessions = false
@@ -366,12 +366,7 @@ struct ReviewView: View {
     @ViewBuilder private var archiveLinks: some View {
         StudyHeading(text: t("研究档案", "Archives")).padding(.top, 16)
         if connection.hasLists {
-            Button {
-                if chrome.form != .pad { chrome.closePanel() }
-                place.shelf = nil
-                place.base = ShelfFilter(list: .notes)
-                place.tab = .shelf
-            } label: { StudyShortcut(title: t("读书笔记", "Reading notes"), icon: "note.text") }
+            Button { place.review = .notes } label: { StudyShortcut(title: t("读书笔记", "Reading notes"), icon: "note.text") }
                 .buttonStyle(.plain)
         }
         if service.hasReviews {

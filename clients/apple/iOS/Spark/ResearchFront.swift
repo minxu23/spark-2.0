@@ -50,102 +50,6 @@ struct EvidencePicture: View {
     }
 }
 
-/// What the blue top of 「复盘」 says: the judgement that most needs a look, with its evidence. It never changes the height of the top.
-struct ResearchTop: View {
-    let research: Research
-    @Environment(Place.self) private var place
-    @Environment(\.isPhone) private var isPhone
-    @Environment(\.dynamicTypeSize) private var size
-    @State private var adding = false
-    @State private var reviewing: Reviewing?
-
-    /// Another judgement takes the top as soon as this one is reviewed, so the form keeps its own project.
-    private struct Reviewing: Identifiable {
-        let file: ResearchFile
-        let thesis: InvestmentRecord
-        var id: String { file.id + thesis.id }
-    }
-
-    /// As the first row of the page. The whole blue is one button to the judgement on it.
-    static func row(_ research: Research, asks: Bool, articles: Int?, @ViewBuilder buttons: () -> some View) -> some View {
-        ResearchRow(research: research, asks: asks, articles: articles, buttons: buttons())
-    }
-
-    var body: some View {
-        Group {
-            if let lead = research.lead { judgement(lead) } else if research.hasNone { start } else if research.frontProblem == nil {
-                // On its way. What could not be read is said below.
-                ProgressView("正在读取…").tint(Color.onBlue).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .foregroundStyle(Color.onBlue)
-        // The height of the top follows the letters only so far.
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-    }
-
-    private var start: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            heading(research.projects?.isEmpty == false ? "还没有判断" : "还没有研究项目", state: "新建", isStrong: true, isDue: false)
-            TopInvitation()
-        }
-        .padding(.top, isPhone ? 12 : 0)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private func judgement(_ lead: ResearchLead) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            heading(lead.project.name, state: ResearchWords.state(of: lead, due: research.dueCount), isStrong: lead.isDue || lead.fresh > 0, isDue: lead.isDue)
-            Verdict(statement: lead.statement).padding(.top, 6).layoutPriority(1)
-            Spacer(minLength: 0)
-            // Nothing before the project was read, so no wrong number shows for a moment.
-            if let counts = ResearchWords.counts(of: lead) { Text(counts).lettered(.tally).monospacedDigit().opacity(0.86).lineLimit(1).minimumScaleFactor(0.7) }
-        }
-        .padding(.top, isPhone ? 12 : 0).padding(.bottom, isPhone ? 10 : 8)
-    }
-
-    /// The name at the left, what is to be said of it at the right.
-    private func heading(_ name: String, state: String, isStrong: Bool, isDue: Bool) -> some View {
-        TopHeading(name: name, state: state, isStrong: isStrong, isDue: isDue)
-    }
-}
-
-/// Match the brief on Today while retaining the full statement for VoiceOver.
-private struct Verdict: View {
-    let statement: String
-
-    var body: some View {
-        Text(simplified: statement).lettered(.brief)
-            .lineLimit(4).multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityLabel(Text(simplified: statement))
-    }
-}
-
-/// The first line on the blue of 「复盘」.
-private struct TopHeading: View {
-    let name, state: String
-    var isStrong = false, isDue = false, leads = true
-    @Environment(\.dynamicTypeSize) private var size
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Text(simplified: name).lettered(.reflectionName).fontWeight(.semibold).lineLimit(1)
-            Spacer(minLength: 0)
-            HStack(spacing: 7) {
-                if isDue { Circle().fill(Color(red: 1, green: 0x9D / 255, blue: 0x8F / 255)).frame(width: 7, height: 7) }
-                Text(state).lettered(.verdictState).fontWeight(isStrong ? .semibold : nil).monospacedDigit().lineLimit(1)
-                if leads { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).opacity(0.8) }
-            }
-            .opacity(isStrong ? 1 : 0.82).fixedSize(horizontal: !size.isAccessibilitySize, vertical: false)
-        }
-    }
-}
-
-/// What stands where there is nothing to judge yet.
-private struct TopInvitation: View {
-    var body: some View { Text("写下一个判断，\n用读过的文章检验它").lettered(.verdict).lineLimit(3).minimumScaleFactor(0.6) }
-}
-
 /// Why there is no research to show, and what is then said. The one place that knows it, for when research comes to live on the phone.
 enum NoResearchData {
     case notConnected
@@ -158,38 +62,8 @@ enum NoResearchData {
         session.research != nil ? nil : session.connection == nil ? .notConnected : .notSupported
     }
 
-    /// At the right of the blue top.
-    var state: String { self == .notConnected ? "去连接" : "暂不可用" }
-    /// Whether the blue top leads to where a service is connected.
-    var leadsToConnect: Bool { self == .notConnected }
     /// Where research would stand.
     var words: String { self == .notConnected ? "连接 Spark 服务后可以使用" : "当前服务还不支持研究项目" }
-}
-
-/// The blue of 「复盘」 where there is no research. The same top as with research.
-struct NoResearchRow<Buttons: View>: View {
-    let lack: NoResearchData
-    let asks: Bool
-    let connect: () -> Void
-    let buttons: Buttons
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.isPhone) private var isPhone
-
-    var body: some View {
-        BlueTop("复盘", buttons: { buttons }, lines: { EmptyView() }) {
-            VStack(alignment: .leading, spacing: 6) {
-                TopHeading(name: "研究项目", state: lack.state, isStrong: lack.leadsToConnect, leads: lack.leadsToConnect)
-                TopInvitation()
-            }
-            .padding(.top, isPhone ? 12 : 0)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .foregroundStyle(Color.onBlue).dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        } bar: {
-            if asks { ResearchAsk(articles: nil) } else { Color.clear.frame(height: BlueTopMeasure.barHeight).accessibilityHidden(true) }
-        }
-        .opening(BlueTopWhole(name: "研究项目，\(lack.state)，写下一个判断，用读过的文章检验它", hint: "", isOn: lack.leadsToConnect,
-                              art: AnyView(Group { if scheme != .dark { Silk() } }), action: connect))
-    }
 }
 
 extension ResearchWords {
@@ -208,105 +82,7 @@ extension ResearchWords {
     }
 }
 
-private extension Research {
-    /// There is no judgement to put on the blue.
-    var hasNone: Bool { projects?.isEmpty == true || hasNoJudgement }
-}
-
-private struct ResearchRow<Buttons: View>: View {
-    let research: Research
-    let asks: Bool
-    let articles: Int?
-    let buttons: Buttons
-    @Environment(Place.self) private var place
-    @Environment(\.colorScheme) private var scheme
-    @State private var adding = false
-
-    var body: some View {
-        BlueTop("复盘", buttons: { buttons }, lines: { EmptyView() }) {
-            ResearchTop(research: research)
-        } bar: {
-            // Without a model to ask its place stays empty, so that the top is the same.
-            if asks { ResearchAsk(articles: articles) } else { Color.clear.frame(height: BlueTopMeasure.barHeight).accessibilityHidden(true) }
-        }
-        .opening(whole)
-        .sheet(isPresented: $adding) { NewProjectForm(research: research) { place.study(.project($0)) } }
-    }
-
-    private var whole: BlueTopWhole {
-        // In the dark there is only the colour.
-        let art = AnyView(Group { if scheme != .dark { Silk() } })
-        if let lead = research.lead {
-            let words = [lead.project.name, ResearchWords.state(of: lead, due: research.dueCount), lead.statement, ResearchWords.counts(of: lead)]
-            return BlueTopWhole(name: words.compactMap(\.self).filter { !$0.isEmpty }.joined(separator: "，"), hint: "打开判断", art: art) {
-                place.study(.judgement(project: lead.project.id, id: lead.thesis))
-            }
-        }
-        let none = research.hasNone
-        return BlueTopWhole(name: none ? "新建研究项目，写下一个判断，用读过的文章检验它" : "正在读取研究项目", hint: "", isOn: none, art: art) { adding = true }
-    }
-}
-
-/// Fine pale threads of one bundle, from the lower left to the upper right. Quiet where the words stand.
-private struct Silk: View {
-    var body: some View {
-        Canvas { canvas, size in
-            let width = size.width, height = size.height, rise = atan2(height * 0.62, width), length = hypot(width, height) * 1.12
-            for index in 0..<46 {
-                let u = Double(index) / 45 * 2 - 1
-                var path = Path()
-                for step in 0...64 {
-                    let t = Double(step) / 64, angle = rise + 0.16 * sin(t * 3.1)
-                    let wide = (9 + height * 0.62 * pow(t, 1.35)) * (u + 0.34 * sin(t * 5.4 + u * 2.6))
-                    let point = CGPoint(x: -26 + cos(angle) * length * t - sin(angle) * wide, y: height + 14 - sin(angle) * length * t - cos(angle) * wide)
-                    if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
-                }
-                var line = canvas
-                line.opacity = 0.2 + 0.46 * abs(sin(Double(index) * 0.33 + 0.4))
-                line.stroke(path, with: .color(Color(red: 0xA9 / 255, green: 0xC4 / 255, blue: 0xF5 / 255)), lineWidth: 1)
-            }
-        }
-        .mask {
-            Canvas { canvas, size in
-                // The phone's top is 340 high, a card 244.
-                let isPhone = size.height > 290 && size.width < 450
-                let centre = isPhone ? CGPoint(x: 130, y: 165) : CGPoint(x: min(230, size.width * 0.4), y: 62)
-                let radius = isPhone ? 200 : min(330, size.width * 0.62)
-                var oval = canvas
-                oval.translateBy(x: centre.x, y: centre.y)
-                oval.scaleBy(x: 1, y: 0.6)
-                let gradient = Gradient(stops: [.init(color: .black.opacity(0.23), location: 0), .init(color: .black.opacity(0.29), location: 0.6), .init(color: .black, location: 1)])
-                oval.fill(Path(CGRect(x: -2000, y: -2000, width: 4000, height: 4000)), with: .radialGradient(gradient, center: .zero, startRadius: 0, endRadius: radius))
-            }
-        }
-        .allowsHitTesting(false).accessibilityHidden(true)
-    }
-}
-
-/// Looks like a field on the blue, and opens the page where the question is written.
-struct ResearchAsk: View {
-    let articles: Int?
-    @Environment(Place.self) private var place
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        Button { place.review = .discussion } label: {
-            HStack(spacing: 11) {
-                Image(systemName: "bubble.left").font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).accessibilityHidden(true)
-                Text(articles.map { "向\($0.words)篇资料提问" } ?? "提问").lettered(.field).foregroundStyle(Color.tone(.muted)).lineLimit(1).minimumScaleFactor(0.5)
-                Spacer(minLength: 0)
-                Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.tone(scheme == .dark ? .paper : .soft))
-                    .frame(width: 38, height: 38).background(Color.tone(.accent), in: Circle()).accessibilityHidden(true)
-            }
-            .padding(.leading, 17).padding(.trailing, 7).frame(maxWidth: .infinity, minHeight: BlueTopMeasure.barHeight)
-            .background(Color.blueField, in: Capsule()).contentShape(.rect)
-        }
-        .buttonStyle(.plain).dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        .accessibilityElement(children: .combine).accessibilityHint("回答注明出处")
-    }
-}
-
-/// Below the blue: the projects that changed last, and the way to all of them.
+/// The projects that changed last, and the way to all of them.
 struct ResearchFront: View {
     let research: Research
     @Environment(Place.self) private var place
@@ -329,7 +105,7 @@ struct ResearchFront: View {
     }
 }
 
-private struct ProjectLines: View {
+struct ProjectLines: View {
     let recent: ResearchRecent
     @Environment(\.dynamicTypeSize) private var textSize
 
