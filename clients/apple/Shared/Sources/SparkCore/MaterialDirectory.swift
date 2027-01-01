@@ -27,8 +27,8 @@ public struct MaterialDirectory: Sendable {
             try database.write("INSERT OR IGNORE INTO about VALUES('epoch', ?)", [.text(UUID().uuidString)])
             return try work(database)
         }
-        do { return try attempt() } catch let failure as SmallDatabase.Failure where failure.isDamaged {
-            // Nothing is lost with it. Everybody who read it is told to look at everything once.
+        do { return try attempt() } catch where (error as? SmallDatabase.Failure)?.isDamaged == true || error is DecodingError {
+            // Also one that another version of Spark filled with something else. Nothing is lost with it. Everybody who read it is told to look at everything once.
             for suffix in ["", "-journal", "-wal", "-shm"] { try? FileManager.default.removeItem(at: URL(filePath: file.path + suffix)) }
             return try attempt()
         }
@@ -63,23 +63,31 @@ public struct MaterialDirectory: Sendable {
                                                       [.text(id), .text(kind.rawValue), .text(revision), .number(at)]) { $0.number(0) }
                     changes.append(MaterialChange(sequence: sequence[0], material: id, kind: kind, revision: revision, at: at))
                 }
-                let encoder = JSONEncoder()
+                let encoder = JSONEncoder(), present = Set(entries.map(\.material.id))
+                // A file that is moved, or that gets its number only now, goes on under another name. That makes it nothing new either.
+                let left = before.values.filter { !present.contains($0.entry.material.id) }
+                let places = Dictionary(left.filter { !$0.isGone }.map { ($0.entry.material.local, $0) }, uniquingKeysWith: { one, _ in one })
+                let texts = Dictionary(left.map { ($0.entry.material.revision, $0) }, uniquingKeysWith: { one, _ in one })
                 for entry in entries {
                     let new = entry.material, old = before[new.id]
                     if let old, !old.isGone, old.entry == entry { continue }
                     try database.write("INSERT OR REPLACE INTO material VALUES(?, ?, ?, 0)",
                                        [.text(new.id), .text(entry.stamp), .bytes(try encoder.encode(new))])
-                    guard let old else { try note(.added, new.id, new.revision); continue }
+                    guard let old = old ?? texts[new.revision] ?? places[new.local] else { try note(.added, new.id, new.revision); continue }
                     let was = old.entry.material
                     // A file can be away for a while, as with a disk that was not connected. That makes it nothing new.
-                    if old.isGone { try note(was.revision == new.revision ? .granted : .revised, new.id, new.revision); continue }
+                    if old.isGone || was.id != new.id {
+                        if was.revision != new.revision { try note(.revised, new.id, new.revision) }
+                        else if new.isOpen { try note(.granted, new.id, new.revision) }
+                        if !new.isOpen { try note(.withdrawn, new.id, new.revision) }
+                        continue
+                    }
                     if was.revision != new.revision { try note(.revised, new.id, new.revision) }
                     if was.isOpen != new.isOpen || was.permission != new.permission {
                         let isLess = was.isOpen && !new.isOpen || was.isOpen == new.isOpen && was.permission == .cloudModel
                         try note(isLess ? .withdrawn : .granted, new.id, new.revision)
                     }
                 }
-                let present = Set(entries.map(\.material.id))
                 for id in before.keys.sorted() where !present.contains(id) && before[id]?.isGone == false {
                     try database.write("UPDATE material SET gone = 1 WHERE id = ?", [.text(id)])
                     try note(.removed, id, nil)

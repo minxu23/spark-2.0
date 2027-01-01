@@ -82,4 +82,22 @@ struct MaterialTests {
         #expect(throws: RecordMirror.Refusal.self) { try mirror.follow([:]) }
         #expect(try mirror.records() == [".flags": Data("2".utf8)])
     }
+
+    @Test func whatWasThereBeforeAGreatLossIsKept() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appending(path: "r.sqlite3"), mirror = RecordMirror(file), much = Data(repeating: 7, count: 100)
+        func aside() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.contains(".before-") }.sorted() }
+        try mirror.follow(["": much, ".annotations.a": much, ".bindings": much])
+        try mirror.follow(["": much, ".bindings": much + much])
+        #expect(try aside().isEmpty)
+        // Started anew with nothing but a little.
+        try mirror.follow(["": Data("[]".utf8), ".bindings": much + much], at: Date(timeIntervalSince1970: 1000))
+        let name = try #require(aside().first)
+        #expect(try RecordMirror(root.appending(path: name)).records()[""] == much)
+        #expect(try mirror.records()[""] == Data("[]".utf8))
+
+        try Data(repeating: 1, count: 5000).write(to: file)
+        try mirror.follow(["": much])
+        #expect(try mirror.records() == ["": much])
+    }
 }

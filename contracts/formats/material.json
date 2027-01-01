@@ -22,11 +22,13 @@
   },
   "directory": [
     {"name": "第一次只是起点", "before": null, "now": [{"id": "a", "revision": "r1"}], "changes": []},
-    {"name": "新增、改动和删除", "before": [{"id": "a", "revision": "r1"}, {"id": "b", "revision": "r1"}], "now": [{"id": "a", "revision": "r2"}, {"id": "c", "revision": "r1"}], "changes": ["a revised", "c added", "b removed"]},
+    {"name": "新增、改动和删除", "before": [{"id": "a", "revision": "r1"}, {"id": "b", "revision": "r1"}], "now": [{"id": "a", "revision": "r2"}, {"id": "c", "revision": "r3"}], "changes": ["a revised", "c added", "b removed"]},
     {"name": "改题目不算改动", "before": [{"id": "a", "revision": "r1"}], "now": [{"id": "a", "revision": "r1", "title": "新题目"}], "changes": []},
     {"name": "不再允许使用", "before": [{"id": "a", "revision": "r1"}], "now": [{"id": "a", "revision": "r1", "health": "withheld"}], "changes": ["a withdrawn"]},
     {"name": "只能留在本机", "before": [{"id": "a", "revision": "r1"}], "now": [{"id": "a", "revision": "r1", "permission": "localOnly"}], "changes": ["a withdrawn"]},
     {"name": "重新允许使用", "before": [{"id": "a", "revision": "r1", "permission": "readOnly"}], "now": [{"id": "a", "revision": "r1"}], "changes": ["a granted"]},
-    {"name": "离开后原样回来，不算新资料", "before": [{"id": "a", "revision": "r1"}, {"id": "b", "revision": "r1"}], "between": [{"id": "b", "revision": "r1"}], "now": [{"id": "a", "revision": "r1"}, {"id": "b", "revision": "r1"}], "changes": ["a removed", "a granted"]}
+    {"name": "离开后原样回来，不算新资料", "before": [{"id": "a", "revision": "r1"}, {"id": "b", "revision": "r1"}], "between": [{"id": "b", "revision": "r1"}], "now": [{"id": "a", "revision": "r1"}, {"id": "b", "revision": "r1"}], "changes": ["a removed", "a granted"]},
+    {"name": "离开后回来，已经不许使用", "before": [{"id": "a", "revision": "r1"}, {"id": "b", "revision": "r1"}], "between": [{"id": "b", "revision": "r1"}], "now": [{"id": "a", "revision": "r1", "health": "withheld"}, {"id": "b", "revision": "r1"}], "changes": ["a removed", "a withdrawn"]},
+    {"name": "换了位置或刚有编号，不算新资料", "before": [{"id": "a", "revision": "r1"}], "now": [{"id": "b", "revision": "r1"}, {"id": "c", "revision": "r2"}], "changes": ["b granted", "c added", "a removed"]}
   ]
 }
