@@ -27,6 +27,12 @@ import Observation
         public let errorDescription: String?
     }
 
+    /// Refused before anything was sent, by a limit of the app that carries the request.
+    public struct Unsent: LocalizedError, Equatable {
+        public let errorDescription: String?
+        public init(errorDescription: String?) { self.errorDescription = errorDescription }
+    }
+
     private(set) var saved = Saved()
     @ObservationIgnored private var file: URL?
     /// Held for requests that are on their way. Most of it comes back.
@@ -171,7 +177,7 @@ import Observation
             let answer: (data: Data, status: Int)
             do { answer = try await load(request) } catch {
                 // What may have left the phone may be paid for in full.
-                let isUnsent = (error as? URLError).map { Spending.unsent.contains($0.code) } ?? false
+                let isUnsent = error is Spending.Unsent || (error as? URLError).map { Spending.unsent.contains($0.code) } ?? false
                 await self.settle(isUnsent ? 0 : asked.held, for: asked.held, of: day, estimate: !isUnsent, assumed: !isUnsent && !asked.price.isKnown, now: now())
                 throw error
             }

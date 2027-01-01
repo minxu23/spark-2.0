@@ -40,9 +40,18 @@ struct OrganizeRequest: Equatable {
         return request
     }
 
+    /// The one source that a name means: the one called so, or the only one with it in its name. Nil for several.
+    static func resolve(_ source: String, among sources: [String]) -> String? {
+        if source.isEmpty { return "" }
+        if let same = sources.first(where: { $0.localizedCaseInsensitiveCompare(source) == .orderedSame }) { return same }
+        let near = sources.filter { $0.localizedCaseInsensitiveContains(source) }
+        return near.count == 1 ? near[0] : nil
+    }
+
     /// Never the whole library: without words or a source, only what the person had chosen before.
     static func matches(_ article: Article, words: String, source: String, selection: Set<String>) -> Bool {
         if words.isEmpty, source.isEmpty { return selection.contains(article.id) }
-        return (source.isEmpty || article.source.localizedCaseInsensitiveContains(source)) && (words.isEmpty || article.shelfMatch(words))
+        return (source.isEmpty || article.source == source) && (words.isEmpty || article.shelfMatch(words))
     }
+
 }

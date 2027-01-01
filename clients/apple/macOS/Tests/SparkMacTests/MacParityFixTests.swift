@@ -125,4 +125,11 @@ import Testing
         workspace.undoOrganization()
         #expect(workspace.later == [one.id])
     }
+
+    @Test func aPartOfANameMeansOneSourceOrNone() {
+        #expect(OrganizeRequest.resolve("ai", among: ["AI", "OpenAI Blog"]) == "AI")
+        #expect(OrganizeRequest.resolve("Blog", among: ["AI", "OpenAI Blog"]) == "OpenAI Blog")
+        #expect(OrganizeRequest.resolve("a", among: ["AI", "OpenAI Blog"]) == nil)
+        #expect(OrganizeRequest.resolve("", among: ["AI"]) == "")
+    }
 }

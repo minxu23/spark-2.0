@@ -1,12 +1,13 @@
 import SparkMobile
 import SwiftUI
+import os
 
 extension Workspace {
     /// What was read or clipped lately, as far as 「最近关注」 may send it. Only articles of this Mac's library.
     func focusReadings(now: Date = .now) -> [DeskFocus.Reading] {
         guard isLocal else { return [] }
         let since = now.addingTimeInterval(-DeskFocus.window)
-        let readable = articles.filter { !["报告", "简报", "随手记"].contains($0.kind) }
+        let readable = articles.filter(maySend)
         let opened = journal?.lastReadingDates(for: readable.map(\.id)) ?? [:]
         return readable.compactMap { article in
             let read = opened[article.id].flatMap { $0 >= since ? $0 : nil }
@@ -17,12 +18,17 @@ extension Workspace {
         }
     }
 
+    /// Not the person's own notes and reports, nor what was folded away or held back.
+    func maySend(_ article: Article) -> Bool {
+        !["报告", "简报", "随手记"].contains(article.kind) && !isFolded(article) && ResearchInspection.access(article) == .normal
+    }
+
     /// The person's own articles of the last year that name an institution in their source or title.
     func focusNaming(_ name: String, now: Date = .now) -> [DeskFocus.Reading] {
         guard isLocal else { return [] }
         let since = now.addingTimeInterval(-365 * 86_400)
         return articles.compactMap { article in
-            guard !["报告", "简报", "随手记"].contains(article.kind), let moment = article.meta.published ?? article.meta.collected ?? article.modified, moment >= since,
+            guard maySend(article), let moment = article.meta.published ?? article.meta.collected ?? article.modified, moment >= since,
                   article.source.localizedCaseInsensitiveContains(name) || article.title.localizedCaseInsensitiveContains(name) else { return nil }
             return .init(id: article.id, title: article.title, source: article.source, words: article.focusWords, moment: moment)
         }
@@ -38,8 +44,22 @@ extension Workspace {
         let choice = ModelChoice(provider: jobs.provider == .claude ? .anthropic : jobs.provider == .router ? .openRouter : .compatible,
                                  model: name, base: connection.base)
         return (.init(choice, key: key) { request in
-            let answer = try await ModelUsage.perform(connection, request: request, send: ModelConnection.send)
-            return (data: answer.0, status: answer.1)
+            // GitHub's search is no call of the model and stays out of its ledger.
+            if request.url?.host() == "api.github.com" {
+                let answer = try await ModelConnection.send(request)
+                return (data: answer.0, status: answer.1)
+            }
+            let sent = OSAllocatedUnfairLock(initialState: false)
+            do {
+                let answer = try await ModelUsage.perform(connection, request: request) {
+                    sent.withLock { $0 = true }
+                    return try await ModelConnection.send($0)
+                }
+                return (data: answer.0, status: answer.1)
+            } catch where !sent.withLock({ $0 }) && !(error is CancellationError) {
+                // The ledger refused, for a monthly limit or a missing price. Nothing left, so nothing is counted.
+                throw Spending.Unsent(errorDescription: error.localizedDescription)
+            }
         }, "")
     }
 
@@ -48,7 +68,8 @@ extension Workspace {
         guard isLocal, let found = focusModel().model else { return }
         let allowed: @MainActor () -> Bool = { [weak self] in self?.focusModel().model?.choice == found.choice }
         let quotes = focusReadings().filter(\.isMarked).prefix(12).flatMap { reading in
-            articles.first { $0.id == reading.id }.map { extracts($0).prefix(2).map { String($0.text.prefix(120)) } } ?? []
+            // Only what was marked in the text, never what the person wrote about it.
+            articles.first { $0.id == reading.id }.map { extracts($0).filter { $0.target != "reflection" }.prefix(2).map { String($0.text.prefix(120)) } } ?? []
         }
         desk.update(found, quotes: Array(quotes), readings: { [weak self] in self?.focusReadings() ?? [] }, stillAllowed: allowed)
         desk.updateOrgs(found, naming: { [weak self] in self?.focusNaming($0) ?? [] }, stillAllowed: allowed)
@@ -56,7 +77,13 @@ extension Workspace {
 }
 
 extension Article {
-    var focusWords: String { summary.isEmpty ? sections.first ?? "" : summary }
+    /// The beginning of the article. Empty where that would be the person's own words.
+    var focusWords: String {
+        let words = summary.isEmpty ? sections.first ?? "" : summary
+        let own = excerpts.filter { $0.target == "reflection" }.map(\.text) + [remark]
+        let start = String(words.prefix(40))
+        return own.contains { !$0.isEmpty && !start.isEmpty && $0.contains(start) } ? "" : words
+    }
 }
 
 /// Kept beside the app's own data, never inside the library of the person. One for each library, so that two windows

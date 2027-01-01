@@ -25,7 +25,8 @@ extension ShelfPage {
             HStack { Spacer(); monthMenu(all) }
             ForEach(dates.keys.sorted(by:>),id:\.self) { date in
                 let entries = dates[date] ?? []
-                let unseen = entries.filter { ws.countsAsUnread($0) }
+                // Also those that a folded row stands for.
+                let unseen = sorted.filter { Calendar.current.startOfDay(for:$0.meta.published ?? $0.modified ?? .distantPast) == date && ws.countsAsUnread($0) }
                 let yesterday = Calendar.current.date(byAdding:.day,value:-1,to:day)
                 let label = date == Calendar.current.startOfDay(for:.distantPast) ? "日期未知" : date == day ? "今天" : date == yesterday ? "昨天" : ""
                 let parts = Calendar.current.dateComponents([.year,.month,.day],from:date)
