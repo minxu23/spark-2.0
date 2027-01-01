@@ -168,6 +168,52 @@ struct PodcastEditionTests {
         #expect(translations.isEmpty)
     }
 
+    @Test func cutOffOrUnreadableSummaryIsAskedAgain() async throws {
+        let edition = try PodcastEdition(body:"芯片供应增加。")
+        var chapters = 0, overviews = 0
+        let (overview,_) = try await edition.recap(progress:{_ in}) { task,part in
+            if task.contains("tldr") {
+                overviews += 1
+                if overviews == 1 { return #"{"tldr":"芯片供"# }
+                #expect(task.contains("上一次的回复"))
+            } else {
+                chapters += 1
+                if chapters == 1 { throw ModelConnection.Truncated() }
+            }
+            return try await Self.mock(task,part)
+        }
+        #expect(chapters == 2 && overviews == 2)
+        #expect(overview.tldr == "芯片供应增加")
+    }
+
+    @Test func summaryGivesUpAfterTwoCutOffReplies() async throws {
+        let edition = try PodcastEdition(body:"芯片供应增加。")
+        var calls = 0
+        await #expect(throws:ModelConnection.Truncated.self) {
+            _ = try await edition.recap(progress:{_ in}) { _,_ in calls += 1; throw ModelConnection.Truncated() }
+        }
+        #expect(calls == 2)
+    }
+
+    @Test func cutOffTranslationBatchIsSplit() async throws {
+        let edition = try PodcastEdition(body:"First.\n\nSecond.")
+        let lines = try await edition.translations(store:nil,progress:{_ in}) { task,part in
+            let batch = try JSONDecoder().decode([String:String].self,from:Data(part.utf8))
+            if batch.count > 1 { throw ModelConnection.Truncated() }
+            return try await Self.mock(task,part)
+        }
+        #expect(lines == ["译文 First.","译文 Second."])
+    }
+
+    @Test func modelReplyIsCheckedBeforeItIsRead() throws {
+        let cut = Data(#"{"choices":[{"finish_reason":"length","message":{"content":""}}]}"#.utf8)
+        #expect(throws:ModelConnection.Truncated.self) { try ModelConnection.jsonReply(cut,provider:.router) }
+        let claude = Data(#"{"stop_reason":"max_tokens","content":[{"type":"text","text":"{"}]}"#.utf8)
+        #expect(throws:ModelConnection.Truncated.self) { try ModelConnection.jsonReply(claude,provider:.claude) }
+        let wrapped = Data(#"{"choices":[{"finish_reason":"stop","message":{"content":"结果如下：{\"text\":\"好\"}"}}]}"#.utf8)
+        #expect(try ModelConnection.jsonReply(wrapped,provider:.router) == #"{"text":"好"}"#)
+    }
+
     @Test func resumeAfterBadBatch() async throws {
         let edition = try PodcastEdition(body:"A.\n\nB.")
         let loc = try LibraryLocation(WorkflowTests().root())

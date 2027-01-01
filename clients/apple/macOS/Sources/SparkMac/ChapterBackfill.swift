@@ -178,6 +178,7 @@ extension LibraryJobs {
                 catch is LibraryWriter.Conflict { issue = "有文件冲突，已跳过。" }
                 catch is LibraryIssue { issue = "有资料变化，已跳过。" }
                 catch is DecodingError { issue = "有回复格式异常，已跳过。" }
+                catch is ModelConnection.Truncated { issue = "有回复过长被截断，已跳过。" }
                 catch { issue = EpisodeWriter.summaryFailure(error); break }
             }
             if written > 0 {
