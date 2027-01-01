@@ -4,13 +4,14 @@ import Testing
 
 @MainActor struct BrainStageOverlapTests {
     typealias P = ResearchPipeline
+    struct Offline: Error {}
     struct Run: Equatable { let markdown:String; let notes:[String]; let calls:Int }
 
     /// Answers arrive in reverse order of sending, so any merge by arrival shows.
-    private func run(width:Int) async throws -> (Run, peaks:[String:Int]) {
+    private func run(width:Int, failing:P.Stage? = nil) async throws -> (Run, peaks:[String:Int], sends:Int) {
         let corpus = try ResearchCorpus([.init(title:"运行记录",paragraphs:(1...27).map { "样本\($0)功耗下降。"+String(repeating:"背景资料",count:500) })])
         let p = P(question:"能耗",corpus:corpus,limit:200,chapterLimit:2,tracking:true,policy:.atomic)
-        var active = [String:Int](), peaks = [String:Int](), sent = 0
+        var active = [String:Int](), peaks = [String:Int](), sent = 0, intros = 0
         let team = P.Team(research:"r",author:"a",critic:"c",editor:"e")
         let claims = ["C1.1","C1.2","C1.3","C2.1","C2.2","C2.3"]
         func passages(_ context:String) -> [Int] { context.matches(of:/\[E(\d+)\] 资料/).compactMap { Int($0.1) } }
@@ -46,16 +47,37 @@ import Testing
             default: throw ResearchFailure("停在签发前")
             }
         }
-        let report = try await p.runTeam(team,parallelBatches:width > 1,batchWidth:width,send:{ _,req in
+        var broken = failing
+        let send: P.SendRequest = { _,req in
             let stage = req.stage.rawValue
             active[stage,default:0] += 1
             peaks[stage] = max(peaks[stage] ?? 0,active[stage]!)
             sent += 1
+            // The intro reply is refused on purpose and so is asked again on resume.
+            if req.stage == .summary { intros += 1 }
             try await Task.sleep(for:.milliseconds(max(1,120-sent*3)))
             active[stage]! -= 1
+            if req.stage == broken { broken = nil; throw Offline() }
             return try answer(req)
-        })
-        return (Run(markdown:report.markdown,notes:report.versions?.log ?? [],calls:p.calls),peaks)
+        }
+        func once() async throws -> P.Report {
+            try await p.runTeam(team,parallelBatches:width > 1,batchWidth:width,send:send)
+        }
+        let report: P.Report
+        if failing == nil { report = try await once() }
+        else {
+            await #expect(throws:Offline.self) { _ = try await once() }
+            report = try await once()
+        }
+        return (Run(markdown:report.markdown,notes:report.versions?.log ?? [],calls:p.calls),peaks,sent - intros)
+    }
+
+    /// One lost request must cost one resend, not the answers of its siblings.
+    @Test(arguments:[P.Stage.challenge,.write,.consistency,.review,.revise,.recheck])
+    func aStoppedRunResumesWithoutPayingTwice(_ stage:P.Stage) async throws {
+        let clean = try await run(width:4), resumed = try await run(width:4,failing:stage)
+        #expect(resumed.sends == clean.sends + 1)
+        #expect(resumed.0.markdown == clean.0.markdown)
     }
 
     @Test func everyIndependentStageGivesTheSameResultWhenRunTogether() async throws {

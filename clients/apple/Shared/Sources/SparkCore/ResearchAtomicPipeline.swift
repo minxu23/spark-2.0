@@ -512,10 +512,15 @@ extension ResearchPipeline {
         }
         stream.readDraft(draft)
         if !front.summary.isEmpty && !front.insights.isEmpty { stream.completeDraft() }
-        let later: [[AtomicCounterBatchReply.RawCounter]] = try await independent(Array(groups.indices.dropFirst()), update:{ _ in }) {
-            try await readCounters($0)
+        // In order, each read is kept at once, so a later failure loses nothing shown.
+        if overlapBatches {
+            let later: [[AtomicCounterBatchReply.RawCounter]] = try await independent(Array(groups.indices.dropFirst()), update:{ _ in }) {
+                try await readCounters($0)
+            }
+            for found in later { keep(found) }
+        } else {
+            for i in groups.indices.dropFirst() { keep(try await readCounters(i)) }
         }
-        for found in later { keep(found) }
         let counterMap = Dictionary(uniqueKeysWithValues:counterCards.map { ($0.id,$0) })
         var routes = try await routeCounters(counterCards,to:allItems,bank:bank,ask:ask,progress:progress)
 
