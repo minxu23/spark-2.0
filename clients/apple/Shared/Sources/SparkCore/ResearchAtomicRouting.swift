@@ -1,6 +1,12 @@
 import Foundation
 
 extension ResearchPipeline {
+    static func verdictBatches<T>(_ packets:[[T]], width:Int) -> [[T]] {
+        packets.flatMap { packet in
+            stride(from:0,to:packet.count,by:width).map { Array(packet[$0..<min($0+width,packet.count)]) }
+        }
+    }
+
     private struct CounterRouteReply: Decodable {
         struct Entry: Decodable {
             let cardID: String
@@ -37,7 +43,7 @@ extension ResearchPipeline {
                         逐张判断本批 X 反证可能改变哪些 C 判断。包括共同前提、跨章推论、同源重复和适用条件。
                         每个 X 恰好一行，可给多个相关 C。看似无关也选最接近的判断交给审阅者，不得自行结案。
                         仅返回 {"routes":[{"cardID":"X1","claims":["C1.1"]}]}。
-                        """,context,ask,progress,detail:"分配反证",jsonSchema:schema) { raw in
+                        """,context,ask,progress,detail:"分配反证",counterIDs:packet.map(\.id),jsonSchema:schema) { raw in
                         let reply = try proseAnswer(CounterRouteReply.self,raw)
                         try Journal.checkTargets(reply.routes.map(\.cardID),expected:packet.map(\.id))
                         guard reply.routes.allSatisfy({ !$0.claims.isEmpty && Set($0.claims).isSubset(of:permitted) }) else {

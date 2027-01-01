@@ -49,7 +49,7 @@ extension ResearchPipeline {
             byAnchor = lookup
         }
 
-        static func splitSentences(_ text: String) -> [(offset: Int, text: String)] {
+        public static func splitSentences(_ text: String) -> [(offset: Int, text: String)] {
             guard !text.isEmpty else { return [] }
             let chars = Array(text)
             var result = [(offset: Int, text: String)]()

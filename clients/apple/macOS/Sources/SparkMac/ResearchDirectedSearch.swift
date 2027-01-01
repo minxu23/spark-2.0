@@ -88,6 +88,7 @@ extension ResearchRetrieval {
                 let access = accessTerms(questions + plan)
                 if !access.isEmpty {
                     lanes.append(try index.questionTitles(access,limit:16))
+                    lanes.append(try await index.search(query,terms:access,limit:16,rerank:8,explicitTerms:true))
                 }
             }
             if round < 2 {

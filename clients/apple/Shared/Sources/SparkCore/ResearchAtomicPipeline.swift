@@ -37,6 +37,7 @@ extension ResearchPipeline {
         let analysis: String?
         let dependsOn: [Int]?
 
+        private enum Kind: String { case fact = "事实", opinion = "观点", hypothesis = "假设" }
         var classification: String? {
             let hasAnalysis = analysis?.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty == false
             if let analysisKind {
@@ -45,8 +46,8 @@ extension ResearchPipeline {
                 guard hasAnalysis, ["观点","假设"].contains(analysisKind) else { return nil }
                 return analysisKind
             }
-            guard let kind, ["事实","观点","假设"].contains(kind) else { return nil }
-            return hasAnalysis && kind == "事实" ? "观点" : kind
+            guard let kind, let legacy = Kind(rawValue:kind) else { return nil }
+            return hasAnalysis && legacy == .fact ? Kind.opinion.rawValue : legacy.rawValue
         }
     }
 
@@ -54,6 +55,33 @@ extension ResearchPipeline {
         let chapter: Int
         let title: String
         let paragraphs: [AtomicParagraphInput]
+        var malformed = [Int:String]()
+        var originalRows = [Int:String]()
+        var recoveredCards = [Int:Set<String>]()
+
+        func citedCards(_ index:Int) -> Set<String> {
+            recoveredCards[index] ?? Set(paragraphs[index].observations.flatMap(\.cardIDs))
+        }
+
+        mutating func retainOriginal(_ raw:String) throws {
+            guard !malformed.isEmpty else { return }
+            let payload = ResearchEnvelope.unique(raw) ?? raw
+            guard let object = try JSONSerialization.jsonObject(with:Data(payload.utf8)) as? [String:Any],
+                  let rows = object["paragraphs"] as? [Any], rows.count == paragraphs.count else {
+                throw ResearchFailure("无法还原错误段落的编号。")
+            }
+            for i in malformed.keys {
+                let bytes = try JSONSerialization.data(withJSONObject:rows[i],options:[.sortedKeys,.fragmentsAllowed])
+                originalRows[i] = String(decoding:bytes,as:UTF8.self)
+                // Free text and unknown fields must never grant access to another row's cards.
+                let row = rows[i] as? [String:Any]
+                let observations = row?["observations"] as? [Any] ?? []
+                recoveredCards[i] = Set(observations.flatMap { item -> [String] in
+                    let ids = (item as? [String:Any])?["cardIDs"] as? [Any] ?? []
+                    return ids.compactMap { $0 as? String }
+                })
+            }
+        }
         enum Keys: String, CodingKey { case chapter, title, paragraphs }
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy:Keys.self)
@@ -65,8 +93,17 @@ extension ResearchPipeline {
                 let decoder = try rows.superDecoder()
                 // Reserve the exact position so one malformed row cannot
                 // discard other rows or renumber downstream dependencies.
-                result.append((try? AtomicParagraphInput(from:decoder)) ??
-                    AtomicParagraphInput(kind:nil,analysisKind:nil,observations:[],analysis:nil,dependsOn:nil))
+                do { result.append(try AtomicParagraphInput(from:decoder)) }
+                catch let error as DecodingError {
+                    let keys: [CodingKey]
+                    switch error {
+                    case .keyNotFound(let key,let c): keys = c.codingPath + [key]
+                    case .typeMismatch(_,let c),.valueNotFound(_,let c),.dataCorrupted(let c): keys = c.codingPath
+                    @unknown default: keys = decoder.codingPath
+                    }
+                    malformed[result.count] = keys.map(\.stringValue).joined(separator:".")+" 字段缺失或类型错误"
+                    result.append(.init(kind:nil,analysisKind:nil,observations:[],analysis:nil,dependsOn:nil))
+                }
             }
             paragraphs = result
         }
@@ -221,7 +258,7 @@ extension ResearchPipeline {
                 Objection(evidence:$0.passage,issue:$0.summary,chapter:0,basis:bank.text(for:$0.anchors))
             })
         }
-        func buildUnit(id: String, section: Int, revision: Int, allowed: Set<String>, dependencies: [String], input: (kind: String, observations: [AtomicObservationInput], analysis: String?)) -> (unit: Unit, ungrounded: [String], proof: [[Int]])? {
+        func buildUnit(id: String, section: Int, revision: Int, allowed: Set<String>, dependencies: [String], input: (kind: String, observations: [AtomicObservationInput], analysis: String?)) -> (unit: Unit, ungrounded: [String], proof: [[ResearchVersions.SentenceAnchor]])? {
             let validObs = input.observations.compactMap { obs -> (text: String, cards: [AtomicFactCard])? in
                 let cleanText = obs.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 let bound = obs.cardIDs.compactMap { cardMap[$0] }
@@ -231,8 +268,8 @@ extension ResearchPipeline {
             }
             guard !validObs.isEmpty, validObs.count == input.observations.count,
                   ["事实","观点","假设"].contains(input.kind) else { return nil }
-            var proof = [[Int]]()
-            func appendProof(_ text: String, _ sources: [Int]) {
+            var proof = [[ResearchVersions.SentenceAnchor]]()
+            func appendProof(_ text: String, _ sources: [ResearchVersions.SentenceAnchor]) {
                 let count = text.split(whereSeparator: { "。；！？\n".contains($0) })
                     .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
                 proof += Array(repeating: sources, count: count)
@@ -250,7 +287,7 @@ extension ResearchPipeline {
                 ungrounded += bad
                 if SentenceBank.reversesDirection(entry.text, against: boundTexts) { ungrounded.append("方向相反") }
                 obsTexts.append(entry.text)
-                appendProof(entry.text, Set(entry.cards.map(\.passage)).sorted())
+                appendProof(entry.text, entry.cards.flatMap(\.anchors))
                 for card in entry.cards {
                     allPassages.insert(card.passage)
                     for a in card.anchors where anchorSeen.insert(a).inserted { allAnchors.append(a) }
@@ -260,7 +297,7 @@ extension ResearchPipeline {
             let finalAnalysis = (cleanAnalysis?.isEmpty == false) ? cleanAnalysis : nil
             if let finalAnalysis {
                 guard input.kind != "事实", !finalAnalysis.contains("[E") else { return nil }
-                appendProof(finalAnalysis, allPassages.sorted())
+                appendProof(finalAnalysis, allAnchors)
                 ungrounded += SentenceBank.ungroundedNumbers(in: finalAnalysis, against: allSourceTexts)
             }
             let combined = (obsTexts + (finalAnalysis.map { [$0] } ?? [])).map { fragment in
@@ -286,7 +323,7 @@ extension ResearchPipeline {
 
         var parts = [Part]()
         var numericIssues = [String:[String]]()
-        var bindings = [String:[[Int]]]()
+        var bindings = [String:[[ResearchVersions.SentenceAnchor]]]()
         var claimCards = [String:[AtomicFactCard]]()
 
         // Only local structural defects are retried here. Numerical and
@@ -298,9 +335,13 @@ extension ResearchPipeline {
                 return "dependsOn 只能指向本批此前的必要前提，无依赖用空数组。"
             }
             guard !para.observations.isEmpty else { return "observations 缺失。" }
+            func substantive(_ text:String) -> Bool { text.contains { $0.isLetter || $0.isNumber } }
+            if let analysis = para.analysis, !analysis.isEmpty && !substantive(analysis) {
+                return "analysis 需要有效的推论或 null。"
+            }
             for (j,entry) in para.observations.enumerated() {
                 let field = "observations[\(j)]"
-                if entry.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || entry.text.contains("[E") {
+                if !substantive(entry.text) || entry.text.contains("[E") {
                     return field + ".text 须有观测原文且不写引文编号。"
                 }
                 if entry.cardIDs.isEmpty || !Set(entry.cardIDs).isSubset(of:allowed) {
@@ -319,7 +360,7 @@ extension ResearchPipeline {
                 let facts = group.facts.map { $0.rendered(using:bank) }.joined(separator:"\n")
                 let counters = group.counters.map { $0.rendered(using:bank) }.joined(separator:"\n")
                 let context = "原子证据卡\n" + facts + (counters.isEmpty ? "" : "\n独立反证，写出适用边界，勿将 X 当作 F 引用\n" + counters)
-                let offset = parts.last?.number == number ? parts.last?.items.count ?? 0 : 0
+                let offset = parts.first(where:{ $0.number == number })?.items.count ?? 0
                 let assignment = offset == 0 ? "形成相互衔接的判断" : "补充新的对照与边界，勿重复本章已写结论"
                 let instructions = """
                 \(direction)
@@ -329,8 +370,9 @@ extension ResearchPipeline {
                 结论式标题，建议每批 3 至 5 段。仅输出 {"chapter":\(number),"title":"结论式标题","paragraphs":[{"observations":[{"text":"事实观测。","cardIDs":["F1"]}],"analysis":"有边界的推论。","analysisKind":"观点","dependsOn":[]}]}。
                 """
                 let reply = try await request(.write,instructions,context,ask,progress,
-                    detail:"原子组装第\(number)章", jsonSchema:AtomicSchemas.chapter) { raw in
-                    let parsed = try proseAnswer(AtomicChapterReply.self,raw)
+                    detail:"原子组装第\(number)章", counterIDs:group.counters.map(\.id),jsonSchema:AtomicSchemas.chapter) { raw in
+                    var parsed = try proseAnswer(AtomicChapterReply.self,raw)
+                    try parsed.retainOriginal(raw)
                     guard parsed.chapter == number, !parsed.paragraphs.isEmpty else { throw ResearchFailure("章号有误或缺少段落。") }
                     try Self.checkHeadings([parsed.title])
                     return parsed
@@ -339,17 +381,24 @@ extension ResearchPipeline {
                 for (j,initial) in reply.paragraphs.enumerated() {
                     let id = "C\(number).\(offset+j+1)"
                     var para = initial
-                    if let reason = defect(initial,allowed:allowed,number:j+1) {
+                    if let reason = reply.malformed[j] ?? defect(initial,allowed:allowed,number:j+1) {
                         let encoder = JSONEncoder()
                         encoder.outputFormatting = [.sortedKeys,.withoutEscapingSlashes]
-                        let old = String(decoding:try encoder.encode(initial),as:UTF8.self)
+                        let fallback = try encoder.encode(initial)
+                        let old = reply.originalRows[j] ?? String(decoding:fallback,as:UTF8.self)
+                        let originalIDs = reply.citedCards(j).intersection(allowed)
+                        let neighbours = Set(reply.paragraphs.indices.filter { $0 != j }.flatMap { reply.citedCards($0) })
+                        let scoped = originalIDs.isEmpty ? (allowed.count == 1 ? allowed : allowed.subtracting(neighbours)) : originalIDs
+                        guard !scoped.isEmpty else { throw ResearchFailure(id+" 缺少本段可独立使用的原句。") }
+                        let repairCards = group.facts.filter { scoped.contains($0.id) }.map { $0.rendered(using:bank) }
+                        let repairContext = "待修段\n"+old+"\n仅可使用以下事实卡\n"+repairCards.joined(separator:"\n")
                         let fix = "只修复第\(j+1)段，paragraphs 只返回此一段。保留原段号语义。错误字段：" + reason
                         let repair = try await request(.write,instructions+"\n"+fix,
-                            "待修段\n"+old+"\n"+context,ask,progress,detail:"修复段落 "+id,jsonSchema:AtomicSchemas.chapter) { raw in
+                            repairContext,ask,progress,detail:"修复段落 "+id,jsonSchema:AtomicSchemas.chapter) { raw in
                             let change = try proseAnswer(AtomicChapterReply.self,raw)
                             guard change.chapter == number, change.paragraphs.count == 1,
                                   let replacement = change.paragraphs.first else { throw ResearchFailure(fix) }
-                            if let problem = defect(replacement,allowed:allowed,number:j+1) {
+                            if let problem = defect(replacement,allowed:scoped,number:j+1) {
                                 throw ResearchFailure(id+" "+problem)
                             }
                             return replacement
@@ -370,34 +419,38 @@ extension ResearchPipeline {
                     let cardIDs = Set(para.observations.flatMap(\.cardIDs))
                     claimCards[id] = cardIDs.sorted().compactMap { cardMap[$0] }
                 }
-                if parts.last?.number == number { parts[parts.count-1].items += units }
+                if let i = parts.firstIndex(where:{ $0.number == number }) { parts[i].items += units }
                 else { parts.append(Part(number:number,task:task,title:reply.title,items:units)) }
             }
+            parts.sort { $0.number < $1.number }
             stream.written(parts)
         }
 
         // Interleave on one local model. No concurrent mutation of the journal.
         // The first blind read sees no draft. Later blind reads use the same
         // original-only input after the draft checkpoint, before any verdict.
-        var early = Set<String>()
+        var early = [Int:Set<String>]()
         for i in groups.indices {
             try await readFacts(i)
             if i == 0 { try await challenge(i) }
-            let first = factCards.filter { $0.chapter == 1 }
-            if early.isEmpty, i+1 < groups.count, first.count >= 6,
-               Set(first.map(\.passage)).count >= 4 {
-                try await write(1,cards:first)
-                early = Set(first.map(\.id))
+            guard i+1 < groups.count else { continue }
+            for number in 1...tasks.count where early[number] == nil {
+                let ready = factCards.filter { $0.chapter == number }
+                guard ready.count >= 6, Set(ready.map(\.passage)).count >= 4 else { continue }
+                try await write(number,cards:ready)
+                early[number] = Set(ready.map(\.id))
+                break
             }
         }
         guard !factCards.isEmpty else { throw ResearchFailure("没有提取出可定位的证据，无法据此写作。") }
         for number in 1...tasks.count {
             let assigned = factCards.filter { $0.chapter == number }
-            let batch = (assigned.isEmpty ? factCards : assigned).filter { number != 1 || !early.contains($0.id) }
+            let batch = (assigned.isEmpty ? factCards : assigned).filter { early[number]?.contains($0.id) != true }
             if !batch.isEmpty { try await write(number,cards:batch) }
         }
 
         let allItems = parts.flatMap(\.items)
+        stream.bodyComplete()
         var front = Self.draftFront(parts,question:question)
         if groups.count > 1 {
             do {
@@ -412,9 +465,10 @@ extension ResearchPipeline {
         journal.versions.append(draft)
         try remember(draft)
         stream.readDraft(draft)
+        if !front.summary.isEmpty && !front.insights.isEmpty { stream.completeDraft() }
         for i in groups.indices.dropFirst() { try await challenge(i) }
         let counterMap = Dictionary(uniqueKeysWithValues:counterCards.map { ($0.id,$0) })
-        let routes = try await routeCounters(counterCards,to:allItems,bank:bank,ask:ask,progress:progress)
+        var routes = try await routeCounters(counterCards,to:allItems,bank:bank,ask:ask,progress:progress)
 
 
         // Every packet carries the original bindings. Review packets may split by
@@ -423,7 +477,7 @@ extension ResearchPipeline {
         func render(_ item: Unit) -> String {
             let links = bindings[item.id] ?? []
             let rows = zip(Self.clauses(item), links).map { text, ids in
-                text + " ← " + ids.map { "E\($0)" }.joined(separator: ",")
+                text + " ← " + ids.map { "E\($0.passage)#S\($0.sentence)" }.joined(separator: ",")
             }
             let quotes = (item.anchors ?? []).map {
                 "E\($0.passage)#S\($0.sentence) " + (bank.byAnchor[$0]?.text ?? "")
@@ -431,20 +485,25 @@ extension ResearchPipeline {
             return (["\(item.id)【\(item.kind)】\(item.text)"] + rows + quotes).joined(separator: "\n")
         }
 
+        var formerReasons = [String:[String:String]]()
         func inspect(_ batch: [Unit], stage: Stage, previous: [String:String] = [:]) async throws -> [Verdict] {
             let body = batch.map { item in
                 render(item) + (previous[item.id].map { "\n原异议与旧判断：" + $0 } ?? "")
             }.joined(separator: "\n")
             let targets = Set(batch.map(\.id))
             let relevant = counterCards.filter { !targets.isDisjoint(with:routes[$0.id] ?? []) }
-            let groups = try Self.packets(relevant,room:22000-body.count) { $0.rendered(using:bank) }
-            let width = max(1,44/batch.count)
-            let packets = groups.flatMap { packet in
-                stride(from:0,to:packet.count,by:width).map { Array(packet[$0..<min($0+width,packet.count)]) }
+            func counterText(_ card: AtomicCounterCard) -> String {
+                let priorNotes = batch.compactMap { item in
+                    formerReasons[item.id]?[card.id].map { item.id+" 原异议 "+$0 }
+                }
+                return ([card.rendered(using:bank)]+priorNotes).joined(separator:"\n")
             }
+            let groups = try Self.packets(relevant,room:22500-body.count,render:counterText)
+            let width = max(1,44/batch.count)
+            let packets = Self.verdictBatches(groups,width:width)
             var replies = [String:[Verdict]]()
             for packet in packets.isEmpty ? [[]] : packets {
-                let counters = packet.map { $0.rendered(using: bank) }.joined(separator: "\n")
+                let counters = packet.map(counterText).joined(separator: "\n")
                 let expected = Set(packet.map(\.id))
                 let values: [Verdict] = try await request(stage, """
                     \(direction)
@@ -453,7 +512,7 @@ extension ResearchPipeline {
                     addressed 表示已明确处理，unclosed 表示未解决，irrelevant 仅适用于不涉及该判断且有具体理由的反证。
                     返回 {"reviews":[{"id":"C1.1","observationsSupported":true,"reason":"具体理由","counterStatus":[{"cardID":"X1","status":"addressed","reason":"理由"}]}]}。
                     """, body + "\n反证\n" + counters, ask, progress, detail: "逐项核对 " + batch.map(\.id).joined(separator: "、"),
-                    jsonSchema: AtomicSchemas.review) { raw in
+                    counterIDs:packet.map(\.id),jsonSchema: AtomicSchemas.review) { raw in
                     let reply = try proseAnswer(AtomicReviewReply.self, raw)
                     try Journal.checkTargets(reply.reviews.map(\.id), expected: batch.map(\.id))
                     for row in reply.reviews {
@@ -479,9 +538,7 @@ extension ResearchPipeline {
         func reviewBatches(_ items: [Unit], stage: Stage, old: [String:String] = [:]) async throws {
             let packets = try Self.packets(items,room:12000,render:{ render($0) + (old[$0.id] ?? "") })
             let width = counterCards.isEmpty ? 10 : 3
-            let batches = packets.flatMap { packet in
-                stride(from:0,to:packet.count,by:width).map { Array(packet[$0..<min($0+width,packet.count)]) }
-            }
+            let batches = Self.verdictBatches(packets,width:width)
             for group in batches {
                 do {
                     let rows = try await inspect(group, stage: stage, previous: old)
@@ -503,19 +560,50 @@ extension ResearchPipeline {
         var prior = [String:String]()
         do {
             try await reviewBatches(allItems, stage: .review)
+            // An objection routed to a neighbour may have changed this claim.
+            // Retain those exact pairs when edits regroup the reviewed rows.
+            for (id,verdict) in decisions {
+                for relation in verdict.counterStatus where relation.status != "irrelevant" {
+                    routes[relation.cardID,default:[]].insert(id)
+                    formerReasons[id,default:[:]][relation.cardID] = relation.reason
+                }
+            }
             let targets = allItems.filter { decisions[$0.id] != nil && needsRepair($0) }
             func issue(_ item: Unit) -> String {
-                let checks = decisions[item.id]?.counterStatus ?? []
-                let notes = checks.filter { $0.status == "unclosed" }.compactMap { counterMap[$0.cardID]?.rendered(using: bank) }
                 let numeric = numericIssues[item.id]?.joined(separator:",") ?? ""
                 let scope = item.kind == "事实" ? "核对是否混入二手转述或推论。二手材料必须明确归属并将分析标为观点或假设。" : ""
-                return ([item.id + " " + item.text, decisions[item.id]?.reason ?? "", numeric, scope] + notes).joined(separator:"\n")
+                return ([item.id + " " + item.text, decisions[item.id]?.reason ?? "", numeric, scope]).joined(separator:"\n")
             }
-            for batch in try Self.packets(targets, room: 19000, render: { item in
-                issue(item) + (claimCards[item.id] ?? []).map { $0.rendered(using: bank) }.joined(separator:"\n")
-            }) {
-                let repairInput = batch.map { item in
-                    issue(item) + "\n可用依据\n" + (claimCards[item.id] ?? []).map { $0.rendered(using: bank) }.joined(separator:"\n")
+            struct RevisionInput {
+                let id, text: String
+                let counters: [String]
+            }
+            var inputs = [RevisionInput]()
+            for item in targets {
+                let base = issue(item) + "\n可用依据\n" + (claimCards[item.id] ?? []).map {
+                    $0.rendered(using:bank)
+                }.joined(separator:"\n")
+                let open = (decisions[item.id]?.counterStatus ?? []).filter { $0.status == "unclosed" }
+                func detail(_ row: AtomicReviewReply.CounterCheck) -> String {
+                    row.reason + "\n" + (counterMap[row.cardID]?.rendered(using:bank) ?? "")
+                }
+                let groups = try Self.packets(open,room:20000-base.count,render:detail)
+                for group in groups.isEmpty ? [[]] : groups {
+                    inputs.append(.init(id:item.id,text:([base]+group.map(detail)).joined(separator:"\n"),
+                                        counters:group.map(\.cardID)))
+                }
+            }
+            var plans = [[RevisionInput]]()
+            for group in try Self.packets(inputs,room:20500,render: { $0.text }) {
+                // Never issue two simultaneous drafts for the same target.
+                if Set(group.map(\.id)).count == group.count { plans.append(group) }
+                else { plans += group.map { [$0] } }
+            }
+            for batch in plans {
+                let repairInput = batch.map { input in
+                    let latest = parts.flatMap(\.items).first { $0.id == input.id }
+                    guard prior[input.id] != nil, let latest else { return input.text }
+                    return input.text + "\n延续上批修改，保留此前已处理的限制\n" + latest.proof
                 }.joined(separator:"\n")
                 let repairs: [AtomicRepairReply.Edit]
                 do {
@@ -523,7 +611,7 @@ extension ResearchPipeline {
                         \(direction)
                         仅修订所列目标。只能引用该条列出的 F 号。仅写观测时 analysisKind 填无，analysis 为 null。含推论时填观点或假设。无法解决时不返回该项。
                         {"edits":[{"id":"C1.1","analysisKind":"观点","observations":[{"text":"修正后观测。","cardIDs":["F1"]}],"analysis":"收窄后的推断。"}]}
-                        """, repairInput, ask, progress, detail: "一次定向修订", jsonSchema: AtomicSchemas.repair) { raw in
+                        """, repairInput, ask, progress, detail: "定向修订", counterIDs:batch.flatMap(\.counters),jsonSchema: AtomicSchemas.repair) { raw in
                         let values = try proseAnswer(AtomicRepairReply.self, raw).edits
                         let ids = Set(values.map(\.id))
                         guard ids.count == values.count, ids.isSubset(of: batch.map(\.id)) else {
@@ -539,11 +627,12 @@ extension ResearchPipeline {
                     let correction = edit.paragraph
                     guard let kind = correction.classification else { continue }
                     let allowed = Set((claimCards[item.id] ?? []).map(\.id))
-                    guard let rebuilt = buildUnit(id: item.id, section: item.section, revision: item.revision + 1,
+                    guard defect(correction,allowed:allowed,number:1) == nil,
+                          let rebuilt = buildUnit(id: item.id, section: item.section, revision: item.revision + 1,
                                                  allowed: allowed, dependencies: kind == "事实" ? [] : item.dependencies,
                                                  input: (kind, correction.observations, correction.analysis)),
                           rebuilt.ungrounded.isEmpty, Self.substance(rebuilt.unit.text) != Self.substance(item.text) else { continue }
-                    prior[item.id] = issue(item)
+                    if prior[item.id] == nil { prior[item.id] = issue(item) }
                     decisions[item.id] = nil
                     numericIssues[item.id] = nil
                     bindings[item.id] = rebuilt.proof
@@ -553,8 +642,12 @@ extension ResearchPipeline {
             }
             let changed = draft.affected(by: Set(prior.keys))
             let recheck = parts.flatMap(\.items).filter { changed.contains($0.id) }
-            for item in recheck { decisions[item.id] = nil }
-            try await reviewBatches(recheck, stage: .recheck, old: prior)
+            var previous = prior
+            for item in recheck {
+                if previous[item.id] == nil { previous[item.id] = issue(item) }
+                decisions[item.id] = nil
+            }
+            try await reviewBatches(recheck, stage: .recheck, old: previous)
         } catch is EndOfPreview { throw EndOfPreview() }
           catch is CancellationError { throw CancellationError() }
           catch let failure as ResearchFailure where failure.invalidResponse {
@@ -598,13 +691,14 @@ extension ResearchPipeline {
                 }
                 journal.log.append(item.id + " · " + (verdict?.reason ?? "未收到完整核查"))
                 guard !unsupported, let groups = bindings[item.id] else { continue }
-                for (n, group) in groups.enumerated() {
+                for (n, anchors) in groups.enumerated() {
+                    let group = Set(anchors.map(\.passage)).sorted()
                     let spans = Dictionary(uniqueKeysWithValues: group.compactMap { id -> (Int,String)? in
                         guard let p = sources.originals[id] else { return nil }
                         return (id, ResearchArchive.fingerprint("passage", [p.text]))
                     })
                     proofs.append(.init(claim: item.id, signature: ResearchTrace.Support.key(graded),
-                        part: n+1, alternatives: [group], spans: spans))
+                        part: n+1, alternatives: [group], spans: spans, sentenceAnchors: anchors))
                 }
             }
         }
@@ -643,6 +737,13 @@ extension ResearchPipeline {
             if !signed { contestedNotes.append("标题或导读未通过交叉审阅，保留正文。") }
         }
         try Task.checkCancellation()
+        if !signed {
+            for s in finalParts.indices {
+                for i in finalParts[s].items.indices where finalParts[s].items[i].confidence == .verified {
+                    finalParts[s].items[i].confidence = nil
+                }
+            }
+        }
         let final = Self.assemble(finalParts, front: lead, status: signed ? .published : .partial,
                                   pending: contestedNotes, previous: draft)
         journal.signingComplete = signed
@@ -657,7 +758,7 @@ extension ResearchPipeline {
         }
         let claims = final.items.map { row in
             let title = final.sections.first { $0.number == row.section }?.title ?? (row.id.hasPrefix("S") ? "摘要" : "洞见")
-            return ResearchArchive.Claim(id: row.id, chapter: title, paragraph: row.line, pending: pending.contains(row.id) || (row.section == 0 && !signed))
+            return ResearchArchive.Claim(id: row.id, chapter: title, paragraph: row.line, pending: !signed || pending.contains(row.id))
         }
         let notes = "# 原子证据研究底稿\n\n"
             + factCards.map { $0.rendered(using: bank) }.joined(separator: "\n")

@@ -131,7 +131,7 @@ import Foundation
     func request<T>(_ stage: Stage, _ task: String, _ context: String,
                             _ ask: Ask, _ progress: Progress, detail: String = "",
                             formatHint: String = "", quoteGuide: (example:String, index:String, suffix:String)? = nil,
-                            finalReviewHint: String? = nil, jsonSchema: String? = nil, validate: (String) throws -> T) async throws -> T {
+                            finalReviewHint: String? = nil, counterIDs:[String]? = nil, jsonSchema: String? = nil, validate: (String) throws -> T) async throws -> T {
         let purpose = tracking ? "持续研究主题。围绕可证伪的假设跟踪累积证据，区分实测、作者解释和待验证推断。明确哪一条新证据会提高或降低信心，保留争议，不要求做项目决策。\n" : ""
         let prompt = """
         \(purpose)你是研究报告的\(stage.rawValue)人员。研究问题：\(question)
@@ -189,6 +189,7 @@ import Foundation
             if readingCheckpoint { throw EndOfPreview() }
             guard calls < limit else { throw ResearchFailure("已到 \(limit) 次调用上限。可调整预算后继续。") }
             var delivery = ResearchTrace.Delivery(stage:stage.rawValue, target:detail, context:context, passages:tracePassages)
+            delivery.counterIDs = counterIDs
             delivery.answered = false
             let deliveryIndex = trace.deliveries.count
             trace.deliveries.append(delivery)

@@ -1,4 +1,5 @@
 import Foundation
+import SparkCore
 
 extension ResearchRetrieval {
     /// The same source positions travel with the preview into the reading pool.
@@ -26,8 +27,7 @@ extension ResearchRetrieval {
             for passage in all {
                 try Task.checkCancellation()
                 let prose = ResearchIndex.prose(passage.text)
-                for raw in prose.split(whereSeparator: { "。！？\n".contains($0) }) {
-                    let text = raw.trimmingCharacters(in:.whitespacesAndNewlines)
+                for (_,text) in ResearchPipeline.SentenceBank.splitSentences(prose) {
                     guard text.count >= 9, !text.hasPrefix("#") else { continue }
                     let lower = text.lowercased()
                     guard !openings.contains(where: { lower.prefix(72).contains($0) }) else { continue }
@@ -37,8 +37,8 @@ extension ResearchRetrieval {
                     let strength = min(contrasting, 3)*3 + (number ? 2 : 0)
                     let rank = min(6,overlap)*4 + (passage == hit.passage ? 2 : 0) + min(4,strength)
                     let row = Sentence(text:text,passage:passage,relevance:rank,challenge:strength*2 + min(4,overlap)*3)
-                    if main == nil || rank > main!.relevance { main = row }
-                    if strength > 0 && (boundary == nil || row.challenge > boundary!.challenge) { boundary = row }
+                    if rank > (main?.relevance ?? -1) { main = row }
+                    if strength > 0 && row.challenge > (boundary?.challenge ?? -1) { boundary = row }
                 }
             }
             var chosen = [main,boundary].compactMap { $0 }

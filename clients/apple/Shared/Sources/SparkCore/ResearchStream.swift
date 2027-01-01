@@ -74,6 +74,8 @@ import Observation
         chapters = parts
         phase = .chapters
     }
+    func bodyComplete() { milestones.bodyMS = elapsed }
+    func completeDraft() { milestones.completeDraftMS = elapsed }
     func readDraft(_ version: ResearchVersions.Version) {
         if draft == nil { draft = version; milestones.draftMS = elapsed }
         candidate = version

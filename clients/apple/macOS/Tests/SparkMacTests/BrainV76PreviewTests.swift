@@ -15,4 +15,12 @@ struct BrainV76PreviewTests {
         #expect(ResearchRetrieval.accessTerms([.init(question:"原始数据能否独立复现",terms:["数据"])]).contains("unredacted"))
         #expect(ResearchRetrieval.accessTerms([.init(question:"风机成本",terms:["价格"])]).isEmpty)
     }
+
+    @Test func englishGreetingDoesNotSuppressTheExperiment() async throws {
+        let doc = ResearchRetrievalTests().article("test","Output","Welcome to this discussion. However, output failed to rise by 3.5% in the control group.")
+        let index = try await ResearchIndex.build([doc])
+        let hit = try #require(try await index.search("output",rerank:0).first)
+        let row = try ResearchRetrieval.CandidatePreview(hit,terms:["output"])
+        #expect(row.text.contains("3.5%") && !row.text.contains("Welcome"))
+    }
 }
