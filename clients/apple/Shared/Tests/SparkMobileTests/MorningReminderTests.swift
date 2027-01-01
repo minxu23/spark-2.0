@@ -54,4 +54,16 @@ struct MorningReminderTests {
         settings.endQuiet = end
         #expect(settings.reminderTime != nil)
     }
+
+    @Test func saysWhenItReminds() {
+        var settings = MorningPreferences()
+        #expect(settings.reminderWords == "每日 07:30 提醒。")
+        settings.frequency = "每周"
+        #expect(settings.reminderWords == "每周一 07:30 提醒。")
+        settings.endQuiet = Calendar.current.date(bySettingHour: 8, minute: 0, second: 0, of: .now)!
+        #expect(settings.reminderWords.contains("免打扰"))
+        settings.frequency = "手动"
+        #expect(settings.reminderWords.contains("手动"))
+        #expect(!settings.reminder)
+    }
 }

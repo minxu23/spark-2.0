@@ -22,6 +22,7 @@ struct ProjectsPage: View {
                     .task { jobs.review.visible = true }.onDisappear { if workspace.route.space != .review { jobs.review.visible = false } }
                 BrainWatchList(workspace: workspace, jobs: jobs, location: library.location, ids: recent, scope: BrainSubjectSettings.personal(library.location))
                     .id(library.generation).padding(.top, 16)
+                if let reminder = workspace.reminder { TrackingReminderForm(reminder: reminder).padding(.top, 8) }
             }
             PageHeading("长期项目")
             PageStatus(text: store.loaded ? "\(store.active.count) 个项目" : "") {

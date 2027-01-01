@@ -106,6 +106,9 @@ private struct ReviewPages: View {
             PassageLine(workspace: workspace, article: shown.article, extract: shown.extract, large: true)
             Text(shown.article.title + "，" + shown.article.dateLabel).font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 4)
         }
+        PageHeading("快速复盘")
+        kinds
+        ColumnLine(title: "回看之前的判断", detail: "选择时间范围，对照后来的资料") { make(.claims) }.padding(.top, 8)
         let reports = history
         if !reports.isEmpty {
             PageHeading(text: "最近报告") { PageLink("全部") { workspace.show(.page(.reports)) } }
@@ -154,20 +157,23 @@ private struct ReviewPages: View {
         workspace.articles.filter { $0.kind == "报告" }.sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }
     }
 
-    @ViewBuilder private var reports: some View {
+    private func make(_ kind: ReportDraft.Kind) {
+        if workspace.isLocal { workspace.makeReport(ReportDraft(kind, topic: kind == .topic ? facts.recent.first?.name ?? facts.topics.first?.name ?? "" : "")) }
+        else { workspace.previewTitle = kind.rawValue }
+    }
+
+    /// The four short ways to a report. 「概览」 has them as well, as on the phone.
+    private var kinds: some View {
         let kinds = ReportDraft.Kind.offered
-        Grid(horizontalSpacing: 14, verticalSpacing: 14) {
+        return Grid(horizontalSpacing: 14, verticalSpacing: 14) {
             ForEach([0, 2], id: \.self) { row in
-                GridRow {
-                    ForEach(kinds[row..<row + 2], id: \.self) { kind in
-                        ReportKindButton(kind: kind) {
-                            if workspace.isLocal { workspace.makeReport(ReportDraft(kind, topic: kind == .topic ? facts.recent.first?.name ?? facts.topics.first?.name ?? "" : "")) }
-                            else { workspace.previewTitle = kind.rawValue }
-                        }
-                    }
-                }
+                GridRow { ForEach(kinds[row..<row + 2], id: \.self) { kind in ReportKindButton(kind: kind) { make(kind) } } }
             }
         }.padding(.top, 10)
+    }
+
+    @ViewBuilder private var reports: some View {
+        kinds
         ReportKindButton(kind: .long) {
             if workspace.isLocal { workspace.makeReport(ReportDraft(.long)) }
             else { workspace.previewTitle = ReportDraft.Kind.long.rawValue }

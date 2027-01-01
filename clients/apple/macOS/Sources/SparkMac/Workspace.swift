@@ -238,6 +238,7 @@ final class Workspace {
                                  memory: MediaWindowCheck.requested ? nil : (defaults ?? .standard, "spark2.vault." + local.location.storageID))
             restoreReading()
             if let defaults, !MediaWindowCheck.requested { watch = ChangeWatch(local.location, defaults: defaults, root: defaults === UserDefaults.standard ? MaterialShelf.own : .temporaryDirectory.appendingPathComponent("SparkWatch-\(UUID().uuidString)")) }
+            if let defaults, !MediaWindowCheck.requested { reminder = TrackingReminder(space: BrainSubjectSettings.personal(local.location).space, defaults: defaults, notifies: defaults === UserDefaults.standard) }
             research.attach(local)
             research.subscriptions = { [weak self] in self?.jobs }
             go(.library)
@@ -318,6 +319,7 @@ final class Workspace {
     @ObservationIgnored var recording: Task<Void, Never>?
     /// Nil for the sample library, and in checks that must not touch the preferences.
     private(set) var watch: ChangeWatch?
+    private(set) var reminder: TrackingReminder?
     @ObservationIgnored private var unscannedSaves = 0
 
     @ObservationIgnored private var indexing: Task<Void, Never>?

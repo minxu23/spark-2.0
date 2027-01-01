@@ -52,13 +52,7 @@ enum MorningRoute: Hashable {
     var plan: String {
         preferences.frequency == "手动" ? "手动" : preferences.frequency + " " + preferences.time.clockWords
     }
-    var reminderDescription: String {
-        var settings = preferences
-        settings.reminder = true
-        if settings.frequency == "手动" { return "手动检查期间不发送提醒。" }
-        guard settings.reminderTime != nil else { return "检查时刻在免打扰时段内，不发送提醒。" }
-        return (settings.frequency == "每周" ? "每周一 " : "每日 ") + settings.time.clockWords + " 提醒。"
-    }
+    var reminderDescription: String { preferences.reminderWords }
     func preferred(_ item: ShelfItem) -> Bool {
         let text = [item.title, item.source ?? "", item.summary ?? ""].joined(separator: " ")
         return preferences.subjects.contains { !preferences.disabled.contains($0) && text.localizedCaseInsensitiveContains($0) }
