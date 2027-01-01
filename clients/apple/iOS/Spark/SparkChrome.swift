@@ -204,17 +204,19 @@ extension EnvironmentValues {
 /// Owned by one window and one connection. Never persist search or reading state here.
 @Observable final class SparkChrome {
     enum Sheet: String, Identifiable {
-        case capture, following
+        case capture, following, ask
         var id: String { rawValue }
     }
 
+    let isModal: Bool
+    init(isModal: Bool = false) { self.isModal = isModal }
     var sheet: Sheet?
     var adding: Adding?
     var focusing = false
     var drawer = false
     var rail = true
     var readerPanelOpen = false
-    enum ReaderTool { case contents, appearance, notes }
+    enum ReaderTool { case notes }
     struct ToolRequest {
         let id = UUID()
         let reader: UUID
@@ -223,6 +225,11 @@ extension EnvironmentValues {
     // Store identifiers only. The shell must never retain a reader or its document.
     var readerOwners: [Place.Tab: UUID] = [:]
     var readerRequest: ToolRequest?
+    var focusedReaders = Set<UUID>()
+    func isFocused(_ tab: Place.Tab) -> Bool {
+        guard let owner = readerOwners[tab] else { return false }
+        return focusedReaders.contains(owner)
+    }
     var focusStyle = false
     var shelfFocusing = false
     var shelfPanel = false
@@ -258,14 +265,36 @@ extension EnvironmentValues {
     }
 }
 
+struct AskSparkButton: View {
+    @Environment(SparkChrome.self) private var chrome
+
+    var body: some View {
+        Button {
+            chrome.drawer = false
+            chrome.sheet = .ask
+        } label: {
+            HStack(spacing: 6) {
+                SparkMark()
+                Text("问 Spark").font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(Color.tone(.accent)).lineLimit(1).minimumScaleFactor(0.85)
+            }
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("spark.ask")
+        .accessibilityHint("自由提问，或交代一件事")
+    }
+}
+
 struct SparkPageHeader<Actions: View>: View {
-    let title: String
+    let title: String?
     let actions: Actions
     @Environment(\.sparkMargin) private var margin
     @Environment(\.sparkForm) private var form
     @Environment(\.dynamicTypeSize) private var size
 
-    init(_ title: String, @ViewBuilder actions: () -> Actions) {
+    init(_ title: String? = nil, @ViewBuilder actions: () -> Actions) {
         self.title = title
         self.actions = actions()
     }
@@ -275,16 +304,16 @@ struct SparkPageHeader<Actions: View>: View {
         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(spacing: 4))
         layout {
-            HStack(spacing: compact ? 6 : 7) {
-                if form == .phone && margin > 19 && !size.isAccessibilitySize {
-                    SparkMark()
+            HStack(spacing: 10) {
+                if form != .pad { AskSparkButton() }
+                if let title {
+                    Text(verbatim: title)
+                        .font(.system(size: compact ? 14 : 15, weight: .medium))
+                        .foregroundStyle(Color.tone(.ink))
+                        .lineLimit(size.isAccessibilitySize ? nil : 1)
+                        .minimumScaleFactor(0.84)
+                        .accessibilityAddTraits(.isHeader)
                 }
-                Text(verbatim: title)
-                    .font(.system(size: compact ? 14 : 15, weight: .medium))
-                    .foregroundStyle(Color.tone(.ink))
-                    .lineLimit(size.isAccessibilitySize ? nil : 1)
-                    .minimumScaleFactor(0.84)
-                    .accessibilityAddTraits(.isHeader)
             }.frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 0) {
                 actions
@@ -296,7 +325,7 @@ struct SparkPageHeader<Actions: View>: View {
         .padding(.horizontal, margin)
         .frame(minHeight: form == .pad ? 48 : compact ? 56 : 58)
         .overlay(alignment: .bottom) {
-            if form == .duo { Color.tone(.rule).frame(height: 1) }
+            if form == .duo || title == nil { Color.tone(.rule).frame(height: 1) }
         }
     }
 }
@@ -353,9 +382,9 @@ struct SparkTools: View {
     private var duoTools: some View {
         VStack(spacing: 2) {
             if let owner = chrome.readerOwners[place.tab] {
-                tool("目录", "list.bullet", active: open) { send(.contents, to: owner) }
-                typeButton { send(.appearance, to: owner) }
+                toggle
                 tool("笔记", "square.and.pencil") { send(.notes, to: owner) }
+                Spacer(minLength: 0)
             } else {
                 if (place.tab == .today && chrome.focusing) || (place.tab == .shelf && chrome.shelfFocusing) {
                     typeButton { chrome.focusStyle = true }

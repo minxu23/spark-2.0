@@ -6,6 +6,10 @@ import SwiftUI
 struct AgentView: View {
     @Bindable var organizer: Organizer
     let episodes: Episodes
+    @Environment(MobileSession.self) private var session
+    @State private var choosingArticle = false
+    @State private var selectedArticle: ShelfItem?
+    @State private var referenceID: String?
     @State private var placed = false
     @State private var choosing = false
     @State private var opened: ReaderPage?
@@ -19,7 +23,7 @@ struct AgentView: View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
-                    if organizer.messages.isEmpty, !organizer.isAsking { start }
+                    if isStarting { start }
                     ForEach(organizer.messages) { message in
                         AgentMessage(message: message, organizer: organizer) { opened = $0 }.id(message.id)
                     }
@@ -54,7 +58,7 @@ struct AgentView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(Color.tone(.paper).ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { entry }
-        .smallTitle("提问，或交代一件事").solidTop()
+        .smallTitle("问 Spark").solidTop()
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button("操作记录", systemImage: "clock.arrow.circlepath") { page = .done }
@@ -65,6 +69,34 @@ struct AgentView: View {
                 }
             }
         }
+        .navigationDestination(item: $referenceID) { id in
+            if session.episodes === episodes, let item = selectedArticle, item.id == id,
+               session.local?.isGone(item) == false {
+                DiscussionView(discussion: episodes.discussion(.article(id)), answered: { question in
+                    guard session.episodes === episodes, selectedArticle?.id == id,
+                          organizer.draft == question else { return }
+                    organizer.draft = ""
+                })
+            } else {
+                ContentUnavailableView("引用资料不可用", systemImage: "doc")
+            }
+        }
+        .sheet(isPresented: $choosingArticle) {
+            if let local = session.local, session.episodes === episodes {
+                AgentReferencePicker(connection: local) { item in
+                    guard !local.isGone(item), session.local === local, session.episodes === episodes else { return }
+                    selectedArticle = item
+                    choosingArticle = false
+                }
+                .presentationDetents([.large])
+            }
+        }
+        .onChange(of: referenceID) { old, new in
+            if old != nil && new == nil && organizer.draft.isEmpty { selectedArticle = nil }
+        }
+        .onChange(of: session.current?.id) { choosingArticle = false; selectedArticle = nil }
+        .onChange(of: session.connection?.id) { choosingArticle = false; selectedArticle = nil }
+        .onChange(of: session.local?.id) { choosingArticle = false; selectedArticle = nil }
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
         .navigationDestination(item: $page) { page in
             switch page {
@@ -79,34 +111,131 @@ struct AgentView: View {
 
     private func show(_ id: some Hashable, _ anchor: UnitPoint, _ reader: ScrollViewProxy) { withAnimation(still ? nil : .default) { reader.scrollTo(id, anchor: anchor) } }
 
-    private static let examples = ["把最近一周的播客放进稍后再读", "把标题里有「Newsletter」的文章折成一组", "整理最近3天的节目", "写一篇近7天的阅读复盘"]
+    private static let actions = [
+        "把最近一周的播客放进稍后再读",
+        "把标题里有「Newsletter」的文章折成一组",
+        "整理最近3天的节目",
+        "写一篇近7天的阅读复盘"
+    ]
+
+    private var isStarting: Bool { organizer.messages.isEmpty && !organizer.isAsking }
+
+    private var canSend: Bool {
+        !organizer.isAsking && !organizer.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     private var start: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("可以问资料库里的内容，也可以让 Spark 办事：加星标、放进稍后再读、改标签、折叠、改标题和来源、替换文字、收录网址、加订阅、整理节目、写复盘。")
-            Text("加星标、稍后再读、标签和折叠会直接做，一次超过\(Organizer.mostDirect)篇时先问你。其他改动先给你看卡片，点了才做。做过的都在「操作记录」里，可以撤销。Spark 不会删除文章，也不会把内容分享出去。")
-            Text("每句话会问模型1到4次，提问再加2次。标题、来源、标签和用到的正文片段、划线、笔记会发给模型。")
+        VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Self.examples, id: \.self) { words in
-                    Button { (organizer.draft, focused) = (words, true) } label: { Text(simplified: words).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
-                        .buttonStyle(RoomyButton()).accessibilityHint("填进输入框，可以再改")
+                example("为什么日落时的天空是橙红色的？")
+                Divider().overlay(Color.tone(.rule)).accessibilityHidden(true)
+                example("帮我找一期讲产品设计的播客")
+            }
+            DisclosureGroup("可用操作与模型用量") {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("可以问资料库里的内容，也可以让 Spark 办事：加星标、放进稍后再读、改标签、折叠、改标题和来源、替换文字、收录网址、加订阅、整理节目、写复盘。")
+                    Text("加星标、稍后再读、标签和折叠会直接做，一次超过\(Organizer.mostDirect)篇时先问你。其他改动先给你看卡片，点了才做。做过的都在「操作记录」里，可以撤销。Spark 不会删除文章，也不会把内容分享出去。")
+                    Text("每句话会问模型1到4次，提问再加2次。")
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Self.actions, id: \.self) { example($0) }
+                    }
                 }
+                .padding(.top, 8)
             }
         }
         .foregroundStyle(Color.tone(.muted))
     }
 
-    private var entry: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .bottom, spacing: 12) {
-                TextField("提问，或交代一件事", text: $organizer.draft, axis: .vertical).lineLimit(1...4).focused($focused).disabled(organizer.isAsking)
-                    .padding(.horizontal, 12).padding(.vertical, 11)
-                    .background(Color.tone(.paper), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                Button("发送") { if organizer.assistant.choice == nil { choosing = true } else { send() } }
-                    .buttonStyle(RoomyButton()).fontWeight(.semibold)
-                    .disabled(organizer.isAsking || organizer.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    private func example(_ words: String) -> some View {
+        Button {
+            organizer.draft = words
+            focused = true
+        } label: {
+            HStack(spacing: 12) {
+                Text(simplified: words).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.tone(.accent))
+                    .accessibilityHidden(true)
             }
-            Text(simplified: organizer.assistant.choice.map { "发给 \($0.model)，可能产生费用。" } ?? "还没有选模型，发送前先选一个。").font(.meta).foregroundStyle(Color.tone(.muted))
+            .padding(.vertical, 8)
+            .frame(minHeight: 49)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("填进输入框，可以再改")
+    }
+
+    private var entry: some View {
+        let outline = RoundedRectangle(cornerRadius: 21)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 0) {
+                TextField(organizer.messages.isEmpty ? "问任何问题，或交代一件事…" : "继续提问…",
+                          text: $organizer.draft, axis: .vertical)
+                    .font(.body)
+                    .lineLimit(isStarting && !focused ? 3...4 : 1...4)
+                    .focused($focused)
+                    .disabled(organizer.isAsking)
+                    .accessibilityLabel("问题")
+                    .padding(.horizontal, 6).padding(.vertical, 12)
+
+                HStack {
+                    if session.local != nil, session.episodes === episodes {
+                        if let item = selectedArticle {
+                            Button { selectedArticle = nil } label: {
+                                HStack {
+                                    Text(verbatim: item.title).lineLimit(1)
+                                    Image(systemName: "xmark.circle")
+                                }.font(.subheadline).frame(minHeight: 44)
+                            }.accessibilityLabel("移除引用 " + item.title)
+                        } else {
+                            Button { focused = false; choosingArticle = true } label: {
+                                Label("引用资料", systemImage: "plus").font(.subheadline).frame(minHeight: 44)
+                            }.disabled(organizer.isAsking)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        if let item = selectedArticle {
+                            guard session.local?.isGone(item) == false, session.episodes === episodes else {
+                                selectedArticle = nil
+                                return
+                            }
+                            let discussion = episodes.discussion(.article(item.id))
+                            if discussion.draft.isEmpty, !discussion.isBusy { discussion.draft = organizer.draft }
+                            referenceID = item.id
+                            return
+                        }
+                        if organizer.assistant.choice == nil { choosing = true } else { send() }
+                    } label: {
+                        Image(systemName: selectedArticle == nil ? "arrow.up" : "arrow.right")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(Color.tone(canSend ? .paper : .muted))
+                            .frame(width: 44, height: 44)
+                            .background(Color.tone(canSend ? .accent : .soft), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(selectedArticle == nil ? "发送" : "进入单篇追问")
+                    .disabled(!canSend)
+                }
+            }
+            .padding(.horizontal, 9).padding(.bottom, 8)
+            .background(Color.tone(.paper), in: outline)
+            .overlay { outline.strokeBorder(Color.tone(focused ? .accent : .rule)).allowsHitTesting(false) }
+
+            VStack(alignment: .leading, spacing: 3) {
+                if let selectedArticle {
+                    let discussion = episodes.discussion(.article(selectedArticle.id))
+                    Text(discussion.isBusy || !discussion.draft.isEmpty ? "这篇资料已有对话或草稿。进入后可继续，当前问题会保留。" : "下一步进入单篇追问，确认发送后才会使用正文。")
+                }
+                Text(simplified: organizer.assistant.choice.map { "发给 \($0.model)，可能产生费用。" } ?? "还没有选模型，发送前先选一个。")
+                Text("标题、来源、标签和用到的正文片段、划线、笔记会发给模型。")
+            }
+            .font(.meta)
+            .foregroundStyle(Color.tone(.muted))
         }
         .foregroundStyle(Color.tone(.ink))
         .frame(maxWidth: 666).padding(.horizontal, 21).padding(.vertical, 10).frame(maxWidth: .infinity)
@@ -302,5 +431,66 @@ private struct RefusalsView: View {
         .pageList()
         .smallTitle("做不到的事")
         .task { organizer.load() }
+    }
+}
+
+
+/// Only local documents can be used in an article conversation. No body is
+/// copied into a global prompt, and picking an item never invokes a model.
+private struct AgentReferencePicker: View {
+    let connection: Connection
+    let select: (ShelfItem) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var references: ShelfList?
+
+    var body: some View {
+        if let list = references {
+            picker(list)
+        } else {
+            ProgressView().task {
+                references = ShelfList.articleReferences(in: connection)
+                if references == nil { dismiss() }
+            }
+        }
+    }
+
+    private func picker(_ list: ShelfList) -> some View {
+        let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return NavigationStack {
+            List {
+                if list.accessLost {
+                    Text("暂时无法访问这份资料库")
+                } else if let problem = list.problem {
+                    Button("重试") { Task { await list.reload(query: words) } }
+                    Text(problem)
+                } else if list.query != words || !list.loaded {
+                    ProgressView()
+                } else {
+                    let rows = list.items.filter { $0.away == nil && $0.kind == .doc && !connection.isGone($0) }
+                    if rows.isEmpty && !list.hasMore { Text("没有匹配的本机文章") }
+                    ForEach(rows, id: \.key) { item in
+                        Button { select(item) } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(verbatim: item.title).lineLimit(2)
+                                Text(verbatim: item.source ?? item.categoryTitle).font(.footnote).foregroundStyle(Color.tone(.muted))
+                            }.frame(minHeight: 44)
+                        }
+                    }
+                    if list.hasMore {
+                        Button("加载更多") { Task { await list.loadMore() } }
+                    }
+                }
+            }
+            .navigationTitle("引用本机资料")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            .searchable(text: $query, prompt: "标题、来源或正文")
+            .task(id: words) {
+                if !words.isEmpty { try? await Task.sleep(for: .milliseconds(240)) }
+                guard !Task.isCancelled else { return }
+                await list.reload(query: words)
+            }
+        }
     }
 }

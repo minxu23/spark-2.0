@@ -28,9 +28,8 @@ struct CatalogSearch: View {
         .foregroundStyle(Color.tone(.muted))
         .padding(.leading, form == .pad ? 14 : 10)
         .padding(.trailing, text.isEmpty && accessory == nil ? (form == .pad ? 14 : 10) : 0)
-        .frame(minHeight: 46)
-        .background(Color.sparkPair(0xFFFDF8, 0x24272D), in: RoundedRectangle(cornerRadius: 13))
-        .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.tone(.rule)).allowsHitTesting(false))
+        .frame(minHeight: 44)
+        .background(Color.sparkPair(0xF2EFE9, 0x292C32), in: RoundedRectangle(cornerRadius: 15))
     }
 
     private var input: some View {
@@ -464,66 +463,5 @@ struct CatalogModalTitle: View {
         .padding(.leading, leadingInset ?? margin)
         .padding(.trailing, (leadingInset ?? margin) - 11)
         .padding(.vertical, 5)
-    }
-}
-
-/// Page only rows already returned by the current filter. The server's opaque
-/// cursor remains with ShelfList, including when multiple pages add no matches.
-struct CatalogPages {
-    static let size = 40
-    let current: Int
-    let last: Int
-
-    init(_ page: Int, total: Int) {
-        last = max(1, (total + Self.size - 1) / Self.size)
-        current = max(1, min(page, last))
-    }
-
-    func rows<T>(_ items: [T]) -> ArraySlice<T> {
-        items.dropFirst((current - 1) * Self.size).prefix(Self.size)
-    }
-}
-
-struct CatalogPager: View {
-    let pages: CatalogPages
-    @Binding var page: Int
-    @Environment(\.locale) private var locale
-    @State private var editing = false
-    @State private var number = ""
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Button { page = pages.current - 1 } label: {
-                Image(systemName: "chevron.left").frame(width: 44, height: 44)
-            }
-            .accessibilityLabel(catalogWords(locale, "上一页", "Previous page"))
-            .disabled(pages.current == 1)
-            Button {
-                number = String(pages.current)
-                editing = true
-            } label: {
-                Text(verbatim: "\(pages.current) / \(pages.last)").monospacedDigit()
-                    .frame(minWidth: 64, minHeight: 44)
-            }
-            .accessibilityLabel(catalogWords(locale, "跳至页码", "Go to page"))
-            .accessibilityValue("\(pages.current) / \(pages.last)")
-            .alert(catalogWords(locale, "跳至页码", "Go to page"), isPresented: $editing) {
-                TextField("1–\(pages.last)", text: $number).keyboardType(.numberPad)
-                Button(catalogWords(locale, "取消", "Cancel"), role: .cancel) {}
-                Button(catalogWords(locale, "跳转", "Go")) {
-                    if let value = Int(number) { page = value }
-                }.disabled(!(1...pages.last).contains(Int(number) ?? 0))
-            }
-            Button { page = pages.current + 1 } label: {
-                Image(systemName: "chevron.right").frame(width: 44, height: 44)
-            }
-            .accessibilityLabel(catalogWords(locale, "下一页", "Next page"))
-            .disabled(pages.current == pages.last)
-        }
-        .buttonStyle(.borderless)
-        .font(.subheadline)
-        .tint(Color.tone(.accent))
-        .frame(maxWidth: .infinity)
-        .accessibilityIdentifier("catalog.pager")
     }
 }

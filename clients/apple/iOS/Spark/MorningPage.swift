@@ -13,11 +13,6 @@ struct MorningPage: View {
     @Environment(\.scenePhase) private var phase
     @State private var day = Date.now
 
-    private var dateHeading: String {
-        let now = Calendar.current.dateComponents([.month, .day], from: day)
-        return "\(now.month ?? 1) 月 \(now.day ?? 1) 日"
-    }
-
     private var list: ShelfList { connection.today }
 
     private var navigation: some View {
@@ -26,7 +21,7 @@ struct MorningPage: View {
         @Bindable var desk = MorningDesk.inWindow(chrome)
         return NavigationStack(path: $desk.path) {
             VStack(spacing: 0) {
-                SparkPageHeader(dateHeading) {
+                SparkPageHeader {
                     if !connection.isLocal || connection.facets.value?.total != 0 || !list.items.isEmpty {
                         Button { chrome.focusing = true } label: {
                             HStack(spacing: 5) {
@@ -37,7 +32,7 @@ struct MorningPage: View {
                         }
                     }
                 }
-                ShelfListing(connection: connection, list: list, marks: false, selection: $place.today)
+                ShelfListing(connection: connection, list: list, marks: false, selection: $place.today, todayDate: day)
                     .padding(.horizontal, margin - 21)
             }
             .sparkHomeColumn(.today)
@@ -70,7 +65,10 @@ struct MorningPage: View {
             }
         }
         .onChange(of: session.current?.id) { bindTracking() }
-        .onChange(of: chrome.focusing) { updatePanel() }
+        .onChange(of: chrome.focusing) {
+            updatePanel()
+            if !chrome.focusing { Task { await connection.refreshResumed() } }
+        }
         .onChange(of: desk.path.last) { updatePanel() }
         .onChange(of: phase) {
             if phase != .active { desk.source = nil; desk.decisions = [:]; desk.passage = nil }
@@ -293,6 +291,7 @@ struct MorningSource: Equatable {
 
 struct MorningHighlights: View {
     let cards: MorningCards
+    let date: Date
     private var connection: Connection { cards.connection }
     private var items: MorningItems { cards.items }
     private var local: Edition? { cards.local }
@@ -312,7 +311,6 @@ struct MorningHighlights: View {
     private var report: ResearchArchive? { cards.report }
     private var bulletin: MorningBulletin? { cards.bulletin }
     private var lead: ShelfItem? { cards.lead }
-    private var otherItems: [ShelfItem] { cards.otherItems }
     private var editionTitle: String {
         switch local?.kind {
         case .highlight: "最近一条划线"
@@ -326,7 +324,7 @@ struct MorningHighlights: View {
         Group {
             morning
             if let problem = desk.store?.problem { FormWords(problem) }
-            if cards.showsWatch { watch }
+            watch
         }
         .disabled(work.picked != nil)
     }
@@ -334,6 +332,7 @@ struct MorningHighlights: View {
     @ViewBuilder private var morning: some View {
         if let bulletin {
             if bulletin.deferred, let report {
+                TodayBriefHeading(date: date).padding(.top, 10)
                 VStack(alignment: .leading, spacing: 4) {
                     StudyLine(label: "已暂缓", tone: .muted, title: report.studyTitle, detail: bulletin.detail) {
                         desk.open(.change, for: report)
@@ -348,7 +347,7 @@ struct MorningHighlights: View {
                     }
                 }
             } else {
-                feature("今日简报", state: bulletin.state, title: bulletin.title,
+                feature(state: bulletin.state, title: bulletin.title,
                         detail: bulletin.detail, action: bulletin.action) {
                     if bulletin.history, let report {
                         enter(StudyDesk(archive: report.id, section: .overview, detail: .judgments))
@@ -369,7 +368,8 @@ struct MorningHighlights: View {
             let words = local?.words ?? ""
             let source = item.away == .shared ? "他人分享" : item.source ?? item.categoryTitle
             let reason = connection.picks?.first(where: { $0.item.key == item.key })?.reason
-            feature(label, state: source == label ? "" : source,
+            let isBrief = items.edition != nil && (local?.kind ?? .brief) == .brief
+            feature(fallbackLabel: isBrief ? nil : label, state: source == label ? "" : source,
                     title: item.title, detail: words.isEmpty ? item.summary ?? "" : words, action: "开始阅读",
                     detailLines: local?.kind == .brief ? 4 : 3) {
                 open(item)
@@ -381,7 +381,14 @@ struct MorningHighlights: View {
                 }
             }
             .modifier(ItemActions(connection: connection, item: item, work: work, reason: reason))
-        } else if list.loaded && list.problem == nil && connection.brief.problem == nil {
+        } else {
+            TodayBriefHeading(date: date).padding(.top, 10)
+            briefPlaceholder
+        }
+    }
+
+    @ViewBuilder private var briefPlaceholder: some View {
+        if list.loaded && list.problem == nil && connection.brief.problem == nil {
             if connection.isLocal && list.items.isEmpty && connection.facets.value?.total == 0 {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("先放一篇想读的资料").font(.system(size: form == .pad ? tabletTitle : compactTitle, weight: .semibold))
@@ -395,19 +402,20 @@ struct MorningHighlights: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 22)
             } else {
-                Text("今天暂无新的选读").font(.callout).foregroundStyle(Color.tone(.muted)).padding(.vertical, 16)
+                Text("今天暂无简报或选读").font(.callout).foregroundStyle(Color.tone(.muted)).padding(.vertical, 16)
                 Rule()
             }
         } else if list.loading { ProgressView().frame(maxWidth: .infinity, minHeight: 60) }
     }
 
-    private func feature<More: View>(_ label: String, state: String, title: String, detail: String,
+    private func feature<More: View>(fallbackLabel: String? = nil, state: String, title: String, detail: String,
                                      action: String, detailLines: Int? = 3, open: @escaping () -> Void, @ViewBuilder more: () -> More) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(label).fontWeight(.semibold).foregroundStyle(Color.sparkAmber).fixedSize()
-                    .frame(minHeight: 44).contentShape(.rect)
-                Spacer()
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                TodayBriefHeading(date: date, title: fallbackLabel ?? "今日简报")
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 if bulletin != nil {
                     Button(action: open) {
                         HStack(spacing: 6) {
@@ -415,9 +423,12 @@ struct MorningHighlights: View {
                             Image(systemName: "chevron.right").font(.caption2)
                         }.frame(minWidth: 44, minHeight: 44).contentShape(.rect)
                     }.buttonStyle(.plain).foregroundStyle(Color.tone(.muted))
-                } else if !state.isEmpty {
-                    Text(verbatim: state).lineLimit(1).foregroundStyle(Color.tone(.muted))
-                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(.rect)
+                } else if fallbackLabel != nil || !state.isEmpty {
+                    VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
+                        if !state.isEmpty { Text(verbatim: state).foregroundStyle(Color.tone(.muted)) }
+                    }
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .frame(minWidth: 44, minHeight: 44)
                 }
             }.font(.footnote).frame(minHeight: 44)
             Button(action: open) {
@@ -453,72 +464,84 @@ struct MorningHighlights: View {
     }
 
     @ViewBuilder private var watch: some View {
-        let visible = bulletin?.showWatch != false && desk.blocked.isEmpty ? report : nil
-        let background = visible?.backgroundSource
-        let hasWatch = cards.hasWatch
-        if hasWatch || connection.isLocal {
-            if (hasWatch && bulletin?.showWatch != false) || bulletin == nil {
-                heading(hasWatch ? "值得关注" : "我的关注", "管理关注") {
-                    if connection.isLocal { desk.open(.following, for: report) } else { chrome.sheet = .following }
-                }
+        let showsContent = cards.showsWatch
+        let visible = showsContent && bulletin?.showWatch != false && desk.blocked.isEmpty ? report : nil
+        let discovery = visible.flatMap { report -> ResearchArchive? in
+            guard let background = report.backgroundSource, let ids = report.inputs?.ids,
+                  ids.indices.contains(background), !desk.preferences.less.contains(ids[background]),
+                  report.discoveryTitle != report.openQuestion else { return nil }
+            return report
+        }
+        let question = visible.flatMap { report -> String? in
+            guard !desk.preferences.paused.contains(report.id) || desk.deadline(report) != nil || desk.follows(report) else { return nil }
+            return report.openQuestion
+        }
+        let resumes = showsContent ? cards.resumes : []
+        let elsewhere = showsContent ? items.elsewhere : nil
+        let otherItems = showsContent ? cards.otherItems : []
+        let draft = showsContent && connection.isLocal && phase == .active && desk.blocked.isEmpty ? catalog.drafts.first : nil
+        let count = resumes.count + otherItems.count + [discovery != nil, question != nil, elsewhere != nil, draft != nil].filter { $0 }.count
+
+        TodaySectionHeading("值得关注", count: count, action: "管理关注") {
+            if connection.isLocal { desk.open(.following, for: report) } else { chrome.sheet = .following }
+        }
+        if list.loaded, count == 0 {
+            Text("还没有关注项。可从「管理关注」恢复。")
+                .font(.callout).foregroundStyle(Color.tone(.muted))
+                .padding(.vertical, 10)
+        }
+        if let discovery {
+            StudyLine(label: "新线索", title: discovery.discoveryTitle, detail: "背景材料 · " + discovery.studyTitle) {
+                desk.open(.discovery, for: discovery)
             }
-            if let visible, let background, let id = visible.inputs?.ids[background], !desk.preferences.less.contains(id),
-               visible.discoveryTitle != visible.openQuestion {
-                StudyLine(label: "新线索", title: visible.discoveryTitle, detail: "背景材料 · " + visible.studyTitle) {
-                    desk.open(.discovery, for: visible)
-                }
+        }
+        if let visible, let question {
+            let date = desk.deadline(visible)
+            StudyLine(label: date == nil ? (desk.follows(visible) ? "跟踪中" : "待查证") : "即将到期", tone: .warm, title: question,
+                      detail: date.map { $0.dayWords + "复核" } ?? "仍需补充证据") {
+                desk.open(.question, for: visible)
             }
-            if let visible, let question = visible.openQuestion, !desk.preferences.paused.contains(visible.id) || desk.deadline(visible) != nil || desk.follows(visible) {
-                let date = desk.deadline(visible)
-                StudyLine(label: date == nil ? (desk.follows(visible) ? "跟踪中" : "待查证") : "即将到期", tone: .warm, title: question,
-                          detail: date.map { $0.dayWords + "复核" } ?? "仍需补充证据") {
-                    desk.open(.question, for: visible)
-                }
-            }
-            ForEach(cards.resumes, id: \.item.key) { left in
-                let part = connection.progress(of: left.item)
-                Button { open(left.item) } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("接着读").font(.footnote.weight(.semibold)).foregroundStyle(Color.sparkGreen)
-                            Spacer()
-                            if let part {
-                                ProgressView(value: part).frame(width: 48)
-                                Text(part, format: .percent.precision(.fractionLength(0))).font(.footnote.monospacedDigit())
-                            }
+        }
+        ForEach(resumes, id: \.item.key) { left in
+            let part = connection.progress(of: left.item)
+            Button { open(left.item) } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("接着读").font(.footnote.weight(.semibold)).foregroundStyle(Color.sparkGreen)
+                        Spacer()
+                        if let part {
+                            ProgressView(value: part).frame(width: 48)
+                            Text(part, format: .percent.precision(.fractionLength(0))).font(.footnote.monospacedDigit())
                         }
-                        HStack { Text(verbatim: left.item.title).font(.callout.weight(.medium)); Spacer()
-                            Image(systemName: "arrow.right").foregroundStyle(Color.tone(.accent)) }
-                        Text(left.moved, format: .relative(presentation: .named)).font(.footnote).foregroundStyle(Color.tone(.muted))
-                    }.multilineTextAlignment(.leading).contentShape(.rect).padding(.vertical, 14)
-                }.buttonStyle(.plain).overlay(alignment: .bottom) { Rule() }
-                .modifier(ItemActions(connection: connection, item: connection.merged(left.item), work: work))
+                    }
+                    HStack { Text(verbatim: left.item.title).font(.callout.weight(.medium)); Spacer()
+                        Image(systemName: "arrow.right").foregroundStyle(Color.tone(.accent)) }
+                    Text(left.moved, format: .relative(presentation: .named)).font(.footnote).foregroundStyle(Color.tone(.muted))
+                }.multilineTextAlignment(.leading).contentShape(.rect).padding(.vertical, 14)
+            }.buttonStyle(.plain).overlay(alignment: .bottom) { Rule() }
+            .modifier(ItemActions(connection: connection, item: connection.merged(left.item), work: work))
+        }
+        if let activity = elsewhere, let kind = ResourceKind(rawValue: activity.target.kind), let id = activity.target.id {
+            let date = Date(timeIntervalSince1970: Double(activity.confirmedAt))
+            let detail = [activity.deviceLabel, date.formatted(.relative(presentation: .named))].compactMap { $0 }.joined(separator: " · ")
+            StudyLine(label: "接着读", title: activity.title, detail: detail) {
+                place.today = ShelfItem.Key(kind: kind, id: id)
             }
-            if let activity = items.elsewhere, let kind = ResourceKind(rawValue: activity.target.kind), let id = activity.target.id {
-                let date = Date(timeIntervalSince1970: Double(activity.confirmedAt))
-                let detail = [activity.deviceLabel, date.formatted(.relative(presentation: .named))].compactMap { $0 }.joined(separator: " · ")
-                StudyLine(label: "接着读", title: activity.title, detail: detail) {
-                    place.today = ShelfItem.Key(kind: kind, id: id)
-                }
-            }
-            if bulletin?.showWatch == false && !otherItems.isEmpty {
-                heading("其他选读", "全部资料") { place.open(ShelfFilter()) }
-            }
-            ForEach(otherItems, id: \.key) { item in
-                let isEdition = item.key == items.edition?.key
-                let reason = connection.picks?.first(where: { $0.item.key == item.key })?.reason
-                StudyLine(label: isEdition ? editionTitle : item.categoryTitle, title: item.title,
-                          detail: isEdition ? local?.words ?? item.summary ?? "" : reason ?? item.source ?? "") { open(item) }
-                    .modifier(ItemActions(connection: connection, item: item, work: work, reason: reason))
-            }
-            if connection.isLocal, let picks = connection.picks, !picks.isEmpty,
-               (connection.facets.value?.lists?.unread ?? 0) > picks.count {
-                Button("换一批") { Task { await connection.pick(others: true) } }.buttonStyle(RoomyButton())
-            }
-            if let draft = catalog.drafts.first, connection.isLocal, phase == .active, desk.blocked.isEmpty {
-                StudyLine(label: "研究主题", title: draft.dialogue.question, detail: draft.dialogue.step.rawValue) {
-                    enter(StudyDesk(draft: draft.dialogue))
-                }
+        }
+        ForEach(otherItems, id: \.key) { item in
+            let isEdition = item.key == items.edition?.key
+            let reason = connection.picks?.first(where: { $0.item.key == item.key })?.reason
+            StudyLine(label: isEdition ? editionTitle : item.categoryTitle, title: item.title,
+                      detail: isEdition ? local?.words ?? item.summary ?? "" : reason ?? item.source ?? "") { open(item) }
+                .modifier(ItemActions(connection: connection, item: item, work: work, reason: reason))
+        }
+        if count > 0, showsContent, connection.isLocal, let picks = connection.picks, !picks.isEmpty,
+           (connection.facets.value?.lists?.unread ?? 0) > picks.count {
+            Button("换一批") { Task { await connection.pick(others: true) } }.buttonStyle(RoomyButton())
+        }
+        if let draft {
+            StudyLine(label: "研究主题", title: draft.dialogue.question, detail: draft.dialogue.step.rawValue) {
+                enter(StudyDesk(draft: draft.dialogue))
             }
         }
     }
@@ -531,13 +554,5 @@ struct MorningHighlights: View {
     private func enter(_ desk: StudyDesk) {
         place.review = .study(desk)
         place.tab = .review
-    }
-
-    private func heading(_ title: String, _ link: String, action: @escaping () -> Void) -> some View {
-        HStack {
-            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-            Spacer()
-            Button(link, action: action).font(.subheadline.weight(.medium)).buttonStyle(RoomyButton())
-        }.padding(.top, 18)
     }
 }

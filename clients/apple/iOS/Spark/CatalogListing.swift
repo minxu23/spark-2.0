@@ -13,7 +13,7 @@ struct CatalogListing: View {
     @Environment(\.locale) private var locale
     @Environment(\.sparkMargin) private var margin
     @State private var checked = [PDFKey: PDFAttachment]()
-    @State private var page = 1
+    @Environment(CatalogTimeline.self) private var timeline
     @State private var checking = false
     @State private var pdfRetry = 0
 
@@ -39,14 +39,20 @@ struct CatalogListing: View {
 
     private var documents: [ShelfItem] {
         var rows = list.items
-        if list.loaded, list.query.isEmpty, list.filter == list.base {
+        if list.loaded, list.query.isEmpty, list.filter == list.base, let local = connection.local[list.base.list], !local.isEmpty {
             let keys = Set(rows.map(\.key))
-            rows += (connection.local[list.base.list] ?? []).filter { !keys.contains($0.key) }
+            rows += local.filter { !keys.contains($0.key) }
+        }
+        let current = options
+        let base = list.base, filter = list.filter
+        if base.list == .all && filter.list == .all && !current.opened && current.year == nil && current.month == nil {
+            return rows.filter(accepts).map(connection.merged)
         }
         return rows.filter(isVisible).map(connection.merged)
     }
 
     private var notes: [ShelfItem] {
+        guard !list.noted.isEmpty else { return [] }
         let keys = Set(list.items.map(\.key))
         return list.noted.filter { !keys.contains($0.key) && isVisible($0) }.map(connection.merged)
     }
@@ -59,31 +65,63 @@ struct CatalogListing: View {
         let scans = papers ? (documents + notes).filter { $0.kind == .doc } : []
         let folds = list.base == ShelfFilter() && list.filter == list.base && list.query.isEmpty && options.year == nil && options.month == nil && !options.opened && work.picked == nil
         let rows = folds ? connection.fold(shown) : shown
-        let pages = CatalogPages(page, total: rows.count)
-        let pageRows = pages.rows(rows)
-        let visibleScans = mode == .all ? Array(pages.rows(scans)) : scans
+        let visibleScans = mode == .all ? [] : scans
+        let entries = rows.map { CatalogTimeline.Entry(key: $0.key, time: list.moment(of: $0)) }
+        let ready = (mode == .all || !checking) && list.loaded && !list.hasMore && list.problem == nil && !list.isCut && !list.searching
+        let localIndex = list.canIndexLocally && list.loaded && list.hasMore && list.problem == nil
         let request = PDFRequest(mode: mode, keys: visibleScans.map(PDFKey.init), retry: pdfRetry)
         let tally = documentTally(shown.count + shownNotes.count)
         let formats = formatTallies(scans)
-        return List {
+        let failedPDF = mode != .all && scans.contains { checked[PDFKey($0)] == .unavailable }
+        return listBody(rows, shownNotes, folds: folds, localIndex: localIndex, failedPDF: failedPDF)
+            .modifier(CatalogScroll(entries: entries, complete: ready,
+                                    scope: .init(query: list.query, filter: list.filter, order: list.order, options: options)))
+            .task(id: localIndex) {
+                if localIndex { await list.indexCatalog() }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .modifier(RowQuestions(connection: connection, work: work, items: shown + shownNotes))
+            .refreshable {
+                retryPDF()
+                if connection.isLocal { await connection.refreshGuests() }
+                await list.reload()
+                await connection.facets.load()
+            }
+            .onChange(of: connection.guests?.service.id) {
+                work.picked = nil
+                retryPDF()
+            }
+            .task(id: request) { await resolvePDF(visibleScans) }
+            .onChange(of: tally, initial: true) { _, value in catalog.documentTallies[list.base] = value }
+            .onChange(of: formats, initial: true) { _, value in
+                if papers { catalog.attachmentTallies = value }
+            }
+    }
+
+    private func listBody(_ rows: [ShelfItem], _ shownNotes: [ShelfItem], folds: Bool,
+                          localIndex: Bool, failedPDF: Bool) -> some View {
+        List {
             if let problem = list.problem {
                 Note(text: problem, action: (words("重试", "Retry"), { Task { await list.reload() } })).catalogRow(margin, separated: false)
             }
-            ForEach(pageRows, id: \.key) { item in
-                let isLast = item.key == pageRows.last?.key
-                if folds, connection.isFolded(item) {
-                    FoldedRow(connection: connection, item: item, isLast: isLast, margin: margin)
-                } else {
-                    row(item, separated: !isLast)
+            ForEach(rows, id: \.key) { item in
+                let isLast = item.key == rows.last?.key
+                VStack(spacing: 0) {
+                    if folds, connection.isFolded(item) {
+                        FoldedRow(connection: connection, item: item, isLast: isLast, margin: margin)
+                    } else {
+                        row(item)
+                    }
                 }
+                .background(CatalogAnchor(timeline: timeline, key: item.key, time: list.moment(of: item)))
+                .catalogRow(margin, separated: !isLast)
             }
-            if pages.last > 1 {
-                CatalogPager(pages: pages, page: $page).catalogRow(margin, separated: false)
-            }
-            if !shownNotes.isEmpty, pages.current == 1 {
+            if !shownNotes.isEmpty {
                 Section {
                     ForEach(shownNotes, id: \.key) { item in
-                        row(item, separated: item.key != shownNotes.last?.key)
+                        row(item).catalogRow(margin, separated: item.key != shownNotes.last?.key)
                     }
                 } header: {
                     Text(words("这台设备上的笔记", "Notes on this device"))
@@ -119,46 +157,18 @@ struct CatalogListing: View {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 44).catalogRow(margin, separated: false)
                     .accessibilityLabel(words("正在读取", "Loading"))
             }
-            if pages.current == pages.last, list.hasMore, list.problem == nil {
-                Button(words("加载更多", "Load more")) { Task { await list.loadMore() } }
-                    .buttonStyle(RoomyButton()).foregroundStyle(Color.tone(.accent))
+            if list.hasMore, !localIndex, list.problem == nil {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 44)
                     .catalogRow(margin, separated: false)
-                    .accessibilityIdentifier("catalog.more")
-                    .task(id: list.items.count) {
-                        if options.year == nil, mode == .all, !shown.isEmpty { await loadNext() }
-                    }
+                    .task(id: list.items.last?.key) { await loadNext() }
             }
-            if mode != .all, !checking, scans.contains(where: { checked[PDFKey($0)] == .unavailable }) {
+            if failedPDF && !checking {
                 Note(text: words("部分附件暂时无法核实。", "Some attachments could not be verified."),
                      action: (words("重试", "Retry"), { retryPDF() })).catalogRow(margin, separated: false)
             }
-            if list.loaded, list.problem == nil, !list.hasMore, !list.searching, !list.loading, !checking, shown.isEmpty, shownNotes.isEmpty {
+            if list.loaded, list.problem == nil, !list.hasMore, !list.searching, !list.loading, !checking, rows.isEmpty, shownNotes.isEmpty {
                 Note(text: emptyMessage).catalogRow(margin, separated: false)
             }
-        }
-        .id(pages.current)
-        .onChange(of: list.query) { page = 1 }
-        .onChange(of: list.filter) { page = 1 }
-        .onChange(of: list.order) { page = 1 }
-        .onChange(of: options) { page = 1 }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .scrollDismissesKeyboard(.interactively)
-        .modifier(RowQuestions(connection: connection, work: work, items: shown + shownNotes))
-        .refreshable {
-            retryPDF()
-            if connection.isLocal { await connection.refreshGuests() }
-            await list.reload()
-            await connection.facets.load()
-        }
-        .onChange(of: connection.guests?.service.id) {
-            work.picked = nil
-            retryPDF()
-        }
-        .task(id: request) { await resolvePDF(visibleScans) }
-        .onChange(of: tally, initial: true) { _, value in catalog.documentTallies[list.base] = value }
-        .onChange(of: formats, initial: true) { _, value in
-            if papers { catalog.attachmentTallies = value }
         }
     }
 
@@ -207,12 +217,12 @@ struct CatalogListing: View {
         await list.loadMore()
     }
 
-    private func row(_ item: ShelfItem, separated: Bool) -> some View {
+    private func row(_ item: ShelfItem) -> some View {
         let attachment = checked[PDFKey(item)]
         let pages: Int? = if case .present(let pages) = attachment { pages } else { nil }
         let canCheckOriginal = papers && work.picked == nil && (pages != nil || attachment == .unavailable)
         return CatalogArticleRow(
-            connection: connection, item: item, hit: list.hits[item.key], pdf: canCheckOriginal,
+            connection: connection, item: item, timestamp: list.moment(of: item), hit: list.hits[item.key], pdf: canCheckOriginal,
             pages: pages, textOnly: attachment == .absent, work: work
         ) { original in
             let reader = connection.page(item)
@@ -220,7 +230,9 @@ struct CatalogListing: View {
             catalog.original = original ? item.key : nil
             place.shelf = item.key
         }
-        .catalogRow(margin, separated: separated)
+        .task(id: PDFRequest(mode: mode, keys: [PDFKey(item)], retry: pdfRetry)) {
+            if papers && mode == .all && item.kind == .doc { await resolvePDF([item]) }
+        }
     }
 
     private func matchesPDF(_ item: ShelfItem) -> Bool {
@@ -234,7 +246,12 @@ struct CatalogListing: View {
     }
 
     private func resolvePDF(_ rows: [ShelfItem]) async {
-        guard rows.contains(where: { checked[PDFKey($0)] == nil }) else { return }
+        // Each visible paper may carry a large PDF. Bound the number of
+        // outstanding attachments even when cells are rapidly recycled.
+        while checking {
+            do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+        }
+        guard !Task.isCancelled, rows.contains(where: { checked[PDFKey($0)] == nil }) else { return }
         checking = true
         defer { checking = false }
         for item in rows where checked[PDFKey(item)] == nil {
@@ -275,6 +292,7 @@ struct CatalogListing: View {
 struct CatalogArticleRow: View {
     let connection: Connection
     let item: ShelfItem
+    var timestamp: Int?
     var hit: ShelfHit?
     var pdf = false
     var pages: Int?
@@ -343,7 +361,7 @@ struct CatalogArticleRow: View {
                     .lineLimit(size.isAccessibilitySize ? nil : item.category == "论文" && form != .pad ? 3 : 2)
                     .layoutPriority(1)
                 Spacer(minLength: 0)
-                if !compact, let date = dateLabel {
+                if !compact, timestamp == nil, let date = dateLabel {
                     Text(date).catalogText(.meta, followsToday: followsToday, fallback: .footnote)
                         .foregroundStyle(Color.tone(.muted)).fixedSize()
                 }
@@ -363,6 +381,10 @@ struct CatalogArticleRow: View {
                     if let source = item.source, !source.isEmpty { Text(verbatim: source).lineLimit(1) }
                     if let pages { Text(catalogWords(locale, "PDF · \(pages) 页", "PDF · \(pages) pages")).lineLimit(1) }
                     else if textOnly { Text(catalogWords(locale, "仅文字", "Text only")).lineLimit(1) }
+                    if let timestamp, timestamp > 0 {
+                        Spacer(minLength: 0)
+                        Text(verbatim: Self.calendarLabel(timestamp)).monospacedDigit().fixedSize()
+                    }
                     if item.starred == true {
                         Image(systemName: "star.fill").foregroundStyle(Color.sparkStar).accessibilityLabel(catalogWords(locale, "已星标", "Starred"))
                     }
@@ -394,6 +416,14 @@ struct CatalogArticleRow: View {
         }
         if item.category != "会议" || parts.isEmpty, let date = dateLabel { parts.append(date) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private static func calendarLabel(_ seconds: Int) -> String {
+        let calendar = Calendar(identifier: .gregorian)
+        let date = Date(timeIntervalSince1970: Double(seconds))
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        let prefix = calendar.isDate(date, equalTo: .now, toGranularity: .year) ? "" : "\(parts.year ?? 0) / "
+        return prefix + String(format: "%02d / %02d", parts.month ?? 0, parts.day ?? 0)
     }
 
     private var dateLabel: String? {

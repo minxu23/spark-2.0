@@ -19,7 +19,6 @@ struct CatalogMediaShelf: View {
 
     @ScaledMetric(relativeTo: .headline) private var sourceTitleSize: CGFloat = 16.5
     @ScaledMetric(relativeTo: .subheadline) private var sourceSummarySize: CGFloat = 14
-    @State private var page = 1
     @State private var podcastScope = false
     private var options: CatalogState.Options { catalog.options(kind.rawValue) }
 
@@ -50,7 +49,6 @@ struct CatalogMediaShelf: View {
             }
         }
         .sheet(isPresented: $podcastScope) { scopeSheet(directory.snapshot, metadata: metadata) }
-        .onChange(of: options) { page = 1 }
         .onChange(of: tally, initial: true) { _, value in catalog.tallies[kind] = value }
         .task(id: pending) {
             // A cached directory can resolve in the same update that clears the
@@ -270,32 +268,33 @@ struct CatalogMediaShelf: View {
     }
 
     private func sourceList(_ directory: CatalogDirectory, groups: [CatalogGroup], metadata: CatalogFeedMetadata) -> some View {
-        let pages = CatalogPages(page, total: groups.count)
-        return ScrollView {
-            LazyVStack(spacing: 0) {
-                if let problem = directory.problem {
-                    Note(text: problem, action: (words("重试", "Retry"), { Task { await directory.load(refresh: true) } }))
+        let top = "catalog.directory.top"
+        return ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    Color.clear.frame(height: 0).accessibilityHidden(true).id(top)
+                    if let problem = directory.problem {
+                        Note(text: problem, action: (words("重试", "Retry"), { Task { await directory.load(refresh: true) } }))
+                    }
+                    ForEach(groups) { group in
+                        sourceRow(group, metadata: metadata, partial: directory.hasMore, separated: group.id != groups.last?.id)
+                    }
+                    if directory.loading {
+                        ProgressView().frame(minHeight: 48)
+                    } else if directory.hasMore && directory.problem == nil {
+                        Button(words("加载更多", "Load more")) { Task { await directory.finishPages() } }
+                            .buttonStyle(RoomyButton())
+                    } else if groups.isEmpty, directory.loaded, directory.problem == nil {
+                        Note(text: words("没有符合条件的来源。", "No matching sources."))
+                    }
                 }
-                let pageGroups = pages.rows(groups)
-                ForEach(pageGroups) { group in
-                    sourceRow(group, metadata: metadata, partial: directory.hasMore, separated: group.id != pageGroups.last?.id)
-                }
-                if pages.last > 1 { CatalogPager(pages: pages, page: $page) }
-                if directory.loading {
-                    ProgressView().frame(minHeight: 48)
-                } else if directory.hasMore && directory.problem == nil {
-                    Button(words("加载更多", "Load more")) { Task { await directory.finishPages() } }
-                        .buttonStyle(RoomyButton())
-                } else if groups.isEmpty, directory.loaded, directory.problem == nil {
-                    Note(text: words("没有符合条件的来源。", "No matching sources."))
-                }
+                .padding(.horizontal, margin)
             }
-            .padding(.horizontal, margin)
+            .onChange(of: options) { scroll.scrollTo(top, anchor: .top) }
+            .scrollDismissesKeyboard(.interactively)
+            .refreshable { await directory.load(refresh: true) }
+            .accessibilityIdentifier("catalog.directory")
         }
-        .id(pages.current)
-        .scrollDismissesKeyboard(.interactively)
-        .refreshable { await directory.load(refresh: true) }
-        .accessibilityIdentifier("catalog.directory")
     }
 
     private func sourceRow(_ group: CatalogGroup, metadata: CatalogFeedMetadata, partial: Bool, separated: Bool) -> some View {

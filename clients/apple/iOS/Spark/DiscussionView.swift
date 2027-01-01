@@ -5,6 +5,7 @@ import SwiftUI
 /// Questions about one article or about the whole library, as in Spark 1.0 (`DiscussView.swift`).
 struct DiscussionView: View {
     @Bindable var discussion: Discussion
+    var answered: ((String) -> Void)? = nil
     @State private var clearing = false
     @State private var placed = false
     @State private var choosing = false
@@ -113,7 +114,9 @@ struct DiscussionView: View {
         let end: @MainActor @Sendable () -> Void = { if time != .invalid { app.endBackgroundTask(time); time = .invalid } }
         time = app.beginBackgroundTask(expirationHandler: end)
         Task {
-            let isAnswered = await discussion.ask(discussion.draft)
+            let question = discussion.draft
+            let isAnswered = await discussion.ask(question)
+            if isAnswered { answered?(question) }
             // That an answer could not be stored matters more than that it came.
             if let words = discussion.problem ?? (isAnswered ? "回答写好了" : nil) { AccessibilityNotification.Announcement(words).post() }
             end()

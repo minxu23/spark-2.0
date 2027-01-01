@@ -1,7 +1,7 @@
 import Foundation
 import WebKit
 
-/// A bounded article from the user's open tab. Neither the DOM nor credentials cross into the inbox.
+/// A bounded article from the user's open tab or a plain-text share. Neither the DOM nor credentials cross into the inbox.
 public struct VisiblePage: Sendable {
     public enum Kind: String, Codable, Sendable { case article, selection, partial, link }
     public let address, title, text: String
@@ -51,6 +51,25 @@ public struct VisiblePage: Sendable {
             data[image.url] = bytes
         }
         embedded = data
+    }
+
+    /// Plain text supplied by the sharing app has no DOM, author metadata or embedded files.
+    /// Keep it subject to the same limits and secret checks as a browser snapshot.
+    init?(sharedText: String, address: String, title: String) {
+        guard let clean = Self.source(address), Self.acceptsSharedText(sharedText),
+              title.utf8.count <= 4096, Self.acceptsSharedText(title) else { return nil }
+        self.address = clean
+        self.title = title
+        text = SitePages.words(sharedText)
+        kind = text.isEmpty ? .link : .article
+        facts = ArticleFacts()
+        imageCount = 0
+        embedded = [:]
+    }
+
+    static func acceptsSharedText(_ value: String) -> Bool {
+        value.utf8.count <= 512 * 1024 && !value.contains("\0") && !unsafe(value)
+            && value.range(of: #"(?i)https?://[^/\s?#]*@|\beyJ[\w-]+\.[\w-]+\.[\w-]+|\b(?:sk-[\w-]{12,}|gh[pousr]_[\w-]{12,}|AKIA[A-Z0-9]{16})"#, options: .regularExpression) == nil
     }
 
     private static func unsafe(_ string: String) -> Bool {

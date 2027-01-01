@@ -25,6 +25,7 @@ struct SparkShell: View {
             let form = SparkForm.resolve(size: full, tablet: UIDevice.current.userInterfaceIdiom == .pad,
                                          fold: place.fold, sideControls: height == .regular && full.width >= 448 && full.height < full.width * 1.87)
             let wide = form == .pad
+            let focused = chrome.isFocused(place.tab)
             let railWidth = wide && chrome.rail ? SparkForm.padRailWidth(g.size.width) : 0
             let contentWidth = form == .duo
                 ? max(0, full.width - g.safeAreaInsets.leading - SparkForm.railWidth)
@@ -32,14 +33,14 @@ struct SparkShell: View {
             let rail = wide && chrome.rail && !place.readingArticle
             let drawer = !wide && chrome.drawer && !place.readingArticle
             VStack(spacing: 0) {
-                if wide { SparkTopBar() }
+                if wide && !focused { SparkTopBar() }
                 HStack(spacing: 0) {
                     ZStack(alignment: .trailing) {
                         VStack(spacing: 0) {
                             pages
                                 .modifier(ContentToolbar(horizontal: form == .duo && chrome.headers[place.tab] == .native))
                                 .undoes()
-                            if form == .phone && !place.isPicking {
+                            if form == .phone && !place.isPicking && !focused {
                                 SparkNavigation()
                                     .padding(.horizontal, 21).frame(maxWidth: 562, minHeight: 68)
                             }
@@ -55,8 +56,8 @@ struct SparkShell: View {
                     .frame(width: form == .duo ? contentWidth : nil)
                     if rail { panel(form: form).frame(width: railWidth) }
                     if form == .duo {
-                        SparkRail(insets: g.safeAreaInsets)
-                            // The rail's 34 pt bottom clearance already includes the home indicator.
+                        SparkRail(insets: g.safeAreaInsets, focused: focused)
+                            // The rail already accounts for its own bottom clearance.
                             .ignoresSafeArea(.container, edges: .bottom)
                     }
                 }
@@ -84,6 +85,16 @@ struct SparkShell: View {
             .adds($chrome.adding, to: connection)
             .sheet(item: $chrome.sheet) { sheet in
                 switch sheet {
+                case .ask:
+                    if let episodes = session.episodes {
+                        AskCover(episodes: episodes)
+                            .modifier(ModalReadingTools())
+                            .presentationDetents([.height(456), .large])
+                            .presentationBackground(Color.tone(.paper))
+                    } else {
+                        ContentUnavailableView("暂时无法提问", systemImage: "text.bubble", description: Text("请先在「我的」中打开本机资料库。"))
+                            .presentationDetents([.medium])
+                    }
                 case .capture: AddView(connection: connection)
                 case .following: TodayFollowing(connection: connection)
                 }
@@ -98,18 +109,22 @@ struct SparkShell: View {
             .onChange(of: form, initial: true) {
                 chrome.changeForm(form)
                 if !wide { place.sidebar = false }
-                chrome.readerPanelOpen = wide && chrome.rail && place.readingArticle
+                chrome.readerPanelOpen = wide && chrome.rail && place.readingArticle && !chrome.isFocused(place.tab)
+            }
+            .onChange(of: focused) { _, now in
+                if now { chrome.readerPanelOpen = false }
+                else if wide && chrome.rail && place.readingArticle { chrome.readerPanelOpen = true }
             }
             .onChange(of: chrome.sheet) { if chrome.sheet != nil { chrome.drawer = false } }
             .onChange(of: place.finding) { if place.finding != nil { chrome.drawer = false } }
             .onChange(of: place.tab) {
                 chrome.drawer = false
                 chrome.shelfPanel = false
-                chrome.readerPanelOpen = wide && chrome.rail && place.readingArticle
+                chrome.readerPanelOpen = wide && chrome.rail && place.readingArticle && !chrome.isFocused(place.tab)
             }
             .onChange(of: place.readingArticle) {
                 chrome.drawer = false
-                chrome.readerPanelOpen = wide && chrome.rail && place.readingArticle
+                chrome.readerPanelOpen = wide && chrome.rail && place.readingArticle && !chrome.isFocused(place.tab)
             }
         }
         .foregroundStyle(Color.tone(.ink))
@@ -223,8 +238,7 @@ private struct SparkTopBar: View {
     var body: some View {
         ZStack {
             HStack(spacing: 7) {
-                SparkMark()
-                Text("Spark").font(.custom("Georgia-Bold", fixedSize: 22)).tracking(-1)
+                AskSparkButton()
                 Spacer()
                 SparkTools().padding(.trailing, -11.5)
             }.padding(.horizontal, margin)
@@ -235,25 +249,26 @@ private struct SparkTopBar: View {
 
 private struct SparkRail: View {
     let insets: EdgeInsets
+    let focused: Bool
 
-    // The expanded display draws its clock and connectivity indicators in the
-    // first 100 pt of the rail. A native navigation bar moves that space to
-    // the top. Subtract it once so the three tools stay at the same height.
-    private var top: CGFloat {
-        guard insets.trailing > 0 || insets.top > 0 else { return 12 }
-        return max(12, 146 - insets.top)
-    }
+    // The system may add a location glyph above the network dial. Reserve its
+    // tallest footprint on both screens and keep tools on the dial's axis.
+    private var top: CGFloat { max(12, 176 - insets.top) }
+    private var axisInset: CGFloat { 6 }
 
     var body: some View {
         GeometryReader { area in
             ScrollView {
                 VStack(spacing: 6) {
-                    SparkTools().padding(4)
-                    Spacer(minLength: 0)
-                    SparkNavigation()
+                    if !focused {
+                        SparkTools().padding(4)
+                        Spacer(minLength: 0)
+                        SparkNavigation()
+                    }
                 }
-                .frame(maxWidth: .infinity, minHeight: max(0, area.size.height - top - 34))
-                .padding(.bottom, 34)
+                .frame(maxWidth: .infinity, minHeight: max(0, area.size.height - top - 16))
+                .padding(.bottom, 16)
+                .padding(.trailing, axisInset * 2)
             }
             .scrollIndicators(.hidden)
             .padding(.top, top)
@@ -353,7 +368,7 @@ private struct SparkNavigation: View {
 /// stack, without replacing the owner of tools on the page below.
 struct ModalReadingTools: ViewModifier {
     @Environment(\.sparkForm) private var form
-    @State private var local = SparkChrome()
+    @State private var local = SparkChrome(isModal: true)
 
     @ViewBuilder func body(content: Content) -> some View {
         if form == .duo {

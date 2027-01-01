@@ -87,13 +87,56 @@ struct LanguageCapsule: View {
     }
 }
 
+/// A heading's numbering and indentation are shared by the directory and the reading position.
+private struct ReaderChapter: Identifiable {
+    let heading: ReaderPage.Heading
+    let depth: Int
+    let number: String
+    let sourceNumber: String?
+    var id: Int { heading.id }
+    var progress: String { sourceNumber ?? caption() }
+
+    func caption(english: Bool = false) -> String {
+        if depth == 0 { return english ? "Section \(number)" : "第 \(number) 节" }
+        return english ? "Subsection \(number)" : "小节 \(number)"
+    }
+
+    static func outline(_ headings: [ReaderPage.Heading]) -> [Self] {
+        guard let top = headings.map(\.level).min() else { return [] }
+        let sourcePrefixes: [Regex<Substring>] = [
+            #/^第\s*[0-9０-９零〇一二三四五六七八九十百千两]+\s*[卷篇部章节回段]/#,
+            #/^(?i:chapter|section|part|appendix)\s+(?:[0-9]+(?:\.[0-9]+)*|[IVXLCDMivxlcdm]+|[A-Za-z])(?=$|[\s、.．:：)）—–-])/#,
+            #/^[（(](?:[0-9０-９]+(?:[.．][0-9０-９]+)*|[IVXLCDM]+|[Ⅰ-Ⅻⅰ-ⅻ]+|[零〇一二三四五六七八九十百千两]+|[A-Za-z])[）)]/#,
+            #/^(?:[0-9０-９]+(?:[.．][0-9０-９]+)*|[IVXLCDM]+(?=\s*(?:$|[、:：)）—–.．-]))|[Ⅰ-Ⅻⅰ-ⅻ]+)(?=$|[\s、:：)）—–-]|[.．](?![0-9０-９]))/#,
+            #/^(?:[零〇一二三四五六七八九十百千两]+|[A-Za-z])(?=[、.．:：)）])/#,
+        ]
+
+        // Before the first main heading, nested headings can have their own sequence.
+        var path = [(level: top, ordinal: 0)]
+        return headings.map { heading in
+            var previous = 0
+            while let last = path.last, last.level >= heading.level {
+                previous = path.removeLast().ordinal
+            }
+            path.append((heading.level, previous + 1))
+            let number = path.drop(while: { $0.ordinal == 0 }).map { String($0.ordinal) }.joined(separator: ".")
+            let title = heading.title.drop(while: \.isWhitespace)
+            let sourceNumber = sourcePrefixes.lazy.compactMap { title.prefixMatch(of: $0).map { String($0.output) } }.first
+            return Self(heading: heading, depth: path.count - 1, number: number, sourceNumber: sourceNumber)
+        }
+    }
+}
+
 /// Where the person reads, for the button in the middle below. The page itself does not observe it, or every new chapter would stop the text under the finger.
 @Observable final class Whereabouts {
     private(set) var words = "目录"
     /// The chapter, by its block.
     private(set) var chapter: Int?
     private(set) var isSummary = false
-    @ObservationIgnored var chapters = [ReaderPage.Heading]()
+    @ObservationIgnored var chapters = [ReaderPage.Heading]() {
+        didSet { outline = ReaderChapter.outline(chapters) }
+    }
+    @ObservationIgnored private var outline = [ReaderChapter]()
     /// The end of the text stands in the upper half of the screen, where the last lines may still be the first ones in view.
     @ObservationIgnored var isAtEnd = false { didSet { if isAtEnd != oldValue { move(to: part) } } }
     @ObservationIgnored private var part = Part.head
@@ -106,9 +149,11 @@ struct LanguageCapsule: View {
         switch isAtEnd && part != .head ? .end : part {
         case .head: break
         case .summary: words = "摘要"
-        case .end: (found, words) = (chapters.last?.id, "文末")
+        case .end: (found, words) = (outline.last?.id, "文末")
         case .text(let block):
-            if let place = chapters.lastIndex(where: { $0.id <= block }) { (found, words) = (chapters[place].id, "第\(place + 1)节") }
+            if let current = outline.last(where: { $0.id <= block }) {
+                (found, words) = (current.id, current.progress)
+            }
         }
         if words != self.words { self.words = words }
         if found != chapter { chapter = found }
@@ -208,7 +253,7 @@ struct ContentsView: View {
     @ReadingLanguage private var label
 
     var body: some View {
-        let marked = page.marked, top = chapters.map(\.level).min() ?? 1
+        let marked = page.marked, outline = ReaderChapter.outline(chapters)
         return ScrollViewReader { reader in
             List {
                 Picker("", selection: $showsMarks) {
@@ -227,8 +272,9 @@ struct ContentsView: View {
                 } else {
                     if page.summary != nil { line(label("摘要", "Summary"), isHere: whereabouts.isSummary) { go(.summary); follow() } }
                     if chapters.isEmpty { line(label("正文", "Text")) { go(.text); follow() } }
-                    ForEach(Array(chapters.enumerated()), id: \.element.id) { number, one in
-                        line(one.title, isHere: one.id == here, indent: min(3, one.level - top), number: number + 1) {
+                    ForEach(outline) { one in
+                        line(one.heading.title, isHere: one.id == here, indent: min(3, one.depth),
+                             caption: one.sourceNumber == nil ? one.caption(english: label.english) : nil) {
                             page.go(to: page.text, block: one.id)
                             follow()
                         }.id(one.id)
@@ -242,11 +288,11 @@ struct ContentsView: View {
         }
     }
 
-    private func line(_ title: String, detail: String = "", isHere: Bool = false, indent: Int = 0, isQuote: Bool = false, number: Int? = nil, run: @escaping () -> Void) -> some View {
+    private func line(_ title: String, detail: String = "", isHere: Bool = false, indent: Int = 0, isQuote: Bool = false, caption: String? = nil, run: @escaping () -> Void) -> some View {
         Button(action: run) {
             VStack(alignment: .leading, spacing: 5) {
-                if let number {
-                    Text(label("第 \(number) 节", "Section \(number)")).font(.caption).foregroundStyle(Color.tone(.muted))
+                if let caption {
+                    Text(caption).font(.caption).foregroundStyle(Color.tone(.muted))
                 }
                 Text(simplified: title).font(isQuote ? .passage(quoteSize) : .subheadline).fontWeight(isHere ? .semibold : nil)
                     .foregroundStyle(Color.tone(isHere ? .accent : .ink)).lineLimit(isQuote ? 3 : nil)

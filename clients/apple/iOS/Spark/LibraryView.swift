@@ -154,6 +154,7 @@ struct ShelfListing: View {
     /// The open row stays marked where the article stands beside the list. A column itself is always compact.
     let marks: Bool
     @Binding var selection: ShelfItem.Key?
+    var todayDate = Date.now
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
     /// The layout in which the search has already left.
@@ -171,7 +172,6 @@ struct ShelfListing: View {
     /// Nil until it was read.
     @State private var news: [Arrival]?
     @State private var edition: Edition?
-    @State private var asking = false
     /// A page of its own that finds things. It leads on to everything, unless it looks through everything already.
     var search: Search?
     @Environment(StudyCatalog.self) private var catalog
@@ -313,9 +313,6 @@ struct ShelfListing: View {
     /// Where everything stands together, a folded source is one row.
     private var folds: Bool { list.query.isEmpty && work.picked == nil && (list.onlyToday || list.base == ShelfFilter()) && list.filter.source.isEmpty && list.filter.fold.isEmpty }
 
-    /// Nothing is asked where this phone has no model.
-    private var hasBox: Bool { isNews && session.episodes != nil }
-
     @Environment(SparkChrome.self) private var chrome
 
     @ViewBuilder private func highlights(_ cards: MorningCards) -> some View {
@@ -331,12 +328,9 @@ struct ShelfListing: View {
         ExpiryNote()
         SyncQuestion(connection: connection.isLocal ? session.connection ?? connection : connection)
         LibrarySyncQuestion()
-        MorningHighlights(cards: cards, work: work)
+        MorningHighlights(cards: cards, date: todayDate, work: work)
             .listRowInsets(EdgeInsets(top: 0, leading: 21, bottom: 0, trailing: 21))
             .listRowSeparator(.hidden).listRowBackground(PageRowGround())
-        if hasBox && !isBlank {
-            TodayAsk(ask: { asking = true }, isPicking: work.picked != nil).plainRow()
-        }
     }
 
     private var rows: some View {
@@ -376,40 +370,40 @@ struct ShelfListing: View {
                         line(item, isUnderDay: false, isLast: item.key == featured.last?.key)
                     }
                 } else { highlights(cards) }
-                if connection.isLocal { startingRows }
             }
-            savedThere
-            if isNews { arrived(arrivals) } else {
-            TitledSection {
-                if connection.hasFilters, !list.onlyToday, !isPhone { ShelfChoices(connection: connection, list: list).plainRow() }
-                if isNotes { Button("写一条") { adding = .note }.buttonStyle(RoomyButton()).fontWeight(.medium).plainRow() }
-                if let problem = list.problem {
-                    Note(text: problem, action: ("重试", { Task { await retry() } })).plainRow()
-                } else if list.onlyToday, let problem = connection.facets.problem ?? connection.reading.problem {
-                    Note(text: "分类或继续阅读没有读到。\(problem)", action: ("重试", { Task { await connection.refreshToday() } })).plainRow()
-                }
-                if list.loaded, !isBlank, shown.isEmpty, excluded.isEmpty, local.isEmpty, list.noted.isEmpty, !list.loading, !list.searching, !list.hasMore { empty.plainRow() }
-                if list.searching { ProgressView(connection.guests.map { "正在搜索 \($0.name) 上的正文…" } ?? "正在查这台设备上的笔记…").frame(maxWidth: .infinity).plainRow() }
-                if list.isCut { Text("只列前\(list.items.count)条，多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
-                if days.isEmpty {
-                    ForEach(lines, id: \.key) { line($0, isUnderDay: false, isLast: $0.key == lines.last?.key) }
-                    following(isClosed: false)
-                }
-                if days.isEmpty, let widen = search?.widen, !list.loading { widening(widen) }
-            } header: {
-                // The first day says how new its articles are.
-                if !list.onlyToday { header } else if days.isEmpty, !isBlank { SectionTitle("最近收录", action: ("全部资料", { place.open(ShelfFilter()) })) }
-            }
-            ForEach(days) { day in
-                let isClosed = list.closed.contains(day.id), isLast = day.id == days.last?.id
-                let rows = day.items.filter { kept.contains($0.key) }
-                if isClosed || !rows.isEmpty || isLast { TitledSection {
-                    if !isClosed { ForEach(rows, id: \.key) { line($0, isUnderDay: true, isLast: $0.key == rows.last?.key) } }
-                    if isLast { following(isClosed: isClosed) }
+            if !list.onlyToday { savedThere }
+            if isNews {
+                arrived(arrivals)
+            } else {
+                TitledSection {
+                    if connection.hasFilters, !list.onlyToday, !isPhone { ShelfChoices(connection: connection, list: list).plainRow() }
+                    if isNotes { Button("写一条") { adding = .note }.buttonStyle(RoomyButton()).fontWeight(.medium).plainRow() }
+                    if let problem = list.problem {
+                        Note(text: problem, action: ("重试", { Task { await retry() } })).plainRow()
+                    } else if list.onlyToday, let problem = connection.facets.problem ?? connection.reading.problem {
+                        Note(text: "分类或继续阅读没有读到。\(problem)", action: ("重试", { Task { await connection.refreshToday() } })).plainRow()
+                    }
+                    if list.loaded, shown.isEmpty, local.isEmpty, list.noted.isEmpty, !list.loading, !list.searching, !list.hasMore { empty.plainRow() }
+                    if list.searching { ProgressView(connection.guests.map { "正在搜索 \($0.name) 上的正文…" } ?? "正在查这台设备上的笔记…").frame(maxWidth: .infinity).plainRow() }
+                    if list.isCut { Text("只列前\(list.items.count)条，多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
+                    if days.isEmpty {
+                        ForEach(lines, id: \.key) { line($0, isUnderDay: false, isLast: $0.key == lines.last?.key) }
+                        following(isClosed: false)
+                    }
+                    if days.isEmpty, let widen = search?.widen, !list.loading { widening(widen) }
                 } header: {
-                    FoldingTitle(list.onlyToday ? day.short : day.title, detail: list.onlyToday || isLast && list.hasMore ? "" : "\(day.items.count)篇", isOpen: !isClosed) { list.closed.formSymmetricDifference([day.id]) }
-                } }
-            }
+                    if list.onlyToday { latestHeading } else { header }
+                }
+                ForEach(days) { day in
+                    let isClosed = list.closed.contains(day.id), isLast = day.id == days.last?.id
+                    let rows = day.items.filter { kept.contains($0.key) }
+                    if isClosed || !rows.isEmpty || isLast { TitledSection {
+                        if !isClosed { ForEach(rows, id: \.key) { line($0, isUnderDay: true, isLast: $0.key == rows.last?.key) } }
+                        if isLast { following(isClosed: isClosed) }
+                    } header: {
+                        FoldingTitle(day.title, detail: isLast && list.hasMore ? "" : "\(day.items.count)篇", isOpen: !isClosed) { list.closed.formSymmetricDifference([day.id]) }
+                    } }
+                }
             }
             if !noted.isEmpty {
                 TitledSection {
@@ -429,6 +423,10 @@ struct ShelfListing: View {
                     SectionTitle(connection.sync.isOn ? "刚在这台设备上加入" : "只在这台设备上")
                 }
             }
+            if list.onlyToday {
+                if connection.isLocal { startingRows }
+                savedThere
+            }
         }
         .modifier(RowQuestions(connection: connection, work: work, items: selectionItems))
         .task(id: News(stamp: connection.stamp, rows: list.items.count, total: connection.facets.value?.total,
@@ -442,8 +440,12 @@ struct ShelfListing: View {
             guard !Task.isCancelled, source == MorningSource(connection) else { return }
             (news, edition, newsSource) = (new, brief, source)
         }
-        .fullScreenCover(isPresented: $asking) {
-            if let episodes = session.episodes { AskCover(episodes: episodes).environment(\.tabRoom, 0) }
+        .task(id: offersLater && connection.isLocal ? connection.stamp : nil) {
+            guard offersLater, connection.isLocal else { return }
+            let later = connection.list(ShelfFilter(list: .later))
+            // Every letter of a note counts as a change.
+            if later.loaded, (try? await Task.sleep(for: .milliseconds(400))) == nil { return }
+            await later.reload()
         }
         .task(id: Counted(stamp: connection.stamp, rows: list.items.count, folded: connection.folding)) {
             guard connection.isLocal, !connection.folding.isEmpty, let subscriptions = session.subscriptions else { return }
@@ -514,8 +516,10 @@ struct ShelfListing: View {
                 Note(text: "分类或继续阅读没有读到。\(problem)", action: ("重试", { Task { await connection.refreshToday() } })).plainRow()
             }
             if currentNews, news == nil, list.problem == nil, !isBlank {
-                Note(text: "最近收录没有读到。", action: ("重试", { refreshNumber += 1 })).plainRow()
-            } else if currentNews, news != nil, list.loaded, !isBlank, rows.isEmpty, !list.loading { empty.plainRow() }
+                Note(text: "最新收录没有读到。", action: ("重试", { refreshNumber += 1 })).plainRow()
+            } else if currentNews, list.loaded, list.problem == nil, rows.isEmpty, !list.loading, news != nil || isBlank {
+                empty.plainRow()
+            }
             ForEach(rows) { one in
                 switch one {
                 case .article(let item): line(item, isUnderDay: false, isLast: one.id == rows.last?.id)
@@ -525,11 +529,19 @@ struct ShelfListing: View {
                 }
             }
         } header: {
-            if !isBlank { SectionTitle("最近收录", isFirst: connection.begun.isEmpty, action: ("全部资料", { place.open(ShelfFilter()) })) }
+            latestHeading
         }
     }
 
-    private func days(of items: [ShelfItem]) -> [ShelfDays] { _ = refreshNumber; return list.hasDays && connection.hasFilters && (list.onlyToday || hasTitles || !connection.isLocal) ? ShelfDays.of(items, moment: list.moment) : [] }
+    private var latestHeading: some View {
+        TodaySectionHeading("最新收录", action: "全部资料") { place.open(ShelfFilter()) }
+    }
+
+    private func days(of items: [ShelfItem]) -> [ShelfDays] {
+        _ = refreshNumber
+        guard !list.onlyToday, list.hasDays, connection.hasFilters, hasTitles || !connection.isLocal else { return [] }
+        return ShelfDays.of(items, moment: list.moment)
+    }
 
     /// Without those under a closed day. Nobody chooses them, and none of them may stand for a folded source.
     private func open(_ items: [ShelfItem], _ days: [ShelfDays]) -> [ShelfItem] {
@@ -563,9 +575,11 @@ struct ShelfListing: View {
         // At the end of thousands of others nobody would find them.
         if list.query.isEmpty, list.onlyToday || list.base == ShelfFilter(), let service = connection.guests, case let saved = list.visibleOffline(connection.savedOfGuests), !saved.isEmpty {
             TitledSection {
-                if showsSaved { savedRows(saved) }
+                if list.onlyToday || showsSaved { savedRows(saved) }
             } header: {
-                FoldingTitle("\(service.name) 上离线可读的", detail: "\(saved.count)篇", isOpen: showsSaved) { showsSaved.toggle() }
+                let title = "\(service.name) 上离线可读的", detail = "\(saved.count)篇"
+                if list.onlyToday { SectionTitle(title, detail: detail) }
+                else { FoldingTitle(title, detail: detail, isOpen: showsSaved) { showsSaved.toggle() } }
             }
         }
     }
@@ -635,11 +649,6 @@ struct ShelfListing: View {
                 if later.loaded, items.isEmpty { Text("暂无文章").lettered(.summary).foregroundStyle(Color.tone(.muted)).plainRow() }
             } header: {
                 SectionTitle("稍后再读", action: ("全部", { place.open(ShelfFilter(list: .later)) }))
-            }
-            .task(id: connection.stamp) {
-                // Every letter of a note counts as a change.
-                if later.loaded, (try? await Task.sleep(for: .milliseconds(400))) == nil { return }
-                await later.reload()
             }
         }
     }
@@ -730,7 +739,7 @@ struct ShelfListing: View {
 
     @ViewBuilder private var empty: some View {
         if list.onlyToday {
-            Note(text: "还没有别的资料。")
+            Note(text: isBlank ? "还没有收录资料。" : "还没有别的资料。")
         } else if list.query.isEmpty, list.filter != ShelfFilter() {
             Note(text: "这里还没有资料。", action: list.filter == list.base ? nil : ("取消筛选", { Task { await list.choose(list.base) } }))
         } else if list.query.isEmpty {

@@ -291,9 +291,7 @@ struct FocusQueue: View {
     @Environment(Place.self) private var place
     @Environment(\.dismiss) private var dismiss
     @Environment(\.sparkMargin) private var margin
-    @Environment(\.sparkForm) private var form
     @State private var returnToColumn = ColumnReturn()
-    @State private var article: ReaderPage?
     @State private var source: MorningSource?
     private struct QueueRequest: Equatable {
         let source: MorningSource
@@ -305,7 +303,7 @@ struct FocusQueue: View {
     // Only the order is frozen. Never reuse a cached shelf row after a
     // revocation, failed refresh or replacement of the underlying list.
     private var currentItems: [ShelfItem] {
-        guard let shelfKeys else { return queueItems }
+        guard let shelfKeys else { return connection.today.accessLost ? [] : queueItems }
         guard let shelfList, shelfList.loaded, !shelfList.accessLost, shelfList.problem == nil else { return [] }
         return shelfKeys.compactMap { key in shelfList.items.first { $0.key == key } }
     }
@@ -313,71 +311,48 @@ struct FocusQueue: View {
     private var items: [ShelfItem] {
         let excluded = MorningAccess.forConnection(connection).excluded
         return currentItems.filter {
-            ($0.away == nil || !connection.isGone($0)) && !excluded.contains(MorningItems.identity($0, in: connection))
+            !connection.isGone($0) && !excluded.contains(MorningItems.identity($0, in: connection))
         }
     }
-    @ScaledMetric(relativeTo: .title) private var titleSize = 28.0
-    @ScaledMetric(relativeTo: .largeTitle) private var padTitleSize = 32.0
     @State private var index = 0
 
     var body: some View {
-        VStack(spacing: 0) {
-            if form == .duo {
-                HStack {
-                    Button { returnToColumn(dismiss) } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "chevron.backward").font(.system(size: 15))
-                            Text(origin == .shelf ? "书架" : "今天")
-                        }
-                        .padding(.leading, 10).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
-                    }
-                    .buttonStyle(.plain).padding(.leading, -12)
-                    .background { ColumnReturn.Anchor(owner: returnToColumn).allowsHitTesting(false) }
-                    Spacer()
-                    if items.indices.contains(index) {
-                        Text("\(index + 1) / \(items.count)").font(.footnote)
-                            .monospacedDigit().foregroundStyle(Color.tone(.muted))
-                    }
-                }
-                .overlay {
-                    Text("专注阅读").fontWeight(.medium).lineLimit(1).minimumScaleFactor(0.8)
-                        .padding(.horizontal, 72).allowsHitTesting(false)
-                }
-                .font(.subheadline).padding(.horizontal, margin).frame(minHeight: 58)
-                .overlay(alignment: .bottom) { Color.tone(.rule).frame(height: 1) }
+        Group {
+            if source == MorningSource(connection), items.indices.contains(index) {
+                let current = connection.merged(items[index])
+                ReaderView(page: connection.page(current),
+                           sequence: FocusSequence(index: index, count: items.count) { step in
+                               guard items.indices.contains(index + step) else { return }
+                               index += step
+                           })
+                    .id(current.key)
             } else {
-                HStack(spacing: 10) {
-                    Button { returnToColumn(dismiss) } label: {
-                        Label(origin == .shelf ? "书架" : "今天", systemImage: "chevron.left").font(.subheadline)
-                            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                            .contentShape(.rect)
+                VStack(spacing: 0) {
+                    HStack {
+                        Button { returnToColumn(dismiss) } label: {
+                            Label(origin.name, systemImage: "chevron.backward").frame(minHeight: 44)
+                        }.background { ColumnReturn.Anchor(owner: returnToColumn).allowsHitTesting(false) }
+                        Spacer()
+                    }.padding(.horizontal, margin)
+                    if source != MorningSource(connection) {
+                        Spacer()
+                        ProgressView("正在读取…")
+                        Spacer()
+                    } else {
+                        ContentUnavailableView("暂无未读资料", systemImage: "books.vertical")
+                        Button("去书架选一篇") { dismiss(); place.tab = .shelf }.buttonStyle(RoomyButton())
                     }
-                    .background { ColumnReturn.Anchor(owner: returnToColumn).allowsHitTesting(false) }
-                    Text("专注阅读").font(.subheadline.weight(.medium))
-                    Spacer(minLength: 0)
-                    if form == .phone { SparkTools().padding(.trailing, -10) }
-                }.padding(.horizontal, margin).frame(minHeight: 56)
-            }
-            ScrollView {
-                if source != MorningSource(connection) {
-                    ProgressView("正在读取…").frame(minHeight: 80)
-                } else if items.indices.contains(index) {
-                    page(connection.merged(items[index])).id(items[index].key)
-                } else {
-                    ContentUnavailableView("暂无未读资料", systemImage: "books.vertical")
-                    Button("去书架选一篇") { dismiss(); place.tab = .shelf }.buttonStyle(RoomyButton())
                 }
+                .sparkHomeColumn(origin)
+                .modifier(ColumnEdgeReturn(enabled: place.tab == origin) { returnToColumn(dismiss) })
             }
         }
         .navigationBarBackButtonHidden()
-        .sparkHomeColumn(origin)
         .background(Color.tone(.paper))
-        .modifier(ColumnEdgeReturn(enabled: article == nil && place.tab == origin && (origin != .today || place.today == nil)) {
-            returnToColumn(dismiss)
-        })
-        .navigationDestination(item: $article) { ReaderView(page: $0) }
-        .onChange(of: items.map(\.key)) {
-            if !items.indices.contains(index) { index = max(0, items.count - 1) }
+        .onChange(of: items.map(\.key)) { old, new in
+            if old.indices.contains(index), let retained = new.firstIndex(of: old[index]) {
+                index = retained
+            } else if !new.indices.contains(index) { index = max(0, new.count - 1) }
         }
         .task(id: QueueRequest(source: MorningSource(connection), shelfLoaded: shelfList?.loaded == true)) {
             let requested = MorningSource(connection)
@@ -402,71 +377,5 @@ struct FocusQueue: View {
             index = items.firstIndex { $0.key == previous } ?? 0
             source = requested
         }
-    }
-
-    private func page(_ item: ShelfItem) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(item.categoryTitle).foregroundStyle(Color.tone(.accent))
-                if let source = item.source, !source.isEmpty { Text("·  " + source).lineLimit(1) }
-                Spacer()
-                if form != .duo { Text(String(format: "%02d  /  %d", index + 1, items.count)).monospacedDigit() }
-            }.font(.subheadline).foregroundStyle(Color.tone(.muted))
-            if form == .duo {
-                Text(simplified: item.title)
-                    .font(Font(FontShelf.shared.font(appearance.style.heading, size: appearance.style.size * 4 / 3 * appearance.style.headings.scale, weight: .semibold)))
-                    .lineSpacing(appearance.style.size * 0.28).padding(.top, 10)
-                    .accessibilityAddTraits(.isHeader)
-                if let summary = item.summary, !summary.isEmpty, summary != item.title {
-                    Text(simplified: summary).passageFace(appearance.style.size)
-                        .lineSpacing(appearance.style.size * max(0, appearance.style.line - 1.24))
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 20)
-                }
-            } else {
-                Text(simplified: item.title).font(.system(size: form == .pad ? padTitleSize : titleSize, weight: .semibold)).lineSpacing(6)
-                    .padding(.top, 62).accessibilityAddTraits(.isHeader)
-                if let summary = item.summary, !summary.isEmpty, summary != item.title {
-                    Text(simplified: summary).passageFace(form == .pad ? 24 : 22).lineSpacing(form == .pad ? 16 : 15)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 28)
-                }
-            }
-            Button {
-                // Push on the queue so Back restores the current item, even on Today.
-                article = connection.page(item)
-            } label: {
-                HStack { Text("读全文"); Image(systemName: "arrow.right") }
-                    .foregroundStyle(Color.sparkGreen).frame(minHeight: 44)
-            }.buttonStyle(.plain).padding(.top, 24)
-            Rule().padding(.top, 22)
-            HStack(spacing: 8) {
-                move(-1)
-                Spacer(minLength: 0)
-                if connection.hasLists {
-                    let later = item.later == true
-                    Button { connection.set(.later, !later, of: item) } label: {
-                        Label(later ? "已加入" : "稍后再读", systemImage: later ? "bookmark.fill" : "bookmark")
-                            .frame(minHeight: 44)
-                    }
-                }
-                Spacer(minLength: 0)
-                move(1)
-            }.font(.subheadline.weight(.medium)).padding(.top, 10)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, margin).padding(.vertical, form == .duo ? 20 : 24)
-    }
-
-    private func move(_ step: Int) -> some View {
-        Button {
-            if items.indices.contains(index + step) { index += step }
-        } label: {
-            HStack(spacing: 4) {
-                if step < 0 { Image(systemName: "chevron.left") }
-                Text(step < 0 ? "上一篇" : "下一篇")
-                if step > 0 { Image(systemName: "chevron.right") }
-            }.frame(minWidth: 44, minHeight: 44)
-        }
-        .foregroundStyle(Color.tone(items.indices.contains(index + step) ? .ink : .muted))
-        .disabled(!items.indices.contains(index + step))
     }
 }

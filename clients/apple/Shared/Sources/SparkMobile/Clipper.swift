@@ -154,7 +154,7 @@ import WebKit
         states[id] = switch page { case .waiting: .waiting; case .failed(_, let reason): .failed(reason) }
         if case .waiting(let address) = page {
             // Whoever collects a post is told first who learns of it. One from a subscription waits until the person has read that.
-            if SitePages.notice(for: address) != nil, (try? await library.entry(id))?.feed != nil { return }
+            if let url = URL(string: address), SitePages.isPost(url), (try? await library.entry(id))?.feed != nil { return }
             want(id)
             Task { await run() }
         }

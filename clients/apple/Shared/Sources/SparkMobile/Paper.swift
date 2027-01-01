@@ -364,7 +364,11 @@ enum Paper {
         var pages = [String](), size = 0
         for number in 0..<document.pageCount {
             if race.isOver { throw CancellationError() }
-            let text = autoreleasepool { letters(document.page(at: number)?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+            let text = try autoreleasepool {
+                guard let page = document.page(at: number) else { return "" }
+                let raw = try PDFWordSpacing.text(on: page, cancelled: { race.isOver })
+                return letters(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             size += text.utf8.count
             guard size <= 6_000_000 else { throw SitePages.Failure("这份 PDF 的文字太多，没有收下。") }
             pages.append(text)

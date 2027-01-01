@@ -77,7 +77,6 @@ struct ReadingPaneContext: View {
     let hasRelated: Bool
     @Binding var selection: ReadingPanelTab?
     @Binding var query: String
-    @Binding var count: Int?
     let go: (ContentsView.Goal) -> Void
     let open: (ShelfItem) -> Void
     let follow: () -> Void
@@ -101,7 +100,7 @@ struct ReadingPaneContext: View {
             switch active {
             case .peers:
                 if let peers, let connection = page.connection {
-                    ReadingPeerList(peers: peers, connection: connection, key: page.item.key, query: $query, count: $count, open: open)
+                    ReadingPeerList(peers: peers, connection: connection, key: page.item.key, query: $query, open: open)
                 }
             case .chapters:
                 ContentsView(page: page, chapters: headings, whereabouts: whereabouts, hasRelated: hasRelated, go: go,
@@ -139,7 +138,6 @@ private struct ReadingPeerList: View {
     let key: ShelfItem.Key
     @Environment(CatalogState.self) private var catalog
     @Binding var query: String
-    @Binding var count: Int?
     let open: (ShelfItem) -> Void
 
     var body: some View {
@@ -195,9 +193,6 @@ private struct ReadingPeerList: View {
             }
         }
         .padding(.leading, form == .pad ? 28 : 18).padding(.trailing, form == .pad ? 44 : 18).padding(.top, 16)
-        .onChange(of: directory.loaded && !directory.hasMore && directory.problem == nil ? group?.items.count : nil, initial: true) {
-            count = $1
-        }
         .task(id: directory.revision) {
             if connection.isLocal || !directory.loaded || directory.hasMore { await directory.load() }
         }

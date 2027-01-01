@@ -224,10 +224,10 @@ public struct ShareSheet<Later: View>: View {
             if let address = shared.address { origin(address, showsAddress: shared.visiblePage != nil) }
             if let page = shared.visiblePage {
                 switch page.kind {
-                case .article: words("来自当前页面", colour: colours.muted)
+                case .article: words(shared.sharedByApp ? "已收到分享的正文，保存后可离线阅读。" : "来自当前页面，保存后可离线阅读。", colour: colours.muted)
                 case .selection: words("保存选文", colour: colours.muted)
                 case .partial: words("仅保存已显示部分", colour: colours.warm)
-                case .link: words("仅链接", colour: colours.muted)
+                case .link: words("仅收到链接，未收到正文。", colour: colours.warm)
                 }
                 if page.kind != .link, !page.text.isEmpty {
                     Text(verbatim: page.text).font(font(16)).lineSpacing(7).lineLimit(4)
@@ -239,9 +239,9 @@ public struct ShareSheet<Later: View>: View {
                     Toggle("确认保存已显示部分", isOn: $confirmedPartial).font(font(14))
                 }
             } else if layout != .mac, shared.address != nil, shared.text.isEmpty {
-                words("仅链接", colour: colours.muted)
+                words("仅收到链接，未收到正文。", colour: colours.warm)
             }
-            if goesToLibrary || staysHere, shared.visiblePage == nil || shared.visiblePage?.kind == .link,
+            if goesToLibrary || staysHere, shared.text.isEmpty, shared.visiblePage == nil || shared.visiblePage?.kind == .link,
                let notice = SitePages.notice(for: shared.address) { words(notice, colour: colours.muted) }
             if !shared.text.isEmpty {
                 Text(verbatim: shared.text).font(font(16)).lineSpacing(7).lineLimit(4)

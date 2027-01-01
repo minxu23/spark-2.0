@@ -19,6 +19,8 @@ struct CatalogShelf: View {
     @State private var following = false
     @State private var intake: CatalogIntake?
     @State private var importedPaper: ShelfItem.Key?
+    @State private var timeline = CatalogTimeline()
+    @State private var advanced = false
     @State private var filters = false
     @State private var choosingSource = false
     @State private var showingTools = false
@@ -26,7 +28,7 @@ struct CatalogShelf: View {
     @State private var nextTool: Tool?
     @FocusState private var searching: Bool
 
-    private enum Tool { case subscriptions, trash, legacy, episode, topics, vault, cloud }
+    private enum Tool { case locate, focus, select, subscriptions, trash, legacy, episode, topics, vault, cloud }
 
     private enum CatalogIntake: String, Identifiable {
         case paper, episode, jot
@@ -37,6 +39,7 @@ struct CatalogShelf: View {
 
     var body: some View {
         @Bindable var place = place
+        @Bindable var timeline = timeline
         @Bindable var window = chrome
         @Bindable var catalog = catalog
         let list = connection.list(base)
@@ -50,7 +53,7 @@ struct CatalogShelf: View {
         return NavigationStack {
             VStack(spacing: 0) {
                 SparkPageHeader(header(kind: directory ? kind : nil)) {
-                    shelfActions(inDirectory: showsGroups)
+                    if form != .phone || work.picked != nil { shelfActions(inDirectory: showsGroups) }
                 }
                 searchBar(kind: directory ? kind : nil)
                 categories
@@ -99,9 +102,22 @@ struct CatalogShelf: View {
                     .id(source)
             }
         }
-        .sheet(isPresented: $filters, onDismiss: openTool) { filterSheet(list, directory: directory) }
+        .environment(timeline)
+        .sheet(isPresented: $timeline.picker) {
+            CatalogMonthPicker(counts: timeline.counts, current: timeline.month,
+                               select: timeline.jump, cancel: { timeline.picker = false })
+                .presentationDetents([.height(560), .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $filters, onDismiss: openTool) {
+            if advanced || base.list == .recent {
+                filterSheet(list, directory: directory)
+            } else {
+                quickSheet(list, groups: showsGroups)
+            }
+        }
         .onChange(of: filters) { _, open in
-            if !open { choosingSource = false; showingTools = false }
+            if !open { choosingSource = false; showingTools = false; advanced = false }
         }
         .sheet(isPresented: $trashing) { TrashView(connection: connection, other: connection.guests?.service) }
         .sheet(isPresented: $following) {
@@ -132,13 +148,18 @@ struct CatalogShelf: View {
             catalog.source = nil
             catalog.original = nil
         }
+        .onChange(of: showsGroups) { _, groups in if groups { timeline.reset() } }
         .onChange(of: base) { _, base in
+            // Article lists reset on entering their own scope. A parent reset here
+            // would erase the index of an already cached category after it appears.
+            if showsGroups || base.list == .recent { timeline.reset() }
             catalog.source = nil
             catalog.original = nil
             work.picked = nil
             place.search = connection.list(base).query
         }
         .onChange(of: connection.guests?.service.id) {
+            timeline.reset()
             work.picked = nil
             work.discarding.removeAll { $0.key.isAway }
             if work.tagging?.id.isAway == true { work.tagging = nil }
@@ -239,7 +260,11 @@ struct CatalogShelf: View {
         place.tab = .review
     }
 
-    private func header(kind: CatalogKind?) -> String {
+    private func header(kind: CatalogKind?) -> String? {
+        // The active category is already selected in the strip. Provisional
+        // totals change on every batch and crowd the phone's Ask control.
+        if form == .phone { return base.list == .all ? nil : base.catalogTitle(locale) }
+        if base == ShelfFilter() { return base.catalogTitle(locale) }
         if let kind, let tally = catalog.tallies[kind] { return tally }
         if let tally = catalog.documentTallies[base] {
             return base.list == .all ? tally : base.catalogTitle(locale) + " · " + tally
@@ -272,8 +297,24 @@ struct CatalogShelf: View {
             get: { catalog.options(category).query },
             set: { catalog.update(category, query: $0) }
         ) : $place.search
-        let prompt = kind?.prompt(locale, groups: groups) ?? words("搜索标题、正文或来源", "Search title, text, or source")
-        return CatalogSearch(text: query, prompt: prompt, focus: $searching, accessory: AnyView(filterButton))
+        let badge = timeline.visible && !groups && !searching && query.wrappedValue.isEmpty && timeline.month != nil
+        let prompt = badge ? words("搜索资料", "Search") : kind?.prompt(locale, groups: groups) ?? words("搜索标题、正文或来源", "Search title, text, or source")
+        return CatalogSearch(text: query, prompt: prompt, focus: $searching, accessory: AnyView(HStack(spacing: 0) {
+            if badge {
+                Button { timeline.picker = true } label: {
+                    HStack(spacing: 5) {
+                        Text(verbatim: monthTitle).font(.system(size: 14, weight: .semibold)).monospacedDigit()
+                        Image(systemName: "chevron.down").font(.caption2)
+                    }
+                    .fixedSize().foregroundStyle(Color.tone(.accent))
+                    .padding(.horizontal, 11).frame(height: 34)
+                    .background(Color.sparkPair(0xFFFDF9, 0x383C44), in: Capsule())
+                    .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+                    .frame(minHeight: 44).contentShape(.rect)
+                }.buttonStyle(.plain).accessibilityIdentifier("catalog.month")
+            }
+            filterButton
+        }))
             .onSubmit { searching = false }
     }
 
@@ -283,6 +324,7 @@ struct CatalogShelf: View {
         return Button {
             searching = false
             chrome.drawer = false
+            advanced = false
             filters = true
         } label: {
             Image(systemName: "slider.horizontal.3")
@@ -292,7 +334,7 @@ struct CatalogShelf: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(words("筛选与排序", "Filter and sort"))
+        .accessibilityLabel(words("筛选与定位", "Filter and locate"))
         .accessibilityValue(active ? words("已启用筛选", "Filters active") : words("未筛选", "No filters"))
         .accessibilityIdentifier("catalog.filters")
     }
@@ -429,6 +471,11 @@ struct CatalogShelf: View {
         let tool = nextTool
         nextTool = nil
         switch tool {
+        case .locate: if timeline.canLocate { timeline.picker = true }
+        case .focus: chrome.shelfFocusing = true
+        case .select:
+            if CatalogKind(rawValue: base.category) != nil { catalog.update(base.category) { $0.groups = false } }
+            work.picked = work.picked == nil ? [] : nil
         case .cloud: choose(ShelfFilter(list: .cloud))
         case .topics: place.topics = true
         case .vault: place.vault = true
@@ -438,6 +485,30 @@ struct CatalogShelf: View {
         case .episode: intake = .episode
         case nil: break
         }
+    }
+
+    private var monthTitle: String {
+        guard let key = timeline.month else { return "" }
+        return words(timeline.label, "\(key / 100) / \(key % 100)")
+    }
+
+    private func quickSheet(_ list: ShelfList, groups: Bool) -> some View {
+        CatalogQuickFilters(base: base, count: groups || list.hasMore || !list.loaded ? nil : timeline.total,
+                            month: !groups && timeline.canLocate ? monthTitle : nil,
+                            select: { choose($0); filters = false },
+                            locate: { nextTool = .locate; filters = false },
+                            reset: {
+                                catalog.clear(base.category)
+                                choose(ShelfFilter())
+                                place.search = ""
+                                let all = connection.list(ShelfFilter())
+                                catalog.clear("")
+                                Task { await all.choose(all.base) }
+                                filters = false
+                            }, advanced: { advanced = true },
+                            focus: { nextTool = .focus; filters = false },
+                            selectRows: { nextTool = .select; filters = false },
+                            done: { filters = false })
     }
 
     private func filterSheet(_ list: ShelfList, directory: Bool) -> some View {

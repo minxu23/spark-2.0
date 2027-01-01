@@ -1395,6 +1395,28 @@ public actor LocalLibrary {
         return order == .unread ? rows.filter { states[$0.id]?.read != true } + rows.filter { states[$0.id]?.read == true } : rows
     }
 
+    /// Build the shelf from one authorized snapshot, without sorting the entire
+    /// library again for each cursor. Decode the same wire rows in bounded chunks.
+    func timelineRows(_ filter: ShelfFilter, order: ShelfOrder, states own: [String: State],
+                      there: Guests.Snapshot?, hideOverviews: Bool) throws -> [ShelfItem] {
+        try load()
+        let (joined, states) = lists(own, there)
+        let input = ["category": filter.category, "source": filter.source, "list": filter.list.rawValue,
+                     "owned": filter.owned.rawValue, "fold": filter.fold, "order": order.rawValue]
+        let entries = chosen(input.filter { !$0.value.isEmpty }, joined, states)
+        var result = [ShelfItem]()
+        result.reserveCapacity(entries.count)
+        let decoder = JSONDecoder()
+        for start in stride(from: 0, to: entries.count, by: 256) {
+            try Task.checkCancellation()
+            let chunk = entries[start..<min(start + 256, entries.count)]
+            let data = try JSONSerialization.data(withJSONObject: chunk.map { joined.row($0, states[$0.id]) })
+            let rows = try decoder.decode([ShelfItem].self, from: data)
+            result += hideOverviews ? excludingMediaOverviews(rows) : rows
+        }
+        return result
+    }
+
     private func shelf(_ input: [String: Any], _ lists: Joined, _ states: [String: State]) -> [String: Any] {
         let order = ShelfOrder(rawValue: input["order"] as? String ?? "") ?? .newest
         func rank(_ entry: Entry) -> Rank {

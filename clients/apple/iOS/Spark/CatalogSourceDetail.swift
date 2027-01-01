@@ -16,7 +16,6 @@ struct CatalogSourceDetail: View {
     @State private var work = RowWork()
     @State private var following = false
     @State private var subscriptionAddress: String?
-    @State private var page = 1
     @State private var download = DownloadChoice()
 
     private struct Search: Equatable {
@@ -47,8 +46,6 @@ struct CatalogSourceDetail: View {
         let choosing = work.picked != nil || download.picked != nil
         let other = choosing ? supplements : supplements.filter { !overviewKeys.contains($0.key) }
         let all = rows + supplements
-        let pages = CatalogPages(page, total: rows.count)
-        let pageRows = pages.rows(rows)
         let busy = directory.loading || (!text.isEmpty && (search.loading || search.searching))
         let metadata = CatalogFeedMetadata(feeds: connection.isLocal ? session.subscriptions?.feeds ?? [] : [], kind: source.kind)
         let selected = Binding<ShelfItem.Key?>(
@@ -102,14 +99,14 @@ struct CatalogSourceDetail: View {
                         Task { await refresh(search) }
                     })).catalogRow(margin, separated: false)
                 }
-                ForEach(pageRows, id: \.key) { item in
-                    article(item, hit: hits[item.key], separated: item.key != pageRows.last?.key)
+                ForEach(rows, id: \.key) { item in
+                    article(item, hit: hits[item.key], separated: item.key != rows.last?.key)
                 }
                 if rows.isEmpty, !summaries.isEmpty, text.isEmpty, !busy, !directory.hasMore {
                     Text(source.kind == .meeting ? words("暂无议题", "No talks yet") : words("暂无单集", "No episodes yet"))
                         .foregroundStyle(Color.tone(.muted)).catalogRow(margin, separated: false)
                 }
-                if !other.isEmpty, pages.current == 1 {
+                if !other.isEmpty {
                     TitledSection {
                         ForEach(other, id: \.key) { item in
                             article(item, hit: hits[item.key], separated: item.key != other.last?.key)
@@ -125,9 +122,6 @@ struct CatalogSourceDetail: View {
                             .catalogRow(margin, separated: false)
                     }
                 }
-                if pages.last > 1 {
-                    CatalogPager(pages: pages, page: $page).catalogRow(margin, separated: false)
-                }
                 if busy {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 44)
                         .catalogRow(margin, separated: false)
@@ -142,8 +136,7 @@ struct CatalogSourceDetail: View {
                     Note(text: words("没有符合条件的资料。", "No matching materials.")).catalogRow(margin, separated: false)
                 }
             }
-            .id(pages.current)
-            .onChange(of: text) { page = 1 }
+            .id(text)
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)

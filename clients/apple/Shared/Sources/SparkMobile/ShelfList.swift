@@ -42,6 +42,18 @@ import SparkCore
     private var round = 0
     private var loadingMore = false
     private let mediaKind: MediaIndex.Kind?
+    private var referenceClient: ReadingClient?
+
+    /// An ephemeral picker. Never join a service snapshot or forward even a
+    /// partial query to a paired service, including on retries and later pages.
+    public static func articleReferences(in connection: Connection) -> ShelfList? {
+        guard connection.isLocal, let library = connection.session?.library, !connection.ended else { return nil }
+        let list = ShelfList(onlyToday: false)
+        list.connection = connection
+        let send = library.send { [weak connection] in connection?.store.states ?? [:] }
+        list.referenceClient = ReadingClient(route: LocalLibrary.route, token: "local", isLibrary: true, send: send)
+        return list
+    }
     private var mediaGeneration = 0
     @ObservationIgnored private var removedWhileLoading = Set<ShelfItem.Key>()
     /// The midnight before the list was read.
@@ -73,6 +85,42 @@ import SparkCore
         self.filter = filter
         (items, noted, next, loaded) = ([], [], nil, false)
         await reload()
+    }
+
+    /// Begin with the normal first service page. Only a visible, local catalog
+    /// needs a complete month index. Keep searches and reference pickers scoped.
+    public var canIndexLocally: Bool {
+        connection?.isLocal == true && connection?.session?.library != nil &&
+            referenceClient == nil && !onlyToday && mediaKind == nil && query.isEmpty
+    }
+
+    public func indexCatalog() async {
+        guard canIndexLocally, loaded, hasMore, !loading, problem == nil,
+              wanted.query.isEmpty, let connection, !connection.ended else { return }
+        await replaceCatalog(connection, order: order, round: round)
+    }
+
+    private func replaceCatalog(_ connection: Connection, order: ShelfOrder, round ticket: Int) async {
+        guard let library = connection.session?.library else { return }
+        let guests = connection.guests, asked = Date()
+        loading = true
+        removedWhileLoading.removeAll()
+        defer { if ticket == round { loading = false } }
+        do {
+            var all = try await library.timelineRows(filter, order: order, states: connection.store.states,
+                                                     there: guests?.snapshot, hideOverviews: self === connection.shelf)
+            try Task.checkCancellation()
+            guard ticket == round, !connection.ended, connection.guests === guests else { return }
+            all.removeAll { removedWhileLoading.contains($0.key) || !connection.stays($0) }
+            connection.remember(all, asked: asked)
+            items = all
+            next = nil
+            cursors.removeAll()
+            problem = nil
+        } catch {
+            guard ticket == round, !connection.ended, !Task.isCancelled else { return }
+            problem = MobileSession.message(error)
+        }
     }
 
     public func loadMore() async {
@@ -231,7 +279,11 @@ import SparkCore
 
     private func load(query: String, order: ShelfOrder, after: String, day: Int, round: Int) async {
         guard let connection, !connection.ended else { return }
-        let asked = Date(), guests = connection.guests
+        if after.isEmpty, canIndexLocally, query.isEmpty, loaded, items.count > 100, self.order == order {
+            return await replaceCatalog(connection, order: order, round: round)
+        }
+        let asked = Date(), guests = referenceClient == nil ? connection.guests : nil
+        let client = referenceClient ?? connection.client
         loading = true
         problem = nil
         accessLost = false
@@ -240,7 +292,7 @@ import SparkCore
             removedWhileLoading.removeAll()
         }
         do {
-            let page = try await connection.client.shelf(query: query, after: after, filter: filter, order: order)
+            let page = try await client.shelf(query: query, after: after, filter: filter, order: order)
             var rows = await visibleRows(page.items, in: connection)
             var following = page.next
             var visited = Set([after])
@@ -252,7 +304,7 @@ import SparkCore
                 guard let cursor = following, !cursor.isEmpty, round == self.round,
                       !connection.ended, !Task.isCancelled else { break }
                 guard visited.insert(cursor).inserted else { following = nil; break }
-                let more = try await connection.client.shelf(query: query, after: cursor, filter: filter, order: order)
+                let more = try await client.shelf(query: query, after: cursor, filter: filter, order: order)
                 rows += await visibleRows(more.items, in: connection)
                 following = more.next
             }

@@ -32,6 +32,43 @@ import Testing
 
     // MARK: Sorting
 
+    @Test func timelineMatchesCursorPagesAndNeverExpandsAReferencePicker() async throws {
+        let library = library
+        for n in 0..<215 {
+            try await add(library, "文章 \(n)", published: 5_000_000 - n * 10, at: 1_000_000 + n / 3)
+        }
+        let (session, connection) = try await opened(library)
+        #expect(await until { connection.revision > 0 })
+        for order in [ShelfOrder.newest, .oldest, .published] {
+            var expected = [ShelfItem]()
+            var cursor = ""
+            repeat {
+                let page = try await connection.client.shelf(after: cursor, order: order)
+                expected += page.items
+                cursor = page.next ?? ""
+            } while !cursor.isEmpty
+            let list = connection.shelf
+            await list.reload(order: order)
+            #expect(list.items.count == 100)
+            await list.indexCatalog()
+            #expect(list.items == expected)
+            #expect(!list.hasMore && list.items.count == 215)
+            await list.reload()
+            #expect(list.items == expected)
+        }
+        let picker = try #require(ShelfList.articleReferences(in: connection))
+        await picker.reload()
+        await picker.indexCatalog()
+        #expect(!picker.canIndexLocally && picker.hasMore && picker.items.count == 100)
+        let scoped = connection.list(ShelfFilter(category: "信息"))
+        await scoped.reload()
+        await scoped.indexCatalog()
+        #expect(scoped.items.count == 215)
+        await scoped.choose(ShelfFilter(category: "信息", source: "不存在"))
+        #expect(scoped.items.isEmpty && !scoped.hasMore)
+        #expect(session.current === connection)
+    }
+
     @Test func everyOrderGoesOnOverItsPages() async throws {
         let library = library
         for number in 0..<230 { try await add(library, "文章 \(number)", published: 5_000_000 - number * 10, at: 1_000_000 + number / 3) }

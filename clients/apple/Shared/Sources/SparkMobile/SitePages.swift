@@ -39,7 +39,15 @@ import WebKit
 
     /// What the person should know before Spark reads this page.
     public nonisolated static func notice(for address: String?) -> String? {
-        address.flatMap { URL(string: $0) }.flatMap(XPost.id) == nil ? nil : "X 的帖子不登录看不到，所以正文经 FxTwitter 读取，对方能看到这条帖子的编号。"
+        guard let address, let url = URL(string: address) else { return nil }
+        #if os(iOS)
+        if site(of: url) == .weChat {
+            return "仅凭链接不一定能读到微信正文。可在 Safari 打开文章，显示全文后再分享。"
+        }
+        return isPost(url) ? "缺少正文时，Spark 会尝试通过 FxTwitter 读取，对方能看到这条帖子的编号。" : nil
+        #else
+        return isPost(url) ? "X 的帖子不登录看不到，所以正文经 FxTwitter 读取，对方能看到这条帖子的编号。" : nil
+        #endif
     }
 
     /// Whether the person can answer a proof that the site asks for.

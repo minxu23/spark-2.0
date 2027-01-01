@@ -684,6 +684,24 @@ await service.set { $0.articles = ["given": .init(title: "别人的", body: "正
         #expect(await rows(local).compactMap(local.localID) == [id])
     }
 
+    @Test func articleReferencesNeverSearchAPairedService() async throws {
+        await service.set { $0.articles["a"] = .init(title: "服务上的望远镜", body: "远端") }
+        let session = session()
+        try await collect(session, "本机文章", "提到望远镜")
+        let local = try await connect(session)
+        let remote = try #require(session.connection)
+        #expect(ShelfList.articleReferences(in: remote) == nil)
+        let picker = try #require(ShelfList.articleReferences(in: local))
+        await service.forgetOperations()
+        await picker.reload(query: "")
+        #expect(picker.items.map(\.title) == ["本机文章"])
+        await picker.reload(query: "望远镜")
+        #expect(picker.items.map(\.title) == ["本机文章"])
+        #expect(await !service.operations.contains("shelf"))
+        await local.search(ShelfFilter(), on: "shelf").reload(query: "望远镜")
+        #expect(await service.operations.contains("shelf"))
+    }
+
     @Test func aSearchAlsoFindsTextsOfTheService() async throws {
         await service.set {
             $0.articles["a"] = .init(title: "标题", body: "说到望远镜")

@@ -150,7 +150,28 @@ function sparkVisiblePage() {
             for (const e of document.querySelectorAll(selector)) if (allowed(e)) return e;
             return null;
         }
-        const main = first("#js_content") || first(article) || first("main,[role=main],#content,.content");
+        let main = first("#js_content") || first(article) || first("main,[role=main],#content,.content");
+        // X often places a parent tweet above the requested post. Only use a short
+        // post's text when its visible permalink identifies it, or it stands alone.
+        const postID = u => u && /^(?:(?:www|m|mobile)\.)?(?:x|twitter)\.com$/i.test(u.hostname)
+            ? u.pathname.match(/\/status(?:es)?\/(\d{1,25})(?:\/|$)/)?.[1] : null;
+        const wanted = postID(page);
+        let tweet = false;
+        if (!range && wanted) {
+            const posts = [...document.querySelectorAll('article,[role=article]')].filter(allowed);
+            const ids = posts.map(post => {
+                const time = [...post.querySelectorAll("a[href] time")].find(allowed);
+                return time && postID(resolve(time.closest("a").getAttribute("href")));
+            });
+            main = posts[ids.indexOf(wanted)] || (posts.length === 1 && !ids[0] ? posts[0] : null);
+            if (!main) return fallback();
+            const words = main.querySelector('[data-testid="tweetText"]');
+            if (words && allowed(words) && !main.querySelector('[data-testid="twitterArticleRichTextView"]')) {
+                if ([...main.querySelectorAll('[data-testid="tweet-text-show-more-link"]')].some(allowed)) partial = true;
+                main = words;
+                tweet = true;
+            }
+        }
         const root = range ? document.body : main || document.body;
         if (!allowed(root)) return fallback();
         if (!range && !main && !first("p,blockquote,pre")) return fallback();
@@ -316,7 +337,7 @@ function sparkVisiblePage() {
         }
         const body = render(root).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
         const wechat = page.hostname === "mp.weixin.qq.com" && main && main.id === "js_content";
-        if (!body || (!range && prose < (wechat ? 1 : main ? 20 : 80)) || (range && !selectedText)) return fallback();
+        if (!body || (!range && prose < (wechat || tweet ? 1 : main ? 20 : 80)) || (range && !selectedText)) return fallback();
         if (unsafeText(body.replace(/[\\*_]/g, "")) || gate.test(body.slice(-240))) return fallback();
         const text = body.replace(/\0(\d+)\0/g, (_, i) => {
             const p = pictures[i];

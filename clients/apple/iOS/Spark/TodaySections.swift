@@ -85,6 +85,51 @@ struct SyncQuestion: View {
     }
 }
 
+/// The two headings in the continuous list on 「今天」.
+struct TodaySectionHeading: View {
+    let title: String
+    let count: Int?
+    let action: String
+    let run: () -> Void
+    @ScaledMetric(relativeTo: .headline) private var titleSize = 18.0
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    init(_ title: String, count: Int? = nil, action: String, run: @escaping () -> Void) {
+        self.title = title
+        self.count = count
+        self.action = action
+        self.run = run
+    }
+
+    var body: some View {
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 7))
+        layout {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Text(title).font(.system(size: titleSize, weight: .semibold))
+                    .foregroundStyle(Color.tone(.ink))
+                    .accessibilityAddTraits(.isHeader)
+                if let count {
+                    Text(count, format: .number).font(.subheadline).monospacedDigit()
+                        .foregroundStyle(Color.tone(.muted)).accessibilityLabel("\(count) 项")
+                }
+            }
+            if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
+            Button(action: run) {
+                Text(action).font(.subheadline).foregroundStyle(Color.tone(.accent))
+                    .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(.top, 14)
+        .selectionDisabled()
+        .listRowInsets(EdgeInsets(top: 0, leading: 21, bottom: 0, trailing: 21))
+        .listRowSeparator(.hidden)
+        .listRowBackground(PageRowGround())
+    }
+}
+
 struct SectionTitle: View {
     let title: String
     let detail: String

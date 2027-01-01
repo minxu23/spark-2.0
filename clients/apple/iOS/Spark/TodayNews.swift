@@ -71,24 +71,25 @@ struct TodayTopContent<Status: View>: View {
     }
 }
 
-/// The box to ask in, at the lower edge of the blue of 「今天」.
-struct TodayAsk: View {
-    let ask: () -> Void
-    var isPicking = false
-    @Environment(\.colorScheme) private var scheme
+/// The date stays with the brief even while it is loading or unavailable.
+struct TodayBriefHeading: View {
+    let date: Date
+    var title = "今日简报"
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        Button(action: ask) {
-            HStack(spacing: 11) {
-                Text("提问，或交代一件事").lettered(.field).foregroundStyle(Color.tone(.muted)).lineLimit(1).minimumScaleFactor(0.5)
-                Spacer(minLength: 0)
-                Image(systemName: "arrow.up").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.tone(scheme == .dark ? .paper : .soft))
-                    .frame(width: 38, height: 38).background(Color.tone(.accent), in: Circle()).accessibilityHidden(true)
-            }
-            .padding(.leading, 20).padding(.trailing, 7).frame(maxWidth: .infinity, minHeight: BlueTopMeasure.barHeight)
-            .background(Color.askField, in: Capsule()).contentShape(.rect)
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        let day = Calendar.current.dateComponents([.month, .day], from: date)
+        layout {
+            Text(title).fontWeight(.semibold).foregroundStyle(Color.sparkAmber)
+                .accessibilityAddTraits(.isHeader)
+            Text("\(day.month ?? 1) 月 \(day.day ?? 1) 日").monospacedDigit().foregroundStyle(Color.tone(.muted))
         }
-        .buttonStyle(.plain).accessibilityHint("提问，或让 Spark 整理资料库").disabled(isPicking)
+        .font(.footnote)
+        .frame(minHeight: 44, alignment: .leading)
+        .fixedSize(horizontal: !textSize.isAccessibilitySize, vertical: true)
+        .accessibilityElement(children: .combine)
     }
 }
 
