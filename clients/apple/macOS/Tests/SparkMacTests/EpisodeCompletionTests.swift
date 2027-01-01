@@ -52,8 +52,8 @@ struct EpisodeCompletionTests {
 
 extension EpisodeCompletionTests {
     @MainActor @Test func writtenPostInPodcastFeedIsTranslatedAsAnArticle() async throws {
-        let text = linkOnly.replacingOccurrences(of:"a.mp3",with:"cover.jpeg")
-            .replacingOccurrences(of:"Show notes.",with:"Chips are supplied to many customers every year.")
+        let text = linkOnly.replacingOccurrences(of:"a.mp3",with:"cover.avif")
+            .replacingOccurrences(of:"Show notes.",with:String(repeating:"Chips are supplied to many customers every year. ",count:6))
         let (_,loaded) = try await library(text)
         let article = try #require(loaded.articles.first)
         #expect(article.isTextPost)

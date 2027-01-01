@@ -49,7 +49,7 @@ extension Article {
     var isTextPost:Bool {
         guard kind == "播客", meta.audio.isEmpty, originals.count == 1, let original = originals.values.first,
               FeedResult.rssLinkOnly(original), let media = EpisodeAudio.address(original) else { return false }
-        return ["jpg","jpeg","png","gif","webp"].contains(media.pathExtension.lowercased())
+        return ["jpg","jpeg","png","gif","webp","avif"].contains(media.pathExtension.lowercased())
     }
     /// A written post is translated and summarized like any other information article.
     var processingKind:String { isTextPost ? "信息" : kind }
