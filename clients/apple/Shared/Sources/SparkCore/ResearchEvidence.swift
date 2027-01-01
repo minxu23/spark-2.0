@@ -62,7 +62,7 @@ public struct ResearchEvidence: Codable, Sendable {
     /// reviewedOrigins is keyed by E-number, not by a document or its topic.
     /// Omitted for machine suggestions, shared URLs and unreviewed attributions.
     public init(corpus: ResearchCorpus, sources: [Source], claims: [ResearchArchive.Claim],
-                reviewedOrigins: [Int:String] = [:]) throws {
+                reviewedOrigins: [Int:String] = [:], versions: ResearchVersions? = nil) throws {
         guard sources.count == corpus.sources.count,
               Set(sources.map(\.document)).count == sources.count,
               Set(claims.map(\.id)).count == claims.count,
@@ -75,7 +75,8 @@ public struct ResearchEvidence: Codable, Sendable {
         var unresolved = Set<String>()
         for claim in claims {
             if claim.citations.isEmpty { unresolved.insert(claim.id) }
-            for e in claim.citations {
+            let counters = versions?.current?.items.first { $0.id == claim.id && $0.line == claim.text }?.counterAnchors ?? []
+            for e in Set(claim.citations).union(counters.map(\.passage)).sorted() {
                 guard let p = passages[e] else { unresolved.insert(claim.id); continue }
                 let origin = reviewedOrigins[e]?.trimmingCharacters(in:.whitespacesAndNewlines)
                 let key = origin.flatMap { value in

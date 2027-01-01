@@ -99,6 +99,9 @@ public struct ResearchVersions: Codable, Sendable {
     }
     public internal(set) var propositions:[Proposition]?
     public internal(set) var omissions:[Omission]?
+    public internal(set) var taskKey, topicKey: String?
+    public internal(set) var directPending: [String]?
+    public internal(set) var signingComplete: Bool?
     public var versions: [Version] = []
     public var issues: [Issue] = []
     public var conditionReviews: [ConditionReview]?

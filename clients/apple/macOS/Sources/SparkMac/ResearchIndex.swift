@@ -150,6 +150,15 @@ actor ResearchIndex {
                          guides: guides.count, hints: hints)
   }
 
+  // The vault snapshot has already discarded YAML. Reuse its inspection and
+  // the catalog's paragraph omissions rather than trusting blank Markdown.
+  nonisolated var persistentCandidates: [Article] {
+    segments.flatMap(\.items).filter { item in
+      guard let record = catalog.records[item.id] else { return false }
+      return !record.findings.contains(.limited) && record.role != .digest && record.role != .notes
+    }
+  }
+
   /// Keep only queryable text in the research window. Originals are reopened at approval time.
   static func vault(_ location: LibraryLocation, excluding hidden: Set<String>) async throws
     -> [Article]

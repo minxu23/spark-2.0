@@ -59,11 +59,9 @@ struct ModelConnection: Equatable, Sendable {
     private func researchResponse(_ task:String,context:String,output:Int,jsonSchema:String? = nil) async throws -> String {
         let token = try checkedSecret()
         let request = try researchRequest(task,context:context,output:output,token:token,jsonSchema:jsonSchema)
-        var (data,status) = try await ModelUsage.perform(self, request:request, send:Self.send)
+        let (data,status) = try await ModelUsage.perform(self, request:request, send:Self.send)
         if jsonSchema != nil, status == 400 || status == 422 {
-            // Fallback for providers/models that reject strict json_schema response_format.
-            let plain = try researchRequest(task,context:context,output:output,token:token,jsonSchema:nil)
-            (data,status) = try await ModelUsage.perform(self, request:plain, send:Self.send)
+            throw ResearchPipeline.SchemaRejected()
         }
         if [402,429,502,503,504].contains(status) { throw ResearchPipeline.Unavailable(status) }
         guard status == 200 else { throw Self.failure(status) }

@@ -55,13 +55,15 @@ public struct ResearchTrace: Codable, Sendable, Equatable {
     /// A replay's timings measure reconstruction only, never model latency.
     public struct Milestones: Codable, Sendable, Equatable {
         public internal(set) var resumed = false
-        public internal(set) var firstNotesMS, firstChapterMS, draftMS, completedMS: Int?
+        public internal(set) var bodyMS, completeDraftMS: Int?
+        public internal(set) var firstNotesMS, firstChapterMS, draftMS, mainReviewMS, completedMS, publishedMS: Int?
     }
     public internal(set) var milestones: Milestones?
     public enum Inclusion: String, Codable, Sendable { case full, partial, reference, absent }
     public struct Delivery: Codable, Sendable, Equatable {
         public let stage, target: String
         public let entries: [Int:Inclusion]
+        public internal(set) var counterIDs: [String]?
         /// Only the return of the model call confirms delivery. Crashes and
         /// transport failures leave the submission explicitly unconfirmed.
         public internal(set) var answered: Bool? = nil
@@ -83,7 +85,14 @@ public struct ResearchTrace: Codable, Sendable, Equatable {
                 let rest = context[m.range.lowerBound...]
                 var raw = p
                 raw.assessment = nil
-                if rest.hasPrefix(p.citation) || rest.hasPrefix(raw.citation) {
+                // A numbered delivery must contain the entire reconstructed
+                // packet, not just an E marker or a matching opening sentence.
+                let numbered = (stage == ResearchPipeline.Stage.read.rawValue ||
+                                stage == ResearchPipeline.Stage.challenge.rawValue)
+                    && rest.hasPrefix("[E\(id)] 资料\(p.source)《")
+                    && rest.hasPrefix(ResearchPipeline.SentenceBank([p]).formatted([p],
+                        includeAssessment: stage == ResearchPipeline.Stage.read.rawValue))
+                if numbered || rest.hasPrefix(p.citation) || rest.hasPrefix(raw.citation) {
                     seen[id] = .full
                 } else if rest.hasPrefix(p.citation.dropLast(p.text.count)) {
                     let piece = rest.dropFirst(p.citation.count - p.text.count)
@@ -103,6 +112,7 @@ public struct ResearchTrace: Codable, Sendable, Equatable {
         public let part: Int
         public let alternatives: [[Int]]
         public let spans: [Int:String]
+        public internal(set) var sentenceAnchors: [ResearchVersions.SentenceAnchor]? = nil
         static func key(_ item: ResearchVersions.Item) -> String {
             ResearchArchive.fingerprint("claim-proof", [item.id,item.kind,item.text,String(item.revision)] + item.evidence.map(String.init))
         }

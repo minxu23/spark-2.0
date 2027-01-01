@@ -208,7 +208,7 @@ extension ResearchPipeline {
                 working = corrected
             }
             try await prepareEdition()
-            if !signed, !unresolved.isEmpty {
+            if policy == .directed, !signed, !unresolved.isEmpty {
                 let complete = Self.assemble(parts,front:lead,status:.partial,pending:pending,previous:draft)
                 if let released = try await reducedEdition(complete,problems:unresolved,protected:protected,
                     sources:sources,decisions:decisions,objections:objections,ledger:ledger,
@@ -244,6 +244,12 @@ extension ResearchPipeline {
         let final = Self.assemble(parts,front:lead,status:signed ? .published : .partial,pending:pending,previous:draft)
         journal.versions.append(final)
         journal.scannedClaims = needsEdition ? [] : parts.flatMap(\.items).map(\.id).filter { stream.reviewed.contains($0) }
+        journal.signingComplete = signed
+        let explicit = Set(desk.deferred.keys).union(unresolved.keys)
+            .union(decisions.filter { [.pending,.revise].contains($0.outcome) }.map(\.claim))
+        journal.directPending = finalBody.items.filter {
+            stale.contains($0.id) && (explicit.contains($0.id) || stale.isDisjoint(with: $0.dependencies))
+        }.map(\.id)
         journal.propositions = Self.propositions(final,ledger:ledger,decisions:decisions,stale:stale)
         trace.support = parts.flatMap(\.items).filter { !stale.contains($0.id) }.flatMap { ledger.proofs[$0.id] ?? [] }
         journal.log.append("实核 \(ledger.checked) · 沿用 \(ledger.reused)")

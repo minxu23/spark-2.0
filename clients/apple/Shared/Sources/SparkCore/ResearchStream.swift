@@ -9,7 +9,7 @@ import Observation
         public let title, task: String
         public let evidence: [Int]
     }
-    public enum Phase: Sendable {
+    public enum Phase: String, Codable, Sendable {
         case sources, reading, outline, chapters, review, finalCheck, paused, finished
     }
     @ObservationIgnored private var began = ContinuousClock.now
@@ -43,6 +43,11 @@ import Observation
     }
     func end(_ id:Int) { waiting.removeAll { $0.id == id } }
     public var readable: Bool { !passages.isEmpty }
+    public internal(set) var taskKey: String?
+    public internal(set) var topicKey: String?
+    var restored: ResearchVersions.Version?
+    public var latestComplete: ResearchVersions.Version? { result ?? candidate ?? draft ?? restored }
+    public var event: BrainTaskEvent? { BrainTaskEvent(self) }
     public init() {}
 
     func start(_ originals: [Int:ResearchCorpus.Passage], resumed:Bool) {
@@ -69,6 +74,8 @@ import Observation
         chapters = parts
         phase = .chapters
     }
+    func bodyComplete() { milestones.bodyMS = elapsed }
+    func completeDraft() { milestones.completeDraftMS = elapsed }
     func readDraft(_ version: ResearchVersions.Version) {
         if draft == nil { draft = version; milestones.draftMS = elapsed }
         candidate = version
@@ -91,11 +98,13 @@ import Observation
         phase = .finalCheck
         changes = journal.changes
     }
+    func reviewComplete() { milestones.mainReviewMS = elapsed }
     func stop() { phase = .paused }
     func finish(_ report: ResearchPipeline.Report) {
         guard let journal = report.versions else { return }
         milestones.completedMS = elapsed
         result = journal.current
+        if result?.status == .published, journal.signingComplete == true { milestones.publishedMS = milestones.completedMS }
         pending = report.unresolved
         changes = journal.changes
         phase = .finished
@@ -120,7 +129,7 @@ extension ResearchVersions {
     /// same unique dependency set; a reordered list is not a reversal.
     public var changes: [Change] {
         guard let firstDraft, let current, versions.count > 1 else { return [] }
-        return compare(from: firstDraft.items, to: current.items, signed: current.status != .draft)
+        return compare(from: firstDraft.items, to: current.items, signed: current.status == .published)
     }
 
     func compare(from old: [Item], to new: [Item], signed: Bool) -> [Change] {

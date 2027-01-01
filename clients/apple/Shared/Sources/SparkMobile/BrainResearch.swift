@@ -149,7 +149,13 @@ extension Episodes {
         }
         try await validate(samples,client)
         guard previous === study, study?.running != true else { throw ResearchFailure("任务已切换。") }
-        let run = StudyRun(frame,samples:samples,model:model,limit:limit,grouped:grouped,joint:joint,parent:parent,policy:policy)
+        if let previous, let key = stream.taskKey, previous.stream?.taskKey == key,
+           previous.archiveID == nil {
+            previous.stream = stream
+            return previous
+        }
+        let run = StudyRun(frame,samples:samples,model:model,limit:limit,grouped:grouped,joint:joint,parent:parent,policy:policy,
+                           id:stream.taskKey.flatMap(UUID.init(uuidString:)) ?? UUID())
         run.stream = stream
         study = run
         return run
@@ -181,7 +187,7 @@ extension Episodes {
             previous = try await sameTopic(parent,question:frame.question)
             try await validate(samples,client)
         }
-        let graph = try ResearchEvidence(corpus:engine.corpus,sources:samples.map(\.source),claims:report.claims)
+        let graph = try ResearchEvidence(corpus:engine.corpus,sources:samples.map(\.source),claims:report.claims, versions:report.versions)
         var archive = ResearchArchive(question:frame.brief,markdown:report.markdown,claims:report.claims,
             baseline:Set(samples.map { ResearchArchive.fingerprint($0.id,$0.paragraphs) }),notebook:report.notebook,
             inputs:.init(ids:ids,references:[],chapters:9,separate:false,parent:parent,tracking:true),
@@ -190,7 +196,14 @@ extension Episodes {
         if let previous { archive.inheritReviews(from:[previous]) }
         archive.trace = engine.trace
         try Task.checkCancellation()
-        try archive.save(in:library.root.appending(path:"Brain/Archives"))
+        let folder = library.root.appending(path:"Brain/Archives")
+        if let task = report.versions?.taskKey,
+           let saved = try ResearchArchive.load(in:folder).first(where: { $0.versions?.taskKey == task }) {
+            try engine.discardCheckpoint()
+            return saved
+        }
+        try archive.save(in:folder)
+        try engine.discardCheckpoint()
         return archive
     }
 }
@@ -256,7 +269,7 @@ extension Episodes {
 /// Owned by the local library. Navigation never owns a running approval.
 /// A paused job needs renewed confirmation even when every answer is cached.
 @MainActor @Observable public final class StudyRun: Identifiable {
-    public let id = UUID()
+    public let id: UUID
     public let frame: ResearchDialogue
     public let samples: [Episodes.ReadingSample]
     public let model: ModelChoice
@@ -273,7 +286,8 @@ extension Episodes {
     @ObservationIgnored private var task: Task<Void,Never>?
 
     init(_ frame:ResearchDialogue, samples:[Episodes.ReadingSample], model:ModelChoice, limit:Int, grouped:Bool,
-         joint:Bool = false, parent:UUID? = nil, policy:ResearchPipeline.ReviewPolicy? = nil) {
+         joint:Bool = false, parent:UUID? = nil, policy:ResearchPipeline.ReviewPolicy? = nil, id:UUID = UUID()) {
+        self.id = id
         self.frame = frame
         self.samples = samples
         self.model = model
