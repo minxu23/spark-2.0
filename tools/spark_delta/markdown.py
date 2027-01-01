@@ -252,7 +252,9 @@ def native(path, kind, h, text):
         link = normalized_url(meta["url"])
         if link.startswith("yt:"):
             meta["video_id"] = link[3:]
-    return Legacy(path, kind, "native", meta, parts(text)[1], aliases(meta))
+    # A newsletter can carry the same title, day and address as the episode it goes with.
+    keys = {k for k in aliases(meta) if not k.startswith("web:")}
+    return Legacy(path, kind, "native", meta, parts(text)[1], keys)
 
 
 def legacy(path, text):

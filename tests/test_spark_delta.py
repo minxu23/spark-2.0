@@ -123,6 +123,20 @@ class Migration(unittest.TestCase):
         rollback(self.state, result["batch"])
         self.assertFalse(f.exists())
 
+    def test_an_episode_stays_apart_from_the_letter_of_the_same_day(self):
+        head = 'title: "合成来信"\npublished: 2027-01-01\nurl: "https://letter.example/p/one"\nsource: "合成来信社"\n'
+        put(self.old, "Spark/信息/合成来信社/20270101_合成来信.md", f"---\n{head}kind: 信息\n---\n\n# 合成来信\n\n来信的正文。\n")
+        self.assertEqual(self.apply()["added"], 1)
+        uid = "a0409f6b-21cc-4d97-b797-aca6a60e9c8e"
+        put(
+            self.old,
+            "Spark/播客/合成来信社/transcripts/20270101 合成来信.md",
+            f"---\nspark_rss_link: true\nspark_subscription_key: {'b' * 64}\nspark_id: {uid}\n{head}kind: 播客\n---\n\n# 合成来信\n\n节目说明。\n",
+        )
+        result = self.apply()
+        self.assertEqual((result["added"], result.get("pending", 0)), (1, 0))
+        self.assertTrue((self.new / "播客/合成来信社/20270101 合成来信.md").is_file())
+
     def test_a_report_keeps_the_names_of_documents_outside(self):
         put(self.old, "Spark/报告/合成/报告.md", "# 合成报告\n\n见[项目说明](../../../docs/说明.md#一)，以及正文。\n")
         result = self.apply()
