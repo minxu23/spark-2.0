@@ -7,7 +7,7 @@ import Testing
 /// is then removed; a failed analysis is never removed.
 @MainActor struct BrainSentenceRepairTests {
     typealias P = ResearchPipeline
-    final class Fake { var revisions = 0; var prompts = [String](); var reversed = false; var partial = false; var refusals = 0; var cutFailsAnalysis = false; var unnamed = false }
+    final class Fake { var revisions = 0; var prompts = [String](); var reversed = false; var partial = false; var refusals = 0; var cutFailsAnalysis = false; var unnamed = false; var problem = "unsupported" }
 
     /// `failing` names the part the reviewer rejects while `still` holds.
     private func run(_ fake:Fake, failing:[String], still:@escaping (_ context:String, _ revisions:Int)->Bool) async throws -> P.Report {
@@ -30,7 +30,7 @@ import Testing
                     let parts = (fake.partial ? ["O1"] : names).map { name -> String in
                         let bad = failing.contains(name) && still(block,fake.revisions)
                             || fake.cutFailsAnalysis && name == "A" && block.contains("删去的句子：二号机")
-                        return #"{"part":"\#(name)","supported":\#(!bad),"reason":"\#(bad ? "原句没有这个说法" : "")"}"#
+                        return #"{"part":"\#(name)","supported":\#(!bad),"problem":"\#(bad ? fake.problem : "none")","reason":"\#(bad ? "原句没有这个说法" : "")"}"#
                     }
                     rows.append(#"{"id":"\#(id)","observationsSupported":true,"reason":"逐项核对","parts":[\#(parts.joined(separator:","))],"counterStatus":[],"irrelevant":[],"irrelevantReason":""}"#)
                 }
@@ -128,6 +128,34 @@ import Testing
         let spliced = P.splice(old, new, failed:["A"], counterOpen:true)
         #expect(spliced.observations.map(\.text) == ["一号机功耗下降。记录限定冬季。","二号机功耗下降。"])
         #expect(spliced.analysis == "新推论。")
+    }
+
+    /// Supported but badly said: rewritten again, never cut.
+    @Test func aSentenceWithAWordingFaultIsNotRemoved() async throws {
+        let fake = Fake()
+        fake.problem = "wording"
+        let report = try await run(fake,failing:["O2"]) { block,_ in block.contains("二号机") }
+        #expect(fake.revisions == 3)
+        #expect(first(report)?.observations?.count == 2)
+        #expect(!report.markdown.contains("未获原文支持的表述"))
+        #expect(report.unresolved.contains("C1.1 出处或措辞未改好"))
+    }
+
+    @Test func anAnalysisLeftOnACutSentenceIsRepairedOnceMore() async throws {
+        let fake = Fake()
+        fake.cutFailsAnalysis = true
+        let report = try await run(fake,failing:["O2"]) { block,_ in block.contains("\nO2 二号机") }
+        #expect(fake.revisions == 3)
+        #expect(fake.prompts.last?.contains("删去的句子") == true)
+        #expect(first(report)?.observations == ["一号机功耗下降。"])
+    }
+
+    /// The case that passed on 2027-01-02: a trend written as a present state.
+    @Test func aTrendWrittenAsAStateNeverPasses() {
+        let source = [["随着模型能自主处理越来越长的任务周期（数周），评估可能覆盖不到。"]]
+        #expect(P.wordingFaults(["一份访谈整理称，随着模型能自主处理数周的任务周期，评估可能覆盖不到。"], sources:source).count == 1)
+        #expect(P.wordingFaults(["一份访谈整理称，随着模型能自主处理越来越长的任务周期，评估可能覆盖不到。"], sources:source).isEmpty)
+        #expect(P.wordingFaults(["一份访谈整理称，评估周期约两个月。"], sources:source).isEmpty)
     }
 
     @Test func aQuotationWithoutASpeakerNeverPasses() {

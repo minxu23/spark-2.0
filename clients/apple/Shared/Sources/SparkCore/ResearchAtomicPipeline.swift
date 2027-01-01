@@ -129,6 +129,9 @@ extension ResearchPipeline {
             let part: String
             let supported: Bool
             let reason: String
+            /// "wording": the sources support it, but it is badly said. Only
+            /// other failures may remove a sentence; no answer counts as one.
+            var problem: String? = nil
         }
         struct Row: Decodable {
             let id: String
@@ -177,8 +180,16 @@ extension ResearchPipeline {
 
     /// An observation that names no speaker: the paragraph opens on "that
     /// article", or a quotation is introduced by its topic alone.
-    static func wordingFaults(_ observations: [String]) -> [(index: Int, reason: String)] {
+    /// `sources` are the sentences each observation cites.
+    static func wordingFaults(_ observations: [String], sources: [[String]] = []) -> [(index: Int, reason: String)] {
         observations.enumerated().compactMap { index, text in
+            let cited = index < sources.count ? sources[index] : []
+            if text.range(of: "越来越|日益|不断|逐渐|逐步|越发", options: .regularExpression) == nil,
+               cited.contains(where: { sentence in
+                   sentence.matches(of: /越来越\p{Han}{1,3}的(\p{Han}{4})/).contains { text.contains($0.1) }
+               }) {
+                return (index, "原句写的是“越来越”的趋势，不得写成已经如此的现状。")
+            }
             if index == 0, text.range(of: "^\\s*该(文|材料|报告|演讲|访谈|帖)", options: .regularExpression) != nil {
                 return (index, "段首指代没有先行词，须写明资料或说话方。")
             }
@@ -480,7 +491,7 @@ extension ResearchPipeline {
                 let instructions = """
                 \(direction)
                 只写第\(number)章「\(task)」，\(assignment)。依据本批一手记录和独立资料做对照，交代具体条件、实际观测和局限。每段围绕一个问题。
-                observations 中每条只写原文直接支持的观测，注明实际主体和范围，引述写明说话方、倍数写明衡量什么，段首不用“该文”一类无所指的指代，cardIDs 只能填可见的 F 号或 X 号，二手观点须归属原作者。任何数字和方向均须与所引原句一致。引用 X 号的段落须另有观点或假设分析。
+                observations 中每条只写原文直接支持的观测，注明实际主体和范围，引述写明说话方、倍数写明衡量什么，段首不用“该文”一类无所指的指代，原句写的是趋势或打算（越来越、正在、有望、将）就照写趋势或打算，cardIDs 只能填可见的 F 号或 X 号，二手观点须归属原作者。任何数字和方向均须与所引原句一致。引用 X 号的段落须另有观点或假设分析。
                 分析单独写在 analysis，只做推断，不得引入本段观测里没有的名称、数字或发现。推论的 analysisKind 仅填观点或假设。没有分析才填无且 analysis 为 null。dependsOn 只列本批必要前提段号，从 1 开始，通常为空。
                 结论式标题，建议每批 3 至 5 段。仅输出 {"chapter":\(number),"title":"结论式标题","paragraphs":[{"observations":[{"text":"事实观测。","cardIDs":["F1"]}],"analysis":"有边界的推论。","analysisKind":"观点","dependsOn":[]}]}。
                 """
@@ -669,13 +680,14 @@ extension ResearchPipeline {
                 let values: [Verdict] = try await request(stage, """
                     \(direction)
                     逐条核对每一句与绑定原文。主体、指标、单位、方向、条件、对照均须一致。区分实测和归因，标明推论的前提。原句前的资料标题只用于核对主体归属。
+                    parts 每项填 problem：通过填 none；原文没有这个内容，或主体、数值、方向、条件与原句不符，填 unsupported；内容有原文支持，只是说话方、出处、衡量对象没写清，或与本段另一项重复，填 wording。原句写的是趋势、变化或打算（越来越、正在、逐渐、有望、将）而句子写成已经如此的，判不通过并填 wording。
                     “分项”里的每一项（观测 O1… 与推论 A）都在 parts 里给一次结论，通读全段后一次列全所有问题；parts 里不通过的写明原因，通过项的 reason 留空；每条 review 自身的 reason 必填。
                     引述和观点须能从本句或同段前文看出说话方，看不出的判不通过。数值与倍数须看得出衡量的是什么，看不出的判不通过。
                     若提供旧判断和退修理由，须验证新表述已解决原问题。每个 C 编号恰好一项。对每项逐一核对本批全部 X 卡，共 \(packet.count) 张。逐个给出简明具体理由，不添加清单以外编号。若本批无反证，counterStatus 为空数组。
                     与该判断无关的卡不要写进 counterStatus，只把编号列入 irrelevant，并在 irrelevantReason 写一句共同理由；没有则给空数组和空字符串。每张卡在两处合计恰好出现一次。
                     标为 contradicts 的卡若 unclosed，须就这一对判断和卡填 relation：contradicts 表示卡中原句与本判断不能同时成立（同一主体、指标和条件下结论相反或否定它）；bounds 表示原句只限定适用范围、前提或提示风险，本判断在它写明的范围内仍可成立。拿不准填 contradicts。reason 须说明依据。其他情况 relation 照卡上的标注填。
                     addressed 表示已明确处理，unclosed 表示未解决，irrelevant 仅适用于不涉及该判断且有具体理由的反证。
-                    返回 {"reviews":[{"id":"C1.1","observationsSupported":true,"reason":"具体理由","parts":[{"part":"O1","supported":true,"reason":""}],"counterStatus":[{"cardID":"X1","status":"addressed","relation":"contradicts","reason":"理由"}],"irrelevant":["X2"],"irrelevantReason":"指标不同"}]}。
+                    返回 {"reviews":[{"id":"C1.1","observationsSupported":true,"reason":"具体理由","parts":[{"part":"O1","supported":true,"problem":"none","reason":""}],"counterStatus":[{"cardID":"X1","status":"addressed","relation":"contradicts","reason":"理由"}],"irrelevant":["X2"],"irrelevantReason":"指标不同"}]}。
                     """, body + "\n反证\n" + counters, ask, progress, detail: "逐项核对 " + batch.map(\.id).joined(separator: "、"),
                     counterIDs:packet.map(\.id),jsonSchema: AtomicSchemas.review) { raw in
                     var reply = try proseAnswer(AtomicReviewReply.self, raw)
@@ -710,10 +722,13 @@ extension ResearchPipeline {
                 let complete = checks.allSatisfy { Set($0.parts?.map(\.part) ?? []) == Set(names) }
                 var listed = checks.flatMap { $0.parts ?? [] }
                 // Wording faults a reviewer has let through before.
-                let faults = Self.wordingFaults(paragraphs[item.id]?.observations.map(\.text) ?? [])
-                let refused = Set(listed.filter { !$0.supported }.map(\.part))
-                wordingOnly[item.id] = Set(faults.map { "O\($0.index + 1)" }).subtracting(refused)
+                let observations = paragraphs[item.id]?.observations ?? []
+                let faults = Self.wordingFaults(observations.map(\.text), sources: observations.map { entry in
+                    entry.cardIDs.compactMap { cardMap[$0] }.map { bank.text(for: $0.anchors) }
+                })
+                let unsupported = Set(listed.filter { !$0.supported && $0.problem != "wording" }.map(\.part))
                 listed += faults.map { .init(part: "O\($0.index + 1)", supported: false, reason: $0.reason) }
+                wordingOnly[item.id] = Set(listed.filter { !$0.supported }.map(\.part)).subtracting(unsupported)
                 // A list that skips a part passes nothing: unless it names what
                 // failed, the claim counts as not reviewed.
                 if !complete && checks.contains(where: { $0.parts != nil }) && listed.allSatisfy(\.supported) { return nil }
@@ -784,6 +799,7 @@ extension ResearchPipeline {
         }
         var prior = [String:String]()
         var removed = [String:Int]()
+        var removedNote = [String:String]()
         do {
             try await reviewBatches(allItems, stage: .review)
             // An objection routed to a neighbour may have changed this claim.
@@ -820,7 +836,7 @@ extension ResearchPipeline {
                 let scope = item.kind == "事实" ? "核对是否混入二手转述或推论。二手材料必须明确归属并将分析标为观点或假设。" : ""
                 let wrong = (decisions[item.id]?.parts ?? []).filter { !$0.supported }.map { "未过：" + $0.part + " " + $0.reason }
                 let keep = wrong.isEmpty ? "" : "未列为未过的观测原样保留，只改未过项。"
-                return ([item.id + " " + item.text, decisions[item.id]?.reason ?? "", numeric, scope] + wrong + [keep]).joined(separator:"\n")
+                return ([item.id + " " + item.text, decisions[item.id]?.reason ?? "", numeric, scope] + wrong + [keep, removedNote[item.id] ?? ""]).joined(separator:"\n")
             }
             // An early batch may restate the claim as a fact. Later batches
             // must not inherit that and drop the paragraph's premises.
@@ -887,7 +903,7 @@ extension ResearchPipeline {
                     do {
                     return try await self.request(.revise, """
                         \(self.direction)
-                        仅修订所列目标。引述写明说话方、倍数写明衡量什么，段首不用无所指的指代。只能引用该条列出的 F 号或 X 号，用到反证里的事实须单列观测。analysis 只做推断，不引入观测里没有的名称、数字或发现。仅写观测时 analysisKind 填无，analysis 为 null。含推论时填观点或假设。无法解决时不返回该项。
+                        仅修订所列目标。引述写明说话方、倍数写明衡量什么，段首不用无所指的指代，趋势不写成现状。已删去的句子及其内容不得再写进推论。只能引用该条列出的 F 号或 X 号，用到反证里的事实须单列观测。analysis 只做推断，不引入观测里没有的名称、数字或发现。仅写观测时 analysisKind 填无，analysis 为 null。含推论时填观点或假设。无法解决时不返回该项。
                         {"edits":[{"id":"C1.1","analysisKind":"观点","observations":[{"text":"修正后观测。","cardIDs":["F1"]}],"analysis":"收窄后的推断。"}]}
                         """, repairInput, ask, progress, detail: "定向修订", counterIDs:batch.flatMap(\.counters),jsonSchema: AtomicSchemas.repair) { raw in
                         let values = try self.proseAnswer(AtomicRepairReply.self, raw).edits
@@ -992,9 +1008,10 @@ extension ResearchPipeline {
                     removed[item.id] = dropped.count
                     trimmed.insert(item.id)
                     // Sentence numbers moved, so the old objections are not repeated.
-                    prior[item.id] = item.id + " 此前删去无原文支持的句子，请整段重审。"
-                        + "推论 A 不得再依赖删去的内容：用到其中任何现象、名称、例子或判断，而保留的观测里没有，A 判不通过。删去的句子："
+                    let note = "推论 A 不得再依赖删去的内容：用到其中任何现象、名称、例子或判断，而保留的观测里没有，A 判不通过。删去的句子："
                         + String(dropped.joined(separator: " ").prefix(1200))
+                    removedNote[item.id] = note
+                    prior[item.id] = item.id + " 此前删去无原文支持的句子，请整段重审。" + note
                     setAside(item.id)
                     numericIssues[item.id] = nil
                     paragraphs[item.id] = shorter
@@ -1004,6 +1021,17 @@ extension ResearchPipeline {
                 }
             }
             if !trimmed.isEmpty { try await recheckChanged(trimmed) }
+            // One last repair, reviewed like any other, for what no removal
+            // can settle: an analysis left leaning on a cut sentence, wording
+            // faults, and a shared origin the text does not mention.
+            try await revisionRound(parts.flatMap(\.items).filter { item in
+                guard let verdict = decisions[item.id] else { return false }
+                let bad = failed(item.id)
+                if trimmed.contains(item.id) && bad.contains("A") { return true }
+                if !bad.isEmpty { return Set(bad).isSubset(of: wordingOnly[item.id] ?? []) }
+                let blocking = verdict.counterStatus.filter { $0.status == "unclosed" && !$0.isLimit(counterMap[$0.cardID]) }
+                return !blocking.isEmpty && blocking.allSatisfy { counterMap[$0.cardID]?.relation == .sameOrigin }
+            })
         } catch is EndOfPreview { throw EndOfPreview() }
           catch is CancellationError { throw CancellationError() }
           catch let failure as ResearchFailure where failure.invalidResponse {
@@ -1088,6 +1116,8 @@ extension ResearchPipeline {
             if !direct.contains(id) { return id + " 受待核前提影响" }
             if numericIssues[id] != nil { return id + " 数值或方向未获原文支持" }
             if (decisions[id]?.counterStatus ?? carried[id])?.contains(where: { $0.status == "unclosed" && !isLimit($0) }) == true { return id + " 存在未决反证" }
+            let bad = Set((decisions[id]?.parts ?? []).filter { !$0.supported }.map(\.part))
+            if !bad.isEmpty && bad.isSubset(of: wordingOnly[id] ?? []) { return id + " 出处或措辞未改好" }
             return id + " 原文或审阅依据不足"
         }
         contestedNotes += omitted.sorted().map { $0 + " 段落修复未通过，正文缺这一段" }
