@@ -511,7 +511,7 @@ extension ResearchPipeline {
         try remember(draft)
         if groups.count > 1 {
             do {
-                let edition = try await atomicEdition(parts,note:"未审初稿。摘要直接回答研究主题，洞见解释条件与反例。只写观点或假设，勿视为已核实。",ask:ask,progress:progress)
+                let edition = try await atomicEdition(parts,note:"未审初稿。摘要直接回答研究主题，洞见解释条件与反例。只写观点或假设，勿视为已核实。",limits:[:],ask:ask,progress:progress)
                 front = edition.lead
                 parts = edition.parts
                 draft = Self.assemble(parts, front:front, status:.draft,pending:[],previous:nil)
@@ -794,6 +794,12 @@ extension ResearchPipeline {
         var proofs = [ResearchTrace.Support]()
         var direct = Set<String>()
         var contestedNotes = [String]()
+        // An unmet applicability limit is printed beside its claim and does not
+        // block signing. Contradictions and same-origin notes still do.
+        var limits = [String:[AtomicCounterCard]]()
+        func isLimit(_ check: AtomicReviewReply.CounterCheck) -> Bool {
+            check.status == "unclosed" && counterMap[check.cardID]?.relation == .bounds
+        }
         for s in parts.indices {
             for i in parts[s].items.indices {
                 let item = parts[s].items[i]
@@ -801,14 +807,16 @@ extension ResearchPipeline {
                 let cards = claimCards[item.id] ?? []
                 let isDirect = !cards.isEmpty && cards.allSatisfy { ["实测","一手陈述"].contains($0.evidenceKind) }
                 let checks = verdict?.counterStatus ?? carried[item.id] ?? []
-                let open = checks.filter { $0.status == "unclosed" }
+                let open = checks.filter { $0.status == "unclosed" && !isLimit($0) }
+                let unmet = checks.filter(isLimit).compactMap { counterMap[$0.cardID] }
+                if !unmet.isEmpty { limits[item.id] = unmet }
                 let counters = checks.filter { $0.status != "irrelevant" }.compactMap { counterMap[$0.cardID] }
                 let unsupported = verdict?.observationsSupported != true || numericIssues[item.id] != nil ||
                     (item.kind == "事实" && (!isDirect || ResearchArchive.Claim(id: item.id, chapter: "", paragraph: item.line, pending: false).needsReview))
                 if unsupported || !open.isEmpty { direct.insert(item.id) }
                 let anchors = counters.flatMap(\.anchors)
                 let grade: ResearchVersions.ConfidenceGrade? = !open.isEmpty ? .contested :
-                    (unsupported ? nil : (item.kind == "事实" ? .verified : .conditional))
+                    (unsupported ? nil : (item.kind == "事实" && unmet.isEmpty ? .verified : .conditional))
                 let graded = Unit(id: item.id, section: item.section, kind: item.kind, text: item.text,
                     evidence: item.evidence, dependencies: item.dependencies, revision: item.revision,
                     observations: item.observations, analysis: item.analysis, anchors: item.anchors,
@@ -816,9 +824,11 @@ extension ResearchPipeline {
                 parts[s].items[i] = graded
                 for decision in checks {
                     guard let card = counterMap[decision.cardID] else { continue }
-                    let outcome: Resolution.Outcome = decision.status == "unclosed" ? .pending :
+                    let listed = isLimit(decision) && !unsupported && open.isEmpty
+                    let outcome: Resolution.Outcome = decision.status == "unclosed" && !listed ? .pending :
                         (decision.status == "irrelevant" ? .incomparable : .addressed)
-                    resolutions.append(.init(evidence: card.passage, claim: item.id, outcome: outcome, reason: decision.reason,
+                    resolutions.append(.init(evidence: card.passage, claim: item.id, outcome: outcome,
+                        reason: (listed ? "列入局限，正文未写：" : "") + decision.reason,
                         basis: bank.text(for: card.anchors), chapter: item.section, issue: card.summary))
                 }
                 if prior[item.id] != nil, let target = allItems.first(where: { $0.id == item.id }) {
@@ -853,7 +863,7 @@ extension ResearchPipeline {
         contestedNotes = pending.sorted().map { id in
             if !direct.contains(id) { return id + " 受待核前提影响" }
             if numericIssues[id] != nil { return id + " 数值或方向未获原文支持" }
-            if (decisions[id]?.counterStatus ?? carried[id])?.contains(where: { $0.status == "unclosed" }) == true { return id + " 存在未决反证" }
+            if (decisions[id]?.counterStatus ?? carried[id])?.contains(where: { $0.status == "unclosed" && !isLimit($0) }) == true { return id + " 存在未决反证" }
             return id + " 原文或审阅依据不足"
         }
         contestedNotes += omitted.sorted().map { $0 + " 段落修复未通过，正文缺这一段" }
@@ -864,10 +874,11 @@ extension ResearchPipeline {
         var signed = false
         if contestedNotes.isEmpty {
             do {
-                let edition = try await atomicEdition(parts, note: "保持证据边界，逐项关联正文。", ask: ask, progress: progress)
+                let caveats = limits.mapValues { $0.map(\.summary).joined(separator:"；") }
+                let edition = try await atomicEdition(parts, note: "保持证据边界，逐项关联正文。标有局限的判断，摘要和洞见不得越过其局限。", limits: caveats, ask: ask, progress: progress)
                 let candidate = Self.assemble(edition.parts, front: edition.lead, status: .partial, pending: [], previous: draft)
                 stream.signing(journal)
-                signed = try await signAtomic(candidate, front: edition.lead, ask: ask, progress: progress)
+                signed = try await signAtomic(candidate, front: edition.lead, limits: caveats, ask: ask, progress: progress)
                 if signed { finalParts = edition.parts; lead = edition.lead }
             } catch let failure as ResearchFailure where failure.invalidResponse {
                 journal.log.append("导读或终审结果缺项。")
@@ -885,8 +896,16 @@ extension ResearchPipeline {
                 }
             }
         }
+        let limitLines = finalParts.enumerated().flatMap { chapter, part in
+            part.items.enumerated().flatMap { n, item in
+                (limits[item.id] ?? []).map { card in
+                    let opening = item.text.prefix { !"。！？".contains($0) }.prefix(40)
+                    return "第\(chapter+1)章第\(n+1)段（\(item.id)）「\(opening)」：\(card.summary) [E\(card.passage)]"
+                }
+            }
+        }
         let final = Self.assemble(finalParts, front: lead, status: signed ? .published : .partial,
-                                  pending: contestedNotes, previous: draft)
+                                  pending: contestedNotes, previous: draft, limits: limitLines)
         journal.signingComplete = signed
         journal.versions.append(final)
 
@@ -912,7 +931,7 @@ extension ResearchPipeline {
 
     /// Verify final editorial claims. Include headings, which are not
     /// body claims themselves, and supply the exact premise set for every lead.
-    private func signAtomic(_ edition: Journal.Version, front: Front, ask: @escaping Ask, progress: @escaping Progress) async throws -> Bool {
+    private func signAtomic(_ edition: Journal.Version, front: Front, limits: [String:String], ask: @escaping Ask, progress: @escaping Progress) async throws -> Bool {
         struct Result: Decodable {
             struct Check: Decodable { let id: String; let pass: Bool; let reason: String }
             let checks: [Check]
@@ -935,7 +954,7 @@ extension ResearchPipeline {
         func material(_ batch: [Target]) -> String {
             var seen = Set<String>()
             let parents = batch.flatMap(\.parents).filter { seen.insert($0.id).inserted }
-            return (batch.map(label) + parents.map(\.proof)).joined(separator:"\n")
+            return (batch.map(label) + parents.map { $0.proof + (limits[$0.id].map { "（局限："+$0+"）" } ?? "") }).joined(separator:"\n")
         }
         let batches = material(targets).count <= 22000 ? [targets] :
             try Self.packets(targets, room:22000) { material([$0]) }
@@ -958,9 +977,9 @@ extension ResearchPipeline {
 
     /// Keep the ordinary one-call path. Long reports are divided along whole
     /// claims, then each lead is checked against its own cited premises.
-    private func atomicEdition(_ body: [Part], note: String, ask: @escaping Ask, progress: @escaping Progress) async throws -> (parts: [Part], lead: Front) {
+    private func atomicEdition(_ body: [Part], note: String, limits: [String:String], ask: @escaping Ask, progress: @escaping Progress) async throws -> (parts: [Part], lead: Front) {
         let packets = try Self.packets(body.flatMap(\.items), room: 20000) { $0.proof + " [有条件推论]" }
-        if packets.count == 1 { return try await atomicEditionPacket(body,note:note,ask:ask,progress:progress) }
+        if packets.count == 1 { return try await atomicEditionPacket(body,note:note,limits:limits,ask:ask,progress:progress) }
         var summary = [Front.Line](), insights = [Front.Line]()
         var parts = body, seen = Set<Int>()
         for packet in packets {
@@ -968,7 +987,7 @@ extension ResearchPipeline {
                 let rows = packet.filter { $0.section == section.number }
                 return rows.isEmpty ? nil : Part(number:section.number,task:section.task,title:section.title,items:rows)
             }
-            let result = try await atomicEditionPacket(local,note:note,ask:ask,progress:progress)
+            let result = try await atomicEditionPacket(local,note:note,limits:limits,ask:ask,progress:progress)
             for section in result.parts where seen.insert(section.number).inserted {
                 if let i = parts.firstIndex(where: { $0.number == section.number }) { parts[i].title = section.title }
             }
@@ -978,7 +997,7 @@ extension ResearchPipeline {
         return (parts,Front(title:question,summary:summary,insights:insights))
     }
 
-    private func atomicEditionPacket(_ body: [Part], note: String, ask: @escaping Ask, progress: @escaping Progress) async throws -> (parts: [Part], lead: Front) {
+    private func atomicEditionPacket(_ body: [Part], note: String, limits: [String:String], ask: @escaping Ask, progress: @escaping Progress) async throws -> (parts: [Part], lead: Front) {
         struct EditionMap: Decodable {
             let titles: [String]
             let summary, insights: [Front.Line]
@@ -986,7 +1005,7 @@ extension ResearchPipeline {
         let allowed = Set(body.flatMap(\.items).map(\.id))
         let text = body.flatMap(\.items).map { item in
             let badge = item.confidence.map { "[\($0.rawValue)]" } ?? ""
-            return "\(item.id)\(badge) \(item.line)"
+            return "\(item.id)\(badge) \(item.line)" + (limits[item.id].map { "（局限："+$0+"）" } ?? "")
         }.joined(separator: "\n")
         let reply: EditionMap = try await request(
             .summary,
