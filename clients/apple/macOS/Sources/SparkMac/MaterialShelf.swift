@@ -147,12 +147,15 @@ extension Workspace {
             if root == nil { try? await Task.sleep(for: .seconds(3)) }
             guard !Task.isCancelled else { return }
             let place = root ?? MaterialShelf.own, records = try? ReadingJournal.records(local.location, defaults: defaults)
-            let work = Task.detached(priority: .utility) {
-                do { try MaterialShelf(local, root: place).update() } catch is CancellationError {} catch { NSLog("Spark material directory: %@", "\(error)") }
-                guard let records else { return }
+            let work = Task.detached(priority: .utility) { () -> Bool in
+                var isCurrent = false
+                do { try MaterialShelf(local, root: place).update(); isCurrent = true } catch is CancellationError {} catch { NSLog("Spark material directory: %@", "\(error)") }
+                guard let records else { return isCurrent }
                 do { try RecordMirror(MaterialShelf.file("Records", local.location, place)).follow(records) } catch { NSLog("Spark record mirror: %@", "\(error)") }
+                return isCurrent
             }
-            await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            let isCurrent = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            if isCurrent, !Task.isCancelled { await watchChanges(MaterialShelf(local, root: place)) }
         }
     }
 }

@@ -336,7 +336,7 @@ struct WorkspaceView: View {
                                 }
                             }
                         }
-                        if workspace.research.available { Button("研究项目", systemImage: "folder") { workspace.open(project: ProjectsPage.route, fresh: true) } }
+                        if workspace.research.available { Button("研究", systemImage: "folder") { workspace.open(project: ProjectsPage.route, fresh: true) } }
                         if workspace.isLocal { Button("浏览来源", systemImage: "square.stack") { workspace.open(project: SourcesPage.route, fresh: true) } }
                         if let vault = workspace.vault, vault.box != nil {
                             Button("保险箱", systemImage: vault.unlocked ? "lock.open" : "lock") { workspace.open(project: VaultPanel.route, fresh: true) }
@@ -639,6 +639,14 @@ struct WorkspaceView: View {
                     primary(.library)
                     ForEach(Article.sidebarShelves, id: \.self) { collection($0, symbol: $0) }
                     primary(.review)
+                    if workspace.research.available || !workspace.research.entries.isEmpty || !workspace.research.unreadable.isEmpty {
+                        let alerts = workspace.research.active.reduce(0) { $0 + $1.project.openSignals.count }
+                        let project = workspace.route.project
+                        navigation("研究", systemImage: "研究项目", selected: project == ProjectsPage.route || project == InvestmentPortfolioPage.route || project != nil && !Self.pages.contains(project),
+                                   status: alerts == 0 ? nil : "\(alerts) 条提醒") {
+                            workspace.open(project: ProjectsPage.route, fresh: true)
+                        }
+                    }
 
                     sidebarHeading("收藏")
                     collection("星标", symbol: "star")
@@ -653,19 +661,6 @@ struct WorkspaceView: View {
                                    selected: workspace.route.project == VaultPanel.route,
                                    spoken: vault.unlocked ? "已解锁" : "已锁定") {
                             workspace.open(project: VaultPanel.route, fresh: true)
-                        }
-                    }
-
-                    if workspace.research.available || !workspace.research.entries.isEmpty || !workspace.research.unreadable.isEmpty {
-                        sidebarHeading("研究")
-                        let alerts = workspace.research.active.reduce(0) { $0 + $1.project.openSignals.count }
-                        let project = workspace.route.project
-                        navigation("研究项目", systemImage: "研究项目", selected: project == ProjectsPage.route || project != nil && !Self.pages.contains(project),
-                                   status: alerts == 0 ? nil : "\(alerts) 条提醒") {
-                            workspace.open(project: ProjectsPage.route, fresh: true)
-                        }
-                        navigation("组合与复盘", systemImage: "chart.pie", selected: project == InvestmentPortfolioPage.route) {
-                            workspace.open(project: InvestmentPortfolioPage.route, fresh: true)
                         }
                     }
 

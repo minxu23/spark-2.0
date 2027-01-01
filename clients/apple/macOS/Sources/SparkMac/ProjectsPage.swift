@@ -1,27 +1,40 @@
 import SparkCore
 import SwiftUI
 
-/// All research projects, with what is due beside them.
+/// The one entrance to research: reports on a theme, what is followed, and the projects that go on, with what is due beside them.
 struct ProjectsPage: View {
     /// Can't be the id of a project, which starts with a name or a workspace.
     static let route = "#projects"
     @Environment(ReaderPreferences.self) private var prefs
     let workspace: Workspace
     private var store: InvestmentStore { workspace.research }
+    private var recent: [String] {
+        workspace.articles.filter { !["报告", "随手记", "简报"].contains($0.kind) && !$0.isAbout }
+            .sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }.prefix(40).map(\.id)
+    }
 
     var body: some View {
         PageFrame { shape in
-            PageTitle("研究项目")
+            PageTitle("研究")
+            if let jobs = workspace.jobs, let library = workspace.local, workspace.isLocal {
+                BrainResearchEntry(workspace: workspace, jobs: jobs).id(ObjectIdentifier(jobs))
+                    // After the page that was left has said that it is gone.
+                    .task { jobs.review.visible = true }.onDisappear { if workspace.route.space != .review { jobs.review.visible = false } }
+                BrainWatchList(workspace: workspace, jobs: jobs, location: library.location, ids: recent, scope: BrainSubjectSettings.personal(library.location))
+                    .id(library.generation).padding(.top, 16)
+            }
+            PageHeading("长期项目")
             PageStatus(text: store.loaded ? "\(store.active.count) 个项目" : "") {
+                PageLink("组合与复盘") { workspace.open(project: InvestmentPortfolioPage.route) }
                 Menu("更多") {
                     Button("批量新建…") { store.listing = true }
                     Button("从文件夹导入材料…") { store.intaking = true }.disabled(!store.active.contains(where: \.editable))
                 }.menuStyle(.button).buttonStyle(.plain).fixedSize().foregroundStyle(prefs.accent).font(.system(size: 13.5, weight: .semibold))
                 PageLink("新建项目") { store.creating = true }.accessibilityIdentifier("projects.new")
             }.disabled(!store.available).padding(.bottom, 8)
-            if !store.available { Text("打开本机资料库，或连接支持研究的服务后，可以新建研究项目。").foregroundStyle(Theme.muted).padding(.vertical, 18) }
+            if !store.available { Text("打开本机资料库，或连接支持研究的服务后，可以新建长期项目。").foregroundStyle(Theme.muted).padding(.vertical, 18) }
             else if !store.loaded { ProgressView().controlSize(.small).padding(.vertical, 18) }
-            else if store.entries.isEmpty { Text("暂无研究项目").foregroundStyle(Theme.muted).padding(.vertical, 18) }
+            else if store.entries.isEmpty { Text("暂无长期项目").foregroundStyle(Theme.muted).padding(.vertical, 18) }
             ForEach(store.active) { ProjectLine(workspace: workspace, entry: $0) }
             if !store.archived.isEmpty {
                 PageHeading("已归档")

@@ -92,7 +92,8 @@ private struct ReviewPages: View {
         if let jobs = workspace.jobs {
             AskBox(workspace: workspace, jobs: jobs, relationIndex: relationIndex).padding(.top, 14)
             if workspace.isLocal {
-                BrainResearchEntry(workspace: workspace, jobs: jobs).id(ObjectIdentifier(jobs))
+                PageHeading(text: "研究") { PageLink("打开") { workspace.open(project: ProjectsPage.route) } }
+                Text(jobs.review.pending && jobs.review.deepSession != nil ? jobs.review.step : "主题研究、关注的名称和长期项目").font(.system(size: 14.5)).foregroundStyle(Theme.muted).lineLimit(2)
             }
         } else { SampleAskBox(workspace: workspace).padding(.top, 14) }
         if let topic = facts.marked.first {
