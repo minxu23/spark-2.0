@@ -427,7 +427,7 @@ class Place {
     }
     internal val railShelf = mutableStateMapOf<RailScope, Boolean>()
     val reviewRows = LazyListState()
-    enum class MineDetail(val title: String) { SYNC("资料库同步"), MAC("我的 Mac"), PROGRESS("笔记与进度"), JOBS("整理任务") }
+    enum class MineDetail(val title: String) { SYNC("资料库同步"), MAC("我的 Mac"), SETTINGS("全部设置"), SERVICE("已连接服务"), JOBS("整理任务") }
     var mineDetail by mutableStateOf<MineDetail?>(null)
     var minePositions = MineDetail.entries.associateWith { androidx.compose.foundation.ScrollState(0) }
         private set

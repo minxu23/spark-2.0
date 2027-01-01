@@ -210,7 +210,7 @@ internal fun digestStyle(look: ReadingLook, font: FontFamily?) = TextStyle(fontS
 @Composable
 internal fun DigestBar(/** Null when it cannot be folded. */ isOpen: Boolean?, turn: () -> Unit) =
     Row((if (isOpen == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = if (isOpen) "收起摘要" else "展开摘要", onClick = turn)).fillMaxWidth().heightIn(min = BAR), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        Heading("摘要", Spark.note.copy(fontWeight = FontWeight.Medium))
+        Heading("摘要", Spark.meta.copy(color = Spark.colors.muted))
         if (isOpen != null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (isOpen) "收起" else "展开", color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.Medium)
             Icon(painterResource(R.drawable.down), null, Modifier.size(14.dp).rotate(if (isOpen) 180f else 0f), Spark.colors.accent)

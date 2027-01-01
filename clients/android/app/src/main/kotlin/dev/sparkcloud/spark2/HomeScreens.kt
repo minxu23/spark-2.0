@@ -9,6 +9,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import dev.sparkcloud.spark2.core.ResourceKind
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,7 +73,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.LineBreak
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import dev.sparkcloud.spark2.core.Arrival
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.Edition
@@ -91,7 +99,7 @@ private fun Modifier.row() = widthIn(max = Blue.widest).fillMaxWidth()
 private fun sectionStyle() = if (Spark.colors.isCloudPalette) Spark.heading.copy(fontSize = 18.sp, lineHeight = 24.sp) else Spark.heading
 
 private fun LazyListScope.section(
-    rows: LazyListState, key: String, title: String, first: Boolean = false, end: @Composable () -> Unit = {},
+    rows: LazyListState, key: String, title: String, first: Boolean = false, count: Int? = null, end: @Composable () -> Unit = {},
 ) = item(key) {
     val gap = if (first) 20.dp else 14.dp
     val edge = if (LocalPinnedHeader.current > 0.dp) 0 else WindowInsets.statusBars.getTop(LocalDensity.current)
@@ -106,7 +114,10 @@ private fun LazyListScope.section(
     }
     Row(Modifier.row().padding(start = Blue.margin + Blue.opticalInset, end = Blue.margin)
         .padding(top = gap).then(wholeRow).heightIn(min = 40.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        Text(title, Modifier.semantics { heading() }, style = sectionStyle())
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.semantics { heading() }, style = sectionStyle())
+            if (count != null) Text(count.toString(), color = Spark.colors.muted, style = Spark.status)
+        }
         end()
     }
 }
@@ -162,7 +173,7 @@ private fun <T> LazyListScope.cardRows(rows: List<T>, key: (T) -> Any, content: 
 
 // 今天
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun Today(connection: Connection, place: Place, covered: Boolean) {
     val session = session
@@ -205,7 +216,23 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
     val unread = facets.value?.lists?.unread
     // The unfolded menu leaves room for recommendations in the main list.
     val tracking = trackStore()
-    val chosen = if (hasInlinePicks) picks.orEmpty().filter { !brain || tracking.allows(it.item) } else emptyList()
+    val watch = if (connection.isLocal) session.library?.watch else null
+    val follows = tracking.topics.filterNot { tracking.flag("off/$it") }.toSet()
+    val watched = watch?.state?.collectAsStateWithLifecycle()?.value
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner, watch, changes, follows, java.time.LocalDate.now()) {
+        owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { watch?.check(follows) }
+    }
+    var allFound by remember(connection) { mutableStateOf(false) }
+    val found = watched?.rows.orEmpty().filterNot { it.material == edition?.item?.id }
+    val watching = found.map { ShelfItem.Key(ResourceKind.DOC, it.material) }.toSet()
+    val resumes = begun.filterNot { it.key in watching }
+    val laterRows = later.items.filterNot { it.key in watching }.take(3)
+    val recommendations = if (hasInlinePicks) picks.orEmpty().filter { !brain || tracking.allows(it.item) } else emptyList()
+    val chosen = recommendations.filterNot { it.item.key in watching }
+    val swap: @Composable () -> Unit = {
+        if (recommendations.isNotEmpty() && (unread ?: 0) > 3) PlainLink("换一批") { scope.launch { connection.pick(others = true) } }
+    }
     val isDone = unread == 0 && (facets.value?.total ?: 0) > 0
     LaunchedEffect(isDone, stamp) { if (isDone) connection.list(LATER).let { if (!it.state.value.loaded || it.isStale) it.reload() } }
     val isEmpty = shown.loaded && shown.items.isEmpty()
@@ -213,7 +240,8 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
         (begun + listOfNotNull(edition?.item) + shown.items).distinctBy { it.key }.take(FOCUS_LIMIT)
     }
     // A library of its own is read at once. Its rows are not shown one by one first.
-    val news: List<Arrival> = arrived ?: if (connection.isLocal) emptyList() else shown.items.map { Arrival.Article(it) }
+    val news: List<Arrival> = (arrived ?: if (connection.isLocal) emptyList() else shown.items.map { Arrival.Article(it) })
+        .filterNot { it is Arrival.Article && it.item.key in watching }
     val asks = session.episodes != null && connection.isLocal
     val research = research
     RefreshResearch(research)
@@ -240,7 +268,7 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
             // Goes on by itself when the person leaves the page.
             session.work { session.subscriptions?.check() }
             scope.launch {
-                try { list.reload(); connection.refreshGuests(); research?.load(); arrived = connection.arrivals() } finally { pulled = false }
+                try { list.reload(); connection.refreshGuests(); research?.load(); arrived = connection.arrivals(); watch?.check(follows) } finally { pulled = false }
             }
         }, Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), place.todayRows, contentPadding = PaddingValues(bottom = if (picked == null) LocalRoom.current else 100.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -249,7 +277,7 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
                         BrainToday(place, edition, reviews.firstOrNull(), isEmpty, hasPlan) {
                             Status(connection, place, unread?.takeUnless { isEmpty }?.let { if (it > 0) "${it}篇未读" else "全部已读" }, hasBrief = edition?.kind == Edition.Kind.BRIEF, showDate = false)
                         }
-                        TrackingToday(place, session, tracking, shown.items, edition != null || reviews.isNotEmpty())
+                        TrackingToday(place, session, tracking, shown.items.filterNot { it.key in watching }, edition != null || reviews.isNotEmpty())
                         ReviewReminder(place)
                         RecentReceipt(place)
                         if (asks && !isEmpty) BrainBlock { PlainLink("提问，或交代一件事") { place.tidy() } }
@@ -281,24 +309,60 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
                     item("begin link") { Entry("粘贴链接", R.drawable.link, overview = true) { place.want = Place.Want.LINK; place.over = Place.Over.Add } }
                     item("begin note") { Entry("新建随手记", R.drawable.pen, overview = true) { place.want = Place.Want.NOTE; place.over = Place.Over.Add } }
                 }
-                if (begun.isNotEmpty()) {
+                if (resumes.isNotEmpty()) {
                     section(place.todayRows, "begun title", "继续阅读", first = true)
-                    cardRows(begun, { "begun ${it.key}" }) { item -> Resumed(connection, item) { place.today = item.key } }
+                    cardRows(resumes, { "begun ${it.key}" }) { item -> Resumed(connection, item) { place.today = item.key } }
                 }
+                val count = found.size + chosen.size
+                if (brain || found.isNotEmpty() || watched?.problem != null) {
+                    section(place.todayRows, "picks", "值得关注", count = count) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            swap()
+                            PlainLink("管理关注") { place.openTracking(TrackPage.FOLLOW) }
+                        }
+                    }
+                    if (shown.loaded && count == 0) item("watch empty") { Inset { Meta("还没有关注项。可从「管理关注」恢复。") } }
+                    if (watch != null) cardRows(if (allFound) found else found.take(3), { "watch ${it.id}" }) { row ->
+                        var menu by remember { mutableStateOf(false) }
+                        Column(Modifier.fillMaxWidth().combinedClickable(role = Role.Button, onLongClickLabel = "更多操作", onLongClick = { menu = true }) {
+                            session.work { watch.decide(row) }
+                            place.today = ShelfItem.Key(ResourceKind.DOC, row.material)
+                        }.padding(horizontal = LocalRowSurface.current.inset, vertical = 14.dp), Arrangement.spacedBy(6.dp)) {
+                            Meta(if (row.correction) "有更正" else "新资料")
+                            Text(row.title, style = Spark.strongRow)
+                            Meta(row.words)
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(text = { Text("已阅") }, onClick = {
+                                    menu = false
+                                    session.work { watch.decide(row) }
+                                })
+                                DropdownMenuItem(text = { Text("明天再看") }, onClick = {
+                                    menu = false
+                                    val zone = java.time.ZoneId.systemDefault()
+                                    val until = java.time.LocalDate.now(zone).plusDays(1).atStartOfDay(zone).toEpochSecond()
+                                    session.work { watch.decide(row, until) }
+                                })
+                            }
+                        }
+                    }
+                    if (found.size > 3) item("watch more") {
+                        Inset { PlainLink(if (allFound) "收起" else "全部${found.size}条") { allFound = !allFound } }
+                    }
+                    watched?.problem?.let { item("watch problem") { Inset { Note(it) } } }
+                } else if (chosen.isNotEmpty()) section(place.todayRows, "picks", "推荐", end = swap)
                 if (chosen.isNotEmpty()) {
-                    section(place.todayRows, "picks", if (brain) "值得关注" else "推荐") { if ((unread ?: 0) > 3) PlainLink("换一批") { scope.launch { connection.pick(others = true) } } }
                     cardRows(chosen, { "pick ${it.item.key}" }) { pick -> ItemRow(connection, pick.item, Listed(reason = pick.reason), work, place) { place.today = pick.item.key } }
                 }
                 if ((brain || place.isRoomy) && reviews.isNotEmpty()) {
                     section(place.todayRows, "reviews", "研究复核")
                     cardRows(reviews, { "review ${it.first.id}" }) { (project, due) -> ReviewRow(project.name, due, project.reviews.size) { place.look(Side.Judgement(project.id, due.id)) } }
                 }
-                if (isDone && later.items.isNotEmpty()) {
-                    section(place.todayRows, "later title", "稍后再读", first = begun.isEmpty()) { PlainLink("全部") { place.open(LATER) } }
-                    cardRows(later.items.take(3), { "later ${it.key}" }) { ItemRow(connection, it, work = work, place = place) { place.today = it.key } }
+                if (isDone && laterRows.isNotEmpty()) {
+                    section(place.todayRows, "later title", "稍后再读", first = resumes.isEmpty()) { PlainLink("全部") { place.open(LATER) } }
+                    cardRows(laterRows, { "later ${it.key}" }) { ItemRow(connection, it, work = work, place = place) { place.today = it.key } }
                 }
                 if (news.isNotEmpty()) {
-                    section(place.todayRows, "new title", "新到", first = begun.isEmpty()) { PlainLink("全部") { place.open(ShelfFilter()) } }
+                    section(place.todayRows, "new title", "新到", first = resumes.isEmpty()) { PlainLink("全部") { place.open(ShelfFilter()) } }
                     cardRows(news, { "new ${it.id}" }) { one ->
                         when (one) {
                             is Arrival.Article -> if (folds && folded?.holds(one.item) == true) folded.rule(one.item).let { rule ->
@@ -311,7 +375,7 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
             }
         }
         if (picked != null) {
-            val rows = chosen.map { it.item } + later.items.take(3) + news.mapNotNull { (it as? Arrival.Article)?.item }
+            val rows = chosen.map { it.item } + laterRows + news.mapNotNull { (it as? Arrival.Article)?.item }
             Box(Modifier.align(Alignment.BottomCenter)) { PickedBar(connection, rows.distinctBy { it.key }.map(connection::merged), work, place) }
         }
     }
@@ -577,14 +641,14 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
     val study = research?.state?.collectAsStateWithLifecycle()?.value
     val service by session.connection.collectAsStateWithLifecycle()
     val back = rememberLookBack(connection)
-    val facets by connection.facets.state.collectAsStateWithLifecycle()
+    val projects = study?.projects
+    val firstProject = projects?.firstOrNull()
+    val newProject = { place.over = Place.Over.NewProject() }
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
-    LaunchedEffect(connection, stamp) { if (connection.hasFacets) connection.facets.load() }
     val reports = connection.list(ShelfFilter(category = "报告"))
     val written by reports.state.collectAsStateWithLifecycle()
     LaunchedEffect(reports, stamp) { if (!reports.state.value.loaded || reports.isStale) reports.reload() }
     val rows = place.reviewRows
-    val total = facets.value?.total
     val lead = when {
         research == null && service == null -> Lead("研究项目", "去连接 ›", "写下一个判断，用读过的文章检验它") { place.tab = Place.Tab.MINE }
         research == null -> Lead("研究项目", "暂不可用", "写下一个判断，用读过的文章检验它")
@@ -592,18 +656,21 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
             val waiting = study.agenda.sumOf { it.reviews.size }
             Lead(project.name, if (waiting > 1) "今天复核1/$waiting" else "今天复核", due.label, isDue = true) { place.look(Side.Judgement(project.id, due.id)) }
         }
-        study?.projects?.isNotEmpty() == true -> study.projects!!.first().let { Lead(it.name, "${shortDay(it.updated)}更新", it.topic) { place.look(Side.Project(it.id)) } }
-        study?.projects != null -> Lead("还没有研究项目", "新建", "写下一个判断，用读过的文章检验它") { place.over = Place.Over.NewProject() }
+        firstProject != null -> Lead(firstProject.name, "${shortDay(firstProject.updated)}更新", firstProject.topic) { place.look(Side.Project(firstProject.id)) }
+        projects != null -> Lead("本机研究", "", "想查证什么问题？")
         study?.problem != null -> Lead("研究项目", "重试", study.problem.orEmpty()) { scope.launch { research.load() } }
         else -> Lead("研究项目", "", "正在读取…")
     }
     // How much speaks for and against the judgement that waits.
     val counts = study?.reviews?.firstOrNull()?.let { (project, due) -> research?.let { evidenceLine(it, project.id, due.id) } }.orEmpty()
-    val buttons: @Composable RowScope.() -> Unit = { PictureButton(R.drawable.search, "搜索") { place.search() } }
+    val brain = Spark.colors.isCloudPalette
+    val buttons: @Composable RowScope.() -> Unit = {
+        if (!brain && firstProject != null) PlainLink("新建", newProject)
+        PictureButton(R.drawable.search, "搜索") { place.search() }
+    }
     BluePage(rows, covered, "复盘", buttons, pageTitle = {
-        BrainPageTitle("研究主题", research?.let { "新建" }) { place.over = Place.Over.NewProject() }
+        BrainPageTitle("研究主题", if (firstProject != null) "新建" else null, run = newProject)
     }) {
-        val brain = Spark.colors.isCloudPalette
         LazyColumn(Modifier.fillMaxSize(), rows, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
             item("top") {
                 if (brain) BrainBlock {
@@ -625,9 +692,7 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                         }
                     }
                     HorizontalDivider(color = Spark.colors.rule)
-                    BrainLine("继续研究", if (session.episodes != null) "向 Spark 提问" else null) { place.talk() }
-                } else BlueTop("复盘", buttons, open = lead.open, openName = "打开${lead.name}",
-                        bar = if (session.episodes != null) ({ BlueField(total?.takeIf { it > 0 }?.let { "向${it}篇资料提问" } ?: "向资料库提问", send = true) { place.talk() } }) else null) {
+                } else BlueTop("复盘", buttons, open = lead.open, openName = "打开${lead.name}") {
                     Column(Modifier.fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                             Text(lead.name, Modifier.weight(1f), Spark.colors.ink, fontWeight = FontWeight.Medium,
@@ -648,13 +713,16 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                         if (lead.isDue && counts.isNotEmpty()) Text(counts, Modifier.padding(top = 14.dp), Spark.colors.muted, style = Spark.meta)
                     }
                 }
+                if (projects?.isEmpty() == true) BrainBlock {
+                    Meta("写下问题，查找书架原文，再核对判断。", Modifier.padding(vertical = 14.dp))
+                    PrimaryButton("新建研究主题", run = newProject)
+                }
             }
             service?.takeIf { it.hasDiscussions }?.let { remote ->
                 item("syncedReviews") { SyncedDiscussions(remote, place) }
             }
             item("research") {
-                val projects = study?.projects
-                Recent("最近的研究", research?.let { "新建研究项目" }, { place.over = Place.Over.NewProject() }) {
+                Recent(if (firstProject != null) "继续研究" else "从资料开始") {
                     if (research == null) RecentNone(if (service == null) "连接 Spark 服务后可以使用" else "当前服务还不支持研究项目")
                     else if (study?.problem != null) RecentNone(study.problem.orEmpty())
                     // The judgement on the blue is not said again below.
@@ -664,17 +732,17 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                     }
                     AllRow("全部研究项目", projects?.size) { place.look(Side.Projects) }
                     if (brain && research != null) AllRow("待查证", study?.tasks?.size) { place.openTracking(TrackPage.DUE) }
-                }
-            }
-            item("doors") {
-                if (Spark.colors.isCloudPalette) BrainBlock {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        PlainLink("读书笔记") { place.look(Side.Notes) }
-                        PlainLink("复盘报告") { place.look(Side.Reports) }
+                    RecentRow("从书架选材", "其他研究", "在本机查证，再加入研究框架") {
+                        place.over = Place.Over.Materials()
                     }
-                } else Pair2 {
-                    PaperTile("读书笔记", R.drawable.notes, back?.noted?.toString().orEmpty(), Modifier.weight(1f)) { place.look(Side.Notes) }
-                    PaperTile("复盘报告", R.drawable.report, back?.reports?.toString().orEmpty(), Modifier.weight(1f)) { place.look(Side.Reports) }
+                }
+                BrainBlock {
+                    RecentRow("读书笔记", back?.noted?.let { "${it}篇" }.orEmpty(), "") { place.look(Side.Notes) }
+                    RecentRow("复盘报告", back?.reports?.let { "${it}篇" }.orEmpty(), "") { place.look(Side.Reports) }
+                    RecentRow("阅读回顾与批注", "", "") { place.look(Side.Overview) }
+                }
+                if (session.episodes != null) BrainBlock {
+                    RecentRow("讨论", "", "向整个资料库提问，回答注明出处") { place.talk() }
                 }
             }
             item("reports") {
@@ -703,7 +771,7 @@ private fun evidenceLine(research: Research, project: String, thesis: String): S
 
 /** A card of the latest few, with the way to all of them below. */
 @Composable
-private fun Recent(title: String, add: String?, onAdd: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
+private fun Recent(title: String, add: String? = null, onAdd: () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.row().padding(horizontal = Blue.margin).padding(top = 12.dp).then(
         if (Spark.colors.isCloudPalette) Modifier else Modifier.clip(RoundedCornerShape(18.dp)).background(Spark.colors.soft).padding(horizontal = Blue.cardInset)
     )) {
@@ -717,7 +785,7 @@ private fun Recent(title: String, add: String?, onAdd: () -> Unit, content: @Com
 
 /** One project: what is to be done about it, and a judgement of it that is not the one in [except]. */
 @Composable
-private fun ProjectRow(research: Research, project: ResearchProject, except: String?, open: () -> Unit) {
+internal fun ProjectRow(research: Research, project: ResearchProject, except: String?, open: () -> Unit) {
     val file = remember(research, project.id) { research.file(project.id) }
     val state by file.state.collectAsStateWithLifecycle()
     // What is due depends on the day, which may change while the project does not.

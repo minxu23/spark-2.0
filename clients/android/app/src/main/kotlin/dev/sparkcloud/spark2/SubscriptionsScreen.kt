@@ -167,7 +167,7 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
             item("head") {
                 Inset {
                     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-                        if (category.isNotEmpty()) BrainLine("当前分类 · $category", "清除分类") { category = "" }
+                        if (category.isNotEmpty()) BrainLine("当前分类 · $category", "清除分类", color = Spark.colors.muted) { category = "" }
                         if (state.feeds.isNotEmpty()) Meta(state.status)
                         if (pending > 0) PlainButton("待选 $pending " + when (kind) { "播客" -> "期"; "" -> "项"; else -> "篇" }) { desk.queue = QueuePosition() }
                         (problem ?: state.problem)?.let { Note(it) }

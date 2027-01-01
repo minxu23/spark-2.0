@@ -60,7 +60,7 @@ fun StyleScreen(place: Place, close: () -> Unit) {
         val style = appearance.style
         fun family(id: String) = if (id == ReadingStyle.SYSTEM) null else FontFamily(appearance.fonts.typeface(id))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Spark.colors.side).padding(16.dp).semantics(mergeDescendants = true) { contentDescription = "版式示例" }, Arrangement.spacedBy(10.dp)) {
-            Text("海边书房", style = ReadingLook(style).titleStyle())
+            Text("海边书房", style = ReadingLook(style, tablet = place.shape == Shape.WIDE).titleStyle())
             val gap = with(androidx.compose.ui.platform.LocalDensity.current) { ReadingLook(style).gap.sp.toDp() }
             Column(verticalArrangement = Arrangement.spacedBy(gap)) {
                 for (sample in listOf("窗外是海，桌上是昨天没读完的那一页。", "风翻过几页，又翻回来。")) {

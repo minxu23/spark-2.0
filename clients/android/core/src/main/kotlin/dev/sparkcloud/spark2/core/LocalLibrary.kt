@@ -175,6 +175,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     private val documents = File(root, "Documents")
     /** The research projects of this phone, which its pages ask for in the way of a service. */
     internal val studies = PhoneResearch(File(root, PhoneResearch.FOLDER), clock)
+    val watch by lazy { PhoneWatch(this) }
     private val lock = Mutex()
     private var entries = mutableMapOf<String, Entry>()
     private var loaded = false

@@ -12,12 +12,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,9 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -49,8 +44,8 @@ import dev.sparkcloud.spark2.core.MobileSession
 
 @Composable
 fun MineScreen(session: MobileSession, connection: Connection, place: Place, add: () -> Unit) = OverviewColors {
-    Column(Modifier.fillMaxSize().then(if (Spark.colors.isCloudPalette) Modifier else Modifier.background(Spark.colors.minePaper)), horizontalAlignment = Alignment.CenterHorizontally) {
-        val frame = Modifier.widthIn(max = Blue.widest).fillMaxWidth().padding(horizontal = Blue.margin)
+    Column(Modifier.fillMaxSize().then(if (Spark.colors.isCloudPalette) Modifier else Modifier.background(Spark.colors.paper)), horizontalAlignment = Alignment.CenterHorizontally) {
+        val frame = Modifier.widthIn(max = Blue.widest).fillMaxWidth().background(Spark.colors.paper).padding(horizontal = Blue.margin)
         if (!Spark.colors.isCloudPalette) Row(frame.padding(start = Blue.opticalInset, top = Blue.titleTop(Blue.wide)).heightIn(min = 51.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text("我的", Modifier.weight(1f).semantics { heading() }, style = Blue.title)
@@ -58,14 +53,14 @@ fun MineScreen(session: MobileSession, connection: Connection, place: Place, add
         }
         val detail = place.mineDetail
         if (detail == null && Spark.colors.isCloudPalette) {
-            BrainPageTitle(if (connection.isLocal) "本机资料库" else connection.title, "外观") { place.over = Place.Over.Style }
+            BrainPageTitle(if (connection.isLocal) "本机资料库" else connection.title)
         }
-        if (detail != null && Spark.colors.isCloudPalette) {
+        if (detail != null) {
             val leave = { place.mineDetail = null }
             BackHandler(place.over == null, onBack = leave)
             Row(frame.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 PlainLink("‹ 我的", leave)
-                Text(detail.title, Modifier.semantics { heading() }, style = Spark.body, fontWeight = FontWeight.Medium)
+                Text(if (detail == Place.MineDetail.SERVICE && session.connection.collectAsStateWithLifecycle().value == null) "连接 Team 或 Cloud" else detail.title, Modifier.semantics { heading() }, style = Spark.body, fontWeight = FontWeight.Medium)
             }
             val body: @Composable (@Composable () -> Unit) -> Unit = { content ->
                 Column(frame.weight(1f).verticalScroll(place.minePositions.getValue(detail)).padding(top = 8.dp, bottom = LocalRoom.current),
@@ -74,7 +69,8 @@ fun MineScreen(session: MobileSession, connection: Connection, place: Place, add
             when (detail) {
                 Place.MineDetail.JOBS -> session.episodes?.let { JobsScreen(it, place, embedded = true, close = leave) } ?: Meta("本机暂不支持整理任务。")
                 Place.MineDetail.MAC -> body { if (session.mac == null) Meta("本机暂不支持 Mac 配对。") else MacPanel(session, add) }
-                Place.MineDetail.PROGRESS -> body { ReadingProgress(session, connection, place) }
+                Place.MineDetail.SETTINGS -> body { AllSettings(session, connection, place) }
+                Place.MineDetail.SERVICE -> body { ServiceDetails(session, place, add) }
                 Place.MineDetail.SYNC -> body { SyncDetails(session, add) }
             }
         } else Column(frame.weight(1f).padding(bottom = LocalRoom.current).verticalScroll(place.mineScroll).padding(top = if (Spark.colors.isCloudPalette) 0.dp else 8.dp, bottom = 21.dp),
@@ -83,18 +79,27 @@ fun MineScreen(session: MobileSession, connection: Connection, place: Place, add
 }
 
 @Composable
-private fun ReadingProgress(session: MobileSession, connection: Connection, place: Place) {
-    val stamp by connection.store.stamp.collectAsStateWithLifecycle()
-    val changes by connection.changes.collectAsStateWithLifecycle()
-    var recent by remember(connection) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(connection, stamp, changes) { recent = connection.opened(most = 40).size }
-    Line("有笔记的文章", "${connection.store.noted} 篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.NOTES)) }
-    Line("最近阅读", recent?.let { "$it 篇" }.orEmpty()) { place.tab = Place.Tab.REVIEW; place.open = null; place.endSearch(); place.leaveLooks(); place.look(Side.RecentReads) }
-    Text("管理本机记录", style = Spark.note)
-    session.openLibrary()?.let { NoteManagement(it) }
+private fun AllSettings(session: MobileSession, connection: Connection, place: Place) {
     val service by session.connection.collectAsStateWithLifecycle()
-    service?.let { NoteManagement(it) }
-    Meta("阅读进度、划线和笔记按资料库保存。清除本机记录前，请先导出需要保留的笔记。")
+    val stamp by connection.store.stamp.collectAsStateWithLifecycle()
+    var size by remember(connection) { mutableStateOf<LocalLibrary.Size?>(null) }
+    LaunchedEffect(connection, stamp) { size = connection.size() }
+    Group("阅读与模型") {
+        Line("阅读与外观") { place.over = Place.Over.Style }
+        Line("联网与花费") { place.over = Place.Over.Spending }
+        Line("助手与模型") { place.over = Place.Over.Assistant() }
+    }
+    Group("笔记与进度") {
+        session.openLibrary()?.let { NoteManagement(it) }
+        service?.let { NoteManagement(it) }
+        Meta("阅读进度、划线和笔记按资料库保存。清除本机记录前，请先导出需要保留的笔记。")
+    }
+    Group("关于 Spark") {
+        Line("版本", "${BuildConfig.VERSION_NAME} Beta ${BuildConfig.VERSION_CODE}")
+        Line("占用空间", size?.let { bytesText(it.bytes) }.orEmpty())
+        Line("开源许可") { place.over = Place.Over.Licenses }
+    }
+    Meta("本机资料库存在这台手机上，不会随手机备份。卸载 Spark 会一起删除，已经同步到服务的仍在服务上。")
 }
 
 @Composable
@@ -116,18 +121,16 @@ private fun SyncDetails(session: MobileSession, add: () -> Unit) {
 private fun Panels(session: MobileSession, connection: Connection, place: Place, add: () -> Unit) {
     val notice by session.notice.collectAsStateWithLifecycle()
     val service by session.connection.collectAsStateWithLifecycle()
-    val restoring by session.restoring.collectAsStateWithLifecycle()
-    val problem by session.restoreProblem.collectAsStateWithLifecycle()
-    val total = connection.facets.state.collectAsStateWithLifecycle().value.value?.total
+    val facets = connection.facets.state.collectAsStateWithLifecycle().value.value
     val sync = session.librarySync.collectAsStateWithLifecycle().value?.state?.collectAsStateWithLifecycle()?.value
     LaunchedEffect(connection) { if (connection.hasFacets) connection.facets.load() }
-    if (Spark.colors.isCloudPalette) {
-        BrainStats(place, connection.facets.state.collectAsStateWithLifecycle().value.value)
-        service?.let { Meta(if (sync?.isOn == true && sync.problem == null && sync.last != null) "已与 ${it.service.title} 同步" else "已连接 ${it.service.title}") }
-        session.mac?.state?.collectAsStateWithLifecycle()?.value?.takeIf { it.isPaired && it.last != null && it.problem == null }?.let { Meta("已与 Mac 同步") }
-    } else Text(listOfNotNull("本机资料库", total?.let { "${it}篇" }, service?.service?.title?.let { if (sync?.isOn == true && sync.problem == null && sync.last != null) "已与 $it 同步" else "已连接 $it" },
-                    session.mac?.state?.collectAsStateWithLifecycle()?.value?.takeIf { it.isPaired && it.last != null && it.problem == null }?.let { "已与 Mac 同步" }).joinToString("，"), Modifier.padding(start = Blue.opticalInset), color = Spark.colors.muted, style = Spark.status)
+    BrainStats(place, facets)
+    if (sync?.isOn == true && sync.problem == null && sync.last != null) service?.let { Meta("已与 ${it.service.title} 同步") }
+    session.mac?.state?.collectAsStateWithLifecycle()?.value?.takeIf { it.isPaired && it.last != null && it.problem == null }?.let { Meta("已与 Mac 同步") }
     notice?.let { Note(it) }
+    service?.takeIf { it.expiresSoon() }?.let {
+        Line("这台设备的授权将在${dayText(it.expires)}到期。请在到期前重新配对。", "重新配对", add)
+    }
     LibrarySyncQuestion(session)
     service?.let { NoteSyncQuestion(it) }
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
@@ -140,35 +143,33 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
     val jobs = session.episodes?.state?.collectAsStateWithLifecycle()?.value?.jobs?.count { it.isOpen }
     // Changes to what the service has, which go there when it answers again.
     val waiting = service?.let { now -> now.store.stamp.collectAsStateWithLifecycle().value; now.sync.waiting }
-    val embeddedJobs = Spark.colors.isCloudPalette && session.episodes != null
     Group("内容") {
-        Line("订阅管理", feeds?.let { "${it} 个来源" }.orEmpty(), R.drawable.feed) { place.over = Place.Over.Feeds() }
-        Line("整理任务", jobs?.let { if (it == 0) "无进行中" else "${it}个" }.orEmpty(), R.drawable.check) { if (embeddedJobs) place.mineDetail = Place.MineDetail.JOBS else place.over = Place.Over.Jobs }
-        if (waiting != null) Line("待提交", if (waiting == 0) "无" else "${waiting}篇", R.drawable.send)
-        if (session.inbox != null) Line("收件箱", icon = R.drawable.contents) { place.over = Place.Over.Inbox }
+        Line("订阅管理", feeds?.let { "${it}个来源" }.orEmpty()) { place.over = Place.Over.Feeds() }
+        Line("整理任务", jobs?.let { if (it == 0) "无进行中" else "${it}项进行中" }.orEmpty()) { if (session.episodes != null) place.mineDetail = Place.MineDetail.JOBS else place.over = Place.Over.Jobs }
+        if (waiting != null) Line("待提交", if (waiting == 0) "无" else "${waiting}篇")
+        if (session.inbox != null) Line("收件箱") { place.over = Place.Over.Inbox }
         service?.takeIf { it.tasks.available }?.let { remote -> Line("任务中心", remote.service.title) { place.over = Place.Over.Tasks(remote) } }
     }
-    if (Spark.colors.isCloudPalette) {
-        Group("关注与跟踪") {
-            Line("我的关注", icon = R.drawable.star) { place.openTracking(TrackPage.FOLLOW) }
-            Line("跟踪设置", icon = R.drawable.brain_filter) { place.openTracking(TrackPage.SETTINGS) }
-        }
-        Group("设备与服务") {
-            Place.MineDetail.entries.forEach { detail ->
-                if (detail != Place.MineDetail.JOBS && (detail != Place.MineDetail.MAC || session.mac != null)) {
-                    val icon = when (detail) {
-                        Place.MineDetail.MAC -> R.drawable.aside
-                        Place.MineDetail.SYNC -> R.drawable.refresh
-                        Place.MineDetail.PROGRESS -> R.drawable.notes
-                        Place.MineDetail.JOBS -> R.drawable.check
-                    }
-                    Line(detail.title, icon = icon) { place.mineDetail = detail }
-                }
-            }
-        }
+    Group("关注与跟踪") {
+        Line("我的关注") { place.openTracking(TrackPage.FOLLOW) }
+        Line("跟踪设置") { place.openTracking(TrackPage.SETTINGS) }
+    }
+    Group("设备与服务") {
+        if (session.mac != null) Line("我的 Mac") { place.mineDetail = Place.MineDetail.MAC }
+        Line(if (service == null) "连接 Team 或 Cloud" else "已连接服务", service?.service?.title.orEmpty()) { place.mineDetail = Place.MineDetail.SERVICE }
+        Line("资料库同步") { place.mineDetail = Place.MineDetail.SYNC }
     }
     Group("资料管理") {
+        if (facets?.lists == null) Line("有笔记的文章", "${connection.store.noted} 篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.NOTES)) }
+        Line("最近阅读") {
+            place.tab = Place.Tab.REVIEW
+            place.open = null
+            place.endSearch()
+            place.leaveLooks()
+            place.look(Side.RecentReads)
+        }
         if (connection.isLocal) session.library?.let { IntroductionPicker(it, place) }
+        if (connection.isLocal) Line("清理没有用到的文件") { place.over = Place.Over.Cleanup }
         Line("保险箱") { place.over = Place.Over.Vault }
         Line("废纸篓") { place.over = Place.Over.Trash }
     }
@@ -183,19 +184,17 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
             }
         }
     }
-    Group("设置") {
-        Line("阅读与外观", icon = R.drawable.brain_filter) { place.over = Place.Over.Style }
-        Line("助手与模型", icon = R.drawable.review_discuss) { place.over = Place.Over.Assistant() }
-        Line("联网与花费", icon = R.drawable.cloud) { place.over = Place.Over.Spending }
-    }
-    if (!Spark.colors.isCloudPalette) {
-        session.openLibrary()?.let { NoteManagement(it) }
-        LibrarySyncPanel(session)
-    }
+    Line("全部设置", "外观、模型、笔记导出") { place.mineDetail = Place.MineDetail.SETTINGS }
+}
+
+@Composable
+private fun ServiceDetails(session: MobileSession, place: Place, add: () -> Unit) {
+    val service by session.connection.collectAsStateWithLifecycle()
+    val restoring by session.restoring.collectAsStateWithLifecycle()
+    val problem by session.restoreProblem.collectAsStateWithLifecycle()
     val now = service
     when {
         now != null -> {
-            if (!Spark.colors.isCloudPalette) { NoteSyncPanel(now); NoteManagement(now) }
             OfflinePanel(session, now, place)
             ServicePanel(session, now, add)
         }
@@ -210,37 +209,24 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
             PlainButton("扫码连接", run = add)
         }
     }
-    if (!Spark.colors.isCloudPalette) MacPanel(session, add)
-    Group("关于") {
-        Line("版本", "${BuildConfig.VERSION_NAME} Beta ${BuildConfig.VERSION_CODE}")
-        Line("占用空间", size?.let { bytesText(it.bytes) }.orEmpty())
-        if (connection.isLocal) Line("清理没有用到的文件") { place.over = Place.Over.Cleanup }
-        Line("开源许可") { place.over = Place.Over.Licenses }
-    }
-    Meta("本机资料库存在这台手机上，不会随手机备份。卸载 Spark 会一起删除，已经同步到服务的仍在服务上。", Modifier.padding(start = Blue.opticalInset))
 }
 
 /** Lines that belong together, under a small title. */
 @Composable
 private fun Group(title: String, content: @Composable () -> Unit) = Column {
     Text(title, Modifier.padding(start = Blue.opticalInset, bottom = 7.dp).semantics { heading() }, color = Spark.colors.muted, style = Spark.note)
-    Column(Modifier.fillMaxWidth().testTag("brain-group-$title").clip(RoundedCornerShape(16.dp)).background(Spark.colors.soft)) { content() }
+    Column(Modifier.fillMaxWidth().testTag("brain-group-$title")) { content() }
 }
 
 /** Without [open] it only says something. */
 @Composable
-private fun Line(title: String, detail: String = "", icon: Int? = null, open: (() -> Unit)? = null) =
-    Row((if (open == null) Modifier.semantics(mergeDescendants = true) {} else Modifier.clickable(role = Role.Button, onClick = open)).fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        if (icon != null && Spark.colors.isCloudPalette) Icon(painterResource(icon), null, Modifier.size(18.dp),
-            when (icon) {
-                R.drawable.feed -> Spark.colors.warm
-                R.drawable.check -> if (Spark.colors.isDark) androidx.compose.ui.graphics.Color(0xFF5EE2B6) else androidx.compose.ui.graphics.Color(0xFF007252)
-                else -> Spark.colors.control
-            })
+private fun Line(title: String, detail: String = "", open: (() -> Unit)? = null) {
+    Row((if (open == null) Modifier.semantics(mergeDescendants = true) {} else Modifier.clickable(role = Role.Button, onClick = open)).fillMaxWidth().heightIn(min = 52.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), style = Spark.note)
         if (detail.isNotEmpty()) Text(detail, color = Spark.colors.muted, style = Spark.status)
-        if (open != null) Icon(painterResource(R.drawable.chevron), null, Modifier.size(14.dp), Spark.colors.muted)
     }
+    HorizontalDivider(color = Spark.colors.rule)
+}
 
 fun bytesText(bytes: Long) = if (bytes < 1_048_576) "${(bytes + 1023) / 1024} KB" else "%.1f MB".format(java.util.Locale.CHINA, bytes / 1_048_576.0)
 
@@ -249,7 +235,6 @@ private fun ServicePanel(session: MobileSession, service: Connection, add: () ->
     val remembers by session.remembers.collectAsStateWithLifecycle()
     var leaving by remember { mutableStateOf(false) }
     val expiry = dayText(service.expires)
-    if (service.expiresSoon()) Note("这台设备的授权将在${expiry}到期。请在到期前重新配对。", "重新配对", add)
     Panel {
         Text(service.service.title, fontWeight = FontWeight.Medium)
         Meta("里面的文章和这台手机上的列在一起。")

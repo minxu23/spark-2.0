@@ -221,7 +221,17 @@ class Clipper internal constructor(
 
     private suspend fun LocalLibrary.entryOrNull(id: String) = try { entry(id) } catch (_: LocalLibrary.Problem) { null }
 
-    /** Stores the pictures that an article still names on the web. Only the person asks for this. */
+    private val completed = mutableSetOf<String>()
+
+    /** Retry on first open during this run. Subscriptions and imported articles wait for the button. */
+    suspend fun completePictures(id: String) {
+        val entry = library.entryOrNull(id) ?: return
+        if (entry.category != "剪藏" || entry.feed != null || entry.origin != null) return
+        if (library.draft(id).exists() || !completed.add(id)) return
+        fetchPictures(id)
+        set(id) { it.copy(pictures = null) }
+    }
+
     suspend fun fetchPictures(id: String) {
         val now = _states.value[id] ?: State()
         if (now.fetching || now.step != State.Step.READY) return

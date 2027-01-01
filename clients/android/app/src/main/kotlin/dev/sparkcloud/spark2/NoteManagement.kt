@@ -22,7 +22,7 @@ internal fun NoteManagement(connection: Connection) = key(connection) {
     var busy by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    Panel {
+    Column {
         Fact(connection.title + " · 笔记与进度", "${connection.store.noted}篇有笔记")
         if (busy) Working("正在准备笔记…") else {
             if (connection.store.noted > 0) PlainButton("导出笔记") {
@@ -38,6 +38,7 @@ internal fun NoteManagement(connection: Connection) = key(connection) {
             if (connection.store.canClear) PlainButton("删除这台设备上的笔记和进度", Spark.colors.warm) { confirm = true }
         }
         message?.let { Meta(it) }
+        androidx.compose.material3.HorizontalDivider(color = Spark.colors.rule)
     }
     if (confirm) Question({ confirm = false }, {
         PlainButton("仅删除本机记录", Spark.colors.warm) {
