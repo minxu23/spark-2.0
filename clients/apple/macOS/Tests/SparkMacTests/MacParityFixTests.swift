@@ -71,4 +71,19 @@ import Testing
         #expect(CollectLinks.provable(LinkIntake("https://example.com/a")) == nil)
         #expect(CollectLinks.provable(LinkIntake(note + "\nhttps://example.com/a")) == nil)
     }
+
+    @Test func aWrongTopicRestsAWeekAndAPairCanBeKeptApart() throws {
+        var state = Organization()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        state.callWrong("样例主题", now: now)
+        #expect(state.isWrong("样例主题", now: now) && !state.isWrong("样例主题", now: now.addingTimeInterval(8 * 86_400)))
+        state.setApart("甲", "乙", true)
+        #expect(state.isApart("乙", "甲"))
+        let kept = try JSONDecoder().decode(Organization.self, from: JSONEncoder().encode(state))
+        #expect(kept.isApart("甲", "乙"))
+        state.setApart("乙", "甲", false)
+        #expect(state.apart == nil)
+        // What an earlier version stored still reads.
+        _ = try JSONDecoder().decode(Organization.self, from: Data(#"{"entries":{},"history":[]}"#.utf8))
+    }
 }

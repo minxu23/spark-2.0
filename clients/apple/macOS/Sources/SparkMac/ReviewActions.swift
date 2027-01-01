@@ -83,6 +83,33 @@ struct Organization: Codable {
   var history = [Change]()
   /// Topics that the person put together, with the one that stands for each. Nil in what earlier versions stored.
   var merged: [String: String]?
+  /// Pairs of names that the person said are not the same topic.
+  var apart: [String]?
+  /// Topics that the person called wrong, with when. They do not come back as 「划线最多的主题」 for a while.
+  var wrongTopics: [String: Date]?
+
+  static let wrongDays = 7.0
+
+  static func pair(_ one: String, _ other: String) -> String { [one, other].sorted().joined(separator: "\n") }
+
+  func isApart(_ one: String, _ other: String) -> Bool { apart?.contains(Self.pair(one, other)) == true }
+
+  mutating func setApart(_ one: String, _ other: String, _ isApart: Bool) {
+    let name = Self.pair(one, other)
+    var all = (apart ?? []).filter { $0 != name }
+    if isApart { all.append(name) }
+    apart = all.isEmpty ? nil : all
+  }
+
+  func isWrong(_ topic: String, now: Date = Date()) -> Bool {
+    wrongTopics?[topic].map { now.timeIntervalSince($0) < Self.wrongDays * 86_400 } == true
+  }
+
+  mutating func callWrong(_ topic: String, now: Date = Date()) {
+    var all = (wrongTopics ?? [:]).filter { now.timeIntervalSince($0.value) < Self.wrongDays * 86_400 }
+    all[topic] = now
+    wrongTopics = all
+  }
 
   mutating func merge(_ name: String, into other: String) {
     guard name != other, !name.isEmpty, !other.isEmpty else { return }
