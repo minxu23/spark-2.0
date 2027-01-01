@@ -174,6 +174,8 @@ extension ResearchPipeline {
         let sources = Sources(originals: tracePassages, bank: passages.map(\.id), origins: trace.origins ?? [:])
         var journal = Journal()
         journal.sourceKeys = corpus.sources.map { ResearchArchive.fingerprint($0.title, $0.paragraphs) }
+        let shared = OriginGroups(corpus.sources)
+        let sourceOf = Dictionary(passages.map { ($0.id, $0.source) }, uniquingKeysWith: { a, _ in a })
 
         // Group passages formatted with [S1..Sn] sentence coordinates
         let groups = try Self.packets(passages, room: 19500) { bank.formatted([$0],includeAssessment:true) }
@@ -398,6 +400,7 @@ extension ResearchPipeline {
                 let facts = group.facts.map { $0.rendered(using:bank) }.joined(separator:"\n")
                 let counters = group.counters.map { $0.rendered(using:bank) }.joined(separator:"\n")
                 let context = "原子证据卡\n" + facts + (counters.isEmpty ? "" : "\n独立反证，写出适用边界。要用其中的事实，须单列观测并引用其 X 号\n" + counters)
+                    + shared.guide(group.facts.map(\.passage) + group.counters.map(\.passage), source: sourceOf)
                 let offset = paragraphCounts[number] ?? 0
                 let assignment = offset == 0 ? "形成相互衔接的判断" : "补充新的对照与边界，勿重复本章已写结论"
                 let instructions = """
@@ -550,7 +553,9 @@ extension ResearchPipeline {
                 let title = titled.insert($0.passage).inserted ? sources.originals[$0.passage].map { "（《\($0.title)》）" } : nil
                 return "E\($0.passage)#S\($0.sentence)" + (title ?? " ") + (bank.byAnchor[$0]?.text ?? "")
             }
+            let against = counterCards.filter { routes[$0.id]?.contains(item.id) == true }.map(\.passage)
             return (["\(item.id)【\(item.kind)】\(item.text)"] + rows + quotes).joined(separator: "\n")
+                + shared.guide(item.evidence + against, source: sourceOf)
         }
 
         var formerReasons = [String:[String:String]]()
@@ -920,6 +925,7 @@ extension ResearchPipeline {
             let ids = cited.sorted().filter { sources.originals[$0]?.source == n }
             markdown += "\n资料\(n)　" + corpus.sources[n - 1].title + "　" + ids.map { "[E\($0)]" }.joined() + "\n"
         }
+        markdown += shared.report(used)
         let claims = final.items.map { row in
             let title = final.sections.first { $0.number == row.section }?.title ?? (row.id.hasPrefix("S") ? "摘要" : "洞见")
             return ResearchArchive.Claim(id: row.id, chapter: title, paragraph: row.line, pending: !signed || pending.contains(row.id))
