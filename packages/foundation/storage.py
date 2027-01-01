@@ -37,6 +37,7 @@ _OWN = (
     ("investment_projects", "lead", ("data",)),
     ("investment_records", "author", ("data",)),
     ("investment_receipts", "member", ("request", "result")),
+    ("research_tasks", "member", ("task",)),
 )
 # What belongs to one of those rows: table, key, contents, keys of the member's rows.
 _PARTS = (

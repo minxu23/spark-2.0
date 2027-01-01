@@ -78,8 +78,20 @@ def _text(provider, content):
     return text
 
 
-def complete(choice, prompt, limit, post=None, sleep=time.sleep, wait=WAIT, once=False, end=None):
+def _usage(content):
+    try:
+        usage = json.loads(content)["usage"]
+        found = [usage.get("input_tokens", usage.get("prompt_tokens")), usage.get("output_tokens", usage.get("completion_tokens"))]
+        found[0] += sum(usage.get(name) or 0 for name in ("cache_creation_input_tokens", "cache_read_input_tokens"))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return found if all(type(number) is int and number >= 0 for number in found) else None
+
+
+def complete(choice, prompt, limit, post=None, sleep=time.sleep, wait=WAIT, once=False, end=None, used=None):
     """One answer as text. Waits and asks again when the provider is busy.
+
+    `used` is told how many tokens the provider counted, in and out, or None when it does not say.
 
     With `once`, a request that was sent and not answered is not repeated, because it may be billed again.
     After `end`, on the monotonic clock, nobody waits any more, so nothing is sent shortly before it."""
@@ -108,6 +120,8 @@ def complete(choice, prompt, limit, post=None, sleep=time.sleep, wait=WAIT, once
             reason = "model_down"
         else:
             if status == 200:
+                if used:
+                    used(_usage(content))
                 return _text(provider, content)
             if status == 400 and provider == "compatible" and room == "max_tokens" and b"max_completion_tokens" in content:
                 # The newer models of OpenAI know the limit under this name only.

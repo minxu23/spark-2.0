@@ -1,0 +1,461 @@
+"""What a member's shelf tells research, and research that runs on the server."""
+import json
+from pathlib import Path
+import sqlite3
+import threading
+import time
+import unittest
+import uuid
+from contextlib import closing
+from unittest.mock import patch
+
+from packages.episodes import models
+from packages.foundation import materials, research_tasks, restoration
+from packages.foundation.workspace import Workspace
+from test_cloud_episodes import CHOICE, KEY, OWNER, Server, Worker
+
+FORMATS = Path(__file__).parents[2] / "contracts/formats"
+DOLLAR = 1_000_000
+
+
+class Shelf(Server):
+    def setUp(self):
+        super().setUp()
+        self.me = self.call(self.alice, "capabilities")["member"]
+        self.life = self.call(self.alice, "capabilities")["workspace"]
+
+    def put(self, token, key, body, base=0, title=None):
+        return self.call(token, "put", id=key, base=base, title=title or "标题 " + key, body=body, request=uuid.uuid4().hex)["rev"]
+
+    def changes(self, token, cursor=None, **more):
+        page = self.call(token, "material_changes", **({"after": cursor} if cursor else {}), **more)
+        return page, [f"{one['material']} {one['kind']}" for one in page["changes"]]
+
+
+class Changes(Shelf):
+    def test_shared_cases_of_the_format(self):
+        for case in json.loads((FORMATS / "material.json").read_text())["directory"]:
+            # Names of files and their text are matters of the Mac. Here an article keeps its name for life.
+            if "换了位置" in case["name"]:
+                continue
+            with self.subTest(case["name"]), self.space.transaction() as c:
+                who = case["name"]
+                steps = [case[key] for key in ("before", "between", "now") if case.get(key) is not None]
+                for found in steps:
+                    library = {one["id"]: (one["revision"], one.get("health") != "withheld" and one.get("permission", "cloudModel") == "cloudModel") for one in found}
+                    materials.update(c, who, 1, library)
+                rows = c.execute("SELECT material||' '||kind FROM material_log WHERE member=? ORDER BY sequence", (who,)).fetchall()
+                self.assertEqual(sorted(row[0] for row in rows), sorted(case["changes"]))
+
+    def test_only_changes_of_the_text_count(self):
+        rev = self.put(self.alice, "a", "一。")
+        page, found = self.changes(self.alice)
+        self.assertEqual((found, page["isReset"]), ([], False))
+        rev = self.put(self.alice, "a", "一。", rev, title="新题目")
+        bob = self.call(self.bob, "capabilities")["member"]
+        rev = self.call(self.alice, "share", id="a", rev=rev, scope="member", member=bob, seconds=3600)["rev"]
+        self.assertEqual(self.changes(self.alice, page["next"])[1], [])
+        self.put(self.alice, "a", "二。", rev)
+        self.put(self.alice, "b", "三。")
+        page, found = self.changes(self.alice, page["next"], limit=1)
+        self.assertEqual((found, page["hasMore"]), (["a revised"], True))
+        page, found = self.changes(self.alice, page["next"])
+        self.assertEqual((found, page["hasMore"]), (["b added"], False))
+        text = self.call(self.alice, "material_text", material="b", revision=page["changes"][0]["revision"])
+        self.assertEqual(text["paragraphs"], ["三。"])
+        self.assertIsNone(self.call(self.alice, "material_text", material="b", revision="9")["paragraphs"])
+
+    def test_nobody_learns_of_what_is_not_open_to_them(self):
+        start = {token: self.changes(token)[0]["next"] for token in (self.alice, self.bob)}
+        rev = self.put(self.alice, "secret", "私人的。")
+        self.changes(self.alice, start[self.alice])
+        page, found = self.changes(self.bob, start[self.bob])
+        self.assertEqual((found, page["next"]), ([], start[self.bob]))   # not even by a gap in the numbers
+        for revision in (str(rev), "1"):
+            self.assertIsNone(self.call(self.bob, "material_text", material="secret", revision=revision)["paragraphs"])
+        self.assertEqual(self.call(self.bob, "reading_progress", items={"secret": dict(fraction=.5, updated=1)}, after=0)["missing"], ["secret"])
+        bob = self.call(self.bob, "capabilities")["member"]
+        rev = self.call(self.alice, "share", id="secret", rev=rev, scope="member", member=bob, seconds=3600)["rev"]
+        page, found = self.changes(self.bob, start[self.bob])
+        self.assertEqual(found, ["secret added"])
+        # It may be read, and not be given to a model of the reader's choice.
+        self.assertIsNone(self.call(self.bob, "material_text", material="secret", revision=page["changes"][0]["revision"])["paragraphs"])
+        self.call(self.alice, "archive", id="secret", rev=rev)
+        self.assertEqual(self.changes(self.bob, page["next"])[1], ["secret removed"])
+
+    def test_guests_and_strangers_are_refused(self):
+        guest = self.space.call("join", self.space.call("invite", OWNER, {"role": "guest"})["invitation"], {})["token"]
+        for op in (*materials.OPERATIONS, *research_tasks.OPERATIONS):
+            self.refused("read_only", guest, op)
+            self.refused("access_denied", "x" * 43, op)
+
+    def test_a_cursor_of_another_life_or_too_old_starts_anew(self):
+        page, _ = self.changes(self.alice)
+        for cursor in (dict(epoch="other", sequence=0), dict(page["next"], sequence=7)):
+            self.assertIs(self.changes(self.alice, cursor)[0]["isReset"], True)
+        with patch.object(materials, "KEPT", 2):
+            for key in "abcd":
+                self.put(self.alice, key, key)
+            self.assertIs(self.changes(self.alice, page["next"])[0]["isReset"], True)
+        for bad in (dict(epoch="x"), dict(page["next"], sequence=True), []):
+            self.refused("invalid_request", self.alice, "material_changes", after=bad)
+
+    def test_progress_goes_to_the_other_devices_and_the_later_one_counts(self):
+        self.put(self.alice, "a", "一。")
+        phone = self.call(self.call(self.alice, "pair")["pairing"], "redeem", label="phone")["token"]
+        now = int(time.time() * 1000)
+        sent = self.call(self.alice, "reading_progress", items={"a": dict(fraction=.5, updated=now)}, after=0)
+        self.assertEqual(sent["items"], {"a": dict(fraction=.5, updated=now)})
+        late = self.call(phone, "reading_progress", items={"a": dict(fraction=.2, updated=now - 5)}, after=0)
+        self.assertEqual(late["items"]["a"]["fraction"], .5)
+        self.assertEqual(self.call(phone, "reading_progress", items={}, after=late["next"])["items"], {})
+        self.call(phone, "reading_progress", items={"a": dict(fraction=.9, updated=now + 5)}, after=late["next"])
+        self.assertEqual(self.call(self.alice, "reading_progress", items={}, after=sent["next"])["items"]["a"]["fraction"], .9)
+        self.assertEqual(self.call(self.bob, "reading_progress", items={}, after=0)["items"], {})
+        self.assertEqual(self.call(self.alice, "reading_progress", items={}, after=99)["next"], 2)
+        for bad in (dict(fraction=2, updated=now), dict(fraction=.1, updated=now + 10**9), dict(fraction="1", updated=now)):
+            self.refused("invalid_request", self.alice, "reading_progress", items={"a": bad}, after=0)
+
+
+class Research(Shelf):
+    def setUp(self):
+        super().setUp()
+        self.reply = dict(text="单价下降。[1]", sourceIndices=[0], usage=[1000, 1000])
+        self.space.worker = Worker(answer=self.answered)
+        self.space.research = dict(daily=20 * DOLLAR, price=(5, 25))
+        self.choose(self.alice)
+        self.put(self.alice, "a", "第一段。\n\n第二段。")
+        self.hook = None
+
+    def answered(self, task, note):
+        if self.hook:
+            self.hook()
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+    def task(self, *names, token=None, **changes):
+        token = token or self.alice
+        found = self.library(token)
+        task = dict(id=str(uuid.uuid4()).upper(), kind="topic", question="单价怎么变？", place="cloud",
+                    scope=dict(space=self.life, member=self.call(token, "capabilities")["member"],
+                               materials=[dict(material=name, revision=found.get(name, ("1",))[0]) for name in names or ("a",)]),
+                    consent=dict(usesCloudModel=True, limit=10 * DOLLAR, until=int(time.time()) + 86400))
+        return {**task, **changes}
+
+    def library(self, token):
+        who = self.call(token, "capabilities")["member"]
+        with self.space.transaction() as c:
+            return materials.library(c, who, int(time.time()))
+
+    def run_all(self, **more):
+        for _ in range(30):
+            if not research_tasks.tick(self.space, **more):
+                return
+        self.fail("does not end")
+
+    def state(self, task, token=None):
+        return self.call(token or self.alice, "research_progress", id=task["id"])
+
+    def spent(self):
+        with self.space.transaction() as c:
+            return c.execute("SELECT coalesce(sum(spent),0) FROM research_costs").fetchone()[0]
+
+    def test_a_report_with_its_sources_and_what_it_cost(self):
+        task = self.task()
+        started = self.call(self.alice, "research_start", task=task)
+        self.assertEqual((started["state"], started["task"], started["spent"]), ("waiting", task["id"], 0))
+        self.assertEqual(self.call(self.alice, "research_start", task=task), started)   # after a lost answer
+        self.refused("request_changed", self.alice, "research_start", task=dict(task, question="另一个"))
+        self.run_all()
+        done = self.state(task)
+        self.assertEqual((done["state"], done["done"], done["all"], done["spent"]), ("finished", 2, 2, 60_000))
+        self.assertEqual(self.spent(), 60_000)
+        report = self.call(self.alice, "report_get", id=done["result"])
+        self.assertEqual([(one["state"], one["quote"]) for one in report["sources"]], [("current", "第一段。")])
+        body = self.call(self.alice, "reader", kind="doc", id=done["result"])["body"]
+        self.assertIn("模型 some/model", body)
+        first, second = self.space.worker.seen
+        self.assertEqual(([len(one["materials"]) for one in (first, second)], first["kind"], second["kind"]), ([2, 1], "research", "report"))
+        self.assertNotIn(KEY, json.dumps(self.call(self.alice, "research_list")))
+        self.refused("not_found", self.bob, "report_get", id=done["result"])
+
+    def test_shared_cases_of_the_format(self):
+        for case in json.loads((FORMATS / "research-task.json").read_text())["cases"]:
+            if case.get("place") == "mac" or case.get("permission") == "localOnly":
+                continue   # never on a server
+            with self.subTest(case["name"]), self.space.transaction() as c:
+                task = json.loads((FORMATS / "research-task.json").read_text())["task"]
+                task["scope"]["space"] = self.life if case.get("space") is None else case["space"]
+                if not case.get("consent", True):
+                    del task["consent"]
+                usable = case.get("health") != "withheld" and "permission" not in case
+                found = {} if case.get("missing") else {"a": (case.get("revision", "r1"), usable)}
+                self.assertEqual(research_tasks.refusal(c, "cloud", case.get("member", "m"), task, case.get("now", 1500), found), case["refusal"])
+
+    def test_nothing_starts_without_the_switch_or_the_rights(self):
+        phone = self.call(self.call(self.alice, "pair")["pairing"], "redeem", label="phone")["token"]
+        self.refused("primary_only", phone, "research_start", task=self.task())
+        self.assertIs(self.call(phone, "capabilities")["research"]["topic"], False)
+        self.refused("model_unavailable", self.bob, "research_start", task=self.task(token=self.bob, **{"scope": dict(
+            space=self.life, member=self.call(self.bob, "capabilities")["member"], materials=self.own(self.bob))}))
+        self.space.research = None
+        self.refused("research_disabled", self.alice, "research_start", task=self.task())
+        self.assertIs(self.call(self.alice, "capabilities")["research"]["topic"], False)
+        self.assertIs(research_tasks.tick(self.space), False)
+        self.assertEqual(self.space.worker.seen, [])
+
+    def own(self, token):
+        self.put(token, "own", "自己的。")
+        return [dict(material="own", revision=self.library(token)["own"][0])]
+
+    def test_only_own_material_is_ever_sent(self):
+        rev = self.put(self.bob, "b", "别人的一段。")
+        self.call(self.bob, "share", id="b", rev=rev, scope="member", member=self.me, seconds=3600)
+        self.assertIs(self.library(self.alice)["b"][1], False)
+        self.refused("research_material", self.alice, "research_start", task=self.task("b"))
+        shared = dict(kind="doc", id="b", rev=rev + 1, section="body", paragraph=0, quote="别人的一段。")
+        self.call(self.alice, "report_save", id="r", base=0, title="报告", body="引用。[1]", request="r", sources=[shared])
+        self.refused("research_material", self.alice, "research_start", task=self.task("r"))
+        self.refused("research_material", self.alice, "research_start", task=self.task("nobody"))
+        hidden = self.task(kind="tracking")
+        hidden["scope"]["materials"] = [dict(material="nobody", revision="1")]
+        self.refused("research_material", self.alice, "research_start", task=hidden)
+        bob = self.call(self.bob, "capabilities")["member"]
+        for scope in (dict(member=bob), dict(space="other")):
+            task = self.task()
+            task["scope"].update(scope)
+            self.refused("research_stranger", self.alice, "research_start", task=task)
+        self.refused("research_stranger", self.alice, "research_start", task=self.task(place="mac"))
+        self.assertEqual(self.space.worker.seen, [])
+
+    def test_nobody_else_sees_or_stops_a_task(self):
+        task = self.task()
+        self.call(self.alice, "research_start", task=task)
+        for op, more in (("research_progress", {}), ("research_stop", {}), ("research_findings", dict(after=0))):
+            self.refused("not_found", self.bob, op, id=task["id"], **more)
+            self.refused("not_found", OWNER, op, id=task["id"], **more)
+        self.assertEqual(self.call(self.bob, "research_list")["items"], [])
+        # The same id of another member is another task, and says nothing about the first.
+        self.choose(self.bob)
+        mine = self.task(token=self.bob, id=task["id"], scope=dict(space=self.life, member=self.call(self.bob, "capabilities")["member"],
+                                                                   materials=self.own(self.bob)))
+        self.call(self.bob, "research_start", task=mine)
+        self.run_all()
+        results = self.state(task)["result"], self.state(mine, self.bob)["result"]
+        self.assertNotEqual(*results)
+        self.assertEqual([one["text"] for one in self.space.worker.seen[0]["materials"] + self.space.worker.seen[1]["materials"]].count("自己的。"), 1)
+
+    def test_it_ends_when_something_is_taken_away_before_or_during_a_step(self):
+        gone = dict(
+            material=lambda: self.put(self.alice, "a", "改过的。", self.call(self.alice, "reader", kind="doc", id="a")["rev"]),
+            consent=lambda: self.choose(self.alice, model="other/model"),
+            stranger=lambda: self.space.call("revoke", OWNER, {"id": self.me}))
+        for reason, act in gone.items():
+            for during in (False, True):
+                with self.subTest(reason, during=during):
+                    self.setUp()
+                    task = self.task()
+                    self.call(self.alice, "research_start", task=task)
+                    self.hook = act if during else None
+                    if not during:
+                        act()
+                    self.run_all()
+                    with self.space.transaction() as c:
+                        row = c.execute("SELECT state,refusal,result FROM research_tasks").fetchone()
+                        self.assertEqual(tuple(row), ("refused", reason, None))
+                        self.assertEqual(c.execute("SELECT count(*) FROM reports").fetchone()[0], 0)
+                    self.assertEqual(len(self.space.worker.seen), int(during))
+
+    def test_a_stop_counts_during_a_step(self):
+        task = self.task()
+        self.call(self.alice, "research_start", task=task)
+        self.hook = lambda: self.call(self.alice, "research_stop", id=task["id"])
+        self.run_all()
+        found = self.state(task)
+        self.assertEqual((found["state"], "result" in found, len(self.space.worker.seen)), ("finished", False, 1))
+        self.assertGreater(found["spent"], 0)
+
+    def test_sharing_in_between_does_not_matter(self):
+        task = self.task()
+        self.call(self.alice, "research_start", task=task)
+        bob = self.call(self.bob, "capabilities")["member"]
+        self.hook = lambda: self.call(self.alice, "share", id="a", rev=self.call(self.alice, "reader", kind="doc", id="a")["rev"],
+                                      scope="member", member=bob, seconds=3600)
+        self.run_all()
+        self.assertEqual(self.state(task)["state"], "finished")
+        self.refused("not_found", self.bob, "report_get", id=self.state(task)["result"])
+
+    def test_it_never_goes_over_what_was_agreed(self):
+        task = self.task()
+        task["consent"]["limit"] = 1000
+        self.call(self.alice, "research_start", task=task)
+        self.run_all()
+        self.assertEqual((self.state(task)["refusal"], self.space.worker.seen), ("consent", []))
+        # A provider that does not count leaves the estimate standing, and the report does not fit any more.
+        del self.reply["usage"]
+        task = self.task()
+        task["consent"]["limit"] = 3 * DOLLAR // 2
+        self.call(self.alice, "research_start", task=task)
+        self.run_all()
+        found = self.state(task)
+        self.assertEqual((found["state"], found["refusal"], len(self.space.worker.seen)), ("refused", "consent", 1))
+        self.assertLessEqual(found["spent"], 3 * DOLLAR // 2)
+
+    def test_the_day_has_a_limit_for_each_member(self):
+        del self.reply["usage"]
+        one = research_tasks.worst((5, 25), 100, "research")
+        self.space.research = dict(daily=one + 10_000, price=(5, 25))
+        task = self.task()
+        self.call(self.alice, "research_start", task=task)
+        self.run_all()
+        self.assertEqual((self.state(task)["state"], len(self.space.worker.seen)), ("failed", 1))   # a report is over the limit of any day
+        self.space.research = dict(daily=research_tasks.worst((5, 25), 200, "report"), price=(5, 25))
+        task = self.task()
+        self.call(self.alice, "research_start", task=task)
+        self.run_all()
+        self.assertEqual((self.state(task)["state"], len(self.space.worker.seen)), ("waiting", 1))   # the day is used up
+        later = time.time() + 86_300
+        self.run_all(clock=lambda: later + 200)
+        self.assertEqual(self.state(task)["state"], "refused")   # the consent ended in the meantime
+
+    def test_the_worst_case_covers_both_requests(self):
+        self.assertGreaterEqual(research_tasks.worst((5, 25), 12_000, "research"), 2 * (24_000 * 5 + 12_000 * 25))
+        self.assertLess(research_tasks.worst(research_tasks.PRICE, research_tasks.REPORT, "report"), research_tasks.DAILY)
+
+    def test_after_a_restart_the_step_is_done_again_and_its_cost_stays(self):
+        task = self.task()
+        self.call(self.alice, "research_start", task=task)
+        stop = threading.Event()
+        self.hook = stop.set
+        self.assertIs(research_tasks.tick(self.space, stop=stop), False)
+        before = self.state(task)
+        self.assertEqual(before["state"], "running")
+        self.assertGreater(before["spent"], 0)
+        self.hook = None
+        research_tasks.recover(self.space)
+        self.run_all()
+        after = self.state(task)
+        self.assertEqual((after["state"], after["spent"]), ("finished", before["spent"] + 60_000))
+
+    def test_faults_end_a_task_without_words_in_the_log(self):
+        for reply in (RuntimeError("secret"), dict(error="model_key"), dict(text="x"), dict(text="x", sourceIndices=[9])):
+            with self.subTest(str(reply)), patch("builtins.print") as said:
+                self.reply = reply
+                task = self.task()
+                self.call(self.alice, "research_start", task=task)
+                self.run_all()
+                self.assertEqual(self.state(task)["state"], "failed")
+                self.assertNotIn("secret", str(said.call_args_list))
+
+    def test_materials_that_say_nothing_end_without_a_report(self):
+        self.reply = dict(text="资料没有提到。", sourceIndices=[])
+        task = self.task()
+        self.call(self.alice, "research_start", task=task)
+        self.run_all()
+        found = self.state(task)
+        self.assertEqual((found["state"], "result" in found, len(self.space.worker.seen)), ("finished", False, 1))
+
+    def test_long_materials_take_more_steps(self):
+        self.put(self.alice, "long", "\n\n".join(f"{number}" + "字" * 5000 for number in range(6)))
+        task = self.task("a", "long")
+        self.call(self.alice, "research_start", task=task)
+        self.run_all()
+        self.assertEqual(self.state(task)["state"], "finished")
+        for one in self.space.worker.seen[:-1]:
+            self.assertLessEqual(sum(len(item["text"]) for item in one["materials"]), research_tasks.STEP)
+        self.assertGreater(len(self.space.worker.seen), 3)
+
+    def test_paragraphs_that_are_too_long_are_told(self):
+        self.put(self.alice, "a", "短。\n\n" + "长" * 12_001, self.call(self.alice, "reader", kind="doc", id="a")["rev"])
+        task = self.task()
+        self.call(self.alice, "research_start", task=task)
+        self.run_all()
+        self.assertIn("有1段原文过长", self.call(self.alice, "reader", kind="doc", id=self.state(task)["result"])["body"])
+        self.put(self.alice, "huge", "长" * 400_001)
+        task = self.task("huge")
+        self.call(self.alice, "research_start", task=task)
+        self.run_all()
+        self.assertEqual(self.state(task)["state"], "failed")
+
+    def test_tracking_finds_changes_and_asks_no_model(self):
+        self.put(self.bob, "foreign", "云帆 也在这里。")
+        task = self.task(kind="tracking", question="云帆、星图")
+        del task["consent"]["usesCloudModel"]
+        self.refused("invalid_request", self.alice, "research_start", task=task)
+        task["consent"]["usesCloudModel"] = False
+        task["consent"]["until"] += 86_400 * 3
+        self.call(self.alice, "research_start", task=task)
+        self.assertIs(research_tasks.tick(self.space), False)   # a day later
+        self.put(self.alice, "a", "改过。", self.call(self.alice, "reader", kind="doc", id="a")["rev"])
+        self.put(self.alice, "n", "今天 星图 发布。")
+        self.put(self.alice, "m", "无关。")
+        later = time.time() + 86_500
+        self.run_all(clock=lambda: later)
+        found = self.call(self.alice, "research_findings", id=task["id"], after=0)
+        self.assertEqual([(one["material"], one["reason"], one["word"]) for one in found["items"]], [("a", "revised", ""), ("n", "added", "星图")])
+        self.assertEqual((self.state(task)["state"], self.state(task)["spent"], self.space.worker.seen), ("waiting", 0, []))
+        self.run_all(clock=lambda: later + 86_400 * 4)
+        self.assertEqual(self.state(task)["refusal"], "consent")
+
+    def test_a_restored_backup_starts_nothing(self):
+        task = self.task()
+        self.call(self.alice, "research_start", task=task)
+        cursor = self.changes(self.alice)[0]["next"]
+        old = self.root / "old.sqlite"
+        with closing(sqlite3.connect(self.space.path)) as now, closing(sqlite3.connect(old)) as copy:
+            now.backup(copy)
+        restored = Workspace(old, "cloud", enabled=True)
+        self.assertTrue(restoration.settle(restored, self.space.path)["same"])
+        with restored.transaction() as c:
+            self.assertEqual(tuple(c.execute("SELECT state,refusal FROM research_tasks").fetchone()), ("refused", "consent"))
+        self.assertIs(restored.call("material_changes", self.alice, dict(after=cursor))["isReset"], True)
+
+    def test_only_so_many_tasks_are_open_and_kept(self):
+        with patch.object(research_tasks, "OPEN", 2), patch.object(research_tasks, "KEPT", 1):
+            tasks = [self.task() for _ in range(3)]
+            for task in tasks[:2]:
+                self.call(self.alice, "research_start", task=task)
+            self.refused("research_full", self.alice, "research_start", task=tasks[2])
+            self.run_all()
+            self.call(self.alice, "research_start", task=tasks[2])
+            self.assertEqual(len(self.call(self.alice, "research_list")["items"]), 2)
+
+    def test_what_the_administrator_sets(self):
+        self.assertIsNone(research_tasks.settings({}))
+        self.assertEqual(research_tasks.settings(dict(SPARK_RESEARCH="1")), dict(daily=research_tasks.DAILY, price=research_tasks.PRICE))
+        self.assertEqual(research_tasks.settings(dict(SPARK_RESEARCH="1", SPARK_RESEARCH_DAILY_USD="0.5", SPARK_RESEARCH_PRICE_USD="1,2")),
+                         dict(daily=500_000, price=(1.0, 2.0)))
+        for wrong in (dict(SPARK_RESEARCH_DAILY_USD="x"), dict(SPARK_RESEARCH_DAILY_USD="nan"), dict(SPARK_RESEARCH_DAILY_USD="-1"), dict(SPARK_RESEARCH_PRICE_USD="1")):
+            with self.subTest(wrong), patch("builtins.print"):
+                self.assertIsNone(research_tasks.settings(dict(wrong, SPARK_RESEARCH="1")))
+
+    def test_the_service_takes_it_up_and_an_upgrade_keeps_it(self):
+        from deploy.cloud import manage
+        from servers.service import service
+        with patch.dict("os.environ", SPARK_RESEARCH="1", SPARK_RESEARCH_DAILY_USD="2"):
+            with service(self.root / "cloud", "cloud", initialize=True) as session:
+                self.assertEqual(session.workspace.research["daily"], 2 * DOLLAR)
+                self.assertIs(session("capabilities")["research"]["tracking"], True)
+                self.assertTrue(any(thread.name == "research" for thread in threading.enumerate()))
+            self.assertFalse(any(thread.name == "research" for thread in threading.enumerate()))
+        with service(self.root / "cloud", "cloud") as session:
+            self.assertIsNone(session.workspace.research)
+        file = self.root / "env"
+        file.write_text("SPARK_PORT=18762\nSPARK_RESEARCH=1\nSPARK_RESEARCH_PRICE_USD=3,15\nOTHER=x\n")
+        with patch.object(manage, "SETTINGS", file):
+            self.assertEqual(manage.settings(), dict(SPARK_PORT="18762", SPARK_QUOTA="100", SPARK_RESEARCH="1", SPARK_RESEARCH_PRICE_USD="3,15"))
+
+    def test_the_count_of_the_provider_is_passed_on(self):
+        for provider, content, count in (
+                ("anthropic", dict(content=[dict(type="text", text="好")], usage=dict(input_tokens=3, output_tokens=4, cache_read_input_tokens=2)), [5, 4]),
+                ("openrouter", dict(choices=[dict(message=dict(content="好"))], usage=dict(prompt_tokens=3, completion_tokens=4)), [3, 4]),
+                ("openrouter", dict(choices=[dict(message=dict(content="好"))]), None)):
+            told = []
+            models.complete(dict(CHOICE, provider=provider), "x", 10, post=lambda *_: (200, {}, json.dumps(content).encode()), used=told.append)
+            self.assertEqual(told, [count])
+
+
+del Server
+if __name__ == "__main__":
+    unittest.main()

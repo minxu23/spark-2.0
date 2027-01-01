@@ -154,8 +154,10 @@ def test(task):
 def answer(task):
     # The service stops this stage after 15 minutes. Correcting the citations has to fit in as well.
     end = time.monotonic() + 840
-    return answers.write(task, lambda prompt, limit: models.complete(
-        task["model"], prompt, limit, wait=600, once=True, end=end))
+    used = []
+    found = answers.write(task, lambda prompt, limit: models.complete(
+        task["model"], prompt, limit, wait=600, once=True, end=end, used=used.append))
+    return dict(found, usage=[sum(each) for each in zip(*used)]) if used and all(used) else found
 
 
 STAGES = dict(collect=collect, transcribe=transcribe, summarize=summarize, test=test, answer=answer, article=article)
