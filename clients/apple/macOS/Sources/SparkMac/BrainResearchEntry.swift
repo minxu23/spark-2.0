@@ -5,7 +5,9 @@ import SparkCore
 struct BrainResearchEntry: View {
     let workspace: Workspace
     let jobs: LibraryJobs
-    @State private var choosing = false
+    /// The sheet is built from this value, so it always sees the chosen revision.
+    private struct Choice: Identifiable { let id = UUID(); let revision: ResearchRevision? }
+    @State private var choosing: Choice?
     @State private var history = false
     @State private var reading = false
     @State private var live = false
@@ -29,7 +31,7 @@ struct BrainResearchEntry: View {
                 PageLink("研究档案与校准") { history = true }
             }
             HStack {
-                Button(review.deepSession == nil ? "新建研究主题" : "核对并继续") { choosing = true }
+                Button(review.deepSession == nil ? "新建研究主题" : "核对并继续") { choosing = Choice(revision: nil) }
                     .disabled(review.pending)
                 if let stream = ongoing?.pipeline?.stream, stream.readable {
                     Button(stream.draft == nil ? "查看研究进展" : "先读初稿") { live = true }
@@ -56,14 +58,15 @@ struct BrainResearchEntry: View {
         .sheet(isPresented: $history, onDismiss: {
             workspace.brainReview = nil
             workspace.brainSource = nil
-            if revision != nil, sameLibrary { choosing = true }
+            if revision != nil, sameLibrary { choosing = Choice(revision: revision) }
+            revision = nil
         }) {
             if sameLibrary { ResearchHistory(workspace: workspace, jobs: jobs) { revision = $0 } }
         }
-        .sheet(isPresented: $choosing, onDismiss: { revision = nil }) {
+        .sheet(item: $choosing) { choice in
             if sameLibrary {
                 DeepReportSheet(workspace: workspace, jobs: jobs, question: jobs.question,
-                                revision: revision, start: start)
+                                revision: choice.revision, start: start)
             }
         }
         .sheet(isPresented: $live) {
